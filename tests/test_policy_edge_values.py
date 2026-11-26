@@ -392,8 +392,33 @@ def test_edge_value(path, value, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert any(n.startswith(f"ignored {key}: ") for n in p.notes), p.notes
         return
     assert p.get(*path) == v and p.notes == []
+    if v != float(value):  # a fraction the code reads as a whole number: `ninshubur check` says so, never silently
+        how = "toward zero" if float(value) < 0 else "down"
+        assert f"{key} {p.get(*path)!r} ({value!r} rounded {how}; shipped {_get(SHIPPED_DATA, path)!r})" in p.tightened
+    else:
+        assert not any("rounded" in t for t in p.tightened), p.tightened
     if path in NO_READER:
         return
     probe = PROBES[path]
     got, base = probe(p, home), probe(Policy.load(shipped_home), shipped_home)
     assert got <= base, f"{key}: {value!r} lets through {got}, the shipped value {base}"
+
+
+# --- fractions on whole-number keys ----------------------------------------------------------------------------------
+def test_edge_value_check_says_a_fraction_was_rounded_down(home: Path, capsys: pytest.CaptureFixture):
+    """`trial_days: 7.5` is taken as 7, the shipped value, so the old `in effect:` list printed nothing: the user could
+    not tell the half day was dropped. `ninshubur check` names the value in effect and the fraction it came from."""
+    from ninshubur.__main__ import main
+    (home / "policy.yaml").write_text("explorer:\n  trial_days: 7.5\n", encoding="utf-8")
+    main(["check"])
+    out = capsys.readouterr().out
+    assert "  in effect: explorer.trial_days 7 (7.5 rounded down; shipped 7)\n" in out, out
+    assert "note:" not in out
+
+
+def test_edge_value_a_fraction_on_a_decimal_key_is_not_called_rounded(home: Path):
+    (home / "policy.yaml").write_text("fetch:\n  request_deadline_s: 0.5\n  max_hops: 1.9\n", encoding="utf-8")
+    p = Policy.load(home)
+    assert p.get("fetch", "request_deadline_s") == 0.5
+    assert any(t.startswith("fetch.request_deadline_s 0.5 (shipped ") for t in p.tightened), p.tightened
+    assert any(t.startswith("fetch.max_hops 1 (1.9 rounded down; shipped 2)") for t in p.tightened), p.tightened

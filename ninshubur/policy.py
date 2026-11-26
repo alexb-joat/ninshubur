@@ -325,11 +325,19 @@ def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml
 
     Raises PolicyError, naming each key, ``where`` and the fix, when a tighter value is outside its key's range
     (``RANGES``): the code would break on it or read it as no limit, so nothing runs until it is fixed."""
+    merged, notes, _ = _merge(shipped, user, where)
+    return merged, notes
+
+
+def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str], dict[tuple[str, ...], Any]]:
+    """``merge_tightening`` plus ``rounded``: the user's own value for each whole-number key whose fraction was
+    taken rounded toward zero, so ``ninshubur check`` can say so even when the result equals the shipped value."""
     merged = yaml.safe_load(yaml.safe_dump(shipped))  # deep copy via YAML round trip
     notes: list[str] = []
     refused: list[str] = []
+    rounded: dict[tuple[str, ...], Any] = {}
     if not user:
-        return merged, notes
+        return merged, notes, rounded
     if not isinstance(user, dict):
         raise PolicyError("user policy must be a mapping")
     for path, uval in _flatten(user).items():
@@ -358,6 +366,8 @@ def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml
                                f"Set it to {rng.fix(v)}, or delete the line to keep the shipped {sval!r}")
                 continue
             _set(merged, path, v)
+            if v != float(uval):
+                rounded[path] = uval
             continue
         try:
             if rule == "union":
@@ -372,7 +382,7 @@ def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml
         raise PolicyError(refused[0])
     if refused:
         raise PolicyError(f"{len(refused)} values in {where} are outside their range:\n  " + "\n  ".join(refused))
-    return merged, notes
+    return merged, notes, rounded
 
 
 def _number(path: tuple[str, ...], sval: Any, u: float) -> int | float:
@@ -400,11 +410,18 @@ def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None
     return None
 
 
-def tightened(shipped: dict, merged: dict) -> list[str]:
-    """One line per key whose value in effect differs from the shipped one: what a user policy changed."""
+def tightened(shipped: dict, merged: dict, rounded: dict[tuple[str, ...], Any] | None = None) -> list[str]:
+    """One line per key whose value in effect differs from the shipped one: what a user policy changed. A key in
+    ``rounded`` (its user value, from ``_merge``) always gets a line, naming the fraction the code reads as a
+    whole number: ``explorer.trial_days 7 (7.5 rounded down; shipped 7)``."""
     out = []
+    rounded = rounded or {}
     for p, v in _flatten(merged).items():
         s = _get(shipped, p)
+        if p in rounded:
+            u = rounded[p]
+            out.append(f"{'.'.join(p)} {v!r} ({u!r} rounded {'toward zero' if float(u) < 0 else 'down'}; shipped {s!r})")
+            continue
         if isinstance(v, list) and isinstance(s, list):
             added, dropped = [x for x in v if x not in s], [x for x in s if x not in v]
             if added or dropped:
@@ -533,8 +550,8 @@ class Policy:
                     user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
                 except (OSError, yaml.YAMLError) as e:
                     raise PolicyError(f"cannot load user policy {up}: {e}") from e
-        merged, notes = merge_tightening(base, user, str(Path(home or ".") / "policy.yaml"))
-        return cls(merged, notes, tightened(base, merged))
+        merged, notes, rounded = _merge(base, user, str(Path(home or ".") / "policy.yaml"))
+        return cls(merged, notes, tightened(base, merged, rounded))
 
     def _validate(self) -> None:
         for path in (("fetch", "denied_hosts"), ("admission", "tiers"), ("person_data", "allowed_fields"),
