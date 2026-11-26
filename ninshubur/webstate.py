@@ -206,6 +206,8 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
     have_db = sources is not None
     learn_n = len(settings["learnable"])
     changed = sum(1 for s in settings["learnable"] if s["source"] == "overlay")
+    no_ladder = ("Linux only" if explorer and not explorer.get("available") else
+                 "not run yet" if explorer and not explorer.get("present") else "cannot be read")
     ex_bytes = (explorer or {}).get("bytes_24h")
     ex_cap = (explorer or {}).get("bytes_cap")
     dash = "—"
@@ -227,13 +229,13 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
         ("S6", "Out", {"state": "calendar · exports", "bytes": dash, "taint": dash, "settings": dash}),
     ]
     e_line = [
-        ("E1", "Candidates", {"state": n(lad.get("candidate")) if lad else "cannot be read", "bytes": dash, "taint": dash, "settings": dash}),
-        ("E2", "Probed", {"state": n(lad.get("probed")) if lad else "cannot be read",
+        ("E1", "Candidates", {"state": n(lad.get("candidate")) if lad else no_ladder, "bytes": dash, "taint": dash, "settings": dash}),
+        ("E2", "Probed", {"state": n(lad.get("probed")) if lad else no_ladder,
                           "bytes": f"{_mb(ex_bytes)} of {_cap_mb(ex_cap)} in 24 h" if ex_bytes is not None else dash,
                           "taint": dash, "settings": dash}),
-        ("E3", "Trial", {"state": f"{n(lad.get('trial'))} sites" if lad else "cannot be read", "bytes": dash,
+        ("E3", "Trial", {"state": f"{n(lad.get('trial'))} sites" if lad else no_ladder, "bytes": dash,
                          "taint": f"stopped sites {n(lad.get('stopped'))}" if lad else dash, "settings": dash}),
-        ("E4", "Admitted", {"state": n(lad.get("admitted")) if lad else "cannot be read", "bytes": dash, "taint": dash, "settings": dash}),
+        ("E4", "Admitted", {"state": n(lad.get("admitted")) if lad else no_ladder, "bytes": dash, "taint": dash, "settings": dash}),
     ]
     return [{"code": c, "name": nm, "line": "S" if c[0] == "S" else "E", "lens": lens} for c, nm, lens in (*s_line, *e_line)]
 

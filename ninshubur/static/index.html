@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en" data-theme="{{theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta name="ninshubur-token" content="{{token}}">
+<meta name="ninshubur-parent" content="{{parent}}">
+<title>Ninshubur</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="hud" id="bar">
+  <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect class="lg-bg" x="2" y="2" width="28" height="28" rx="8"/><path class="lg-fg" d="M9 21l4-10 3 7 2-4 5 7"/></svg><div><span>Ninshubur</span><small>this machine · v{{version}}</small></div></div>
+</header>
+<div class="sub" id="sub">
+  <span class="crumb" id="crumb" hidden><a id="crumb-parent" target="_top" href="#">Nodes</a> › <b>Ninshubur</b></span>
+  <span class="st unk chip unk" id="pill-crawler">crawler: reading…</span>
+  <span class="st unk chip unk" id="pill-explorer">explorer: reading…</span>
+  <span class="sp"></span>
+  <span class="dim" id="lens-label">Lens</span>
+  <span class="lens" id="lens" role="group" aria-labelledby="lens-label"></span>
+  <span id="stopwrap"></span>
+</div>
+<div id="notices" role="status" aria-live="polite"></div>
+<main id="main">
+<section class="panel map" id="map" aria-labelledby="map-h">
+  <h2 id="map-h">The two lines · each stop has a code; its detail is the section with the same code below</h2>
+  <div class="mapscroll" tabindex="0" role="region" aria-label="The two lines, scrolls sideways on a narrow screen"><svg id="mapsvg" viewBox="0 0 1200 250" role="img" aria-label="Schematic of the source line and the explorer line"></svg></div>
+</section>
+<div class="grid">
+  <section class="panel" id="s1" aria-labelledby="s1-h">
+    <h2 id="s1-h"><span class="code">S1</span><span id="s1-title">Admitted sources</span></h2>
+    <div id="s1-body"><p class="empty">Reading the sources…</p></div>
+  </section>
+  <div class="side">
+    <section class="panel" id="budgets" aria-labelledby="bud-h">
+      <h2 id="bud-h"><span class="code">S2</span>Budgets today <span class="dim">(last 24 hours)</span></h2>
+      <div id="bud-body"><p class="empty">Reading the budgets…</p></div>
+    </section>
+    <section class="panel" id="e" aria-labelledby="e-h">
+      <h2 id="e-h"><span class="code">E</span>Explorer · open web, fenced</h2>
+      <div id="e-body"><p class="empty">Reading the explorer…</p></div>
+    </section>
+  </div>
+</div>
+<section class="panel full" id="s5" aria-labelledby="s5-h">
+  <h2 id="s5-h"><span class="code">S5</span><span id="s5-title">Rules · settings</span></h2>
+  <div id="s5-body"><p class="empty">Reading the settings…</p></div>
+</section>
+</main>
+<p class="foot" id="foot">Numbers are this machine's, read from its own data folder. This page changes nothing until you press a button and confirm.</p>
+<dialog id="dlg" aria-labelledby="dlg-h"><h3 id="dlg-h"></h3><div id="dlg-body"></div><div class="acts" id="dlg-acts"></div></dialog>
+</body>
+</html>

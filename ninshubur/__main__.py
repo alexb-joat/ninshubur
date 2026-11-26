@@ -135,6 +135,11 @@ def cmd_stop(args, app) -> int:
     return 0
 
 
+def cmd_serve(args, app) -> int:
+    from . import web
+    return web.run(args.port)
+
+
 def cmd_resume(args, app) -> int:
     home = data_home()
     note = control.read_stop(home)
@@ -1011,6 +1016,12 @@ def build_parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("resume", help="remove the global STOP file")
     rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
     rs.set_defaults(fn=cmd_resume, bare=True)
+    sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
+                        description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
+                                    "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "
+                                    "change a setting (each with a preview first). This machine only. See docs/USAGE.md.")
+    sv.add_argument("--port", type=int, help="default 8790, or the config key serve.port (8787 to 8789 belong to Trioditis and Lunete)")
+    sv.set_defaults(fn=cmd_serve, bare=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
     r.add_argument("--daemon", action="store_true")

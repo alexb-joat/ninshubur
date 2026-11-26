@@ -1,0 +1,298 @@
+"""``ninshubur serve``: Ninshubur's own page, a local web page that shows what the crawler is doing.
+
+Standard library only (``http.server``). The page is a few files under ``static/``; every number on it comes from one JSON,
+``GET /api/state``, built by ``webstate.build_state`` (the same builder as ``ninshubur status --json``), and the page draws
+every crawled string with ``textContent``, never as markup.
+
+The contract with anyone who frames the page (Lunete shows it inside its own frame):
+
+* it binds 127.0.0.1 only; the default port is 8790 (``--port`` or the config key ``serve.port``);
+* ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...}``;
+* the ``Content-Security-Policy`` header is ``default-src 'self'`` with no inline script, and ``frame-ancestors 'self'`` plus the
+  origins in the config key ``serve.frame_ancestors`` (default ``http://127.0.0.1:8788 http://localhost:8788``);
+* ``?parent=<URL>&theme=light|dark``: when the origin of ``parent`` is one of those origins the page drops its own top bar and
+  shows ``Nodes ›`` as a link to ``parent`` (``target="_top"``); otherwise it shows a small "Ninshubur" bar. ``theme`` wins over
+  the system's light or dark setting.
+
+What guards it: a Host check (only ``127.0.0.1:<port>`` and ``localhost:<port>``, so a web page that makes the browser talk to
+this port under another name, "DNS rebinding", gets nothing); no CORS headers, so no other page can read an answer; every POST
+needs the token that was made when the server started (it travels in the page's own HTML, which only this origin can read) and
+the page's own ``Origin``; and nothing here writes outside the data folder, through the same code the command line uses.
+"""
+from __future__ import annotations
+
+import hmac
+import html
+import json
+import secrets
+import sqlite3
+import sys
+import time
+from collections.abc import Callable
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import resources
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from . import __version__
+from .config import Config, ConfigError, load_config
+from .db import connect_readonly
+from .home import data_home
+from .policy import Policy, PolicyError
+from .webstate import build_state, clean
+
+DEFAULT_PORT = 8790
+DEFAULT_FRAME_ANCESTORS = ("http://127.0.0.1:8788", "http://localhost:8788")
+MAX_POST = 16 * 1024
+TOKEN_HEADER = "X-Ninshubur-Token"  # noqa: S105 - the name of a header, not a secret
+STATIC = {"/static/app.js": ("app.js", "text/javascript; charset=utf-8"), "/static/app.css": ("app.css", "text/css; charset=utf-8"),
+          "/favicon.svg": ("logo.svg", "image/svg+xml"), "/static/logo.svg": ("logo.svg", "image/svg+xml")}
+#: Write routes: path -> function(site, body) -> (status, json-able dict). Filled in by ``webwrites`` when it is imported.
+POST_ROUTES: dict[str, Callable] = {}
+
+
+# --- the contract's small pieces ----------------------------------------------------------------
+def origin_of(url: str) -> str | None:
+    """``scheme://host[:port]`` of an http(s) URL, or None. No user name, no IPv6 literal (WebKit rejects one in a CSP source
+    list), nothing that could carry a second CSP source or a directive."""
+    try:
+        sp = urlsplit(url.strip())
+        port = sp.port
+    except ValueError:
+        return None
+    host = sp.hostname or ""
+    if sp.scheme not in ("http", "https") or not host or ":" in host or sp.username or sp.password:
+        return None
+    if not all(c.isalnum() or c in ".-" for c in host):
+        return None
+    return f"{sp.scheme}://{host}" + (f":{port}" if port else "")
+
+
+def parse_frame_ancestors(value) -> tuple[tuple[str, ...], list[str]]:
+    """The config value (a list or a space-separated string) as clean origins, plus what was dropped and why."""
+    if value is None:
+        return DEFAULT_FRAME_ANCESTORS, []
+    items = value.split() if isinstance(value, str) else list(value) if isinstance(value, (list, tuple)) else None
+    if items is None:
+        return DEFAULT_FRAME_ANCESTORS, ["serve.frame_ancestors must be a list of origins like http://127.0.0.1:8788; using the default"]
+    good, problems = [], []
+    for it in items:
+        o = origin_of(str(it)) if isinstance(it, str) else None
+        if o is None or o != it.rstrip("/"):
+            problems.append(f"serve.frame_ancestors: {str(it)[:60]!r} is not an origin like http://127.0.0.1:8788 (scheme, host, port; nothing else); left out")
+        elif o not in good:
+            good.append(o)
+    return tuple(good), problems
+
+
+def csp(frame_ancestors: tuple[str, ...]) -> str:
+    """No inline script and no inline style: the page is files under ``static/``, so an injected tag or handler cannot run."""
+    return ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+            "base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors " + " ".join(("'self'", *frame_ancestors)))
+
+
+def framed_parent(query: str, frame_ancestors: tuple[str, ...]) -> str:
+    """The ``parent`` URL when its origin may frame this page (then the page links back to it), else ""."""
+    raw = (parse_qs(query).get("parent") or [""])[0]
+    if not raw or len(raw) > 2000 or origin_of(raw) not in frame_ancestors:
+        return ""
+    return urlsplit(raw)._replace(fragment="").geturl()
+
+
+def theme_of(query: str) -> str:
+    t = (parse_qs(query).get("theme") or [""])[0]
+    return t if t in ("light", "dark") else ""
+
+
+def json_bytes(obj) -> bytes:
+    """JSON that stays JSON wherever it ends up: ``<``, ``>`` and ``&`` are written as escapes, so a crawled ``<script>``
+    is never a tag even to a reader that wrongly treats the answer as HTML."""
+    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8")
+
+
+def read_state(home: Path, now: float) -> dict:
+    """The page's state: the same builder as ``ninshubur status --json``, over a read-only connection."""
+    policy = Policy.load(home)
+    cfg = load_config(home, policy=policy, quiet_overlay=True)
+    tz = str(cfg.get("timezone", default="UTC"))
+    try:
+        ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError):
+        tz = "UTC"
+    try:
+        conn = connect_readonly(home)
+    except (FileNotFoundError, sqlite3.Error):
+        conn = None
+    try:
+        return build_state(home, policy, cfg, conn, now, tz=tz)
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def serve_settings(home: Path) -> tuple[int | None, tuple[str, ...], list[str]]:
+    """``serve.port`` and ``serve.frame_ancestors`` from the config (defaults when it can't be read), plus what to warn about."""
+    try:
+        cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
+    except (PolicyError, ConfigError, OSError) as e:
+        return None, DEFAULT_FRAME_ANCESTORS, [f"the config could not be read ({clean(e, 120)}); serving with the default port and frame origins"]
+    return _serve_keys(cfg)
+
+
+def _serve_keys(cfg: Config) -> tuple[int | None, tuple[str, ...], list[str]]:
+    problems: list[str] = []
+    port = cfg.get("serve", "port")
+    if port is not None and not (type(port) is int and 1024 <= port <= 65535):
+        problems.append("serve.port must be a whole number from 1024 to 65535; using the default")
+        port = None
+    anc, more = parse_frame_ancestors(cfg.get("serve", "frame_ancestors"))
+    return port, anc, problems + more
+
+
+# --- the server ---------------------------------------------------------------------------------
+class Site(ThreadingHTTPServer):
+    """One server, one data folder, one token. ``port=0`` takes a free port (tests)."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, home: Path, port: int = DEFAULT_PORT, frame_ancestors: tuple[str, ...] = DEFAULT_FRAME_ANCESTORS, *,
+                 now: Callable[[], float] = time.time, token: str | None = None):
+        super().__init__(("127.0.0.1", port), _Handler)
+        self.home = Path(home)
+        self.now = now
+        self.frame_ancestors = tuple(frame_ancestors)
+        self.token = token or secrets.token_urlsafe(24)
+        self.port = self.server_address[1]
+        self.allowed_hosts = {f"127.0.0.1:{self.port}", f"localhost:{self.port}"}
+        self.allowed_origins = {"http://" + h for h in self.allowed_hosts}
+        self.policy_header = csp(self.frame_ancestors)
+        pkg = resources.files("ninshubur").joinpath("static")
+        self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
+        self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
+
+    def render_index(self, query: str) -> bytes:
+        parent = framed_parent(query, self.frame_ancestors)
+        page = (self.index.replace("{{token}}", self.token).replace("{{parent}}", html.escape(parent, quote=True))
+                .replace("{{theme}}", theme_of(query)).replace("{{version}}", html.escape(__version__, quote=True)))
+        return page.encode("utf-8")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: Site
+    server_version = "ninshubur"
+    sys_version = ""
+    timeout = 30  # a half-open local connection cannot hold a thread forever
+
+    def log_message(self, *args) -> None:  # keep the terminal quiet
+        pass
+
+    # -- answering ----------------------------------------------------------------------------
+    def _send(self, status: int, ctype: str, body: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", self.server.policy_header)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, status: int = 200) -> None:
+        self._send(status, "application/json; charset=utf-8", json_bytes(obj))
+
+    def _foreign_host(self) -> bool:
+        if self.headers.get("Host", "") in self.server.allowed_hosts:
+            return False
+        self._json({"error": "this page answers only to 127.0.0.1 and localhost on its own port"}, HTTPStatus.MISDIRECTED_REQUEST)
+        return True
+
+    # -- GET ----------------------------------------------------------------------------------
+    def do_GET(self) -> None:
+        if self._foreign_host():
+            return
+        sp = urlsplit(self.path)
+        site = self.server
+        if sp.path == "/":
+            return self._send(200, "text/html; charset=utf-8", site.render_index(sp.query))
+        if sp.path == "/healthz":
+            return self._json({"ok": True, "name": "ninshubur", "version": __version__})
+        if sp.path == "/api/state":
+            try:
+                return self._json(read_state(site.home, site.now()))
+            except (PolicyError, ConfigError) as e:
+                return self._json({"error": "the policy or config could not be read", "detail": clean(e, 300)}, HTTPStatus.SERVICE_UNAVAILABLE)
+            except Exception as e:  # noqa: BLE001 - the page says plainly that it could not read, and what kind of failure it was
+                return self._json({"error": "the state could not be read", "detail": type(e).__name__}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        if sp.path in site.files:
+            body, ctype = site.files[sp.path]
+            return self._send(200, ctype, body)
+        self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+
+    do_HEAD = do_GET
+
+    # -- POST: Host, Origin, token, JSON, size; only then the route ---------------------------
+    def do_POST(self) -> None:
+        site = self.server
+        if self._foreign_host():
+            return
+        if self.headers.get("Origin") not in site.allowed_origins:
+            return self._json({"error": "a write must come from this page itself"}, HTTPStatus.FORBIDDEN)
+        if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, "").encode(), site.token.encode()):
+            return self._json({"error": "missing or wrong token: reload the page"}, HTTPStatus.FORBIDDEN)
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+            return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
+        length = self.headers.get("Content-Length", "")
+        if not length.isdigit() or int(length) > MAX_POST:
+            return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        try:
+            body = json.loads(self.rfile.read(int(length)) or b"{}")
+        except ValueError:
+            return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
+        route = POST_ROUTES.get(urlsplit(self.path).path)
+        if route is None or not isinstance(body, dict):
+            return self._json({"error": "no such action"}, HTTPStatus.NOT_FOUND)
+        try:
+            status, out = route(site, body)
+        except Exception as e:  # noqa: BLE001 - a failed write says so, and nothing more than the kind of failure
+            return self._json({"error": "the action failed", "detail": type(e).__name__}, HTTPStatus.INTERNAL_SERVER_ERROR)
+        self._json(out, status)
+
+    def _not_allowed(self) -> None:
+        if self._foreign_host():
+            return
+        self._json({"error": "method not allowed"}, HTTPStatus.METHOD_NOT_ALLOWED)
+
+    do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
+
+
+# --- the command --------------------------------------------------------------------------------
+def run(port: int | None = None) -> int:
+    """``ninshubur serve``: bind 127.0.0.1 and answer until Ctrl+C. Nothing is created or changed in the data folder."""
+    if port is not None and not 1024 <= port <= 65535:
+        print("--port must be a whole number from 1024 to 65535", file=sys.stderr)
+        return 2
+    home = data_home()
+    cfg_port, ancestors, problems = serve_settings(home)
+    for p in problems:
+        print(f"warning: {p}", file=sys.stderr)
+    want = port or cfg_port or DEFAULT_PORT
+    try:
+        site = Site(home, want, ancestors)
+    except OSError as e:
+        print(f"cannot listen on 127.0.0.1:{want}: {e.strerror or e}. Pick another with `ninshubur serve --port N` or the config key serve.port "
+              "(8787 to 8789 belong to Trioditis and Lunete).", file=sys.stderr)
+        return 2
+    print(f"Ninshubur page: http://127.0.0.1:{site.port}/   (this machine only; data folder {home}; Ctrl+C stops it)")
+    try:
+        site.serve_forever()
+    except KeyboardInterrupt:
+        print("stopped")
+    finally:
+        site.server_close()
+    return 0

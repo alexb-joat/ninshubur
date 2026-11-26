@@ -110,8 +110,9 @@ def test_an_empty_data_folder_says_what_it_cannot_read_and_makes_nothing(home):
     assert snapshot(home) == before, "reading an empty folder must not create a database or a folder"
     assert state["sources"] is None and state["budgets"] is None and state["totals"] is None
     assert any("main database" in g for g in state["gaps"])
-    assert all(s["lens"]["state"] in ("cannot be read",) or s["code"] == "S6" or "—" in s["lens"]["state"] or s["code"] in ("S4", "S5")
-               for s in state["stops"])  # nothing is filled with an example value
+    unread = ("cannot be read", "not run yet", "Linux only")
+    # nothing is filled with an example value
+    assert all(s["lens"]["state"] in unread or s["code"] == "S6" or "—" in s["lens"]["state"] or s["code"] in ("S4", "S5") for s in state["stops"])
     assert state["crawler"]["state"] == "unknown"
     json.dumps(state)
 
