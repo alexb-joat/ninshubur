@@ -8,6 +8,7 @@ can happen because no ``Policy`` object exists.
 from __future__ import annotations
 
 import ipaddress
+import math
 import re
 import time
 from collections.abc import Iterable
@@ -47,6 +48,7 @@ class Check:
 
 
 # --- merge rules ------------------------------------------------------------------------
+_TIERS = ("0", "1", "2", "3")  # admission.tiers keys as paths spell them (the YAML has them as numbers)
 # path -> how the user value combines with the shipped value. Anything not listed here is
 # read-only for the user policy.
 MERGE_RULES: dict[tuple[str, ...], str] = {
@@ -78,14 +80,6 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("explorer", "year_min"): "max",
     ("explorer", "years_ahead"): "min",
     ("explorer", "content_types"): "intersection",
-    ("explorer", "max_hops"): "min",
-    ("explorer", "links_per_page"): "min",
-    ("explorer", "trial_pages_per_day"): "min",
-    ("explorer", "trial_days"): "max",
-    ("explorer", "trial_clean_fetches"): "max",
-    ("explorer", "trial_min_clean"): "max",
-    ("explorer", "admitted_stale_days"): "min",
-    ("explorer", "content_shift_bits"): "min",
     ("explorer", "parser_memory_mb"): "min",
     ("explorer", "parser_cpu_s"): "min",
     ("explorer", "parser_timeout_s"): "min",
@@ -94,6 +88,8 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("explorer", "probe_tries"): "min",
     ("explorer", "disk_quota_bytes"): "min",
     ("admission", "min_field_validity"): "max",
+    **{("admission", "tiers", t, "review_every_days"): "min" for t in _TIERS},  # a source reviewed more often
+    **{("admission", "tiers", t, "confidence_cap"): "min" for t in _TIERS},     # less certainty a tier can claim
     ("reputation", "suspect_below"): "max",
     ("reputation", "quarantine_below"): "max",
     ("reputation", "taint_events_24h"): "min",
@@ -107,9 +103,15 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("person_data", "forbidden_fields"): "union",
     ("legal_basis", "allowed"): "intersection",
     ("retention", "months"): "min",
+    ("retention", "sweep_every_s"): "min",
     ("retention", "snapshots_days"): "min",
     ("retention", "quarantine_days"): "min",
     ("corroboration", "value_usd"): "min",
+}
+# The lowest value a "min" key may take, and why: tighter than this stops being a limit and starts being load.
+FLOORS: dict[tuple[str, ...], tuple[float, str]] = {
+    ("retention", "sweep_every_s"): (60, "the sweep runs from the daemon's tick, 30 s by default, so under a minute "
+                                         "it would run on almost every tick"),
 }
 # Booleans that are "safe" when true: the user may set them true, never false.
 TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
@@ -123,7 +125,6 @@ TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
     ("person_data", "social", "skip_no_unauthenticated_label"),
     ("person_data", "llm", "require_local"),
 })
-_TIERS = ("0", "1", "2", "3")
 _SCORING = "a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below"
 # Shipped keys a user policy may not change, each with the reason a note gives when one tries. Every shipped key is
 # in MERGE_RULES, TRUE_ONLY or here (tests/test_policy.py holds it to that), so a new key needs a decision.
@@ -136,13 +137,10 @@ FIXED: dict[tuple[str, ...], str] = {
                                             "ninshubur/config.py, so an entry added here would add no check",
     ("person_data", "location_granularity"): "no code reads it; to keep no city, leave office_city out of "
                                              "person_data.allowed_fields",
-    ("retention", "sweep_every_s"): "not yet tightenable",
     **{("admission", "tiers", t, "name"): "a label in output, not a limit" for t in _TIERS},
     **{("admission", "tiers", t, "reputation"): "the tier's starting reputation, which scales every reputation step; "
                                                 "a scoring parameter, not a limit" for t in _TIERS},
     **{("admission", "tiers", t, "value_factor"): "a weight in the value estimate, not a limit" for t in _TIERS},
-    **{("admission", "tiers", t, "review_every_days"): "not yet tightenable" for t in _TIERS},
-    **{("admission", "tiers", t, "confidence_cap"): "not yet tightenable" for t in _TIERS},
     ("reputation", "parse_ok"): _SCORING,
     ("reputation", "cap_above_default"): _SCORING,
     ("reputation", "schema_drift"): _SCORING,
@@ -172,20 +170,25 @@ def undecided_keys(shipped: dict) -> list[str]:
             if p not in MERGE_RULES and p not in TRUE_ONLY and not str(FIXED.get(p, "")).strip()]
 
 
+def _key(d: dict, k: str) -> Any:
+    """The key of ``d`` that path element ``k`` names: ``"0"`` finds the YAML's numeric tier key 0."""
+    return k if k in d else next((x for x in d if str(x) == k), k)
+
+
 def _get(d: dict, path: tuple[str, ...]) -> Any:
     cur: Any = d
     for k in path:
-        if not isinstance(cur, dict) or k not in cur:
+        if not isinstance(cur, dict) or _key(cur, k) not in cur:
             return None
-        cur = cur[k]
+        cur = cur[_key(cur, k)]
     return cur
 
 
 def _set(d: dict, path: tuple[str, ...], value: Any) -> None:
     cur = d
     for k in path[:-1]:
-        cur = cur.setdefault(k, {})
-    cur[path[-1]] = value
+        cur = cur.setdefault(_key(cur, k), {})
+    cur[_key(cur, path[-1])] = value
 
 
 def _as_list(v: Any) -> list:
@@ -215,26 +218,59 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
             continue
         rule = MERGE_RULES.get(path)
         if rule is None:
-            notes.append(f"ignored {key}: {FIXED.get(path, 'not tightenable by the user policy')}")
+            why = "not a key of the shipped policy" if sval is None else FIXED.get(path, "not tightenable by the user policy")
+            notes.append(f"ignored {key}: {why}")
+            continue
+        if rule in ("min", "max"):
+            why = _bound(path, rule, sval, uval)
+            if why:
+                notes.append(f"ignored {key}: {why}")
+            else:
+                _set(merged, path, type(sval)(float(uval)))
             continue
         try:
             if rule == "union":
                 _set(merged, path, sorted(set(map(str, _as_list(sval))) | set(map(str, _as_list(uval)))))
             elif rule == "intersection":
                 _set(merged, path, [x for x in _as_list(sval) if x in set(map(str, _as_list(uval)))])
-            elif rule == "min":
-                if sval is None or float(uval) <= float(sval):
-                    _set(merged, path, type(sval)(uval) if sval is not None else uval)
-                else:
-                    notes.append(f"ignored {key}: {uval!r} would loosen {sval!r}")
-            elif rule == "max":
-                if sval is None or float(uval) >= float(sval):
-                    _set(merged, path, type(sval)(uval) if sval is not None else uval)
-                else:
-                    notes.append(f"ignored {key}: {uval!r} would loosen {sval!r}")
         except (TypeError, ValueError) as e:
             notes.append(f"ignored {key}: bad value ({e})")
     return merged, notes
+
+
+def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None:
+    """Why a user value for a "min" or "max" key is not taken, or None when it is tighter and sound."""
+    if sval is None or isinstance(sval, bool) or not isinstance(sval, (int, float)):
+        return "the shipped policy has no number to compare it with"  # never guess what the floor would be
+    if isinstance(uval, bool) or not isinstance(uval, (int, float, str)):
+        return f"{uval!r} is not a number"
+    try:
+        u = float(uval)
+    except ValueError:
+        return f"{uval!r} is not a number"
+    if not math.isfinite(u):
+        return f"{uval!r} is not a finite number"
+    if rule == "min" and u > float(sval) or rule == "max" and u < float(sval):
+        return f"{uval!r} would loosen {sval!r}"
+    floor = FLOORS.get(path)
+    if floor and u < floor[0]:
+        return f"{uval!r} is below the floor of {floor[0]:g}: {floor[1]}"
+    return None
+
+
+def tightened(shipped: dict, merged: dict) -> list[str]:
+    """One line per key whose value in effect differs from the shipped one: what a user policy changed."""
+    out = []
+    for p, v in _flatten(merged).items():
+        s = _get(shipped, p)
+        if isinstance(v, list) and isinstance(s, list):
+            added, dropped = [x for x in v if x not in s], [x for x in s if x not in v]
+            if added or dropped:
+                out.append(f"{'.'.join(p)}" + (f" adds {', '.join(map(str, added))}" if added else "")
+                           + (";" if added and dropped else "") + (f" drops {', '.join(map(str, dropped))}" if dropped else ""))
+        elif v != s:
+            out.append(f"{'.'.join(p)} {v!r} (shipped {s!r})")
+    return out
 
 
 # --- URL and host checks --------------------------------------------------------------------
@@ -327,9 +363,10 @@ def _parse_day(v: Any) -> float | None:
 
 
 class Policy:
-    def __init__(self, data: dict, notes: Iterable[str] = ()):
+    def __init__(self, data: dict, notes: Iterable[str] = (), tightened: Iterable[str] = ()):
         self.data = data
         self.notes = list(notes)
+        self.tightened = list(tightened)  # "key value (shipped value)" for each key the user policy changed
         self._validate()
         self.denied_hosts: frozenset[str] = frozenset(h.lower() for h in _as_list(_get(data, ("fetch", "denied_hosts"))))
         self.allowed_person_fields: frozenset[str] = frozenset(_as_list(_get(data, ("person_data", "allowed_fields"))))
@@ -355,7 +392,7 @@ class Policy:
                 except (OSError, yaml.YAMLError) as e:
                     raise PolicyError(f"cannot load user policy {up}: {e}") from e
         merged, notes = merge_tightening(base, user)
-        return cls(merged, notes)
+        return cls(merged, notes, tightened(base, merged))
 
     def _validate(self) -> None:
         for path in (("fetch", "denied_hosts"), ("admission", "tiers"), ("person_data", "allowed_fields"),
