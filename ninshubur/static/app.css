@@ -95,7 +95,7 @@ dialog .chg{font-family:var(--mono);font-size:12.5px;background:var(--panel);bor
   .t.stack,.t.stack tbody,.t.stack tr,.t.stack td{display:block;width:100%}
   .t.stack tr{border:1px solid var(--line);border-radius:8px;margin:8px 0;padding:4px 8px;background:var(--surface)}
   .t.stack tr.hot{background:var(--warnbg)}.t.stack tr.hot td{background:none}
-  .t.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;white-space:normal;text-align:right}
+  .t.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;white-space:normal;text-align:right;min-width:0}
   .t.stack td::before{content:attr(data-label);color:var(--ink2);text-align:left;flex:none}
   .t.stack td.n{text-align:right}.t.stack td[data-label=""]::before,.t.stack td:not([data-label])::before{content:none}
   .t.stack td.w{display:block;text-align:left}.t.stack td.w::before{display:block;margin-bottom:2px}

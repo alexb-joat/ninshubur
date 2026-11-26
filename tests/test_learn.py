@@ -275,7 +275,7 @@ def test_propose_without_a_database_says_so_and_creates_none(home, cli):
     write_config(home, sources={})
     before = tree(home)
     code, out, _ = cli("settings", "propose")
-    assert code == 0 and "no database yet" in out and "0 proposal(s)" in out
+    assert code == 0 and "no database yet" in out and "0 proposals: a key needs 5 decisions" in out
     assert tree(home) == before and not (home / "ninshubur.db").exists()
 
 
@@ -284,5 +284,38 @@ def test_propose_reports_an_unreadable_database_plainly(home, cli):
     (home / "ninshubur.db").write_bytes(b"not a database at all")
     before = tree(home)
     code, out, _ = cli("settings", "propose")
-    assert code == 1 and "cannot be read" in out and "0 proposal(s)" in out
+    assert code == 1 and "cannot be read" in out and "0 proposals:" in out
     assert tree(home) == before
+
+
+def test_a_half_minute_median_rounds_up_as_a_person_would(desk):
+    for m in (9, 10, 11, 12, 10, 11):
+        desk.done("service_request_lead", "none", m)   # default 10; median 10.5 -> 11 (Python's round() would give 10)
+    p = desk.report()["costs.minutes.service_request_lead"]
+    assert p.counts["median"] == 10.5 and p.status == "proposal" and p.proposed == 11
+
+
+def test_a_target_that_only_rounds_to_the_current_value_says_so(desk):
+    for m in (120, 120, 120, 121, 121, 121, 120, 120, 120, 121):
+        desk.done("cfp_submit", "none", m)             # default 120; median 120 exactly
+    assert desk.report()["costs.minutes.cfp_submit"].why.endswith("the current value already matches")
+    desk.done("cfp_submit", "none", 121)
+    desk.done("cfp_submit", "none", 121)
+    desk.done("cfp_submit", "none", 121)               # median 120.5 -> 121: a proposal, inside the step
+    assert desk.report()["costs.minutes.cfp_submit"].proposed == 121
+    desk.accepted("conference_prospecting", 6)
+    desk.dismissed("conference_prospecting", 5)        # 6 of 11 yes: x1.09 of 600 -> 654.55, a proposal
+    desk.dismissed("conference_prospecting", 1)        # 6 of 12: x1.00, exactly
+    q = desk.report()["base_value_usd.conference_prospecting"]
+    assert q.status == "steady" and q.why.endswith("the current value already matches")
+
+
+def test_decisions_on_a_kind_no_setting_covers_are_named_not_silently_dropped(desk, cli):
+    desk.accepted("conference_trip", 2)                # an older kind with no base value or minutes key
+    desk.close()
+    code, out, err = cli("settings", "propose")
+    assert code == 0, err
+    assert "decided on kinds no setting covers, so not counted: conference_trip 2" in out
+    assert "0 proposals: a key needs 5 decisions (accept, dismiss, done) before a number is proposed." in out
+    code, out, err = cli("settings", "propose", "--json")
+    assert json.loads(out)["uncovered"] == {"conference_trip": 2}

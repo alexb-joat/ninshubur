@@ -184,7 +184,7 @@ def _proposals(home: Path, conn: sqlite3.Connection | None, gaps: list[str]) -> 
     """What your recorded decisions suggest for each base value and minutes key (``learn.propose``; the same as
     ``ninshubur settings propose --json``). The ``why`` lines are counts written by learn.py, never crawled text."""
     out: dict = {"available": False, "problem": None, "decisions": None, "step": learn.STEP, "min_decisions": learn.MIN_DECISIONS,
-                 "keys": {}}
+                 "uncovered": {}, "keys": {}}
     if conn is None:
         out["problem"] = "the main database could not be opened, so your decisions cannot be read"
         return out
@@ -195,7 +195,7 @@ def _proposals(home: Path, conn: sqlite3.Connection | None, gaps: list[str]) -> 
         _gap(gaps, out["problem"])
         return out
     proposals = learn.propose(read_layers(home), decisions, read_audit(home))
-    out.update(available=True, decisions=len(decisions))
+    out.update(available=True, decisions=len(decisions), uncovered={clean(k, 60): n for k, n in learn.uncovered(decisions).items()})
     out["keys"] = {p.key: {"status": p.status, "proposed": p.proposed, "why": clean(p.why, 400), "preview": p.preview,
                            "since": p.since, "counts": p.counts} for p in proposals}
     return out

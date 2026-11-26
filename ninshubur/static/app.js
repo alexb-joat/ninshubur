@@ -353,14 +353,26 @@
       const n = Object.values(pr.keys).filter((k) => k.status === 'proposal').length;
       parts.push(h('b', null, n ? 'Your decisions suggest ' + n + (n === 1 ? ' change' : ' changes') : 'No change suggested by your decisions yet'),
         ' · from ' + n0(pr.decisions) + (pr.decisions === 1 ? ' recorded decision' : ' recorded decisions') + ' (accept, dismiss, done); at most ' +
-        Math.round(pr.step * 100) + '% a round, ' + pr.min_decisions + ' decisions per key. Preview fills the box below; nothing changes until you apply.');
+        Math.round(pr.step * 100) + '% a round, ' + pr.min_decisions + ' decisions per key.' +
+        (n ? ' Preview fills the box below; nothing changes until you apply.' : ''));
+      const un = Object.entries(pr.uncovered || {});
+      if (un.length) {
+        const total = un.reduce((a, [, c]) => a + c, 0);
+        parts.push(' ' + total + (total === 1 ? ' suggestion' : ' suggestions') + ' decided on a kind no setting covers (' +
+          un.map(([k, c]) => k + ' ' + c).join(', ') + '), so not counted.');
+      }
     }
     if (ex) {
       parts.push(h('br'), ex.problem ? [st('warn', 'Exploring off'), ' ', ex.problem]
-        : 'Exploring: ' + ex.count + ' of the ' + ex.listed + ' suggestions listed today come from below the cut (' + Math.round(ex.share * 100) + '% of ' + ex.top + ', rounded down), marked exploring.');
+        : ex.listed < ex.top
+          ? 'Exploring: every new suggestion is listed today (' + ex.listed + ' of up to ' + ex.top + '), so none comes from below the cut.'
+          : 'Exploring: ' + ex.count + ' of the ' + ex.listed + ' suggestions listed today come from below the cut (' + Math.round(ex.share * 100) + '% of ' + ex.top + ', rounded down), marked exploring.');
     }
     return h('p', { class: 'learn' }, parts);
   }
+
+  // a key may break after a dot on a phone (base_value_usd. / conference_prospecting), never inside a word
+  const dotted = (key) => key.split('.').flatMap((part, i, all) => (i < all.length - 1 ? [part + '.', h('wbr')] : [part]));
 
   let allSettings = false;
   let showAttempts = false;
@@ -368,10 +380,10 @@
     const set = d.settings;
     const changed = set.learnable.filter((x) => x.source === 'overlay').length;
     put($('s5-title'), 'Rules · settings · ' + changed + (changed === 1 ? ' key changed' : ' keys changed') + ' by you · preview, then apply; every apply can be undone');
-    const proposed = (x) => !!x.proposal && x.proposal.status === 'proposal';
+    const proposed = (x) => !!x.proposal && (x.proposal.status === 'proposal' || x.proposal.status === 'held');
     const rows = allSettings ? set.learnable : set.learnable.filter((x, i) => x.source !== 'default' || proposed(x) || i < 3);
     const bounds = (x) => x.min + ' to ' + x.max;
-    const body = rows.map((x) => h('tr', null, h('td', { class: 'mono', 'data-label': 'Key' }, x.key),
+    const body = rows.map((x) => h('tr', null, h('td', { class: 'mono', 'data-label': 'Key' }, dotted(x.key)),
       h('td', { class: 'n', 'data-label': 'Value' }, window.NinshuburWrites ? window.NinshuburWrites.valueCell(x, d) : String(x.value)), h('td', { 'data-label': 'From' }, x.source),
       h('td', { class: 'sug', 'data-label': 'Your decisions' }, suggestion(x)),
       h('td', { 'data-label': 'Bounds' }, bounds(x)), h('td', { class: 'w', 'data-label': 'Meaning' }, x.meaning)));

@@ -147,8 +147,13 @@ def stepped(setting: Setting, current: float, target: float) -> int | None:
     hi = math.floor(min(setting.maximum, current * (1 + STEP)) + 1e-9)
     if lo > hi:
         return None
-    value = min(max(round(target), lo), hi)
+    value = min(max(whole(target), lo), hi)
     return None if value == current else value
+
+
+def whole(x: float) -> int:
+    """The nearest whole number, halves up (10.5 -> 11), the way a person rounds; Python's round() would give 10."""
+    return math.floor(x + 0.5)
 
 
 def _pct(a: float, b: float) -> str:
@@ -198,16 +203,16 @@ def propose_one(setting: Setting, layers: Layers, decisions: list[Decision], sta
         p.why = f"median of the {len(logged)} done with minutes logged: {_fmt(median)} min"
     new = stepped(setting, current, p.target)
     if new is None:
-        if round(p.target) == current:
+        if whole(p.target) == current:
             p.status = "steady"
-            p.why += "; the current value already matches"
+            p.why += "; the current value already matches" if p.target == current else "; that rounds to the current value"
         else:
             p.status = "held"
             p.why += (f"; a step of at most {STEP:.0%} from {_fmt(current)} cannot reach another whole number, so set it by hand "
                       f"with `ninshubur settings apply` if you agree")
         return p
     p.status, p.proposed = "proposal", new
-    if round(p.target) != new:
+    if whole(p.target) != new:
         at_step = new in (math.floor(current * (1 + STEP) + 1e-9), math.ceil(current * (1 - STEP) - 1e-9))
         p.why += f"; held to {STEP:.0%} by the step limit" if at_step else "; held to the setting's bounds"
     p.preview = f"ninshubur settings preview {setting.key}={new}"
@@ -225,17 +230,28 @@ class Report:
     proposals: list[Proposal]
     problem: str | None       # the decisions could not be read (None when they could)
     decisions: int            # how many decision rows were read
+    uncovered: dict[str, int] = field(default_factory=dict)   # kind -> suggestions decided on that no candidate key covers
 
     def to_json(self) -> dict:
         return {"method": {"step": STEP, "min_decisions": MIN_DECISIONS, "source": "feedback"},
-                "problem": self.problem, "decisions": self.decisions,
+                "problem": self.problem, "decisions": self.decisions, "uncovered": self.uncovered,
                 "keys": [p.to_json() for p in self.proposals]}
+
+
+def uncovered(decisions: list[Decision]) -> dict[str, int]:
+    """Suggestions decided on, per kind, for the kinds no base value or minutes key covers (an older or newer kind)."""
+    covered = {s.path[-1] for s in candidates()}
+    out: dict[str, set[int]] = {}
+    for d in decisions:
+        if d.kind not in covered:
+            out.setdefault(d.kind, set()).add(d.suggestion_id)
+    return {k: len(v) for k, v in sorted(out.items())}
 
 
 def report(home: Path) -> Report:
     """Read the decisions, the layers and the audit log of ``home`` (read-only) and propose."""
     decisions, problem = read_decisions(home)
-    return Report(propose(read_layers(home), decisions, read_audit(home)), problem, len(decisions))
+    return Report(propose(read_layers(home), decisions, read_audit(home)), problem, len(decisions), uncovered(decisions))
 
 
 # --- output --------------------------------------------------------------------------------------
@@ -247,7 +263,7 @@ def render(rep: Report) -> str:
     if rep.problem:
         lines.append(f"note: {rep.problem}")
     shown = sorted(rep.proposals, key=lambda p: ORDER[p.status])
-    silent = [p for p in shown if p.status == "too_few" and not any(p.counts.values())]
+    silent = [p for p in shown if p.status == "too_few" and not any(p.counts.values()) and not p.since]
     for p in shown:
         if p in silent:
             continue
@@ -260,6 +276,11 @@ def render(rep: Report) -> str:
             lines.append(f"    preview: {p.preview}")
     if silent:
         lines.append(f"{len(silent)} more key(s) have no decisions yet: " + ", ".join(p.key for p in silent))
+    if rep.uncovered:
+        lines.append("decided on kinds no setting covers, so not counted: " + ", ".join(f"{k} {n}" for k, n in rep.uncovered.items()))
     n = sum(p.status == "proposal" for p in rep.proposals)
-    lines.append(f"{n} proposal(s). Preview one with the line under it; apply with `ninshubur settings apply KEY=VALUE --yes`.")
+    if n:
+        lines.append(f"{n} proposal(s). Preview one with the line under it; apply with `ninshubur settings apply KEY=VALUE --yes`.")
+    else:
+        lines.append(f"0 proposals: a key needs {MIN_DECISIONS} decisions (accept, dismiss, done) before a number is proposed.")
     return "\n".join(lines)

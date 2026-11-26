@@ -246,3 +246,11 @@ def test_proposals_without_a_database_say_so_and_propose_nothing(home):
     st = built(home)["settings"]
     assert st["proposals"]["available"] is False and "could not be opened" in st["proposals"]["problem"]
     assert all(r["proposal"] is None for r in st["learnable"])
+
+
+def test_decisions_on_a_kind_no_setting_covers_are_counted_out_loud_on_the_page(cli, home):
+    _decide(home, "conference_trip", 1)
+    pr = built(home)["settings"]["proposals"]
+    assert pr["decisions"] == 1 and pr["uncovered"] == {"conference_trip": 1}
+    app = (Path(__file__).resolve().parents[1] / "ninshubur" / "static" / "app.js").read_text(encoding="utf-8")
+    assert "' decided on a kind no setting covers ('" in app and "so none comes from below the cut." in app
