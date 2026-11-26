@@ -50,8 +50,9 @@ Every other key of the configuration is a **guardrail** key. It changes what is 
 `settings` shows it (with `list --all`) and never sets it: the `llm` block (endpoints, models, caps, the person-data
 rule), `sinks`, `sources` (with each source's trust block), `scheduler`, `retention_months`, `budgets.daily_bytes`,
 `user_agent`, `timezone`, `api`, and any key you added that is not in the table above. The policy (`policy.yaml` and the
-shipped floor) is a separate file that `settings` never reads or writes. To change a guardrail key, edit `config.yaml` by
-hand; its comments are yours.
+shipped floor) is a separate file that `settings` never reads or writes; `ninshubur check` refuses a number in it that is
+outside its key's range, and says when a fraction was rounded down (USAGE.md, "Your own policy"). To change a guardrail
+key, edit `config.yaml` by hand; its comments are yours.
 
 Two of the learnable keys do less than their group suggests, as of this build:
 

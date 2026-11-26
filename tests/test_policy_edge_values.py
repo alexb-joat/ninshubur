@@ -422,3 +422,18 @@ def test_edge_value_a_fraction_on_a_decimal_key_is_not_called_rounded(home: Path
     assert p.get("fetch", "request_deadline_s") == 0.5
     assert any(t.startswith("fetch.request_deadline_s 0.5 (shipped ") for t in p.tightened), p.tightened
     assert any(t.startswith("fetch.max_hops 1 (1.9 rounded down; shipped 2)") for t in p.tightened), p.tightened
+
+
+def test_edge_value_the_usage_guide_lists_every_range_other_than_0_or_more():
+    """docs/USAGE.md "Your own policy" names each key whose range is not "0 or more"; a range change shows up here."""
+    import re
+    doc = (Path(__file__).resolve().parent.parent / "docs" / "USAGE.md").read_text(encoding="utf-8")
+    table = doc.split("| Key | Range |\n|---|---|\n", 1)[1].split("\n\n", 1)[0]
+    listed = {}
+    for row in table.splitlines():
+        keys, rng = row.strip("|").split("|")
+        for k in re.findall(r"`([^`]+)`", keys):
+            listed[tuple(k.split("."))] = rng.strip().split(" (")[0]
+    want = {p: r.text().replace("a whole number, any number", "any whole number").replace("a whole number, ", "")
+            for p, r in RANGES.items() if not (r.lo == 0 and not r.above and r.hi is None)}
+    assert listed == want

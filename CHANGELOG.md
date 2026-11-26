@@ -10,16 +10,21 @@ heading and its date.
 
 - Your `policy.yaml` can make the retention sweep run more often (`retention.sweep_every_s`, shipped 3600, down to 60) and lower a tier's `admission.tiers.<n>.review_every_days` and `confidence_cap`.
 - `ninshubur check` lists each policy value your `policy.yaml` changed, beside the shipped value.
+- `ninshubur check` says when your `policy.yaml` gave a fraction to a key the code counts in whole numbers, and the number in effect: `in effect: explorer.trial_days 7 (7.5 rounded down; shipped 7)`. It used to round down without a word.
 - Your `policy.yaml` can add trust fields every source must carry (`admission.required_trust_fields`, for example `[contact]`); a source without one is refused when the config loads, with an error that names the source and the field. The shipped list is now the one source loading checks, `rate_limit` included.
 
 ### Changed
 
+- Every number your `policy.yaml` can tighten has a range of values its code reads as a limit. A value outside it (a negative count, a 0 the code reads as no limit) stops `ninshubur check` and every other command with exit code 3 and one line that names the key, the file, the range and the fix. `docs/USAGE.md` lists the ranges.
+- `retention.sweep_every_s` below 60 in your `policy.yaml` is refused with the fix, where it used to be ignored with a note.
 - A key your `policy.yaml` may not change is ignored with a note that says why (a tier name is a label, a reputation step is a scoring parameter, `fetch.follow_redirects` is read by no code), where it used to say only "not tightenable by the user policy". Every shipped key now has either a tightening rule or a written reason, and a test keeps new keys to that.
 
 ### Fixed
 
 - `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` were not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. The shipped policy now holds each at the value the explorer already used (`max_hops` 2, `trial_days` 7, and so on), so a tighter value is taken and a looser one is ignored with a note.
 - An entry that is not a name (a number, an empty string) in a list your `policy.yaml` adds to (`fetch.denied_hosts`, `person_data.forbidden_fields`, `admission.required_trust_fields`) was taken as text. It is ignored now, with a note.
+- `explorer.daily_bytes: 0` in your `policy.yaml` turned the explorer's daily byte cap off, and `explorer.links_per_page: -1` followed every link on a page but the last. Both are refused now, with other values that made every fetch fail and counted it against the site or source (a 0 byte cap, parser limit or request deadline).
+- A fraction in your `policy.yaml` on a key the code reads as a decimal is kept: `fetch.request_deadline_s: 0.5` used to become 0.
 - A number in your `policy.yaml` set to `true` counted as 1, and `.inf` on a whole-number key stopped Ninshubur from starting. Both are ignored now, with a note.
 
 ## 0.2.0 - 2026-11-26

@@ -569,7 +569,7 @@ effect immediately.
 
 `~/.ninshubur/policy.yaml` takes the keys of the shipped `ninshubur/policy.yaml` and may only tighten them:
 more denied hosts and forbidden fields; fewer allowed fields, sources, adapters and legal bases; smaller caps,
-deadlines and retention periods (`retention.sweep_every_s` no lower than 60); longer delays and higher
+deadlines and retention periods; longer delays and higher
 reputation and validity thresholds; a safety switch
 turned on, never off. A tier's `review_every_days` and `confidence_cap` can be lowered. The explorer's
 `max_hops`, `links_per_page` and `trial_pages_per_day` can be lowered, its trial made longer (`trial_days`,
@@ -591,6 +591,43 @@ policy    shipped + user tightening
   note: ignored explorer.trial_days: 3 would loosen 7
   note: ignored reputation.taint_high: a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below
 ```
+
+Each number your policy can tighten has a range: the values its code reads as a limit. Most counts, sizes,
+times and shares take 0 or more, and 0 is the strictest (`explorer.links_per_page: 0` follows no links). These
+keys differ. Below their floor the code reads no limit at all, or still does the work and then stops the
+site or quarantines the source for it; the refusal line gives each key's reason:
+
+| Key | Range |
+|---|---|
+| `explorer.daily_bytes`, `explorer.max_body_bytes`, `fetch.max_body_bytes_hard` | 1 or more |
+| `explorer.parser_memory_mb`, `explorer.parser_cpu_s` | 1 or more |
+| `explorer.tripwire_ssrf`, `reputation.taint_events_24h` | 1 or more |
+| `fetch.request_deadline_s`, `explorer.parser_timeout_s` | more than 0 |
+| `fetch.decompression_ratio_max` | 1 or more |
+| `fetch.per_host_rps_max` | 0.01 or more (the fetcher's own floor) |
+| `detectors.base64_run_min` | 50 or more (the scanner's own floor) |
+| `retention.sweep_every_s` | 60 or more |
+| `explorer.min_delay_s` | 0 to 86400 (a day) |
+| `explorer.year_min`, `explorer.years_ahead` | any whole number |
+
+A value outside its range stops `ninshubur check` and every other command, with exit code 3 and one line
+that names the key, the file, the range and the fix (the real line shows the full path of your file):
+
+```
+refusing to run: explorer.daily_bytes: 0 in ~/.ninshubur/policy.yaml is outside its range, a whole number, 1 or more (the fetcher reads 0 as no daily cap at all). Set it to 1 or more, or delete the line to keep the shipped 50000000
+```
+
+Fix the line or delete it; Ninshubur never falls back to the shipped value on its own. A key whose code
+counts in whole numbers takes a fraction rounded down (toward zero for a negative year offset), and
+`ninshubur check` says so, even when the result equals the shipped value:
+
+```
+policy    shipped + user tightening
+  in effect: explorer.links_per_page 0 (shipped 20)
+  in effect: explorer.trial_days 7 (7.5 rounded down; shipped 7)
+```
+
+The table of ranges, with a reason for each, is `RANGES` in `ninshubur/policy.py`.
 
 ## 8. Running it unattended
 
@@ -641,7 +678,8 @@ the same for a company and also removes its stored postings, signals and qualify
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
   records not seen for 12 months, snapshots older than 30 days and quarantine rows older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
-  `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60.
+  `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a
+  value below 60 is refused with the fix (section 7, "Your own policy").
 
 ## 9. Moving it to a shared machine
 
