@@ -1,0 +1,45 @@
+# EXAMPLE, not installed by anything: a systemd *user* unit that keeps Ninshubur's page (`ninshubur serve`) up.
+# The page is optional. The crawler (deploy/linux/install.sh) runs without it.
+#
+# To use it: copy this file to ~/.config/systemd/user/ninshubur-web.service, replace the two paths marked CHANGE
+# (the folder where you cloned Ninshubur, and your data folder if it is not ~/.ninshubur), then
+#   systemctl --user daemon-reload && systemctl --user enable --now ninshubur-web.service
+# and open http://127.0.0.1:8790/ . To remove it: systemctl --user disable --now ninshubur-web.service && rm the file.
+#
+# The page listens on 127.0.0.1 only. It writes to the data folder only when you press a button and confirm
+# (stop or resume fetching, pause or resume a source, close the explorer's breaker, apply or undo a setting),
+# so that folder is the one place this unit may write.
+[Unit]
+Description=Ninshubur page (this machine only)
+After=network.target
+
+[Service]
+Type=simple
+# CHANGE: the folder where you cloned Ninshubur (it holds .venv)
+WorkingDirectory=%h/ninshubur
+# CHANGE if your data folder is not ~/.ninshubur
+Environment=NINSHUBUR_HOME=%h/.ninshubur
+ExecStart=%h/ninshubur/.venv/bin/python -m ninshubur serve
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.ninshubur
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=default.target

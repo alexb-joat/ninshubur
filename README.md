@@ -77,7 +77,12 @@ ninshubur run                       # fetch due sources, rebuild suggestions
 ninshubur suggest --plan 45m        # best set for 45 minutes of human time
 ninshubur show 3 && ninshubur accept 3
 ninshubur status                    # health, held, quarantined, candidates
+ninshubur serve                     # its own page at http://127.0.0.1:8790/ (this machine only)
 ```
+
+## The page
+
+`ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (this machine only, port 8790): the crawler on or off, the two lines the data travels (admitted sources to suggestions, and the explorer's trial ladder with its breaker), every source with its health and why it is paused, the day's budgets, and the settings. It changes nothing until you press a button and confirm a preview: **Stop all fetching** (also `ninshubur stop "reason"` and `ninshubur resume`, a `STOP` file that every fetch checks), pause or resume a source, close the explorer's breaker, apply or undo a setting. The page opens the database read-only and uses only the standard library. How it is secured, the JSON it draws from (`ninshubur status --json`) and the contract for framing it inside another page are in docs/USAGE.md, section 8b.
 
 ## How a team uses it
 

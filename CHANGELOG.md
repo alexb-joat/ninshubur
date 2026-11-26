@@ -6,6 +6,15 @@ heading and its date.
 
 ## Unreleased
 
+### Added
+
+- `ninshubur serve`: Ninshubur's own web page on this machine's loopback address only (default port 8790, `--port` or `serve.port`). It shows whether the crawler runs and when it fetches next, the two lines the data travels with the explorer's breaker, every source with its health and the reason it is paused, the day's budgets, the explorer, and the settings. A number it cannot read says so. It answers only to the loopback address and `localhost`, sends no CORS headers, draws crawled text as text, and opens the database read-only.
+- From the page, each with a preview that writes nothing and a confirm: stop and resume all fetching, pause or resume a source (a quarantine stays until `sources review --clear`), close the explorer's breaker, and apply or undo a setting, through the same code, logs and backups as the command line.
+- `ninshubur stop "reason"` and `ninshubur resume`: one `STOP` file in the data folder halts all fetching. `run`, `lookup`, `sources test`, `sources add`, the daemon and the explorer refuse while it exists, on any system with or without a service manager; `resume --dry-run` shows who stopped it and why.
+- `ninshubur status --json`: everything the page shows as one JSON document, built by the same code as the page so the two always agree.
+- The page can be shown inside another page (Lunete's Nodes): `serve.frame_ancestors` names the origins allowed to frame it, `?parent=` adds a crumb back, `?theme=` picks light or dark, and `/healthz` says it is up. The contract is in docs/USAGE.md, section 8b.
+- `deploy/linux/ninshubur-web.service`: an example systemd user unit for the page (nothing installs it).
+
 ## 0.2.0 - 2026-11-26
 
 ### Added

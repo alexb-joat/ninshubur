@@ -575,7 +575,7 @@ journalctl --user -u ninshubur -f
 ```
 
 The daemon runs `run` every tick, rebuilds suggestions, refreshes the calendar feed and writes
-the weekly digests. It opens no network port. When sources are due but none of their hosts
+the weekly digests. It opens no network port (the page in section 8b is a separate command). When sources are due but none of their hosts
 resolves or has a route (a laptop waking before Wi-Fi is back), it waits instead of fetching and
 writes `offline` and `online` to `logs/policy.jsonl`; a waiting source is not counted as failing.
 
@@ -614,6 +614,40 @@ the same for a company and also removes its stored postings, signals and qualify
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
   records not seen for 12 months, snapshots older than 30 days and quarantine rows older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
+
+## 8b. The page, and stopping everything
+
+`ninshubur serve` starts Ninshubur's own web page. It is a window onto the same data folder the command line uses: the crawler (on or off, and when the next fetch is due), each source with its tier, reputation, bytes and parse results, the day's budgets, the explorer and its breaker, and the settings. Open `http://127.0.0.1:8790/` while it runs; `Ctrl+C` stops it. The page is optional: the daemon and every command work without it.
+
+```bash
+ninshubur serve                  # http://127.0.0.1:8790/ ; --port N, or `serve: {port: N}` in config.yaml
+ninshubur status --json          # the same numbers the page draws, as one JSON document
+```
+
+The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch, S3 declared fields, S4 taint check, S5 rules, S6 out) and the explorer (E1 candidates to E4 admitted) with the breaker where it is. The **Lens** tabs (state, bytes, taint, settings) change the number printed under each stop. Each stop's code (S1, S2 and so on) leads to the section below with the same code. A number the page cannot read (no database yet, a config with a mistake) is shown as "cannot be read" with the reason, never as a guess.
+
+**What you can change from it.** Every change shows a preview that writes nothing, and takes effect only when you confirm; Esc closes a preview. Each one runs the code the command line runs, so the logs and backups are the same:
+
+| On the page | Same as | What the preview says |
+|---|---|---|
+| Stop all fetching / Resume fetching | `ninshubur stop "reason"` / `ninshubur resume` | what stops, and who stopped it and why when you resume |
+| Pause… / Resume… on a source | `sources disable NAME` / `sources enable NAME` | that a quarantine stays until `sources review NAME --clear` |
+| Close the breaker… (explorer) | `explore resume` | why the explorer was stopped |
+| Apply / Undo in the settings table | `settings apply --yes` / `settings undo` | old and new value of each key; nothing is written until Apply |
+
+Settings that change what is fetched, stored, sent or admitted are listed as locked, with the reason; they stay in `config.yaml` (docs/settings.md).
+
+**Stop all fetching.** `ninshubur stop "away for a week"` (or the button) writes a `STOP` file in the data folder, beside `config.yaml`, with who, when and why. While it exists, nothing makes a request: `ninshubur run`, `lookup`, `sources test` and `sources add` refuse and say why, the daemon keeps running and keeps its heartbeat but fetches nothing and probes no network, and the explorer refuses at its gate. A fetch already running halts at its next request. `ninshubur resume` removes the file (`resume --dry-run` shows who stopped it and why first). Both changes are one line in `logs/policy.jsonl` (`fetching_stopped`, `fetching_resumed`). It is a plain file, so it works on any system with or without a service manager; `systemctl --user stop ninshubur.service` is a coarser switch that also stops the daemon's other work. The explorer's own switch (`explore stop`, section 6f) is separate and stays as it was: the explorer needs both released to run.
+
+**What keeps the page safe.** It listens on 127.0.0.1 only. It answers only when the request's `Host` is `127.0.0.1:PORT` or `localhost:PORT`, so a web page that points the browser at your machine under another name gets nothing (421). It sends no CORS headers, so no other page can read an answer. Every change needs a token made when the server started and the page's own `Origin`; without them it answers 403. A `Content-Security-Policy` of `default-src 'self'` (no inline script) is sent with every page. Everything that came from a crawl is drawn as text, never as markup, and people appear only as counts. The page opens the database read-only and creates no folder or file by looking.
+
+**Showing it inside another page.** Anything that frames Ninshubur's page (Lunete shows it under Nodes) relies on this contract:
+
+- `GET /` is the page, `GET /api/state` the JSON it draws from, and `GET /healthz` answers `{"ok": true, "name": "ninshubur", "version": "..."}` so a caller can tell the page is up.
+- The `Content-Security-Policy` header has `frame-ancestors 'self'` plus the origins in `serve.frame_ancestors` in `config.yaml` (default `http://127.0.0.1:8788 http://localhost:8788`). Other origins cannot frame it. Example: `serve: {port: 8790, frame_ancestors: ["http://127.0.0.1:8788"]}`.
+- `?parent=<URL>&theme=light|dark`: when the origin of `parent` is one of those origins, the page drops its own top bar and shows `Nodes ›` as a link to `parent` (opened in the whole window); otherwise it shows its own small "Ninshubur" bar. `theme` overrides the system's light or dark setting.
+
+**Keeping it up.** `deploy/linux/ninshubur-web.service` is an example systemd user unit (nothing installs it; copy it, change the two marked paths, `systemctl --user enable --now ninshubur-web.service`). Port 8790 is the default because 8787 to 8789 belong to Trioditis and Lunete.
 
 ## 9. Moving it to a shared machine
 
