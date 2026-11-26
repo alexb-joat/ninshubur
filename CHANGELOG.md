@@ -6,6 +6,20 @@ heading and its date.
 
 ## Unreleased
 
+### Added
+
+- Your `policy.yaml` can make the retention sweep run more often (`retention.sweep_every_s`, shipped 3600, down to 60) and lower a tier's `admission.tiers.<n>.review_every_days` and `confidence_cap`.
+- `ninshubur check` lists each policy value your `policy.yaml` changed, beside the shipped value.
+
+### Changed
+
+- A key your `policy.yaml` may not change is ignored with a note that says why (a tier name is a label, a reputation step is a scoring parameter, `fetch.follow_redirects` is read by no code), where it used to say only "not tightenable by the user policy". Every shipped key now has either a tightening rule or a written reason, and a test keeps new keys to that.
+
+### Fixed
+
+- `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` are not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. They are ignored now, with a note.
+- A number in your `policy.yaml` set to `true` counted as 1, and `.inf` on a whole-number key stopped Ninshubur from starting. Both are ignored now, with a note.
+
 ## 0.2.0 - 2026-11-26
 
 ### Added
