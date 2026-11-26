@@ -672,24 +672,12 @@ def cmd_sources_candidates(args, app: App) -> int:
 
 
 def cmd_sources_toggle(args, app: App) -> int:
-    path = app.cfg.path
-    if not path:
-        print("no config.yaml to edit", file=sys.stderr)
+    from .sourcectl import SourceError, toggle
+    try:
+        print(toggle(app.cfg.path, app.ingestor, args.name, args.cmd == "enable"))
+    except SourceError as e:
+        print(e, file=sys.stderr)
         return 2
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if args.name not in (data.get("sources") or {}):
-        print(f"unknown source {args.name!r}", file=sys.stderr)
-        return 2
-    enable = args.cmd == "enable"
-    data["sources"][args.name]["enabled"] = enable
-    write_private(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
-    app.ingestor.set_enabled(args.name, enable, f"{args.cmd}d by operator")
-    row = app.ingestor.source(args.name)
-    held = row and row["health"] not in ("ok", "suspect", "disabled")
-    until = "its trust block's reviewed_at is renewed" if held and row["health"] == "review_overdue" \
-        else f"`ninshubur sources review {args.name} --clear`"
-    print(f"{args.name} {args.cmd}d" + (f"; still {row['health']} ({row['health_reason'] or '-'})" if held else "")
-          + (f": it fetches nothing until {until}" if held and enable else ""))
     return 0
 
 

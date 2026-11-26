@@ -113,7 +113,7 @@ def test_the_page_is_served_with_a_content_security_policy_with_no_inline_anythi
     text = body.decode()
     assert not re.search(r"<script(?![^>]*\bsrc=)", text), "no inline script"
     assert not re.search(r"\son[a-z]+\s*=", text) and "style=" not in text and "javascript:" not in text
-    for path in ("/static/app.js", "/static/app.css", "/api/state", "/healthz"):
+    for path in ("/static/app.js", "/static/writes.js", "/static/app.css", "/api/state", "/healthz"):
         assert page.get(path)[1]["content-security-policy"] == policy, path
 
 
@@ -268,14 +268,19 @@ def test_a_crawled_script_string_arrives_as_data_and_never_as_a_tag(page, data):
 
 
 def test_the_pages_script_never_builds_markup_from_a_string():
-    js = (STATIC / "app.js").read_text(encoding="utf-8")
-    code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", "", js, flags=re.S)  # comments may name what is banned
-    code = code.replace("k === 'style' || k === 'innerHTML' || k === 'outerHTML'", "")  # the one helper line that refuses them
-    for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'", 'setAttribute("style"',
-                "srcdoc", "createContextualFragment", "DOMParser", "location.href =", "location =", "window.open"):
-        assert bad not in code, bad
+    for name in ("app.js", "writes.js"):
+        js = (STATIC / name).read_text(encoding="utf-8")
+        code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", "", js, flags=re.S)  # comments may name what is banned
+        code = code.replace("k === 'style' || k === 'innerHTML' || k === 'outerHTML'", "")  # the one helper line that refuses them
+        _assert_no_markup_building(code, name)
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert "<script src=" in html and not re.search(r"<script(?![^>]*\bsrc=)", html)
+
+
+def _assert_no_markup_building(code: str, name: str) -> None:
+    for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'", 'setAttribute("style"',
+                "srcdoc", "createContextualFragment", "DOMParser", "location.href =", "location =", "window.open"):
+        assert bad not in code, (name, bad)
 
 
 def test_the_state_has_no_url_with_a_query_no_email_and_no_person(page):
@@ -329,3 +334,228 @@ def test_serve_binds_loopback_only(data):
         assert p.site.server_address[0] == "127.0.0.1"
     finally:
         p.close()
+
+
+# --- the writes: a preview writes nothing; a confirm does what the command line does ------------
+from ninshubur import control  # noqa: E402
+from ninshubur.explorer import linux_only  # noqa: E402
+from ninshubur.logs import read_jsonl  # noqa: E402
+
+needs_linux = pytest.mark.skipif(linux_only() is not None, reason="the explorer is Linux only")
+KEY = "base_value_usd.cfp_submit"
+
+
+def act(page: Page, path: str, payload: dict | None = None, **kw) -> tuple[int, dict]:
+    status, _, body = page.post(path, payload or {}, **kw)
+    return status, json.loads(body)
+
+
+def state(page: Page) -> dict:
+    return json.loads(page.get("/api/state")[2])
+
+
+def events(home: Path, log: str = "logs/policy.jsonl") -> list[str]:
+    return [e.get("event") for e in read_jsonl(home / log)]
+
+
+@pytest.fixture
+def env(data, monkeypatch, capsys):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(data))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+
+    def cli(*args: str, home: Path | None = None) -> tuple[int, str]:
+        if home is not None:
+            monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+        try:
+            code = main(list(args))
+        finally:
+            monkeypatch.setenv("NINSHUBUR_HOME", str(data))
+        return code, capsys.readouterr().out
+
+    return cli
+
+
+def test_a_write_by_get_does_nothing_and_every_write_route_is_a_post_with_the_checks(page, data):
+    for path in ("/api/stop", "/api/resume", "/api/source", "/api/breaker", "/api/settings", "/api/settings/undo"):
+        assert page.get(path)[0] == 404, path
+        assert page.post(path, {"confirm": True}, token=None)[0] == 403, path
+        assert page.post(path, {"confirm": True}, origin="https://evil.example")[0] == 403, path
+        assert page.post(path, {"confirm": True}, host="evil.example")[0] == 421, path
+    assert not (data / "STOP").exists() and not (data / "settings.yaml").exists()
+
+
+def test_stop_all_fetching_previews_first_then_stops_every_entry_point_and_resume_undoes_it(page, data, env):
+    before = snapshot(data)
+    status, out = act(page, "/api/stop", {"reason": "going to lunch"})
+    assert status == 200 and out["written"] is False and "STOP file" in " ".join(out["lines"]) and "going to lunch" in " ".join(out["lines"])
+    assert snapshot(data) == before, "a preview writes nothing"
+    status, out = act(page, "/api/stop", {"reason": "going to lunch", "confirm": True})
+    assert status == 200 and out["written"] is True
+    note = control.read_stop(data)
+    assert note["reason"] == "going to lunch" and note["by"] == "the web page" and note["at"] == NOW
+    assert "fetching_stopped" in events(data)
+    s = state(page)
+    assert s["stop"]["active"] and s["stop"]["reason"] == "going to lunch" and s["crawler"]["state"] == "stopped"
+    assert env("run", "--replay", str(SAMPLES))[0] == 2, "the command line refuses while the page's STOP file exists"
+    assert env("lookup", "PyCon")[0] == 2
+    # stopping again keeps the first note
+    status, out = act(page, "/api/stop", {"reason": "other", "confirm": True})
+    assert status == 200 and out["written"] is False and out["nothing"] and control.read_stop(data)["reason"] == "going to lunch"
+    status, out = act(page, "/api/resume", {})
+    assert out["written"] is False and "going to lunch" in " ".join(out["lines"]) and control.read_stop(data) is not None
+    status, out = act(page, "/api/resume", {"confirm": True})
+    assert status == 200 and out["written"] is True and control.read_stop(data) is None
+    assert "fetching_resumed" in events(data) and not state(page)["stop"]["active"]
+    assert env("run", "--replay", str(SAMPLES))[0] == 0, "fetching goes on after the resume"
+    assert act(page, "/api/resume", {"confirm": True})[1]["nothing"] is True
+
+
+def test_stop_refuses_a_reason_that_is_not_one_plain_line(page, data):
+    for bad in ("two\nlines", "x" * 301, 5, ["a"], "bell\x07"):
+        status, out = act(page, "/api/stop", {"reason": bad, "confirm": True})
+        assert status == 422 and out["written"] is False and "error" in out, bad
+    assert control.read_stop(data) is None
+    status, out = act(page, "/api/stop", {"confirm": True})
+    assert status == 200 and control.read_stop(data)["reason"] == "stopped from the page"
+
+
+def test_pausing_a_source_from_the_page_is_what_sources_disable_does(page, data, env, tmp_path, populated):
+    other = tmp_path / "other"
+    shutil.copytree(populated, other)
+    before = snapshot(data)
+    status, out = act(page, "/api/source", {"name": "hn", "action": "pause"})
+    assert status == 200 and out["written"] is False and "config.yaml" in " ".join(out["lines"])
+    assert snapshot(data) == before
+    status, out = act(page, "/api/source", {"name": "hn", "action": "pause", "confirm": True})
+    assert status == 200 and out["written"] is True
+    assert env("sources", "disable", "hn", home=other)[0] == 0
+    assert (data / "config.yaml").read_text() == (other / "config.yaml").read_text()
+    rows = []
+    for h in (data, other):
+        conn = sqlite3.connect(h / "ninshubur.db")
+        rows.append(conn.execute("SELECT enabled, health FROM sources WHERE name='hn'").fetchone())
+        conn.close()
+    assert rows[0] == rows[1] and rows[0][0] == 0
+    assert events(data)[-1] == "paused" and events(data) == events(other)
+    hn = next(x for x in state(page)["sources"] if x["name"] == "hn")
+    assert hn["enabled"] is False and not hn["fetchable"]
+    assert act(page, "/api/source", {"name": "hn", "action": "pause"})[1]["nothing"] is True
+    status, out = act(page, "/api/source", {"name": "hn", "action": "resume", "confirm": True})
+    assert status == 200 and out["written"] is True and next(x for x in state(page)["sources"] if x["name"] == "hn")["enabled"] is True
+    assert "enabled" in events(data)
+
+
+def test_resuming_a_quarantined_source_says_the_quarantine_stays_until_review_clear(page, data):
+    conn = sqlite3.connect(data / "ninshubur.db")
+    conn.execute("UPDATE sources SET health='quarantined', health_reason='4 taint events', enabled=0 WHERE name='hn'")
+    conn.commit()
+    conn.close()
+    status, out = act(page, "/api/source", {"name": "hn", "action": "resume"})
+    assert status == 200 and "sources review hn --clear" in " ".join(out["lines"]) and out["written"] is False
+    act(page, "/api/source", {"name": "hn", "action": "resume", "confirm": True})
+    hn = next(x for x in state(page)["sources"] if x["name"] == "hn")
+    assert hn["enabled"] is True and hn["health"] == "quarantined" and not hn["fetchable"], "resuming does not lift a quarantine"
+
+
+def test_a_source_write_refuses_what_it_cannot_do(page, data):
+    assert act(page, "/api/source", {"name": "nope", "action": "pause", "confirm": True})[0] == 404
+    assert act(page, "/api/source", {"name": "hn", "action": "delete", "confirm": True})[0] == 422
+    assert act(page, "/api/source", {"name": 5, "action": "pause"})[0] == 422
+    assert act(page, "/api/source", {"name": "../x", "action": "pause", "confirm": True})[0] == 404
+
+
+@needs_linux
+def test_closing_the_breaker_is_what_explore_resume_does(page, data):
+    from ninshubur.explorer import killswitch
+    assert act(page, "/api/breaker", {})[1]["nothing"] is True
+    killswitch.stop(data, "tripwire: 3 attempts to reach denied addresses in 24 h (a.example)", by="tripwire", now=NOW)
+    assert state(page)["explorer"]["state"] == "breaker_open"
+    status, out = act(page, "/api/breaker", {})
+    assert status == 200 and out["written"] is False and "tripwire" in " ".join(out["lines"]) and killswitch.read_stop(data) is not None
+    status, out = act(page, "/api/breaker", {"confirm": True})
+    assert status == 200 and out["written"] is True and killswitch.read_stop(data) is None
+    assert "resumed" in events(data, "explorer/logs/explorer.jsonl") and state(page)["explorer"]["state"] == "on"
+
+
+def test_a_settings_preview_writes_nothing_and_an_apply_is_what_settings_apply_does(page, data, env, tmp_path, populated):
+    other = tmp_path / "other"
+    shutil.copytree(populated, other)
+    before = snapshot(data)
+    status, out = act(page, "/api/settings", {"changes": {KEY: "900"}})
+    assert status == 200 and out["written"] is False and out["changes"][0]["new"] == 900 and out["changes"][0]["old"] == 800
+    assert "Nothing is written yet." in out["lines"]
+    assert snapshot(data) == before and not (data / "settings.yaml").exists()
+    status, out = act(page, "/api/settings", {"changes": {KEY: "900"}, "note": "more weight", "confirm": True})
+    assert status == 200 and out["written"] is True and out["id"] == 1
+    assert env("settings", "apply", f"{KEY}=900", "--note", "more weight", "--yes", home=other)[0] == 0
+    assert (data / "settings.yaml").read_text() == (other / "settings.yaml").read_text()
+    mine, theirs = read_jsonl(data / "logs/settings.jsonl"), read_jsonl(other / "logs/settings.jsonl")
+    assert mine == theirs and mine[0]["event"] == "apply" and mine[0]["note"] == "more weight" and mine[0]["keys"][0]["overlay_before"] is None
+    s = state(page)
+    row = next(x for x in s["settings"]["learnable"] if x["key"] == KEY)
+    assert row["value"] == 900 and row["source"] == "overlay" and s["settings"]["undo_id"] == 1
+
+
+def test_a_settings_write_refuses_guardrails_bad_values_and_stale_previews(page, data, env):
+    guard = state(page)["settings"]["guardrails"][0]["key"]
+    for changes in ({guard: "1"}, {KEY: "-5"}, {KEY: "abc"}, {KEY: "999999999"}, {"no.such.key": "1"}, {KEY: "1", "budgets.daily_human_minutes": "x"}):
+        status, out = act(page, "/api/settings", {"changes": changes, "confirm": True})
+        assert status == 422 and out["written"] is False and out["refusals"], changes
+    too_many = {"changes": {str(i): "1" for i in range(web_max() + 1)}}
+    for bad in ({}, {"changes": {}}, {"changes": {KEY: True}}, {"changes": {KEY: [1]}}, {"changes": [KEY]}, too_many):
+        assert act(page, "/api/settings", {**bad, "confirm": True})[0] == 422, bad
+    assert act(page, "/api/settings", {"changes": {KEY: "900"}, "note": "a\nb", "confirm": True})[0] == 422
+    assert act(page, "/api/settings", {"changes": {KEY: "900"}, "note": "x" * 201, "confirm": True})[0] == 422
+    assert not (data / "settings.yaml").exists() and not (data / "logs/settings.jsonl").exists()
+    # a preview that went stale: the value changed (here by the command line) between the preview and the apply
+    _, pre = act(page, "/api/settings", {"changes": {KEY: "900"}})
+    assert env("settings", "apply", f"{KEY}=777", "--yes")[0] == 0
+    status, out = act(page, "/api/settings", {"changes": {KEY: "900"}, "expect": {KEY: pre["changes"][0]["old"]}, "confirm": True})
+    assert status == 409 and out["stale"] == [KEY] and out["written"] is False
+    assert next(x for x in state(page)["settings"]["learnable"] if x["key"] == KEY)["value"] == 777
+    status, out = act(page, "/api/settings", {"changes": {KEY: "777"}, "confirm": True})
+    assert status == 200 and out["nothing"] is True
+
+
+def web_max() -> int:
+    from ninshubur import webwrites
+    return webwrites.MAX_CHANGES
+
+
+def test_undo_previews_the_rows_it_puts_back_then_does_what_settings_undo_does(page, data, env, tmp_path, populated):
+    other = tmp_path / "other"
+    shutil.copytree(populated, other)
+    assert act(page, "/api/settings/undo", {})[0] == 409, "nothing to undo yet"
+    act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})
+    env("settings", "apply", f"{KEY}=900", "--yes", home=other)
+    before = snapshot(data)
+    status, out = act(page, "/api/settings/undo", {})
+    assert status == 200 and out["written"] is False and out["id"] == 1 and "would be 800" in " ".join(out["lines"])
+    assert snapshot(data) == before
+    status, out = act(page, "/api/settings/undo", {"id": 1, "confirm": True})
+    assert status == 200 and out["written"] is True and out["id"] == 2
+    assert env("settings", "undo", home=other)[0] == 0
+    assert read_jsonl(data / "logs/settings.jsonl") == read_jsonl(other / "logs/settings.jsonl")
+    assert not (data / "settings.yaml").exists() and not (other / "settings.yaml").exists()
+    s = state(page)
+    assert next(x for x in s["settings"]["learnable"] if x["key"] == KEY)["source"] == "default" and s["settings"]["undo_id"] is None
+    status, out = act(page, "/api/settings/undo", {"id": 1, "confirm": True})
+    assert status == 409 and "already undone" in out["error"]
+    assert act(page, "/api/settings/undo", {"id": "1"})[0] == 422 and act(page, "/api/settings/undo", {"id": 99})[0] == 409
+
+
+def test_a_second_settings_writer_at_the_same_moment_is_told_to_wait(page, data):
+    (data / "settings.lock").write_text("pid 1\n")
+    status, out = act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})
+    assert status == 409 and "another settings command is running" in out["error"] and not (data / "settings.yaml").exists()
+    (data / "settings.lock").unlink()
+    assert act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})[0] == 200
+
+
+def test_the_settings_a_page_writes_are_the_only_files_it_touches(page, data):
+    before = set(snapshot(data))
+    act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})
+    act(page, "/api/stop", {"reason": "x", "confirm": True})
+    act(page, "/api/resume", {"confirm": True})
+    new = set(snapshot(data)) - before
+    assert new == {"settings.yaml", "logs/settings.jsonl"}, new

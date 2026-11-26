@@ -22,7 +22,7 @@ import math
 import os
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -444,38 +444,70 @@ def cmd_apply(args, app) -> int:
     return _locked(_apply, args, app) if args.yes else _apply(args, app)
 
 
-def _apply(args, app) -> int:
-    home = app.home
+@dataclass
+class Outcome:
+    """What ``apply_core`` or ``undo_core`` found or did, for the command line to print and for the web page to show."""
+    code: int = 0                                          # 0 done or nothing to do, 1 the write failed, 2 refused or only previewed
+    changes: list[Change] = field(default_factory=list)    # apply: what was asked for, with the old value of each key
+    refusals: list[str] = field(default_factory=list)      # one plain line each; nothing is written while there is one
+    nothing: bool = False                                  # apply: every value is already the one asked for
+    record: dict | None = None                             # the audit line that was written (None: nothing was written)
+    error: str = ""                                        # the write failed, and nothing was changed
+    target: int | None = None                              # undo: the apply that is (or would be) undone
+    entries: list[dict] = field(default_factory=list)      # undo: key, old, new for each key
+
+
+def apply_core(home: Path, specs: list[str], note: str, *, write: bool, now: float) -> Outcome:
+    """Plan ``KEY=VALUE`` specs against the layers and, when ``write``, commit them with their audit line. The command line
+    and the web page both call this, so they refuse the same things and log the same way."""
     layers = read_layers(home)
-    changes, refusals = plan(layers, args.assignments)
-    if (why := _note_refusal(args.note)) is not None:
+    changes, refusals = plan(layers, specs)
+    if (why := _note_refusal(note)) is not None:
         refusals.append(why)
     refusals += _overlay_refusals(layers)
+    out = Outcome(changes=changes, refusals=refusals)
     real = [c for c in changes if not c.unchanged]
-    print("settings apply" if args.yes else "settings preview (nothing is written)")
-    if changes:
-        print(render_changes(changes))
-    for r in refusals:
-        print(f"refused: {r}", file=sys.stderr)
     if refusals:
-        return 2
+        out.code = 2
+        return out
     if not real:
+        out.nothing = True
+        return out
+    if not write:
+        out.code = 2
+        return out
+    rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "apply", "note": note, "keys": [_entry(c) for c in real]}
+    values = {**layers.overlay.values, **{c.key: c.new for c in real}}
+    try:
+        commit(home, values, rec)
+    except OSError as e:
+        out.code = 1
+        out.error = f"could not write {OVERLAY} or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed"
+        return out
+    out.record = rec
+    return out
+
+
+def _apply(args, app) -> int:
+    out = apply_core(app.home, args.assignments, args.note, write=args.yes, now=app.now())
+    print("settings apply" if args.yes else "settings preview (nothing is written)")
+    if out.changes:
+        print(render_changes(out.changes))
+    for r in out.refusals:
+        print(f"refused: {r}", file=sys.stderr)
+    if out.refusals:
+        return 2
+    if out.nothing:
         print("nothing to change: every value is already the one asked for")
         return 0
     if not args.yes:
         print("not applied: nothing was written; add --yes to apply these", file=sys.stderr)
         return 2
-    records = read_audit(home)
-    rec = {"id": _next_id(records), "ts": now_iso(app.now()), "event": "apply", "note": args.note,
-           "keys": [_entry(c) for c in real]}
-    values = {**layers.overlay.values, **{c.key: c.new for c in real}}
-    try:
-        commit(home, values, rec)
-    except OSError as e:
-        print(f"error: could not write {OVERLAY} or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed", file=sys.stderr)
+    if out.error:
+        print(f"error: {out.error}", file=sys.stderr)
         return 1
-    print(f"applied as #{rec['id']}; it takes effect at the next process start (the next ninshubur command, or when the daemon "
-          f"restarts). Undo: ninshubur settings undo {rec['id']}")
+    print(f"applied as #{out.record['id']}; it takes effect at the next process start (the next ninshubur command, or when the daemon "
+          f"restarts). Undo: ninshubur settings undo {out.record['id']}")
     return 0
 
 
@@ -499,57 +531,73 @@ def cmd_undo(args, app) -> int:
     return _locked(_undo, args, app)
 
 
-def _undo(args, app) -> int:
-    home = app.home
+def undo_core(home: Path, apply_id: int | None, *, write: bool, now: float) -> Outcome:
+    """Undo apply ``apply_id`` (the latest when None): the refusals if it cannot be undone, else the rows it would put back and,
+    when ``write``, the audit line of the undo. The command line and the web page both call this."""
     layers = read_layers(home)
     acts, undone = history(read_audit(home))
     applies = [r for r in acts if r["event"] == "apply"]
-    if args.id is None:
+    out = Outcome(code=2)
+    if apply_id is None:
         if not applies:
-            print(f"refused: nothing to undo: no apply is logged in {AUDIT}", file=sys.stderr)
-            return 2
+            out.refusals.append(f"nothing to undo: no apply is logged in {AUDIT}")
+            return out
         target = applies[-1]
     else:
-        target = next((r for r in applies if r["id"] == args.id), None)
+        target = next((r for r in applies if r["id"] == apply_id), None)
         if target is None:
-            print(f"refused: no apply with id {args.id} in {AUDIT} (ninshubur settings log lists them)", file=sys.stderr)
-            return 2
-    tid = target["id"]
+            out.refusals.append(f"no apply with id {apply_id} in {AUDIT} (ninshubur settings log lists them)")
+            return out
+    tid = out.target = target["id"]
     if tid in undone:
-        hint = "name an earlier one with `ninshubur settings undo ID`" if args.id is None else "it cannot be undone twice"
-        print(f"refused: apply #{tid} was already undone by #{undone[tid]}; {hint}", file=sys.stderr)
-        return 2
+        hint = "name an earlier one with `ninshubur settings undo ID`" if apply_id is None else "it cannot be undone twice"
+        out.refusals.append(f"apply #{tid} was already undone by #{undone[tid]}; {hint}")
+        return out
     if (why := _record_problem(target)) is not None:
-        print(f"refused: apply #{tid} cannot be undone from {AUDIT}: {why}", file=sys.stderr)
-        return 2
-    refusals = _overlay_refusals(layers)
+        out.refusals.append(f"apply #{tid} cannot be undone from {AUDIT}: {why}")
+        return out
+    out.refusals = _overlay_refusals(layers)
     for e in target["keys"]:
-        now = layers.overlay.values.get(e["key"], MISSING)
-        if now is MISSING or now != e["new"]:
-            refusals.append(f"{e['key']} was changed again since apply #{tid} (it is {_fmt(layers.effective[e['key']])} now, not "
-                            f"{_fmt(e['new'])}); undo the later change first (ninshubur settings log)")
-    for r in refusals:
-        print(f"refused: {r}", file=sys.stderr)
-    if refusals:
-        return 2
+        now_value = layers.overlay.values.get(e["key"], MISSING)
+        if now_value is MISSING or now_value != e["new"]:
+            out.refusals.append(f"{e['key']} was changed again since apply #{tid} (it is {_fmt(layers.effective[e['key']])} now, not "
+                                f"{_fmt(e['new'])}); undo the later change first (ninshubur settings log)")
+    if out.refusals:
+        return out
     values = dict(layers.overlay.values)
-    entries = []
     for e in target["keys"]:
         key, before = e["key"], e.get("overlay_before")
-        entries.append({"key": key, "old": layers.effective[key], "old_source": "overlay",
-                        "new": layers.base[key] if before is None else before, "overlay_before": values[key]})
+        out.entries.append({"key": key, "old": layers.effective[key], "old_source": "overlay",
+                            "new": layers.base[key] if before is None else before, "overlay_before": values[key]})
         if before is None:
             del values[key]
         else:
             values[key] = before
-    rec = {"id": _next_id(read_audit(home)), "ts": now_iso(app.now()), "event": "undo", "undoes": tid, "keys": entries}
+    if not write:
+        return out
+    rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "undo", "undoes": tid, "keys": out.entries}
     try:
         commit(home, values, rec)
     except OSError as e:
-        print(f"error: could not write {OVERLAY} or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed", file=sys.stderr)
+        out.code = 1
+        out.error = f"could not write {OVERLAY} or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed"
+        return out
+    out.code = 0
+    out.record = rec
+    return out
+
+
+def _undo(args, app) -> int:
+    out = undo_core(app.home, args.id, write=True, now=app.now())
+    for r in out.refusals:
+        print(f"refused: {r}", file=sys.stderr)
+    if out.refusals:
+        return 2
+    if out.error:
+        print(f"error: {out.error}", file=sys.stderr)
         return 1
-    print(f"undid apply #{tid} as #{rec['id']}")
-    print(_table(["key", "was", "", "now"], [[x["key"], _fmt(x["old"]), "->", _fmt(x["new"])] for x in entries]))
+    print(f"undid apply #{out.target} as #{out.record['id']}")
+    print(_table(["key", "was", "", "now"], [[x["key"], _fmt(x["old"]), "->", _fmt(x["new"])] for x in out.entries]))
     print("it takes effect at the next process start")
     return 0
 

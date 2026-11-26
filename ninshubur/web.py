@@ -47,9 +47,10 @@ DEFAULT_PORT = 8790
 DEFAULT_FRAME_ANCESTORS = ("http://127.0.0.1:8788", "http://localhost:8788")
 MAX_POST = 16 * 1024
 TOKEN_HEADER = "X-Ninshubur-Token"  # noqa: S105 - the name of a header, not a secret
-STATIC = {"/static/app.js": ("app.js", "text/javascript; charset=utf-8"), "/static/app.css": ("app.css", "text/css; charset=utf-8"),
+JS = "text/javascript; charset=utf-8"
+STATIC = {"/static/app.js": ("app.js", JS), "/static/writes.js": ("writes.js", JS), "/static/app.css": ("app.css", "text/css; charset=utf-8"),
           "/favicon.svg": ("logo.svg", "image/svg+xml"), "/static/logo.svg": ("logo.svg", "image/svg+xml")}
-#: Write routes: path -> function(site, body) -> (status, json-able dict). Filled in by ``webwrites`` when it is imported.
+#: Write routes: path -> function(site, body) -> (status, json-able dict). ``webwrites`` fills it in when a ``Site`` is made.
 POST_ROUTES: dict[str, Callable] = {}
 
 
@@ -161,6 +162,7 @@ class Site(ThreadingHTTPServer):
 
     def __init__(self, home: Path, port: int = DEFAULT_PORT, frame_ancestors: tuple[str, ...] = DEFAULT_FRAME_ANCESTORS, *,
                  now: Callable[[], float] = time.time, token: str | None = None):
+        from . import webwrites  # noqa: F401 - registers the write routes in POST_ROUTES (it imports this module, so not at the top)
         super().__init__(("127.0.0.1", port), _Handler)
         self.home = Path(home)
         self.now = now

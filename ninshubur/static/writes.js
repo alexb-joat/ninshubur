@@ -1,0 +1,255 @@
+/* The page's writes. Every one is two steps, and the first writes nothing: the server is asked "what would this change?" (confirm: false),
+   the answer is shown, and only the button that says what it does sends confirm: true. Esc or Cancel leaves everything as it was.
+   Text from the server goes in as text nodes, never as markup. */
+'use strict';
+(() => {
+  const P = window.NinshuburPage;
+  if (!P) return;
+  const { h, put, st } = P;
+  const $ = (id) => document.getElementById(id);
+
+  async function post(path, payload) {
+    try {
+      const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Ninshubur-Token': P.TOKEN }, body: JSON.stringify(payload) });
+      let body = {};
+      try { body = await r.json(); } catch (e) { body = {}; }
+      return { ok: r.ok, status: r.status, body };
+    } catch (e) {
+      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer; nothing was written.' } };
+    }
+  }
+
+  /* ---- the confirm dialog: preview first, then the one button that does it ---- */
+  function flow(opts) {
+    const dlg = $('dlg');
+    const title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
+    let input = null, wrap = null, timer = null, busy = false;
+    const linesEl = h('div');
+    const close = () => { if (dlg.open) dlg.close(); };
+    const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel');
+    cancel.addEventListener('click', close);
+    const go = h('button', { class: 'btn ' + (opts.danger ? 'kill' : 'pri'), type: 'button', disabled: true }, opts.confirmText);
+    const payload = (confirm) => ({ ...opts.payload(input ? input.value : ''), confirm });
+    const show = (res) => {
+      const b = res.body || {};
+      title.textContent = b.title || opts.title;
+      const kids = [];
+      if (b.error) kids.push(h('p', null, st('stop', 'Not done'), ' ', b.error));
+      for (const line of b.lines || []) kids.push(h('p', null, line));
+      if (b.written === false && !b.error && !b.nothing) kids.push(h('p', { class: 'dim' }, 'Nothing is written yet.'));
+      put(linesEl, kids);
+    };
+    const preview = async () => {
+      go.disabled = true;
+      const res = await post(opts.path, payload(false));
+      show(res);
+      go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
+    };
+    go.addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      go.disabled = true;
+      const res = await post(opts.path, payload(true));
+      busy = false;
+      show(res);
+      const closeBtn = h('button', { class: 'btn pri', type: 'button' }, 'Close');
+      closeBtn.addEventListener('click', close);
+      put(acts, closeBtn);
+      closeBtn.focus();
+      if (res.ok && res.body.written) P.load();
+    });
+    if (opts.field) {
+      input = h('input', { class: 'v', type: 'text', maxlength: 300, 'aria-label': opts.field, placeholder: opts.placeholder || '' });
+      input.style.width = '100%';
+      wrap = h('p', null, h('label', null, opts.field, h('br'), input));
+      input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(preview, 250); });
+    }
+    title.textContent = opts.title;
+    put(linesEl, h('p', { class: 'dim' }, 'Reading what would change…'));
+    put(body, wrap ? [wrap, linesEl] : [linesEl]);
+    put(acts, cancel, go);
+    if (!dlg.open) dlg.showModal();
+    preview();
+  }
+
+  /* ---- stop and resume all fetching ---- */
+  function stopFlow() {
+    flow({ title: 'Stop all fetching?', path: '/api/stop', payload: (v) => ({ reason: v }), confirmText: '■ Stop all fetching', danger: true,
+      field: 'Why (kept in the file and the policy log)', placeholder: 'for example: going away, or testing a source' });
+  }
+  function resumeFlow() {
+    flow({ title: 'Resume fetching?', path: '/api/resume', payload: () => ({}), confirmText: 'Resume fetching' });
+  }
+  let stopShown = null;
+  function stopButton(d) {
+    const key = d.stop.active ? 'resume' : 'stop';
+    if (stopShown !== key) {
+      stopShown = key;
+      const b = d.stop.active ? h('button', { class: 'btn pri', type: 'button' }, 'Resume fetching') : h('button', { class: 'btn kill', type: 'button' }, '■ Stop all fetching');
+      b.addEventListener('click', d.stop.active ? resumeFlow : stopFlow);
+      put($('stopwrap'), b);
+    }
+    const slot = $('resume-slot');
+    if (slot && !slot.firstChild) {
+      const r = h('button', { class: 'btn pri', type: 'button' }, 'Resume fetching');
+      r.addEventListener('click', resumeFlow);
+      slot.append(r);
+    }
+  }
+
+  /* ---- one source ---- */
+  function sourceButtons(r) {
+    const act = (action, label) => {
+      const b = h('button', { class: 'btn sm', type: 'button' }, label);
+      b.addEventListener('click', () => flow({ title: (action === 'pause' ? 'Pause ' : 'Resume ') + r.name + '?', path: '/api/source', payload: () => ({ name: r.name, action }),
+        confirmText: action === 'pause' ? 'Pause ' + r.name : 'Resume ' + r.name }));
+      return b;
+    };
+    if (!r.enabled) return [act('resume', 'Resume…')];
+    if (r.fetchable && !r.hand_off_only) return [act('pause', 'Pause…')];
+    return [];
+  }
+
+  /* ---- the explorer's breaker ---- */
+  function explorerButtons(d) {
+    const e = d.explorer;
+    if (!e.available || !['breaker_open', 'stopped'].includes(e.state)) return [];
+    const b = h('button', { class: 'btn sm', type: 'button' }, 'Close the breaker…');
+    b.addEventListener('click', () => flow({ title: 'Close the breaker?', path: '/api/breaker', payload: () => ({}), confirmText: 'Close the breaker' }));
+    return [b];
+  }
+
+  /* ---- settings: type a value, see what it would change, apply, undo ---- */
+  const edits = {}; // key -> the text typed, only where it differs from the value now
+  let preview = null; // the server's answer for the edits: {ok, body}
+  let result = null; // what the last apply or undo said
+  let barEl = null, timer = null, seq = 0;
+
+  const fmt = (v) => (v === null || v === undefined ? '—' : String(v));
+  const count = () => Object.keys(edits).length;
+
+  function valueCell(x) {
+    const cur = fmt(x.value);
+    const input = h('input', { class: 'v', type: 'text', inputmode: 'decimal', value: Object.prototype.hasOwnProperty.call(edits, x.key) ? edits[x.key] : cur,
+      'aria-label': 'new value for ' + x.key, 'data-key': x.key, spellcheck: 'false', autocomplete: 'off' });
+    input.addEventListener('input', () => {
+      const v = input.value.trim();
+      if (v === cur) delete edits[x.key]; else edits[x.key] = v;
+      result = null;
+      schedule();
+    });
+    return input;
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    P.setPending(count());
+    if (!count()) { preview = null; renderBar(); return; }
+    renderBar();
+    const mine = ++seq;
+    timer = setTimeout(async () => {
+      const res = await post('/api/settings', { changes: { ...edits }, confirm: false });
+      if (mine !== seq) return;
+      preview = res;
+      const real = res.ok && res.body.changes ? res.body.changes.filter((c) => !c.unchanged).length : 0;
+      P.setPending(res.ok ? real : count());
+      marks();
+      renderBar();
+    }, 250);
+  }
+
+  function marks() {
+    const refused = preview && !preview.ok ? ((preview.body && preview.body.refusals) || [preview.body && preview.body.error || '']).join(' ') : '';
+    document.querySelectorAll('input.v[data-key]').forEach((el) => {
+      const bad = !!refused && Object.prototype.hasOwnProperty.call(edits, el.dataset.key) && refused.includes(el.dataset.key);
+      if (bad) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+    });
+  }
+
+  function discard() {
+    for (const k of Object.keys(edits)) delete edits[k];
+    preview = null;
+    result = null;
+    seq++;
+    P.setPending(0);
+    P.redraw('s5');
+    P.render();
+  }
+
+  async function apply() {
+    const rows = preview && preview.ok && preview.body.changes ? preview.body.changes.filter((c) => !c.unchanged) : [];
+    if (!rows.length) return;
+    const expect = {};
+    for (const c of rows) expect[c.key] = c.old;
+    const res = await post('/api/settings', { changes: { ...edits }, expect, confirm: true });
+    if (res.ok && res.body.written) {
+      for (const k of Object.keys(edits)) delete edits[k];
+      preview = null;
+      result = res.body;
+      P.setPending(0);
+      P.redraw('s5');
+      await P.load();
+      P.render();
+    } else {
+      preview = res;
+      marks();
+      renderBar();
+    }
+  }
+
+  function undo(id) {
+    flow({ title: 'Undo apply #' + id + '?', path: '/api/settings/undo', payload: () => ({ id }), confirmText: 'Undo apply #' + id });
+  }
+
+  function renderBar() {
+    const el = barEl && document.body.contains(barEl) ? barEl : $('s5-bar');
+    if (el) { barEl = el; fillBar(el); }
+  }
+
+  function fillBar(el) {
+    const d = P.state;
+    const kids = [];
+    if (count()) {
+      if (!preview) kids.push(h('div', { class: 'preview' }, h('span', { class: 'dim' }, 'Checking what would change…')));
+      else if (preview.ok && preview.body.changes) {
+        const rows = preview.body.changes.filter((c) => !c.unchanged);
+        const disc = h('button', { class: 'btn sm', type: 'button' }, 'Discard');
+        disc.addEventListener('click', discard);
+        const go = h('button', { class: 'btn pri sm', type: 'button', disabled: rows.length ? null : true }, rows.length ? 'Apply ' + rows.length + (rows.length === 1 ? ' change' : ' changes') : 'Nothing to apply');
+        go.addEventListener('click', apply);
+        kids.push(h('div', { class: 'preview', role: 'group', 'aria-label': 'Preview of the settings changes' },
+          rows.map((c) => [h('span', { class: 'mono' }, c.key), h('span', null, 'now ', h('b', null, fmt(c.old)), ' (' + c.old_source + ') → would be ', h('b', null, fmt(c.new)))]),
+          h('span', { class: 'dim' }, 'nothing is written yet'), disc, go));
+      } else {
+        const disc = h('button', { class: 'btn sm', type: 'button' }, 'Discard');
+        disc.addEventListener('click', discard);
+        kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
+      }
+    } else if (result) {
+      kids.push(h('p', { class: 'preview', role: 'status' }, st('ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
+    }
+    if (d && d.settings.undo_id && !count()) {
+      const u = h('button', { class: 'btn sm', type: 'button' }, 'Undo apply #' + d.settings.undo_id + '…');
+      u.addEventListener('click', () => undo(d.settings.undo_id));
+      kids.push(u);
+    }
+    put(el, kids);
+  }
+
+  function settingsBar() {
+    barEl = h('div', { id: 's5-bar', class: 'bar' });
+    fillBar(barEl);
+    return barEl;
+  }
+
+  window.NinshuburWrites = {
+    sourceButtons, explorerButtons, valueCell, settingsBar,
+    after(d) {
+      stopButton(d);
+      // A value someone else changed (the command line, another tab) is no longer an edit of ours.
+      for (const x of d.settings.learnable) if (Object.prototype.hasOwnProperty.call(edits, x.key) && edits[x.key] === fmt(x.value)) delete edits[x.key];
+      renderBar();
+    },
+  };
+  if (P.state) P.render();
+})();

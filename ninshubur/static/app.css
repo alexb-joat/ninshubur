@@ -99,3 +99,4 @@ dialog .chg{font-family:var(--mono);font-size:12.5px;background:var(--panel);bor
   .preview{align-items:flex-start}
 }
 @media (prefers-reduced-motion:no-preference){.meter i b{transition:width .3s}}
+.attempts{margin:6px 0 0;padding-left:18px;color:var(--ink2)}

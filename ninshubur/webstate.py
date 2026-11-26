@@ -20,7 +20,7 @@ from . import __version__, control
 from .config import Config
 from .db import connect_readonly
 from .erase import Forgotten, last_sweep
-from .policy import Policy
+from .policy import Policy, host_of
 from .redact import redact
 from .schedule import budgets, health_label, per_source_stats, status_summary
 from .settings import LEARNABLE, REGISTRY, history, read_audit, read_layers
@@ -155,8 +155,11 @@ def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str
         finally:
             conn.close()
     tc = tripwire.count(home, now=now, window_s=lim.tripwire_window_s)
+    # The last few attempts that count: when, which site, how. Never the URL (it can carry a query string).
+    attempts = [{"at": h["at"], "site": clean(h.get("site") or host_of(str(h.get("url", ""))), 80), "via": clean(h.get("via"), 20)}
+                for h in tc.last or []]
     out["tripwire"] = {"count": tc.n, "limit": lim.tripwire_ssrf, "since": tc.since, "error": clean(tc.error) if tc.error else None,
-                       "window_s": lim.tripwire_window_s}
+                       "window_s": lim.tripwire_window_s, "attempts": attempts}
     files = sorted(out_dir(home).glob("*.jsonl")) if out_dir(home).is_dir() else []
     newest = None
     if files:

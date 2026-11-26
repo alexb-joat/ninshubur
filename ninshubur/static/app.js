@@ -310,15 +310,26 @@
     if (tw && !tw.error) detail.push((detail.length ? ' ' : '') + (tw.since ? 'Since ' + when(tw.since, d.generated_at) : 'In the last ' + Math.round(tw.window_s / 3600) + ' h') + ': ' + tw.count + ' of ' + tw.limit + '.');
     else if (tw && tw.error) detail.push(' The tripwire count cannot be read: ' + tw.error);
     const kv = [['sandbox', e.sandbox ? e.sandbox : 'bwrap present'],
-      ['bytes 24 h', e.bytes_24h === null ? 'cannot be read' : n0(e.bytes_24h) + ' of ' + n0(e.bytes_cap)],
+      ['bytes 24 h', e.bytes_24h === null ? (e.present ? 'cannot be read' : 'none yet') : n0(e.bytes_24h) + ' of ' + n0(e.bytes_cap)],
       ['disk', e.disk_bytes === null ? 'not used yet' : mb(e.disk_bytes) + ' of ' + mb(e.disk_cap)],
-      ['hand-off', e.handoff ? (e.handoff.files ? e.handoff.files + (e.handoff.files === 1 ? ' file' : ' files') + (e.handoff.lines_newest === null ? '' : ', ' + e.handoff.lines_newest + ' lines in the newest') : 'no file yet') : 'cannot be read']];
+      ['hand-off', e.handoff ? (e.handoff.files ? e.handoff.files + (e.handoff.files === 1 ? ' file' : ' files') + (e.handoff.lines_newest === null ? '' : ', ' + e.handoff.lines_newest + ' lines in the newest') : 'no file yet') : (e.present ? 'cannot be read' : 'none yet')]];
+    const att = (tw && tw.attempts) || [];
+    const buttons = [];
+    if (att.length) {
+      const label = (tw.count > att.length ? 'the last ' : 'the ') + att.length + (att.length === 1 ? ' attempt' : ' attempts');
+      const b = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': showAttempts ? 'true' : 'false' }, (showAttempts ? 'Hide ' : 'Show ') + label);
+      b.addEventListener('click', () => { showAttempts = !showAttempts; drawn.e = null; render(); });
+      buttons.push(b);
+    }
+    if (window.NinshuburWrites) buttons.push(...window.NinshuburWrites.explorerButtons(d));
     put($('e-body'), h('p', null, head, h('br'), detail), h('dl', { class: 'kv' }, kv.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-      h('p', { class: 'bar', id: 'e-actions' }, window.NinshuburWrites ? window.NinshuburWrites.explorerButtons(d) : null));
+      showAttempts && att.length ? h('ul', { class: 'attempts' }, att.map((a) => h('li', null, when(a.at, d.generated_at) + ' · ' + a.site + ' · by ' + a.via))) : null,
+      buttons.length ? h('p', { class: 'bar', id: 'e-actions' }, buttons) : null);
   }
 
   /* ---- S5: settings (read) ---- */
   let allSettings = false;
+  let showAttempts = false;
   function drawSettings(d) {
     const set = d.settings;
     const changed = set.learnable.filter((x) => x.source === 'overlay').length;
@@ -362,7 +373,7 @@
     once('map', [d.stops, lens, pending, d.explorer, d.sources && d.sources.length, d.stop, d.budgets], () => drawMap(d));
     once('s1', [d.sources, d.totals, d.stop, d.stops[0], [...open_]], () => drawS1(d));
     once('bud', [d.budgets], () => drawBudgets(d));
-    once('e', [d.explorer, d.stop], () => drawExplorer(d));
+    once('e', [d.explorer, d.stop, showAttempts], () => drawExplorer(d));
     once('s5', [d.settings, allSettings], () => drawSettings(d));
     put($('foot'), 'Read ' + hhmm(d.generated_at) + ' (' + TZ + ') · refreshes every ' + REFRESH_MS / 1000 + ' s while this tab is open · Ninshubur v' + d.version +
       ' · this machine only. Numbers come from this data folder; where one cannot be read the page says so.');
@@ -388,7 +399,7 @@
     }
   }
 
-  window.NinshuburPage = { TOKEN, load, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
+  window.NinshuburPage = { TOKEN, load, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
 
   frame();
   drawLens();
