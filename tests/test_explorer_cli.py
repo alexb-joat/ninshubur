@@ -1,6 +1,8 @@
 """``ninshubur explore`` commands of lane E1: offer, queue, frontier, step (dry runs and the STOP file)."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from ninshubur.__main__ import main
@@ -158,6 +160,47 @@ def test_run_refuses_when_tripped(cli, home):
     assert "3 of 3 attempts" in out
     code, out = cli("explore", "run")
     assert code == 2 and "tripwire: 3 attempts" in out and read_stop(home)["by"] == "tripwire"
+
+
+def test_status_lists_the_attempts_that_tripped_it(cli, home):
+    import json
+
+    from ninshubur.explorer.tripwire import log_path
+    p = log_path(home)
+    p.parent.mkdir(parents=True)
+    urls = ["https://user:pw@a.example/login?token=s3cret", "https://b.example/go", "https://c.example/\x1b[2Jx"]
+    p.write_text("".join(json.dumps({"event": "ssrf_attempt", "via": "redirect" if i == 1 else "connect", "url": u,
+                                     "site": u.split("/")[2].rpartition("@")[2], "at": NOW - 600 + 60 * i}) + "\n"
+                         for i, u in enumerate(urls)))
+    cli("explore", "offer", "https://ex.org/a")
+    code, out = cli("explore", "status")
+    assert "tripped:" not in out  # not tripped yet: nothing to list
+    cli("explore", "run")
+    code, out = cli("explore", "status")
+    lines = out.splitlines()
+    i = next(n for n, line in enumerate(lines) if line.startswith("tripped:"))
+    assert lines[i] == "tripped:  these 3 attempts stopped it, oldest first:"
+    assert [re.sub(" {2,}", "  ", line.strip()).split("  ", 1)[1] for line in lines[i + 1:i + 4]] == [
+        "a.example  by connect  a.example/login?…", "b.example  by redirect  b.example/go", "c.example  by connect  c.example/ [2Jx"]
+    assert "s3cret" not in out and "pw@" not in out and "\x1b" not in out
+    cli("explore", "resume")
+    code, out = cli("explore", "status")
+    assert "tripped:" not in out  # closed again: the count line says where the next trip stands
+
+
+def test_status_says_when_the_attempts_cannot_be_listed(cli, home):
+    from ninshubur.explorer.killswitch import stop
+    from ninshubur.explorer.tripwire import log_path
+    cli("explore", "offer", "https://ex.org/a")
+    stop(home, "tripwire: 3 attempts", by="tripwire", now=NOW)  # its log line written; the attempts never were
+    code, out = cli("explore", "status")
+    assert code == 0 and "tripped:  the attempts that stopped it are not in the log" in out
+    log_path(home).chmod(0)
+    try:
+        code, out = cli("explore", "status")
+        assert code == 0 and "the attempts that stopped it can't be listed (can't read" in out
+    finally:
+        log_path(home).chmod(0o600)
 
 
 def test_run_refuses_over_the_disk_quota(cli, home):
