@@ -7,7 +7,8 @@ effective configuration is a **guardrail** key: it changes what is fetched, stor
 but never set here. A key is learnable only if it is listed; nothing is learnable by pattern.
 
 ``settings list`` shows the effective value of each key and where it came from (default, ``config.yaml``, or the
-overlay ``settings.yaml``); ``settings preview KEY=VALUE`` shows old -> new and writes nothing; ``apply`` (with
+overlay ``settings.yaml``); ``settings propose`` shows what your recorded decisions suggest (``learn.py``, read-only);
+``settings preview KEY=VALUE`` shows old -> new and writes nothing; ``apply`` (with
 ``--yes``) and ``undo`` write the overlay and one audit line each in ``logs/settings.jsonl``; ``log`` prints them.
 ``config.yaml`` and its comments are never rewritten: the overlay is a second file that ``config.load_config`` merges
 over it, learnable and valid entries only, when a process starts.
@@ -640,6 +641,17 @@ def cmd_preview(args, app) -> int:
     return 2 if refusals else 0
 
 
+def cmd_propose(args, app) -> int:
+    """What your recorded decisions suggest for each base value and minutes key. Reads the database read-only; writes nothing."""
+    from . import learn
+    rep = learn.report(app.home)
+    if args.json:
+        print(json.dumps(rep.to_json(), indent=2, ensure_ascii=False))
+    else:
+        print(learn.render(rep))
+    return 1 if rep.problem and rep.problem.startswith("the decisions") else 0
+
+
 def _count(text: str) -> int:
     n = int(text)
     if n < 1:
@@ -648,11 +660,15 @@ def _count(text: str) -> int:
 
 
 def add_commands(sub) -> None:
-    st = sub.add_parser("settings", help="the settings a person may change by command: list, preview, apply, undo, log")
-    ss = st.add_subparsers(dest="settings_cmd", required=True, metavar="{list,preview,apply,undo,log}")
+    st = sub.add_parser("settings", help="the settings a person may change by command: list, propose, preview, apply, undo, log")
+    ss = st.add_subparsers(dest="settings_cmd", required=True, metavar="{list,propose,preview,apply,undo,log}")
     ls = ss.add_parser("list", help="each setting's effective value, where it came from, its class and bounds")
     ls.add_argument("--all", action="store_true", help="also show the guardrail keys (read-only)")
     ls.set_defaults(fn=cmd_list, main_db=False, quiet_overlay=True)  # it prints the overlay's warnings in its own output
+    pr = ss.add_parser("propose", help="what your recorded decisions suggest for each base value and minutes key, with the "
+                                       "evidence and the preview line; writes nothing")
+    pr.add_argument("--json", action="store_true", help="print the proposals as JSON")
+    pr.set_defaults(fn=cmd_propose, main_db=False)
     pv = ss.add_parser("preview", help="old -> new for KEY=VALUE...; checks them and writes nothing (exit 2 on any refusal)")
     pv.add_argument("assignments", nargs="+", metavar="KEY=VALUE")
     pv.set_defaults(fn=cmd_preview, main_db=False)
