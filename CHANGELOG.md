@@ -14,6 +14,9 @@ heading and its date.
 - `ninshubur status --json`: everything the page shows as one JSON document, built by the same code as the page so the two always agree.
 - The page can be shown inside another page (Lunete's Nodes): `serve.frame_ancestors` names the origins allowed to frame it, `?parent=` adds a crumb back, `?theme=` picks light or dark, and `/healthz` says it is up. The contract is in docs/USAGE.md, section 8b.
 - `deploy/linux/ninshubur-web.service`: an example systemd user unit for the page (nothing installs it).
+- `ninshubur settings propose`: what your recorded decisions (accept, dismiss, done) suggest for each base value and minutes key, with the counts behind it and the exact `settings preview` line; at most 25% a round, inside the bounds, and nothing for a key with fewer than 5 decisions. It writes nothing; `--json` for scripts. The method is in docs/settings.md.
+- The page's settings card shows the same proposals beside each setting, with a Preview button that fills the existing preview; `status --json` carries them under `settings.proposals`.
+- `ninshubur suggest` gives a tenth of its list (rounded down) to suggestions from below the cut, the same ones all day, marked `exploring` there, in the exports (a new last CSV column) and on the page. The share is the setting `exploration_share` (0 to 0.5, 0 turns it off); `--plan` and `--held` never explore.
 
 ## 0.2.0 - 2026-11-26
 

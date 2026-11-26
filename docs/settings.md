@@ -1,11 +1,13 @@
 # Settings you can change by command
 
 `ninshubur settings` is for the few numbers you tune as you learn what is worth your time: what a kind of suggestion is
-worth, what your hour is worth, what a trip or a task costs. It is a command line only; there is no other interface.
+worth, what your hour is worth, what a trip or a task costs. The page (`ninshubur serve`, section S5) shows the same
+settings and runs the same code.
 
 ```
 ninshubur settings list                 # each setting, its effective value and where the value came from
 ninshubur settings list --all           # also the guardrail keys, read-only
+ninshubur settings propose [--json]     # what your recorded decisions suggest, with the counts; writes nothing
 ninshubur settings preview KEY=VALUE…   # old -> new, checked; writes nothing
 ninshubur settings apply KEY=VALUE… --yes [--note TEXT]
 ninshubur settings undo [ID]
@@ -60,6 +62,34 @@ Two of the learnable keys do less than their group suggests, as of this build:
   a suggestion's value or its rank.
 - `corroboration_value_usd` changes whether a suggestion resting on one Tier 2 or 3 source is held as needing
   corroboration, not what it is worth; the policy's own `corroboration.value_usd` is a ceiling it cannot raise.
+
+## What your decisions suggest: `propose`
+
+`propose` reads the decisions you recorded with `accept`, `dismiss` and `done --outcome --minutes` (the `feedback`
+table, nothing else) and prints, for each `base_value_usd.<kind>` and `costs.minutes.<kind>` key, a number with the
+counts behind it and the exact `ninshubur settings preview KEY=VALUE` line that checks it. It writes nothing and applies
+nothing: a proposal becomes a setting only through `settings apply --yes` or the page's Apply. No other key is ever
+proposed, `exploration_share` and the guardrails included.
+
+The method is kept simple enough to check by hand:
+
+- **Base values** count votes on the suggestions of that kind decided since the key's last `apply` or `undo`, so the
+  same decisions never move a value twice. Only each suggestion's latest decision counts. Accepted or done is a yes and
+  dismissed is a no; a `done` casts a second vote, yes when the outcome is `won`, `meeting` or `reply` and no otherwise.
+  The target is the current value × 2 × the share of yes votes: half yes keeps it, more moves it up, fewer moves it down.
+- **Minutes** follow the median of the minutes logged with `done --minutes` for that kind (all of them: the median is
+  where the number should be, not a nudge).
+- Every proposal is a whole number (halves round up), inside the key's bounds and at most 25% from the current value in
+  one round; the output says when a limit held it back. A key with fewer than 5 decisions (for minutes, 5 `done` with
+  minutes logged) gets "not enough decisions yet (n of 5)" and no number. A value of 0 cannot take a 25% step: the output
+  names the target and leaves it to you.
+- Decisions on a kind that has no key of its own (an older kind) are listed as not counted.
+
+`--json` prints the same report as one document (`method`, `decisions`, `uncovered`, and `keys`, each with status
+`proposal`, `steady`, `held`, `too_few` or `unreadable`). Exit status 1 means the decisions could not be read; no
+database yet is not an error. `ninshubur status --json` and the page carry the same proposals under
+`settings.proposals`; on the page each one has a **Preview** button that puts the number in the value box and asks the
+same preview (press it again to take it out).
 
 ## Preview
 

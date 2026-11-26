@@ -107,8 +107,9 @@ The full operator guide is [docs/USAGE.md](docs/USAGE.md). In short:
    (or `html`, then Print to PDF in a browser; or `csv`) writes to `feeds/`. `export items --format csv`
    dumps everything gathered. The daemon writes one Markdown digest per profile each ISO week.
 6. **Tune.** Costs and base values are in `config.yaml` (`costs`, `base_value_usd`); the formula
-   in every suggestion shows which number to change. Accept/dismiss/done feed the calibration
-   counters that later phases use.
+   in every suggestion shows which number to change. `ninshubur settings propose` shows what your
+   recorded accept/dismiss/done decisions suggest for each of them, with the counts behind it; it
+   writes nothing, and a number changes only when you apply it (`settings apply --yes` or the page).
 
 Suggestion kinds today: `conference_prospecting` (the companies and speakers listed on an upcoming or recently held event's site; see docs/USAGE.md),
 `cfp_submit` (call for papers closing in 3-90 days), `hiring_signal_outreach` (a target company or

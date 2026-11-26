@@ -77,7 +77,14 @@ ninshubur done 19 --outcome reply --minutes 10
 
 Accepted suggestions appear in `~/.ninshubur/feeds/timings.ics`; subscribe to that file from any
 calendar app. `dismiss` and `done` are not bookkeeping only: they feed the counters that later
-calibrate values per kind, so record them honestly.
+calibrate values per kind, and `ninshubur settings propose` (section 7) turns them into proposed
+values and minutes, so record them honestly.
+
+A tenth of `suggest`'s list (rounded down: 2 of the default 20) goes to suggestions from below the
+cut, marked `exploring`, so a kind the values underrate still reaches you and your decisions on it
+can correct the number. The picks are drawn from the date, so they stay the same all day. The share
+is the setting `exploration_share` (0 turns it off); `--plan` and `--held` never explore, and the
+exports and the page carry the same mark.
 
 ### Held suggestions
 
@@ -561,6 +568,10 @@ All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`
 | `sources.<name>.params` | what a source looks for (e.g. HN `show_hn_queries`) | per source |
 | `profiles.<name>.thresholds.relevance` (profiles.yaml) | how strict matching is | 0.55 |
 
+Once you have recorded decisions, `ninshubur settings propose` shows what they suggest for each
+base value and minutes key, with the counts behind it and the `settings preview` line to check it;
+it changes nothing until you apply (docs/settings.md explains the method).
+
 Start with the two that decide the ranking: `base_value_usd.conference_prospecting` and
 `base_value_usd.hiring_signal_outreach` (what one has historically been worth in closed business). The formula line in every suggestion shows the
 effect immediately.
@@ -634,6 +645,7 @@ The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch,
 | Pause… / Resume… on a source | `sources disable NAME` / `sources enable NAME` | that a quarantine stays until `sources review NAME --clear` |
 | Close the breaker… (explorer) | `explore resume` | why the explorer was stopped |
 | Apply / Undo in the settings table | `settings apply --yes` / `settings undo` | old and new value of each key; nothing is written until Apply |
+| Preview beside "Your decisions suggest" | `settings propose`, then `settings preview KEY=VALUE` | the proposed number in the value box and the same preview; press again to take it out |
 
 Settings that change what is fetched, stored, sent or admitted are listed as locked, with the reason; they stay in `config.yaml` (docs/settings.md).
 
