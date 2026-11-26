@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import __version__
+from . import __version__, control
 from .adapters.base import all_adapters, get_adapter, run_projection
 from .analyze import qualify as qualifier
 from .analyze.suggest import Suggester
@@ -114,6 +114,41 @@ class App:
 
 
 # --- commands --------------------------------------------------------------------------------
+def refused_while_stopped(app: App) -> int | None:
+    """2, after printing why, when the global STOP file exists: a command that would fetch refuses before anything else."""
+    line = control.refuse_if_stopped(app.home, app.local)
+    if line is None:
+        return None
+    print(f"refused: {line}", file=sys.stderr)
+    return 2
+
+
+def cmd_stop(args, app) -> int:
+    """Stop all fetching: the daemon, ``run``, ``lookup`` and the explorer refuse every request until ``resume``."""
+    was = control.read_stop(data_home())
+    note = control.stop(data_home(), args.reason, by="alex", now=time.time())
+    if was:
+        print(control.stopped_line(data_home()) + " (already stopped; the first note is kept)")
+    else:
+        print(f"stopped: {note['reason']}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
+    print("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
+    return 0
+
+
+def cmd_resume(args, app) -> int:
+    home = data_home()
+    note = control.read_stop(home)
+    if note is None:
+        print("fetching isn't stopped; nothing to do")
+        return 0
+    if args.dry_run:
+        print(control.stopped_line(home).replace("starts it again", "would start it again"))
+        return 0
+    control.resume(home, now=time.time())
+    print(f"resumed; fetching was stopped by {note['by']}: {note['reason']}")
+    return 0
+
+
 def cmd_check(args, app: App) -> int:
     print(f"ninshubur {__version__}")
     print(f"home      {app.home}")
@@ -148,6 +183,8 @@ def cmd_check(args, app: App) -> int:
 
 
 def cmd_run(args, app: App) -> int:
+    if (code := refused_while_stopped(app)) is not None:
+        return code
     if args.replay:
         from .replay import replay_resolver, replay_transport
         app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=replay_transport(Path(args.replay)),
@@ -309,6 +346,8 @@ def _resolve_event(app: App, ref: str) -> dict | None:
 
 
 def cmd_lookup(args, app: App) -> int:
+    if (code := refused_while_stopped(app)) is not None:
+        return code
     srcs = [s for s in app.cfg.sources.values() if s.adapter == "event_sites" and s.enabled]
     if not srcs:
         print("no admitted event_sites source in config.yaml (see config.example.yaml)", file=sys.stderr)
@@ -510,6 +549,8 @@ def _test_source(app: App, src: SourceConfig) -> tuple[list, dict]:
 
 
 def cmd_sources_test(args, app: App) -> int:
+    if (code := refused_while_stopped(app)) is not None:
+        return code
     src = app.cfg.sources.get(args.name)
     if src is None:
         print(f"unknown source {args.name!r} (add it to config.yaml first, or use `sources add`)", file=sys.stderr)
@@ -525,6 +566,8 @@ def cmd_sources_test(args, app: App) -> int:
 
 
 def cmd_sources_add(args, app: App) -> int:
+    if (code := refused_while_stopped(app)) is not None:
+        return code
     params: dict = {}
     for kv in args.param or []:
         k, _, v = kv.partition("=")
@@ -960,6 +1003,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-v", "--verbose", action="store_true")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="load config, policy and schemas; report sources").set_defaults(fn=cmd_check)
+    sp = sub.add_parser("stop", help="stop ALL fetching (daemon, run, lookup, explorer) until `resume`",
+                        description="Writes a STOP file in the data folder. Every request is refused while it exists, "
+                                    "so it works on any system, with or without a service manager.")
+    sp.add_argument("reason", nargs="?", default="stopped by hand", help="why (kept in the file and the policy log)")
+    sp.set_defaults(fn=cmd_stop, bare=True)
+    rs = sub.add_parser("resume", help="remove the global STOP file")
+    rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
+    rs.set_defaults(fn=cmd_resume, bare=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
     r.add_argument("--daemon", action="store_true")
@@ -1120,6 +1171,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _main(argv: list[str] | None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken
+        return int(args.fn(args, None) or 0)
     try:
         app = App(verbose=args.verbose, quiet_overlay=getattr(args, "quiet_overlay", False))
         if getattr(args, "main_db", True) and getattr(args, "what", None) != "run-report":  # opened up front, so a schema error refuses before any work

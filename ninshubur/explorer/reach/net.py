@@ -30,4 +30,4 @@ def explorer_fetcher(conn: sqlite3.Connection, policy: Policy, cfg: Config, home
         kw["now"] = now
     if sleep is not None:
         kw["sleep"] = sleep
-    return Fetcher(conn, policy, cfg, explorer_home(home), **kw)
+    return Fetcher(conn, policy, cfg, explorer_home(home), stop_file=Path(home) / "STOP", **kw)

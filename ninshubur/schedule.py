@@ -14,10 +14,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import control
 from .adapters.base import Adapter, FetchPlan, get_adapter
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
-from .fetch import Fetcher, reachable
+from .fetch import STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .policy import Policy, host_of
 
@@ -38,6 +39,7 @@ class RunReport:
     health: str = "ok"
     next_due_at: float = 0.0
     note: str = ""
+    stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
 
     @property
     def stored(self) -> int:
@@ -158,6 +160,9 @@ class Scheduler:
         if not queue:
             report.note = "adapter produced no plans (check params)"
         integrity, broken_hits = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now)
+        if report.stopped:  # nothing was asked, so nothing is learned: no state change, no backoff, due again after the resume
+            report.note = "all fetching is stopped"
+            return report
         self._reschedule(src, spec, report, broken_hits, integrity)
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         cur = self.ingestor.source(name)
@@ -186,6 +191,9 @@ class Scheduler:
                         continue
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts)
+                if f.error == STOPPED or (f.error and self.fetcher.stopped):
+                    report.stopped = True
+                    return integrity, broken_hits
                 report.fetched += 1
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
@@ -277,7 +285,8 @@ class Scheduler:
             state = saved
         else:
             await self._crawl(src, adapter, spec, state, [plan], {host_of(event["url"])}, report, False, now, collect=collected)
-            self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+            if not report.stopped:
+                self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
         return report, collected
@@ -327,6 +336,8 @@ class Scheduler:
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None) -> list[RunReport]:
+        if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
+            return []
         self.sync_sources()
         names = [only] if only else [r["name"] for r in self.due(force=force)]
         if only and only not in self.cfg.sources:
@@ -383,11 +394,19 @@ class Scheduler:
     async def daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
         stop = stop or asyncio.Event()
+        was_stopped = False
         while not stop.is_set():
+            control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
             try:
                 self.reload_sources()
                 self.sync_sources()
-                if not self.due() or await self.network_ready():
+                stopped = control.stop_path(self.home).exists()
+                if stopped != was_stopped:  # one line per change, not one per tick
+                    was_stopped = stopped
+                    self.ingestor.policy_log.write({"event": "daemon_fetching_stopped" if stopped else "daemon_fetching_resumed"})
+                # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
+                # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
+                if not stopped and (not self.due() or await self.network_ready()):
                     await self.run_once()
                 self.ingestor.decay()
                 self.read_explorer_inbox()

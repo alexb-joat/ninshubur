@@ -115,7 +115,7 @@ class ExplorerGate:
                                                       limits=httpx.Limits(max_keepalive_connections=0))
         # Logs go to explorer/logs/, the ledger and robots cache to explorer.db: nothing here touches the main crawler's.
         self.fetcher = Fetcher(conn, policy, cfg, self.home, transport=StopTransport(inner, self.stop_path),
-                               sleep=sleep, now=now, resolve=self._remember)
+                               sleep=sleep, now=now, resolve=self._remember, stop_file=home / "STOP")
         self.fetcher.daily_bytes = min(self.fetcher.daily_bytes or lim.daily_bytes, lim.daily_bytes)
         self.max_bytes = min(lim.max_body_bytes, self.fetcher.hard_cap)
         self.expected = "|".join(lim.content_types)
@@ -130,7 +130,8 @@ class ExplorerGate:
 
     @property
     def stopped(self) -> bool:
-        return self.stop_path.exists()
+        """The explorer's own STOP file, or the global one that stops all fetching."""
+        return self.stop_path.exists() or self.fetcher.stopped
 
     async def aclose(self) -> None:
         await self.fetcher.aclose()
@@ -148,7 +149,7 @@ class ExplorerGate:
                       final_url=f.final_url or url, addrs=self.resolved.get(host, ()))
         if f.error:
             out.code = _error_code(f)
-            if f.error == "Stopped" or self.stopped:
+            if f.error in ("Stopped", "stopped") or self.stopped:
                 out.code = "stopped"
                 return out  # left queued: nothing was asked, the next run picks it up
         elif f.findings:

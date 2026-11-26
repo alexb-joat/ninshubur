@@ -128,6 +128,31 @@ class AddressRefused(httpx.ConnectError):
     """The pinned-address check refused a connection: no answer, or an address that is not public."""
 
 
+STOPPED = "stopped"  # Fetched.error when the global STOP file (control.py) refused the request
+
+
+class FetchStopped(httpx.TransportError):
+    """The global STOP file exists: no request is sent."""
+
+
+class StopFileTransport(httpx.AsyncBaseTransport):
+    """Refuses every request while the global STOP file exists. It is the outermost transport, so it is asked right
+    before each request (robots.txt and redirect hops included), not once per run."""
+
+    def __init__(self, inner: httpx.AsyncBaseTransport, stop_file: Path):
+        self.inner = inner
+        self.stop_file = stop_file
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self.stop_file.exists():
+            raise FetchStopped(f"{self.stop_file.name} exists: all fetching is stopped (`ninshubur resume` starts it again)",
+                               request=request)
+        return await self.inner.handle_async_request(request)
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
 class DeadlineExceeded(httpx.TimeoutException):
     """A request ran past ``fetch.request_deadline_s`` (connect, headers and body together)."""
 
@@ -290,7 +315,8 @@ class Fetcher:
                  transport: httpx.AsyncBaseTransport | None = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  now: Callable[[], float] = time.time,
-                 resolve: Callable[[str], list[str]] | None = None):
+                 resolve: Callable[[str], list[str]] | None = None,
+                 stop_file: Path | None = None):
         self.conn = conn
         self.policy = policy
         self.cfg = cfg
@@ -312,13 +338,20 @@ class Fetcher:
         self._robots_exceptions: set[tuple[str, str, int]] = set()
         inner = transport or httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0,
                                                       limits=httpx.Limits(max_keepalive_connections=0))
+        # The global STOP file sits in the data folder. The explorer's fetchers are made with the explorer's own folder
+        # as ``home``, so they pass ``stop_file`` to point at the same file.
+        self.stop_file = Path(stop_file) if stop_file else Path(home) / "STOP"
         self._client = httpx.AsyncClient(
-            transport=PinnedTransport(inner, self._pinned), follow_redirects=False, trust_env=False, verify=True,
+            transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},
         )
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+    @property
+    def stopped(self) -> bool:
+        return self.stop_file.exists()
 
     # -- public ---------------------------------------------------------------------------------
     def bytes_today(self) -> float:
@@ -342,6 +375,8 @@ class Fetcher:
                     boosted: bool = False, review_due_at: float | None = None,
                     extra_hosts: Iterable[str] = ()) -> Fetched:
         now = self.now()
+        if self.stopped:  # first, before any lookup or check: nothing is asked of anyone while the file exists
+            return Fetched(plan=plan, status=None, error=STOPPED, fetched_at=now)
         refusal = self.policy.allow_fetch(plan.url, spec_hosts=spec.hosts, method=plan.method, allowed_methods=spec.methods,
                                           source_health=health, review_due_at=review_due_at, now=now, extra_hosts=extra_hosts)
         if refusal:
@@ -395,6 +430,9 @@ class Fetcher:
             except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
                 result.error = type(e).__name__
                 result.error_detail = root_cause(e)
+                if isinstance(e, FetchStopped):  # stopped between the check above and the request: not the host's fault
+                    result.error = STOPPED
+                    break
                 if isinstance(e, httpx.ConnectError) and "certificate" in str(e).lower():
                     result.findings.append(detectors.Finding("integrity", "cert_error", str(e)[:80]))
                 self.gate.note_error(host)

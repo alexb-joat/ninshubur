@@ -292,8 +292,12 @@ def cmd_sites(args, app) -> int:
 
 
 def _stopped_line(app) -> str:
+    from .. import control
     from .killswitch import read_stop
-    note = read_stop(app.home) or {}
+    note = read_stop(app.home)
+    if note is None and control.read_stop(app.home):  # the global STOP file, not the explorer's own
+        return control.stopped_line(app.home, app.local)
+    note = note or {}
     when = f" at {app.local(note['at'])}" if isinstance(note.get("at"), (int, float)) else ""
     return (f"the explorer is stopped (by {note.get('by', '?')}{when}: {note.get('reason', '')}); "
             "`ninshubur explore resume` starts it again")
@@ -336,7 +340,8 @@ def cmd_status(args, app) -> int:
     conn = store.connect(app.home)
     try:
         fr = Frontier(conn, app.policy, app.home, now=app.now)
-        note = read_stop(app.home)
+        from .. import control
+        note = read_stop(app.home) or control.read_stop(app.home)
         print("state:    " + (_stopped_line(app) if note else "running (no STOP file)"))
         why = _sandbox(app).unavailable()
         print("sandbox:  " + (f"unavailable: {why}" if why else "bwrap present (`explore check` proves the fences)"))
