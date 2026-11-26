@@ -141,8 +141,39 @@
     return input;
   }
 
+  /* A proposal's Preview button puts the proposed value in the box and asks the server what it would change, the same as
+     typing it. A second press takes it back out (and says so on the button). */
+  function proposeButton(x) {
+    const value = String(x.proposal.proposed);
+    const b = h('button', { class: 'btn sm', type: 'button', 'data-propose': x.key, 'data-value': value, 'aria-pressed': 'false' }, 'Preview');
+    b.addEventListener('click', () => {
+      const on = edits[x.key] === value;
+      if (on) delete edits[x.key]; else edits[x.key] = value;
+      document.querySelectorAll('input.v[data-key]').forEach((el) => {
+        if (el.dataset.key === x.key) el.value = on ? fmt(x.value) : value;
+      });
+      result = null;
+      schedule();
+      if (!on && barEl) barEl.scrollIntoView({ block: 'nearest' });
+    });
+    syncOne(b);
+    return b;
+  }
+
+  function syncOne(b) {
+    const on = edits[b.dataset.propose] === b.dataset.value;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    b.textContent = on ? 'In preview · remove' : 'Preview';
+    b.setAttribute('aria-label', (on ? 'Remove from the preview: ' : 'Preview ') + b.dataset.propose + ' = ' + b.dataset.value);
+  }
+
+  function syncProposals() {
+    document.querySelectorAll('button[data-propose]').forEach(syncOne);
+  }
+
   function schedule() {
     clearTimeout(timer);
+    syncProposals();
     P.setPending(count());
     if (!count()) { preview = null; renderBar(); return; }
     renderBar();
@@ -171,6 +202,7 @@
     preview = null;
     result = null;
     seq++;
+    syncProposals();
     P.setPending(0);
     P.redraw('s5');
     P.render();
@@ -237,13 +269,13 @@
   }
 
   function settingsBar() {
-    barEl = h('div', { id: 's5-bar', class: 'bar' });
+    barEl = h('div', { id: 's5-bar', class: 'bar', 'aria-live': 'polite' });
     fillBar(barEl);
     return barEl;
   }
 
   window.NinshuburWrites = {
-    sourceButtons, explorerButtons, valueCell, settingsBar,
+    sourceButtons, explorerButtons, valueCell, settingsBar, proposeButton,
     after(d) {
       stopButton(d);
       // A value someone else changed (the command line, another tab) is no longer an edit of ours.

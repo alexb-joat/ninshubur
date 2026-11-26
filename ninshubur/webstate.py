@@ -16,7 +16,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import __version__, control
+from . import __version__, control, learn
 from .analyze.suggest import TOP, exploration_share, todays_list
 from .config import Config
 from .db import connect_readonly
@@ -180,6 +180,27 @@ def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str
     return out
 
 
+def _proposals(home: Path, conn: sqlite3.Connection | None, gaps: list[str]) -> dict:
+    """What your recorded decisions suggest for each base value and minutes key (``learn.propose``; the same as
+    ``ninshubur settings propose --json``). The ``why`` lines are counts written by learn.py, never crawled text."""
+    out: dict = {"available": False, "problem": None, "decisions": None, "step": learn.STEP, "min_decisions": learn.MIN_DECISIONS,
+                 "keys": {}}
+    if conn is None:
+        out["problem"] = "the main database could not be opened, so your decisions cannot be read"
+        return out
+    try:
+        decisions = learn.decisions_from(conn)
+    except sqlite3.Error as e:
+        out["problem"] = f"your decisions could not be read ({type(e).__name__}), so nothing is proposed"
+        _gap(gaps, out["problem"])
+        return out
+    proposals = learn.propose(read_layers(home), decisions, read_audit(home))
+    out.update(available=True, decisions=len(decisions))
+    out["keys"] = {p.key: {"status": p.status, "proposed": p.proposed, "why": clean(p.why, 400), "preview": p.preview,
+                           "since": p.since, "counts": p.counts} for p in proposals}
+    return out
+
+
 def _settings(home: Path) -> dict:
     layers = read_layers(home)
     learnable = [{"key": s.key, "value": layers.effective[s.key], "source": layers.source[s.key], "kind": s.kind,
@@ -274,6 +295,9 @@ def build_state(home: Path, policy: Policy, cfg: Config, conn: sqlite3.Connectio
             _gap(gaps, f"the main database could not be read ({type(e).__name__}), so sources, budgets and counts are missing")
     explorer = _explorer(home, policy, stop, now, gaps)
     settings = _settings(home)
+    settings["proposals"] = _proposals(home, conn if totals is not None else None, gaps)
+    for x in settings["learnable"]:
+        x["proposal"] = settings["proposals"]["keys"].get(x["key"])
     crawler = _crawler(home, cfg, sources, stop, now)
     if crawler["state"] == "unknown":
         _gap(gaps, "no daemon heartbeat has been written yet (the daemon writes one at each tick once it runs this version), "

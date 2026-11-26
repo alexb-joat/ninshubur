@@ -330,25 +330,61 @@
   }
 
   /* ---- S5: settings (read) ---- */
+  /* What your own recorded decisions suggest for one setting (learn.py). The why line is counts, written by Ninshubur. */
+  function suggestion(x) {
+    const p = x.proposal;
+    if (!p) return h('span', { class: 'dim' }, x.key === 'exploration_share' ? 'never proposed' : 'not learned from decisions');
+    if (p.status === 'proposal') {
+      return [h('span', { class: 'prop' }, '→ ', h('b', null, String(p.proposed))),
+        window.NinshuburWrites ? window.NinshuburWrites.proposeButton(x) : null, h('span', { class: 'sugwhy' }, p.why)];
+    }
+    if (p.status === 'unreadable') return [st('warn', 'Cannot read'), ' ', h('span', { class: 'sugwhy' }, p.why)];
+    if (p.status === 'steady') return [st('ok', 'Matches'), ' ', h('span', { class: 'sugwhy' }, p.why)];
+    return h('span', { class: 'sugwhy' }, p.why);
+  }
+
+  /* The one line above the table: how many proposals, from how many decisions, and how much of today's list explores. */
+  function learning(d) {
+    const pr = d.settings.proposals;
+    const ex = d.totals ? d.totals.exploring : null;
+    const parts = [];
+    if (!pr || !pr.available) parts.push(st('unk', 'Not read'), ' ', (pr && pr.problem) || 'Your decisions could not be read, so nothing is proposed.');
+    else {
+      const n = Object.values(pr.keys).filter((k) => k.status === 'proposal').length;
+      parts.push(h('b', null, n ? 'Your decisions suggest ' + n + (n === 1 ? ' change' : ' changes') : 'No change suggested by your decisions yet'),
+        ' · from ' + n0(pr.decisions) + (pr.decisions === 1 ? ' recorded decision' : ' recorded decisions') + ' (accept, dismiss, done); at most ' +
+        Math.round(pr.step * 100) + '% a round, ' + pr.min_decisions + ' decisions per key. Preview fills the box below; nothing changes until you apply.');
+    }
+    if (ex) {
+      parts.push(h('br'), ex.problem ? [st('warn', 'Exploring off'), ' ', ex.problem]
+        : 'Exploring: ' + ex.count + ' of the ' + ex.listed + ' suggestions listed today come from below the cut (' + Math.round(ex.share * 100) + '% of ' + ex.top + ', rounded down), marked exploring.');
+    }
+    return h('p', { class: 'learn' }, parts);
+  }
+
   let allSettings = false;
   let showAttempts = false;
   function drawSettings(d) {
     const set = d.settings;
     const changed = set.learnable.filter((x) => x.source === 'overlay').length;
     put($('s5-title'), 'Rules · settings · ' + changed + (changed === 1 ? ' key changed' : ' keys changed') + ' by you · preview, then apply; every apply can be undone');
-    const rows = allSettings ? set.learnable : set.learnable.filter((x, i) => x.source !== 'default' || i < 3);
+    const proposed = (x) => !!x.proposal && x.proposal.status === 'proposal';
+    const rows = allSettings ? set.learnable : set.learnable.filter((x, i) => x.source !== 'default' || proposed(x) || i < 3);
     const bounds = (x) => x.min + ' to ' + x.max;
     const body = rows.map((x) => h('tr', null, h('td', { class: 'mono', 'data-label': 'Key' }, x.key),
       h('td', { class: 'n', 'data-label': 'Value' }, window.NinshuburWrites ? window.NinshuburWrites.valueCell(x, d) : String(x.value)), h('td', { 'data-label': 'From' }, x.source),
+      h('td', { class: 'sug', 'data-label': 'Your decisions' }, suggestion(x)),
       h('td', { 'data-label': 'Bounds' }, bounds(x)), h('td', { class: 'w', 'data-label': 'Meaning' }, x.meaning)));
     const g = set.guardrails;
     body.push(h('tr', null, h('td', { class: 'mono', 'data-label': 'Key' }, padlock(), 'policy · tiers, admission, person data (' + g.length + ' keys)'), h('td', { class: 'n', 'data-label': 'Value' }, '—'),
-      h('td', { 'data-label': 'From' }, 'guardrail'), h('td', { 'data-label': 'Bounds' }, 'read-only'), h('td', { class: 'w', 'data-label': 'Meaning' }, set.lock_reason)));
+      h('td', { 'data-label': 'From' }, 'guardrail'), h('td', { class: 'sug', 'data-label': 'Your decisions' }, h('span', { class: 'dim' }, 'never proposed')),
+      h('td', { 'data-label': 'Bounds' }, 'read-only'), h('td', { class: 'w', 'data-label': 'Meaning' }, set.lock_reason)));
     const toggle = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': allSettings ? 'true' : 'false' }, allSettings ? 'Fewer settings' : 'All settings (' + set.learnable.length + ')');
     toggle.addEventListener('click', () => { allSettings = !allSettings; drawn.s5 = null; drawSettings(d); });
     const last = set.log.length ? set.log[set.log.length - 1] : null;
     const lastTx = last ? 'Last ' + last.event + ' ' + last.ts + (last.note ? ': ' + last.note : '') : 'No setting has been changed from here or from the command line yet.';
-    put($('s5-body'), h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'Key'), h('th', { class: 'n' }, 'Value'), h('th', null, 'From'), h('th', null, 'Bounds'), h('th', null, 'Meaning'))), h('tbody', null, body)),
+    put($('s5-body'), learning(d),
+      h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'Key'), h('th', { class: 'n' }, 'Value'), h('th', null, 'From'), h('th', null, 'Your decisions suggest'), h('th', null, 'Bounds'), h('th', null, 'Meaning'))), h('tbody', null, body)),
       h('div', { class: 'bar' }, toggle, h('span', { class: 'sp' }), window.NinshuburWrites ? window.NinshuburWrites.settingsBar(d) : null),
       h('p', { class: 'dim' }, lastTx), set.overlay_problems.length ? h('p', null, st('warn', 'Settings file'), ': ', set.overlay_problems.join(' · ')) : null);
   }

@@ -559,3 +559,18 @@ def test_the_settings_a_page_writes_are_the_only_files_it_touches(page, data):
     act(page, "/api/resume", {"confirm": True})
     new = set(snapshot(data)) - before
     assert new == {"settings.yaml", "logs/settings.jsonl"}, new
+
+
+def test_s5_draws_each_proposal_as_text_with_a_preview_button_that_feeds_the_existing_preview():
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    writes = (STATIC / "writes.js").read_text(encoding="utf-8")
+    assert "'Your decisions suggest'" in app and "function suggestion(x)" in app and "function learning(d)" in app
+    assert "h('span', { class: 'sugwhy' }, p.why)" in app          # the why line goes in as a text node, never as markup
+    assert "window.NinshuburWrites.proposeButton(x)" in app
+    # the button is a real <button> (keyboard reachable), it puts the value in the same edits the typed boxes use and asks the
+    # same preview; a second press takes it back out and the button says which state it is in
+    fn = writes[writes.index("function proposeButton(x)"):writes.index("function syncOne(b)")]
+    assert "h('button', { class: 'btn sm', type: 'button'" in fn and "edits[x.key] = value" in fn and "delete edits[x.key]" in fn
+    assert "schedule();" in fn and "'aria-pressed'" in fn
+    assert "/api/settings" not in fn                               # it never writes by itself: only the bar's Apply does
+    assert "'aria-live': 'polite'" in writes

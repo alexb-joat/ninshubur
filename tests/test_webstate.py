@@ -197,3 +197,52 @@ def test_the_explorer_section_reads_the_ladder_the_stop_file_and_the_tripwire_wi
     killswitch.resume(home, now=NOW + 5)
     killswitch.stop(home, "paused by hand", by="alex", now=NOW)
     assert built(home)["explorer"]["state"] == "stopped"
+
+
+# --- the learning loop's proposals -------------------------------------------------------------
+def _decide(home: Path, kind: str, n: int, *, dismiss: int = 0) -> None:
+    """Record ``n`` accepts and ``dismiss`` dismissals on fresh suggestions of ``kind``, through feedback.py."""
+    from ninshubur.db import connect
+    from ninshubur.feedback import Feedback
+    conn = connect(home)
+    try:
+        fb = Feedback(conn, [], now=lambda: NOW)
+        for i in range(n + dismiss):
+            sid = conn.execute(
+                """INSERT INTO suggestions(fingerprint, kind, profile, title, steps, reasons, evidence, confidence, est_value, est_cost,
+                   expires_at, status, created_at, updated_at) VALUES (?, ?, 'p', 't', '[]', '[]', '[]', 0.5, 10, 5, ?, 'new', ?, ?)""",
+                (f"learn-{kind}-{i}", kind, NOW + 86400, NOW, NOW)).lastrowid
+            if i < n:
+                fb.accept(sid)
+            else:
+                fb.dismiss(sid)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_state_carries_each_proposal_beside_its_setting_as_settings_propose_does(cli, home):
+    _decide(home, "cfp_submit", 6)
+    _decide(home, "tool_outage", 1, dismiss=1)
+    st = built(home)["settings"]
+    pr = st["proposals"]
+    assert pr["available"] and pr["problem"] is None and pr["step"] == 0.25 and pr["min_decisions"] == 5
+    row = {r["key"]: r for r in st["learnable"]}
+    cfp = row["base_value_usd.cfp_submit"]["proposal"]
+    assert cfp["status"] == "proposal" and cfp["proposed"] == 1000
+    assert cfp["preview"] == "ninshubur settings preview base_value_usd.cfp_submit=1000" and "6 of 6 votes yes" in cfp["why"]
+    assert row["base_value_usd.tool_outage"]["proposal"]["why"] == "not enough decisions yet (2 of 5)"
+    assert row["exploration_share"]["proposal"] is None and row["budgets.hourly_rate_usd"]["proposal"] is None
+    code, out = cli("settings", "propose", "--json")
+    by_cli = {k["key"]: k for k in json.loads(out)["keys"]}
+    assert code == 0 and set(by_cli) == set(pr["keys"])
+    for key, p in pr["keys"].items():
+        assert (p["status"], p["proposed"], p["preview"]) == (by_cli[key]["status"], by_cli[key]["proposed"], by_cli[key]["preview"])
+    code, out = cli("status", "--json")
+    assert json.loads(out)["settings"]["proposals"] == json.loads(json.dumps(pr))
+
+
+def test_proposals_without_a_database_say_so_and_propose_nothing(home):
+    st = built(home)["settings"]
+    assert st["proposals"]["available"] is False and "could not be opened" in st["proposals"]["problem"]
+    assert all(r["proposal"] is None for r in st["learnable"])
