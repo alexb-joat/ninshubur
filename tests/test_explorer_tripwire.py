@@ -10,7 +10,7 @@ import pytest
 
 from ninshubur.explorer.frontier import Limits
 from ninshubur.explorer.killswitch import read_stop, resume
-from ninshubur.explorer.tripwire import check, count, log_path
+from ninshubur.explorer.tripwire import NOT_IN_TAIL, Tripped, check, count, log_path, short_url, tripped_by
 from tests.conftest import NOW
 from tests.test_explorer_attacks import NO_ROBOTS, fetch, log, make, page, run
 
@@ -101,4 +101,125 @@ def test_a_symlinked_log_fails_closed(home, tmp_path):
     (tmp_path / "empty.jsonl").write_text("")
     p.symlink_to(tmp_path / "empty.jsonl")
     assert "refusing to run" in check(home, Limits(), now=NOW)
+
+
+# -- which attempts tripped it (tripped_by: read back from the log, nothing new written) ---------------------------------
+def write(home, *events):
+    p = log_path(home)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        for e in events:
+            f.write(json.dumps(e) + "\n")
+
+
+def attempt(at, site, via="connect", url=None):
+    return {"event": "ssrf_attempt", "at": at, "site": site, "via": via, "code": "private_address",
+            "url": url or f"https://{site}/"}
+
+
+THREE = [attempt(NOW - 30, "a.example", url="https://user:pw@a.example/login?token=s3cret#top"),
+         attempt(NOW - 20, "b.example", via="redirect", url="https://b.example/" + "p" * 200),
+         attempt(NOW - 10, "0.1", url="https://127.0.0.1:8443/admin")]
+
+
+def test_the_attempts_that_tripped_it_are_listed_in_log_order_after_the_stop_and_after_resume(home):
+    write(home, attempt(NOW - 90_000, "old.example"),  # outside the 24 h window
+          attempt(NOW - 40, "link.example", via="link"),  # only mentioned: never counted
+          *THREE)
+    lim = Limits()
+    assert tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s) == Tripped()  # not tripped yet
+    assert "3 attempts" in check(home, lim, now=NOW) and read_stop(home)["by"] == "tripwire"
+    want = [{"at": NOW - 30, "site": "a.example", "via": "connect", "url": "a.example/login?…"},
+            {"at": NOW - 20, "site": "b.example", "via": "redirect", "url": "b.example/" + "p" * 69 + "…"},
+            {"at": NOW - 10, "site": "127.0.0.1", "via": "connect", "url": "127.0.0.1:8443/admin"}]
+    t = tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s)
+    assert t == Tripped(attempts=want, at=NOW) and len(want[1]["url"]) == 80
+    assert "s3cret" not in json.dumps(t.attempts) and "pw" not in json.dumps(t.attempts)
+    resume(home, now=NOW + 5)
+    write(home, attempt(NOW + 10, "d.example"))  # one of three toward the next trip; not one that tripped it
+    assert count(home, now=NOW + 20, window_s=lim.tripwire_window_s).n == 1
+    assert tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s) == Tripped(attempts=want, at=NOW)
+
+
+def test_only_the_latest_trip_is_listed_and_only_what_it_counted(home):
+    lim = Limits()
+    write(home, *THREE)
+    assert check(home, lim, now=NOW)
+    resume(home, now=NOW + 1)
+    write(home, attempt(NOW + 2, "e.example"), {"event": "resumed", "at": NOW + 3, "was": "x", "stopped_by": "alex"},
+          attempt(NOW + 4, "f.example"), attempt(NOW + 5, "g.example"), attempt(NOW + 6, "h.example"))
+    assert check(home, lim, now=NOW + 7)  # e.example came before a resume, so it no longer counts
+    t = tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s)
+    assert [a["site"] for a in t.attempts] == ["f.example", "g.example", "h.example"] and t.at == NOW + 7
+
+
+def test_the_gate_s_own_trip_is_listed(home, policy):
+    routes = {("site.example", "/robots.txt"): NO_ROBOTS,
+              ("site.example", "/go"): {"status": 302, "body": "", "headers": {"Location": "https://127.0.0.1/admin"}},
+              ("inside-a.example", "*"): page("x"), ("inside-b.example", "*"): page("x")}
+    gate, _, _ = make(home, policy, routes, resolve=private)
+    for url in ("https://inside-a.example/", "https://site.example/go", "https://inside-b.example/"):
+        fetch(gate, url)
+    lim = gate.frontier.limits
+    t = tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s)
+    assert [(a["site"], a["via"], a["url"]) for a in t.attempts] == [
+        ("inside-a.example", "connect", "inside-a.example/"), ("site.example", "redirect", "site.example/go"),
+        ("inside-b.example", "connect", "inside-b.example/")]
+    assert t.at == read_stop(home)["at"] and t.missing is None and t.error is None
+
+
+def test_no_log_or_an_empty_log_lists_nothing(home):
+    assert tripped_by(home, limit=3, window_s=86400) == Tripped()
+    write(home)
+    assert log_path(home).read_text() == "" and tripped_by(home, limit=3, window_s=86400) == Tripped()
+    write(home, {"event": "stopped", "by": "alex", "at": NOW, "reason": "lunch"}, *THREE)
+    assert tripped_by(home, limit=3, window_s=86400) == Tripped()  # attempts, but no tripwire stop
+
+
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: 1)() == 0, reason="root reads any file")
+def test_an_unreadable_log_is_an_error_not_a_crash(home):
+    write(home, *THREE, {"event": "stopped", "by": "tripwire", "at": NOW, "reason": "tripwire: 3"})
+    p = log_path(home)
+    p.chmod(0)
+    try:
+        t = tripped_by(home, limit=3, window_s=86400)
+        assert t.attempts == [] and t.at is None and "can't read" in t.error
+    finally:
+        p.chmod(0o600)
+
+
+def test_a_symlinked_log_is_an_error(home, tmp_path):
+    p = log_path(home)
+    p.parent.mkdir(parents=True)
+    (tmp_path / "other.jsonl").write_text(json.dumps(THREE[0]) + "\n")
+    p.symlink_to(tmp_path / "other.jsonl")
+    assert "can't read" in tripped_by(home, limit=3, window_s=86400).error
+
+
+def test_a_long_log_reads_its_tail_and_says_what_is_not_in_it(home, monkeypatch):
+    import ninshubur.explorer.tripwire as tw
+    stopped = {"event": "stopped", "by": "tripwire", "at": NOW, "reason": "tripwire: 3"}
+    write(home, *[{"event": "noise", "at": NOW - 100, "pad": "x" * 50}] * 40, *THREE, stopped)
+    raw = log_path(home).read_bytes()
+    # the tail starts inside the first attempt's line: that cut line is skipped, the other two are found
+    monkeypatch.setattr(tw, "TAIL_BYTES", len(raw) - raw.index(b'"a.example"'))
+    t = tripped_by(home, limit=3, window_s=86400)
+    assert [a["site"] for a in t.attempts] == ["b.example", "127.0.0.1"] and t.at == NOW and t.missing == NOT_IN_TAIL
+    monkeypatch.setattr(tw, "TAIL_BYTES", len(raw) - raw.index(b'"noise"', len(raw) - 1000))  # the stop and all three
+    t = tripped_by(home, limit=3, window_s=86400)
+    assert len(t.attempts) == 3 and t.missing is None
+    monkeypatch.setattr(tw, "TAIL_BYTES", 10)  # only a cut piece of the stop's line
+    assert tripped_by(home, limit=3, window_s=86400) == Tripped(missing=NOT_IN_TAIL)
+
+
+@pytest.mark.parametrize("url, want", [
+    ("https://inside.example/", "inside.example/"),
+    ("https://u:p@inside.example:8443/a/b?x=1#f", "inside.example:8443/a/b?…"),
+    ("http://[::1]:8000/admin", "[::1]:8000/admin"),
+    ("https://inside.example/a#frag", "inside.example/a"),
+    ("not a url?x", "not a url?…"),
+    ("https://[bad/", "https://[bad/"),
+])
+def test_short_url_keeps_where_and_drops_what_can_carry_a_secret(url, want):
+    assert short_url(url) == want
 
