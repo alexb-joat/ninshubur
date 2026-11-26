@@ -40,6 +40,8 @@
       .map((k) => (k instanceof Node ? k : document.createTextNode(String(k)))));
   }
   const code = (c) => h('span', { class: 'code' }, c);
+  const sentence = (x) => { const v = String(x).trim(); return /[.!?]$/.test(v) ? v : v + '.'; };
+  const padlock = () => s('svg', { class: 'lk', viewBox: '0 0 12 14', width: 11, height: 13, 'aria-hidden': 'true', focusable: 'false' }, s('rect', { x: 1.5, y: 6, width: 9, height: 7, rx: 1.5 }), s('path', { d: 'M3.5 6V4.5a2.5 2.5 0 0 1 5 0V6' }));
   const st = (kind, text) => h('span', { class: 'st ' + kind }, text);
 
   /* ---- numbers and times, in the machine's own time zone ---- */
@@ -185,7 +187,7 @@
     }
     if (open) {
       kids.push(s('path', { d: 'M158,190 L214,164', class: 'brk-line', 'stroke-width': 5 }), s('rect', { x: 152, y: 184, width: 12, height: 12, class: 'brk' }), s('rect', { x: 216, y: 184, width: 12, height: 12, class: 'brk' }),
-        s('text', { x: 190, y: 152, 'text-anchor': 'middle', class: 'alarmtx' }, e.state === 'breaker_open' ? 'breaker open' : e.state === 'stopped_all' ? 'stopped with everything' : 'stopped'));
+        s('text', { x: 190, y: 152, 'text-anchor': 'middle', class: 'alarmtx' }, e.state === 'breaker_open' ? 'breaker open' : e.state === 'stopped_all' ? 'all stopped' : 'stopped'));
     } else if (e.available) {
       kids.push(s('rect', { x: 152, y: 184, width: 12, height: 12, class: 'ring-e' }), s('rect', { x: 216, y: 184, width: 12, height: 12, class: 'ring-e' }),
         s('text', { x: 190, y: 172, 'text-anchor': 'middle', class: 's' }, 'breaker closed'));
@@ -251,7 +253,7 @@
       const hot = k !== 'ok' && k !== 'unk';
       const next = r.hand_off_only ? 'hand-off only' : d.stop.active && r.fetchable ? 'stopped' : !r.fetchable ? '—' : r.next_due_at ? when(r.next_due_at, d.generated_at) : 'not scheduled yet';
       body.push(h('tr', { class: hot ? 'hot' : null },
-        h('td', { 'data-label': 'State' }, st(k, label)), h('td', { class: 'mono', 'data-label': 'Source' }, r.name), cell('Tier', 'T' + r.tier), cell('Rep', r.reputation === null ? '—' : Number(r.reputation).toFixed(2), 'n'),
+        h('td', { class: 'stc', 'data-label': 'State' }, st(k, label)), h('td', { class: 'mono', 'data-label': 'Source' }, r.name), cell('Tier', 'T' + r.tier), cell('Rep', r.reputation === null ? '—' : Number(r.reputation).toFixed(2), 'n'),
         cell('Next fetch', next), cell('Bytes today', n0(r.bytes_today), 'n'), cell('Parse ok/fail', r.parse_ok + ' / ' + r.parse_fail, 'n'), cell('Taint', n0(r.taint_events), 'n'), actionCell(r, d)));
       if (hot && note) body.push(h('tr', { class: 'hot sub2' }, h('td'), h('td', { colspan: 8, class: 'w dim' }, note)));
       if (open_.has(r.name)) { const w = whyRow(r, d); w.id = 'why-' + r.name; body.push(w); }
@@ -262,8 +264,8 @@
     const sweep = t && t.retention.last_sweep_at ? 'last sweep ' + when(t.retention.last_sweep_at, d.generated_at) : 'no sweep yet';
     const totals = t ? 'Items: held ' + n0(t.items_held) + ', tainted ' + n0(t.items_tainted) + ', new candidates ' + n0(t.candidates_new) + ' · Suggestions: ' + sug + ' · Retention: ' + sweep +
       ' · Forgotten: ' + n0(t.forgotten.person) + ' people, ' + n0(t.forgotten.company) + ' companies' : 'The totals cannot be read.';
-    put($('s1-body'), h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'State'), h('th', null, 'Source'), h('th', null, 'Tier'), h('th', { class: 'n' }, 'Rep'), h('th', null, 'Next fetch'),
-      h('th', { class: 'n' }, 'Bytes today'), h('th', { class: 'n', id: 's3' }, code('S3'), 'Parse ok/fail'), h('th', { class: 'n', id: 's4' }, code('S4'), 'Taint'), h('th'))), h('tbody', null, body)),
+    put($('s1-body'), h('div', { class: 'tscroll' }, h('table', { class: 't stack s1' }, h('thead', null, h('tr', null, h('th', null, 'State'), h('th', null, 'Source'), h('th', null, 'Tier'), h('th', { class: 'n' }, 'Rep'), h('th', null, 'Next fetch'),
+      h('th', { class: 'n' }, 'Bytes today'), h('th', { class: 'n', id: 's3' }, code('S3'), 'Parse ok/fail'), h('th', { class: 'n', id: 's4' }, code('S4'), 'Taint'), h('th'))), h('tbody', null, body))),
       h('p', { class: 'dim' }, totals));
   }
 
@@ -294,10 +296,10 @@
     let head, detail = [];
     if (e.state === 'breaker_open') {
       head = st('stop', 'Breaker open: the explorer makes no requests');
-      detail = ['Tripped by itself' + (e.stop.at ? ' ' + when(e.stop.at, d.generated_at) : '') + (e.stop.reason ? ': ' + e.stop.reason : '.')];
+      detail = ['Tripped by itself' + (e.stop.at ? ' ' + when(e.stop.at, d.generated_at) : '') + (e.stop.reason ? ': ' + sentence(e.stop.reason.replace(/^tripwire: /, '')) : '.')];
     } else if (e.state === 'stopped') {
       head = st('stop', 'Stopped: the explorer makes no requests');
-      detail = ['Stopped by ' + e.stop.by + (e.stop.at ? ' ' + when(e.stop.at, d.generated_at) : '') + (e.stop.reason ? ': ' + e.stop.reason : '.')];
+      detail = ['Stopped by ' + e.stop.by + (e.stop.at ? ' ' + when(e.stop.at, d.generated_at) : '') + (e.stop.reason ? ': ' + sentence(e.stop.reason) : '.')];
     } else if (e.state === 'stopped_all') {
       head = st('stop', 'Stopped with everything: all fetching is stopped');
       detail = ['The explorer follows the global stop. Resume fetching to let it run.'];
@@ -307,7 +309,7 @@
     } else {
       head = st('ok', 'Breaker closed: the explorer may make requests');
     }
-    if (tw && !tw.error) detail.push((detail.length ? ' ' : '') + (tw.since ? 'Since ' + when(tw.since, d.generated_at) : 'In the last ' + Math.round(tw.window_s / 3600) + ' h') + ': ' + tw.count + ' of ' + tw.limit + '.');
+    if (tw && !tw.error) detail.push((detail.length ? ' ' : '') + (tw.since && tw.since - (d.generated_at - tw.window_s) > 1 ? 'Since ' + when(tw.since, d.generated_at) : 'In the last ' + Math.round(tw.window_s / 3600) + ' h') + ': ' + tw.count + ' of ' + tw.limit + (tw.count === 1 && tw.limit === 1 ? ' attempt.' : ' attempts.'));
     else if (tw && tw.error) detail.push(' The tripwire count cannot be read: ' + tw.error);
     const kv = [['sandbox', e.sandbox ? e.sandbox : 'bwrap present'],
       ['bytes 24 h', e.bytes_24h === null ? (e.present ? 'cannot be read' : 'none yet') : n0(e.bytes_24h) + ' of ' + n0(e.bytes_cap)],
@@ -340,7 +342,7 @@
       h('td', { class: 'n', 'data-label': 'Value' }, window.NinshuburWrites ? window.NinshuburWrites.valueCell(x, d) : String(x.value)), h('td', { 'data-label': 'From' }, x.source),
       h('td', { 'data-label': 'Bounds' }, bounds(x)), h('td', { class: 'w', 'data-label': 'Meaning' }, x.meaning)));
     const g = set.guardrails;
-    body.push(h('tr', null, h('td', { class: 'mono lock', 'data-label': 'Key' }, 'policy · tiers, admission, person data (' + g.length + ' keys)'), h('td', { class: 'n', 'data-label': 'Value' }, '—'),
+    body.push(h('tr', null, h('td', { class: 'mono', 'data-label': 'Key' }, padlock(), 'policy · tiers, admission, person data (' + g.length + ' keys)'), h('td', { class: 'n', 'data-label': 'Value' }, '—'),
       h('td', { 'data-label': 'From' }, 'guardrail'), h('td', { 'data-label': 'Bounds' }, 'read-only'), h('td', { class: 'w', 'data-label': 'Meaning' }, set.lock_reason)));
     const toggle = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': allSettings ? 'true' : 'false' }, allSettings ? 'Fewer settings' : 'All settings (' + set.learnable.length + ')');
     toggle.addEventListener('click', () => { allSettings = !allSettings; drawn.s5 = null; drawSettings(d); });
@@ -382,6 +384,12 @@
 
   function failed(text) {
     drawn.fail = text;
+    if (!state) {
+      const no = (what) => h('p', { class: 'empty' }, st('unk', 'Not read'), ' ' + what + ' could not be read; see the notice above. The page tries again in ' + REFRESH_MS / 1000 + ' s.');
+      put($('s1-body'), no('The sources')); put($('bud-body'), no('The budgets')); put($('e-body'), no('The explorer')); put($('s5-body'), no('The settings'));
+      put($('mapsvg'), s('text', { x: 20, y: 60, class: 'maptx' }, 'The two lines cannot be drawn: the state could not be read.'));
+      put($('pill-crawler'), 'crawler: unknown'); put($('pill-explorer'), 'explorer: unknown');
+    }
     put($('notices'), h('div', { class: 'notice stop' }, h('p', null, st('stop', 'The page cannot read the state.')), h('p', null, text),
       state ? h('p', { class: 'dim' }, 'What is shown below was read at ' + hhmm(state.generated_at) + ' and may be out of date.') : null));
     drawn.notices = null;
