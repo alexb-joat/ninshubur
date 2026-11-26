@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__, control
+from .analyze.suggest import TOP, exploration_share, todays_list
 from .config import Config
 from .db import connect_readonly
 from .erase import Forgotten, last_sweep
@@ -112,6 +113,14 @@ def _totals(conn: sqlite3.Connection, summary: dict) -> dict:
             "suggestions": dict(sorted(summary["suggestions"].items())),
             "retention": {"last_sweep_at": at, "removed": {k: v for k, v in rep.items() if v}},
             "forgotten": {"person": forgotten.get("person", 0), "company": forgotten.get("company", 0)}}
+
+
+def _exploring(conn: sqlite3.Connection, cfg: Config, now: float) -> dict:
+    """How many places of today's ``ninshubur suggest`` list come from below its cut (counts only, never titles)."""
+    share, why = exploration_share(cfg)
+    listed = todays_list(conn, cfg, now)
+    return {"share": share, "top": TOP, "listed": len(listed), "count": sum(1 for s in listed if s["exploring"]),
+            "problem": clean(why, 200) if why else None}
 
 
 def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str]) -> dict:
@@ -258,6 +267,7 @@ def build_state(home: Path, policy: Policy, cfg: Config, conn: sqlite3.Connectio
             stats = {r["source"]: r for r in per_source_stats(conn, now)}
             sources, summary = _sources(conn, cfg, now, stats)
             totals = _totals(conn, summary)
+            totals["exploring"] = _exploring(conn, cfg, now)
             budget = budgets(conn, cfg, now)
         except sqlite3.Error as e:
             sources = totals = budget = None

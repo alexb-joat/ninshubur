@@ -19,7 +19,7 @@ import yaml
 from . import __version__, control
 from .adapters.base import all_adapters, get_adapter, run_projection
 from .analyze import qualify as qualifier
-from .analyze.suggest import Suggester
+from .analyze.suggest import TOP, Suggester
 from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
@@ -239,6 +239,8 @@ def _badges(s: dict) -> str:
         b.append("unverified")
     if s["status"] == "held":
         b.append(f"held:{s.get('held_reason')}")
+    if s.get("exploring"):
+        b.append("exploring")
     return " ".join(b)
 
 
@@ -294,6 +296,8 @@ def cmd_suggest(args, app: App) -> int:
     status = ("held",) if args.held else ("new",)
     kw = {"status": status, "profile": args.profile, "kind": args.kind}
     items = app.suggester.plan(_minutes(args.plan), **kw) if args.plan else app.suggester.list(top=args.top, **kw)
+    if not args.plan and not args.held and (why := app.suggester.exploration()[1]):
+        print(f"warning: {why}", file=sys.stderr)
     if args.json:
         print(json.dumps(items, indent=2, default=str))
         return 0
@@ -1064,7 +1068,8 @@ def build_parser() -> argparse.ArgumentParser:
     sg = sub.add_parser("suggest", help="ranked suggestions")
     sg.add_argument("--profile")
     sg.add_argument("--kind")
-    sg.add_argument("--top", type=int, default=20)
+    sg.add_argument("--top", type=int, default=TOP, help=f"how many to list (default {TOP}); exploration_share of them, rounded down, "
+                                                         "come from below the cut and are marked exploring")
     sg.add_argument("--plan", metavar="MINUTES", help="e.g. 45m or 2h: best set within that time")
     sg.add_argument("--held", action="store_true", help="show held suggestions instead")
     sg.add_argument("--json", action="store_true")

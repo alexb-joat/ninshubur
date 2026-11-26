@@ -41,7 +41,7 @@ MISSING = object()
 @dataclass(frozen=True)
 class Setting:
     path: tuple[str, ...]
-    kind: str            # "usd": a number, int or float; "minutes": a whole number
+    kind: str            # "usd": a number, int or float; "minutes": a whole number; "share": a number, a fraction of a list
     minimum: float
     maximum: float
     meaning: str
@@ -76,6 +76,9 @@ LEARNABLE: tuple[Setting, ...] = (
     Setting(("corroboration_value_usd",), "usd", 0, USD_MAX,
             "the value in USD above which a suggestion resting on a single Tier 2 or 3 source is held as needing corroboration "
             "(the policy's own limit still applies)"),
+    Setting(("exploration_share",), "share", 0, 0.5,
+            "the share of `ninshubur suggest`'s list (rounded down) given to suggestions from below the cut, marked exploring, the "
+            "same ones all day; 0 turns it off. Never proposed by `settings propose`"),
     Setting(("budgets", "daily_human_minutes"), "minutes", 0, 1440,
             "your daily budget of human minutes, shown by `ninshubur budget` against the minutes logged today"),
     Setting(("budgets", "hourly_rate_usd"), "usd", 0, 10_000,

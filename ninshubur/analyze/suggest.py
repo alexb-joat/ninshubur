@@ -27,6 +27,7 @@ from . import relevance as rel
 from . import timing, value
 
 DAY = 86400.0
+TOP = 20              # `ninshubur suggest`'s list length; the exports and the page mark exploring against the same cut
 LIVE = ("new", "held")
 DECIDED = ("accepted", "dismissed", "done")
 EVIDENCE_CAP = 5  # postings shown per company suggestion (the newest); the reasons give the total
@@ -611,18 +612,21 @@ class Suggester:
         return int(n)
 
     # -- reading ----------------------------------------------------------------------------------
-    def list(self, *, status: tuple[str, ...] = ("new",), profile: str | None = None, kind: str | None = None, top: int = 20) -> list[dict]:
-        sql = f"SELECT * FROM suggestions WHERE status IN ({','.join('?' * len(status))})"  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-        params: list = list(status)
-        if profile:
-            sql += " AND profile=?"
-            params.append(profile)
-        if kind:
-            sql += " AND kind=?"
-            params.append(kind)
-        out = [_hydrate(r) for r in rows(self.conn, sql, params)]
-        out.sort(key=lambda r: r["roi"], reverse=True)
-        return out[:top]
+    def exploration(self) -> tuple[float, str | None]:
+        """``exploration_share`` and a plain line when the configured value cannot be used (see :func:`exploration_share`)."""
+        return exploration_share(self.cfg)
+
+    def list(self, *, status: tuple[str, ...] = ("new",), profile: str | None = None, kind: str | None = None, top: int = TOP,
+             explore: bool = True) -> list[dict]:
+        """The suggestions by ROI, best first, cut at ``top``. A list of new suggestions (the one you decide on) gives a share
+        of its places, ``exploration_share`` of ``top`` rounded down, to suggestions from below the cut, marked
+        ``exploring``: the same ones all day (UTC), so your decisions also see what would not rank first."""
+        share = self.exploration()[0] if explore and tuple(status) == ("new",) else 0.0
+        return explore_cut(ranked(self.conn, status=status, profile=profile, kind=kind), top, share, _d(self.now()))
+
+    def exploring_ids(self, *, profile: str | None = None, kind: str | None = None) -> set[int]:
+        """The ids today's ``ninshubur suggest`` list marks exploring (the default cut), for the exports and the page."""
+        return {s["id"] for s in self.list(profile=profile, kind=kind) if s["exploring"]}
 
     def get(self, sid: int) -> dict | None:
         r = one(self.conn, "SELECT * FROM suggestions WHERE id=?", (sid,))
@@ -631,12 +635,65 @@ class Suggester:
     def plan(self, minutes: int, **kw) -> list[dict]:
         """Greedy knapsack over human minutes, by ROI density."""
         picked, used = [], 0.0
-        for s in self.list(top=1000, **kw):
+        for s in self.list(top=1000, explore=False, **kw):
             m = float(s["cost_parts"].get("human_minutes", 0))
             if used + m <= minutes:
                 picked.append(s)
                 used += m
         return picked
+
+
+def exploration_share(cfg: Config) -> tuple[float, str | None]:
+    """The share of a ranked list filled from below the cut, and a plain line when the configured value cannot be used
+    (then the share is 0: the list is the plain ranking and nothing is marked exploring)."""
+    from ..settings import REGISTRY, check_value
+    setting = REGISTRY["exploration_share"]
+    raw = cfg.get("exploration_share", default=setting.default)
+    why = check_value(setting, raw)
+    if why is not None:
+        return 0.0, f"exploration_share {why}; nothing is marked exploring"
+    return float(raw), None
+
+
+def ranked(conn: sqlite3.Connection, *, status: tuple[str, ...] = ("new",), profile: str | None = None,
+           kind: str | None = None) -> list[dict]:
+    """Every suggestion with one of ``status``, by ROI, best first."""
+    sql = f"SELECT * FROM suggestions WHERE status IN ({','.join('?' * len(status))})"  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+    params: list = list(status)
+    if profile:
+        sql += " AND profile=?"
+        params.append(profile)
+    if kind:
+        sql += " AND kind=?"
+        params.append(kind)
+    out = [_hydrate(r) for r in rows(conn, sql, params)]
+    out.sort(key=lambda r: r["roi"], reverse=True)
+    return out
+
+
+def todays_list(conn: sqlite3.Connection, cfg: Config, now: float, top: int = TOP) -> list[dict]:
+    """What ``ninshubur suggest`` lists today with no filter: the new suggestions, cut at ``top``, exploring marked."""
+    return explore_cut(ranked(conn), top, exploration_share(cfg)[0], _d(now))
+
+
+def explore_cut(best_first: list[dict], top: int, share: float, day: str) -> list[dict]:
+    """``best_first`` cut at ``top``, with ``floor(top * share)`` of its last places given to suggestions from below
+    the cut. Which ones is decided by a hash of the day and each suggestion's fingerprint: the same all day for the same
+    suggestions; one that arrives later takes a place only by its own draw and leaves the others' draws as they were. Each row gets ``exploring`` True or
+    False; the exploring ones come last, best first."""
+    k = min(math.floor(max(top, 0) * share + 1e-9), max(len(best_first) - top, 0))
+    head = best_first[: max(top - k, 0)]
+    picks: list[dict] = []
+    if k > 0:
+        def draw(r: dict) -> str:
+            return hashlib.sha256(f"explore:{day}:{r['fingerprint']}".encode()).hexdigest()
+        chosen = {id(r) for r in sorted(best_first[top:], key=draw)[:k]}
+        picks = [r for r in best_first[top:] if id(r) in chosen]
+    for r in head:
+        r["exploring"] = False
+    for r in picks:
+        r["exploring"] = True
+    return head + picks
 
 
 def _hydrate(r: dict) -> dict:

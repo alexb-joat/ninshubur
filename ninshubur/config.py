@@ -5,6 +5,7 @@ shape and the trust blocks; anything invalid is a ``ConfigError`` and nothing ru
 """
 from __future__ import annotations
 
+import copy
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     "scheduler": {"tick_s": 30, "max_concurrent_sources": 4, "per_host_rps": 1.0, "boost_cooldown_s": 600, "jitter": 0.10},
     "retention_months": 12,
     "corroboration_value_usd": 300,
+    "exploration_share": 0.1,
     "base_value_usd": {
         "service_request_lead": 400, "hiring_signal_outreach": 250, "outreach_window": 200, "conference_prospecting": 600,
         "cfp_submit": 800, "local_meeting_suggestion": 150, "pain_content_idea": 60, "tooling_adopt": 100,
@@ -156,7 +158,7 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
             raise ConfigError(f"cannot load {path}: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError(f"{path} is not a mapping")
-    data = _deep_merge(DEFAULTS, raw)
+    data = _deep_merge(copy.deepcopy(DEFAULTS), raw)   # a copy: a caller that changes its config never changes the defaults
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
     cfg = Config(data=data, sources={}, path=path, warnings=overlay_warnings)

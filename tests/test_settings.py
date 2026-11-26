@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # What may never be learnable, by prefix: anything that changes what is fetched, stored, sent or admitted.
 GUARDRAIL_PREFIXES = ("llm", "sinks", "sources", "scheduler", "retention_months", "budgets.daily_bytes", "user_agent", "api", "timezone")
 LEARNABLE_GROUPS = ("base_value_usd.", "costs.")
-LEARNABLE_SINGLES = {"budgets.daily_human_minutes", "budgets.hourly_rate_usd", "corroboration_value_usd"}
+LEARNABLE_SINGLES = {"budgets.daily_human_minutes", "budgets.hourly_rate_usd", "corroboration_value_usd", "exploration_share"}
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -49,7 +49,7 @@ def test_every_learnable_default_sits_inside_its_own_bounds_and_is_read_from_the
         assert s.default == S.lookup(DEFAULTS, s.path)
         assert S.check_value(s, s.default) is None, s.key
         assert s.minimum <= s.default <= s.maximum and s.minimum < s.maximum
-        assert s.kind in ("usd", "minutes") and s.meaning and s.meaning == s.meaning.strip() and "\n" not in s.meaning
+        assert s.kind in ("usd", "minutes", "share") and s.meaning and s.meaning == s.meaning.strip() and "\n" not in s.meaning
 
 
 def test_the_split_of_the_defaults_into_learnable_and_guardrail_is_the_stated_one():
@@ -69,6 +69,15 @@ def test_the_split_of_the_defaults_into_learnable_and_guardrail_is_the_stated_on
     assert {"llm.caps.daily_usd", "budgets.daily_bytes", "scheduler.per_host_rps", "user_agent", "sources"} <= guardrail
     # a guardrail key is not learnable by being set in an overlay either
     assert not any(k.startswith(GUARDRAIL_PREFIXES) for k in S.REGISTRY)
+
+
+def test_a_loaded_config_shares_no_dict_with_the_defaults(home):
+    from ninshubur.config import load_config
+    before = S.flatten(DEFAULTS)
+    cfg = load_config(home)
+    cfg.data["base_value_usd"]["service_request_lead"] = 5000     # a caller (or a test) changing its own config
+    cfg.data["costs"]["minutes"]["cfp_submit"] = 1
+    assert S.flatten(DEFAULTS) == before
 
 
 def test_no_policy_key_is_learnable():

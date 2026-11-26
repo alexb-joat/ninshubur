@@ -122,6 +122,9 @@ def gather(conn: sqlite3.Connection, suggester: Suggester, *, profile: str | Non
            since: float | None, now: float, tz: ZoneInfo) -> dict:
     """One data-gathering pass shared by every renderer."""
     sugg = suggester.list(status=statuses, profile=profile, top=10_000)
+    exploring = suggester.exploring_ids(profile=profile)   # the ones today's `ninshubur suggest` list puts in from below its cut
+    for s in sugg:
+        s["exploring"] = s["id"] in exploring
     if since is not None:
         sugg = [s for s in sugg if s["updated_at"] >= since]
     prospects: dict[int, list[dict]] = {}
@@ -159,6 +162,8 @@ def badges(s: dict) -> list[str]:
         b.append("unverified")
     if s["status"] == "held":
         b.append(f"held: {s.get('held_reason')}")
+    if s.get("exploring"):
+        b.append("exploring")
     return b
 
 
@@ -300,7 +305,8 @@ def render_html(d: dict) -> str:
 
 # --- CSV ---------------------------------------------------------------------------------------
 SUGGESTION_COLUMNS = ["id", "kind", "profile", "status", "held_reason", "title", "value_usd", "cost_usd", "roi", "confidence",
-                      "deadline", "window_start", "window_end", "expires", "source", "tier", "evidence_url", "fetched_at", "steps", "reasons"]
+                      "deadline", "window_start", "window_end", "expires", "source", "tier", "evidence_url", "fetched_at", "steps", "reasons",
+                      "exploring"]
 ITEM_COLUMNS = ["source", "kind", "title", "url", "published_at", "city", "country", "company", "dates", "tainted", "held"]
 
 
@@ -315,7 +321,7 @@ def render_csv_suggestions(d: dict) -> str:
             f"{s['est_value']:.2f}", f"{s['est_cost']:.2f}", f"{s['roi']:.2f}", f"{s['confidence']:.2f}",
             _day(s.get("deadline"), tz), _day(s.get("best_window_start"), tz), _day(s.get("best_window_end"), tz),
             _day(s["expires_at"], tz), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""), _dt(ev.get("fetched_at"), tz),
-            " | ".join(s["steps"]), " | ".join(s["reasons"]))])
+            " | ".join(s["steps"]), " | ".join(s["reasons"]), "yes" if s.get("exploring") else "")])
     return "﻿" + buf.getvalue()
 
 

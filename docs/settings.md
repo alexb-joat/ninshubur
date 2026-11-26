@@ -44,6 +44,7 @@ key is learnable only if it is in it.
 | `costs.travel_abroad_usd` | number | 0 to 100000 | 600 | the cost in USD of an event abroad, or where the place is unknown |
 | `costs.travel_same_city_usd` | number | 0 to 100000 | 0 | the cost in USD of an event in your own city |
 | `costs.travel_same_country_usd` | number | 0 to 100000 | 150 | the cost in USD of an event elsewhere in your country |
+| `exploration_share` | number | 0 to 0.5 | 0.1 | the share of `ninshubur suggest`'s list (rounded down) given to suggestions from below the cut, marked exploring, the same ones all day; 0 turns it off. Never proposed by `settings propose` |
 <!-- /gen -->
 
 Every other key of the configuration is a **guardrail** key. It changes what is fetched, stored, sent or admitted, so
