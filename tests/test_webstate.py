@@ -199,6 +199,55 @@ def test_the_explorer_section_reads_the_ladder_the_stop_file_and_the_tripwire_wi
     assert built(home)["explorer"]["state"] == "stopped"
 
 
+@needs_linux
+def test_an_open_breaker_lists_the_attempts_that_tripped_it_cleaned_and_cut_short(home):
+    import json
+
+    from ninshubur.explorer import killswitch
+    from ninshubur.explorer.frontier import Limits
+    from ninshubur.explorer.tripwire import check, log_path
+    p = log_path(home)
+    p.parent.mkdir(parents=True)
+    urls = [("https://u:pw@a.example/contact/someone@mail.example?token=s3cret", "a.example", "connect"),
+            ("https://b.example/go", "b.example", "redirect"),
+            ("https://169.254.169.254/latest/meta-data/<script>", "169.254", "connect")]
+    p.write_text("".join(json.dumps({"event": "ssrf_attempt", "url": u, "site": s, "via": v, "at": NOW - 60 + 10 * i}) + "\n"
+                         for i, (u, s, v) in enumerate(urls)))
+    assert built(home)["explorer"]["tripwire"]["tripped"] is None  # counted, not tripped
+    assert check(home, Limits(), now=NOW)
+    before = snapshot(home)
+    tw = built(home)["explorer"]["tripwire"]
+    assert snapshot(home) == before  # read only
+    assert tw["count"] == 0 and tw["tripped"]["at"] == NOW and tw["tripped"]["missing"] is None and tw["tripped"]["error"] is None
+    assert tw["tripped"]["attempts"] == [
+        {"at": NOW - 60, "site": "a.example", "via": "connect", "url": "a.example/contact/[email]?…"},
+        {"at": NOW - 50, "site": "b.example", "via": "redirect", "url": "b.example/go"},
+        {"at": NOW - 40, "site": "169.254.169.254", "via": "connect", "url": "169.254.169.254/latest/meta-data/<script>"}]
+    killswitch.resume(home, now=NOW + 5)
+    assert built(home)["explorer"]["tripwire"]["tripped"] is None  # closed: the panel no longer explains a stop
+    killswitch.stop(home, "tripwire: 3 attempts", by="tripwire", now=NOW + 10)
+    p.chmod(0)
+    try:
+        tripped = built(home)["explorer"]["tripwire"]["tripped"]
+        assert tripped["attempts"] == [] and "can't read" in tripped["error"]
+    finally:
+        p.chmod(0o600)
+
+
+@pytest.mark.parametrize("text, want", [
+    ("10.0.0.7:8080/admin", "10.0.0.7:8080/admin"),
+    ("[::1]:8443/x", "[::1]:8443/x"),
+    ("::1", "::1"),
+    ("169.254.169.254/call 555 123 4567", "169.254.169.254/call [phone]"),
+    ("192.168.1.1:8a/a", None),  # not a numeric port: cleaned like any text
+    ("a.example/x", "a.example/x"),
+    ("10.0.0.7/" + "p" * 100, "10.0.0.7/" + "p" * 70 + "…"),
+])
+def test_clean_addr_keeps_an_ip_address_and_cleans_the_rest(text, want):
+    from ninshubur.webstate import clean_addr
+    assert clean_addr(text) == (want if want is not None else clean(text, 80))
+
+
 # --- the learning loop's proposals -------------------------------------------------------------
 def _decide(home: Path, kind: str, n: int, *, dismiss: int = 0) -> None:
     """Record ``n`` accepts and ``dismiss`` dismissals on fresh suggestions of ``kind``, through feedback.py."""

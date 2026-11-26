@@ -106,5 +106,8 @@ dialog .chg{font-family:var(--mono);font-size:12.5px;background:var(--panel);bor
 }
 @media (prefers-reduced-motion:no-preference){.meter i b{transition:width .3s}}
 .attempts{margin:6px 0 0;padding-left:18px;color:var(--ink2)}
+#e-body p{overflow-wrap:anywhere}.tripped .via{white-space:nowrap}
+.tripped{margin:10px 0 0}.tripped p{margin:0}.tripped .attempts{color:var(--ink)}.tripped .attempts li{margin-top:4px}
+.tripped .when{font-variant-numeric:tabular-nums}.tripped .url{display:block;font-family:var(--mono);font-size:12.5px;color:var(--ink2);overflow-wrap:anywhere}
 svg .maptx{fill:var(--ink2);font-size:15px}
 #e-body .st{white-space:normal;align-items:flex-start}#e-body .st::before{margin-top:.4em}

@@ -287,6 +287,19 @@
   }
 
   /* ---- explorer ---- */
+  /* The attempts that tripped the breaker, oldest first, read back from the explorer's log (tripwire.tripped_by).
+     Sites and URLs are crawled text, cleaned by the server; the URL is plain text, never a link. */
+  function trippedBy(t, now) {
+    if (t.error) return h('p', { class: 'tripped' }, 'The attempts that tripped it cannot be listed: ' + t.error);
+    if (!t.attempts.length) return h('p', { class: 'tripped' }, 'The attempts that tripped it are ' + (t.missing || 'not in the explorer\'s log') + '.');
+    const n = t.attempts.length;
+    return h('div', { class: 'tripped' },
+      h('p', null, (n === 1 ? 'This attempt' : 'These ' + n + ' attempts') + ' tripped it, oldest first' + (t.missing ? ' (any older ones are ' + t.missing + ')' : '') + ':'),
+      h('ol', { class: 'attempts' }, t.attempts.map((a) => h('li', null,
+        h('span', { class: 'when' }, when(a.at, now)), ' · ', h('b', null, a.site), ' · ', h('span', { class: 'via' }, 'by ' + a.via),
+        a.url ? h('span', { class: 'url' }, a.url) : null))));
+  }
+
   function drawExplorer(d) {
     const e = d.explorer;
     if (!e.available) { put($('e-body'), h('p', null, st('unk', 'Not on this system'), ' ', e.reason || 'The explorer is Linux only.')); $('e').classList.remove('alarm'); return; }
@@ -325,6 +338,7 @@
     }
     if (window.NinshuburWrites) buttons.push(...window.NinshuburWrites.explorerButtons(d));
     put($('e-body'), h('p', null, head, h('br'), detail), h('dl', { class: 'kv' }, kv.map(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
+      e.state === 'breaker_open' && tw && tw.tripped ? trippedBy(tw.tripped, d.generated_at) : null,
       showAttempts && att.length ? h('ul', { class: 'attempts' }, att.map((a) => h('li', null, when(a.at, d.generated_at) + ' · ' + a.site + ' · by ' + a.via))) : null,
       buttons.length ? h('p', { class: 'bar', id: 'e-actions' }, buttons) : null);
   }
