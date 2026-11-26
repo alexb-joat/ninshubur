@@ -119,7 +119,7 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
         try:
             rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online)
         except Exception as e:  # noqa: BLE001 — the guard's whole point: one page's bug must not end the cycle
-            _cycle_error(fr, rep, row, at.step, e)
+            _cycle_error(fr, rep, row, at, e)
             if rep.errors >= MAX_URL_ERRORS:
                 rep.halted = TOO_MANY_ERRORS
         if rep.halted:
@@ -129,8 +129,11 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
 
 @dataclass
 class _At:
-    """The step a URL's work has reached, so a guarded exception can say where it came from."""
+    """The step a URL's work has reached, so a guarded exception can say where it came from, and what its fetch
+    brought, so the report line doesn't say 0 bytes for a page that was fetched."""
     step: str = "probe"
+    status: int | None = None
+    bytes: int = 0
 
 
 def _type_name(e: BaseException) -> str:
@@ -139,7 +142,7 @@ def _type_name(e: BaseException) -> str:
     return "".join(c for c in type(e).__name__ if c.isalnum() or c == "_")[:60] or "Exception"
 
 
-def _cycle_error(fr, rep: CycleReport, row: dict, step: str, e: Exception) -> None:
+def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None:
     """A bug of ours, not the site's: the URL leaves the queue (``failed``, outcome ``cycle_error:<Type>``) so the
     next run doesn't take it first and break the same way, nothing counts against the site's reputation or trial,
     and the log gets the type and the step only."""
@@ -147,9 +150,9 @@ def _cycle_error(fr, rep: CycleReport, row: dict, step: str, e: Exception) -> No
     reason = f"cycle_error:{kind}"
     with fr.conn:
         fr.conn.execute("UPDATE explorer_frontier SET status='failed', outcome=? WHERE url=?", (reason, url))
-    fr.log.write({"event": "cycle_error", "url": url[:300], "site": row["site"], "step": step, "type": kind,
+    fr.log.write({"event": "cycle_error", "url": url[:300], "site": row["site"], "step": at.step, "type": kind,
                   "at": round(fr.now(), 3)})
-    rep.lines.append(Line(url, reason, stage=row.get("stage") or "candidate", error_step=step))
+    rep.lines.append(Line(url, reason, at.status, at.bytes, stage=row.get("stage") or "candidate", error_step=at.step))
 
 
 async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict, rep: CycleReport, at: _At,
@@ -187,6 +190,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         ladder.probed(site)
     at.step = "fetch"
     out = await gate.fetch(url, record=False)
+    at.status, at.bytes = out.status, out.bytes
     if out.code == "stopped":
         return f"the STOP file exists ({gate.stop_path})"
     if out.code == "byte_budget":

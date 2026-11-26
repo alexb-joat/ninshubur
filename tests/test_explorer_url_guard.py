@@ -166,3 +166,101 @@ def test_url_guard_keyboard_interrupt_still_ends_the_cycle(home, policy, monkeyp
     with pytest.raises(KeyboardInterrupt):
         e.cycle(sandbox=Interrupted())
     assert events(home, "cycle_error") == []
+
+
+# -- step 2: the log, the halt after three, and `explore run` -------------------------------------------------------
+def test_url_guard_logs_one_cycle_error_with_the_type_and_step_only(home, policy, monkeypatch):
+    e = env(home, policy)
+    sandbox, on_records = inject("ladder", e, monkeypatch)
+    e.cycle(sandbox=sandbox, on_records=on_records)
+    [ev] = events(home, "cycle_error")
+    assert {k: v for k, v in ev.items() if k not in ("at", "ts")} == {
+        "event": "cycle_error", "url": BAD, "site": "b.example", "step": "ladder", "type": "Boom"}
+    assert files_hold(home, MARKER) == []
+
+
+def test_url_guard_three_failures_halt_the_cycle(home, policy):
+    """A bug that breaks every URL must not burn the whole batch: the third one halts, the rest stays queued."""
+    names = "abcde"
+    e = Env(home, policy, {(f"{n}.example", "*"): site({"/": html("Home")}) for n in names})
+    for n in names:
+        e.fr.offer(f"https://{n}.example/")
+
+    class Breaks(InProcess):
+        def parse(self, body, url, ct):
+            if url[8] in "bcd":
+                raise Boom(MARKER)
+            return super().parse(body, url, ct)
+
+    rep = e.cycle(sandbox=Breaks())
+    assert [x.code for x in rep.lines] == ["ok", "cycle_error:Boom", "cycle_error:Boom", "cycle_error:Boom"]
+    assert rep.errors == cycle.MAX_URL_ERRORS == 3 and rep.halted == cycle.TOO_MANY_ERRORS
+    assert not any(h == "e.example" for h, *_ in e.seen.calls)
+    assert frontier(e, "https://e.example/") == ("queued", None)
+    assert len(events(home, "cycle_error")) == 3
+
+
+def test_url_guard_run_exit_and_lines():
+    from ninshubur.explorer.cli import error_line, run_exit, run_line
+    rep = cycle.CycleReport(lines=[cycle.Line(URLS[0], "ok"), cycle.Line(BAD, "cycle_error:Boom", error_step="parse")])
+    assert run_exit(rep) == 1
+    assert run_line(rep.lines[1]).endswith(f"{BAD}; failed in parse, a bug in the explorer: taken off the queue")
+    assert error_line(rep, "L").startswith("explore run: 1 of 2 pages failed with an unexpected error")
+    assert error_line(rep, "L").endswith("in L (event cycle_error)")
+    rep.halted = cycle.TOO_MANY_ERRORS
+    assert run_exit(rep) == 1
+    rep.halted = cycle.NO_BUDGET  # the explorer's own stop still says 2
+    assert run_exit(rep) == 2
+    assert run_exit(cycle.CycleReport(lines=[cycle.Line(URLS[0], "ok")])) == 0
+
+
+def run_with_fault(home, monkeypatch, capsys) -> tuple[int, str, str]:
+    """`explore run` from a temporary home, every request faked (no network), b's parse raising ``Boom(MARKER)``."""
+    from ninshubur.__main__ import main
+    from ninshubur.explorer.gate import ExplorerGate, Outcome
+    from tests.conftest import NOW, write_config, write_profiles
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home)
+    write_profiles(home)
+
+    async def probe(self, host):  # every site's random path answers 404
+        return False
+
+    async def fetch(self, url, *, record=True):
+        body = html("Home", links=["/more"])["body"].encode()
+        return Outcome(url=url, status=200, code="ok", body=body, bytes=len(body), content_type="text/html",
+                       final_url=url, addrs=("93.184.216.34",))
+
+    class Breaks(InProcess):
+        def unavailable(self):
+            return None
+
+        def parse(self, body, url, ct):
+            if url == BAD:
+                raise Boom(MARKER)
+            return super().parse(body, url, ct)
+
+    monkeypatch.setattr(ExplorerGate, "probe_soft404", probe)
+    monkeypatch.setattr(ExplorerGate, "fetch", fetch)
+    monkeypatch.setattr("ninshubur.explorer.cli._sandbox", lambda app: Breaks())
+    monkeypatch.setattr("ninshubur.explorer.cli._online", lambda app: None)
+    assert main(["explore", "offer", *URLS]) == 0
+    capsys.readouterr()
+    code = main(["explore", "run"])
+    out = capsys.readouterr()
+    return code, out.out, out.err
+
+
+def test_url_guard_explore_run_names_the_count_and_the_log(home, monkeypatch, capsys):
+    """The other pages are read, the run exits 1, its last line names how many failed and where the log is, and the
+    exception's message is in no file under the home and on neither stream."""
+    code, out, err = run_with_fault(home, monkeypatch, capsys)
+    log = home / "explorer" / "logs" / "explorer.jsonl"
+    assert code == 1
+    assert "3 pages, 3 probes, 0 records" in out and "failed in parse, a bug in the explorer" in out
+    assert out.count("\nok ") + out.startswith("ok ") == 2
+    assert err.strip().splitlines()[-1] == (
+        f"explore run: 1 of 3 pages failed with an unexpected error, a bug in the explorer rather than the site; it was "
+        f"taken off the queue, and the exception type and step are in {log} (event cycle_error)")
+    assert [(x["step"], x["type"]) for x in events(home, "cycle_error")] == [("parse", "Boom")]
+    assert MARKER not in out + err and files_hold(home, MARKER) == []

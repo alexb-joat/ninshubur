@@ -164,10 +164,23 @@ def _online(app):
 
 
 def run_exit(rep) -> int:
-    """`explore run`'s exit code: 2 when the cycle was halted, except for a machine that is offline. Waiting for the
-    network is no failure, and a laptop's timer would otherwise show a failed unit after every wake."""
-    from .cycle import OFFLINE
-    return 2 if rep.halted and rep.halted != OFFLINE else 0
+    """`explore run`'s exit code: 2 when the cycle was halted by one of the explorer's own stops (STOP file, byte
+    budget, sandbox), except for a machine that is offline: waiting for the network is no failure, and a laptop's
+    timer would otherwise show a failed unit after every wake. 1 when a page raised an unexpected exception (a bug of
+    ours, so the timer's unit shows failed), including the halt after three of them. 0 otherwise."""
+    from .cycle import OFFLINE, TOO_MANY_ERRORS
+    if rep.halted and rep.halted not in (OFFLINE, TOO_MANY_ERRORS):
+        return 2
+    return 1 if rep.errors else 0
+
+
+def error_line(rep, log) -> str:
+    """The line `explore run` ends with when pages raised: how many, and where their type and step are logged."""
+    n = rep.errors
+    return (f"explore run: {n} of {len(rep.lines)} {'page' if len(rep.lines) == 1 else 'pages'} failed with an "
+            f"unexpected error, a bug in the explorer rather than the {'site' if n == 1 else 'sites'}; "
+            f"{'it was' if n == 1 else 'they were'} taken off the queue, and the exception type and step are in "
+            f"{log} (event cycle_error)")
 
 
 def run_line(x) -> str:
@@ -175,6 +188,7 @@ def run_line(x) -> str:
     nothing but offers no links, gets them here."""
     moved = f" ({x.moved})" if x.moved else ""
     stop = (f"; site stopped: {x.stopped}" if x.stopped else
+            f"; failed in {x.error_step}, a bug in the explorer: taken off the queue" if x.error_step else
             f"; taint: {', '.join(x.taint_codes)}" if x.taint_codes else "")
     return (f"{x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
             f"  records {x.records}  {x.url[:80]}{stop}")
@@ -260,6 +274,8 @@ def cmd_run(args, app) -> int:
         if rep.records or writer.failed:
             print(f"handoff: {writer.written} written to {out_dir(app.home)}, {writer.refused} not written"
                   + (f" ({writer.failed})" if writer.failed else ""))
+        if rep.errors:
+            print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
         return run_exit(rep)
     finally:
         asyncio.run(gate.aclose())
