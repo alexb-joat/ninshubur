@@ -6,6 +6,10 @@ heading and its date.
 
 ## Unreleased
 
+### Fixed
+
+- One page that hit a bug in the explorer ended the whole `explore run` cycle with a traceback: the rest of the batch was never fetched, and the page stayed queued, so the next hourly run broke on it again. Now an unexpected exception ends that page only. The page leaves the queue marked `cycle_error:<ExceptionType>`, nothing counts against its site, and `explorer/logs/explorer.jsonl` gets one `cycle_error` line with the step and exception type (never the message, which can quote the page). Three in one cycle halt it. `explore run` names how many pages failed and where the log is, and exits 1.
+
 ## 0.2.0 - 2026-11-26
 
 ### Added
