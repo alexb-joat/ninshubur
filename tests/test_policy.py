@@ -340,14 +340,46 @@ def test_tier_review_interval_and_confidence_cap_tighten(home: Path, now: float)
     assert not checks["H8"].ok  # a tier 1 source reviewed every 120 days is now over the tier's maximum
 
 
-def test_a_key_the_shipped_policy_lacks_is_never_taken(home: Path):
+def test_a_looser_explorer_limit_is_never_taken(home: Path):
     """Regression: explorer.max_hops and seven more had a rule but no shipped value, so any number was taken."""
     from ninshubur.explorer.frontier import Limits
     (home / "policy.yaml").write_text("explorer:\n  max_hops: 100\n  trial_days: 0\n")
     p = Policy.load(home)
-    assert p.get("explorer", "max_hops") is None and Limits.from_policy(p).max_hops == 2
-    assert p.notes == ["ignored explorer.max_hops: not a key of the shipped policy",
-                       "ignored explorer.trial_days: not a key of the shipped policy"]
+    assert p.get("explorer", "max_hops") == 2 and Limits.from_policy(p).max_hops == 2
+    assert p.get("explorer", "trial_days") == 7 and Limits.from_policy(p).trial_days == 7
+    assert p.notes == ["ignored explorer.max_hops: 100 would loosen 2",
+                       "ignored explorer.trial_days: 0 would loosen 7"]
+
+
+# The explorer limits the policy-keys run left out of the shipped policy: (key, shipped, tighter, looser).
+EXPLORER_LIMITS = [
+    ("max_hops", 2, 1, 3),
+    ("links_per_page", 20, 5, 50),
+    ("trial_pages_per_day", 5, 2, 10),
+    ("trial_days", 7, 14, 3),
+    ("trial_clean_fetches", 20, 40, 10),
+    ("trial_min_clean", 3, 6, 1),
+    ("admitted_stale_days", 30, 10, 90),
+    ("content_shift_bits", 24, 12, 40),
+]
+
+
+@pytest.mark.parametrize(("key", "shipped", "tighter", "looser"), EXPLORER_LIMITS)
+def test_an_explorer_limit_tightens_and_never_loosens(home: Path, key, shipped, tighter, looser):
+    from ninshubur.explorer.frontier import Limits
+    assert getattr(Limits(), key) == shipped
+    for value, in_effect, notes in [
+        (tighter, tighter, []),
+        (looser, shipped, [f"ignored explorer.{key}: {looser} would loosen {shipped}"]),
+        ("many", shipped, [f"ignored explorer.{key}: 'many' is not a number"]),
+        (True, shipped, [f"ignored explorer.{key}: True is not a number"]),
+        ([tighter], shipped, [f"ignored explorer.{key}: [{tighter}] is not a number"]),
+    ]:
+        (home / "policy.yaml").write_text(yaml.safe_dump({"explorer": {key: value}}))
+        p = Policy.load(home)
+        assert (p.get("explorer", key), p.notes) == (in_effect, notes), value
+        assert getattr(Limits.from_policy(p), key) == in_effect
+        assert p.tightened == ([f"explorer.{key} {tighter} (shipped {shipped})"] if in_effect != shipped else [])
 
 
 def test_a_min_rule_without_a_shipped_number_ignores_the_user_value():

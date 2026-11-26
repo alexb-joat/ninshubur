@@ -60,6 +60,15 @@ explorer:
   year_min: 1995            # a date in a URL outside year_min .. this year + years_ahead marks a walked calendar
   years_ahead: 2
   content_types: [text/html, application/json]
+  # Links and the trial ladder a found site climbs (ninshubur/explorer/ladder.py).
+  max_hops: 2               # links followed from a candidate page, then from those pages; no further
+  links_per_page: 20        # links offered from one page
+  trial_pages_per_day: 5    # pages a day for a site in trial (an admitted site gets pages_per_site_day)
+  trial_days: 7             # a trial site is admitted after trial_clean_fetches clean pages,
+  trial_clean_fetches: 20   # ... or after trial_days with at least trial_min_clean
+  trial_min_clean: 3
+  admitted_stale_days: 30   # an admitted site with no clean page for this long goes back to trial
+  content_shift_bits: 24    # simhash bits its front page may move from the trial's before an admitted site goes back to trial
   # The parser runs in a bubblewrap sandbox (no network, no home, cleared environment); these bound one page's cost.
   parser_memory_mb: 1024    # address space
   parser_cpu_s: 10
