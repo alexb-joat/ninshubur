@@ -241,3 +241,34 @@ def test_allow_fetch_extra_hosts(policy: Policy, now: float):
     assert policy.allow_fetch("https://www.event.example/x", spec_hosts=set(), extra_hosts={"event.example"}, now=now) is None  # www twin
     assert policy.allow_fetch("https://cdn.event.example/x", spec_hosts=set(), extra_hosts={"event.example"}, now=now).code == "host_not_in_spec"
     assert policy.allow_fetch("https://www.hn.algolia.com/x", spec_hosts={"hn.algolia.com"}, now=now).code == "host_not_in_spec"  # fixed hosts stay exact
+
+
+def test_every_policy_key_has_a_merge_rule_or_a_written_reason():
+    """A new shipped key must come with a decision: how a user policy tightens it, or why it stays fixed."""
+    from ninshubur.policy import FIXED, MERGE_RULES, SHIPPED, TRUE_ONLY, undecided_keys
+    shipped = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))
+    assert undecided_keys(shipped) == []
+    decided = [set(MERGE_RULES), set(TRUE_ONLY), set(FIXED)]
+    assert all(not (a & b) for i, a in enumerate(decided) for b in decided[i + 1:]), "a key has two decisions"
+
+
+def test_every_policy_key_check_catches_a_key_without_a_decision():
+    from ninshubur.policy import SHIPPED, undecided_keys
+    shipped = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))
+    shipped["fetch"]["invented_cap"] = 5
+    shipped["admission"]["tiers"][4] = {"name": "invented"}
+    assert undecided_keys(shipped) == ["fetch.invented_cap", "admission.tiers.4.name"]
+
+
+def test_every_policy_key_check_counts_an_empty_reason_as_no_decision(monkeypatch):
+    from ninshubur import policy as P
+    monkeypatch.setitem(P.FIXED, ("reputation", "parse_ok"), "  ")
+    assert P.undecided_keys(yaml.safe_load(P.SHIPPED.read_text(encoding="utf-8"))) == ["reputation.parse_ok"]
+
+
+def test_a_fixed_key_is_ignored_with_its_reason(home: Path):
+    (home / "policy.yaml").write_text("reputation:\n  taint_high: -0.5\n")
+    p = Policy.load(home)
+    assert p.get("reputation", "taint_high") == -0.25
+    assert p.notes == ["ignored reputation.taint_high: a scoring step, not a limit; to be stricter, "
+                       "raise reputation.suspect_below or quarantine_below"]

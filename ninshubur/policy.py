@@ -123,6 +123,36 @@ TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
     ("person_data", "social", "skip_no_unauthenticated_label"),
     ("person_data", "llm", "require_local"),
 })
+_TIERS = ("0", "1", "2", "3")
+_SCORING = "a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below"
+# Shipped keys a user policy may not change, each with the reason a note gives when one tries. Every shipped key is
+# in MERGE_RULES, TRUE_ONLY or here (tests/test_policy.py holds it to that), so a new key needs a decision.
+FIXED: dict[tuple[str, ...], str] = {
+    ("fetch", "follow_redirects"): "no code reads it: the fetcher always follows redirects within the same site only, "
+                                   "up to fetch.max_hops, which a user policy may lower",
+    ("fetch", "never"): "it records what no code path does (tests/test_invariants.py pins the list); "
+                        "an entry added here would add no check",
+    ("admission", "required_trust_fields"): "it records the trust block's fields; loading a source checks the list in "
+                                            "ninshubur/config.py, so an entry added here would add no check",
+    ("person_data", "location_granularity"): "no code reads it; to keep no city, leave office_city out of "
+                                             "person_data.allowed_fields",
+    ("retention", "sweep_every_s"): "not yet tightenable",
+    **{("admission", "tiers", t, "name"): "a label in output, not a limit" for t in _TIERS},
+    **{("admission", "tiers", t, "reputation"): "the tier's starting reputation, which scales every reputation step; "
+                                                "a scoring parameter, not a limit" for t in _TIERS},
+    **{("admission", "tiers", t, "value_factor"): "a weight in the value estimate, not a limit" for t in _TIERS},
+    **{("admission", "tiers", t, "review_every_days"): "not yet tightenable" for t in _TIERS},
+    **{("admission", "tiers", t, "confidence_cap"): "not yet tightenable" for t in _TIERS},
+    ("reputation", "parse_ok"): _SCORING,
+    ("reputation", "cap_above_default"): _SCORING,
+    ("reputation", "schema_drift"): _SCORING,
+    ("reputation", "taint_medium"): _SCORING,
+    ("reputation", "taint_high"): _SCORING,
+    ("reputation", "integrity"): _SCORING,
+    ("reputation", "size_anomaly"): _SCORING,
+    ("reputation", "decay_weekly"): "how fast reputation drifts back to the tier default; " + _SCORING,
+    ("reputation", "clear_factor"): "the reputation a source restarts at after a quarantine is cleared; " + _SCORING,
+}
 
 
 def _flatten(d: dict, prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any]:
@@ -134,6 +164,12 @@ def _flatten(d: dict, prefix: tuple[str, ...] = ()) -> dict[tuple[str, ...], Any
         else:
             out[p] = v
     return out
+
+
+def undecided_keys(shipped: dict) -> list[str]:
+    """Shipped keys with neither a merge rule nor a written reason to stay fixed. Empty for the shipped policy."""
+    return [".".join(p) for p in _flatten(shipped)
+            if p not in MERGE_RULES and p not in TRUE_ONLY and not str(FIXED.get(p, "")).strip()]
 
 
 def _get(d: dict, path: tuple[str, ...]) -> Any:
@@ -179,7 +215,7 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
             continue
         rule = MERGE_RULES.get(path)
         if rule is None:
-            notes.append(f"ignored {key}: not tightenable by the user policy")
+            notes.append(f"ignored {key}: {FIXED.get(path, 'not tightenable by the user policy')}")
             continue
         try:
             if rule == "union":
