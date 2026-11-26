@@ -281,16 +281,11 @@ def test_every_policy_key_rule_names_a_shipped_key():
     assert [".".join(k) for k in [*MERGE_RULES, *TRUE_ONLY, *FIXED] if k not in shipped] == []
 
 
-SWEEP_FLOOR = ("ignored retention.sweep_every_s: 10 is below the floor of 60: the sweep runs from the daemon's tick, "
-               "30 s by default, so under a minute it would run on almost every tick")
-
-
 @pytest.mark.parametrize(("value", "in_effect", "note"), [
     (600, 600, None),
     (60, 60, None),
     ("900", 900, None),
     (7200, 3600, "ignored retention.sweep_every_s: 7200 would loosen 3600"),
-    (10, 3600, SWEEP_FLOOR),
     ("hourly", 3600, "ignored retention.sweep_every_s: 'hourly' is not a number"),
     (True, 3600, "ignored retention.sweep_every_s: True is not a number"),
     ([600], 3600, "ignored retention.sweep_every_s: [600] is not a number"),
@@ -303,6 +298,30 @@ def test_sweep_every_s_tightens_down_to_its_floor(home: Path, value, in_effect, 
     assert type(p.get("retention", "sweep_every_s")) is int
     assert p.notes == ([note] if note else [])
     assert p.tightened == ([] if in_effect == 3600 else [f"retention.sweep_every_s {in_effect} (shipped 3600)"])
+
+
+def test_sweep_every_s_under_its_floor_refuses_to_load(home: Path):
+    """Under a minute is outside the key's range: refused with the fix rather than ignored, so nothing runs on a value
+    the user believes is in effect."""
+    (home / "policy.yaml").write_text("retention:\n  sweep_every_s: 10\n")
+    with pytest.raises(PolicyError) as e:
+        Policy.load(home)
+    assert str(e.value) == (f"retention.sweep_every_s: 10 in {home / 'policy.yaml'} is outside its range, 60 or more (the "
+                            "sweep runs from the daemon's tick, 30 s by default, so under a minute it would run on "
+                            "almost every tick). Set it to 60 or more, or delete the line to keep the shipped 3600")
+
+
+def test_every_value_outside_its_range_is_named_in_one_refusal(home: Path):
+    (home / "policy.yaml").write_text("explorer:\n  daily_bytes: 0.5\n  links_per_page: -1\n  max_hops: 1\n")
+    with pytest.raises(PolicyError) as e:
+        Policy.load(home)
+    lines = str(e.value).splitlines()
+    assert lines[0] == f"2 values in {home / 'policy.yaml'} are outside their range:"
+    assert lines[1].startswith(f"  explorer.daily_bytes: 0.5 (read as 0) in {home / 'policy.yaml'} is outside its "
+                               "range, a whole number, 1 or more (the fetcher reads 0 as no daily cap at all). "
+                               "Set it to 1 or more")
+    assert lines[2].startswith("  explorer.links_per_page: -1 in ")
+    assert len(lines) == 3
 
 
 def test_the_retention_sweep_runs_at_the_interval_in_effect(home: Path):

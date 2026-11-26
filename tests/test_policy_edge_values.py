@@ -355,19 +355,37 @@ def test_edge_value_keys_without_a_probe_have_no_reader(path):
     assert hits == []
 
 
+def assert_refused(path, value, home: Path, capsys) -> None:
+    """`ninshubur check` stops with exit 3 and one line naming the key, the file, the range and the fix."""
+    from ninshubur.__main__ import main
+    from ninshubur.policy import PolicyError
+    capsys.readouterr()
+    assert main(["check"]) == 3
+    out, err = capsys.readouterr()
+    assert out == ""
+    rng, key = RANGES[path], ".".join(path)
+    line = f"refusing to run: {key}: {value!r}"
+    assert err.startswith(line), err
+    assert f" in {home / 'policy.yaml'} is outside its range, {rng.text()} ({rng.why}). Set it to " in err, err
+    assert f", or delete the line to keep the shipped {_get(SHIPPED_DATA, path)!r}" in err, err
+    assert err.count("\n") == 1, err
+    with pytest.raises(PolicyError):  # every command loads the policy the same way, so none of them runs
+        Policy.load(home)
+
+
 # --- each key and value --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize(("path", "value"), CASES)
-def test_edge_value(path, value, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_edge_value(path, value, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture):
     from ninshubur.home import ensure_home
     key = ".".join(path)
     what, v = verdict(path, value)
-    if what == "refused":
-        assert not RANGES[path].holds(v)
-        return
     shipped_home = ensure_home(tmp_path / "shipped")
     home = ensure_home(tmp_path / "home")
     monkeypatch.setenv("NINSHUBUR_HOME", str(home))
     (home / "policy.yaml").write_text(yaml.safe_dump(nested(path, value)), encoding="utf-8")
+    if what == "refused":
+        assert_refused(path, value, home, capsys)
+        return
     p = Policy.load(home)
     if what == "ignored":
         assert p.get(*path) == _get(SHIPPED_DATA, path)

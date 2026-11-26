@@ -196,8 +196,8 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("explorer", "year_min"): Range(whole=True),
     ("explorer", "years_ahead"): Range(whole=True),  # an offset from this year: -1 refuses URLs that name this year
     ("explorer", "max_hops"): Range(0, whole=True, why=_COUNT),
-    ("explorer", "links_per_page"): Range(0, whole=True, why=_COUNT + " (below 0 the code would follow every link on "
-                                                                      "the page but the last)"),
+    ("explorer", "links_per_page"): Range(0, whole=True, why="a count: 0 is the strictest, and below 0 the code would "
+                                                             "follow every link on the page but the last"),
     ("explorer", "trial_pages_per_day"): Range(0, whole=True, why=_COUNT),
     ("explorer", "trial_days"): Range(0, whole=True, why=_DAYS),
     ("explorer", "trial_clean_fetches"): Range(0, whole=True, why=_COUNT),
@@ -235,11 +235,6 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("retention", "snapshots_days"): Range(0, whole=True, why=_DAYS),
     ("retention", "quarantine_days"): Range(0, whole=True, why=_DAYS),
     ("corroboration", "value_usd"): Range(0, why="dollars: 0 is the strictest, and a negative value means nothing"),
-}
-# The lowest value a "min" key may take, and why: tighter than this stops being a limit and starts being load.
-FLOORS: dict[tuple[str, ...], tuple[float, str]] = {
-    ("retention", "sweep_every_s"): (60, "the sweep runs from the daemon's tick, 30 s by default, so under a minute "
-                                         "it would run on almost every tick"),
 }
 # Booleans that are "safe" when true: the user may set them true, never false.
 TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
@@ -325,10 +320,14 @@ def _as_list(v: Any) -> list:
     return [v]
 
 
-def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]:
-    """Return (merged, notes). Notes name every user key that was ignored and why."""
+def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml") -> tuple[dict, list[str]]:
+    """Return (merged, notes). Notes name every user key that was ignored and why.
+
+    Raises PolicyError, naming each key, ``where`` and the fix, when a tighter value is outside its key's range
+    (``RANGES``): the code would break on it or read it as no limit, so nothing runs until it is fixed."""
     merged = yaml.safe_load(yaml.safe_dump(shipped))  # deep copy via YAML round trip
     notes: list[str] = []
+    refused: list[str] = []
     if not user:
         return merged, notes
     if not isinstance(user, dict):
@@ -351,8 +350,14 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
             why = _bound(path, rule, sval, uval)
             if why:
                 notes.append(f"ignored {key}: {why}")
-            else:
-                _set(merged, path, _number(path, sval, float(uval)))
+                continue
+            v, rng = _number(path, sval, float(uval)), RANGES.get(path)
+            if rng and not rng.holds(v):
+                read = f" (read as {v:g})" if v != float(uval) else ""
+                refused.append(f"{key}: {uval!r}{read} in {where} is outside its range, {rng.text()} ({rng.why}). "
+                               f"Set it to {rng.fix(v)}, or delete the line to keep the shipped {sval!r}")
+                continue
+            _set(merged, path, v)
             continue
         try:
             if rule == "union":
@@ -363,6 +368,10 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
                 _set(merged, path, [x for x in _as_list(sval) if x in set(map(str, _as_list(uval)))])
         except (TypeError, ValueError) as e:
             notes.append(f"ignored {key}: bad value ({e})")
+    if len(refused) == 1:
+        raise PolicyError(refused[0])
+    if refused:
+        raise PolicyError(f"{len(refused)} values in {where} are outside their range:\n  " + "\n  ".join(refused))
     return merged, notes
 
 
@@ -388,9 +397,6 @@ def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None
         return f"{uval!r} is not a finite number"
     if rule == "min" and u > float(sval) or rule == "max" and u < float(sval):
         return f"{uval!r} would loosen {sval!r}"
-    floor = FLOORS.get(path)
-    if floor and u < floor[0]:
-        return f"{uval!r} is below the floor of {floor[0]:g}: {floor[1]}"
     return None
 
 
@@ -527,7 +533,7 @@ class Policy:
                     user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
                 except (OSError, yaml.YAMLError) as e:
                     raise PolicyError(f"cannot load user policy {up}: {e}") from e
-        merged, notes = merge_tightening(base, user)
+        merged, notes = merge_tightening(base, user, str(Path(home or ".") / "policy.yaml"))
         return cls(merged, notes, tightened(base, merged))
 
     def _validate(self) -> None:
