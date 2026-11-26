@@ -279,3 +279,20 @@ def test_home_interpreter_with_one_more_file_visible_is_not_fenced(uv_home):
     r = _ExtraBinds(extra=(secret,)).self_test([home, home / ".ssh", Path(secret)])
     assert r["inside"]["paths"][str(home)] == "readable" and r["inside"]["paths"][secret] == "readable", r
     assert not r["fenced"], r
+
+
+@needs_bwrap
+def test_home_interpreter_explore_check_row_says_interpreter_only(uv_home, home, monkeypatch, capsys):
+    """`explore check` through the real sandbox, with HOME set to the fake home and the fake uv prefix bound."""
+    from ninshubur.__main__ import main
+    from tests.conftest import write_config, write_profiles
+    fake_home, prefix = uv_home
+    write_config(home)
+    write_profiles(home)
+    monkeypatch.setenv("HOME", str(fake_home))
+    code = main(["explore", "check"])
+    out = capsys.readouterr().out
+    row = next(line for line in out.splitlines() if line.startswith("~ "))
+    assert row.split()[1:4] == ["interpreter", "only", "readable"], out  # inside the sandbox, then the control
+    assert f"interpreter: ~{str(prefix)[len(str(fake_home)):]} (its own folder, bound read-only)" in out, out
+    assert code == 0 and "verdict: fenced: nothing of home but the interpreter's own folder" in out, out

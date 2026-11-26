@@ -503,6 +503,13 @@ with high taint hands nothing on. The page's text is never kept, so the detector
 the codes at that severity, lesser ones under `also`), and a site stopped for high taint carries the high-severity
 codes in its reason, as in `taint: high-severity content (prompt_injection) on https://…`.
 
+**Reading `explore check`.** Each row is a path, read inside the sandbox and by a plain child process (the control):
+`absent` means it doesn't exist in there, `readable` that it does, and one `readable` row inside makes the verdict
+`NOT fenced`. A Python installed under your home folder (uv's `~/.local/share/uv/python/…`, pyenv's `~/.pyenv/…`) is
+bound read-only so the parser can run, which makes `~` exist inside with nothing in it but the folders down to that
+interpreter. The check then prints an `interpreter: ~/…` line and the `~` row reads `interpreter only`: nothing else
+of your home is visible, and that counts as fenced. One more entry anywhere on the way down reads `readable` again.
+
 **The trial ladder.** A site moves candidate → probed (the random-path probe answered 404) → trial (one page a day
 until its first clean page, then 5) → admitted (20 a day) after 20 clean pages, or after 7 days with at least 3.
 Admitted is still the lowest trust: only you promote a site to a real source. An admitted site goes back to trial when

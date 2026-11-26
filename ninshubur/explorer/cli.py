@@ -205,6 +205,8 @@ def cmd_check(args, app) -> int:
         return 2
     show = lambda p: "~" + str(p)[len(str(home)):] if str(p).startswith(str(home)) else str(p)  # noqa: E731
     print(f"sandbox: {sb.bwrap}, python {sb.python}")
+    if r.get("prefix"):  # an interpreter outside /usr (uv, pyenv): its own folder is bound read-only, nothing beside it
+        print(f"interpreter: {show(r['prefix'])} (its own folder, bound read-only)")
     print(f"{'':<22} {'inside the sandbox':<28} plain child (control)")
     for p in paths:
         print(f"{show(p):<22} {r['inside']['paths'][str(p)]:<28} {r['control'].get('paths', {}).get(str(p), '?')}")
@@ -214,7 +216,10 @@ def cmd_check(args, app) -> int:
     if not r["control_ok"]:
         print("verdict: inconclusive: the control couldn't reach the listener, so the probe proves nothing")
         return 1
-    print("verdict: " + ("fenced: no home, no network, no secrets inside" if r["fenced"] else "NOT fenced; don't run the explorer"))
+    only = "interpreter only" in r["inside"]["paths"].values()
+    home_word = "nothing of home but the interpreter's own folder" if only else "no home"
+    print("verdict: " + (f"fenced: {home_word}, no network, no secrets inside" if r["fenced"]
+                         else "NOT fenced; don't run the explorer"))
     return 0 if r["fenced"] else 1
 
 

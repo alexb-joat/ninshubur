@@ -6,6 +6,10 @@ heading and its date.
 
 ## Unreleased
 
+### Fixed
+
+- `explore check` (and `install-explorer.sh`, which runs it before installing) no longer says "NOT fenced" when Ninshubur runs on a Python installed under your home folder (uv, pyenv). That interpreter's folder is bound read-only, so `~` exists inside the sandbox with only the path down to it; the `~` row now reads `interpreter only`, an `interpreter: ~/…` line names the folder, and the verdict is fenced. Anything else visible in your home still reads `readable` and fails the check. What the sandbox can see is unchanged.
+
 ## 0.2.0 - 2026-11-26
 
 ### Added
