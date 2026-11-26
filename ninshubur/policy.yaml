@@ -79,7 +79,8 @@ explorer:
 
 admission:
   min_field_validity: 0.95
-  required_trust_fields: [tier, owner, owner_url, terms_url, licence, legal_basis,
+  # Every source's trust block must carry these (ninshubur/config.py TRUST_FIELDS, the same list); a user policy may add more.
+  required_trust_fields: [tier, owner, owner_url, terms_url, licence, legal_basis, rate_limit,
                           expected_content_type, schema, reviewed_by, reviewed_at, review_every_days]
   tiers:
     0: {name: authoritative, reputation: 0.90, review_every_days: 180, value_factor: 1.0, confidence_cap: 0.95}
