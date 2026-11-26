@@ -42,6 +42,15 @@ PARSER_STOPS = frozenset({"parser_timeout", "parser_memory", "parser_killed", "p
 DAY = 86400.0
 
 
+def site_counts(conn) -> dict[str, int]:
+    """Sites per rung (open ones) and how many are stopped. Reads only, so the status page can call it on a read-only connection."""
+    out = {k: 0 for k in (*STAGES, "stopped")}
+    for r in conn.execute("SELECT stage, status, COUNT(*) AS n FROM explorer_sites GROUP BY stage, status"):
+        key = r["stage"] if r["status"] == "open" else "stopped"
+        out[key] = out.get(key, 0) + r["n"]
+    return out
+
+
 def network(addr: str) -> str | None:
     try:
         ip = ipaddress.ip_address(addr)
@@ -160,8 +169,4 @@ class Ladder:
         return Step(site, stage, stage)
 
     def counts(self) -> dict[str, int]:
-        out = {k: 0 for k in (*STAGES, "stopped")}
-        for r in self.conn.execute("SELECT stage, status, COUNT(*) AS n FROM explorer_sites GROUP BY stage, status"):
-            key = r["stage"] if r["status"] == "open" else "stopped"
-            out[key] = out.get(key, 0) + r["n"]
-        return out
+        return site_counts(self.conn)

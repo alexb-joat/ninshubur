@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .adapters.base import Adapter, FetchPlan, get_adapter
 from .config import Config, ConfigError, SourceConfig, load_config
-from .db import j, one, rows, uj
+from .db import j, ledger_sum, one, rows, uj
 from .fetch import Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .policy import Policy, host_of
@@ -432,3 +432,22 @@ def status_summary(conn: sqlite3.Connection, now: float) -> dict:
     return {"sources": srcs, "by_health": by_health, "items_held": held["n"] if held else 0,
             "items_tainted": tainted["n"] if tainted else 0, "quarantine_7d": quarantine["n"] if quarantine else 0,
             "candidates_new": cands["n"] if cands else 0, "suggestions": {r["status"]: r["n"] for r in sugg}}
+
+
+def budgets(conn: sqlite3.Connection, cfg: Config, now: float) -> dict[str, dict]:
+    """What the last 24 hours used of each daily budget: ``{name: {"used": n, "cap": n}}``. ``ninshubur budget``, ``status --json``
+    and the web page all read it here."""
+    day = now - 86400
+    return {
+        "bytes": {"used": ledger_sum(conn, "bytes", day), "cap": cfg.get("budgets", "daily_bytes")},
+        "human_minutes": {"used": ledger_sum(conn, "human_minutes", day), "cap": cfg.get("budgets", "daily_human_minutes")},
+        "llm_usd": {"used": ledger_sum(conn, "llm_usd", day), "cap": cfg.get("llm", "caps", "daily_usd")},
+        "llm_tokens": {"used": ledger_sum(conn, "llm_tokens", day), "cap": cfg.get("llm", "caps", "daily_tokens")},
+    }
+
+
+def per_source_stats(conn: sqlite3.Connection, now: float) -> list[dict]:
+    """Per source: bytes in the last 24 hours, parse ok and failed, taint events."""
+    return rows(conn, "SELECT s.source, s.parse_ok, s.parse_fail, s.taint_events, COALESCE((SELECT SUM(amount) FROM budget_ledger b "
+                      "WHERE b.kind='bytes' AND b.ref=s.source AND b.ts>=?),0) AS bytes FROM source_stats s ORDER BY s.source",
+                (now - 86400,))

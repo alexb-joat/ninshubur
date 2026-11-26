@@ -1,0 +1,198 @@
+"""The web page's JSON builder and ``status --json``: they must agree, read only, and leave out what must not leave."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+
+from ninshubur import control
+from ninshubur.__main__ import main
+from ninshubur.config import load_config
+from ninshubur.db import connect_readonly
+from ninshubur.explorer import linux_only
+from ninshubur.home import ensure_home
+from ninshubur.policy import Policy
+from ninshubur.webstate import build_state, clean
+from tests.conftest import NOW, SAMPLES, write_config, write_profiles
+
+needs_linux = pytest.mark.skipif(linux_only() is not None, reason="the explorer is Linux only")
+
+
+@pytest.fixture(scope="module")
+def populated(tmp_path_factory):
+    """A data folder after one replayed run, made once and copied for each test."""
+    h = tmp_path_factory.mktemp("populated") / "home"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("NINSHUBUR_HOME", str(h))
+        mp.setattr("ninshubur.__main__.time.time", lambda: NOW)
+        ensure_home(h)
+        write_config(h)
+        write_profiles(h)
+        assert main(["run", "--replay", str(SAMPLES)]) == 0
+    return h
+
+
+@pytest.fixture
+def cli(home, populated, capsys, monkeypatch):
+    shutil.copytree(populated, home, dirs_exist_ok=True)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+
+    def call(*args: str) -> tuple[int, str]:
+        code = main(list(args))
+        out = capsys.readouterr()
+        return code, out.out
+
+    return call
+
+
+def built(home: Path, now: float = NOW) -> dict:
+    policy = Policy.load(home)
+    cfg = load_config(home, policy=policy, quiet_overlay=True)
+    try:
+        conn = connect_readonly(home)
+    except FileNotFoundError:
+        conn = None
+    try:
+        return build_state(home, policy, cfg, conn, now, tz="Europe/Lisbon")
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def snapshot(root: Path) -> dict[str, tuple]:
+    out = {}
+    for dirpath, dirs, files in os.walk(root):
+        for name in (*dirs, *files):
+            p = Path(dirpath) / name
+            st = p.lstat()
+            out[str(p.relative_to(root))] = (st.st_mtime_ns, st.st_size, st.st_mode)
+    return out
+
+
+def test_the_cli_and_the_builder_print_the_same_state(cli, home):
+    code, out = cli("status", "--json")
+    assert code == 0
+    from_cli = json.loads(out)
+    assert from_cli == json.loads(json.dumps(built(home)))
+    assert from_cli["version"] and from_cli["sources"] and from_cli["budgets"]["bytes"]["cap"]
+
+
+def test_the_state_carries_the_numbers_the_cli_computes(cli, home):
+    state = built(home)
+    names = {s["name"] for s in state["sources"]}
+    assert {"hn", "confs"} <= names
+    assert state["budgets"]["bytes"]["used"] > 0
+    _, text = cli("budget")
+    assert f"{state['budgets']['bytes']['used']:,.0f} / {state['budgets']['bytes']['cap']:,}" in text
+    by = {s["code"]: s for s in state["stops"]}
+    assert list(by) == ["S1", "S2", "S3", "S4", "S5", "S6", "E1", "E2", "E3", "E4"]
+    assert "ok" in by["S1"]["lens"]["state"] and "MB" in by["S2"]["lens"]["state"]
+    assert state["totals"]["items_held"] >= 0 and "suggestions" in state["totals"]
+
+
+def test_building_the_state_writes_nothing(cli, home):
+    before = snapshot(home)
+    built(home)
+    built(home)
+    assert snapshot(home) == before
+
+
+def test_an_empty_data_folder_says_what_it_cannot_read_and_makes_nothing(home):
+    for p in list(home.iterdir()):
+        if p.is_file():
+            p.unlink()
+    before = snapshot(home)
+    state = built(home)
+    assert snapshot(home) == before, "reading an empty folder must not create a database or a folder"
+    assert state["sources"] is None and state["budgets"] is None and state["totals"] is None
+    assert any("main database" in g for g in state["gaps"])
+    assert all(s["lens"]["state"] in ("cannot be read",) or s["code"] == "S6" or "—" in s["lens"]["state"] or s["code"] in ("S4", "S5")
+               for s in state["stops"])  # nothing is filled with an example value
+    assert state["crawler"]["state"] == "unknown"
+    json.dumps(state)
+
+
+def test_the_crawler_pill_follows_the_heartbeat_and_the_stop_file(cli, home):
+    assert built(home)["crawler"]["state"] == "unknown"
+    control.write_heartbeat(home, 30, now=NOW - 20)
+    assert built(home)["crawler"]["state"] == "on"
+    assert built(home)["crawler"]["last_tick_at"] == NOW - 20
+    assert built(home, NOW + 3600)["crawler"]["state"] == "off"
+    control.stop(home, "checking the switch", by="alex", now=NOW)
+    s = built(home)
+    assert s["crawler"]["state"] == "stopped" and s["stop"] == {"active": True, "by": "alex", "at": NOW, "reason": "checking the switch"}
+    control.resume(home, now=NOW + 1)
+    assert built(home)["stop"]["active"] is False
+
+
+def test_free_text_loses_contact_details_links_and_control_characters():
+    s = clean("see https://x.example/p?token=abc#frag or mail bob@corp.example\x1b[31m now " + "z" * 400)
+    assert "token" not in s and "@" not in s and "\x1b" not in s and "[link]" in s and "[email]" in s
+    assert len(s) <= 300
+
+
+def test_a_crawled_reason_with_markup_arrives_as_plain_text(cli, home):
+    import sqlite3
+    conn = sqlite3.connect(home / "ninshubur.db")
+    conn.execute("UPDATE sources SET health='quarantined', health_reason=? WHERE name='hn'",
+                 ('<script>alert(1)</script> write to a@b.example via https://e.example/x?y=1',))
+    conn.commit()
+    conn.close()
+    hn = next(s for s in built(home)["sources"] if s["name"] == "hn")
+    assert "<script>alert(1)</script>" in hn["reason"]  # kept as text; the page draws it with textContent
+    assert "a@b.example" not in hn["reason"] and "y=1" not in hn["reason"]
+    assert hn["label"].startswith("quarantined") and not hn["fetchable"]
+
+
+def test_the_json_leaves_out_guardrail_values_urls_and_emails(cli, home):
+    state = built(home)
+    text = json.dumps(state)
+    assert not re.search(r"[\w.+-]+@[\w-]+\.\w+", text), "no e-mail address in the state"
+    assert "http://" not in text and "https://" not in text, "no URL in the state"
+    assert load_config(home).user_agent not in text and "contact:" not in text
+    assert "user_agent" in {g["key"] for g in state["settings"]["guardrails"]}
+    assert all(set(g) == {"key", "source"} for g in state["settings"]["guardrails"])
+    assert {"learnable", "guardrails", "lock_reason", "undo_id", "log"} <= set(state["settings"])
+    assert all(s["key"] not in {g["key"] for g in state["settings"]["guardrails"]} for s in state["settings"]["learnable"])
+
+
+def test_settings_show_where_each_value_comes_from_and_what_can_be_undone(cli, home):
+    assert built(home)["settings"]["undo_id"] is None
+    code, _ = cli("settings", "apply", "base_value_usd.tool_outage=70", "--yes")
+    assert code == 0
+    st = built(home)["settings"]
+    row = next(r for r in st["learnable"] if r["key"] == "base_value_usd.tool_outage")
+    assert row["value"] == 70 and row["source"] == "overlay" and row["default"] == 50
+    assert st["undo_id"] == 1 and st["log"][-1]["keys"][0]["new"] == 70
+    cli("settings", "undo")
+    assert built(home)["settings"]["undo_id"] is None
+
+
+@needs_linux
+def test_the_explorer_section_reads_the_ladder_the_stop_file_and_the_tripwire_without_making_anything(cli, home):
+    from ninshubur.explorer import killswitch, store
+    from ninshubur.explorer.frontier import ensure_schema
+    assert built(home)["explorer"]["present"] is False  # never run: nothing is made by looking
+    assert not (home / "explorer").exists()
+    conn = store.connect(home)
+    ensure_schema(conn)
+    for i, (stage, status) in enumerate([("candidate", "open")] * 3 + [("trial", "open")] * 2 + [("trial", "stopped")]):
+        conn.execute("INSERT INTO explorer_sites(site, first_seen, stage, status) VALUES (?,?,?,?)", (f"s{i}.example", NOW, stage, status))
+    conn.commit()
+    conn.close()
+    before = snapshot(home)
+    ex = built(home)["explorer"]
+    assert snapshot(home) == before
+    assert ex["state"] == "on" and ex["ladder"]["candidate"] == 3 and ex["ladder"]["trial"] == 2 and ex["ladder"]["stopped"] == 1
+    assert ex["tripwire"]["count"] == 0 and ex["tripwire"]["limit"] == 3 and ex["handoff"] == {"files": 0, "lines_newest": None}
+    assert ex["disk_bytes"] > 0 and ex["bytes_24h"] == 0
+    killswitch.stop(home, "tripwire: 3 attempts to reach denied addresses", by="tripwire", now=NOW)
+    ex = built(home)["explorer"]
+    assert ex["state"] == "breaker_open" and ex["stop"]["by"] == "tripwire"
+    killswitch.resume(home, now=NOW + 5)
+    killswitch.stop(home, "paused by hand", by="alex", now=NOW)
+    assert built(home)["explorer"]["state"] == "stopped"

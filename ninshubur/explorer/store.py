@@ -36,10 +36,10 @@ def explorer_home(home: Path) -> Path:
     return d
 
 
-def disk_use(home: Path, cap_files: int = 100_000) -> int:
-    """Bytes in the explorer's folder (symlinks not followed; at most ``cap_files`` entries are counted)."""
+def walk_bytes(path: Path, cap_files: int = 100_000) -> int:
+    """Bytes in a folder (symlinks not followed; at most ``cap_files`` entries are counted). Reads only."""
     total, seen = 0, 0
-    for root, _dirs, files in os.walk(explorer_home(home), followlinks=False):
+    for root, _dirs, files in os.walk(path, followlinks=False):
         for name in files:
             seen += 1
             if seen > cap_files:
@@ -49,6 +49,11 @@ def disk_use(home: Path, cap_files: int = 100_000) -> int:
             except OSError:
                 continue
     return total
+
+
+def disk_use(home: Path, cap_files: int = 100_000) -> int:
+    """Bytes in the explorer's folder."""
+    return walk_bytes(explorer_home(home), cap_files)
 
 
 def connect(home: Path) -> sqlite3.Connection:

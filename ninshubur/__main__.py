@@ -24,7 +24,7 @@ from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import ConfigError, SourceConfig, load_config
-from .db import connect, connect_readonly, j, ledger_sum, one, rows, uj
+from .db import connect, connect_readonly, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
 from .export import export as export_files
@@ -43,7 +43,7 @@ from .logs import write_private
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .runreport import run as run_report
-from .schedule import Scheduler, health_label, status_summary
+from .schedule import Scheduler, budgets, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -345,8 +345,17 @@ def cmd_lookup(args, app: App) -> int:
     return 0
 
 
+def state_of(app: App) -> dict:
+    """The one JSON the web page and ``status --json`` both show."""
+    from .webstate import build_state
+    return build_state(app.home, app.policy, app.cfg, app.conn, app.now(), tz=app.tz.key)
+
+
 def cmd_status(args, app: App) -> int:
     app.scheduler.sync_sources()
+    if args.json:
+        print(json.dumps(state_of(app), ensure_ascii=False, indent=2))
+        return 0
     s = status_summary(app.conn, app.now())
     print("sources: " + (", ".join(f"{k} {v}" for k, v in sorted(s["by_health"].items())) or "none"))
     for src in s["sources"]:
@@ -440,14 +449,13 @@ def cmd_forget(args, app: App) -> int:
 
 
 def cmd_budget(args, app: App) -> int:
-    day = app.now() - 86400
-    print(f"bytes today      {ledger_sum(app.conn, 'bytes', day):,.0f} / {app.cfg.get('budgets', 'daily_bytes'):,}")
-    print(f"human minutes    {ledger_sum(app.conn, 'human_minutes', day):.0f} / {app.cfg.get('budgets', 'daily_human_minutes')}")
-    print(f"llm usd          {ledger_sum(app.conn, 'llm_usd', day):.4f} / {app.cfg.get('llm', 'caps', 'daily_usd')}")
-    print(f"llm tokens       {ledger_sum(app.conn, 'llm_tokens', day):.0f} / {app.cfg.get('llm', 'caps', 'daily_tokens')}")
+    b = budgets(app.conn, app.cfg, app.now())
+    print(f"bytes today      {b['bytes']['used']:,.0f} / {b['bytes']['cap']:,}")
+    print(f"human minutes    {b['human_minutes']['used']:.0f} / {b['human_minutes']['cap']}")
+    print(f"llm usd          {b['llm_usd']['used']:.4f} / {b['llm_usd']['cap']}")
+    print(f"llm tokens       {b['llm_tokens']['used']:.0f} / {b['llm_tokens']['cap']}")
     print("per source (bytes today, parse ok/fail, taint events):")
-    for r in rows(app.conn, "SELECT s.source, s.parse_ok, s.parse_fail, s.taint_events, COALESCE((SELECT SUM(amount) FROM budget_ledger b "
-                            "WHERE b.kind='bytes' AND b.ref=s.source AND b.ts>=?),0) AS bytes FROM source_stats s ORDER BY s.source", (day,)):
+    for r in per_source_stats(app.conn, app.now()):
         print(f"  {r['source']:<20} {r['bytes']:>12,.0f}  {r['parse_ok']}/{r['parse_fail']}  {r['taint_events']}")
     return 0
 
@@ -1098,7 +1106,9 @@ def build_parser() -> argparse.ArgumentParser:
     fg.add_argument("--yes", action="store_true", help="erase without asking (needed when not typed at a terminal)")
     fg.add_argument("--lift", action="store_true", help="take the name off the forgotten list (restores nothing)")
     fg.set_defaults(fn=cmd_forget)
-    sub.add_parser("status", help="source health, held and quarantined counts, last retention sweep").set_defaults(fn=cmd_status)
+    st = sub.add_parser("status", help="source health, held and quarantined counts, last retention sweep")
+    st.add_argument("--json", action="store_true", help="everything the web page shows, as one JSON document")
+    st.set_defaults(fn=cmd_status)
     sub.add_parser("budget", help="daily budgets and per-source stats").set_defaults(fn=cmd_budget)
     return p
 
