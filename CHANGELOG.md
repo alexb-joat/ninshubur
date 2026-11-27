@@ -17,6 +17,7 @@ heading and its date.
 - `ninshubur settings propose`: what your recorded decisions (accept, dismiss, done) suggest for each base value and minutes key, with the counts behind it and the exact `settings preview` line; at most 25% a round, inside the bounds, and nothing for a key with fewer than 5 decisions. It writes nothing; `--json` for scripts. The method is in docs/settings.md.
 - The page's settings card shows the same proposals beside each setting, with a Preview button that fills the existing preview; `status --json` carries them under `settings.proposals`.
 - `ninshubur suggest` gives a tenth of its list (rounded down) to suggestions from below the cut, the same ones all day, marked `exploring` there, in the exports (a new last CSV column) and on the page. The share is the setting `exploration_share` (0 to 0.5, 0 turns it off); `--plan` and `--held` never explore.
+- When the explorer's tripwire stops it, `explore status` and the page's breaker panel list the attempts that tripped it: when, the site, how (connect or redirect) and the URL as plain text without its query, fragment or password, oldest first, read back from the explorer's log. If they are older than the log's last 8 MB, or the log can't be read, both say so. `status --json` carries them under `explorer.tripwire.tripped`.
 
 ### Fixed
 

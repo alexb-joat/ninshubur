@@ -372,6 +372,9 @@ def cmd_status(args, app) -> int:
         tc = tripwire.count(app.home, now=app.now(), window_s=fr.limits.tripwire_window_s)
         print("tripwire: " + (tc.error or f"{tc.n} of {fr.limits.tripwire_ssrf} attempts to reach denied addresses "
                                           f"since {app.local(tc.since)}"))
+        if (read_stop(app.home) or {}).get("by") == "tripwire":
+            for line in _tripped_lines(app, fr.limits):
+                print(line)
         print(f"disk:     {store.disk_use(app.home):,} of {fr.limits.disk_quota_bytes:,} bytes in {app.home / 'explorer'}")
         print("ladder:   " + ", ".join(f"{k} {v}" for k, v in Ladder(fr).counts().items()))
         d = out_dir(app.home)
@@ -381,6 +384,28 @@ def cmd_status(args, app) -> int:
         return 0
     finally:
         conn.close()
+
+
+def _plain(s) -> str:
+    """Logged text (crawled sites and URLs) made safe for a terminal: control characters become spaces."""
+    return "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in str(s))
+
+
+def _tripped_lines(app, limits) -> list[str]:
+    """The attempts behind the tripwire's stop, one line each, oldest first (``tripwire.tripped_by``)."""
+    from . import tripwire
+    t = tripwire.tripped_by(app.home, limit=limits.tripwire_ssrf, window_s=limits.tripwire_window_s)
+    if t.error:
+        return [f"tripped:  the attempts that stopped it can't be listed ({_plain(t.error)})"]
+    if not t.attempts:
+        return ["tripped:  the attempts that stopped it are " + (t.missing or "not in the log")]
+    n = len(t.attempts)
+    head = f"tripped:  {'this attempt' if n == 1 else f'these {n} attempts'} stopped it, oldest first"
+    lines = [head + (f" (any older ones are {t.missing})" if t.missing else "") + ":"]
+    rows = [(app.local(a["at"]), _plain(a["site"]), "by " + _plain(a["via"]), _plain(a["url"])) for a in t.attempts]
+    w = [max(len(r[i]) for r in rows) for i in (1, 2)]
+    lines += [f"          {at}  {site:<{w[0]}}  {via:<{w[1]}}  {url}".rstrip() for at, site, via, url in rows]
+    return lines
 
 
 def cmd_inbox(args, app) -> int:

@@ -477,6 +477,26 @@ def test_closing_the_breaker_is_what_explore_resume_does(page, data):
     assert "resumed" in events(data, "explorer/logs/explorer.jsonl") and state(page)["explorer"]["state"] == "on"
 
 
+@needs_linux
+def test_an_open_breaker_shows_the_attempts_that_tripped_it_with_no_query_and_no_email(page, data):
+    from ninshubur.explorer.frontier import Limits
+    from ninshubur.explorer.tripwire import check, log_path
+    p = log_path(data)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        for i, site in enumerate(("a.example", "b.example", "c.example")):
+            f.write(json.dumps({"event": "ssrf_attempt", "via": "connect", "site": site, "at": NOW - 30 + i,
+                                "url": f"https://{site}/x/someone@mail.example?key=s3cret"}) + "\n")
+    assert check(data, Limits(), now=NOW)
+    raw = page.get("/api/state")[2].decode()
+    assert "s3cret" not in raw and not re.search(r"https?://[^\"\s]*\?", raw) and not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", raw)
+    tripped = json.loads(raw)["explorer"]["tripwire"]["tripped"]
+    assert [(a["site"], a["via"], a["url"]) for a in tripped["attempts"]] == [
+        (s, "connect", f"{s}/x/[email]?…") for s in ("a.example", "b.example", "c.example")]
+    js = (Path(__file__).parents[1] / "ninshubur" / "static" / "app.js").read_text()
+    assert "function trippedBy(" in js and "tw.tripped" in js
+
+
 def test_a_settings_preview_writes_nothing_and_an_apply_is_what_settings_apply_does(page, data, env, tmp_path, populated):
     other = tmp_path / "other"
     shutil.copytree(populated, other)

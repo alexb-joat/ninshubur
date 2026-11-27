@@ -12,9 +12,11 @@ once crawled (a health reason) goes through ``redact`` and is cut short. Where a
 """
 from __future__ import annotations
 
+import ipaddress
 import sqlite3
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import __version__, control, learn
 from .analyze.suggest import TOP, exploration_share, todays_list
@@ -38,6 +40,30 @@ def clean(text: Any, limit: int = REASON_LIMIT) -> str:
     s = redact(str(text) if text is not None else "").text
     s = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in s)
     return s if len(s) <= limit else s[: limit - 1] + "…"
+
+
+_ADDR_CHARS = frozenset("0123456789abcdefABCDEF:.[]")
+
+
+def clean_addr(text: Any, limit: int = 80) -> str:
+    """A site or a cut-short URL (``host[:port]/path``, no scheme) through ``clean``, except a host that is an IP
+    address: ``redact`` takes ``169.254.169.254`` for a phone number. The host is kept only when it holds nothing but
+    address characters and ``ipaddress`` parses it (with a numeric port); the rest is cleaned like any crawled text."""
+    s = str(text) if text is not None else ""
+    host, slash, rest = s.partition("/")
+    if not host or not set(host) <= _ADDR_CHARS or len(host) > 60:
+        return clean(s, limit)
+    try:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            u = urlsplit("//" + host)
+            _ = u.port  # a port that isn't a number raises ValueError
+            ipaddress.ip_address(u.hostname or "")
+    except ValueError:
+        return clean(s, limit)
+    out = host + (clean("/" + rest, limit) if slash else "")
+    return out if len(out) <= limit else out[: limit - 1] + "…"
 
 
 def _mb(n: float) -> str:
@@ -168,7 +194,13 @@ def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str
     attempts = [{"at": h["at"], "site": clean(h.get("site") or host_of(str(h.get("url", ""))), 80), "via": clean(h.get("via"), 20)}
                 for h in tc.last or []]
     out["tripwire"] = {"count": tc.n, "limit": lim.tripwire_ssrf, "since": tc.since, "error": clean(tc.error) if tc.error else None,
-                       "window_s": lim.tripwire_window_s, "attempts": attempts}
+                       "window_s": lim.tripwire_window_s, "attempts": attempts, "tripped": None}
+    if state == "breaker_open":  # which attempts tripped it: read back from the log, as `explore status` lists them
+        t = tripwire.tripped_by(home, limit=lim.tripwire_ssrf, window_s=lim.tripwire_window_s)
+        out["tripwire"]["tripped"] = {
+            "at": t.at, "missing": t.missing, "error": clean(t.error) if t.error else None,
+            "attempts": [{"at": a["at"], "site": clean_addr(a["site"]), "via": clean(a["via"], 20), "url": clean_addr(a["url"])}
+                         for a in t.attempts]}
     files = sorted(out_dir(home).glob("*.jsonl")) if out_dir(home).is_dir() else []
     newest = None
     if files:

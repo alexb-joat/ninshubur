@@ -567,6 +567,21 @@ don't count, and neither does a redirect to an app link or an FTP server. `explo
 zero, and so does deleting the STOP file by hand after a tripwire stop. `explore run` also refuses when the
 explorer folder is over 500 MB (`disk_quota_bytes`).
 
+While the tripwire holds the explorer stopped, `explore status` lists the attempts that tripped it, read back from
+the explorer's log, oldest first, one line each: when, the site, how (`connect` or `redirect`) and the URL cut short,
+without its query, fragment or password (`?…` marks a query that was there):
+
+```
+tripwire: 0 of 3 attempts to reach denied addresses since 2026-11-26 21:10
+tripped:  these 3 attempts stopped it, oldest first:
+          2026-11-26 21:05  inside-a.example  by connect   inside-a.example/login?…
+          2026-11-26 21:06  site.example      by redirect  site.example/go
+          2026-11-26 21:07  inside-b.example  by connect   inside-b.example/deep/
+```
+
+If the log has grown by more than 8 MB since the stop, it says the attempts are not in the log's last 8 MB instead
+of guessing; if the log can't be read, it says why. Nothing new is written to find them.
+
 **The service** (`install-explorer.sh`) runs one cycle an hour, writes only `~/.ninshubur/explorer/`, has no
 capabilities and is capped at 1.5 GB, half a CPU and 64 tasks. It allows the namespaces, netlink and mount calls
 `bwrap` needs, and nothing else beyond the main unit's set. Before it installs, the script runs `explore check`
@@ -656,7 +671,7 @@ ninshubur serve                  # http://127.0.0.1:8790/ ; --port N, or `serve:
 ninshubur status --json          # the same numbers the page draws, as one JSON document
 ```
 
-The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch, S3 declared fields, S4 taint check, S5 rules, S6 out) and the explorer (E1 candidates to E4 admitted) with the breaker where it is. The **Lens** tabs (state, bytes, taint, settings) change the number printed under each stop. Each stop's code (S1, S2 and so on) leads to the section below with the same code. A number the page cannot read (no database yet, a config with a mistake) is shown as "cannot be read" with the reason, never as a guess.
+The top of the page is two lines drawn as a map: sources (S1 admitted, S2 fetch, S3 declared fields, S4 taint check, S5 rules, S6 out) and the explorer (E1 candidates to E4 admitted) with the breaker where it is. The **Lens** tabs (state, bytes, taint, settings) change the number printed under each stop. Each stop's code (S1, S2 and so on) leads to the section below with the same code. A number the page cannot read (no database yet, a config with a mistake) is shown as "cannot be read" with the reason, never as a guess. When the tripwire has opened the breaker, the explorer section lists the attempts that tripped it, as `explore status` does; their URLs are plain text, never links.
 
 **What you can change from it.** Every change shows a preview that writes nothing, and takes effect only when you confirm; Esc closes a preview. Each one runs the code the command line runs, so the logs and backups are the same:
 
