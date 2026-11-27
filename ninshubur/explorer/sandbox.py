@@ -41,6 +41,7 @@ except ImportError:  # Windows has no such module; ``unavailable()`` refuses the
 from .. import detectors
 from ..policy import check_url
 from ..schemas import sanitize_str
+from .caps import RECORD_CAPS
 from .frontier import to_https
 
 INSIDE = "/opt/ninshubur"
@@ -49,7 +50,6 @@ BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
 # Set by bwrap (PWD) and by Python's locale coercion (LC_CTYPE, PEP 538); everything else is cleared.
 HARMLESS_ENV = frozenset({"PWD", "LC_CTYPE"})
 RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})
-RECORD_CAPS = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160}
 TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
 
 

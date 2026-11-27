@@ -1,5 +1,6 @@
 """What the explorer reads from a page. This module runs *inside* the bwrap sandbox (``sandbox.py``), so it imports
-only the standard library and the bounded HTML parser: no network client, no policy file, no database, no YAML.
+only the standard library, the bounded HTML parser and the record caps table (``caps.py``, plain constants): no
+network client, no policy file, no database, no YAML.
 
 It returns links and a few declared fields, nothing else:
 
@@ -25,6 +26,7 @@ import sys
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, parse_html
+from .caps import RECORD_CAPS
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang"}
@@ -97,7 +99,7 @@ def _is_person(v) -> bool:
     return isinstance(v, dict) and "Person" in _types(v)
 
 
-def _name(v, n: int = 200) -> str:
+def _name(v, n: int = RECORD_CAPS["name"]) -> str:
     """A text value, the first string of a list, or the name of an object, never of a Person."""
     if isinstance(v, list):
         v = next((x for x in v if isinstance(x, (str, dict)) and not _is_person(x)), "")
@@ -113,13 +115,13 @@ def _place(v) -> str:
         if "VirtualLocation" in _types(v):
             return "online"
         if v.get("name"):
-            return _clip(v.get("name"), 160)
+            return _clip(v.get("name"), RECORD_CAPS["place"])
         a = v.get("address")
         if isinstance(a, dict):
             return _clip(", ".join(x for x in (a.get("addressLocality"), a.get("addressCountry") if isinstance(
-                a.get("addressCountry"), str) else _name(a.get("addressCountry"))) if isinstance(x, str) and x), 160)
-        return _clip(a, 160)
-    return _clip(v, 160)
+                a.get("addressCountry"), str) else _name(a.get("addressCountry"))) if isinstance(x, str) and x), RECORD_CAPS["place"])
+        return _clip(a, RECORD_CAPS["place"])
+    return _clip(v, RECORD_CAPS["place"])
 
 
 def _record(obj: dict, base: str) -> dict | None:
@@ -127,14 +129,14 @@ def _record(obj: dict, base: str) -> dict | None:
     if "JobPosting" in types:
         kind, name = "hiring", _name(obj.get("title")) or _name(obj.get("name"))
         org = obj.get("hiringOrganization")
-        org = "" if _is_person(org) else (_clip(org, 160) if isinstance(org, str) else _name(org, 160))
-        start, end = _clip(obj.get("datePosted"), 40), _clip(obj.get("validThrough"), 40)
+        org = "" if _is_person(org) else (_clip(org, RECORD_CAPS["org"]) if isinstance(org, str) else _name(org, RECORD_CAPS["org"]))
+        start, end = _clip(obj.get("datePosted"), RECORD_CAPS["start"]), _clip(obj.get("validThrough"), RECORD_CAPS["end"])
         place = "remote" if _clip(obj.get("jobLocationType"), 40).upper() == "TELECOMMUTE" else _place(obj.get("jobLocation"))
     elif any(t.endswith("Event") for t in types) or types & _EXTRA_EVENT_TYPES:
         kind, name = "event", _name(obj.get("name"))
         org = obj.get("organizer")
-        org = _name(org, 160) if isinstance(org, (dict, list)) else ""  # a bare string may be a person's name: dropped
-        start, end = _clip(obj.get("startDate"), 40), _clip(obj.get("endDate"), 40)
+        org = _name(org, RECORD_CAPS["org"]) if isinstance(org, (dict, list)) else ""  # a bare string may be a person's name: dropped
+        start, end = _clip(obj.get("startDate"), RECORD_CAPS["start"]), _clip(obj.get("endDate"), RECORD_CAPS["end"])
         place = _place(obj.get("location"))
     else:
         return None
@@ -142,7 +144,7 @@ def _record(obj: dict, base: str) -> dict | None:
         return None
     url = obj.get("url")
     url = _link(base, url) if isinstance(url, str) else None
-    if url and len(url) > MAX_URL:
+    if url and len(url) > RECORD_CAPS["url"]:
         url = None  # a tracking link without end: the record goes on without it, as links() drops such a link
     return {"type": kind, "name": name, "url": url or "", "start": start, "end": end, "place": place, "org": org}
 

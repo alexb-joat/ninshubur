@@ -7,6 +7,8 @@ import json
 
 import pytest
 
+from ninshubur.explorer import caps, handoff, sandbox
+from ninshubur.explorer import extract as extract_mod
 from ninshubur.explorer.extract import extract
 from ninshubur.explorer.handoff import Writer, check_line, out_dir
 from ninshubur.explorer.sandbox import SandboxError, check_output, read_page
@@ -33,6 +35,13 @@ def handoff_line(**fields) -> bytes:
     r = {"v": 1, "id": "x" * 24, "type": "event", "name": "E", "url": "", "start": "", "end": "", "place": "", "org": "",
          "site": SITE, "page": PAGE, "stage": "trial", "taint": [], "found_at": 1_800_000_000, **fields}
     return json.dumps(r).encode()
+
+
+def test_record_caps_one_table_with_todays_numbers_feeds_all_three_sides():
+    assert caps.RECORD_CAPS == PINNED
+    assert sandbox.RECORD_CAPS is caps.RECORD_CAPS and extract_mod.RECORD_CAPS is caps.RECORD_CAPS
+    assert {k: handoff.CAPS[k] for k in PINNED} == PINNED  # the hand-off can't sit below the explorer
+    assert {k: v for k, v in handoff.CAPS.items() if k not in PINNED} == {"id": 24, "site": 253, "page": 2048}
 
 
 @pytest.mark.parametrize("field", sorted(PINNED))
