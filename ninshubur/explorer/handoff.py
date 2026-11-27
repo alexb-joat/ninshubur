@@ -50,11 +50,19 @@ SPEC = AdapterSpec(name="explorer", kind="discovery", hosts=frozenset(), schema=
                    base_interval_s=86400, max_interval_s=86400 * 7, default_tier=3, legal_basis="public_business_info")
 INBOX_SCHEMA = """CREATE TABLE IF NOT EXISTS explorer_inbox (
     file TEXT PRIMARY KEY, offset INTEGER NOT NULL DEFAULT 0, lines INTEGER NOT NULL DEFAULT 0,
-    stored INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0, at REAL)"""
+    stored INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0, at REAL, head TEXT)"""
+INBOX_COLUMNS = {"head": "TEXT"}  # added since the table's first version: an older table gains them in place
 
 
 def out_dir(home: Path) -> Path:
     return home / "explorer" / "out"
+
+
+def first_line_print(start_of_file: bytes) -> str | None:
+    """A file's fingerprint: the hash of its first whole line (looked for in its first ``MAX_LINE`` + 1 bytes), or
+    None while that line isn't whole. Beside the offset it tells today's file from a new one under the same name."""
+    n = start_of_file.find(b"\n", 0, MAX_LINE + 1)
+    return hashlib.sha256(start_of_file[:n + 1]).hexdigest()[:32] if n >= 0 else None
 
 
 def record_id(r: dict) -> str:
@@ -183,8 +191,13 @@ def _item(r: dict, codes: tuple[str, ...]) -> Item:
 class Inbox:
     """Main Ninshubur's reader, kept for the daemon's life. The table and the offsets are set up once, and a tick
     with nothing new costs one directory listing: no file is opened, nothing is queried, nothing is built. A file is
-    opened only when it is longer than what was read of it, and its offset is asked of the database again then, so
-    a second reader (``explore inbox`` beside the daemon) can't make this one read lines twice."""
+    opened only when its size differs from what was read of it, and its offset is asked of the database again then,
+    so a second reader (``explore inbox`` beside the daemon) can't make this one read lines twice.
+
+    A file is known by its name and the fingerprint of its first line. When the explorer's folder is cleared and
+    today's file is written again, the new file is shorter than the offset, or its first line differs, or the offset
+    no longer falls just after a line end: main reads it from its start and logs one ``explorer_inbox_reset`` line.
+    A line read again that way is an update of the item main already has (items are keyed by their uid)."""
 
     def __init__(self, conn: sqlite3.Connection, policy: Policy, home: Path, *, ingestor: Ingestor | None = None,
                  now: Callable[[], float] = time.time):
@@ -219,7 +232,12 @@ class Inbox:
         if not files:
             return rep
         if self.offsets is None:
-            self.conn.execute(INBOX_SCHEMA)
+            with self.conn:
+                self.conn.execute(INBOX_SCHEMA)
+                have = {r[1] for r in self.conn.execute("PRAGMA table_info(explorer_inbox)")}
+                for col, decl in INBOX_COLUMNS.items():
+                    if col not in have:
+                        self.conn.execute(f"ALTER TABLE explorer_inbox ADD COLUMN {col} {decl}")
             self.offsets = {r["file"]: int(r["offset"]) for r in self.conn.execute("SELECT file, offset FROM explorer_inbox")}
         ing = self.ingestor
         source_ready = False
@@ -235,7 +253,8 @@ class Inbox:
                 continue
             if lst.st_size > MAX_FILE:
                 rep.skipped_files.append(f"{name}: over {MAX_FILE:,} bytes, read up to the cap")
-            if min(lst.st_size, MAX_FILE) <= self.offsets.get(name, 0) or budget <= 0:
+            known = self.offsets.get(name, 0)  # shorter than that: a new file under an old name, opened to be sure
+            if budget <= 0 or known <= lst.st_size and min(lst.st_size, MAX_FILE) <= known:
                 continue
             try:
                 fd = os.open(d / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -247,8 +266,23 @@ class Inbox:
                 if not stat.S_ISREG(st.st_mode):  # swapped since the listing
                     rep.skipped_files.append(f"{name}: not a regular file")
                     continue
-                pos = one(self.conn, "SELECT offset FROM explorer_inbox WHERE file=?", (name,))
-                start = self.offsets[name] = int(pos["offset"]) if pos else 0
+                pos = one(self.conn, "SELECT offset, head FROM explorer_inbox WHERE file=?", (name,))
+                start = int(pos["offset"]) if pos else 0
+                head = first_line_print(os.pread(fd, min(st.st_size, MAX_LINE + 1), 0))
+                why = ""
+                if start and st.st_size < start:
+                    why = "shorter"
+                elif start and pos["head"] is not None and head != pos["head"]:
+                    why = "first line changed"
+                elif start and os.pread(fd, 1, start - 1) != b"\n":  # a row from before fingerprints, or a twin first line
+                    why = "offset not at a line end"
+                if why:  # a new file under an old name: read from its start
+                    if not dry_run:
+                        with self.conn:
+                            self.conn.execute("UPDATE explorer_inbox SET offset=0, head=? WHERE file=?", (head, name))
+                        self.log.write({"event": "explorer_inbox_reset", "file": name, "offset": start, "why": why})
+                    start = 0
+                self.offsets[name] = start
                 end = min(st.st_size, MAX_FILE)
                 if start >= end:
                     continue
@@ -288,10 +322,12 @@ class Inbox:
                 n_stored += 1
             if not dry_run:
                 with self.conn:
-                    self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at) VALUES (?,?,?,?,?,?)
+                    self.conn.execute("""INSERT INTO explorer_inbox(file, offset, lines, stored, bad, at, head) VALUES (?,?,?,?,?,?,?)
                                          ON CONFLICT(file) DO UPDATE SET offset=excluded.offset, lines=lines+excluded.lines,
-                                           stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at""",
-                                      (name, start + cut, chunk[:cut].count(b"\n"), n_stored, rep.bad - bad_before, self.now()))
+                                           stored=stored+excluded.stored, bad=bad+excluded.bad, at=excluded.at,
+                                           head=COALESCE(excluded.head, head)""",
+                                      (name, start + cut, chunk[:cut].count(b"\n"), n_stored, rep.bad - bad_before, self.now(),
+                                       head))
                 self.offsets[name] = start + cut
         if rep.lines and not dry_run:  # once per batch the explorer handed off, not per tick: what main took and what it refused
             self.log.write({"event": "explorer_inbox", "files": rep.files, "lines": rep.lines, "stored": rep.stored,
