@@ -2,8 +2,10 @@
 
 ``POST /api/look`` is a write like every other (Host, Origin and token checked by ``web``; preview, then ``confirm: true``).
 The preview names the source, its host and the rate limit, or says why a look would be refused, and writes nothing. A
-confirmed look runs ``python -m ninshubur look SOURCE --stream`` as a child process (one at a time, stopped after 60 s);
-its output lives in this process's memory only, for as long as the look runs and a short while after.
+confirmed look is the same look as ``ninshubur look SOURCE --stream`` (``look.look``), run inside this server on a worker
+thread with its own event loop: one at a time, cancelled after 60 s. No process is started (SECURITY.md: the package
+starts none outside the explorer's sandbox). Its events live in this process's memory only, for as long as the look runs
+and a short while after.
 
 ``GET /api/live`` answers with newline-delimited JSON, one event per line, until the page closes it: the look's events
 while one runs (from its first line, so a page that asks a moment late misses nothing), otherwise the events of the
@@ -14,20 +16,18 @@ renders it, and nothing here writes it anywhere.
 """
 from __future__ import annotations
 
-import os
+import asyncio
 import socket
-import subprocess
-import sys
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-import ninshubur
-
 from . import control, live
-from .look import LOOK_EVERY_S, open_db, preflight
+from .config import load_config
+from .look import LOOK_EVERY_S, look, open_db, preflight
+from .policy import Policy
 from .web import GET_ROUTES, POST_ROUTES, Site
 from .webstate import ALIVE_MIN_S, ALIVE_TICKS
 from .webwrites import _config, _confirmed, _ok, _one_line, _refuse, _stamp
@@ -39,64 +39,67 @@ PROBE_S = 15.0  # with nothing to relay for this long, an empty line checks that
 NDJSON = "application/x-ndjson"
 
 
-def child_argv(source: str) -> list[str]:
-    """The look's command line (tests replace this to run against fixtures, or to run a child that never ends)."""
-    return [sys.executable, "-m", "ninshubur", "look", source, "--stream"]
+def look_network() -> tuple[Any, Any]:
+    """The transport and resolver a look uses: the network (None, None). Tests and screenshots swap in replay fixtures."""
+    return None, None
+
+
+async def run_look(home: Path, source: str) -> int:
+    """One look, as ``ninshubur look SOURCE`` runs it, with this data folder's policy and config."""
+    policy = Policy.load(home)
+    cfg = load_config(home, policy=policy, quiet_overlay=True)
+    conn = open_db(home)
+    transport, resolve = look_network()
+    try:
+        return await look(home, policy, cfg, conn, source, now=time.time, transport=transport, resolve=resolve)
+    finally:
+        conn.close()
 
 
 class LookRun:
-    """One running look: the child, the lines it printed, and who is waiting for more."""
+    """One look on its worker thread: the event lines it produced, and who is waiting for more."""
 
-    def __init__(self, source: str, argv: list[str], home: Path, timeout: float, now: Callable[[], float]):
+    def __init__(self, home: Path, source: str, timeout: float,
+                 runner: Callable[[Path, str], Awaitable[int]] | None = None):
         self.source = source
-        self.started = now()
+        self.started = time.time()
         self.ended: float | None = None
         self.exit: int | None = None
+        self.cancelled = False
         self.lines: list[bytes] = []
         self.cond = threading.Condition()
-        self._now = now
-        env = {**os.environ, "NINSHUBUR_HOME": str(home), "PYTHONUNBUFFERED": "1"}
-        # the child runs this very copy of the code, whatever is installed on the path
-        env["PYTHONPATH"] = os.pathsep.join([str(Path(ninshubur.__file__).resolve().parent.parent), env.get("PYTHONPATH", "")]).rstrip(os.pathsep)
-        self.proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,  # noqa: S603 - our own command line, no shell
-                                     env=env, start_new_session=True)
-        self.reader = threading.Thread(target=self._read, daemon=True)
-        self.reader.start()
-        threading.Thread(target=self._watch, args=(timeout,), daemon=True).start()
+        self.thread = threading.Thread(target=self._work, args=(home, timeout, runner or run_look), daemon=True,
+                                       name=f"look-{source}")
+        self.thread.start()
 
     def _add(self, line: bytes) -> None:
         with self.cond:
             self.lines.append(line)
             self.cond.notify_all()
 
-    def _read(self) -> None:
-        out = self.proc.stdout
-        if out is None:
-            return
-        for raw in iter(lambda: out.readline(MAX_LINE + 1), b""):
-            line = raw.rstrip(b"\r\n")
-            if len(raw) > MAX_LINE or not (line.startswith(b"{") and line.endswith(b"}")):
-                continue  # only whole event lines are relayed
-            self._add(line + b"\n")
+    def _sink(self, ev: dict) -> None:
+        line = live.encode(ev)
+        if len(line) <= MAX_LINE:
+            self._add(line)
 
-    def _watch(self, timeout: float) -> None:
+    def _work(self, home: Path, timeout: float, runner) -> None:
+        sid = live.HUB.subscribe(self._sink, page=True)  # this server crawls nothing else, so every event is the look's
+        code: int | None = None
+        why: str | None = None
         try:
-            code = self.proc.wait(timeout)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            code = self.proc.wait()
-            timed_out = True
-        self.reader.join(2)  # the reader takes the last lines first
-        if timed_out:
-            self._add(live.encode({"step": "done", "source": self.source, "verdict": "failed", "look": True,
-                                   "reason": f"the look took longer than {timeout:g} s and was stopped"}))
-        elif code and not any(b'"step":"done"' in x for x in self.lines[-3:]):
-            self._add(live.encode({"step": "done", "source": self.source, "verdict": "failed", "look": True,
-                                   "reason": f"the look ended with exit code {code} before saying why"}))
+            code = asyncio.run(asyncio.wait_for(runner(home, self.source), timeout))
+        except TimeoutError:
+            self.cancelled = True
+            why = f"the look took longer than {timeout:g} s and was stopped"
+        except Exception as e:  # noqa: BLE001 - the screen says the look failed and what kind of failure it was
+            why = f"the look failed ({type(e).__name__})"
+        finally:
+            live.HUB.unsubscribe(sid)
+        if why:
+            self._add(live.encode({"step": "done", "source": self.source, "verdict": "failed", "look": True, "reason": why}))
         with self.cond:
             self.exit = code
-            self.ended = self._now()
+            self.ended = time.time()
             self.cond.notify_all()
 
     def alive(self, now: float) -> bool:
@@ -171,7 +174,7 @@ def look_route(site: Site, body: dict) -> tuple[int, dict]:
         busy = looks.current(time.time())
         if busy is not None and busy.ended is None:
             return _refuse(f"a look at {busy.source} is already running; one look at a time", source=name)
-        looks.run = LookRun(name, child_argv(name), site.home, LOOK_TIMEOUT_S, time.time)
+        looks.run = LookRun(site.home, name, LOOK_TIMEOUT_S)
     return _ok(f"Looking at {name}", lines[:2] + ["the steps stream to the screen (GET /api/live)"], written=True,
                started=True, timeout_s=LOOK_TIMEOUT_S, **facts)
 

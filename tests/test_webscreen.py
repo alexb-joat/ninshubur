@@ -4,13 +4,13 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
-import sys
 import threading
 import time
 
 import pytest
 
 from ninshubur import live, web, webscreen
+from ninshubur.replay import replay_resolver, replay_transport
 from tests.conftest import SAMPLES
 from tests.test_web import Page, data, populated  # noqa: F401 - fixtures
 from tests.test_webstate import snapshot
@@ -18,18 +18,28 @@ from tests.test_webstate import snapshot
 
 @pytest.fixture
 def page(data, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(webscreen, "child_argv", lambda s: [*webscreen_argv(s), "--replay", str(SAMPLES)])
+    monkeypatch.setattr(webscreen, "look_network", lambda: (replay_transport(SAMPLES), replay_resolver))
     p = Page(data)
     yield p
     run = getattr(p.site, "looks", None) and p.site.looks.run
-    if run is not None and run.ended is None:
-        run.proc.kill()
-        run.proc.wait()
+    if run is not None:
+        run.thread.join(10)
     p.close()
 
 
-def webscreen_argv(source):
-    return [sys.executable, "-m", "ninshubur", "look", source, "--stream"]
+def sleeper(started: list | None = None, cancelled: list | None = None, first: dict | None = None):
+    """A look that never ends by itself: it may emit one event, then waits until it is cancelled."""
+    async def run(home, source):
+        if first:
+            live.HUB.emit(first["step"], source=source)
+        (started if started is not None else []).append(source)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            (cancelled if cancelled is not None else []).append(source)
+            raise
+        return 0
+    return run
 
 
 def live_lines(page, *, token="auto", origin=None, host=None):  # noqa: S107 - "auto" means the page's own token
@@ -101,7 +111,9 @@ def test_api_look_confirm_streams_the_looks_events_on_api_live(page):
 
 
 def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
-    monkeypatch.setattr(webscreen, "child_argv", lambda s: [sys.executable, "-c", "import time; time.sleep(20)"])
+    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 3)
+    started: list = []
+    monkeypatch.setattr(webscreen, "run_look", sleeper(started))
     assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
     status, _, body = page.post("/api/look", {"source": "claude-status", "confirm": True})
     assert status == 409 and "already running" in json.loads(body)["error"]
@@ -109,10 +121,10 @@ def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
     assert status == 409, "the preview says so too"
 
 
-def test_api_look_the_child_is_killed_at_the_timeout(page, monkeypatch):
+def test_api_look_the_look_is_stopped_at_the_timeout(page, monkeypatch):
     monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 0.5)
-    monkeypatch.setattr(webscreen, "child_argv",
-                        lambda s: [sys.executable, "-c", "import time; print('{\"step\":\"robots\"}', flush=True); time.sleep(30)"])
+    cancelled: list = []
+    monkeypatch.setattr(webscreen, "run_look", sleeper(cancelled=cancelled, first={"step": "robots"}))
     t = time.time()
     assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
     status, _, events = live_lines(page)
@@ -120,7 +132,10 @@ def test_api_look_the_child_is_killed_at_the_timeout(page, monkeypatch):
     assert [e["step"] for e in events] == ["robots", "done"]
     assert events[-1]["verdict"] == "failed" and "longer than 0.5 s" in events[-1]["reason"]
     run = wait_done(page)
-    assert run.proc.returncode is not None and run.proc.returncode < 0, "killed, not left running"
+    assert run.cancelled and cancelled == ["acme-jobs"], "cancelled, not left running"
+    run.thread.join(2)
+    assert not run.thread.is_alive()
+    assert live.HUB.viewers == 0, "the look's listener is gone with it"
 
 
 # --- GET /api/live -------------------------------------------------------------------------------
