@@ -1,0 +1,194 @@
+"""The Crawler screen's routes: ``POST /api/look`` (a write: preview, then confirm) and ``GET /api/live`` (an NDJSON stream)."""
+from __future__ import annotations
+
+import asyncio
+import http.client
+import json
+import sys
+import threading
+import time
+
+import pytest
+
+from ninshubur import live, web, webscreen
+from tests.conftest import SAMPLES
+from tests.test_web import Page, data, populated  # noqa: F401 - fixtures
+from tests.test_webstate import snapshot
+
+
+@pytest.fixture
+def page(data, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(webscreen, "child_argv", lambda s: [*webscreen_argv(s), "--replay", str(SAMPLES)])
+    p = Page(data)
+    yield p
+    run = getattr(p.site, "looks", None) and p.site.looks.run
+    if run is not None and run.ended is None:
+        run.proc.kill()
+        run.proc.wait()
+    p.close()
+
+
+def webscreen_argv(source):
+    return [sys.executable, "-m", "ninshubur", "look", source, "--stream"]
+
+
+def live_lines(page, *, token="auto", origin=None, host=None):  # noqa: S107 - "auto" means the page's own token
+    headers = {} if token is None else {web.TOKEN_HEADER: page.site.token if token == "auto" else token}
+    if origin:
+        headers["Origin"] = origin
+    status, hdrs, body = page.call("GET", "/api/live", headers=headers, host=host)
+    if status != 200:
+        return status, hdrs, json.loads(body)
+    return status, hdrs, [json.loads(x) for x in body.splitlines() if x.strip()]
+
+
+def wait_done(page, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        run = page.site.looks.run
+        if run is not None and run.ended is not None:
+            return run
+        time.sleep(0.05)
+    raise AssertionError("the look did not end")
+
+
+# --- POST /api/look ------------------------------------------------------------------------------
+def test_api_look_is_guarded_like_every_write(page):
+    assert page.post("/api/look", {"source": "acme-jobs"}, host="evil.example")[0] == 421
+    assert page.post("/api/look", {"source": "acme-jobs"}, token=None)[0] == 403
+    assert page.post("/api/look", {"source": "acme-jobs"}, token="wrong")[0] == 403
+    assert page.post("/api/look", {"source": "acme-jobs"}, origin="https://evil.example")[0] == 403
+    assert page.post("/api/look", {"source": "acme-jobs"}, origin=None)[0] == 403
+    assert getattr(page.site, "looks", None) is None or page.site.looks.run is None, "nothing started"
+
+
+def test_api_look_preview_names_source_host_and_rate_limit_and_writes_nothing(page):
+    before = snapshot(page.site.home)
+    status, _, body = page.post("/api/look", {"source": "acme-jobs"})
+    out = json.loads(body)
+    assert status == 200 and out["written"] is False and out["title"] == "Look at acme-jobs now?"
+    assert out["source"] == "acme-jobs" and out["host"] == "boards-api.greenhouse.io" and out["every_s"] == 600
+    assert any("one look per source per 10 min" in line for line in out["lines"])
+    assert snapshot(page.site.home) == before
+    assert page.site.looks.run is None
+
+
+def test_api_look_preview_says_why_a_source_is_refused(page):
+    status, _, body = page.post("/api/look", {"source": "nope"})
+    assert status == 409 and json.loads(body)["code"] == "not_admitted"
+    status, _, body = page.post("/api/look", {"source": "event-sites"})
+    assert status == 409 and json.loads(body)["code"] == "not_lookable"
+    assert page.post("/api/look", {"source": "line\nbreak"})[0] == 400
+    assert page.post("/api/look", {})[0] == 400
+
+
+def test_api_look_confirm_streams_the_looks_events_on_api_live(page):
+    log = page.site.home / "logs" / "fetch.jsonl"
+    lines_before = log.read_text().count("\n")
+    status, _, body = page.post("/api/look", {"source": "acme-jobs", "confirm": True})
+    out = json.loads(body)
+    assert status == 200 and out["written"] is True and out["started"] is True
+    status, headers, events = live_lines(page)
+    assert status == 200 and headers["content-type"] == "application/x-ndjson"
+    steps = [e["step"] for e in events]
+    assert steps[:6] == ["robots", "request", "response", "transport_check", "byte_check", "page"], steps
+    assert steps[-1] == "done" and events[-1]["verdict"] == "ok"
+    assert next(e for e in events if e["step"] == "page")["kind"] == "json"
+    assert wait_done(page).exit == 0
+    assert log.read_text().count("\n") == lines_before + 1
+    # a page that asks a moment after the look ended still gets all of it
+    assert [e["step"] for e in live_lines(page)[2]] == steps
+
+
+def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
+    monkeypatch.setattr(webscreen, "child_argv", lambda s: [sys.executable, "-c", "import time; time.sleep(20)"])
+    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+    status, _, body = page.post("/api/look", {"source": "claude-status", "confirm": True})
+    assert status == 409 and "already running" in json.loads(body)["error"]
+    status, _, body = page.post("/api/look", {"source": "claude-status"})
+    assert status == 409, "the preview says so too"
+
+
+def test_api_look_the_child_is_killed_at_the_timeout(page, monkeypatch):
+    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 0.5)
+    monkeypatch.setattr(webscreen, "child_argv",
+                        lambda s: [sys.executable, "-c", "import time; print('{\"step\":\"robots\"}', flush=True); time.sleep(30)"])
+    t = time.time()
+    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+    status, _, events = live_lines(page)
+    assert time.time() - t < 10
+    assert [e["step"] for e in events] == ["robots", "done"]
+    assert events[-1]["verdict"] == "failed" and "longer than 0.5 s" in events[-1]["reason"]
+    run = wait_done(page)
+    assert run.proc.returncode is not None and run.proc.returncode < 0, "killed, not left running"
+
+
+# --- GET /api/live -------------------------------------------------------------------------------
+def test_api_live_is_guarded(page):
+    assert live_lines(page, host="evil.example")[0] == 421
+    assert live_lines(page, token=None)[0] == 403
+    assert live_lines(page, token="wrong")[0] == 403
+    assert live_lines(page, origin="https://evil.example")[0] == 403
+    assert live_lines(page, origin=f"http://127.0.0.1:{page.port}")[0] == 200
+
+
+def test_api_live_without_a_daemon_says_idle(page):
+    status, _, events = live_lines(page)
+    assert status == 200 and events == [events[0]] and events[0]["step"] == "idle"
+    assert events[0]["reason"] == "daemon not running"
+
+
+def test_api_live_relays_the_daemon_socket(page):
+    home = page.site.home
+    loop = asyncio.new_event_loop()
+    sock = live.LiveSocket(home, hello=lambda: {"step": "hello", "source": None})
+    ready = threading.Event()
+
+    def serve():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(sock.start())
+        ready.set()
+        loop.run_forever()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    assert ready.wait(5)
+    got: list = []
+
+    def read():
+        conn = http.client.HTTPConnection("127.0.0.1", page.port, timeout=10)
+        conn.putrequest("GET", "/api/live", skip_host=True)
+        conn.putheader("Host", f"127.0.0.1:{page.port}")
+        conn.putheader(web.TOKEN_HEADER, page.site.token)
+        conn.endheaders()
+        r = conn.getresponse()
+        while len(got) < 2:
+            line = r.fp.readline()
+            if not line:
+                break
+            if line.strip():
+                got.append(json.loads(line))
+        conn.close()
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    end = time.time() + 5
+    while live.HUB.viewers == 0 and time.time() < end:
+        time.sleep(0.02)
+    loop.call_soon_threadsafe(lambda: live.HUB.emit("idle", source=None, reason="next fetch in 5 min"))
+    reader.join(5)
+    asyncio.run_coroutine_threadsafe(sock.close(), loop).result(5)
+    loop.call_soon_threadsafe(loop.stop)
+    t.join(5)
+    assert [e["step"] for e in got] == ["hello", "idle"] and got[1]["reason"] == "next fetch in 5 min"
+
+
+def test_api_live_a_stale_socket_says_idle(page):
+    import socket as so
+    path = live.socket_path(page.site.home)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    s = so.socket(so.AF_UNIX, so.SOCK_STREAM)
+    s.bind(str(path))
+    s.close()  # the file stays, nobody listens
+    status, _, events = live_lines(page)
+    assert status == 200 and [e["step"] for e in events] == ["idle"] and events[0]["reason"] == "daemon not running"
