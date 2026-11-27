@@ -20,6 +20,7 @@ heading and its date.
 - When the explorer's tripwire stops it, `explore status` and the page's breaker panel list the attempts that tripped it: when, the site, how (connect or redirect) and the URL as plain text without its query, fragment or password, oldest first, read back from the explorer's log. If they are older than the log's last 8 MB, or the log can't be read, both say so. `status --json` carries them under `explorer.tripwire.tripped`.
 - Your `policy.yaml` can make the retention sweep run more often (`retention.sweep_every_s`, shipped 3600, down to 60) and lower a tier's `admission.tiers.<n>.review_every_days` and `confidence_cap`.
 - `ninshubur check` lists each policy value your `policy.yaml` changed, beside the shipped value.
+- Your `policy.yaml` can add trust fields every source must carry (`admission.required_trust_fields`, for example `[contact]`); a source without one is refused when the config loads, with an error that names the source and the field. The shipped list is now the one source loading checks, `rate_limit` included.
 
 ### Changed
 
@@ -32,6 +33,8 @@ heading and its date.
 - `explore check` (and `install-explorer.sh`, which runs it before installing) no longer says "NOT fenced" when Ninshubur runs on a Python installed under your home folder (uv, pyenv). That interpreter's folder is bound read-only, so `~` exists inside the sandbox with only the path down to it; the `~` row now reads `interpreter only`, an `interpreter: ~/…` line names the folder, and the verdict is fenced. Anything else visible in your home still reads `readable` and fails the check. What the sandbox can see is unchanged.
 - `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` are not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. They are ignored now, with a note.
 - A number in your `policy.yaml` set to `true` counted as 1, and `.inf` on a whole-number key stopped Ninshubur from starting. Both are ignored now, with a note.
+- `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` were not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. The shipped policy now holds each at the value the explorer already used (`max_hops` 2, `trial_days` 7, and so on), so a tighter value is taken and a looser one is ignored with a note.
+- An entry that is not a name (a number, an empty string) in a list your `policy.yaml` adds to (`fetch.denied_hosts`, `person_data.forbidden_fields`, `admission.required_trust_fields`) was taken as text. It is ignored now, with a note.
 
 ## 0.2.0 - 2026-11-26
 

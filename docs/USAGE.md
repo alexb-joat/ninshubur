@@ -618,16 +618,24 @@ effect immediately.
 more denied hosts and forbidden fields; fewer allowed fields, sources, adapters and legal bases; smaller caps,
 deadlines and retention periods (`retention.sweep_every_s` no lower than 60); longer delays and higher
 reputation and validity thresholds; a safety switch
-turned on, never off. A tier's `review_every_days` and `confidence_cap` can be lowered. Some keys stay as
+turned on, never off. A tier's `review_every_days` and `confidence_cap` can be lowered. The explorer's
+`max_hops`, `links_per_page` and `trial_pages_per_day` can be lowered, its trial made longer (`trial_days`,
+`trial_clean_fetches`, `trial_min_clean` raised), and an admitted site sent back to trial sooner
+(`admitted_stale_days` and `content_shift_bits` lowered). `admission.required_trust_fields` takes more fields:
+with `[contact]` added, a source whose trust block has no `contact` is refused when the config loads, and the
+error names the source and the field. Some keys stay as
 shipped: the tier names, starting reputations and value factors and the reputation steps are scoring
-parameters, not limits, and `fetch.follow_redirects`, `fetch.never`, `admission.required_trust_fields` and
+parameters, not limits, and `fetch.follow_redirects`, `fetch.never` and
 `person_data.location_granularity` describe what the code does without being read by it. `ninshubur check`
 lists each value your policy changed and a note for each key it ignored, with the reason:
 
 ```
 policy    shipped + user tightening
+  in effect: admission.required_trust_fields adds contact
+  in effect: explorer.max_hops 1 (shipped 2)
   in effect: retention.sweep_every_s 600 (shipped 3600)
   note: ignored retention.months: 24 would loosen 12
+  note: ignored explorer.trial_days: 3 would loosen 7
   note: ignored reputation.taint_high: a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below
 ```
 

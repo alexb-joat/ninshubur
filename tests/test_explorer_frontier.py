@@ -193,6 +193,17 @@ def test_limits_come_from_policy_and_only_tighten(home, policy):
     assert lim.hosts_per_site == 2 and lim.pages_per_shape == 8 and lim.content_types == ("text/html",)
 
 
+def test_the_shipped_policy_records_every_explorer_limit_at_its_code_default():
+    """The shipped policy is the floor a user policy tightens, so it must hold each limit the explorer reads, at the
+    value the code would use anyway: a change to either side alone fails here."""
+    import yaml
+
+    from ninshubur.policy import SHIPPED, Policy
+    shipped = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))["explorer"]
+    assert sorted(shipped) == sorted(Limits.__dataclass_fields__)
+    assert Limits.from_policy(Policy.load(None)) == Limits()
+
+
 def test_stopping_a_site_never_seen_before_still_sticks(home, policy):
     """Regression: stop_site used to update no row for a site with nothing queued yet, so the stop was lost."""
     f, _ = make(home, policy)

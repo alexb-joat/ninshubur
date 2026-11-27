@@ -53,6 +53,8 @@ DEFAULTS: dict[str, Any] = {
     "sources": {},
 }
 
+# The trust fields every source must carry: the floor in code. The shipped policy's admission.required_trust_fields is
+# the same list (a test holds them equal); a user policy may add fields, never remove one.
 TRUST_FIELDS = ("tier", "owner", "owner_url", "terms_url", "licence", "legal_basis", "rate_limit",
                 "expected_content_type", "schema", "reviewed_by", "reviewed_at", "review_every_days")
 
@@ -214,9 +216,13 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
     if not isinstance(name, str) or not name.replace("-", "").replace("_", "").isalnum():
         raise ConfigError(f"source name {name!r}: letters, digits, - and _ only")
     trust = s.get("trust") or {}
-    missing = [k for k in TRUST_FIELDS if trust.get(k) in (None, "")]
+    added = [] if policy is None else [k for k in policy.get("admission", "required_trust_fields", default=[])
+                                       if isinstance(k, str) and k not in TRUST_FIELDS]
+    missing = [k for k in (*TRUST_FIELDS, *added) if trust.get(k) in (None, "")]
     if missing:
-        raise ConfigError(f"source {name!r}: trust block missing {missing}")
+        why = [k for k in missing if k in added]
+        raise ConfigError(f"source {name!r}: trust block missing {missing}" + (
+            f" ({', '.join(why)}: required by admission.required_trust_fields in your policy.yaml)" if why else ""))
     try:
         tier = int(trust["tier"])
     except (TypeError, ValueError):

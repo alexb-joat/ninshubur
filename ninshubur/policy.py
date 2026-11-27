@@ -87,7 +87,16 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("explorer", "tripwire_window_s"): "max",
     ("explorer", "probe_tries"): "min",
     ("explorer", "disk_quota_bytes"): "min",
+    ("explorer", "max_hops"): "min",              # fewer hops from a candidate page
+    ("explorer", "links_per_page"): "min",        # fewer links offered from one page
+    ("explorer", "trial_pages_per_day"): "min",   # fewer pages a day from a site in trial
+    ("explorer", "trial_days"): "max",            # a longer trial before a site can be admitted on time
+    ("explorer", "trial_clean_fetches"): "max",   # more clean pages before a site is admitted
+    ("explorer", "trial_min_clean"): "max",       # ... and more of them when it is admitted on time
+    ("explorer", "admitted_stale_days"): "min",   # an admitted site goes back to trial sooner without a clean page
+    ("explorer", "content_shift_bits"): "min",    # ... or on a smaller change to its front page
     ("admission", "min_field_validity"): "max",
+    ("admission", "required_trust_fields"): "union",  # a trust field every source must carry
     **{("admission", "tiers", t, "review_every_days"): "min" for t in _TIERS},  # a source reviewed more often
     **{("admission", "tiers", t, "confidence_cap"): "min" for t in _TIERS},     # less certainty a tier can claim
     ("reputation", "suspect_below"): "max",
@@ -133,8 +142,6 @@ FIXED: dict[tuple[str, ...], str] = {
                                    "up to fetch.max_hops, which a user policy may lower",
     ("fetch", "never"): "it records what no code path does (tests/test_invariants.py pins the list); "
                         "an entry added here would add no check",
-    ("admission", "required_trust_fields"): "it records the trust block's fields; loading a source checks the list in "
-                                            "ninshubur/config.py, so an entry added here would add no check",
     ("person_data", "location_granularity"): "no code reads it; to keep no city, leave office_city out of "
                                              "person_data.allowed_fields",
     **{("admission", "tiers", t, "name"): "a label in output, not a limit" for t in _TIERS},
@@ -230,7 +237,9 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
             continue
         try:
             if rule == "union":
-                _set(merged, path, sorted(set(map(str, _as_list(sval))) | set(map(str, _as_list(uval)))))
+                names = [x for x in _as_list(uval) if isinstance(x, str) and x.strip()]
+                notes.extend(f"ignored {key} entry {x!r}: not a name" for x in _as_list(uval) if x not in names)
+                _set(merged, path, sorted(set(map(str, _as_list(sval))) | {x.strip() for x in names}))
             elif rule == "intersection":
                 _set(merged, path, [x for x in _as_list(sval) if x in set(map(str, _as_list(uval)))])
         except (TypeError, ValueError) as e:
