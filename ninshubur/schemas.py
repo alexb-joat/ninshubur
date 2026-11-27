@@ -15,6 +15,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from . import detectors
+from .live import FIELD_EVENTS_MAX, HUB
 from .policy import check_url
 
 FIVE_YEARS = 5 * 365.25 * 86400
@@ -444,6 +445,29 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
     return None, False
 
 
+def _why(raw: Any, spec: dict) -> str:
+    """Why a field's value was dropped, in a few words (for the Crawler screen)."""
+    t = spec["type"]
+    if t == "url" and isinstance(raw, str):
+        code = check_url(raw.strip(), allow_punycode=bool(spec.get("allow_punycode")))
+        return f"not a fetchable URL ({code})" if code else "host or path not allowed for this field"
+    if t == "str" and isinstance(raw, str) and spec.get("pattern"):
+        return "does not match the field's pattern"
+    if t in ("date", "datetime"):
+        return "not a date, or implausibly far in the past or future"
+    if t == "enum":
+        return "not one of the field's values"
+    return f"not a valid {t} (got {type(raw).__name__})"
+
+
+def _where(root: str | None, i: int | None, path: str | None) -> str:
+    """The JSON path of a record or a field in it: ``$.jobs[3].location.name``."""
+    out = "$" + (f".{root}" if root else "")
+    if i is not None:
+        out += f"[{i}]"
+    return out + (f".{path}" if path else "")
+
+
 def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg: dict | None = None,
             allowlisted_hosts: tuple[str, ...] = ()) -> Projection:
     """Keep only declared fields of each record under ``schema``.
@@ -459,8 +483,10 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
     p.findings.extend(detectors.check_structure(data, max_depth=max_depth))
     if any(f.code == "depth_exceeded" for f in p.findings):
         return p
-    records = _walk(data, schema.get("root"))
-    if isinstance(records, dict):
+    root = schema.get("root")
+    records = _walk(data, root)
+    single = isinstance(records, dict)
+    if single:
         records = [records]
     if not isinstance(records, list):
         p.findings.append(detectors.Finding("high", "root_shape", type(records).__name__))
@@ -471,11 +497,17 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
         records = records[:max_items]
     fields: dict = schema["fields"]
     required = list(schema.get("required", []))
-    for rec in records:
+    live = HUB.on  # asked once: with nobody watching, the loop below builds no event
+    shown = 0
+    for i, rec in enumerate(records):
+        at = None if single else i
         if not isinstance(rec, dict):
             p.dropped_rows += 1
             p.violations += 1
             p.checked += 1
+            if live:
+                HUB.emit("item", verdict="dropped", reason=f"a record must be an object, not {type(rec).__name__}",
+                         where=_where(root, at, None))
             continue
         row: dict = {}
         taint: list[detectors.Finding] = []
@@ -489,6 +521,18 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
             p.checked += 1
             spec = {**spec, "_name": name}
             clean, ok = _coerce(raw, spec, now, allowlisted_hosts=allowlisted_hosts, taint_findings=taint, det=det)
+            if live and shown < FIELD_EVENTS_MAX and (raw is not None or name in required):
+                shown += 1
+                where = _where(root, at, spec.get("path") or name)
+                if not ok:
+                    HUB.emit("field", verdict="dropped", reason=_why(raw, spec), name=name, where=where)
+                elif clean is None:
+                    HUB.emit("field", verdict="dropped", reason="missing" + (" (required)" if name in required else ""),
+                             name=name, where=where)
+                else:
+                    HUB.emit("field", verdict="kept", name=name, where=where, value=str(clean)[:200])
+                if shown == FIELD_EVENTS_MAX:
+                    HUB.emit("field", verdict="capped", reason=f"the first {FIELD_EVENTS_MAX} field events are shown")
             if not ok:
                 p.violations += 1
                 if name in required:
@@ -499,8 +543,15 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
                     bad_required = True
                 continue
             row[name] = clean
+        if live and taint:
+            HUB.emit("taint", verdict=detectors.worst(taint), reason=", ".join(detectors.codes(taint)),
+                     codes=list(detectors.codes(taint)), where=_where(root, at, None))
         if bad_required:
             p.dropped_rows += 1
+            if live:
+                missing = [n for n in required if n not in row]
+                HUB.emit("item", verdict="dropped", reason="required field missing or invalid: " + ", ".join(missing),
+                         where=_where(root, at, None))
             continue
         row["_taint"] = detectors.codes(taint)
         row["_severity"] = detectors.worst(taint)

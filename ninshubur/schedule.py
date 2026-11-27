@@ -20,6 +20,7 @@ from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
 from .fetch import STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
+from .live import HUB, LiveSocket, current_source
 from .policy import Policy, host_of
 
 BROKEN_STATUSES = {403, 404, 410}
@@ -140,6 +141,19 @@ class Scheduler:
 
     # -- one source -----------------------------------------------------------------------------
     async def run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
+        token = current_source.set(name)
+        try:
+            report = await self._run_source(name, force=force, boosted=boosted)
+        finally:
+            current_source.reset(token)
+        if HUB.on:
+            HUB.emit("done", source=name, verdict="stopped" if report.stopped else "refused" if report.note.startswith("not fetchable")
+                     else "ok", reason=report.note or None, fetched=report.fetched, changed=report.changed,
+                     unchanged=report.unchanged, refused=report.refused, errors=report.errors, stored=report.stored,
+                     held=report.held, dropped=report.dropped, health=report.health, next_due_at=report.next_due_at or None)
+        return report
+
+    async def _run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
         src = self.cfg.sources[name]
         adapter = self.adapter(src.adapter)
         spec = adapter.spec
@@ -241,6 +255,8 @@ class Scheduler:
                     continue
                 report.changed += 1
                 parsed = adapter.parse(src, f, now)
+                if HUB.on:
+                    emit_parse(src.name, plan, parsed)
                 if collect is not None:
                     collect.append((plan, f, parsed))
                 if dry_run:
@@ -391,7 +407,24 @@ class Scheduler:
         from .erase import sweep_if_due
         return sweep_if_due(self.conn, self.policy, self.now(), self.ingestor.policy_log)
 
+    def idle_event(self) -> dict:
+        """What a viewer sees between fetches: nothing fetching, and which source is due next."""
+        row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
+                             "ORDER BY next_due_at LIMIT 1")
+        stopped = control.stop_path(self.home).exists()
+        return {"step": "idle", "ts": round(time.time(), 3), "source": None, "verdict": "stopped" if stopped else "idle",
+                "reason": "all fetching is stopped" if stopped else "nothing fetching",
+                "next_source": row["name"] if row else None, "next_due_at": float(row["next_due_at"]) if row else None}
+
     async def daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
+        live = LiveSocket(self.home, hello=self.idle_event, log=self.ingestor.policy_log.write)
+        await live.start()
+        try:
+            await self._daemon(stop=stop, tick_s=tick_s)
+        finally:
+            await live.close()
+
+    async def _daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
         stop = stop or asyncio.Event()
         was_stopped = False
@@ -415,10 +448,27 @@ class Scheduler:
                     self.after_tick()
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
+            if HUB.on:
+                try:
+                    ev = self.idle_event()
+                    HUB.emit("idle", **{k: v for k, v in ev.items() if k not in ("step", "ts", "source")})
+                except sqlite3.Error:
+                    pass
             try:
                 await asyncio.wait_for(stop.wait(), timeout=tick)
             except TimeoutError:
                 pass
+
+
+def emit_parse(source: str, plan: FetchPlan, parsed) -> None:
+    """The ``parse`` step: what the adapter made of a page (items, rows dropped, fields that failed, document findings)."""
+    p = parsed.projection
+    found = parsed.findings
+    HUB.emit("parse", source=source, url=plan.log_url or plan.url, verdict="flagged" if found else "ok",
+             reason="; ".join(f"{x.code}: {x.detail}" if x.detail else x.code for x in found)[:300] or None,
+             items=len(parsed.items), dropped_rows=(p.dropped_rows if p else 0) + len(parsed.dropped_rows),
+             violations=p.violations if p else 0, checked=p.checked if p else 0, followups=len(parsed.followups),
+             notes=[str(n)[:160] for n in parsed.notes[:5]])
 
 
 def _flagged(f):

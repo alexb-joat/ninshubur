@@ -22,6 +22,7 @@ from .config import Config, SourceConfig
 from .db import j, one, uj
 from .erase import Forgotten
 from .items import Item
+from .live import HUB
 from .logs import JsonlLog
 from .policy import Policy
 
@@ -207,10 +208,14 @@ class Ingestor:
 
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
+        live = HUB.on
         for it in high_items:
             self._quarantine(name, it.url, it.taint_codes, "high", it.text or it.title, "dropped_item")
             self._taint_event(name, "high", it.taint_codes)
             rep.dropped += 1
+            if live:
+                HUB.emit("item", source=name, verdict="dropped", reason="high taint: " + ", ".join(it.taint_codes),
+                         title=it.title[:200], uid=it.uid)
         for url_, codes_, excerpt_ in parsed.dropped_rows:  # hostile rows inside an otherwise kept document
             self._quarantine(name, url_, tuple(codes_), "high", excerpt_, "dropped_row")
             self._taint_event(name, "high", tuple(codes_))
@@ -243,8 +248,14 @@ class Ingestor:
                 continue
             if self.forgotten.blocks(it):
                 skipped += 1
+                if live:
+                    HUB.emit("item", source=name, verdict="dropped", reason="forgotten: never collected again", uid=it.uid)
                 continue
             held = hold_all or it.taint_severity == "medium"
+            if live:
+                HUB.emit("item", source=name, verdict="held" if held else "kept", title=it.title[:200], uid=it.uid,
+                         reason=("medium taint: " + ", ".join(it.taint_codes)) if it.taint_severity == "medium"
+                         else f"source is {health}: new items wait for review" if held else None)
             created = self._store_item(it, src, fetched.fetched_at or now, held=held)
             rep.stored += int(created)
             rep.updated += int(not created)
