@@ -6,6 +6,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -317,3 +318,134 @@ def test_a_second_reader_never_makes_the_daemon_read_lines_twice(home, policy):
     rep = s.read_explorer_inbox()  # its remembered offset is stale; the database's is asked before reading
     assert (rep.lines, rep.stored, rep.updated) == (0, 0, 0)
     assert rows(s.conn, "SELECT lines, stored FROM explorer_inbox") == [{"lines": 2, "stored": 2}]
+
+
+# -- a same-day reset: the explorer's folder is cleared and today's file is written again under the same name ---------
+TODAY = time.strftime("%Y-%m-%d.jsonl", time.gmtime(NOW))
+
+
+def reset_events(home) -> list[dict]:
+    return [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e.get("event") == "explorer_inbox_reset"]
+
+
+def explorer_restarted(home) -> Writer:
+    """The explorer's folder removed (by hand, or a reinstall) and the explorer writing again the same day."""
+    shutil.rmtree(home / "explorer")
+    return Writer(home, JsonlLog(home / "explorer" / "logs" / "explorer.jsonl"), now=lambda: NOW)
+
+
+def read_offset(conn) -> int:
+    return rows(conn, "SELECT offset FROM explorer_inbox WHERE file=?", (TODAY,))[0]["offset"]
+
+
+def test_inbox_reset_a_shorter_file_is_read_from_its_start(home, policy):
+    """Main remembered 3 lines' worth of bytes of today's file; the new file under that name has 1 line. It used to
+    be skipped until it grew past the old offset, then read from the middle of a line."""
+    s = scheduler(home, policy)
+    writer = Writer(home, JsonlLog(home / "explorer" / "logs" / "explorer.jsonl"), now=lambda: NOW)
+    writer.write([rec("PyDay"), rec("Rust Meetup"), rec("Go Night")])
+    assert s.read_explorer_inbox().stored == 3
+    old = read_offset(s.conn)
+
+    writer = explorer_restarted(home)
+    writer.write([rec("Data Day")])
+    assert (out_dir(home) / TODAY).stat().st_size < old
+    rep = s.read_explorer_inbox()  # the daemon's reader, whose remembered offset is the old one
+    assert (rep.lines, rep.stored, rep.bad) == (1, 1, 0)
+    writer.write([rec("Elm Evening")])  # an ordinary append after the reset is read once
+    rep = s.read_explorer_inbox()
+    assert (rep.lines, rep.stored, rep.bad) == (1, 1, 0)
+    assert s.read_explorer_inbox().lines == 0
+    assert len(items(s.conn)) == 5
+    [e] = reset_events(home)
+    assert (e["file"], e["offset"], e["why"]) == (TODAY, old, "shorter")
+
+
+def test_inbox_reset_a_longer_file_is_read_from_its_start_and_nothing_is_bad(env, home):
+    """The new file under today's name is already past the old offset: it used to be read from there, in the middle
+    of some line, so the lines before were lost and the first piece counted as bad."""
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup")])
+    assert read().stored == 2
+    old = read_offset(conn)
+
+    writer = explorer_restarted(home)
+    names = ["Data Day", "Elm Evening", "Go Night", "Zig Zone", "Kotlin Kitchen"]
+    writer.write([rec(n) for n in names])
+    assert (out_dir(home) / TODAY).stat().st_size > old
+    rep = read()
+    assert (rep.lines, rep.stored, rep.updated, rep.bad) == (5, 5, 0, 0)
+    assert [i["title"] for i in items(conn)] == ["PyDay", "Rust Meetup", *names]
+    assert read().lines == 0
+    [e] = reset_events(home)
+    assert (e["file"], e["offset"], e["why"]) == (TODAY, old, "first line changed")
+
+
+def test_inbox_reset_lines_read_again_are_updates_not_new_items(env, home):
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup"), rec("Go Night")])
+    assert read().stored == 3
+    writer = explorer_restarted(home)
+    writer.write([rec("Kotlin Kitchen"), rec("PyDay"), rec("Go Night")])  # two records main already had
+    rep = read()
+    assert (rep.lines, rep.stored, rep.updated, rep.bad) == (3, 1, 2, 0)
+    assert len(items(conn)) == 4
+    assert rows(conn, "SELECT lines, stored FROM explorer_inbox") == [{"lines": 6, "stored": 6}]
+
+
+def test_inbox_reset_a_dry_run_counts_from_the_start_and_changes_nothing(env, home):
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup")])
+    read()
+    old = read_offset(conn)
+    writer = explorer_restarted(home)
+    writer.write([rec("Data Day")])
+    rep = read(dry_run=True)
+    assert (rep.lines, rep.bad) == (1, 0)
+    assert read_offset(conn) == old and reset_events(home) == [] and len(items(conn)) == 2
+    assert read().stored == 1 and len(reset_events(home)) == 1
+
+
+def test_inbox_reset_a_twin_first_line_is_caught_by_the_line_end(env, home):
+    """With a fixed clock the explorer can write the same first line again; the old offset then falls inside a line
+    of the new file, and that is enough to tell it is a new one."""
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup")])
+    read()
+    old = read_offset(conn)
+    writer = explorer_restarted(home)
+    writer.write([rec("PyDay"), rec("Go Night"), rec("Zig Zone")])
+    assert (out_dir(home) / TODAY).read_bytes()[old - 1:old] != b"\n"
+    rep = read()
+    assert (rep.lines, rep.stored, rep.updated, rep.bad) == (3, 2, 1, 0)
+    [e] = reset_events(home)
+    assert (e["offset"], e["why"]) == (old, "offset not at a line end")
+
+
+def test_inbox_reset_an_older_table_keeps_its_offsets_and_gains_the_fingerprint(env, home):
+    """A database from before the fingerprint: its table gains the column in place, no offset is lost, and a row
+    with no fingerprint yet is judged by its size and line end, then gets one on its next read."""
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup")])
+    size = (out_dir(home) / TODAY).stat().st_size
+    with conn:
+        conn.execute("""CREATE TABLE explorer_inbox (
+            file TEXT PRIMARY KEY, offset INTEGER NOT NULL DEFAULT 0, lines INTEGER NOT NULL DEFAULT 0,
+            stored INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0, at REAL)""")  # the first INBOX_SCHEMA
+        conn.executemany("INSERT INTO explorer_inbox VALUES (?,?,?,?,?,?)",
+                         [(TODAY, size, 2, 2, 0, NOW), ("2026-10-01.jsonl", 512, 3, 3, 0, NOW)])
+
+    writer.write([rec("Go Night")])
+    rep = read()
+    assert (rep.lines, rep.stored, rep.bad) == (1, 1, 0)  # only the line after the kept offset
+    assert [i["title"] for i in items(conn)] == ["Go Night"]
+    got = rows(conn, "SELECT file, offset, lines, head FROM explorer_inbox ORDER BY file")
+    assert [(r["file"], r["offset"], r["lines"]) for r in got] == [("2026-10-01.jsonl", 512, 3),
+                                                                   (TODAY, (out_dir(home) / TODAY).stat().st_size, 3)]
+    assert got[0]["head"] is None and len(got[1]["head"]) == 32
+    assert reset_events(home) == []
+
+    writer = explorer_restarted(home)  # and with its fingerprint, the row now notices a reset
+    writer.write([rec("Data Day"), rec("Elm Evening"), rec("Zig Zone"), rec("Kotlin Kitchen")])
+    assert read().stored == 4
+    assert [e["why"] for e in reset_events(home)] == ["first line changed"]
