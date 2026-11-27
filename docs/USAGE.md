@@ -764,6 +764,30 @@ Settings that change what is fetched, stored, sent or admitted are listed as loc
 
 **Keeping it up.** `deploy/linux/ninshubur-web.service` is an example systemd user unit (nothing installs it; copy it, change the two marked paths, `systemctl --user enable --now ninshubur-web.service`). Port 8790 is the default because 8787 to 8789 belong to Trioditis and Lunete.
 
+## 8c. Watching the crawler: the live stream and Look now
+
+Every step of a fetch can be watched as it happens: robots.txt, the request, the response, the transport and byte checks, the page text the crawler parsed, the parse, each declared field kept or dropped (with why, and where: a JSON path such as `$.jobs[0].title`), taint, each item kept, held or dropped, the suggestions, and the end. Each step is one small JSON event: `seq`, `ts`, `source`, `step`, `url` (scheme, host and path; query values are left out, the names stay), `status`, `bytes`, `ms`, `verdict` and `reason`. Nobody watching costs nothing: no event is even built, and `logs/fetch.jsonl` and `logs/policy.jsonl` read exactly as before.
+
+**Look now.** `ninshubur look SOURCE` fetches one admitted source now and prints one line per step:
+
+```bash
+ninshubur look acme-jobs            # one line per step, for a person
+ninshubur look acme-jobs --stream   # every event as a JSON line, page text included
+```
+
+A look goes through the same fetcher as the daemon: every policy gate, robots.txt, every transport and byte check, then the adapter's parse, the declared fields and the content checks. It sends no conditional request (no `If-None-Match`), so there is always a page to show. It stores nothing: no item, no suggestion, no fetch state, no robots answer; it opens the database read-only. Its one write is a line in `logs/fetch.jsonl` marked `"look": true`, and that line is how it is counted: in the day's byte budget, and against its own limit of one look per source per 10 minutes. A source that is not in `config.yaml`, paused, quarantined (or otherwise not fetchable), past its trust review, looked at in the last 10 minutes, or refused by robots.txt or a policy gate is refused, and the refusal is printed as a step; the command exits 2. A fetch that fails or is flagged exits 1. `event_sites` takes its hosts from other sources' data, so it has no single page to look at: `ninshubur lookup EVENT` crawls one event's pages instead.
+
+**The daemon's live socket.** While `ninshubur daemon` runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder. The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once (a fifth is told so and closed), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
+
+**Why page text never touches disk.** Ninshubur never stores a raw body: items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
+
+**From the page.** Two routes serve the stream to the web page (section 8b):
+
+- `POST /api/look` with `{"source": NAME}` is a change like every other: it needs the page's `Origin` and token, answers only to `127.0.0.1` and `localhost`, and without `"confirm": true` it returns a preview that names the source, its host and the rate limit (or why a look would be refused) and writes nothing. Confirmed, it runs `ninshubur look NAME --stream` as a separate process, one look at a time, stopped after 60 seconds.
+- `GET /api/live` answers with newline-delimited JSON (`application/x-ndjson`) until the page closes it: the look's events while one runs (from its first event, and for 30 seconds after it ends, so a page that asks a moment late misses nothing), otherwise the daemon socket's events, otherwise one line `{"step": "idle", "reason": "daemon not running"}` (or `"no viewer socket"`). It needs the token in the `X-Ninshubur-Token` header, which is why the page reads it with `fetch()` rather than `EventSource`, and it refuses a request that names another origin. The server relays only whole JSON event lines and keeps a look's output in memory only.
+
+Every event line is plain ASCII: non-ASCII characters, control characters, bidi overrides and `<`, `>` and `&` are written as JSON escapes, so a hostile page can't change a terminal or start markup on the way. The page draws page text as text, never as markup, and a URL found in a page is never fetched and never made a link.
+
 ## 9. Moving it to a shared machine
 
 The folder `~/.ninshubur/` is the entire state. To move: install on the new machine (section 1),
