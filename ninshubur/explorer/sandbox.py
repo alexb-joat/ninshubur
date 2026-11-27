@@ -88,6 +88,9 @@ class Sandbox:
         self.bwrap = bwrap if bwrap is not None else shutil.which("bwrap")
         self.python = python or _base_python()
         self.package = Path(__file__).resolve().parents[1]  # .../ninshubur
+        # An interpreter installed outside /usr (pyenv, uv) brings its own tree, bound read-only: that tree only.
+        base = os.path.realpath(sys.base_prefix)
+        self.prefix = None if base.startswith("/usr") else base
 
     def unavailable(self) -> str | None:
         """Why the sandbox can't run here, with the fix; None when it can."""
@@ -106,9 +109,8 @@ class Sandbox:
                 a += ["--symlink", os.readlink(p), p]
             elif os.path.isdir(p):
                 a += ["--ro-bind", p, p]
-        prefix = os.path.realpath(sys.base_prefix)
-        if not prefix.startswith("/usr"):  # an interpreter installed outside /usr (pyenv, uv): its own tree only
-            a += ["--ro-bind", prefix, prefix]
+        if self.prefix:
+            a += ["--ro-bind", self.prefix, self.prefix]
         a += ["--ro-bind", str(self.package), f"{INSIDE}/ninshubur", "--dev", "/dev", "--tmpfs", "/tmp", "--chdir", "/tmp",  # noqa: S108 — a tmpfs inside the bubblewrap sandbox, not the host /tmp
               "--", self.python, "-I", "-B", "-X", "utf8", "-c", code, *args]
         return a
@@ -170,7 +172,13 @@ class Sandbox:
         It reports whether each path can be read, whether a TCP listener this process opens on 127.0.0.1 can be
         reached (counted only if its greeting byte comes back), whether any route out exists (connect to 192.0.2.1, a
         documentation address: an isolated namespace fails at once with "network unreachable"; outside, a connect
-        that "succeeds" proves nothing, since a middlebox may answer), and which environment variables are visible."""
+        that "succeeds" proves nothing, since a middlebox may answer), and which environment variables are visible.
+
+        An interpreter under ``$HOME`` (uv, pyenv) is bound read-only, which makes bwrap create the folders down to
+        it: inside, ``$HOME`` exists with one path in it. Inside the sandbox only, the probe knows that prefix and
+        reads such a folder as "interpreter only" when that path is all it holds at every level; one more entry
+        anywhere on the way reads "readable", which is never fenced. The control gets no prefix: it says what a
+        plain process can read."""
         srv = socket.create_server(("127.0.0.1", 0))
         srv.settimeout(5)
         port = srv.getsockname()[1]
@@ -188,8 +196,9 @@ class Sandbox:
         t = threading.Thread(target=greet, daemon=True)
         t.start()
         spec = json.dumps({"paths": [str(p) for p in paths], "port": port})
+        spec_inside = json.dumps({"paths": [str(p) for p in paths], "port": port, "prefix": self.prefix})
         try:
-            inside = json.loads(self.run(PROBE, args=(spec,)))
+            inside = json.loads(self.run(PROBE, args=(spec_inside,)))
             plain = subprocess.run([self.python, "-I", "-c", PROBE, spec], capture_output=True, timeout=30,
                                    env={"NINSHUBUR_PROBE": "control"})
             control = json.loads(plain.stdout or b"{}")
@@ -197,20 +206,35 @@ class Sandbox:
             stop.set()
             srv.close()
             t.join(timeout=6)
-        fenced = (not any(v == "readable" for v in inside["paths"].values()) and inside["loopback"] != "reached"
+        fenced = (not any(v == "readable" for v in inside["paths"].values())  # "interpreter only" is fenced and inside["loopback"] != "reached"
                   and inside["internet"] == "unreachable" and not set(inside["env"]) - HARMLESS_ENV)
         works = control.get("loopback") == "reached" and "NINSHUBUR_PROBE" in control.get("env", [])
-        return {"inside": inside, "control": control, "fenced": fenced, "control_ok": works}
+        return {"inside": inside, "control": control, "fenced": fenced, "control_ok": works, "prefix": self.prefix}
 
 
 PROBE = r"""
 import json, os, socket, sys
 spec = json.loads(sys.argv[1])
 res = {"paths": {}, "env": sorted(os.environ)}
+def interpreter_only(p, prefix):
+    # p holds nothing but the path down to the bound interpreter prefix, at every level
+    p = p.rstrip("/")
+    if not prefix or not prefix.startswith(p + "/"):
+        return False
+    for part in prefix[len(p) + 1:].split("/"):
+        if os.listdir(p or "/") != [part]:
+            return False
+        p = os.path.join(p or "/", part)
+        if os.path.islink(p) or not os.path.isdir(p):
+            return False
+    return True
 for p in spec["paths"]:
     try:
-        (os.listdir(p) if os.path.isdir(p) else open(p, "rb").close())
-        res["paths"][p] = "readable"
+        if os.path.isdir(p):
+            res["paths"][p] = "interpreter only" if interpreter_only(p, spec.get("prefix")) else "readable"
+        else:
+            open(p, "rb").close()
+            res["paths"][p] = "readable"
     except FileNotFoundError:
         res["paths"][p] = "absent"
     except OSError as e:

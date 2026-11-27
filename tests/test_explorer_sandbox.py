@@ -3,6 +3,7 @@ network, no secrets, bounded cost) are tested through the real sandbox and skipp
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -218,3 +219,80 @@ def test_the_package_ban_on_eval_holds_in_the_new_modules():
     for name in ("extract.py", "sandbox.py"):
         text = (Path(__file__).parents[1] / "ninshubur" / "explorer" / name).read_text()
         assert "eval(" not in text and "exec(" not in text, name
+
+
+# -- an interpreter installed under $HOME (uv, pyenv) --------------------------------------------------------------
+class _ExtraBinds(Sandbox):
+    """The real sandbox with more read-only binds, so a test can make one more file of the fake home visible."""
+
+    def __init__(self, extra: tuple[str, ...] = (), **kw):
+        super().__init__(**kw)
+        self.extra = extra
+
+    def argv(self, code, args=()):
+        a = super().argv(code, args)
+        i = a.index("--")
+        for p in self.extra:
+            a[i:i] = ["--ro-bind", p, p]
+        return a
+
+
+@pytest.fixture
+def uv_home(monkeypatch):
+    """A fake home holding a fake uv interpreter prefix and a secret, outside /tmp (the sandbox's /tmp is an empty
+    tmpfs mounted after the binds, so a prefix there would be hidden). The real home is never touched."""
+    import shutil
+    import sys
+    import tempfile
+    try:
+        root = Path(os.path.realpath(tempfile.mkdtemp(prefix="ninshubur-test-", dir="/var/tmp")))
+    except OSError:
+        pytest.skip("/var/tmp is not writable")
+    home = root / "home" / "u"
+    prefix = home / ".local" / "share" / "uv" / "python" / "cpython-3.12.7-linux-x86_64-gnu"
+    (prefix / "bin").mkdir(parents=True)
+    (prefix / "lib" / "python3.12").mkdir(parents=True)
+    (prefix / "lib" / "python3.12" / "os.py").write_text("# a fake standard library\n")
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_ed25519").write_text("not a key")
+    (home / "secret.txt").write_text("key")
+    monkeypatch.setattr(sys, "base_prefix", str(prefix))
+    yield home, prefix
+    shutil.rmtree(root)
+
+
+@needs_bwrap
+def test_home_interpreter_prefix_alone_is_fenced(uv_home):
+    home, prefix = uv_home
+    r = _ExtraBinds().self_test([home, home / ".ssh", home / "secret.txt"])
+    assert r["control_ok"], r
+    assert r["inside"]["paths"][str(home)] == "interpreter only", r
+    assert r["inside"]["paths"][str(home / ".ssh")] == "absent" and r["inside"]["paths"][str(home / "secret.txt")] == "absent"
+    assert r["control"]["paths"][str(home)] == "readable"  # outside the sandbox the whole fake home is there
+    assert r["fenced"] and r["prefix"] == str(prefix), r
+
+
+@needs_bwrap
+def test_home_interpreter_with_one_more_file_visible_is_not_fenced(uv_home):
+    home, _ = uv_home
+    secret = str(home / "secret.txt")
+    r = _ExtraBinds(extra=(secret,)).self_test([home, home / ".ssh", Path(secret)])
+    assert r["inside"]["paths"][str(home)] == "readable" and r["inside"]["paths"][secret] == "readable", r
+    assert not r["fenced"], r
+
+
+@needs_bwrap
+def test_home_interpreter_explore_check_row_says_interpreter_only(uv_home, home, monkeypatch, capsys):
+    """`explore check` through the real sandbox, with HOME set to the fake home and the fake uv prefix bound."""
+    from ninshubur.__main__ import main
+    from tests.conftest import write_config, write_profiles
+    fake_home, prefix = uv_home
+    write_config(home)
+    write_profiles(home)
+    monkeypatch.setenv("HOME", str(fake_home))
+    code = main(["explore", "check"])
+    out = capsys.readouterr().out
+    row = next(line for line in out.splitlines() if line.startswith("~ "))
+    assert row.split()[1:4] == ["interpreter", "only", "readable"], out  # inside the sandbox, then the control
+    assert f"interpreter: ~{str(prefix)[len(str(fake_home)):]} (its own folder, bound read-only)" in out, out
+    assert code == 0 and "verdict: fenced: nothing of home but the interpreter's own folder" in out, out

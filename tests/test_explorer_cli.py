@@ -177,3 +177,23 @@ def test_the_explorers_own_commands_never_open_mains_database(cli, home):
         assert not (home / "ninshubur.db").exists(), args
     cli("explore", "inbox", "--dry-run")  # main's side of the handoff does open it
     assert (home / "ninshubur.db").exists()
+
+
+def test_check_names_the_interpreter_folder_under_home(cli, home, monkeypatch, tmp_path):
+    """A uv or pyenv Python under $HOME: the home row says "interpreter only" and the bound folder is shown with ~."""
+    fake_home = tmp_path / "u"
+    prefix = str(fake_home / ".local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu")
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr("ninshubur.explorer.sandbox.shutil.which", lambda name: "/usr/bin/bwrap")  # never started here
+
+    def canned(self, paths):
+        inside = {str(p): "absent" for p in paths} | {str(fake_home): "interpreter only"}
+        return {"inside": {"paths": inside, "loopback": "ConnectionRefusedError", "internet": "unreachable", "env": []},
+                "control": {"paths": {str(p): "readable" for p in paths}, "loopback": "reached", "env": ["A"]},
+                "fenced": True, "control_ok": True, "prefix": prefix}
+    monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.self_test", canned)
+    code, out = cli("explore", "check")
+    row = next(line for line in out.splitlines() if line.startswith("~ "))
+    assert row.split()[:4] == ["~", "interpreter", "only", "readable"], out  # inside the sandbox, then the control
+    assert "interpreter: ~/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu (its own folder, bound read-only)" in out
+    assert code == 0 and "fenced: nothing of home but the interpreter's own folder" in out
