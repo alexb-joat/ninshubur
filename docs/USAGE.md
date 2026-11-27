@@ -606,7 +606,8 @@ All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`
 
 Once you have recorded decisions, `ninshubur settings propose` shows what they suggest for each
 base value and minutes key, with the counts behind it and the `settings preview` line to check it;
-it changes nothing until you apply (docs/settings.md explains the method).
+a base value moves only when the record is clear enough that chance alone could not explain it (the
+evidence check). It changes nothing until you apply (docs/settings.md explains the method).
 
 Start with the two that decide the ranking: `base_value_usd.conference_prospecting` and
 `base_value_usd.hiring_signal_outreach` (what one has historically been worth in closed business). The formula line in every suggestion shows the

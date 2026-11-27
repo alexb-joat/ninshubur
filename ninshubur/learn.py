@@ -10,7 +10,9 @@ Two families of key are proposed, and no other:
 - ``base_value_usd.<kind>``: every decision on a suggestion of that kind is a vote. Accepted (or done) is a yes, dismissed
   is a no, and each one marked done casts a second vote: won (outcome won, meeting or reply) is a yes, lost or none a no.
   The share of yes votes over one half raises the value, under one half lowers it, in proportion (75% yes: x1.5). Only
-  decisions made since ``settings`` last changed that key count, so the same decisions never push it twice.
+  decisions made since ``settings`` last changed that key count, so the same decisions never push it twice. The evidence
+  check comes first: a value is proposed only when the 95% Wilson interval of the yes share leaves out one half, so a
+  lean that chance alone could explain moves nothing (5 votes need 5 to 0, 10 need 9 to 1, 20 need 15 to 5).
 - ``costs.minutes.<kind>``: the median of the minutes you logged on ``done`` for that kind.
 
 Either way the proposal stays inside the key's bounds and at most ``STEP`` (25%) from the current effective value, so one
@@ -29,6 +31,7 @@ from typing import Any
 
 from .db import connect_readonly, db_path
 from .settings import LEARNABLE, REGISTRY, Layers, Setting, check_value, history, read_audit, read_layers
+from .stats import wilson
 
 STEP = 0.25           # the most a proposal moves from the current value in one round, as a share of it
 MIN_DECISIONS = 5     # fewer decisions than this on a key: no number, only how many there are
@@ -54,11 +57,12 @@ class Proposal:
     current: Any
     source: str               # where the current value comes from: default | config | overlay
     bounds: tuple[float, float]
-    status: str               # proposal | steady | held | too_few | unreadable
+    status: str               # proposal | steady | held | unclear (the evidence check) | too_few | unreadable
     proposed: int | None = None    # the new value (status "proposal" only)
     target: float | None = None    # where the decisions point before the step limit and rounding
     counts: dict = field(default_factory=dict)
     since: str | None = None       # the audit line the counted decisions start after, e.g. "apply #3 (2026-11-20)"
+    interval: list[float] | None = None   # 95% Wilson interval of the yes share (base values from 5 decisions on)
     why: str = ""
     preview: str | None = None     # the exact command that previews it (status "proposal" only)
 
@@ -192,10 +196,18 @@ def propose_one(setting: Setting, layers: Layers, decisions: list[Decision], sta
         return p
     if family == "value":
         rate = c["yes_votes"] / c["votes"]
-        p.target = round(current * 2 * rate, 2)
+        lo, hi = wilson(c["yes_votes"], c["votes"])
+        p.interval = [round(lo, 4), round(hi, 4)]
         p.why = (f"{c['decided']} decided{since}: {c['accepted']} accepted or done, {c['dismissed']} dismissed; {c['done']} done, "
                  f"{c['won']} won; {c['yes_votes']} of {c['votes']} votes yes ({_pct(c['yes_votes'], c['votes'])}), "
-                 f"so x{2 * rate:.2f}")
+                 f"95% interval {lo:.0%}–{hi:.0%}")
+        if lo <= 0.5 <= hi:
+            # The evidence check: an interval that holds one half means chance alone could give this record, so no number.
+            p.status = "unclear"
+            p.why += ": not enough evidence to move it (the interval holds 50%)"
+            return p
+        p.target = round(current * 2 * rate, 2)
+        p.why += f", so x{2 * rate:.2f}"
     else:
         median = statistics.median(logged)
         p.target = float(median)
@@ -233,7 +245,7 @@ class Report:
     uncovered: dict[str, int] = field(default_factory=dict)   # kind -> suggestions decided on that no candidate key covers
 
     def to_json(self) -> dict:
-        return {"method": {"step": STEP, "min_decisions": MIN_DECISIONS, "source": "feedback"},
+        return {"method": {"step": STEP, "min_decisions": MIN_DECISIONS, "evidence": "wilson95_excludes_half", "source": "feedback"},
                 "problem": self.problem, "decisions": self.decisions, "uncovered": self.uncovered,
                 "keys": [p.to_json() for p in self.proposals]}
 
@@ -255,7 +267,7 @@ def report(home: Path) -> Report:
 
 
 # --- output --------------------------------------------------------------------------------------
-ORDER = {"proposal": 0, "held": 1, "steady": 2, "unreadable": 3, "too_few": 4}
+ORDER = {"proposal": 0, "held": 1, "steady": 2, "unclear": 3, "unreadable": 4, "too_few": 5}
 
 
 def render(rep: Report) -> str:
@@ -281,6 +293,9 @@ def render(rep: Report) -> str:
     n = sum(p.status == "proposal" for p in rep.proposals)
     if n:
         lines.append(f"{n} proposal(s). Preview one with the line under it; apply with `ninshubur settings apply KEY=VALUE --yes`.")
+    elif any(p.status == "unclear" for p in rep.proposals):
+        lines.append(f"0 proposals: a key needs {MIN_DECISIONS} decisions (accept, dismiss, done), and a base value a yes share whose "
+                     "95% interval leaves out 50%, before a number is proposed.")
     else:
         lines.append(f"0 proposals: a key needs {MIN_DECISIONS} decisions (accept, dismiss, done) before a number is proposed.")
     return "\n".join(lines)

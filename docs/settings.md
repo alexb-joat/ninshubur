@@ -78,6 +78,11 @@ The method is kept simple enough to check by hand:
   same decisions never move a value twice. Only each suggestion's latest decision counts. Accepted or done is a yes and
   dismissed is a no; a `done` casts a second vote, yes when the outcome is `won`, `meeting` or `reply` and no otherwise.
   The target is the current value × 2 × the share of yes votes: half yes keeps it, more moves it up, fewer moves it down.
+- **The evidence check** comes before any base value moves: the yes share's 95% Wilson interval (the same interval
+  `evaluate` uses) must leave out 50%, so a lean that chance alone could explain proposes nothing. With 5 votes that
+  takes 5 to 0 (or 0 to 5), with 10 it takes 9 to 1, with 20 it takes 15 to 5. A key that fails it gets status
+  `unclear` and a line such as "4 of 5 votes yes (80%), 95% interval 38%–96%: not enough evidence to move it"; one that
+  passes shows its interval too. Minutes have no such check: a median is a measurement, not a vote.
 - **Minutes** follow the median of the minutes logged with `done --minutes` for that kind (all of them: the median is
   where the number should be, not a nudge).
 - Every proposal is a whole number (halves round up), inside the key's bounds and at most 25% from the current value in
@@ -87,7 +92,7 @@ The method is kept simple enough to check by hand:
 - Decisions on a kind that has no key of its own (an older kind) are listed as not counted.
 
 `--json` prints the same report as one document (`method`, `decisions`, `uncovered`, and `keys`, each with status
-`proposal`, `steady`, `held`, `too_few` or `unreadable`). Exit status 1 means the decisions could not be read; no
+`proposal`, `steady`, `held`, `unclear`, `too_few` or `unreadable`). Exit status 1 means the decisions could not be read; no
 database yet is not an error. `ninshubur status --json` and the page carry the same proposals under
 `settings.proposals`; on the page each one has a **Preview** button that puts the number in the value box and asks the
 same preview (press it again to take it out).

@@ -110,17 +110,17 @@ def test_all_dismissed_moves_down_by_the_step_and_no_further(desk):
 
 
 def test_a_mixed_record_moves_in_proportion_inside_the_step(desk):
-    desk.accepted("cfp_submit", 6)
-    desk.dismissed("cfp_submit", 4)                # 6 of 10 yes: x1.2
+    desk.accepted("cfp_submit", 72)
+    desk.dismissed("cfp_submit", 48)               # 72 of 120 yes (60%, interval 51%-69%): x1.2
     p = desk.report()["base_value_usd.cfp_submit"]
     assert p.proposed == 960 and "x1.20" in p.why and "step limit" not in p.why
 
 
 def test_wins_and_losses_cast_a_second_vote(desk):
-    desk.done("service_request_lead", "won", k=3)
-    desk.done("service_request_lead", "lost", k=3)  # 6 yes of 6 accepts + 3 yes of 6 outcomes = 9 of 12: x1.5
+    desk.done("service_request_lead", "won", k=6)
+    desk.done("service_request_lead", "lost", k=6)  # 12 yes of 12 accepts + 6 yes of 12 outcomes = 18 of 24: x1.5
     p = desk.report()["base_value_usd.service_request_lead"]
-    assert p.counts["yes_votes"] == 9 and p.counts["votes"] == 12 and p.counts["won"] == 3
+    assert p.counts["yes_votes"] == 18 and p.counts["votes"] == 24 and p.counts["won"] == 6
     assert p.proposed == 500                         # 400 x 1.5 = 600, held to +25%
 
 
@@ -147,11 +147,41 @@ def test_fewer_than_five_decisions_get_no_number(desk):
     assert p.why == "not enough decisions yet (4 of 5)"
 
 
-def test_an_even_record_is_steady(desk):
+def test_an_even_record_fails_the_evidence_check(desk):
     desk.accepted("conference_prospecting", 5)
     desk.dismissed("conference_prospecting", 5)
     p = desk.report()["base_value_usd.conference_prospecting"]
-    assert p.status == "steady" and p.proposed is None and "already matches" in p.why
+    assert p.status == "unclear" and p.proposed is None and p.preview is None and p.target is None
+    assert p.why.endswith("5 of 10 votes yes (50%), 95% interval 24%–76%: not enough evidence to move it (the interval holds 50%)")
+
+
+# The evidence check: a base value moves only when the 95% Wilson interval of the yes share leaves out one half.
+# (yes, no) just inside the rule (a proposal) and just outside it (unclear), at 5, 10 and 20 votes.
+@pytest.mark.parametrize(("yes", "no", "status", "interval"), [
+    (5, 0, "proposal", "57%–100%"), (4, 1, "unclear", "38%–96%"),
+    (0, 5, "proposal", "0%–43%"), (1, 4, "unclear", "4%–62%"),
+    (9, 1, "proposal", "60%–98%"), (8, 2, "unclear", "49%–94%"),
+    (15, 5, "proposal", "53%–89%"), (14, 6, "unclear", "48%–85%"),
+])
+def test_the_evidence_check_at_its_boundaries(desk, yes, no, status, interval):
+    desk.accepted("cfp_submit", yes)
+    desk.dismissed("cfp_submit", no)
+    p = desk.report()["base_value_usd.cfp_submit"]
+    assert p.status == status and f"{yes} of {yes + no} votes yes" in p.why and f"95% interval {interval}" in p.why
+    assert (p.proposed is not None) == (status == "proposal")
+    assert ("not enough evidence" in p.why) == (status == "unclear")
+    lo, hi = p.interval
+    assert (lo > 0.5 or hi < 0.5) == (status == "proposal")
+
+
+def test_a_record_that_fails_the_evidence_check_says_why_in_the_summary(desk, cli):
+    desk.accepted("cfp_submit", 4)
+    desk.dismissed("cfp_submit", 1)
+    desk.close()
+    code, out, err = cli("settings", "propose")
+    assert code == 0, err
+    assert "4 of 5 votes yes (80%), 95% interval 38%–96%: not enough evidence" in out
+    assert "and a base value a yes share whose 95% interval leaves out 50%" in out
 
 
 # --- minutes ------------------------------------------------------------------------------------------
@@ -209,8 +239,8 @@ def test_decisions_before_the_last_change_by_settings_do_not_count_again(desk, h
 
 # --- sources of truth -------------------------------------------------------------------------------
 def test_only_the_feedback_table_counts_not_the_calibration_counters(desk):
-    desk.accepted("cfp_submit", 5)
-    desk.dismissed("cfp_submit", 1)
+    desk.accepted("cfp_submit", 9)
+    desk.dismissed("cfp_submit", 1)                # 9 of 10: passes the evidence check
     before = desk.report()["base_value_usd.cfp_submit"]
     desk.conn.execute("UPDATE calibration SET accepted=500, won=500, multiplier=9 WHERE kind='cfp_submit'")
     desk.conn.execute("UPDATE suggestions SET est_value=99999, confidence=1.0")
@@ -265,7 +295,7 @@ def test_propose_json_lists_every_candidate(desk, home, cli):
     code, out, _ = cli("settings", "propose", "--json")
     data = json.loads(out)
     assert code == 0 and data["problem"] is None and data["decisions"] == 6
-    assert data["method"] == {"step": 0.25, "min_decisions": 5, "source": "feedback"}
+    assert data["method"] == {"step": 0.25, "min_decisions": 5, "evidence": "wilson95_excludes_half", "source": "feedback"}
     keys = {k["key"]: k for k in data["keys"]}
     assert set(keys) == {s.key for s in learn.candidates()}
     assert keys["base_value_usd.cfp_submit"]["proposed"] == 1000 and keys["base_value_usd.cfp_submit"]["bounds"] == [0, S.USD_MAX]
@@ -303,11 +333,6 @@ def test_a_target_that_only_rounds_to_the_current_value_says_so(desk):
     desk.done("cfp_submit", "none", 121)
     desk.done("cfp_submit", "none", 121)               # median 120.5 -> 121: a proposal, inside the step
     assert desk.report()["costs.minutes.cfp_submit"].proposed == 121
-    desk.accepted("conference_prospecting", 6)
-    desk.dismissed("conference_prospecting", 5)        # 6 of 11 yes: x1.09 of 600 -> 654.55, a proposal
-    desk.dismissed("conference_prospecting", 1)        # 6 of 12: x1.00, exactly
-    q = desk.report()["base_value_usd.conference_prospecting"]
-    assert q.status == "steady" and q.why.endswith("the current value already matches")
 
 
 def test_decisions_on_a_kind_no_setting_covers_are_named_not_silently_dropped(desk, cli):
