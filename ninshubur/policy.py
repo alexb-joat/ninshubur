@@ -117,10 +117,124 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("retention", "quarantine_days"): "min",
     ("corroboration", "value_usd"): "min",
 }
-# The lowest value a "min" key may take, and why: tighter than this stops being a limit and starts being load.
-FLOORS: dict[tuple[str, ...], tuple[float, str]] = {
-    ("retention", "sweep_every_s"): (60, "the sweep runs from the daemon's tick, 30 s by default, so under a minute "
-                                         "it would run on almost every tick"),
+
+
+@dataclass(frozen=True)
+class Range:
+    """The values a "min" or "max" key may take, whatever the shipped value. A tighter value outside the range is
+    refused, not ignored: the code that reads it would break, or would read it as no limit at all."""
+    lo: float | None = None   # the lowest value the code reads as a limit
+    above: bool = False       # lo itself is out: the value must be more than lo
+    hi: float | None = None   # the highest
+    whole: bool = False       # the code reads a whole number; a fraction is taken rounded toward zero
+    why: str = ""             # why the range is narrower than any number
+
+    def text(self) -> str:
+        if self.lo is None and self.hi is None:
+            span = "any number"
+        elif self.lo is None:
+            span = f"{self.hi:g} or less"
+        elif self.hi is not None and not self.above:
+            span = f"{self.lo:g} to {self.hi:g}"
+        else:
+            span = (f"more than {self.lo:g}" if self.above else f"{self.lo:g} or more") + (
+                f" and {self.hi:g} or less" if self.hi is not None else "")
+        return ("a whole number, " if self.whole else "") + span
+
+    def holds(self, v: float) -> bool:
+        if self.lo is not None and (v <= self.lo if self.above else v < self.lo):
+            return False
+        return self.hi is None or v <= self.hi
+
+    def fix(self, v: float) -> str:
+        """What to set instead of ``v``, which the range does not hold."""
+        if self.hi is not None and v > self.hi:
+            return f"{self.hi:g} or less"
+        return f"more than {self.lo:g}" if self.above else f"{self.lo:g} or more"
+
+
+_COUNT = "a count: 0 is the strictest, and a negative count means nothing"
+_BYTES = "bytes: 0 is the strictest, and a negative size means nothing"
+_SECONDS = "seconds: 0 is the strictest, and a negative time means nothing"
+_DAYS = "days: 0 is the strictest, and a negative time means nothing"
+_SHARE = "a share: 0 is the strictest, and a negative share means nothing"
+_STOPS_SITE = "the explorer stops a site for good when a page breaks a parser limit"
+_NO_READER = "no code reads it yet"
+# Every "min" and "max" key in MERGE_RULES has a range here (tests/test_policy_edge_values.py holds it to that), so a
+# new key needs a decision on which values its code can read. A user value is checked against it after rounding.
+RANGES: dict[tuple[str, ...], Range] = {
+    ("fetch", "max_hops"): Range(0, whole=True, why="redirects followed: " + _COUNT),
+    ("fetch", "request_deadline_s"): Range(0, above=True, why="at 0 every request is started, then cut off, and the "
+                                                              "failure counts against its source"),
+    ("fetch", "max_body_bytes_default"): Range(0, whole=True, why="the size a source's test answer must fit in to be "
+                                                                  "admitted; " + _BYTES),
+    ("fetch", "max_body_bytes_hard"): Range(1, whole=True, why="at 0 every page is still fetched, then failed as too "
+                                                               "large, which quarantines its source"),
+    ("fetch", "decompression_ratio_max"): Range(1, why="an uncompressed body has a ratio of 1, so under 1 every page "
+                                                       "counts as a decompression bomb and quarantines its source"),
+    ("fetch", "per_host_rps_max"): Range(0.01, why="the fetcher reads anything lower as 0.01, one request to a host "
+                                                   "every 100 s"),
+    ("fetch", "robots", "cache_s"): Range(0, why="0 reads robots.txt again before every request; " + _SECONDS),
+    ("fetch", "robots", "default_crawl_delay_s"): Range(0, why=_SECONDS + "; " + _NO_READER),
+    ("fetch", "derived_links", "max_per_document"): Range(0, whole=True, why=_COUNT + "; " + _NO_READER),
+    ("fetch", "derived_links", "max_query_len"): Range(0, whole=True, why="characters, " + _COUNT),
+    ("explorer", "max_url_len"): Range(0, whole=True, why="characters, " + _COUNT),
+    ("explorer", "max_depth"): Range(0, whole=True, why="path segments, " + _COUNT),
+    ("explorer", "max_query_params"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "hosts_per_site"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "pages_per_site_day"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "pages_per_shape"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "max_body_bytes"): Range(1, whole=True, why="at 0 every page is still fetched, then failed as too "
+                                                             "large, and the explorer stops its site for good"),
+    ("explorer", "daily_bytes"): Range(1, whole=True, why="the fetcher reads 0 as no daily cap at all"),
+    ("explorer", "min_delay_s"): Range(0, hi=86400, why="a run waits this long between two requests to one host (its "
+                                                        "robots.txt, then the page), so over a day one run would "
+                                                        "hang for days"),
+    ("explorer", "near_duplicate_hamming"): Range(0, whole=True, why="simhash bits, " + _COUNT),
+    ("explorer", "near_duplicate_share"): Range(0, why=_SHARE),
+    ("explorer", "no_yield_pages"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "year_min"): Range(whole=True),
+    ("explorer", "years_ahead"): Range(whole=True),  # an offset from this year: -1 refuses URLs that name this year
+    ("explorer", "max_hops"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "links_per_page"): Range(0, whole=True, why="a count: 0 is the strictest, and below 0 the code would "
+                                                             "follow every link on the page but the last"),
+    ("explorer", "trial_pages_per_day"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "trial_days"): Range(0, whole=True, why=_DAYS),
+    ("explorer", "trial_clean_fetches"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "trial_min_clean"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "admitted_stale_days"): Range(0, whole=True, why=_DAYS),
+    ("explorer", "content_shift_bits"): Range(0, whole=True, why="simhash bits, " + _COUNT),
+    ("explorer", "parser_memory_mb"): Range(1, whole=True, why="at 0 the parser crashes on every page and "
+                                                               + _STOPS_SITE + "; below 0 the sandbox can't start"),
+    ("explorer", "parser_cpu_s"): Range(1, whole=True, why="at 0 every page fails as a parser timeout and "
+                                                           + _STOPS_SITE + "; below 0 the sandbox can't start"),
+    ("explorer", "parser_timeout_s"): Range(0, above=True, why="at 0 every page fails as a parser timeout and "
+                                                               + _STOPS_SITE),
+    ("explorer", "tripwire_ssrf"): Range(1, whole=True, why="at 0 the tripwire trips with no attempt at all and writes "
+                                                            "the STOP file; 1 trips on the first attempt"),
+    ("explorer", "tripwire_window_s"): Range(0, whole=True, why=_SECONDS),
+    ("explorer", "probe_tries"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "disk_quota_bytes"): Range(0, whole=True, why=_BYTES),
+    ("admission", "min_field_validity"): Range(0, why=_SHARE),
+    **{("admission", "tiers", t, "review_every_days"): Range(0, whole=True, why=_DAYS) for t in _TIERS},
+    **{("admission", "tiers", t, "confidence_cap"): Range(0, why=_SHARE) for t in _TIERS},
+    ("reputation", "suspect_below"): Range(0, why="a reputation, " + _SHARE),
+    ("reputation", "quarantine_below"): Range(0, why="a reputation, " + _SHARE),
+    ("reputation", "taint_events_24h"): Range(1, whole=True, why="at 0 every source is quarantined with no taint event "
+                                                                 "at all; 1 quarantines on the first"),
+    ("detectors", "schema_violation_ratio"): Range(0, why=_SHARE),
+    ("detectors", "item_explosion_factor"): Range(0, why="a factor: 0 is the strictest, and a negative factor means "
+                                                         "nothing; " + _NO_READER),
+    ("detectors", "max_depth"): Range(0, whole=True, why="nesting levels, " + _COUNT),
+    ("detectors", "base64_run_min"): Range(50, whole=True, why="the scanner reads anything lower as 50 characters"),
+    ("detectors", "lookalike_max_distance"): Range(0, whole=True, why="an edit distance, " + _COUNT),
+    ("retention", "months"): Range(0, whole=True, why="0 keeps nothing past the next sweep, and a negative time means "
+                                                      "nothing"),
+    ("retention", "sweep_every_s"): Range(60, why="the sweep runs from the daemon's tick, 30 s by default, so under a "
+                                                  "minute it would run on almost every tick"),
+    ("retention", "snapshots_days"): Range(0, whole=True, why=_DAYS),
+    ("retention", "quarantine_days"): Range(0, whole=True, why=_DAYS),
+    ("corroboration", "value_usd"): Range(0, why="dollars: 0 is the strictest, and a negative value means nothing"),
 }
 # Booleans that are "safe" when true: the user may set them true, never false.
 TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
@@ -206,12 +320,24 @@ def _as_list(v: Any) -> list:
     return [v]
 
 
-def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]:
-    """Return (merged, notes). Notes name every user key that was ignored and why."""
+def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml") -> tuple[dict, list[str]]:
+    """Return (merged, notes). Notes name every user key that was ignored and why.
+
+    Raises PolicyError, naming each key, ``where`` and the fix, when a tighter value is outside its key's range
+    (``RANGES``): the code would break on it or read it as no limit, so nothing runs until it is fixed."""
+    merged, notes, _ = _merge(shipped, user, where)
+    return merged, notes
+
+
+def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str], dict[tuple[str, ...], Any]]:
+    """``merge_tightening`` plus ``rounded``: the user's own value for each whole-number key whose fraction was
+    taken rounded toward zero, so ``ninshubur check`` can say so even when the result equals the shipped value."""
     merged = yaml.safe_load(yaml.safe_dump(shipped))  # deep copy via YAML round trip
     notes: list[str] = []
+    refused: list[str] = []
+    rounded: dict[tuple[str, ...], Any] = {}
     if not user:
-        return merged, notes
+        return merged, notes, rounded
     if not isinstance(user, dict):
         raise PolicyError("user policy must be a mapping")
     for path, uval in _flatten(user).items():
@@ -232,8 +358,16 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
             why = _bound(path, rule, sval, uval)
             if why:
                 notes.append(f"ignored {key}: {why}")
-            else:
-                _set(merged, path, type(sval)(float(uval)))
+                continue
+            v, rng = _number(path, sval, float(uval)), RANGES.get(path)
+            if rng and not rng.holds(v):
+                read = f" (read as {v:g})" if v != float(uval) else ""
+                refused.append(f"{key}: {uval!r}{read} in {where} is outside its range, {rng.text()} ({rng.why}). "
+                               f"Set it to {rng.fix(v)}, or delete the line to keep the shipped {sval!r}")
+                continue
+            _set(merged, path, v)
+            if v != float(uval):
+                rounded[path] = uval
             continue
         try:
             if rule == "union":
@@ -244,7 +378,19 @@ def merge_tightening(shipped: dict, user: dict | None) -> tuple[dict, list[str]]
                 _set(merged, path, [x for x in _as_list(sval) if x in set(map(str, _as_list(uval)))])
         except (TypeError, ValueError) as e:
             notes.append(f"ignored {key}: bad value ({e})")
-    return merged, notes
+    if len(refused) == 1:
+        raise PolicyError(refused[0])
+    if refused:
+        raise PolicyError(f"{len(refused)} values in {where} are outside their range:\n  " + "\n  ".join(refused))
+    return merged, notes, rounded
+
+
+def _number(path: tuple[str, ...], sval: Any, u: float) -> int | float:
+    """``u`` as the code reads the key: a whole number rounded toward zero where the range says so. A whole value
+    stays an int where the shipped one is an int, so ``ninshubur check`` shows 600, not 600.0."""
+    rng = RANGES.get(path)
+    whole = rng.whole if rng else isinstance(sval, int)
+    return int(u) if whole or (u.is_integer() and isinstance(sval, int)) else u
 
 
 def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None:
@@ -261,17 +407,21 @@ def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None
         return f"{uval!r} is not a finite number"
     if rule == "min" and u > float(sval) or rule == "max" and u < float(sval):
         return f"{uval!r} would loosen {sval!r}"
-    floor = FLOORS.get(path)
-    if floor and u < floor[0]:
-        return f"{uval!r} is below the floor of {floor[0]:g}: {floor[1]}"
     return None
 
 
-def tightened(shipped: dict, merged: dict) -> list[str]:
-    """One line per key whose value in effect differs from the shipped one: what a user policy changed."""
+def tightened(shipped: dict, merged: dict, rounded: dict[tuple[str, ...], Any] | None = None) -> list[str]:
+    """One line per key whose value in effect differs from the shipped one: what a user policy changed. A key in
+    ``rounded`` (its user value, from ``_merge``) always gets a line, naming the fraction the code reads as a
+    whole number: ``explorer.trial_days 7 (7.5 rounded down; shipped 7)``."""
     out = []
+    rounded = rounded or {}
     for p, v in _flatten(merged).items():
         s = _get(shipped, p)
+        if p in rounded:
+            u = rounded[p]
+            out.append(f"{'.'.join(p)} {v!r} ({u!r} rounded {'toward zero' if float(u) < 0 else 'down'}; shipped {s!r})")
+            continue
         if isinstance(v, list) and isinstance(s, list):
             added, dropped = [x for x in v if x not in s], [x for x in s if x not in v]
             if added or dropped:
@@ -400,8 +550,8 @@ class Policy:
                     user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
                 except (OSError, yaml.YAMLError) as e:
                     raise PolicyError(f"cannot load user policy {up}: {e}") from e
-        merged, notes = merge_tightening(base, user)
-        return cls(merged, notes, tightened(base, merged))
+        merged, notes, rounded = _merge(base, user, str(Path(home or ".") / "policy.yaml"))
+        return cls(merged, notes, tightened(base, merged, rounded))
 
     def _validate(self) -> None:
         for path in (("fetch", "denied_hosts"), ("admission", "tiers"), ("person_data", "allowed_fields"),
