@@ -3,7 +3,11 @@ main Ninshubur, and one character more is refused by the sandbox's output check 
 If the two sides drift apart, these fail before the explorer hands off lines main refuses."""
 from __future__ import annotations
 
+import ast
 import json
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -78,3 +82,39 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
     (line,) = next(out_dir(tmp_path).iterdir()).read_bytes().splitlines()
     r, why = check_line(line)
     assert why == "" and {k: len(r[k]) for k in PINNED} == PINNED
+
+
+# -- the caps table is safe to load inside the sandbox ------------------------------------------------------------------
+REPO = Path(__file__).parents[1]
+SANDBOX_OWN = {"ninshubur.parse.htmltree", "ninshubur.explorer.caps"}
+
+
+def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[str]:
+    """The modules ``source`` imports that are neither the standard library nor allowed inside the sandbox."""
+    parts, out = package.split("."), []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = parts[: len(parts) - node.level + 1] if node.level else []
+            names = [".".join([*base, node.module] if node.module else base)]
+        else:
+            continue
+        out += [n for n in names if n.split(".")[0] not in sys.stdlib_module_names and n not in SANDBOX_OWN]
+    return out
+
+
+def test_record_caps_extract_imports_only_the_stdlib_the_html_parser_and_the_caps_table():
+    assert foreign_imports((REPO / "ninshubur/explorer/extract.py").read_text()) == []
+    assert foreign_imports("from .handoff import CAPS\n") == ["ninshubur.explorer.handoff"]  # what the check is for
+    assert foreign_imports("from .. import schemas\nimport yaml\n") == ["ninshubur", "yaml"]
+    caps_tree = ast.parse((REPO / "ninshubur/explorer/caps.py").read_text())
+    assert not [n for n in ast.walk(caps_tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+
+
+def test_record_caps_a_fresh_interpreter_loads_nothing_else_of_ninshubur_for_extract():
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import ninshubur.explorer.extract; "
+            "print(' '.join(sorted(m for m in sys.modules if m.startswith('ninshubur') or m in ('yaml', 'sqlite3'))))")
+    out = subprocess.run([sys.executable, "-I", "-c", code, str(REPO)], capture_output=True, text=True, check=True, timeout=60).stdout
+    assert out.split() == ["ninshubur", "ninshubur.explorer", "ninshubur.explorer.caps", "ninshubur.explorer.extract",
+                           "ninshubur.parse", "ninshubur.parse.htmltree"]
