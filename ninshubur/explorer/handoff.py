@@ -33,6 +33,7 @@ from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from ..schemas import parse_when, sanitize_str
+from .caps import RECORD_CAPS
 
 VERSION = 1
 MAX_LINE = 4096
@@ -43,7 +44,7 @@ FILE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
 MAX_TIME = 4_102_444_800  # 2100-01-01: no hand-off line is from later
 KEYS = frozenset({"v", "id", "type", "name", "url", "start", "end", "place", "org", "site", "page", "stage", "taint",
                   "found_at"})
-CAPS = {"id": 24, "name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160, "site": 253, "page": 2048}
+CAPS = {"id": 24, **RECORD_CAPS, "site": 253, "page": 2048}  # the explorer's record caps, so the two can't drift
 SOURCE = SourceConfig(name="explorer", adapter="explorer", trust={"tier": 3, "owner": "Ninshubur explorer",
                                                                   "legal_basis": "public_business_info"})
 SPEC = AdapterSpec(name="explorer", kind="discovery", hosts=frozenset(), schema="", expected_content_type="",
@@ -167,7 +168,7 @@ def check_line(raw: bytes) -> tuple[dict | None, str]:
 
 
 def _item(r: dict, codes: tuple[str, ...]) -> Item:
-    name = sanitize_str(r["name"], 200) or ""
+    name = sanitize_str(r["name"], CAPS["name"]) or ""
     at = parse_when(r["start"]) if r["start"] else None
     end = parse_when(r["end"]) if r["end"] else None
     dates = []
@@ -176,7 +177,7 @@ def _item(r: dict, codes: tuple[str, ...]) -> Item:
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
                 text="", published_at=at if r["type"] == "hiring" else None, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
-                       "place": sanitize_str(r["place"], 160) or "", "org": sanitize_str(r["org"], 160) or ""},
+                       "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or ""},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
