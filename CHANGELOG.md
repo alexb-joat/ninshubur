@@ -6,6 +6,10 @@ heading and its date.
 
 ## Unreleased
 
+### Fixed
+
+- When the explorer's folder was cleared and today's hand-off file written again, main skipped the new file until it grew past where main had stopped, then read it from the middle of a line: the records before that point were lost and the broken piece counted as refused. Main now reads such a file from its start, logs the reset as one `explorer_inbox_reset` line in `logs/policy.jsonl`, and updates records it already had instead of storing them twice. A database from an earlier release keeps where it had read to.
+
 ## 0.2.0 - 2026-11-26
 
 ### Added
