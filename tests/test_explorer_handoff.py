@@ -420,3 +420,32 @@ def test_inbox_reset_a_twin_first_line_is_caught_by_the_line_end(env, home):
     assert (rep.lines, rep.stored, rep.updated, rep.bad) == (3, 2, 1, 0)
     [e] = reset_events(home)
     assert (e["offset"], e["why"]) == (old, "offset not at a line end")
+
+
+def test_inbox_reset_an_older_table_keeps_its_offsets_and_gains_the_fingerprint(env, home):
+    """A database from before the fingerprint: its table gains the column in place, no offset is lost, and a row
+    with no fingerprint yet is judged by its size and line end, then gets one on its next read."""
+    writer, read, conn = env
+    writer.write([rec("PyDay"), rec("Rust Meetup")])
+    size = (out_dir(home) / TODAY).stat().st_size
+    with conn:
+        conn.execute("""CREATE TABLE explorer_inbox (
+            file TEXT PRIMARY KEY, offset INTEGER NOT NULL DEFAULT 0, lines INTEGER NOT NULL DEFAULT 0,
+            stored INTEGER NOT NULL DEFAULT 0, bad INTEGER NOT NULL DEFAULT 0, at REAL)""")  # the first INBOX_SCHEMA
+        conn.executemany("INSERT INTO explorer_inbox VALUES (?,?,?,?,?,?)",
+                         [(TODAY, size, 2, 2, 0, NOW), ("2026-10-01.jsonl", 512, 3, 3, 0, NOW)])
+
+    writer.write([rec("Go Night")])
+    rep = read()
+    assert (rep.lines, rep.stored, rep.bad) == (1, 1, 0)  # only the line after the kept offset
+    assert [i["title"] for i in items(conn)] == ["Go Night"]
+    got = rows(conn, "SELECT file, offset, lines, head FROM explorer_inbox ORDER BY file")
+    assert [(r["file"], r["offset"], r["lines"]) for r in got] == [("2026-10-01.jsonl", 512, 3),
+                                                                   (TODAY, (out_dir(home) / TODAY).stat().st_size, 3)]
+    assert got[0]["head"] is None and len(got[1]["head"]) == 32
+    assert reset_events(home) == []
+
+    writer = explorer_restarted(home)  # and with its fingerprint, the row now notices a reset
+    writer.write([rec("Data Day"), rec("Elm Evening"), rec("Zig Zone"), rec("Kotlin Kitchen")])
+    assert read().stored == 4
+    assert [e["why"] for e in reset_events(home)] == ["first line changed"]
