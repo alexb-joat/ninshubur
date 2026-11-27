@@ -25,6 +25,7 @@ from .db import connect_readonly, uj
 from .db import rows as db_rows
 from .policy import Policy
 from .profiles import ProfileError, load_profiles
+from .stats import wilson
 from .webstate import clean
 
 DESCRIPTION_CHARS = 600
@@ -153,6 +154,159 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
     return out
 
 
+# --- source scorecards -------------------------------------------------------------------------------------
+WINDOW_DAYS = 30
+MIN_DECISIONS = 5
+NOT_ENOUGH = "not enough decisions yet"
+#: The scorecard's columns in page order, each with the one line the page shows on hover or focus. docs/USAGE.md repeats
+#: every sentence word for word (a test checks it), so change both together.
+METHODS: dict[str, str] = {
+    "tier": "The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count.",
+    "reputation": "The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, "
+                  "schema drift and integrity events.",
+    "health": "The source's health now (ok, degraded, suspect, quarantined) and the reason the crawler last gave for it.",
+    "fetch_success": "Fetches that answered 2xx or 304, divided by all fetches of the source in the window, "
+                     "refused and failed ones included.",
+    "parse_success": "Documents that parsed clean, divided by all documents parsed, since the source was added "
+                     "(a running count with no per-day record).",
+    "taint_events": "Taint events recorded for the source in the window (one per flagged document, dropped item or "
+                    "new medium-taint batch).",
+    "quarantines": "Rows the source added to the quarantine table in the window.",
+    "freshness": "When a fetch of the source last brought changed content, at any time; n is the changed fetches in "
+                 "the window.",
+    "yield": "Items first seen in the window, then suggestions created in the window that cite one of them, then the "
+             "ones of those accepted.",
+    "agreement": "Of the suggestions citing the source's items that you decided in the window, the share you accepted "
+                 "(accepted or done, divided by accepted, done and dismissed; your latest decision counts).",
+    "corroboration": "Of the suggestions created in the window that cite the source's items, the share that also cite "
+                     "an item from another source.",
+}
+FLAG_METHOD = ("Most reliable: shown only when one source's 95% intervals on fetch success and on agreement both lie "
+               f"wholly above the runner-up's (the next source by agreement, among sources with {MIN_DECISIONS} or more "
+               "decisions).")
+
+
+def _share(k: int, n: int, window: str) -> dict:
+    """A share with its count, total, window and 95% Wilson interval; no value when there is nothing to divide."""
+    if n <= 0:
+        return {"value": None, "k": 0, "n": 0, "window": window, "low": None, "high": None}
+    lo, hi = wilson(k, n)
+    return {"value": round(k / n, 4), "k": k, "n": n, "window": window, "low": round(lo, 4), "high": round(hi, 4)}
+
+
+def _count(value: int, window: str) -> dict:
+    return {"value": value, "n": value, "window": window}
+
+
+def _setting(value: Any) -> dict:
+    return {"value": value, "n": None, "window": "now"}
+
+
+def _traced(conn: sqlite3.Connection) -> dict[int, set[str]]:
+    """Suggestion id → the sources of the items its ``item_ids`` name (through ``items``)."""
+    out: dict[int, set[str]] = {}
+    for r in db_rows(conn, """SELECT s.id AS sid, i.source AS source FROM suggestions s, json_each(s.item_ids) je
+                              JOIN items i ON i.id = je.value WHERE json_valid(s.item_ids)"""):
+        out.setdefault(int(r["sid"]), set()).add(r["source"])
+    return out
+
+
+def _decisions(conn: sqlite3.Connection, since: float, until: float) -> dict[int, str]:
+    """Suggestion id → 'accepted' or 'dismissed', from the latest feedback row in the window (``done`` counts as accepted)."""
+    out: dict[int, str] = {}
+    for r in db_rows(conn, """SELECT f.suggestion_id AS sid, f.status AS status FROM feedback f
+                              JOIN (SELECT suggestion_id, MAX(rowid) AS last FROM feedback WHERE at>=? AND at<=?
+                                    GROUP BY suggestion_id) x ON x.last = f.rowid""", (since, until)):
+        if r["status"] in ("accepted", "done"):
+            out[int(r["sid"])] = "accepted"
+        elif r["status"] == "dismissed":
+            out[int(r["sid"])] = "dismissed"
+    return out
+
+
+def _by_source(conn: sqlite3.Connection, sql: str, params: tuple) -> dict[str, int]:
+    return {r[0]: int(r[1]) for r in conn.execute(sql, params)}
+
+
+def _apart(a: dict, b: dict) -> bool:
+    """True when ``a``'s interval lies wholly above ``b``'s."""
+    return a["low"] is not None and b["high"] is not None and a["low"] > b["high"]
+
+
+def scorecards(conn: sqlite3.Connection, now: float, days: int = WINDOW_DAYS) -> dict:
+    """One scorecard per source over the last ``days`` days. Reads only. Decisions count across all profiles."""
+    since = now - days * 86400.0
+    win = f"last {days} days"
+    srcs = {r["name"]: r for r in db_rows(conn, "SELECT name, tier, reputation, health, health_reason FROM sources")}
+    names = set(srcs) | {r[0] for r in conn.execute("SELECT DISTINCT source FROM fetches WHERE ts>=? AND ts<=?", (since, now))}
+    fetches = _by_source(conn, "SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=? GROUP BY source", (since, now))
+    good = _by_source(conn, """SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=?
+                               AND ((status>=200 AND status<300) OR status=304) GROUP BY source""", (since, now))
+    changed = _by_source(conn, "SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=? AND changed=1 GROUP BY source",
+                         (since, now))
+    last_changed = {r[0]: r[1] for r in conn.execute("SELECT source, MAX(ts) FROM fetches WHERE changed=1 AND ts<=? GROUP BY source",
+                                                     (now,))}
+    taints = _by_source(conn, "SELECT source, COUNT(*) FROM taint_events WHERE ts>=? AND ts<=? GROUP BY source", (since, now))
+    quarantined = _by_source(conn, "SELECT source, COUNT(*) FROM quarantine WHERE ts>=? AND ts<=? GROUP BY source", (since, now))
+    items = _by_source(conn, "SELECT source, COUNT(*) FROM items WHERE first_seen_at>=? AND first_seen_at<=? GROUP BY source",
+                       (since, now))
+    parse = {r["source"]: (int(r["parse_ok"]), int(r["parse_fail"]))
+             for r in db_rows(conn, "SELECT source, parse_ok, parse_fail FROM source_stats")}
+    traced = _traced(conn)
+    created = {int(r[0]) for r in conn.execute("SELECT id FROM suggestions WHERE created_at>=? AND created_at<=?", (since, now))}
+    decided = _decisions(conn, since, now)
+
+    cards = []
+    for name in sorted(names):
+        s = srcs.get(name)
+        mine = {sid for sid, found in traced.items() if name in found}
+        recent = mine & created
+        acc = sum(1 for sid in mine if decided.get(sid) == "accepted")
+        dis = sum(1 for sid in mine if decided.get(sid) == "dismissed")
+        agreement = _share(acc, acc + dis, win)
+        if acc + dis < MIN_DECISIONS:
+            agreement.update(value=None, low=None, high=None, note=NOT_ENOUGH)
+        ok, fail = parse.get(name, (0, 0))
+        last = last_changed.get(name)
+        cards.append({
+            "source": name,
+            "in_config": s is not None,
+            "tier": _setting(s["tier"] if s else None),
+            "reputation": _setting(round(float(s["reputation"]), 3) if s else None),
+            "health": {**_setting(s["health"] if s else None),
+                       "reason": clean(s["health_reason"], 160) if s and s["health_reason"] else None},
+            "fetch_success": _share(good.get(name, 0), fetches.get(name, 0), win),
+            "parse_success": _share(ok, ok + fail, "since the source was added"),
+            "taint_events": _count(taints.get(name, 0), win),
+            "quarantines": _count(quarantined.get(name, 0), win),
+            "freshness": {"value": _day(last), "at": last, "age_days": round((now - last) / 86400.0, 1) if last else None,
+                          "n": changed.get(name, 0), "window": win},
+            "yield": {"value": {"items": items.get(name, 0), "suggestions": len(recent),
+                                "accepted": sum(1 for sid in recent if decided.get(sid) == "accepted")},
+                      "n": items.get(name, 0), "window": win},
+            "agreement": agreement,
+            "corroboration": _share(sum(1 for sid in recent if len(traced[sid]) > 1), len(recent), win),
+            "most_reliable": False,
+        })
+    flagged, why = _most_reliable(cards)
+    for c in cards:
+        c["most_reliable"] = c["source"] == flagged
+    return {"window": {"days": days, "from": _day(since), "to": _day(now)},
+            "columns": [{"key": k, "method": m} for k, m in METHODS.items()], "flag_method": FLAG_METHOD,
+            "min_decisions": MIN_DECISIONS, "most_reliable": flagged, "most_reliable_why": why, "sources": cards}
+
+
+def _most_reliable(cards: list[dict]) -> tuple[str | None, str]:
+    ranked = sorted((c for c in cards if c["agreement"]["n"] >= MIN_DECISIONS and c["fetch_success"]["n"] > 0),
+                    key=lambda c: (-c["agreement"]["k"] / c["agreement"]["n"], -(c["fetch_success"]["value"] or 0), c["source"]))
+    if len(ranked) < 2:
+        return None, f"fewer than two sources with {MIN_DECISIONS} or more decisions and a fetch in the window: nothing to compare"
+    top, runner = ranked[0], ranked[1]
+    if _apart(top["fetch_success"], runner["fetch_success"]) and _apart(top["agreement"], runner["agreement"]):
+        return top["source"], f"{top['source']}'s intervals on fetch success and agreement both lie above {runner['source']}'s"
+    return None, f"{top['source']}'s intervals overlap {runner['source']}'s: no source stands out yet"
+
+
 # --- the route ---------------------------------------------------------------------------------------------
 def build(home: Path, profile: str, now: float) -> tuple[int, dict]:
     policy = Policy.load(home)
@@ -163,13 +317,14 @@ def build(home: Path, profile: str, now: float) -> tuple[int, dict]:
     try:
         conn = connect_readonly(home)
     except (FileNotFoundError, sqlite3.Error):
-        return 200, {"profile": profile, "profiles": sorted(profiles), "rows": [], "generated_at": now,
+        return 200, {"profile": profile, "profiles": sorted(profiles), "rows": [], "scorecards": None, "generated_at": now,
                      "note": "no database yet: run the crawler first"}
     try:
         found = rows(profile, conn=conn, cfg=cfg, home=home)
+        cards = scorecards(conn, now)
     finally:
         conn.close()
-    return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "generated_at": now}
+    return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "scorecards": cards, "generated_at": now}
 
 
 def results_route(site, request) -> tuple[int, dict]:
