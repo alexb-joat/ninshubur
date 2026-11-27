@@ -18,12 +18,20 @@ heading and its date.
 - The page's settings card shows the same proposals beside each setting, with a Preview button that fills the existing preview; `status --json` carries them under `settings.proposals`.
 - `ninshubur suggest` gives a tenth of its list (rounded down) to suggestions from below the cut, the same ones all day, marked `exploring` there, in the exports (a new last CSV column) and on the page. The share is the setting `exploration_share` (0 to 0.5, 0 turns it off); `--plan` and `--held` never explore.
 - When the explorer's tripwire stops it, `explore status` and the page's breaker panel list the attempts that tripped it: when, the site, how (connect or redirect) and the URL as plain text without its query, fragment or password, oldest first, read back from the explorer's log. If they are older than the log's last 8 MB, or the log can't be read, both say so. `status --json` carries them under `explorer.tripwire.tripped`.
+- Your `policy.yaml` can make the retention sweep run more often (`retention.sweep_every_s`, shipped 3600, down to 60) and lower a tier's `admission.tiers.<n>.review_every_days` and `confidence_cap`.
+- `ninshubur check` lists each policy value your `policy.yaml` changed, beside the shipped value.
+
+### Changed
+
+- A key your `policy.yaml` may not change is ignored with a note that says why (a tier name is a label, a reputation step is a scoring parameter, `fetch.follow_redirects` is read by no code), where it used to say only "not tightenable by the user policy". Every shipped key now has either a tightening rule or a written reason, and a test keeps new keys to that.
 
 ### Fixed
 
 - One page that hit a bug in the explorer ended the whole `explore run` cycle with a traceback: the rest of the batch was never fetched, and the page stayed queued, so the next hourly run broke on it again. Now an unexpected exception ends that page only. The page leaves the queue marked `cycle_error:<ExceptionType>`, nothing counts against its site, and `explorer/logs/explorer.jsonl` gets one `cycle_error` line with the step and exception type (never the message, which can quote the page). Three in one cycle halt it. `explore run` names how many pages failed and where the log is, and exits 1.
 - When the explorer's folder was cleared and today's hand-off file written again, main skipped the new file until it grew past where main had stopped, then read it from the middle of a line: the records before that point were lost and the broken piece counted as refused. Main now reads such a file from its start, logs the reset as one `explorer_inbox_reset` line in `logs/policy.jsonl`, and updates records it already had instead of storing them twice. A database from an earlier release keeps where it had read to.
 - `explore check` (and `install-explorer.sh`, which runs it before installing) no longer says "NOT fenced" when Ninshubur runs on a Python installed under your home folder (uv, pyenv). That interpreter's folder is bound read-only, so `~` exists inside the sandbox with only the path down to it; the `~` row now reads `interpreter only`, an `interpreter: ~/…` line names the folder, and the verdict is fenced. Anything else visible in your home still reads `readable` and fails the check. What the sandbox can see is unchanged.
+- `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` are not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. They are ignored now, with a note.
+- A number in your `policy.yaml` set to `true` counted as 1, and `.inf` on a whole-number key stopped Ninshubur from starting. Both are ignored now, with a note.
 
 ## 0.2.0 - 2026-11-26
 

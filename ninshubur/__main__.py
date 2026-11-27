@@ -159,6 +159,8 @@ def cmd_check(args, app: App) -> int:
     print(f"home      {app.home}")
     print(f"config    {app.cfg.path or '(defaults; no config.yaml found)'}")
     print(f"policy    shipped + {'user tightening' if (app.home / 'policy.yaml').is_file() else 'no user policy'}")
+    for t in app.policy.tightened:
+        print(f"  in effect: {t}")
     for n in app.policy.notes:
         print(f"  note: {n}")
     print(f"schemas   {len(check_registry())} loaded")

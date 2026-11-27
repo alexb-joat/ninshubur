@@ -612,6 +612,25 @@ Start with the two that decide the ranking: `base_value_usd.conference_prospecti
 `base_value_usd.hiring_signal_outreach` (what one has historically been worth in closed business). The formula line in every suggestion shows the
 effect immediately.
 
+### Your own policy
+
+`~/.ninshubur/policy.yaml` takes the keys of the shipped `ninshubur/policy.yaml` and may only tighten them:
+more denied hosts and forbidden fields; fewer allowed fields, sources, adapters and legal bases; smaller caps,
+deadlines and retention periods (`retention.sweep_every_s` no lower than 60); longer delays and higher
+reputation and validity thresholds; a safety switch
+turned on, never off. A tier's `review_every_days` and `confidence_cap` can be lowered. Some keys stay as
+shipped: the tier names, starting reputations and value factors and the reputation steps are scoring
+parameters, not limits, and `fetch.follow_redirects`, `fetch.never`, `admission.required_trust_fields` and
+`person_data.location_granularity` describe what the code does without being read by it. `ninshubur check`
+lists each value your policy changed and a note for each key it ignored, with the reason:
+
+```
+policy    shipped + user tightening
+  in effect: retention.sweep_every_s 600 (shipped 3600)
+  note: ignored retention.months: 24 would loosen 12
+  note: ignored reputation.taint_high: a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below
+```
+
 ## 8. Running it unattended
 
 ```bash
@@ -661,6 +680,7 @@ the same for a company and also removes its stored postings, signals and qualify
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
   records not seen for 12 months, snapshots older than 30 days and quarantine rows older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
+  `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60.
 
 ## 8b. The page, and stopping everything
 

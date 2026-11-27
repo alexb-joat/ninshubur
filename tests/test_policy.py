@@ -241,3 +241,125 @@ def test_allow_fetch_extra_hosts(policy: Policy, now: float):
     assert policy.allow_fetch("https://www.event.example/x", spec_hosts=set(), extra_hosts={"event.example"}, now=now) is None  # www twin
     assert policy.allow_fetch("https://cdn.event.example/x", spec_hosts=set(), extra_hosts={"event.example"}, now=now).code == "host_not_in_spec"
     assert policy.allow_fetch("https://www.hn.algolia.com/x", spec_hosts={"hn.algolia.com"}, now=now).code == "host_not_in_spec"  # fixed hosts stay exact
+
+
+def test_every_policy_key_has_a_merge_rule_or_a_written_reason():
+    """A new shipped key must come with a decision: how a user policy tightens it, or why it stays fixed."""
+    from ninshubur.policy import FIXED, MERGE_RULES, SHIPPED, TRUE_ONLY, undecided_keys
+    shipped = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))
+    assert undecided_keys(shipped) == []
+    decided = [set(MERGE_RULES), set(TRUE_ONLY), set(FIXED)]
+    assert all(not (a & b) for i, a in enumerate(decided) for b in decided[i + 1:]), "a key has two decisions"
+
+
+def test_every_policy_key_check_catches_a_key_without_a_decision():
+    from ninshubur.policy import SHIPPED, undecided_keys
+    shipped = yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))
+    shipped["fetch"]["invented_cap"] = 5
+    shipped["admission"]["tiers"][4] = {"name": "invented"}
+    assert undecided_keys(shipped) == ["fetch.invented_cap", "admission.tiers.4.name"]
+
+
+def test_every_policy_key_check_counts_an_empty_reason_as_no_decision(monkeypatch):
+    from ninshubur import policy as P
+    monkeypatch.setitem(P.FIXED, ("reputation", "parse_ok"), "  ")
+    assert P.undecided_keys(yaml.safe_load(P.SHIPPED.read_text(encoding="utf-8"))) == ["reputation.parse_ok"]
+
+
+def test_a_fixed_key_is_ignored_with_its_reason(home: Path):
+    (home / "policy.yaml").write_text("reputation:\n  taint_high: -0.5\n")
+    p = Policy.load(home)
+    assert p.get("reputation", "taint_high") == -0.25
+    assert p.notes == ["ignored reputation.taint_high: a scoring step, not a limit; to be stricter, "
+                       "raise reputation.suspect_below or quarantine_below"]
+
+
+def test_every_policy_key_rule_names_a_shipped_key():
+    """A rule for a key the shipped policy lacks has nothing to compare with, so it could only loosen."""
+    from ninshubur.policy import FIXED, MERGE_RULES, SHIPPED, TRUE_ONLY, _flatten
+    shipped = set(_flatten(yaml.safe_load(SHIPPED.read_text(encoding="utf-8"))))
+    assert [".".join(k) for k in [*MERGE_RULES, *TRUE_ONLY, *FIXED] if k not in shipped] == []
+
+
+SWEEP_FLOOR = ("ignored retention.sweep_every_s: 10 is below the floor of 60: the sweep runs from the daemon's tick, "
+               "30 s by default, so under a minute it would run on almost every tick")
+
+
+@pytest.mark.parametrize(("value", "in_effect", "note"), [
+    (600, 600, None),
+    (60, 60, None),
+    ("900", 900, None),
+    (7200, 3600, "ignored retention.sweep_every_s: 7200 would loosen 3600"),
+    (10, 3600, SWEEP_FLOOR),
+    ("hourly", 3600, "ignored retention.sweep_every_s: 'hourly' is not a number"),
+    (True, 3600, "ignored retention.sweep_every_s: True is not a number"),
+    ([600], 3600, "ignored retention.sweep_every_s: [600] is not a number"),
+    (float("nan"), 3600, "ignored retention.sweep_every_s: nan is not a finite number"),
+])
+def test_sweep_every_s_tightens_down_to_its_floor(home: Path, value, in_effect, note):
+    (home / "policy.yaml").write_text(yaml.safe_dump({"retention": {"sweep_every_s": value}}))
+    p = Policy.load(home)
+    assert p.get("retention", "sweep_every_s") == in_effect
+    assert type(p.get("retention", "sweep_every_s")) is int
+    assert p.notes == ([note] if note else [])
+    assert p.tightened == ([] if in_effect == 3600 else [f"retention.sweep_every_s {in_effect} (shipped 3600)"])
+
+
+def test_the_retention_sweep_runs_at_the_interval_in_effect(home: Path):
+    from ninshubur.db import connect
+    from ninshubur.erase import sweep_if_due
+    (home / "policy.yaml").write_text("retention:\n  sweep_every_s: 600\n")
+    p, conn, t = Policy.load(home), connect(home), 1_000_000.0
+    assert sweep_if_due(conn, p, t) is not None
+    assert sweep_if_due(conn, p, t + 599) is None
+    assert sweep_if_due(conn, p, t + 600) is not None  # an hour under the shipped policy; ten minutes here
+
+
+def test_tier_review_interval_and_confidence_cap_tighten(home: Path, now: float):
+    from ninshubur.analyze.value import confidence
+    (home / "policy.yaml").write_text(
+        "admission:\n  tiers:\n"
+        "    0: {confidence_cap: 0.8, review_every_days: 400, name: mine}\n"
+        "    1: {review_every_days: 30, confidence_cap: '0.99'}\n"
+        "    2: {review_every_days: soon}\n")
+    p = Policy.load(home)
+    assert p.tier(0)["confidence_cap"] == 0.8 and p.tier(0)["review_every_days"] == 180 and p.tier(0)["name"] == "authoritative"
+    assert p.tier(1)["review_every_days"] == 30 and p.tier(1)["confidence_cap"] == 0.95
+    assert p.tier(2)["review_every_days"] == 90
+    assert sorted(p.data["admission"]["tiers"]) == [0, 1, 2, 3]  # the YAML's numeric keys, no "0" beside 0
+    assert p.notes == [
+        "ignored admission.tiers.0.review_every_days: 400 would loosen 180",
+        "ignored admission.tiers.0.name: a label in output, not a limit",
+        "ignored admission.tiers.1.confidence_cap: '0.99' would loosen 0.95",
+        "ignored admission.tiers.2.review_every_days: 'soon' is not a number",
+    ]
+    assert p.tightened == ["admission.tiers.0.confidence_cap 0.8 (shipped 0.95)",
+                           "admission.tiers.1.review_every_days 30 (shipped 120)"]
+    assert confidence(1.0, 1.0, 3, 0, p) == 0.8
+    checks = {c.criterion: c for c in p.admission_check(GOOD_TRUST, SPEC, GOOD_TEST, now=now)}
+    assert not checks["H8"].ok  # a tier 1 source reviewed every 120 days is now over the tier's maximum
+
+
+def test_a_key_the_shipped_policy_lacks_is_never_taken(home: Path):
+    """Regression: explorer.max_hops and seven more had a rule but no shipped value, so any number was taken."""
+    from ninshubur.explorer.frontier import Limits
+    (home / "policy.yaml").write_text("explorer:\n  max_hops: 100\n  trial_days: 0\n")
+    p = Policy.load(home)
+    assert p.get("explorer", "max_hops") is None and Limits.from_policy(p).max_hops == 2
+    assert p.notes == ["ignored explorer.max_hops: not a key of the shipped policy",
+                       "ignored explorer.trial_days: not a key of the shipped policy"]
+
+
+def test_a_min_rule_without_a_shipped_number_ignores_the_user_value():
+    merged, notes = merge_tightening({"retention": {}}, {"retention": {"months": 1}})
+    assert merged == {"retention": {}}
+    assert notes == ["ignored retention.months: the shipped policy has no number to compare it with"]
+
+
+def test_list_tightening_is_shown_as_what_it_adds_and_drops(home: Path):
+    (home / "policy.yaml").write_text(yaml.safe_dump({"fetch": {"denied_hosts": ["evil.example", "x.com"]},
+                                                      "person_data": {"allowed_fields": ["name", "country"]}}))
+    p = Policy.load(home)
+    assert p.tightened[0] == "fetch.denied_hosts adds evil.example"
+    assert p.tightened[1] == ("person_data.allowed_fields drops handle, title, company, company_domain, office_city, "
+                              "tz, seniority, department")
