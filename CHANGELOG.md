@@ -18,6 +18,10 @@ heading and its date.
 - The page's settings card shows the same proposals beside each setting, with a Preview button that fills the existing preview; `status --json` carries them under `settings.proposals`.
 - `ninshubur suggest` gives a tenth of its list (rounded down) to suggestions from below the cut, the same ones all day, marked `exploring` there, in the exports (a new last CSV column) and on the page. The share is the setting `exploration_share` (0 to 0.5, 0 turns it off); `--plan` and `--held` never explore.
 
+### Fixed
+
+- One page that hit a bug in the explorer ended the whole `explore run` cycle with a traceback: the rest of the batch was never fetched, and the page stayed queued, so the next hourly run broke on it again. Now an unexpected exception ends that page only. The page leaves the queue marked `cycle_error:<ExceptionType>`, nothing counts against its site, and `explorer/logs/explorer.jsonl` gets one `cycle_error` line with the step and exception type (never the message, which can quote the page). Three in one cycle halt it. `explore run` names how many pages failed and where the log is, and exits 1.
+
 ## 0.2.0 - 2026-11-26
 
 ### Added

@@ -528,6 +528,16 @@ answer, `explore run` first asks whether this machine is online (a fixed host of
 route; nothing is sent). If not, the cycle ends there: nothing is counted against any site, the queue stays as it
 was, the log gets an `offline` line and the exit code is 0.
 
+**A page that hits a bug.** An exception the cycle doesn't expect, at any step of one page (probe, fetch, parse,
+record, ladder, follow, hand-off), ends that page only; the rest of the batch goes on. The page leaves the queue with
+the outcome `cycle_error:<ExceptionType>`, so the next run doesn't take it first and break the same way, and nothing
+about it counts against its site: the bug is the explorer's. Its line in `explore run` ends with `failed in <step>`,
+and `explorer/logs/explorer.jsonl` gets one `cycle_error` line (URL, site, step, exception type). The exception's
+message is never written or printed, since it can quote the page. Three such pages in one cycle halt it, and the
+rest of the queue waits. `explore run` then ends with a line naming how many pages failed and the log to read, and
+exits 1 (2 stays for the explorer's own stops: STOP file, byte budget, no sandbox). A page taken off this way isn't
+read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
+
 **The hand-off is one-way.** Events and jobs from sites in trial or admitted go to
 `explorer/out/YYYY-MM-DD.jsonl` (4 KB a line, 2 MB a file, 14 files kept). The main daemon reads them each tick,
 checks every line again, scans it again and stores what passes as **held** Tier 3 items of the source `explorer`,
