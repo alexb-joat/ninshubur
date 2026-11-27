@@ -58,8 +58,14 @@ def open_db(home: Path) -> sqlite3.Connection:
 
 
 def _minutes(s: float) -> str:
+    """A wait, rounded up: 9 min 10 s is "10 min"."""
     m = max(1, int(s // 60 + (1 if s % 60 else 0)))
     return f"{m} min"
+
+
+def _ago(s: float) -> str:
+    """Time passed, rounded down: 40 s is "under a minute"."""
+    return "under a minute" if s < 60 else f"{int(s // 60)} min"
 
 
 def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, looks: LookLedger | None = None) -> Preflight:
@@ -103,7 +109,7 @@ def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, 
     if due is not None and due <= now:
         return refuse("review_overdue", f"{name}'s trust review is overdue: renew reviewed_at in its trust block")
     if pf.next_allowed is not None and pf.next_allowed > now:
-        return refuse("rate_limit", f"{name} was looked at {_minutes(now - pf.last_look)} ago; one look per source per "
+        return refuse("rate_limit", f"{name} was looked at {_ago(now - pf.last_look)} ago; one look per source per "
                                     f"{LOOK_EVERY_S // 60} min, the next in {_minutes(pf.next_allowed - now)}")
     if pf.url is None:
         return refuse("no_plans", f"{name}'s adapter planned no fetch (check its params in config.yaml)")
