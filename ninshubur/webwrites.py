@@ -254,3 +254,6 @@ def _locked(route):
 
 POST_ROUTES.update({"/api/stop": _locked(stop_route), "/api/resume": _locked(resume_route), "/api/source": _locked(source_route),
                     "/api/breaker": _locked(breaker_route), "/api/settings": _locked(settings_route), "/api/settings/undo": _locked(undo_route)})
+
+# Page routes kept in their own modules register themselves when imported: the prompt editor and Try it.
+from . import tryit  # noqa: E402,F401
