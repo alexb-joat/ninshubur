@@ -205,6 +205,7 @@ def cmd_run(args, app: App) -> int:
             for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
                 print(f"weekly digest written: {path}")
         app.scheduler.after_tick = after_tick
+        app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
         try:
             asyncio.run(app.scheduler.daemon())

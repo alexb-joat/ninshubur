@@ -109,6 +109,66 @@ class Scheduler:
                                         **({"restart_needed_for": restart} if restart else {})})
         return True
 
+    # -- profiles.yaml, followed the way config.yaml's sources are -------------------------------------------
+    def watch_profiles(self, profiles: dict, on_change: Callable[[], object] | None = None) -> None:
+        """Hand the daemon the profiles dict the rest of the process reads (the suggester's), so ``reload_profiles`` can
+        put new profiles in it. ``on_change`` runs after each reload (the suggester rebuilds what it derived from them)."""
+        from .profiles import profiles_path
+        self.profiles, self._profiles_on_change = profiles, on_change
+        self._profiles_seen = self._profiles_stamp(profiles_path(self.home))
+
+    @staticmethod
+    def _profiles_stamp(path: Path | None) -> tuple | None:
+        try:
+            st = path.stat() if path else None
+            if st is None:
+                return None
+            import hashlib
+            return (str(path), st.st_mtime_ns, st.st_size, hashlib.sha256(path.read_bytes()).hexdigest())
+        except OSError:
+            return None
+
+    def reload_profiles(self) -> bool:
+        """Follow edits to profiles.yaml made while the daemon runs (the page's prompt editor, a hand edit). When the file's
+        modification time or size moved and its SHA-256 differs, it is loaded again and its profiles replace the old ones in
+        place, logged as ``profiles_reloaded``. A file that no longer loads, or is gone, keeps the old profiles in use and is
+        logged as ``profiles_reload_failed`` (the first line of the loader's message only). Nothing happens until
+        ``watch_profiles`` was called."""
+        profiles = getattr(self, "profiles", None)
+        if profiles is None:
+            return False
+        from .profiles import ProfileError, load_profiles, profiles_path
+        path = profiles_path(self.home)
+        seen = self._profiles_seen
+        if path is not None and seen is not None and seen[0] == str(path):
+            try:
+                st = path.stat()
+            except OSError:
+                st = None
+            if st is not None and (st.st_mtime_ns, st.st_size) == seen[1:3]:
+                return False
+        stamp = self._profiles_stamp(path)
+        if stamp == seen or (stamp and seen and stamp[0] == seen[0] and stamp[3] == seen[3]):
+            self._profiles_seen = stamp  # touched, not changed
+            return False
+        self._profiles_seen = stamp
+        if stamp is None:
+            self.ingestor.policy_log.write({"event": "profiles_reload_failed", "detail": "no profiles.yaml any more; the old profiles stay in use"})
+            return False
+        try:
+            new = load_profiles(path=path)
+        except ProfileError as e:
+            first = (str(e).splitlines() or [""])[0]
+            self.ingestor.policy_log.write({"event": "profiles_reload_failed", "detail": first[:200]})
+            return False
+        changed = sorted(n for n in set(new) | set(profiles) if new.get(n) != profiles.get(n))
+        profiles.clear()
+        profiles.update(new)
+        if self._profiles_on_change is not None:
+            self._profiles_on_change()
+        self.ingestor.policy_log.write({"event": "profiles_reloaded", "profiles": changed})
+        return True
+
     def sync_sources(self) -> list[str]:
         names = []
         for src in self.cfg.sources.values():
@@ -399,6 +459,7 @@ class Scheduler:
             control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
             try:
                 self.reload_sources()
+                self.reload_profiles()
                 self.sync_sources()
                 stopped = control.stop_path(self.home).exists()
                 if stopped != was_stopped:  # one line per change, not one per tick
