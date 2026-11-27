@@ -9,11 +9,13 @@ import socket
 import sqlite3
 import threading
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 from ninshubur import __version__, web
 from ninshubur.__main__ import main
+from ninshubur.config import ConfigError
 from ninshubur.home import ensure_home
 from tests.conftest import NOW, SAMPLES, write_config, write_profiles
 from tests.test_webstate import snapshot
@@ -162,6 +164,44 @@ def test_static_files_are_served_with_their_types_and_nothing_else_is(page):
     assert page.get("/favicon.svg")[1]["content-type"] == "image/svg+xml"
     for path in ("/static/../config.yaml", "/static/index.html", "/ninshubur.db", "/api/nothing", "/static/"):
         assert page.get(path)[0] == 404, path
+
+
+
+def test_a_registered_get_route_answers_behind_the_host_check_and_others_still_get_404(page, monkeypatch):
+    calls = []
+
+    def hello(site, request):
+        calls.append(request.headers.get("Host"))
+        return 200, {"hello": urlsplit(request.path).query, "token": request.has_token()}
+
+    def stream(site, request):
+        if request.begin_stream("application/x-ndjson"):
+            request.wfile.write(b'{"n": 1}\n{"n": 2}\n')
+
+    def broken(site, request):
+        raise RuntimeError("a message that may quote a page")
+
+    def unreadable(site, request):
+        raise ConfigError("config.yaml: bad key")
+
+    for path, fn in (("/api/hello", hello), ("/api/stream", stream), ("/api/broken", broken), ("/api/unreadable", unreadable),
+                     ("/healthz", broken)):
+        monkeypatch.setitem(web.GET_ROUTES, path, fn)
+    status, headers, body = page.get("/api/hello?x=1")
+    assert status == 200 and json.loads(body) == {"hello": "x=1", "token": False}
+    assert headers["content-security-policy"] == page.site.policy_header and "access-control-allow-origin" not in headers
+    assert json.loads(page.get("/api/hello", headers={web.TOKEN_HEADER: page.site.token})[2])["token"] is True
+    status, headers, body = page.get("/api/stream")
+    assert status == 200 and headers["content-type"] == "application/x-ndjson" and body.splitlines() == [b'{"n": 1}', b'{"n": 2}']
+    assert headers["x-content-type-options"] == "nosniff" and "content-length" not in headers
+    status, _, body = page.get("/api/broken")
+    assert status == 500 and json.loads(body) == {"error": "the request failed", "detail": "RuntimeError"}
+    assert page.get("/api/unreadable")[0] == 503
+    assert page.get("/healthz")[0] == 200, "a registered route never replaces a fixed path"
+    calls.clear()
+    assert page.get("/api/hello", host="evil.example")[0] == 421 and calls == [], "the Host check runs before any route"
+    assert page.get("/api/not-registered")[0] == 404
+    assert page.post("/api/hello", {})[0] == 404, "a GET route is not a write route"
 
 
 # --- who may talk to it ------------------------------------------------------------------------

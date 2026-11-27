@@ -8,6 +8,7 @@ The contract with anyone who frames the page (Lunete shows it inside its own fra
 
 * it binds 127.0.0.1 only; the default port is 8790 (``--port`` or the config key ``serve.port``);
 * ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...}``;
+  other GET paths come from ``GET_ROUTES``, which other modules fill (they can add a path, never replace one of these);
 * the ``Content-Security-Policy`` header is ``default-src 'self'`` with no inline script, and ``frame-ancestors 'self'`` plus the
   origins in the config key ``serve.frame_ancestors`` (default ``http://127.0.0.1:8788 http://localhost:8788``);
 * ``?parent=<URL>&theme=light|dark``: when the origin of ``parent`` is one of those origins the page drops its own top bar and
@@ -52,6 +53,12 @@ STATIC = {"/static/app.js": ("app.js", JS), "/static/writes.js": ("writes.js", J
           "/favicon.svg": ("logo.svg", "image/svg+xml"), "/static/logo.svg": ("logo.svg", "image/svg+xml")}
 #: Write routes: path -> function(site, body) -> (status, json-able dict). ``webwrites`` fills it in when a ``Site`` is made.
 POST_ROUTES: dict[str, Callable] = {}
+#: Read routes: path -> function(site, request) -> (status, json-able dict), or None once the route has answered by itself
+#: (a stream: ``request.begin_stream(ctype)``, then write to ``request.wfile``). ``request`` is the handler, so a route can
+#: read ``request.headers`` (``request.has_token()`` checks the page's token), the query is ``urlsplit(request.path).query``.
+#: The Host check runs before any route; the fixed paths above and the static files win over the registry; a route that
+#: raises gets the same 503 (policy or config unreadable) or 500 (anything else, the exception type only) as ``/api/state``.
+GET_ROUTES: dict[str, Callable] = {}
 
 
 # --- the contract's small pieces ----------------------------------------------------------------
@@ -208,6 +215,25 @@ class _Handler(BaseHTTPRequestHandler):
     def _json(self, obj, status: int = 200) -> None:
         self._send(status, "application/json; charset=utf-8", json_bytes(obj))
 
+    def begin_stream(self, ctype: str, status: int = 200) -> bool:
+        """Start an answer whose length is not known yet (the connection closes when it ends), with the same headers as
+        every other answer. False for a HEAD request: the headers went out and the route should write nothing."""
+        self._streaming = True
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", self.server.policy_header)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        return self.command != "HEAD"
+
+    def has_token(self) -> bool:
+        """The request carries this start's token in its header (what every POST needs; a GET route may ask for it too)."""
+        return hmac.compare_digest(self.headers.get(TOKEN_HEADER, "").encode(), self.server.token.encode())
+
     def _foreign_host(self) -> bool:
         if self.headers.get("Host", "") in self.server.allowed_hosts:
             return False
@@ -234,7 +260,24 @@ class _Handler(BaseHTTPRequestHandler):
         if sp.path in site.files:
             body, ctype = site.files[sp.path]
             return self._send(200, ctype, body)
-        self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+        route = GET_ROUTES.get(sp.path)
+        if route is None:
+            return self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+        self._streaming = False
+        try:
+            answer = route(site, self)
+        except (PolicyError, ConfigError) as e:
+            if not self._streaming:
+                self._json({"error": "the policy or config could not be read", "detail": clean(e, 300)}, HTTPStatus.SERVICE_UNAVAILABLE)
+            return None
+        except Exception as e:  # noqa: BLE001 - the same plain answer as /api/state: it failed, and what kind of failure it was
+            if not self._streaming:
+                self._json({"error": "the request failed", "detail": type(e).__name__}, HTTPStatus.INTERNAL_SERVER_ERROR)
+            return None
+        if answer is not None and not self._streaming:
+            status, out = answer
+            self._json(out, status)
+        return None
 
     do_HEAD = do_GET
 
@@ -245,7 +288,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self.headers.get("Origin") not in site.allowed_origins:
             return self._json({"error": "a write must come from this page itself"}, HTTPStatus.FORBIDDEN)
-        if not hmac.compare_digest(self.headers.get(TOKEN_HEADER, "").encode(), site.token.encode()):
+        if not self.has_token():
             return self._json({"error": "missing or wrong token: reload the page"}, HTTPStatus.FORBIDDEN)
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
