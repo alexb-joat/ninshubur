@@ -1,0 +1,93 @@
+"""What a visitor sees before scrolling README.md: the one-line pitch, the measured result in the case study's own numbers,
+an invisible slot for the crawler-screen picture, and three offline lines that really run. Nothing in it may promise
+what v0.2.0 does not do."""
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+from ninshubur.__main__ import build_parser
+
+ROOT = Path(__file__).resolve().parents[1]
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+FIRST = README[:README.index("## What it looks like")]
+CASE = (ROOT / "docs" / "case-study.md").read_text(encoding="utf-8")
+SUMMARY = CASE[CASE.index("<!-- gen:summary -->"):CASE.index("<!-- /gen -->")]
+SLOT = "<!-- screenshot: crawler screen (brief D) -->"
+
+
+def visible(text: str) -> str:
+    return re.sub(r"<!--.*?-->", "", text, flags=re.S)
+
+
+def measured() -> str:
+    m = re.search(r"^\*\*Measured: not yet as a filter\.\*\* .+$", FIRST, re.M)
+    assert m, "the first screen needs the measured result, led by the case study's short answer"
+    return m.group(0)
+
+
+def try_block() -> list[str]:
+    m = re.search(r"\*\*Try it offline\*\*.*?```bash\n(.*?)```", FIRST, re.S)
+    assert m, "the first screen needs the offline try-it block"
+    return [x for x in m.group(1).splitlines() if x.strip()]
+
+
+def test_the_pitch_names_the_four_policies_in_one_line():
+    pitch = next(x for x in FIRST.splitlines() if x.startswith("**A general, policy-first crawler"))
+    for words in ("allowlisted sources", "trust tiers", "declared fields only", "raw pages never stored", "hostile input quarantined"):
+        assert words in pitch, words
+
+
+def test_every_number_in_the_measured_result_is_the_case_studys_own():
+    line = measured()
+    numbers = re.findall(r"[-+$]?\d+(?:\.\d+)?", line.replace("Opus 5.5", ""))
+    assert numbers, line
+    for n in numbers:
+        assert n in SUMMARY, f"{n} is not in docs/case-study.md's summary"
+    for words in ("not shown better", "pre-registered prompt", "per company assessed at list price", "always says \"no\""):
+        assert words in line and words in SUMMARY, words
+    assert "Short answer: not yet as a filter." in CASE
+    assert "](docs/case-study.md)" in line
+
+
+def test_the_screenshot_slot_is_there_once_and_invisible():
+    assert README.count(SLOT) == 1 and SLOT in FIRST
+    assert "screenshot" not in visible(FIRST).lower()
+
+
+def test_the_first_screen_promises_nothing_the_release_lacks():
+    shown = visible(FIRST).lower()
+    for later in ("look now", "crawler screen", "scorecard", "try it on 5", "prompts panel", "results panel"):
+        assert later not in shown, later
+    assert "/home/" not in FIRST and "/Users/" not in FIRST
+
+
+def test_the_three_offline_lines_name_real_files_and_commands_the_cli_accepts():
+    lines = try_block()
+    assert len(lines) == 3, lines
+    env_line, *commands = lines
+    for name in re.findall(r"=(\S+\.yaml)", env_line):
+        assert (ROOT / name).is_file(), name
+    for line in commands:
+        argv = shlex.split(re.sub(r"\s+#.*$", "", line))
+        assert argv[0] == "ninshubur", line
+        build_parser().parse_args(argv[1:])  # SystemExit on a command the CLI refuses
+    assert (ROOT / "tests" / "samples").is_dir()
+
+
+def test_the_three_offline_lines_really_run_in_a_temporary_home(tmp_path):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NINSHUBUR_")}
+    env.update(PYTHONPATH=str(ROOT), NINSHUBUR_HOME=str(tmp_path),
+               NINSHUBUR_CONFIG="config.example.yaml", NINSHUBUR_PROFILES="profiles.example.yaml")
+    outs = []
+    for line in try_block()[1:]:
+        argv = shlex.split(re.sub(r"\s+#.*$", "", line))
+        p = subprocess.run([sys.executable, "-m", *argv], env=env, cwd=ROOT, capture_output=True, text=True, timeout=300)
+        assert p.returncode == 0, p.stdout + p.stderr
+        outs.append(p.stdout)
+    assert "suggestions:" in outs[0]
+    assert re.search(r"^#\d+ \[", outs[1], re.M), outs[1]
