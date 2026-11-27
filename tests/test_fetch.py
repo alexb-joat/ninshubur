@@ -463,7 +463,7 @@ def test_pinned_transport_refuses_what_the_check_would_refuse(home, policy):
 
 # Services on this machine (and the planned `ninshubur serve`): every way of naming them stays refused, so a later
 # "allow localhost" change fails here, loudly, before it can let a crawled link reach one of them.
-LOCAL_SERVICES = {"ollama": 11434, "trioditis": 8787, "hlidskjalv": 8788, "default-https": 443}
+LOCAL_SERVICES = {"ollama": 11434, "trioditis": 8787, "lunete": 8788, "default-https": 443}
 
 
 @pytest.mark.parametrize("name,port", sorted(LOCAL_SERVICES.items()))
