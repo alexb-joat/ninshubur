@@ -164,7 +164,7 @@ METHODS: dict[str, str] = {
     "tier": "The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count.",
     "reputation": "The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, "
                   "schema drift and integrity events.",
-    "health": "The source's health now (ok, degraded, suspect, quarantined) and the reason the crawler last gave for it.",
+    "health": "The source's health now (ok, suspect, broken, quarantined, disabled) and the reason the crawler last gave for it.",
     "fetch_success": "Fetches that answered 2xx or 304, divided by all fetches of the source in the window, "
                      "refused and failed ones included.",
     "parse_success": "Documents that parsed clean, divided by all documents parsed, since the source was added "

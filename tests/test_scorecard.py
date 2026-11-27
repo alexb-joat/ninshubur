@@ -61,7 +61,7 @@ def db(home):
     fetch(conn, "alpha", None, 10, error="refused:private_address")
     fetch(conn, "alpha", 200, 40, changed=1)
     # beta: 4 fetches (2 x 200, 2 x 503), nothing changed
-    source(conn, "beta", 3, 0.5, health="degraded", reason="4 failed fetches in a row", parse=(3, 1))
+    source(conn, "beta", 3, 0.5, health="broken", reason="4 failed fetches in a row", parse=(3, 1))
     for status, age in ((200, 1), (200, 2), (503, 3), (503, 4)):
         fetch(conn, "beta", status, age)
     for name, age in (("alpha", 1), ("alpha", 2), ("alpha", 45)):
@@ -98,7 +98,7 @@ def test_scorecard_numbers_match_the_hand_count(db):
     win = "last 30 days"
     assert a["tier"] == {"value": 1, "n": None, "window": "now"} and a["reputation"]["value"] == 0.9
     assert a["health"] == {"value": "ok", "n": None, "window": "now", "reason": None}
-    assert b["health"]["value"] == "degraded" and b["health"]["reason"] == "4 failed fetches in a row"
+    assert b["health"]["value"] == "broken" and b["health"]["reason"] == "4 failed fetches in a row"
     assert a["fetch_success"] == {"value": 0.8, "k": 8, "n": 10, "window": win, "low": 0.4902, "high": 0.9433}
     assert b["fetch_success"] == {"value": 0.5, "k": 2, "n": 4, "window": win, "low": 0.15, "high": 0.85}
     assert a["parse_success"] == {"value": 0.9, "k": 18, "n": 20, "window": "since the source was added", "low": 0.699, "high": 0.9721}
@@ -192,3 +192,11 @@ def test_scorecard_is_in_the_results_answer(db):
     status, out = results.build(db, "demo", NOW)
     assert status == 200 and [c["source"] for c in out["scorecards"]["sources"]] == ["alpha", "beta"]
     json.dumps(out)  # the page gets plain JSON
+
+
+def test_scorecard_every_method_sentence_is_in_the_usage_guide():
+    from pathlib import Path
+    usage = (Path(__file__).resolve().parents[1] / "docs" / "USAGE.md").read_text(encoding="utf-8")
+    for key, sentence in results.METHODS.items():
+        assert sentence in usage, f"docs/USAGE.md lacks the method line for {key}"
+    assert results.FLAG_METHOD in usage and results.NOT_ENOUGH in usage

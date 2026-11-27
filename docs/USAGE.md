@@ -764,6 +764,82 @@ Settings that change what is fetched, stored, sent or admitted are listed as loc
 
 **Keeping it up.** `deploy/linux/ninshubur-web.service` is an example systemd user unit (nothing installs it; copy it, change the two marked paths, `systemctl --user enable --now ninshubur-web.service`). Port 8790 is the default because 8787 to 8789 belong to Trioditis and Lunete.
 
+## 8c. Prompts and results from the page
+
+The page server (`ninshubur serve`, section 8b) also answers the routes below. They are what the Prompts and Results panels
+draw; the panels themselves are not on the page yet. Every route needs the page's token and its own `Origin`, answers 421 to
+another `Host`, and every write shows a preview that writes nothing before it takes effect.
+
+### Editing a profile's question
+
+`GET /api/qualify?profile=NAME` returns the profile's `qualify:` block (section 6c) and a hash of `profiles.yaml` as it is now.
+`POST /api/qualify/preview` with `{"profile": NAME, "block": {...}}` checks the new block with the loader's own rules (an unknown
+key, a question shorter than 10 characters or a label list of the wrong length is refused with the same message
+`ninshubur qualify` would give) and returns a diff of the file. Nothing is written. `POST /api/qualify` with the same body plus
+`"confirm": true` and `"expect": <the hash the preview returned>` writes it; when the file changed since the preview it refuses
+(409) and asks you to preview again.
+
+The write replaces only that profile's `qualify:` lines. Every other byte of `profiles.yaml` stays as it was: comments, other
+profiles, an `icp:` block. When the block can't be found safely (YAML anchors, a flow-style `{...}` block, a duplicate key)
+it refuses instead of rewriting the file. Before the write, the old file is kept in `backups/profiles/`, and one line goes to
+`logs/profiles.jsonl` with the profile, the time and the file's hash before and after (never the question's text).
+`POST /api/qualify/undo` (preview, then `"confirm": true`) puts the previous file back byte for byte, and refuses when the file
+was edited by hand since.
+
+A running daemon (`ninshubur run --daemon`) notices the changed file on its next tick, by its modification time and hash,
+and loads the profiles again: `profiles_reloaded` in `logs/policy.jsonl`. When the new file doesn't load, it keeps the
+profiles it had and writes `profiles_reload_failed` with the loader's message.
+
+### Try it
+
+Try it asks an edited question before you save it. `POST /api/tryit` with `{"profile": NAME, "block": {...}}` says which
+five companies it would ask about (a fixed sample of the profile's companies with evidence, the same five each time while the
+companies stay the same), out of how many, and which model. With `"confirm": true` it returns a link that works once, within 60 seconds:
+`GET /api/tryit/stream?ticket=...` sends one JSON line per company as each answer arrives, with the company, the label, the
+model's reason, the model, tokens in and out, and milliseconds.
+
+- It uses `llm.local` only; `"slot": "router"` or `"cloud"` is refused (403). Remote models stay with `ninshubur qualify --slot`.
+- It saves nothing: no `qualifications` row, no budget row, nothing in the database. The usual text-free line per call
+  still goes to `logs/llm.jsonl`.
+- If the model named in `llm.local.model` isn't installed, one line says which model is missing and that `llm.local.model`
+  names it. Nothing is pulled for you.
+- One try at a time; a whole try stops after 120 seconds with one `timeout` line.
+
+### The Results view
+
+`GET /api/results?profile=NAME` returns one row per company that has an untainted hiring posting: its name; a paragraph
+built from its postings (how many, when, on which sources, roles, places, teams, the start of the newest posting); why it
+was suggested (the suggestion's kind, reasons and evidence fields); confidence; the estimated value and cost in dollars
+(estimates, from the same formula as `ninshubur suggest`); the latest qualify answer with its model and reason; the held
+reason; the status (open, accepted, dismissed, done, or not suggested); and the sources behind it. Every crawled string has
+contact details and links taken out, and the page draws it as text.
+
+### Source scorecards
+
+The same answer carries a scorecard for every source over the last 30 days. Each value comes with `n` (how many things it
+counts) and `window`; each share also has `k` (how many of the `n` count as a success) and a 95% Wilson interval (`low`,
+`high`), which stays meaningful at small counts. Settings (tier, reputation, health) have no `n` and the window `now`.
+
+| Column | How it is computed |
+|---|---|
+| Tier (`tier`) | The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count. |
+| Reputation (`reputation`) | The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, schema drift and integrity events. |
+| Health (`health`) | The source's health now (ok, suspect, broken, quarantined, disabled) and the reason the crawler last gave for it. |
+| Fetch success (`fetch_success`) | Fetches that answered 2xx or 304, divided by all fetches of the source in the window, refused and failed ones included. |
+| Parse success (`parse_success`) | Documents that parsed clean, divided by all documents parsed, since the source was added (a running count with no per-day record). |
+| Taint events (`taint_events`) | Taint events recorded for the source in the window (one per flagged document, dropped item or new medium-taint batch). |
+| Quarantines (`quarantines`) | Rows the source added to the quarantine table in the window. |
+| Freshness (`freshness`) | When a fetch of the source last brought changed content, at any time; n is the changed fetches in the window. |
+| Yield (`yield`) | Items first seen in the window, then suggestions created in the window that cite one of them, then the ones of those accepted. |
+| Agreement (`agreement`) | Of the suggestions citing the source's items that you decided in the window, the share you accepted (accepted or done, divided by accepted, done and dismissed; your latest decision counts). |
+| Corroboration (`corroboration`) | Of the suggestions created in the window that cite the source's items, the share that also cite an item from another source. |
+
+Agreement needs at least 5 decisions; with fewer it says "not enough decisions yet" and shows no share. Decisions come
+from your accept, dismiss and done on suggestions, traced to a source through the items each suggestion cites, across all
+profiles; the `accepted` and `dismissed` columns of `source_stats` are not used.
+
+Most reliable: shown only when one source's 95% intervals on fetch success and on agreement both lie wholly above the runner-up's (the next source by agreement, among sources with 5 or more decisions). Otherwise no source is marked, and the answer says why.
+
 ## 9. Moving it to a shared machine
 
 The folder `~/.ninshubur/` is the entire state. To move: install on the new machine (section 1),
