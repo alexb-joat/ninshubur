@@ -22,13 +22,13 @@ import json
 import math
 import os
 import sys
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from . import lockfile
 from .config import DEFAULTS, config_path
 from .logs import now_iso, read_jsonl
 
@@ -394,29 +394,16 @@ def _next_id(records: list[dict]) -> int:
 
 
 class Busy(Exception):
-    """Another settings command holds the lock file (or one was left behind)."""
+    """Another settings command holds the lock file. The message is the lock file's path."""
 
 
-@contextlib.contextmanager
-def exclusive(home: Path) -> Iterator[None]:
+def exclusive(home: Path) -> contextlib.AbstractContextManager[None]:
     """Hold ``settings.lock`` while ``apply`` or ``undo`` reads the overlay and the log, numbers its line and writes, so two
     commands started at once never take the same id or overwrite each other's change. The file is created with O_EXCL
     (atomic on Linux, macOS and Windows), mode 0600, and removed when the command ends, however it ends. Raises
-    :class:`Busy` if the file already exists; a lock this call did not create is never removed."""
-    path = home / LOCK
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        raise Busy(str(path)) from None
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:  # closed before the unlink below, which Windows needs
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o600)
-            f.write(f"pid {os.getpid()}\n")
-        yield
-    finally:
-        path.unlink(missing_ok=True)
+    :class:`Busy` while another command holds it; a lock left by a killed command (its pid gone, or older than 10 minutes)
+    is taken over, and a live one is never removed (lockfile.py)."""
+    return lockfile.held(home / LOCK, Busy)
 
 
 def _locked(fn, args, app) -> int:

@@ -213,8 +213,8 @@ def settings_route(site: Site, body: dict) -> tuple[int, dict]:
                 return _ok("Apply these changes?", [*_fmt_rows(preview.changes), "Nothing is written yet.", "Every apply can be undone."],
                            written=False, changes=_rows(preview.changes))
             out = settings.apply_core(site.home, specs, note, write=True, now=site.now())
-    except settings.Busy:
-        return _refuse("another settings command is running; nothing was written. Try again in a moment")
+    except settings.Busy as busy:
+        return _refuse(f"another settings command is running (it holds {busy}); nothing was written. Try again in a moment")
     if out.error:
         return _refuse(clean(out.error, 300), 500)
     rid = out.record["id"]
@@ -236,8 +236,8 @@ def undo_route(site: Site, body: dict) -> tuple[int, dict]:
             if not _confirmed(body):
                 return _ok(f"Undo apply #{preview.target}?", [*lines, "Nothing is written yet."], written=False, id=preview.target)
             out = settings.undo_core(site.home, ident, write=True, now=site.now())
-    except settings.Busy:
-        return _refuse("another settings command is running; nothing was written. Try again in a moment")
+    except settings.Busy as busy:
+        return _refuse(f"another settings command is running (it holds {busy}); nothing was written. Try again in a moment")
     if out.refusals:
         return _refuse("; ".join(clean(r, 300) for r in out.refusals), 409)
     if out.error:

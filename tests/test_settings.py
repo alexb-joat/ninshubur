@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import time
 from pathlib import Path
 
 import pytest
@@ -471,6 +472,23 @@ def test_a_left_over_lock_names_the_file_to_delete_and_apply_and_undo_write_noth
     assert cli("settings", "preview", "budgets.hourly_rate_usd=70")[0] == 0   # reading needs no lock
     assert cli("settings", "list")[0] == 0 and cli("settings", "log")[0] == 0
     lock.unlink()
+    assert cli("settings", "undo")[0] == 0 and not lock.exists()
+    assert [(r["id"], r["event"]) for r in audit(home)] == [(1, "apply"), (2, "undo")]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="os.kill(pid, 0) ends a process on Windows: there only the age bound decides")
+def test_a_lock_left_by_a_killed_settings_command_is_taken_over(cli, home):
+    import subprocess
+    import sys
+    p = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603 - this interpreter, no shell
+    p.wait()
+    lock = home / "settings.lock"
+    lock.write_text(f"pid {p.pid}\n")  # SIGKILL, the OOM killer or a power cut left it
+    assert cli("settings", "apply", "base_value_usd.cfp_submit=900", "--yes")[0] == 0
+    assert not lock.exists() and list(home.glob("settings.lock*")) == []
+    lock.write_text("pid 1\n")
+    old = time.time() - 3600  # the lock's age is read against the real clock
+    os.utime(lock, (old, old))  # alive, but older than any write: hung
     assert cli("settings", "undo")[0] == 0 and not lock.exists()
     assert [(r["id"], r["event"]) for r in audit(home)] == [(1, "apply"), (2, "undo")]
 

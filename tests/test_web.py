@@ -608,6 +608,7 @@ def test_a_second_settings_writer_at_the_same_moment_is_told_to_wait(page, data)
     (data / "settings.lock").write_text("pid 1\n")
     status, out = act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})
     assert status == 409 and "another settings command is running" in out["error"] and not (data / "settings.yaml").exists()
+    assert f"it holds {data / 'settings.lock'}" in out["error"]
     (data / "settings.lock").unlink()
     assert act(page, "/api/settings", {"changes": {KEY: "900"}, "confirm": True})[0] == 200
 

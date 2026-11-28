@@ -9,6 +9,7 @@ import time
 
 import pytest
 
+from ninshubur import lockfile
 from ninshubur import profilewrites as pw
 from ninshubur.profiles import Qualify, load_profiles
 
@@ -230,7 +231,7 @@ def test_profilewrites_a_lock_left_by_a_dead_process_is_taken_over(home):
 def test_profilewrites_a_lock_older_than_ten_minutes_is_taken_over(home):
     lock = home / pw.LOCK
     lock.write_text(f"pid {os.getpid()}\n")  # alive, but hung: no write takes ten minutes
-    old = time.time() - pw.LOCK_STALE_S - 5
+    old = time.time() - lockfile.STALE_S - 5
     os.utime(lock, (old, old))
     with pw.exclusive(home):
         assert lock.read_text() == f"pid {os.getpid()}\n" and lock.stat().st_mtime > old + 60
@@ -249,11 +250,11 @@ def test_profilewrites_two_takers_of_one_stale_lock_never_both_win(home, monkeyp
     lock = home / pw.LOCK
     lock.write_text("pid 0\n")
     st = os.stat(lock)
-    assert pw._take_over(lock, st) is True and not lock.exists()
-    assert pw._take_over(lock, st) is False  # the second taker finds it gone
+    assert lockfile.take_over(lock, st) is True and not lock.exists()
+    assert lockfile.take_over(lock, st) is False  # the second taker finds it gone
     with pw.exclusive(home):  # the first taker's lock, taken with O_EXCL
         before = lock.read_text(), os.stat(lock).st_ino
-        assert pw._take_over(lock, st) is False, "a live lock that replaced the stale one is put back, not taken"
+        assert lockfile.take_over(lock, st) is False, "a live lock that replaced the stale one is put back, not taken"
         assert (lock.read_text(), os.stat(lock).st_ino) == before
         with pytest.raises(pw.Busy), pw.exclusive(home):
             pass
