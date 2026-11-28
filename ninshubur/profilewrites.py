@@ -56,7 +56,7 @@ class Outcome:
     block: dict | None = None                          # the block as it will be written (validated, whitespace tidied)
     before: str = ""                                   # SHA-256 of the file now
     after: str = ""                                    # SHA-256 of the file after the change
-    nothing: bool = False                              # the file already holds exactly this block
+    nothing: bool = False                              # the file's block already reads as this one (its wording may differ)
     record: dict | None = None                         # the audit line written (None: nothing was written)
     error: str = ""                                    # the write failed, and nothing was changed
     target: int | None = None                          # undo: the apply that is (or would be) undone
@@ -296,7 +296,10 @@ def preview(profile: str, block: Any, *, home: Path | None = None, path: Path | 
         out.path = p = _file(home, path)
         raw, text = _read(p)
         q = validate(profile, block)
-        new = rewrite(text, profile, q)
+        now_q = _load_all(text).get(profile)
+        # a block that reads the same as the file's (flow or block lists, quoting, defaults spelt out) changes nothing, so
+        # the file is left byte for byte and the answer is "Nothing to change", not a diff of formatting alone
+        new = text if now_q is not None and now_q.qualify == q else rewrite(text, profile, q)
     except ProfileError as e:
         out.refusals.append(str(e))
         return out

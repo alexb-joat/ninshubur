@@ -217,7 +217,7 @@
       const b = S.preview.body || {};
       const why = b.refusals && b.refusals.length ? b.refusals : [b.error || 'The change could not be checked.'];
       body = h('div', null, h('p', null, st('stop', 'Not valid yet')), h('ul', { class: 'attempts' }, why.map((w) => h('li', null, w))));
-    } else if (S.preview.body.nothing) body = h('p', { class: 'empty' }, 'The file already holds exactly this question.');
+    } else if (S.preview.body.nothing) body = h('p', { class: 'empty' }, 'The saved question already reads exactly like this; the file is left as it is.');
     else body = h('div', { class: 'pp-diff', role: 'region', 'aria-label': 'What changes in profiles.yaml', tabindex: 0 }, diffLines(S.preview.body.diff));
     const discard = h('button', { class: 'btn', type: 'button', disabled: !n }, 'Discard');
     discard.addEventListener('click', () => { S.form = fromBlock(S.saved); S.drafts[S.profile] = S.form; S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });

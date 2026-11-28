@@ -365,7 +365,7 @@ def qualify_preview_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.refusals:
         return _refuse("; ".join(r[:300] for r in out.refusals), 422, refusals=[r[:300] for r in out.refusals])
     if out.nothing:
-        return 200, {"written": False, "nothing": True, "lines": ["The file already holds exactly this block."],
+        return 200, {"written": False, "nothing": True, "lines": ["The saved question already reads exactly like this; the file is left as it is."],
                      **_write_answer(out, "Nothing to change")}
     lines = [f"Rewrites only the qualify: block of {name} in {out.path.name if out.path else 'profiles.yaml'}; every other line stays.",
              "Nothing is written yet. Every change can be undone."]
@@ -393,7 +393,7 @@ def qualify_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.error:
         return _refuse(out.error[:300], 500)
     if out.nothing:
-        return _ok("Nothing to change", ["The file already holds exactly this block."], written=False, nothing=True)
+        return _ok("Nothing to change", ["The saved question already reads exactly like this; the file is left as it is."], written=False, nothing=True)
     rid = out.record["id"] if out.record else None
     return 200, {"written": True, "id": rid, "lines": [
         f"Saved as change #{rid}, logged in {profilewrites.AUDIT} (hashes only, no prompt text).",

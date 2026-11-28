@@ -393,7 +393,7 @@ def test_tryit_previewing_the_unchanged_question_says_nothing_to_change(page, de
     for path in ("/api/qualify/preview", "/api/qualify"):  # /api/qualify without confirm answers with the preview
         status, out = _post(page, path, {"profile": "demo", "block": BLOCK})
         assert status == 200 and out["written"] is False and out["nothing"] is True and out["title"] == "Nothing to change"
-        assert out["lines"] == ["The file already holds exactly this block."] and out["diff"] == ""
+        assert out["lines"] == ["The saved question already reads exactly like this; the file is left as it is."] and out["diff"] == ""
     assert (demo / "profiles.yaml").read_text() == saved
 
 
@@ -402,4 +402,14 @@ def test_tryit_a_save_refused_by_a_live_lock_names_the_lock_file(page, demo):
     (demo / pw.LOCK).write_text(f"pid {os.getpid()}\n")  # a write in progress, in a process that is alive
     status, refused = _post(page, "/api/qualify", {"profile": "demo", "block": BLOCK, "confirm": True, "expect": out["before"]})
     assert status == 409 and str(demo / pw.LOCK) in refused["error"] and "Try again in a moment" in refused["error"]
+    assert (demo / "profiles.yaml").read_text() == PROFILES
+
+
+def test_tryit_the_block_get_returns_previews_as_nothing_to_change(page, demo):
+    _, _, body = page.get("/api/qualify?profile=demo", headers={web.TOKEN_HEADER: page.site.token})
+    block = json.loads(body)["block"]  # PROFILES writes the labels as a flow list; the block spells them as a list
+    status, out = _post(page, "/api/qualify/preview", {"profile": "demo", "block": block})
+    assert status == 200 and out["nothing"] is True and out["title"] == "Nothing to change" and out["diff"] == ""
+    status, out = _post(page, "/api/qualify/preview", {"profile": "demo", "block": {**block, "question": "Is it a fit?"}})
+    assert status == 200 and not out.get("nothing") and "+      question: Is it a fit?" in out["diff"]
     assert (demo / "profiles.yaml").read_text() == PROFILES

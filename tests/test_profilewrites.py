@@ -258,3 +258,15 @@ def test_profilewrites_two_takers_of_one_stale_lock_never_both_win(home, monkeyp
         assert (lock.read_text(), os.stat(lock).st_ino) == before
         with pytest.raises(pw.Busy), pw.exclusive(home):
             pass
+
+
+def test_profilewrites_a_block_that_reads_the_same_is_nothing_to_change(home, pfile):
+    block, digest = pw.current("demo", home=home)  # spelt out by the loader: block lists, defaults filled in
+    out = pw.preview("demo", block, home=home)
+    assert out.nothing and out.code == 0 and out.diff == "" and out.after == out.before == digest
+    assert pw.apply("demo", block, home=home, now=NOW).record is None
+    reordered = {"labels": block["labels"], **{k: v for k, v in block.items() if k != "labels"}}
+    assert pw.preview("demo", reordered, home=home).nothing
+    assert pfile.read_bytes() == TEXT.encode("utf-8")  # byte for byte, comments and all
+    edited = pw.preview("demo", {**block, "question": block["question"] + " Now?"}, home=home)
+    assert not edited.nothing and edited.code == 2 and "+      question:" in edited.diff
