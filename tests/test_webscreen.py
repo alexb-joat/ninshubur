@@ -7,6 +7,7 @@ import json
 import threading
 import time
 
+import httpx
 import pytest
 
 from ninshubur import live, web, webscreen
@@ -157,6 +158,50 @@ def test_api_look_the_look_is_stopped_at_the_timeout(page, monkeypatch):
     run.thread.join(2)
     assert not run.thread.is_alive()
     assert live.HUB.viewers == 0, "the look's listener is gone with it"
+
+
+class _Hang(httpx.AsyncByteStream):
+    """A page that sends its first bytes, then nothing more until the reader gives up."""
+    async def __aiter__(self):
+        yield b'{"jobs": ['
+        await asyncio.sleep(60)
+        yield b"]}"
+
+
+def _look_lines(page) -> list[dict]:
+    log = page.site.home / "logs" / "fetch.jsonl"
+    return [json.loads(x) for x in log.read_text().splitlines() if '"look":true' in x]
+
+
+def test_api_look_a_look_stopped_at_the_timeout_still_counts_once(page, monkeypatch):
+    replay = replay_transport(SAMPLES)
+
+    async def hang(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/robots.txt":
+            return await replay.handle_async_request(request)
+        return httpx.Response(200, headers={"Content-Type": "application/json"}, stream=_Hang())
+    monkeypatch.setattr(webscreen, "look_network", lambda: (httpx.MockTransport(hang), replay_resolver))
+    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 1.0)
+    before = _look_lines(page)
+    t = time.time()
+    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+    run = wait_done(page)
+    assert run.cancelled and live_lines(page)[2][-1]["verdict"] == "failed"
+    added = _look_lines(page)[len(before):]
+    assert len(added) == 1, added  # one line, and no second one from the fetcher
+    assert added[0]["source"] == "acme-jobs" and added[0]["error"] == "cancelled" and added[0]["bytes"] == len(b'{"jobs": [')
+    status, _, body = page.post("/api/look", {"source": "acme-jobs"})
+    out = json.loads(body)
+    assert status == 409 and out["code"] == "rate_limit" and "one look per source per 10 min" in out["error"]
+    assert out["next_allowed"] == pytest.approx(t + webscreen.LOOK_EVERY_S, abs=3)
+
+
+def test_api_look_a_look_that_finishes_counts_once(page):
+    before = _look_lines(page)
+    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+    assert wait_done(page).exit == 0
+    added = _look_lines(page)[len(before):]
+    assert len(added) == 1 and added[0]["status"] == 200 and added[0]["error"] is None
 
 
 # --- GET /api/live -------------------------------------------------------------------------------

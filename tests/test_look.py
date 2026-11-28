@@ -126,6 +126,8 @@ def test_look_robots_refusal_is_shown_as_a_step(home):
     assert got[-1]["step"] == "done" and got[-1]["verdict"] == "refused"
     assert [c[1] for c in seen.calls] == ["/robots.txt"]  # the page itself was never asked for
     assert not (home / "ninshubur.db").exists()  # no database was made, and the robots answer was not stored
+    lines = (home / "logs" / "fetch.jsonl").read_text().splitlines()  # a refused look counts once, like any look
+    assert len(lines) == 1 and json.loads(lines[0])["look"] is True and json.loads(lines[0])["error"] == "refused:robots_disallow"
 
 
 def test_look_quarantined_paused_and_unknown_sources_are_refused(home):

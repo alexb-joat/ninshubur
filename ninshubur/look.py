@@ -136,6 +136,8 @@ async def look(home: Path, policy, cfg, conn: sqlite3.Connection, name: str, *, 
 async def _look(home, policy, cfg, conn, name, *, now, transport, resolve, sleep) -> int:
     t = now()
     fetcher = Fetcher(conn, policy, cfg, home, transport=transport, resolve=resolve, now=now, sleep=sleep, look=True)
+    pf: Preflight | None = None
+    error, detail = "error", None
     try:
         pf = preflight(home, cfg, conn, name, t, fetcher.looks)
         if pf.refusal:
@@ -145,7 +147,17 @@ async def _look(home, policy, cfg, conn, name, *, now, transport, resolve, sleep
         row = one(conn, "SELECT state FROM sources WHERE name=?", (name,))
         plan = adapter.plan(src, uj(row["state"]) if row else {}, t)[0]
         f = await fetcher.fetch(plan, src, adapter.spec, health=pf.health, review_due_at=src.review_due_at())
+        error = f.error or "error"
+    except BaseException as e:
+        cancelled = isinstance(e, (asyncio.CancelledError, KeyboardInterrupt))
+        error = "cancelled" if cancelled else "error"
+        detail = "stopped before it finished (a time limit or Ctrl-C)" if cancelled else type(e).__name__
+        raise
     finally:
+        # A look past its preflight leaves exactly one line in logs/fetch.jsonl, however it ends: the rate limit and the
+        # byte budget count that line. ``_record`` wrote it when the fetch ran to the end; this writes it otherwise.
+        if pf is not None and not pf.refusal:
+            fetcher.log_look(name, pf.url, t, error, detail)
         await fetcher.aclose()
     shown = plan.log_url or plan.url
     if f.error == STOPPED or (f.error or "").startswith("refused:"):

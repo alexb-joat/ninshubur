@@ -450,6 +450,8 @@ class Fetcher:
         self.robots = RobotsCache(conn, float(policy.get("fetch", "robots", "cache_s", default=86400)), now, persist=not look)
         self.fetch_log = JsonlLog(home / "logs" / "fetch.jsonl")
         self.looks = LookLedger(home / "logs" / "fetch.jsonl")
+        self.look_logged = False  # a look's one fetch-log line is written (by _record, or by log_look when it ended early)
+        self.received = 0         # page bytes received so far: what a look stopped mid-body is counted with
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
         self.hard_cap = min(HARD_CAP, int(policy.get("fetch", "max_body_bytes_hard", default=HARD_CAP)))
         self.ratio_max = float(policy.get("fetch", "decompression_ratio_max", default=100))
@@ -482,6 +484,17 @@ class Fetcher:
         """Bytes fetched in the last 24 h: the ledger, plus the looks, which are counted from the fetch log."""
         now = self.now()
         return ledger_sum(self.conn, "bytes", now - 86400) + self.looks.bytes_since(now - 86400, now)
+
+    def log_look(self, src_name: str, url: str | None, started: float, error: str, detail: str | None = None) -> None:
+        """The look's one fetch-log line, when it ended without ``_record`` writing it: refused inside the fetcher, stopped
+        by its time limit or failed. It counts like any look, in the rate limit and (bytes received so far) the budget."""
+        if not self.look or self.look_logged:
+            return
+        self.look_logged = True
+        self.fetch_log.write({"ts": now_iso(started), "source": src_name, "url": url, "status": None, "bytes": self.received,
+                              "changed": False, "duration_ms": int(max(0.0, self.now() - started) * 1000),
+                              "conditional": False, "boosted": False, "error": error,
+                              **({"detail": detail} if detail else {}), "look": True})
 
     def refuse(self, plan: FetchPlan, src_name: str, r: Refusal) -> Fetched:
         self.policy_log.write({"event": "refused_fetch", "source": src_name, "url": plan.log_url or plan.url,
@@ -730,6 +743,7 @@ class Fetcher:
             try:
                 async for raw_chunk in resp.aiter_raw():
                     for chunk in decoder.steps(raw_chunk):
+                        self.received += len(chunk)
                         raw = resp.num_bytes_downloaded
                         seen_total = total + len(chunk)
                         if raw and seen_total / max(raw, 1) > self.ratio_max and seen_total > 65536:
@@ -844,6 +858,7 @@ class Fetcher:
                                   "conditional": False, "boosted": False,
                                   "error": r.error or (",".join(detectors.codes(r.findings)) if r.findings else None),
                                   **({"detail": r.error_detail} if r.error_detail else {}), "look": True})
+            self.look_logged = True
             return
         changed = False
         if r.status == 200 and not r.findings and r.error is None:
