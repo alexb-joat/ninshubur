@@ -627,7 +627,7 @@ class Fetcher:
                     rr, crawl_delay = await self._robots_refusal(host, target, spec, src)  # a twin's own robots.txt governs it
                     if rr:
                         self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target,
-                                               "code": rr.code, "reason": rr.reason})
+                                               "code": rr.code, "reason": rr.reason, **({"look": True} if self.look else {})})
                         result.error = f"refused:{rr.code}"
                         break
                 url = target

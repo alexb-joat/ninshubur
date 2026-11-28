@@ -245,3 +245,16 @@ def test_look_ledger_reads_only_the_end_of_a_long_fetch_log(tmp_path, monkeypatc
     with real_open(log, "a") as f:  # later reads take only what was appended
         f.write(json.dumps({"ts": iso(now), "source": "src-9", "bytes": 7, "look": True}, separators=(",", ":")) + "\n")
     assert ledger.last("src-9", now + 1) == int(now) and sum(read) < 200
+
+
+def test_look_a_redirect_robots_refuses_is_logged_as_a_look(home):
+    write_config(home, GREENHOUSE)
+    r = routes(robots="User-agent: *\nDisallow: /v1/moved\n")
+    r[("boards-api.greenhouse.io", JOBS)] = {"status": 301, "headers": {"Location": "/v1/moved"}}
+    code, got, seen = run_look(home, r)
+    assert code == 2 and got[-1]["step"] == "done" and got[-1]["verdict"] == "refused"
+    assert "/v1/moved" not in [c[1] for c in seen.calls]  # the target was never asked for
+    refused = [json.loads(x) for x in (home / "logs" / "policy.jsonl").read_text().splitlines() if '"refused_fetch"' in x]
+    assert len(refused) == 1 and refused[0]["code"] == "robots_disallow" and refused[0]["look"] is True
+    lines = [json.loads(x) for x in (home / "logs" / "fetch.jsonl").read_text().splitlines()]
+    assert len(lines) == 1 and lines[0]["look"] is True and lines[0]["error"] == "refused:robots_disallow"
