@@ -5,7 +5,9 @@
   <img alt="Ninshubur: trusted sources in, declared fields out, timed suggestions" src="docs/img/banner-light.svg" width="720">
 </picture>
 
-**A policy-first crawler for public sources.** Ninshubur reads only the sources a person has admitted, keeps only the fields each source declared, and turns what it finds (conferences, public service requests, hiring postings, provider status) into timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile, a short YAML file of keywords, titles and companies: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
+**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored, and hostile input quarantined while the last good data keeps serving.**
+
+What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 
 [![ci](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml)
 [![codeql](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml)
@@ -15,13 +17,25 @@
 ![network](https://img.shields.io/badge/fetches-admitted%20sources%20only-5fd6ae)
 [![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
-[Quick start](#quick-start) &nbsp;·&nbsp; [How a team uses it](#how-a-team-uses-it) &nbsp;·&nbsp; [Layout](#layout) &nbsp;·&nbsp; [What it will not do](#what-it-will-not-do) &nbsp;·&nbsp; [Operator guide](docs/USAGE.md)
+[Quick start](#quick-start) &nbsp;·&nbsp; [How a team uses it](#how-a-team-uses-it) &nbsp;·&nbsp; [Layout](#layout) &nbsp;·&nbsp; [What it will not do](#what-it-will-not-do) &nbsp;·&nbsp; [Operator guide](docs/USAGE.md) &nbsp;·&nbsp; [A live run, 27 Nov 2026](docs/live-run-2026-11-27.md)
 
 <sub><i>Ninshubur (𒀭𒎏𒋚): the Sumerian messenger who carried word between realms and did exactly what was asked, nothing more.<br>Here it carries what reviewed sources say, and acts on nothing by itself.</i></sub>
 
 </div>
 
 <br>
+
+**Measured: not yet as a filter.** Ninshubur's one model step (`ninshubur qualify`, run by hand) was checked against one person's labels. With the pre-registered prompt, the best Claude model (Opus 5.5) agreed with the labeller on 67 of 100 companies, against 68 for a rater that always says "no" (gap -1.0 points, 95% interval -11.0 to +9.0): not shown better. It found 7 of the 11 companies that person would say yes to, but also said yes to many they wouldn't, at $0.0075 per company assessed at list price. The method, a second sample and the limits are in [docs/case-study.md](docs/case-study.md).
+
+<!-- screenshot: crawler screen (brief D) -->
+
+**Try it offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
+
+```bash
+export NINSHUBUR_HOME=$(mktemp -d) NINSHUBUR_CONFIG=config.example.yaml NINSHUBUR_PROFILES=profiles.example.yaml
+ninshubur run --replay tests/samples   # the real pipeline on the shipped samples, no network
+ninshubur suggest --top 3              # ranked suggestions with value, cost and evidence
+```
 
 ## What it looks like
 
