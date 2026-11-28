@@ -256,3 +256,5 @@ POST_ROUTES.update({"/api/stop": _locked(stop_route), "/api/resume": _locked(res
                     "/api/breaker": _locked(breaker_route), "/api/settings": _locked(settings_route), "/api/settings/undo": _locked(undo_route)})
 
 from . import webscreen  # noqa: E402,F401 - the Crawler screen's routes, /api/look and /api/live
+# Page routes kept in their own modules register themselves when imported: the prompt editor and Try it, the Results view.
+from . import results, tryit  # noqa: E402,F401

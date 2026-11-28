@@ -10,8 +10,12 @@
 <title>Ninshubur</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/panels.css">
 <script src="/static/app.js" defer></script>
 <script src="/static/writes.js" defer></script>
+<script src="/static/panels.js" defer></script>
+<script src="/static/prompts.js" defer></script>
+<script src="/static/results.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
@@ -19,6 +23,7 @@
   <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect class="lg-bg" x="2" y="2" width="28" height="28" rx="8"/><path class="lg-fg" d="M9 21l4-10 3 7 2-4 5 7"/></svg><div><span>Ninshubur</span><small>this machine · v{{version}}</small></div></div>
 </header>
 <div class="sub" id="sub">
+  <nav class="pages" id="pages" aria-label="Pages"></nav>
   <span class="crumb" id="crumb" hidden><a id="crumb-parent" target="_top" href="#">Nodes</a> › <b>Ninshubur</b></span>
   <span class="st unk chip unk" id="pill-crawler">crawler: reading…</span>
   <span class="st unk chip unk" id="pill-explorer">explorer: reading…</span>
@@ -84,6 +89,8 @@
   <h2 id="s5-h"><span class="code">S5</span><span id="s5-title">Rules · settings</span></h2>
   <div id="s5-body"><p class="empty">Reading the settings…</p></div>
 </section>
+<section class="pg" id="pg-prompts" data-page="prompts" data-label="Prompts" aria-label="Prompts" hidden></section>
+<section class="pg" id="pg-results" data-page="results" data-label="Results" aria-label="Results" hidden></section>
 </main>
 <p class="foot" id="foot">Numbers are this machine's, read from its own data folder. This page changes nothing until you press a button and confirm.</p>
 <dialog id="dlg" aria-labelledby="dlg-h"><h3 id="dlg-h"></h3><div id="dlg-body"></div><div class="acts" id="dlg-acts"></div></dialog>

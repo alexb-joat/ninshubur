@@ -443,6 +443,7 @@
       ' · this machine only. Numbers come from this data folder; where one cannot be read the page says so.');
     if (window.NinshuburWrites) window.NinshuburWrites.after(d);
     if (window.NinshuburScreen) window.NinshuburScreen.after(d); // the Crawler screen: sources, next fetch, time zone
+    document.dispatchEvent(new CustomEvent('ninshubur:state'));  // the Prompts page redraws its read-only guardrails
   }
 
   function failed(text) {
