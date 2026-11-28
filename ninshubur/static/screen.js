@@ -5,7 +5,7 @@
 'use strict';
 (() => {
   const P = window.NinshuburPage;
-  const root = document.getElementById('crawler');
+  const root = document.getElementById('pg-crawler');
   if (!P || !root) return;
   const { h, put, st } = P;
   const $ = (id) => document.getElementById(id);
