@@ -365,8 +365,8 @@ def qualify_preview_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.refusals:
         return _refuse("; ".join(r[:300] for r in out.refusals), 422, refusals=[r[:300] for r in out.refusals])
     if out.nothing:
-        return _ok("Nothing to change", ["The file already holds exactly this block."], written=False, nothing=True,
-                   **_write_answer(out, "Nothing to change"))
+        return 200, {"written": False, "nothing": True, "lines": ["The file already holds exactly this block."],
+                     **_write_answer(out, "Nothing to change")}
     lines = [f"Rewrites only the qualify: block of {name} in {out.path.name if out.path else 'profiles.yaml'}; every other line stays.",
              "Nothing is written yet. Every change can be undone."]
     return 200, {"written": False, "lines": lines, **_write_answer(out, f"Change the question of {name}?")}

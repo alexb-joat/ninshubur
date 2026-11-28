@@ -382,3 +382,15 @@ def test_tryit_agrees_reads_the_first_label_as_yes():
     assert tryit.agrees("fit", "fit", "accepted") is True and tryit.agrees("unsure", "fit", "accepted") is False
     assert tryit.agrees("not_fit", "fit", "dismissed") is True and tryit.agrees("fit", "fit", "dismissed") is False
     assert tryit.agrees("fit", "fit", None) is None and tryit.agrees(None, "fit", "accepted") is None
+
+
+def test_tryit_previewing_the_unchanged_question_says_nothing_to_change(page, demo):
+    _, out = _post(page, "/api/qualify/preview", {"profile": "demo", "block": BLOCK})
+    status, _ = _post(page, "/api/qualify", {"profile": "demo", "block": BLOCK, "confirm": True, "expect": out["before"]})
+    saved = (demo / "profiles.yaml").read_text()
+    assert status == 200 and "two-week platform pilot" in saved
+    for path in ("/api/qualify/preview", "/api/qualify"):  # /api/qualify without confirm answers with the preview
+        status, out = _post(page, path, {"profile": "demo", "block": BLOCK})
+        assert status == 200 and out["written"] is False and out["nothing"] is True and out["title"] == "Nothing to change"
+        assert out["lines"] == ["The file already holds exactly this block."] and out["diff"] == ""
+    assert (demo / "profiles.yaml").read_text() == saved
