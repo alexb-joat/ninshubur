@@ -384,8 +384,9 @@ def qualify_route(site: Site, body: dict) -> tuple[int, dict]:
     try:
         with profilewrites.exclusive(site.home):
             out = profilewrites.apply(name, body.get("block"), home=site.home, expect=expect, now=site.now())
-    except profilewrites.Busy:
-        return _refuse("another change to profiles.yaml is being written; nothing was written. Try again in a moment")
+    except profilewrites.Busy as busy:
+        return _refuse(f"another change to profiles.yaml is being written (it holds {busy}); nothing was written. "
+                       "Try again in a moment")
     if out.refusals:
         stale = any("changed since" in r or "changed while" in r for r in out.refusals)
         return _refuse("; ".join(r[:300] for r in out.refusals), 409 if stale else 422, refusals=[r[:300] for r in out.refusals])
@@ -404,8 +405,9 @@ def qualify_undo_route(site: Site, body: dict) -> tuple[int, dict]:
     try:
         with profilewrites.exclusive(site.home):
             out = profilewrites.undo(home=site.home, write=_confirmed(body), now=site.now())
-    except profilewrites.Busy:
-        return _refuse("another change to profiles.yaml is being written; nothing was written. Try again in a moment")
+    except profilewrites.Busy as busy:
+        return _refuse(f"another change to profiles.yaml is being written (it holds {busy}); nothing was written. "
+                       "Try again in a moment")
     if out.refusals:
         return _refuse("; ".join(r[:300] for r in out.refusals), 409, refusals=[r[:300] for r in out.refusals])
     if out.error:

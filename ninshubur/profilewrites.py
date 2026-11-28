@@ -24,6 +24,9 @@ import contextlib
 import difflib
 import hashlib
 import os
+import re
+import secrets
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,10 +42,11 @@ from .settings import _append_audit
 AUDIT = "logs/profiles.jsonl"
 BACKUPS = "backups/profiles"
 LOCK = "profiles.lock"
+LOCK_STALE_S = 600  # a write takes milliseconds: a lock this old was left by a process that hung or died
 
 
 class Busy(Exception):
-    """Another profile write holds the lock file (or one was left behind)."""
+    """Another profile write holds the lock file. The message is the lock file's path."""
 
 
 @dataclass
@@ -316,19 +320,75 @@ def preview(profile: str, block: Any, *, home: Path | None = None, path: Path | 
 # --- writing ---------------------------------------------------------------------------------------
 @contextlib.contextmanager
 def exclusive(home: Path) -> Iterator[None]:
-    """Hold ``profiles.lock`` (O_EXCL, mode 0600) while a write reads, numbers its line and writes. Raises Busy."""
+    """Hold ``profiles.lock`` (O_EXCL, mode 0600) while a write reads, numbers its line and writes. Raises Busy.
+
+    A lock left behind (its process is gone, or it is older than ``LOCK_STALE_S``) is taken over, so a killed server or a
+    power cut can't refuse every later save and undo."""
     lock = home / LOCK
     lock.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
-        raise Busy(str(lock)) from None
+        st = _stale_lock(lock, time.time())
+        if st is None or not _take_over(lock, st):
+            raise Busy(str(lock)) from None
+        try:  # the stale file is gone; O_EXCL still decides between two takers, so only one of them gets here
+            fd = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            raise Busy(str(lock)) from None
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(f"pid {os.getpid()}\n")
         yield
     finally:
         lock.unlink(missing_ok=True)
+
+
+def _alive(pid: int) -> bool:
+    """False only when no process has this pid. On Windows os.kill(pid, 0) would end the process, so the age bound decides."""
+    if os.name == "nt":
+        return True
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # it exists, and belongs to someone else
+    return True
+
+
+def _stale_lock(lock: Path, now: float) -> os.stat_result | None:
+    """The lock file's stat when it was left behind: the pid it names is gone, or it is older than LOCK_STALE_S."""
+    try:
+        st = os.stat(lock)
+        text = lock.read_text(encoding="utf-8", errors="replace")[:64]
+    except OSError:
+        return None
+    m = re.fullmatch(r"pid (\d+)\s*", text)
+    return st if now - st.st_mtime > LOCK_STALE_S or (m is not None and not _alive(int(m.group(1)))) else None
+
+
+def _take_over(lock: Path, st: os.stat_result) -> bool:
+    """Move a stale lock aside. True when the file moved is the one judged stale: of two takers only one can move it, and
+    one that finds it moved a lock taken in the meantime puts it back (never over another) and gives way."""
+    grave = lock.with_name(f"{lock.name}.stale-{os.getpid()}-{secrets.token_hex(4)}")
+    try:
+        os.rename(lock, grave)
+    except OSError:
+        return False  # gone: another taker moved it first
+    try:
+        moved = os.stat(grave)
+        if (moved.st_ino, moved.st_mtime_ns) == (st.st_ino, st.st_mtime_ns):
+            return True
+        try:
+            os.link(grave, lock)
+        except OSError:
+            pass
+        return False
+    finally:
+        grave.unlink(missing_ok=True)
 
 
 def read_audit(home: Path) -> list[dict]:

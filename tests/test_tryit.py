@@ -4,6 +4,7 @@ The model is a mock transport; nothing here needs a model or the network."""
 from __future__ import annotations
 
 import json
+import os
 
 import httpx
 import pytest
@@ -394,3 +395,11 @@ def test_tryit_previewing_the_unchanged_question_says_nothing_to_change(page, de
         assert status == 200 and out["written"] is False and out["nothing"] is True and out["title"] == "Nothing to change"
         assert out["lines"] == ["The file already holds exactly this block."] and out["diff"] == ""
     assert (demo / "profiles.yaml").read_text() == saved
+
+
+def test_tryit_a_save_refused_by_a_live_lock_names_the_lock_file(page, demo):
+    _, out = _post(page, "/api/qualify/preview", {"profile": "demo", "block": BLOCK})
+    (demo / pw.LOCK).write_text(f"pid {os.getpid()}\n")  # a write in progress, in a process that is alive
+    status, refused = _post(page, "/api/qualify", {"profile": "demo", "block": BLOCK, "confirm": True, "expect": out["before"]})
+    assert status == 409 and str(demo / pw.LOCK) in refused["error"] and "Try again in a moment" in refused["error"]
+    assert (demo / "profiles.yaml").read_text() == PROFILES

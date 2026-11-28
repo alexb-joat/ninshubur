@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
+import time
 
 import pytest
 
@@ -207,3 +210,50 @@ def test_profilewrites_lock_refuses_a_second_writer(home):
     with pw.exclusive(home), pytest.raises(pw.Busy), pw.exclusive(home):
         pass
     assert not (home / pw.LOCK).exists()
+
+
+def _dead_pid() -> int:
+    p = subprocess.Popen([sys.executable, "-c", "pass"])  # noqa: S603 - this interpreter, no shell
+    p.wait()
+    return p.pid
+
+
+@pytest.mark.skipif(os.name == "nt", reason="os.kill(pid, 0) ends a process on Windows: there only the age bound decides")
+def test_profilewrites_a_lock_left_by_a_dead_process_is_taken_over(home):
+    lock = home / pw.LOCK
+    lock.write_text(f"pid {_dead_pid()}\n")
+    with pw.exclusive(home):
+        assert lock.read_text() == f"pid {os.getpid()}\n"
+    assert not lock.exists() and list(home.glob("profiles.lock*")) == []  # nothing left aside either
+
+
+def test_profilewrites_a_lock_older_than_ten_minutes_is_taken_over(home):
+    lock = home / pw.LOCK
+    lock.write_text(f"pid {os.getpid()}\n")  # alive, but hung: no write takes ten minutes
+    old = time.time() - pw.LOCK_STALE_S - 5
+    os.utime(lock, (old, old))
+    with pw.exclusive(home):
+        assert lock.read_text() == f"pid {os.getpid()}\n" and lock.stat().st_mtime > old + 60
+    assert not lock.exists()
+
+
+def test_profilewrites_a_lock_held_by_a_live_process_is_refused_and_named(home):
+    lock = home / pw.LOCK
+    lock.write_text(f"pid {os.getpid()}\n")
+    with pytest.raises(pw.Busy) as busy, pw.exclusive(home):
+        pass
+    assert str(busy.value) == str(lock) and lock.read_text() == f"pid {os.getpid()}\n"
+
+
+def test_profilewrites_two_takers_of_one_stale_lock_never_both_win(home, monkeypatch):
+    lock = home / pw.LOCK
+    lock.write_text("pid 0\n")
+    st = os.stat(lock)
+    assert pw._take_over(lock, st) is True and not lock.exists()
+    assert pw._take_over(lock, st) is False  # the second taker finds it gone
+    with pw.exclusive(home):  # the first taker's lock, taken with O_EXCL
+        before = lock.read_text(), os.stat(lock).st_ino
+        assert pw._take_over(lock, st) is False, "a live lock that replaced the stale one is put back, not taken"
+        assert (lock.read_text(), os.stat(lock).st_ino) == before
+        with pytest.raises(pw.Busy), pw.exclusive(home):
+            pass
