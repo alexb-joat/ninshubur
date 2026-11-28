@@ -308,7 +308,7 @@ def test_a_crawled_script_string_arrives_as_data_and_never_as_a_tag(page, data):
 
 
 def test_the_pages_script_never_builds_markup_from_a_string():
-    for name in ("app.js", "writes.js"):
+    for name in ("app.js", "writes.js", "screen.js"):
         js = (STATIC / name).read_text(encoding="utf-8")
         code = re.sub(r"/\*.*?\*/|(?<!:)//[^\n]*", "", js, flags=re.S)  # comments may name what is banned
         code = code.replace("k === 'style' || k === 'innerHTML' || k === 'outerHTML'", "")  # the one helper line that refuses them

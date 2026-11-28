@@ -15,7 +15,7 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 from . import detectors
-from .live import FIELD_EVENTS_MAX, HUB
+from .live import FIELD_EVENTS_MAX, HUB, taint_detail
 from .policy import check_url
 
 FIVE_YEARS = 5 * 365.25 * 86400
@@ -520,17 +520,21 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
             raw = _walk(rec, spec.get("path")) if spec.get("path") else rec.get(name)
             p.checked += 1
             spec = {**spec, "_name": name}
+            before = len(taint)
             clean, ok = _coerce(raw, spec, now, allowlisted_hosts=allowlisted_hosts, taint_findings=taint, det=det)
             if live and shown < FIELD_EVENTS_MAX and (raw is not None or name in required):
                 shown += 1
                 where = _where(root, at, spec.get("path") or name)
+                extra = {"record": _where(root, at, None)}  # the screen ties fields to their record, and tells undeclared keys
+                if len(taint) > before:
+                    extra.update(taint_detail(raw, taint[before:]))
                 if not ok:
-                    HUB.emit("field", verdict="dropped", reason=_why(raw, spec), name=name, where=where)
+                    HUB.emit("field", verdict="dropped", reason=_why(raw, spec), name=name, where=where, **extra)
                 elif clean is None:
                     HUB.emit("field", verdict="dropped", reason="missing" + (" (required)" if name in required else ""),
-                             name=name, where=where)
+                             name=name, where=where, **extra)
                 else:
-                    HUB.emit("field", verdict="kept", name=name, where=where, value=str(clean)[:200])
+                    HUB.emit("field", verdict="kept", name=name, where=where, value=str(clean)[:200], **extra)
                 if shown == FIELD_EVENTS_MAX:
                     HUB.emit("field", verdict="capped", reason=f"the first {FIELD_EVENTS_MAX} field events are shown")
             if not ok:

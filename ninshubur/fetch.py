@@ -39,6 +39,7 @@ ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
 REDIRECT_CODES = {301, 302, 303, 307, 308}
+HEADERS_AT = "ninshubur_headers_at"  # set on a response while someone watches: when its headers arrived
 DECODE_STEP = 65_536  # most bytes one gzip step may produce: a bomb is caught 64 KB past the cap, not 64 MB
 BREAKER_ERRORS = 5
 BREAKER_WINDOW_S = 600
@@ -73,6 +74,21 @@ def reachable(host: str) -> bool:
         except OSError:
             continue
     return False
+
+
+def _ms(seconds: float) -> int:
+    return max(0, int(round(seconds * 1000)))
+
+
+def _timing(resp, t_req: float, t_sent: float, t_end: float) -> dict:
+    """Where a response's time went, for the Crawler screen: ``pause_ms`` waiting for this host's polite slot (crawl
+    delay, one request at a time), ``wait_ms`` from sending until the server's headers arrived, ``recv_ms`` reading the body."""
+    out = {"pause_ms": _ms(t_sent - t_req)}
+    at = resp.extensions.get(HEADERS_AT) if resp is not None else None
+    if isinstance(at, (int, float)):
+        out["wait_ms"] = _ms(at - t_sent)
+        out["recv_ms"] = _ms(t_end - at)
+    return out
 
 
 def root_cause(e: BaseException) -> str:
@@ -512,8 +528,11 @@ class Fetcher:
                 HUB.emit("request", source=src.name, url=shown, verdict="sent", method=plan.method, conditional=conditional,
                          hop=hops)
             t_req = self.now()
+            t_sent = t_req
             try:
                 async with self.gate.slot(host, spec.min_delay_s, crawl_delay):
+                    if HUB.on:  # the screen splits the time: the polite pause before sending, then the server's part
+                        t_sent = self.now()
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected)
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
@@ -523,7 +542,7 @@ class Fetcher:
                 result.error_detail = root_cause(e)
                 if HUB.on:
                     HUB.emit("response", source=src.name, url=shown, ms=int((self.now() - t_req) * 1000), verdict="error",
-                             reason=result.error_detail)
+                             reason=result.error_detail, pause_ms=_ms(t_sent - t_req))
                 if isinstance(e, FetchStopped):  # stopped between the check above and the request: not the host's fault
                     result.error = STOPPED
                     break
@@ -532,9 +551,11 @@ class Fetcher:
                 self.gate.note_error(host)
                 break
             if HUB.on:
+                t_end = self.now()
                 HUB.emit("response", source=src.name, url=shown, status=resp.status_code if resp is not None else None,
-                         nbytes=len(body), ms=int((self.now() - t_req) * 1000),
-                         verdict="redirect" if resp is not None and resp.status_code in REDIRECT_CODES else "ok")
+                         nbytes=len(body), ms=int((t_end - t_req) * 1000),
+                         verdict="redirect" if resp is not None and resp.status_code in REDIRECT_CODES else "ok",
+                         **_timing(resp, t_req, t_sent, t_end))
             if err:
                 result.findings.append(err)
                 result.status = resp.status_code if resp is not None else None
@@ -657,6 +678,8 @@ class Fetcher:
                       expected: str | None = None, truncate: bool = False):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
+        if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
+            resp.extensions[HEADERS_AT] = self.now()
         chunks: list[bytes] = []
         total = 0
         stop = False

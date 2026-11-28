@@ -61,6 +61,43 @@ def clean_url(url: str | None) -> str | None:
     return f"{sp.scheme}://{host}{port}{sp.path}{query}"[:2048]
 
 
+MARKS_MAX = 3  # marked spans per field
+MARK_CHARS = 120
+#: The detector patterns whose match is the span to mark; codes whose finding carries the span as its detail are below.
+_MARK_PATTERNS = {"prompt_injection": "_INJECTION", "active_html": "_HTML_ACTIVE", "shell_fragment": "_SHELL",
+                  "private_key": "_PRIVATE_KEY", "api_key_like": "_API_KEY"}
+_MARK_DETAIL = {"mixed_script", "url_ip_literal", "url_punycode", "url_userinfo"}
+
+
+def taint_detail(raw, found) -> dict:
+    """What one field's text set off, for its ``field`` event: ``taint``, the codes, and, while a viewer takes the page
+    text, ``marks``: the parts of that text that matched, so the screen can mark the span itself. The marks are cut from
+    the same text the viewer already gets in the ``page`` event, and like it they go nowhere else."""
+    codes = list(dict.fromkeys(f.code for f in found))
+    out: dict = {"taint": codes}
+    if not HUB.wants_page or not isinstance(raw, str):
+        return out
+    from . import detectors
+    marks: list[str] = []
+    for f in found:
+        hit = None
+        pattern = getattr(detectors, _MARK_PATTERNS.get(f.code, ""), None)
+        if pattern is not None:
+            m = pattern.search(raw)
+            hit = m.group(0) if m else None
+        elif f.code in _MARK_DETAIL and f.detail:
+            hit = f.detail
+        elif f.code == "lookalike_host" and f.detail:
+            hit = f.detail.split(" ~ ")[0]
+        if hit and hit in raw and hit[:MARK_CHARS] not in marks:
+            marks.append(hit[:MARK_CHARS])
+        if len(marks) >= MARKS_MAX:
+            break
+    if marks:
+        out["marks"] = marks
+    return out
+
+
 def encode(ev: dict) -> bytes:
     """One event as one line of JSON that stays data wherever it lands: every non-ASCII character, control character and
     bidi override is a ``\\u`` escape, and so are ``<``, ``>`` and ``&``. A crawled ``<script>`` or an ESC sequence can't

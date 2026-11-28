@@ -442,6 +442,7 @@
     put($('foot'), 'Read ' + hhmm(d.generated_at) + ' (' + TZ + ') · refreshes every ' + REFRESH_MS / 1000 + ' s while this tab is open · Ninshubur v' + d.version +
       ' · this machine only. Numbers come from this data folder; where one cannot be read the page says so.');
     if (window.NinshuburWrites) window.NinshuburWrites.after(d);
+    if (window.NinshuburScreen) window.NinshuburScreen.after(d); // the Crawler screen: sources, next fetch, time zone
   }
 
   function failed(text) {

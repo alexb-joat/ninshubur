@@ -11,24 +11,27 @@ and a short while after.
 while one runs (from its first line, so a page that asks a moment late misses nothing), otherwise the events of the
 daemon's live socket (``<data home>/run/live.sock``), otherwise one ``{"step": "idle", "reason": ...}`` line. It needs the
 page's token in the ``X-Ninshubur-Token`` header (``fetch()`` can send one, ``EventSource`` cannot), and a request that
-names another origin is refused. Page text is relayed as the JSON strings the crawler wrote; nothing here parses or
-renders it, and nothing here writes it anywhere.
+names another origin is refused. ``?since=<ts>`` names the last event the page already has: a finished look whose
+last event is that old is not sent again, so a page that reconnects goes back to the daemon's feed. Page text is relayed
+as the JSON strings the crawler wrote; nothing here parses or renders it, and nothing here writes it anywhere.
 """
 from __future__ import annotations
 
 import asyncio
+import math
 import socket
 import threading
 import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from . import control, live
 from .config import load_config
 from .look import LOOK_EVERY_S, look, open_db, preflight
 from .policy import Policy
-from .web import GET_ROUTES, POST_ROUTES, Site
+from .web import GET_ROUTES, JS, POST_ROUTES, STATIC, Site
 from .webstate import ALIVE_MIN_S, ALIVE_TICKS
 from .webwrites import _config, _confirmed, _ok, _one_line, _refuse, _stamp
 
@@ -66,6 +69,7 @@ class LookRun:
         self.ended: float | None = None
         self.exit: int | None = None
         self.cancelled = False
+        self.last_ts: float | None = None  # the time stamp of its last event: a page that saw it isn't sent the look again
         self.lines: list[bytes] = []
         self.cond = threading.Condition()
         self.thread = threading.Thread(target=self._work, args=(home, timeout, runner or run_look), daemon=True,
@@ -80,6 +84,7 @@ class LookRun:
     def _sink(self, ev: dict) -> None:
         line = live.encode(ev)
         if len(line) <= MAX_LINE:
+            self.last_ts = ev.get("ts")
             self._add(line)
 
     def _work(self, home: Path, timeout: float, runner) -> None:
@@ -96,7 +101,9 @@ class LookRun:
         finally:
             live.HUB.unsubscribe(sid)
         if why:
-            self._add(live.encode({"step": "done", "source": self.source, "verdict": "failed", "look": True, "reason": why}))
+            self.last_ts = round(time.time(), 3)
+            self._add(live.encode({"step": "done", "ts": self.last_ts, "source": self.source, "verdict": "failed",
+                                   "look": True, "reason": why}))
         with self.cond:
             self.exit = code
             self.ended = time.time()
@@ -104,6 +111,10 @@ class LookRun:
 
     def alive(self, now: float) -> bool:
         return self.ended is None or now - self.ended < LINGER_S
+
+    def seen_by(self, since: float | None) -> bool:
+        """True when the look has ended and a page that read up to ``since`` already has its last event."""
+        return self.ended is not None and since is not None and self.last_ts is not None and since >= self.last_ts
 
     def follow(self, timeout: float):
         """Every line from the first, then each new one as it comes, until the look has ended. Yields b"" after
@@ -226,6 +237,16 @@ def _relay_socket(request, path: Path) -> None:
         s.close()
 
 
+def _since(request) -> float | None:
+    """``?since=<ts>``: the time stamp of the last event the page has. A finished look it has already seen is skipped."""
+    raw = parse_qs(urlsplit(request.path).query).get("since", [""])[0][:32]
+    try:
+        v = float(raw)
+    except ValueError:
+        return None
+    return v if math.isfinite(v) else None
+
+
 def live_route(site: Site, request) -> tuple[int, dict] | None:
     origin = request.headers.get("Origin")
     if origin is not None and origin not in site.allowed_origins:
@@ -233,6 +254,8 @@ def live_route(site: Site, request) -> tuple[int, dict] | None:
     if not request.has_token():
         return 403, {"error": "missing or wrong token: reload the page"}
     run = _looks(site).current(time.time())
+    if run is not None and run.seen_by(_since(request)):
+        run = None
     if not request.begin_stream(NDJSON):
         return None
     if run is not None:
@@ -254,3 +277,6 @@ def live_route(site: Site, request) -> tuple[int, dict] | None:
 
 POST_ROUTES["/api/look"] = look_route
 GET_ROUTES["/api/live"] = live_route
+# The panel's files; web.Site reads STATIC after this module is imported, so they are served like app.js.
+STATIC["/static/screen.js"] = ("screen.js", JS)
+STATIC["/static/screen.css"] = ("screen.css", "text/css; charset=utf-8")

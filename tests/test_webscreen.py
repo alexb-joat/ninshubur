@@ -42,11 +42,11 @@ def sleeper(started: list | None = None, cancelled: list | None = None, first: d
     return run
 
 
-def live_lines(page, *, token="auto", origin=None, host=None):  # noqa: S107 - "auto" means the page's own token
+def live_lines(page, *, token="auto", origin=None, host=None, path="/api/live"):  # noqa: S107 - "auto": the page's own token
     headers = {} if token is None else {web.TOKEN_HEADER: page.site.token if token == "auto" else token}
     if origin:
         headers["Origin"] = origin
-    status, hdrs, body = page.call("GET", "/api/live", headers=headers, host=host)
+    status, hdrs, body = page.call("GET", path, headers=headers, host=host)
     if status != 200:
         return status, hdrs, json.loads(body)
     return status, hdrs, [json.loads(x) for x in body.splitlines() if x.strip()]
@@ -109,6 +109,27 @@ def test_api_look_confirm_streams_the_looks_events_on_api_live(page):
     # a page that asks a moment after the look ended still gets all of it
     assert [e["step"] for e in live_lines(page)[2]] == steps
 
+
+
+def test_api_live_a_page_that_saw_the_whole_look_is_not_sent_it_again(page):
+    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+    events = live_lines(page)[2]
+    assert events[-1]["step"] == "done"
+    wait_done(page)
+    last = events[-1]["ts"]
+    again = live_lines(page, path=f"/api/live?since={last}")[2]
+    assert [e["step"] for e in again] == ["idle"], "the look ended and the page has its last line: on to the daemon"
+    assert [e["step"] for e in live_lines(page, path=f"/api/live?since={last - 0.5}")[2]] == [e["step"] for e in events]
+    for junk in ("nan", "inf", "x" * 100, ""):
+        assert live_lines(page, path=f"/api/live?since={junk}")[2][-1]["step"] == "done", junk
+
+
+def test_api_live_the_screens_script_is_served(page):
+    status, headers, body = page.get("/static/screen.js")
+    assert status == 200 and headers["content-type"].startswith("text/javascript")
+    assert body == (web.resources.files("ninshubur") / "static" / "screen.js").read_bytes()
+    status, headers, _ = page.get("/static/screen.css")
+    assert status == 200 and headers["content-type"].startswith("text/css")
 
 def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
     monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 3)
