@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
+import os
 import socket
 import sqlite3
 import time
@@ -18,6 +20,7 @@ import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -27,7 +30,8 @@ from . import detectors
 from .adapters.base import AdapterSpec, Fetched, FetchPlan
 from .config import Config, SourceConfig
 from .db import ledger_add, ledger_sum
-from .logs import JsonlLog
+from .live import HUB
+from .logs import JsonlLog, now_iso
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
@@ -35,6 +39,7 @@ ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
 REDIRECT_CODES = {301, 302, 303, 307, 308}
+HEADERS_AT = "ninshubur_headers_at"  # set on a response while someone watches: when its headers arrived
 DECODE_STEP = 65_536  # most bytes one gzip step may produce: a bomb is caught 64 KB past the cap, not 64 MB
 BREAKER_ERRORS = 5
 BREAKER_WINDOW_S = 600
@@ -69,6 +74,21 @@ def reachable(host: str) -> bool:
         except OSError:
             continue
     return False
+
+
+def _ms(seconds: float) -> int:
+    return max(0, int(round(seconds * 1000)))
+
+
+def _timing(resp, t_req: float, t_sent: float, t_end: float) -> dict:
+    """Where a response's time went, for the Crawler screen: ``pause_ms`` waiting for this host's polite slot (crawl
+    delay, one request at a time), ``wait_ms`` from sending until the server's headers arrived, ``recv_ms`` reading the body."""
+    out = {"pause_ms": _ms(t_sent - t_req)}
+    at = resp.extensions.get(HEADERS_AT) if resp is not None else None
+    if isinstance(at, (int, float)):
+        out["wait_ms"] = _ms(at - t_sent)
+        out["recv_ms"] = _ms(t_end - at)
+    return out
 
 
 def root_cause(e: BaseException) -> str:
@@ -269,13 +289,18 @@ class HostGate:
 
 
 class RobotsCache:
-    def __init__(self, conn: sqlite3.Connection, ttl_s: float, now: Callable[[], float] = time.time):
+    """robots.txt answers per host. ``persist=False`` (a look) keeps new answers in memory: the database is only read."""
+
+    def __init__(self, conn: sqlite3.Connection, ttl_s: float, now: Callable[[], float] = time.time, *, persist: bool = True):
         self.conn = conn
         self.ttl = ttl_s
         self.now = now
+        self.persist = persist
+        self.memory: dict[str, dict] = {}
 
     def cached(self, host: str) -> dict | None:
-        r = self.conn.execute("SELECT body, fetched_at, status, crawl_delay FROM robots WHERE host=?", (host,)).fetchone()
+        r = self.memory.get(host) or self.conn.execute(
+            "SELECT body, fetched_at, status, crawl_delay FROM robots WHERE host=?", (host,)).fetchone()
         if r is None:
             return None
         ttl = min(self.ttl, ROBOTS_UNREACHABLE_TTL_S) if self.unreachable(r["status"]) else self.ttl
@@ -289,6 +314,9 @@ class RobotsCache:
         return status is None or status >= 500 or 300 <= status < 400
 
     def store(self, host: str, body: str, status: int | None, crawl_delay: float | None) -> None:
+        if not self.persist:
+            self.memory[host] = {"body": body, "fetched_at": self.now(), "status": status, "crawl_delay": crawl_delay}
+            return
         self.conn.execute("INSERT OR REPLACE INTO robots(host, body, fetched_at, status, crawl_delay) VALUES (?,?,?,?,?)",
                           (host, body, self.now(), status, crawl_delay))
 
@@ -310,13 +338,78 @@ class RobotsCache:
         return allowed, delay_f
 
 
+def _log_time(ts) -> float | None:
+    """A log line's ``ts`` (``now_iso``: local time with its offset) as epoch seconds, or None."""
+    try:
+        return datetime.strptime(str(ts), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return None
+
+
+class LookLedger:
+    """The looks in ``logs/fetch.jsonl`` (lines with ``"look": true``): when, which source, how many bytes.
+
+    A look writes nothing to the database, so its bytes count against the day's budget from this log, and its rate limit
+    reads its last line here. The file is read once, then only what was appended since."""
+
+    KEEP_S = 2 * 86400
+
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.offset = 0
+        self.entries: list[tuple[float, str, int]] = []
+
+    def refresh(self, now: float) -> None:
+        try:
+            size = os.stat(self.path).st_size
+        except OSError:
+            return
+        if size < self.offset:  # replaced or truncated: read it again from the start
+            self.offset, self.entries = 0, []
+        if size == self.offset:
+            return
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.offset)
+                data = f.read(size - self.offset)
+        except OSError:
+            return
+        end = data.rfind(b"\n")
+        if end < 0:
+            return
+        self.offset += end + 1
+        for line in data[:end].split(b"\n"):
+            if b'"look":true' not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            at = _log_time(rec.get("ts")) if isinstance(rec, dict) and rec.get("look") is True else None
+            if at is not None:
+                self.entries.append((at, str(rec.get("source") or ""), int(rec.get("bytes") or 0)))
+        self.entries = [e for e in self.entries if e[0] > now - self.KEEP_S]
+
+    def bytes_since(self, since: float, now: float) -> int:
+        self.refresh(now)
+        return sum(b for at, _, b in self.entries if at >= since)
+
+    def last(self, source: str, now: float) -> float | None:
+        self.refresh(now)
+        return max((at for at, s, _ in self.entries if s == source), default=None)
+
+
 class Fetcher:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, home: Path, *,
                  transport: httpx.AsyncBaseTransport | None = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  now: Callable[[], float] = time.time,
                  resolve: Callable[[str], list[str]] | None = None,
-                 stop_file: Path | None = None):
+                 stop_file: Path | None = None, look: bool = False):
+        # ``look``: one on-demand fetch for the Crawler screen (look.py). No conditional request, so a page always comes
+        # back; robots.txt honoured but its answer kept in memory; nothing written to the database; one fetch-log line
+        # marked ``"look": true``, which is how the look's bytes and its rate limit are counted.
+        self.look = look
         self.conn = conn
         self.policy = policy
         self.cfg = cfg
@@ -324,8 +417,9 @@ class Fetcher:
         self.now = now
         self.gate = HostGate(min(float(cfg.get("scheduler", "per_host_rps", default=1.0)),
                                  float(policy.get("fetch", "per_host_rps_max", default=1.0))), sleep, now)
-        self.robots = RobotsCache(conn, float(policy.get("fetch", "robots", "cache_s", default=86400)), now)
+        self.robots = RobotsCache(conn, float(policy.get("fetch", "robots", "cache_s", default=86400)), now, persist=not look)
         self.fetch_log = JsonlLog(home / "logs" / "fetch.jsonl")
+        self.looks = LookLedger(home / "logs" / "fetch.jsonl")
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
         self.hard_cap = min(HARD_CAP, int(policy.get("fetch", "max_body_bytes_hard", default=HARD_CAP)))
         self.ratio_max = float(policy.get("fetch", "decompression_ratio_max", default=100))
@@ -355,11 +449,15 @@ class Fetcher:
 
     # -- public ---------------------------------------------------------------------------------
     def bytes_today(self) -> float:
-        return ledger_sum(self.conn, "bytes", self.now() - 86400)
+        """Bytes fetched in the last 24 h: the ledger, plus the looks, which are counted from the fetch log."""
+        now = self.now()
+        return ledger_sum(self.conn, "bytes", now - 86400) + self.looks.bytes_since(now - 86400, now)
 
     def refuse(self, plan: FetchPlan, src_name: str, r: Refusal) -> Fetched:
         self.policy_log.write({"event": "refused_fetch", "source": src_name, "url": plan.log_url or plan.url,
-                               "code": r.code, "reason": r.reason})
+                               "code": r.code, "reason": r.reason, **({"look": True} if self.look else {})})
+        if HUB.on and not r.code.startswith("robots"):  # a robots refusal was shown as the robots step already
+            HUB.emit("request", source=src_name, url=plan.log_url or plan.url, verdict="refused", reason=r.reason, code=r.code)
         return Fetched(plan=plan, status=None, error=f"refused:{r.code}", fetched_at=self.now())
 
     def _log_robots_exception(self, src_name: str, host: str, status: int) -> None:
@@ -376,6 +474,9 @@ class Fetcher:
                     extra_hosts: Iterable[str] = ()) -> Fetched:
         now = self.now()
         if self.stopped:  # first, before any lookup or check: nothing is asked of anyone while the file exists
+            if HUB.on:
+                HUB.emit("request", source=src.name, url=plan.log_url or plan.url, verdict="refused",
+                         reason="all fetching is stopped (`ninshubur resume` starts it again)", code=STOPPED)
             return Fetched(plan=plan, status=None, error=STOPPED, fetched_at=now)
         refusal = self.policy.allow_fetch(plan.url, spec_hosts=spec.hosts, method=plan.method, allowed_methods=spec.methods,
                                           source_health=health, review_due_at=review_due_at, now=now, extra_hosts=extra_hosts)
@@ -404,7 +505,8 @@ class Fetcher:
                 return self.refuse(plan, src.name, refusal)
 
         max_bytes = min(plan.max_bytes, self.hard_cap)
-        state = self.conn.execute("SELECT etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
+        state = None if self.look else self.conn.execute(
+            "SELECT etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
         headers = dict(plan.headers)
         conditional = False
         if state and plan.method == "GET":
@@ -420,9 +522,17 @@ class Fetcher:
         expected = plan.expected_content_type or src.expected_content_type or spec.expected_content_type
         t0 = self.now()
         result = Fetched(plan=plan, status=None, fetched_at=now, final_url=url)
+        shown = plan.log_url or url  # what events show: never a licensed API's person id
         while True:
+            if HUB.on:
+                HUB.emit("request", source=src.name, url=shown, verdict="sent", method=plan.method, conditional=conditional,
+                         hop=hops)
+            t_req = self.now()
+            t_sent = t_req
             try:
                 async with self.gate.slot(host, spec.min_delay_s, crawl_delay):
+                    if HUB.on:  # the screen splits the time: the polite pause before sending, then the server's part
+                        t_sent = self.now()
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected)
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
@@ -430,6 +540,9 @@ class Fetcher:
             except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
                 result.error = type(e).__name__
                 result.error_detail = root_cause(e)
+                if HUB.on:
+                    HUB.emit("response", source=src.name, url=shown, ms=int((self.now() - t_req) * 1000), verdict="error",
+                             reason=result.error_detail, pause_ms=_ms(t_sent - t_req))
                 if isinstance(e, FetchStopped):  # stopped between the check above and the request: not the host's fault
                     result.error = STOPPED
                     break
@@ -437,9 +550,18 @@ class Fetcher:
                     result.findings.append(detectors.Finding("integrity", "cert_error", str(e)[:80]))
                 self.gate.note_error(host)
                 break
+            if HUB.on:
+                t_end = self.now()
+                HUB.emit("response", source=src.name, url=shown, status=resp.status_code if resp is not None else None,
+                         nbytes=len(body), ms=int((t_end - t_req) * 1000),
+                         verdict="redirect" if resp is not None and resp.status_code in REDIRECT_CODES else "ok",
+                         **_timing(resp, t_req, t_sent, t_end))
             if err:
                 result.findings.append(err)
                 result.status = resp.status_code if resp is not None else None
+                if HUB.on:
+                    HUB.emit("transport_check", source=src.name, url=shown, status=result.status, verdict="flagged",
+                             reason=f"{err.code}: {err.detail}"[:200], codes=[err.code])
                 break
             result.status = resp.status_code
             result.headers = {k.lower(): v for k, v in resp.headers.items()}
@@ -466,6 +588,7 @@ class Fetcher:
                         result.error = f"refused:{rr.code}"
                         break
                 url = target
+                shown = plan.log_url or url
                 result.final_url = url
                 continue
             if resp.status_code == 429 or resp.status_code == 503:
@@ -485,11 +608,21 @@ class Fetcher:
                     body.decode("utf-8")
                 except UnicodeDecodeError:
                     utf8_ok = False
-                result.findings.extend(detectors.check_transport(
+                transport = detectors.check_transport(
                     request_host=host, final_host=host_of(str(resp.url)) or host, content_type=ct,
                     expected_content_type=expected, size=len(body), max_bytes=max_bytes,
-                    decompression_ratio=ratio, decompression_ratio_max=self.ratio_max, utf8_ok=utf8_ok))
-                result.findings.extend(detectors.check_bytes(body))
+                    decompression_ratio=ratio, decompression_ratio_max=self.ratio_max, utf8_ok=utf8_ok)
+                byte_findings = detectors.check_bytes(body)
+                result.findings.extend(transport)
+                result.findings.extend(byte_findings)
+                if HUB.on:
+                    for step, found in (("transport_check", transport), ("byte_check", byte_findings)):
+                        HUB.emit(step, source=src.name, url=shown, status=200, nbytes=len(body),
+                                 verdict="flagged" if found else "pass",
+                                 reason="; ".join(f"{f.code}: {f.detail}" if f.detail else f.code for f in found)[:300] or None,
+                                 codes=list(detectors.codes(found)))
+                    if not result.findings:  # only a page that passed both checks is shown, and only while someone watches
+                        HUB.page(source=src.name, url=shown, body=body, content_type=ct)
             break
 
         result.duration_ms = int((self.now() - t0) * 1000)
@@ -545,6 +678,8 @@ class Fetcher:
                       expected: str | None = None, truncate: bool = False):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
+        if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
+            resp.extensions[HEADERS_AT] = self.now()
         chunks: list[bytes] = []
         total = 0
         stop = False
@@ -591,6 +726,16 @@ class Fetcher:
     async def _robots_refusal(self, host: str, url: str, spec: AdapterSpec,
                               src: SourceConfig) -> tuple[Refusal | None, float | None]:
         """robots.txt's verdict on one URL: (the refusal, or None to go ahead; the host's crawl delay)."""
+        refusal, crawl_delay = await self._robots_verdict(host, url, spec, src)
+        if HUB.on:
+            HUB.emit("robots", source=src.name, url=f"https://{host}{urlsplit(url).path}",
+                     verdict="refused" if refusal else "allowed",
+                     reason=refusal.reason if refusal else (f"crawl delay {crawl_delay:g} s" if crawl_delay else None),
+                     **({"code": refusal.code} if refusal else {}))
+        return refusal, crawl_delay
+
+    async def _robots_verdict(self, host: str, url: str, spec: AdapterSpec,
+                              src: SourceConfig) -> tuple[Refusal | None, float | None]:
         allowed, crawl_delay, robots_status = await self._robots_allow(host, url, spec)
         if (not allowed and robots_status in (401, 403) and robots_status == src.robots_reviewed_status
                 and host in spec.hosts):  # fixed adapter hosts only: never a host handed over at run time
@@ -663,6 +808,13 @@ class Fetcher:
 
     def _record(self, r: Fetched, src: SourceConfig, state, conditional: bool, boosted: bool) -> None:
         plan = r.plan
+        if self.look:  # one fetch-log line and nothing else: no fetch_state, no ledger, no fetches row
+            self.fetch_log.write({"ts": now_iso(r.fetched_at), "source": src.name, "url": plan.log_url or plan.url,
+                                  "status": r.status, "bytes": len(r.body), "changed": False, "duration_ms": r.duration_ms,
+                                  "conditional": False, "boosted": False,
+                                  "error": r.error or (",".join(detectors.codes(r.findings)) if r.findings else None),
+                                  **({"detail": r.error_detail} if r.error_detail else {}), "look": True})
+            return
         changed = False
         if r.status == 200 and not r.findings and r.error is None:
             digest = hashlib.sha256(r.body).hexdigest()

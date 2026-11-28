@@ -1,0 +1,103 @@
+/* The Crawler screen (screen.js). Only the page's own colour variables (app.css), so Lunete's theme reaches it unchanged.
+   State is shape + colour + word: a filled circle with a tick is done, a diamond with ! needs a look, a square is refused. */
+.crawler{margin:14px 20px 0}
+.cr-head{display:flex;align-items:center;gap:10px 12px;flex-wrap:wrap;margin:0 0 10px}
+.cr-head h2.cr-title{font-size:17px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--ink);margin:0}
+.cr-follow{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pick{position:relative;display:inline-block}
+.pick-list{position:absolute;z-index:5;top:calc(100% + 4px);left:0;display:grid;gap:2px;min-width:190px;max-height:50vh;overflow:auto;padding:4px;background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+.pick-list .btn{justify-content:flex-start;text-align:left;border-color:transparent}
+.pick-list .btn[aria-pressed=true]{background:var(--accentbg);border-color:var(--accent);font-weight:600}
+.cr-split{display:grid;grid-template-columns:minmax(0,1fr) 420px;gap:14px;align-items:start}
+.cr-side{display:grid;gap:14px;align-content:start;min-width:0}
+.crawler .small{font-size:12.5px}
+.crawler .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.out-sample{box-shadow:0 0 0 2px var(--accent);border-radius:3px;padding:0 4px}
+.st.info{color:var(--accent)}.st.info::before{background:var(--accent);transform:rotate(45deg);width:8px;height:8px}
+.chip.info{background:var(--accentbg)}
+.crawler kbd{font:11px var(--mono);border:1px solid var(--ink2);border-bottom-width:2px;border-radius:3px;padding:0 4px;color:var(--ink2);margin-left:5px;background:var(--surface);white-space:nowrap}
+.h2row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.h2row h2{margin:0}
+.pill{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--accent);background:var(--accentbg);color:var(--ink);border-radius:14px;padding:2px 11px;font:600 12.5px var(--font);cursor:pointer;white-space:nowrap}
+.pill:hover{box-shadow:0 0 0 1px var(--accent)}
+/* the legend and the lenses over the text */
+.legend{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12.5px;color:var(--ink2);margin:0 0 8px}
+.legend>span{display:inline-flex;gap:6px;align-items:center}
+.tool{display:flex;gap:8px;align-items:center;margin:0 0 8px;flex-wrap:wrap}
+.tool .btn[aria-pressed=true]{background:var(--accentbg);border-color:var(--accent);font-weight:600}
+.outnote{font-size:12.5px;margin:0 0 8px;color:var(--ink)}
+.outnote b{color:var(--accent)}
+/* the page text */
+.tree{font:12.5px/1.6 var(--mono);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px 12px;max-height:72vh;overflow:auto;overscroll-behavior:contain}
+.tree.all-out{box-shadow:0 0 0 2px var(--accent)}
+.tree .ln{display:flex;gap:4px 8px;align-items:baseline;flex-wrap:wrap;min-width:0;border-radius:3px}
+.tree .ln>.body{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.tree .v{unicode-bidi:isolate}
+.tree .k{color:var(--ink)}.tree .p{color:var(--ink2)}.tree .num{color:var(--ink)}.tree .lit{color:var(--ink2);font-style:italic}
+.tree .tag{color:var(--ink2)}.tree .lnk{color:var(--ink2)}
+.tree .tg{font:inherit;border:0;background:none;color:var(--ink2);cursor:pointer;padding:0 2px;margin-left:-2px;border-radius:3px}
+.tree .tg:hover{color:var(--ink);background:var(--surface)}
+.tree .more{font:12px var(--font);border:1px solid var(--line);background:var(--surface);color:var(--ink2);border-radius:4px;padding:0 5px;margin-left:4px;cursor:pointer}
+.kept{background:var(--accentbg);box-shadow:inset 2px 0 0 var(--accent);border-radius:2px;padding:0 4px}
+.cut{text-decoration:line-through;text-decoration-thickness:1.5px;color:var(--ink2)}
+.cut.bad{text-decoration-color:var(--stop)}
+.why{font:12px var(--font);color:var(--ink2);margin-left:auto;padding-left:12px;white-space:nowrap}
+.why.k{color:var(--accent);font-weight:600}.why.x{color:var(--stop);font-weight:600}.why.w{color:var(--warn);font-weight:600}
+mark.taint,.taint{outline:2px dashed var(--stop);outline-offset:1px;background:var(--stopbg);color:var(--ink);border-radius:2px;padding:0 2px}
+.inv{font:11px var(--mono);color:var(--warn);background:var(--warnbg);border:1px solid var(--warn);border-radius:3px;padding:0 2px;margin:0 1px}
+.esc{color:var(--ink2)}
+.droprow{background:var(--stopbg);margin:1px -6px;padding:1px 6px}
+.heldrow{background:var(--warnbg);margin:1px -6px;padding:1px 6px}
+.tree .ln.out{box-shadow:0 0 0 2px var(--accent)}
+.cr-memo{margin:8px 0 0}
+/* the steps, with where the time went */
+.steps{list-style:none;margin:0;padding:0;position:relative}
+.steps li{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:8px;align-items:start;padding:6px 0;position:relative;cursor:pointer;border-radius:6px}
+.steps li::after{content:"";position:absolute;left:10px;top:28px;bottom:-6px;width:2px;background:var(--line)}
+.steps li:last-child::after{display:none}
+.steps li:hover .t1{text-decoration:underline}
+.steps li.sel{background:var(--accentbg);box-shadow:inset 3px 0 0 var(--accent);margin:0 -8px;padding:6px 8px}
+.steps li.sel::after{left:18px}
+.steps .t1{font-weight:600;overflow-wrap:anywhere}
+.steps .t2{color:var(--ink2);font-size:12.5px;overflow-wrap:anywhere}
+.steps .t2 b{color:var(--accent)}
+.dot{width:20px;height:20px;border-radius:50%;border:2px solid var(--ok);background:var(--surface);display:grid;place-items:center;font:700 11px var(--font);color:var(--ok);position:relative;z-index:1}
+.dot.ok{background:var(--ok);color:var(--surface)}
+.dot.warn{border-color:var(--warn);color:var(--warn);border-radius:3px;transform:rotate(45deg) scale(.86)}
+.dot.warn b{transform:rotate(-45deg)}
+.dot.stop{border-color:var(--stop);background:var(--stop);color:var(--surface);border-radius:2px}
+.dot.info{border-color:var(--accent);color:var(--accent)}
+.dot.run{border-color:var(--accent);border-style:dashed}
+.tm{display:grid;justify-items:end;gap:3px;font:12px var(--mono);color:var(--ink2);white-space:nowrap}
+.wf{display:block;position:relative;width:96px;height:6px;background:var(--panel);border-radius:3px;border:1px solid var(--line)}
+.wf i{position:absolute;top:-1px;bottom:-1px;min-width:3px;background:var(--ink2);border-radius:3px}
+.wf i.wait{background:var(--accentbg);box-shadow:inset 0 0 0 1px var(--accent)}
+.wf i.dl{background:var(--accent)}
+.wf i.pause{background:repeating-linear-gradient(135deg,var(--ink2) 0 2px,transparent 2px 4px);box-shadow:inset 0 0 0 1px var(--ink2)}
+.bars{display:flex;gap:4px 12px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin:0 0 6px}
+.bars>span{display:inline-flex;align-items:center;gap:5px}
+.bars .wf{width:18px}.bars .wf i{left:0;right:0}
+.keys{font-size:12px;color:var(--ink2);display:flex;gap:4px 10px;flex-wrap:wrap;align-items:center;margin-top:10px;border-top:1px solid var(--line);padding-top:8px}
+.keys kbd{margin:0 2px 0 0}
+.keys .btn{font-size:12px}
+.keylist{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:8px 0 0;font-size:12.5px}
+.keylist dt{text-align:right}.keylist dd{margin:0}
+/* idle, Look now */
+.cr-empty{border:1px dashed var(--ink2);border-radius:8px;padding:20px;color:var(--ink)}
+.cr-empty h3{font-size:17px;margin:0 0 6px}
+.cr-empty p{margin:4px 0}
+.cr-look .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.cr-look .preview{display:block}
+.cr-look .preview p{margin:3px 0}
+.cr-look .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.btn[aria-expanded=true]{background:var(--accentbg);border-color:var(--accent)}
+.upcoming td{padding:4px 8px}
+@media (prefers-reduced-motion:no-preference){.dot.run{animation:cr-turn 2.4s linear infinite}}
+@keyframes cr-turn{to{transform:rotate(360deg)}}
+@media (max-width:1000px){.cr-split{grid-template-columns:minmax(0,1fr)}.cr-side{display:contents}#c2{order:1}#c1{order:2}#c3{order:3}#c4{order:4}}
+@media (max-width:720px){
+  .crawler{margin:14px 16px 0}
+  .tree{font-size:12px;padding:8px;max-height:80vh}
+  .tree .ln .why{margin-left:0;padding-left:0;white-space:normal;flex-basis:100%}
+  .wf{width:64px}
+  .pick-list{max-width:calc(100vw - 40px)}
+}

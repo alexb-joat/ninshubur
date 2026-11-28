@@ -254,3 +254,5 @@ def _locked(route):
 
 POST_ROUTES.update({"/api/stop": _locked(stop_route), "/api/resume": _locked(resume_route), "/api/source": _locked(source_route),
                     "/api/breaker": _locked(breaker_route), "/api/settings": _locked(settings_route), "/api/settings/undo": _locked(undo_route)})
+
+from . import webscreen  # noqa: E402,F401 - the Crawler screen's routes, /api/look and /api/live

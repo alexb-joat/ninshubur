@@ -38,8 +38,10 @@ from .labelsheet import LabelSheetError
 from .labelsheet import meta_path as label_meta_path
 from .labelsheet import read_sheet as read_label_sheet
 from .labelsheet import write as write_label_sheet
+from .live import HUB
 from .llm import LLMClient, LLMError
 from .logs import write_private
+from .look import add_command as add_look_command
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .runreport import run as run_report
@@ -199,7 +201,9 @@ def cmd_run(args, app: App) -> int:
         app.scheduler.fetcher = app.fetcher
     if args.daemon:
         def after_tick() -> None:
-            app.suggester.build_all()
+            built = app.suggester.build_all()
+            if HUB.on:
+                HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
             for sink in app.sinks:
                 sink.write_all()
             for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
@@ -1119,6 +1123,7 @@ def build_parser() -> argparse.ArgumentParser:
     dn.set_defaults(fn=cmd_feedback, cmd="done")
     add_explore_commands(sub)
     add_settings_commands(sub)
+    add_look_command(sub)
     evp = sub.add_parser("evaluate", help="score stored qualify answers (and filled sheet copies) against a labelled sheet")
     evp.add_argument("--sheet", required=True, help="the labelled sheet (its meta file beside it, or --meta)")
     evp.add_argument("--meta", metavar="FILE", help="the sheet's meta file, when it is not beside the sheet as <sheet>.meta.json")

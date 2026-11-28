@@ -33,6 +33,37 @@
   <h2 id="map-h">The two lines · each stop has a code; its detail is the section with the same code below</h2>
   <div class="mapscroll" tabindex="0" role="region" aria-label="The two lines, scrolls sideways on a narrow screen"><svg id="mapsvg" viewBox="0 0 1200 250" role="img" aria-label="Schematic of the source line and the explorer line"></svg></div>
 </section>
+<section class="crawler" id="crawler" tabindex="-1" aria-labelledby="cr-h">
+  <link rel="stylesheet" href="/static/screen.css">
+  <div class="cr-head">
+    <h2 class="cr-title" id="cr-h">Crawler screen</h2>
+    <span class="st unk chip unk" id="cr-chip" role="status">connecting to the live feed…</span>
+    <span class="cr-follow" id="cr-follow"></span>
+    <span class="sp"></span>
+    <span class="dim small" id="cr-next"></span>
+  </div>
+  <div class="cr-split">
+    <section class="panel" id="c1" aria-labelledby="c1-h">
+      <div class="h2row"><h2 id="c1-h"><span class="code">C1</span><span id="c1-title">What the crawler saw</span></h2><span class="sp"></span><span id="c1-newer"></span></div>
+      <div id="c1-body"><p class="empty">The Crawler screen needs JavaScript: it reads every step of a fetch as it happens.</p></div>
+    </section>
+    <div class="cr-side">
+      <section class="panel" id="c2" aria-labelledby="c2-h">
+        <h2 id="c2-h"><span class="code">C2</span><span id="c2-title">Steps</span></h2>
+        <div id="c2-body"></div>
+      </section>
+      <section class="panel cr-look" id="c3" aria-labelledby="c3-h">
+        <h2 id="c3-h"><span class="code">C3</span>Look now</h2>
+        <div id="c3-body"></div>
+      </section>
+      <section class="panel" id="c4" aria-labelledby="c4-h" hidden>
+        <h2 id="c4-h"><span class="code">C4</span><span id="c4-title">Suggestions</span></h2>
+        <div id="c4-body"></div>
+      </section>
+    </div>
+  </div>
+  <script src="/static/screen.js" defer></script>
+</section>
 <div class="grid">
   <section class="panel" id="s1" aria-labelledby="s1-h">
     <h2 id="s1-h"><span class="code">S1</span><span id="s1-title">Admitted sources</span></h2>
