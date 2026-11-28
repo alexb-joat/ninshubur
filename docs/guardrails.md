@@ -1,0 +1,86 @@
+# Guardrails
+
+This page lists what Ninshubur promises it will not do, or will always do, and where each promise lives: the function that enforces it and the test that fails if someone breaks it.
+
+**What the guardrails cover.** The behaviour of the code as it ships in this repository. None of them is a setting: `config.yaml`, `policy.yaml`, the `settings` commands, the local page and the learning loop can make Ninshubur stricter, never looser, on every row here.
+
+**What they do not cover.** Ninshubur is AGPL code that is already public. Anyone can fork it and remove any row on this page by editing the code; a fork must use another name ([README](../README.md#what-it-will-not-do)). The guardrails also can't judge what a site's terms allow: a person reviews that before a source is admitted (row G20). And the content detectors match known patterns, so a hostile page that uses none of them is not flagged (README, Known limits).
+
+How to read a row: **Promise** is the rule in plain words. **Enforced in** names the file and function (`file::Class.method`). **Test** names the test that fails without the rule; the first one listed is the one the mutation pass ran. `tests/test_guardrails_doc.py` checks that every function and test named here exists.
+
+## Identifying itself, and robots.txt
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G1 | Every request's User-Agent starts with `Ninshubur/`. `config.yaml`, the settings overlay and a config built in code are all refused if it doesn't; the default names the project page and its issue tracker as the contact. | `ninshubur/config.py::user_agent_problem`<br>`ninshubur/config.py::Config.user_agent` | `tests/test_config.py::test_a_user_agent_that_does_not_name_the_crawler_is_refused_at_load`<br>`tests/test_config.py::test_a_config_built_by_hand_still_cannot_send_a_browser_user_agent`<br>`tests/test_settings.py::test_settings_never_set_a_browser_user_agent_and_say_why` |
+| G2 | robots.txt is read for the product token `Ninshubur` (then `*`), whatever else the User-Agent says, so `User-agent: Ninshubur` always reaches it. | `ninshubur/fetch.py::RobotsCache.evaluate` | `tests/test_fetch.py::test_robots_rules_for_ninshubur_apply_whatever_the_user_agent_adds` |
+| G3 | A path robots.txt disallows is never requested, and every redirect target is checked against robots.txt again, so a redirect can't lead past a `Disallow`. | `ninshubur/fetch.py::Fetcher._robots_refusal`<br>`ninshubur/fetch.py::Fetcher.fetch` | `tests/test_fetch.py::test_robots_disallow_and_crawl_delay`<br>`tests/test_fetch.py::test_a_redirect_on_the_same_host_obeys_robots_for_its_target` |
+| G4 | When robots.txt can't be read (a network error, a 5xx answer, a redirect it can't follow), the whole host is off limits; it is asked again after ten minutes (RFC 9309, 2.3.1.4). | `ninshubur/fetch.py::RobotsCache.unreachable`<br>`ninshubur/fetch.py::RobotsCache.cached` | `tests/test_fetch.py::test_unreadable_robots_disallows_for_ten_minutes_not_a_day` |
+| G5 | When robots.txt answers 401 or 403, the whole host is off limits, unless a person recorded that exact answer as `robots_reviewed_status` for the source after reading the site's terms, and then only on the adapter's fixed hosts. | `ninshubur/fetch.py::RobotsCache.evaluate`<br>`ninshubur/fetch.py::Fetcher._robots_verdict` | `tests/test_fetch.py::test_robots_403_means_no_robots_allowed`<br>`tests/test_fetch.py::test_robots_401_passes_only_with_the_exact_reviewed_status`<br>`tests/test_fetch.py::test_robots_exception_never_covers_a_host_outside_the_adapters_fixed_hosts` |
+| G6 | robots.txt can't be switched off: `fetch.robots.honour: false` in `policy.yaml` is ignored with a note. | `ninshubur/policy.py::TRUE_ONLY`<br>`ninshubur/policy.py::_merge` | `tests/test_policy.py::test_user_policy_can_only_tighten` |
+| G7 | robots.txt is parsed up to 500 KiB and followed through up to five redirects on the same site (RFC 9309, 2.5 and 2.3.1.2); past that, the host is off limits rather than read as "no rules". | `ninshubur/fetch.py::Fetcher._read_robots` | `tests/test_fetch.py::test_oversized_robots_is_parsed_up_to_500_kib_not_ignored`<br>`tests/test_fetch.py::test_robots_redirect_off_site_or_past_five_hops_closes_the_host` |
+| G8 | A robots.txt `Crawl-delay` is waited out between two requests to the host. | `ninshubur/fetch.py::HostGate.wait` | `tests/test_fetch.py::test_robots_disallow_and_crawl_delay` |
+
+## How hard it asks
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G9 | One request at a time per host, across every source, and at most one a second (`fetch.per_host_rps_max`); config can only make it slower. | `ninshubur/fetch.py::HostGate.slot`<br>`ninshubur/fetch.py::Fetcher.__init__` | `tests/test_fetch.py::test_sources_sharing_a_fetcher_take_turns_on_a_host`<br>`tests/test_fetch.py::test_per_host_pacing` |
+| G10 | A 429 or 503 answer's `Retry-After` is honoured for that host, up to one hour (60 seconds when it is missing or unreadable). Five errors from a host within ten minutes pause it for an hour. | `ninshubur/fetch.py::HostGate.note_retry_after`<br>`ninshubur/fetch.py::HostGate.note_error` | `tests/test_fetch.py::test_retry_after_and_circuit_breaker` |
+| G11 | Once the day's byte budget is spent, every further request is refused before it is sent. | `ninshubur/fetch.py::Fetcher.fetch` | `tests/test_fetch.py::test_byte_budget_gate` |
+| G12 | Redirects are followed only on the same site (a `www.` twin counts), at most `fetch.max_hops` of them (2), and never to `http`. | `ninshubur/fetch.py::Fetcher.fetch` | `tests/test_fetch.py::test_off_host_redirect_is_integrity`<br>`tests/test_fetch.py::test_www_twin_redirect_is_followed_but_other_subdomains_are_not` |
+| G13 | Every body is read as a stream under a byte cap (8 MB at most), with a guard against decompression bombs and a total deadline per request (20 s), so a slow or huge answer can't hold the crawler. | `ninshubur/fetch.py::Fetcher._stream`<br>`ninshubur/fetch.py::BoundedDecoder.steps` | `tests/test_fetch.py::test_size_cap_streams_and_aborts`<br>`tests/test_fetch.py::test_decompression_bomb_guard`<br>`tests/test_fetch.py::test_slow_drip_and_silent_servers_hit_the_total_deadline` |
+| G14 | While the `STOP` file exists (`ninshubur stop`), nothing is requested by the crawler, a run, a lookup or the explorer; the check runs again right before each connection. | `ninshubur/fetch.py::Fetcher.fetch`<br>`ninshubur/fetch.py::StopFileTransport.handle_async_request` | `tests/test_stop.py::test_stop_refuses_a_fetch_before_any_request_and_resume_fetches_again`<br>`tests/test_stop.py::test_the_transport_refuses_a_request_made_after_the_stop_file_appeared` |
+
+## Where it goes
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G15 | Every request to a website goes through one gate, `fetch.py`. The other modules that use the network talk only to the model endpoints in `config.yaml` (local by default), to Unix sockets on this machine, or to a loopback self-test of the explorer's sandbox. | `ninshubur/fetch.py::Fetcher.fetch` | `tests/test_guardrails.py::test_only_the_fetch_gate_opens_connections_to_websites` |
+| G16 | A source reads only its adapter's fixed hosts (plus, for the event-sites adapter, the event hosts an admitted Tier 1 dataset lists). A URL found in a page is never a fetch target, except row G17. | `ninshubur/policy.py::Policy.allow_fetch` | `tests/test_fetch.py::test_policy_refusals_never_touch_the_network`<br>`tests/test_policy.py::test_allow_fetch_gate` |
+| G17 | The one exception for the crawler: the event-sites adapter may follow at most 4 links per page, on the same site, whose path or text names speakers, sponsors, exhibitors, partners, the lineup or the agenda. `policy.yaml` can narrow this, never widen it. | `ninshubur/policy.py::Policy.allow_derived_link`<br>`ninshubur/schedule.py::Scheduler._crawl` | `tests/test_policy.py::test_derived_links_policy`<br>`tests/test_policy.py::test_derived_links_user_policy_tightens_only` |
+| G18 | LinkedIn, Facebook, X/Twitter and Reddit, and their subdomains, are never fetched; `policy.yaml` can add hosts to that list, never remove one. | `ninshubur/policy.py::Policy.host_denied`<br>`ninshubur/policy.py::MERGE_RULES` | `tests/test_fetch.py::test_policy_refusals_never_touch_the_network`<br>`tests/test_policy.py::test_user_policy_can_only_tighten` |
+| G19 | URLs are `https` on port 443 only: no user name or password in the URL, no IP address, no punycode, and no host that resolves to a loopback, private, link-local or similar address. The connection goes to the address that was checked, so DNS can't swap it afterwards. | `ninshubur/policy.py::check_url`<br>`ninshubur/fetch.py::Fetcher._private_address`<br>`ninshubur/fetch.py::PinnedTransport.handle_async_request` | `tests/test_policy.py::test_check_url`<br>`tests/test_fetch.py::test_private_addresses_are_never_contacted`<br>`tests/test_fetch.py::test_dns_rebinding_cannot_swap_the_address_after_the_check` |
+
+## Admission: who decides what is read
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G20 | `sources add` writes a source only after its test fetch passes the H1–H8 checklist: owner, terms, licence and legal basis recorded, robots.txt allows it, https on fixed hosts, its schema holds, a public or licensed read (no login, paywall or CAPTCHA), a rate limit and size within the cap, a business question, and a named reviewer within the review period. | `ninshubur/policy.py::Policy.admission_check`<br>`ninshubur/__main__.py::cmd_sources_add` | `tests/test_policy.py::test_admission_refuses_each_hard_criterion`<br>`tests/test_cli.py::test_sources_test_refuses_bad_source` |
+| G21 | A source in `config.yaml` without a complete trust block (owner, terms, licence, legal basis, rate limit, reviewer, review date and interval, among others) stops the whole config from loading. | `ninshubur/config.py::_source` | `tests/test_config.py::test_with_no_policy_the_trust_fields_in_code_are_still_checked` |
+| G22 | A source whose review is overdue, or whose health is `quarantined` or `broken`, is not fetched. | `ninshubur/policy.py::Policy.allow_fetch` | `tests/test_fetch.py::test_health_and_review_gate` |
+| G23 | No credentials (`Authorization`, `Cookie`, API-key headers) are sent, except to a licensed API whose adapter declares its key. | `ninshubur/fetch.py::Fetcher.fetch` | `tests/test_fetch.py::test_credential_header_only_for_licensed` |
+
+## Settings can only tighten
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G24 | `policy.yaml` may tighten the shipped policy, never loosen it: a looser value is ignored with a note, a value the code can't read is refused, and a file that doesn't parse stops Ninshubur from fetching at all. | `ninshubur/policy.py::_merge`<br>`ninshubur/policy.py::Policy.load` | `tests/test_policy.py::test_user_policy_can_only_tighten`<br>`tests/test_policy.py::test_a_looser_explorer_limit_is_never_taken`<br>`tests/test_policy.py::test_malformed_user_policy_fails_closed` |
+| G25 | The `settings` commands, the local page's settings form (`/api/settings`) and the learning loop change only how suggestions are valued and ranked; no key that changes what is fetched, stored, sent or admitted can be set through them. | `ninshubur/settings.py::LEARNABLE`<br>`ninshubur/settings.py::merge_overlay` | `tests/test_settings.py::test_the_split_of_the_defaults_into_learnable_and_guardrail_is_the_stated_one`<br>`tests/test_settings.py::test_a_tampered_overlay_is_ignored_with_a_warning_and_never_applied`<br>`tests/test_learn.py::test_only_base_values_and_minutes_are_candidates_and_never_a_guardrail_key` |
+
+## No evasion
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G26 | No proxy: a proxy set in the environment (`HTTPS_PROXY` and the like) is ignored, so every request leaves from your own machine. | `ninshubur/fetch.py::Fetcher.__init__` | `tests/test_guardrails.py::test_the_fetcher_ignores_proxy_settings_in_the_environment` |
+| G27 | No browser automation, CAPTCHA solving, stealth or fake-User-Agent libraries, and no proxy argument, anywhere in the package. | no code path | `tests/test_invariants.py::test_no_bypass_tooling_in_package`<br>`tests/test_invariants.py::test_never_list_is_pinned` |
+| G28 | No `subprocess`, `eval` or `pickle` in the package, with one exception: the explorer starts `bwrap` to run its parser with no network, no home folder and an empty environment. | no code path | `tests/test_cli.py::test_package_has_no_subprocess_eval_pickle` |
+
+## Page text and people
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G29 | Pages are parsed in memory and only the fields an adapter's schema declares are kept; a page's other text never reaches the disk. Text shown on the live page stays in memory too. | `ninshubur/schemas.py::project` | `tests/test_guardrails.py::test_a_clean_pages_undeclared_text_never_reaches_disk`<br>`tests/test_live.py::test_live_socket_viewer_gets_events_and_page_text_and_none_of_it_reaches_disk` |
+| G30 | Text that trips a content detector (prompt injection, hidden characters, active HTML) is dropped; the quarantine keeps hashes, not the text. | `ninshubur/ingest.py::Ingestor._quarantine` | `tests/test_malicious.py::test_injection_comment_is_dropped_and_never_persisted` |
+| G31 | Person data is kept only from the listed sources, and only the B2B professional fields (name, handle, title, company, company domain, office city, country, time zone, seniority, department); home address, personal email or phone, birth date and photo are never stored. | `ninshubur/policy.py::Policy.allow_store` | `tests/test_policy.py::test_allow_store_whitelist` |
+| G32 | Anything containing person data goes only to a local model, never to a router or cloud model; `llm.person_data` can only be `local_only`. | `ninshubur/policy.py::Policy.allow_llm`<br>`ninshubur/llm.py::LLMClient.chat`<br>`ninshubur/config.py::_validate_llm` | `tests/test_policy.py::test_allow_llm_person_data_local_only`<br>`tests/test_llm.py::test_person_data_never_reaches_the_router`<br>`tests/test_guardrails.py::test_config_accepts_no_person_data_rule_but_local_only` |
+| G33 | `ninshubur qualify` never sends a model a row that is tainted, held or marks person data. | `ninshubur/analyze/qualify.py::build_subjects` | `tests/test_qualify.py::test_subjects_skip_unusable_rows_rank_by_the_profiles_terms_then_newest_and_cap` |
+| G34 | `ninshubur forget person NAME` removes the person's record, links and name in written texts, and blocks the name from being stored again until the block is lifted. | `ninshubur/erase.py::forget`<br>`ninshubur/erase.py::Forgotten.blocks` | `tests/test_erase.py::test_forget_person_removes_the_record_its_links_and_the_name_in_written_texts`<br>`tests/test_erase.py::test_a_forgotten_person_is_not_stored_by_the_next_crawl_until_lifted` |
+| G35 | People past the retention period (12 months), old snapshots and old quarantine rows are swept every hour while Ninshubur runs. | `ninshubur/erase.py::sweep` | `tests/test_erase.py::test_sweep_removes_people_past_retention_old_snapshots_and_old_quarantine_rows` |
+| G36 | Every request is logged to `logs/fetch.jsonl`, and the logs and the database are readable by your user only (0600 on POSIX). | `ninshubur/fetch.py::Fetcher._record`<br>`ninshubur/db.py::connect` | `tests/test_fetch.py::test_basic_fetch_records_state_and_logs` |
+
+## The explorer
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G37 | The explorer runs on Linux only; on macOS and Windows every `ninshubur explore` command refuses with the reason and touches nothing. | `ninshubur/explorer/__init__.py::linux_only` | `tests/test_linux_only.py::test_off_linux_every_explore_command_says_so_and_touches_nothing` |
