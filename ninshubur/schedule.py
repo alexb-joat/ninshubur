@@ -23,7 +23,7 @@ from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
 from .policy import Policy, host_of
 
-BROKEN_STATUSES = {403, 404, 410}
+BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row stop the source until a person looks
 BROKEN_AFTER = 5
 MAX_FOLLOWUP_ROUNDS = 2
 
@@ -408,7 +408,7 @@ class Scheduler:
         self.conn.execute("UPDATE sources SET interval_s=?, next_due_at=?, last_run_at=?, last_change_at=?, fail_count=?, updated_at=? WHERE name=?",
                           (interval, now + jittered, now, last_change, fail, now, src.name))
         if broken_hits and fail >= BROKEN_AFTER:
-            self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 403/404/410 responses")
+            self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 401/403/404/410 responses")
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None) -> list[RunReport]:

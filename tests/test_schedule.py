@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import os
 
+import pytest
+
 from ninshubur.db import one, rows
 from ninshubur.logs import read_jsonl
 from ninshubur.schedule import status_summary
@@ -76,11 +78,14 @@ def test_second_run_is_conditional_and_grows_interval(home):
     assert log[-1]["conditional"] is True
 
 
-def test_errors_back_off_and_break(home):
+@pytest.mark.parametrize("status", [401, 403, 404, 410])
+def test_errors_back_off_and_break(home, status):
+    """A site that answers 401 or 403 (it said no), or 404 or 410 (gone), five times in a row stops the source until a
+    person clears it with `sources review --clear`."""
     from tests.conftest import DEFAULT_SOURCES
     write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
     routes = {("raw.githubusercontent.com", "/robots.txt"): {"status": 404, "body": ""},
-              ("raw.githubusercontent.com", "*"): {"status": 404, "body": "gone"}}
+              ("raw.githubusercontent.com", "*"): {"status": status, "body": "no"}}
     env = Env(home, routes)
     intervals = []
     for _ in range(5):

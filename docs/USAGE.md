@@ -927,7 +927,7 @@ exports are.
 | a source shows `paused` | someone ran `sources disable`; `sources enable <name>` resumes it |
 | a source shows `review_overdue` | update `reviewed_at` in its trust block after re-checking its terms |
 | refused with `robots.txt on <host> answers 401` | the host hides robots.txt behind a login; after reading its terms, set `robots_reviewed_status` in the source's trust block (section 6) |
-| a source shows `broken` | it answered 403/404/410 five times; the URL or the service changed |
+| a source shows `broken` | it answered 401/403/404/410 five times in a row; the URL or the service changed, or the site said no |
 | nothing fetched | `ninshubur run --force`; check `~/.ninshubur/logs/fetch.jsonl`, where a network error carries its reason in `detail` |
 | something was refused | `~/.ninshubur/logs/policy.jsonl` has the reason and the rule |
 | the queue is empty | `ninshubur profiles check`; the profile may lack the fields a kind needs |

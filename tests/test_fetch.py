@@ -850,3 +850,35 @@ def test_robots_rules_for_ninshubur_apply_whatever_the_user_agent_adds(home, pol
     assert r.error == "refused:robots_disallow" and [c[1] for c in seen.calls] == ["/robots.txt"]
     assert sent == ["Ninshubur/9.9 (+https://example.org/my-team; contact: ops@example.org)"]
     run(f.aclose())
+
+
+def readme_robots_block() -> str:
+    """The robots.txt example in the README's "For site owners" section, as a site owner would paste it."""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## For site owners", 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```\n(.*?)```", section, flags=re.S)
+    assert len(blocks) == 1, "the section shows one robots.txt example"
+    return blocks[0]
+
+
+def test_the_readme_robots_block_shuts_ninshubur_out_within_a_day(home, policy):
+    """The README tells a site owner to paste a block into robots.txt. The real robots code refuses every path under
+    it, for the shipped User-Agent and for one an operator changed, and a newly added block applies at most a day
+    after the last read of robots.txt."""
+    block = readme_robots_block()
+    assert block == "User-agent: Ninshubur\nDisallow: /\n"
+    for path in ("/", "/x.json", "/events/2026?page=2"):
+        assert RobotsCache.evaluate(block, 200, f"https://{HOST}{path}") == (False, None)
+
+    write_config(home, sources={}, extra={"user_agent": "Ninshubur/9.9 (+https://example.org/my-team)"})
+    state = {"body": ""}  # no rules yet
+    routes = {(HOST, "/robots.txt"): lambda req: httpx.Response(200, text=state["body"], headers={"Content-Type": "text/plain"}),
+              (HOST, "/x.json"): {"body": {"a": 1}}}
+    f, conn, seen, clock = make(home, policy, routes)
+    assert run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k"), SRC, SPEC)).ok
+    state["body"] = block  # the site owner adds the block
+    clock.t += 86_400 + 1
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k2"), SRC, SPEC))
+    assert r.error == "refused:robots_disallow"
+    assert [c[1] for c in seen.calls] == ["/robots.txt", "/x.json", "/robots.txt"]  # read again, then nothing
+    run(f.aclose())
