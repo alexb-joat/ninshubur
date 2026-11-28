@@ -124,7 +124,7 @@ def test_tryit_preview_names_the_companies_and_model_and_starts_nothing(page, mo
 
 def test_tryit_streams_five_lines_and_writes_nothing_to_the_database(page, model, demo):
     before, db_bytes = _counts(demo), (demo / "ninshubur.db").read_bytes()
-    status, lines = _try(page)
+    status, lines = _try(page, {"compare": False})  # the edit alone: one call per company
     assert status == 200 and len(lines) == 5
     for line in lines:
         assert line["kind"] == "result" and line["status"] == "ok" and line["label"] == "fit" and line["model"] == MODEL
@@ -264,3 +264,121 @@ def test_tryit_stops_at_its_time_limit_with_one_line(page, monkeypatch):
     status, lines = _try(page)
     assert status == 200 and [x["code"] for x in lines] == ["timeout"]
     assert not tryit._RUNNING.locked()
+
+
+# --- decided samples, saved beside the edit, one row again --------------------------------------------------
+class TwoQuestions(FakeModel):
+    """Answers ``not_fit`` to the saved question and ``fit`` to the edit, so every row changes."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith("/models"):
+            self.label = "fit" if BLOCK["question"] in request.content.decode() else "not_fit"
+        return super().__call__(request)
+
+
+def _decide(home, decisions: dict[int, str]) -> dict[int, str]:
+    """Give companies ``Demo Co N`` a suggestion of profile demo and your decision on it. Returns N -> company key."""
+    from ninshubur.companies import Resolver, companies
+    from ninshubur.profiles import load_profiles
+    conn = connect(home)
+    keys = {c.name: c.key for c in companies(conn, Resolver.load(None, load_profiles(home), home))}
+    out = {}
+    for n, status in decisions.items():
+        key = keys[f"Demo Co {n}"]
+        out[n] = key
+        cur = conn.execute("""INSERT INTO suggestions(fingerprint, kind, profile, title, steps, reasons, evidence, confidence, est_value,
+                                                      est_cost, expires_at, status, created_at, updated_at, entity_keys, item_ids)
+                              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                           (f"fp-{n}", "hiring_signal_outreach", "demo", f"Demo Co {n} is hiring", "[]", "[]", "[]", 0.5, 100.0, 10.0,
+                            NOW + 86400 * 30, status, NOW - 3600, NOW - 3600, j([key]), "[]"))
+        conn.execute("INSERT INTO feedback(suggestion_id, at, status) VALUES (?,?,?)", (cur.lastrowid, NOW - 60, status))
+    conn.commit()
+    conn.close()
+    return out
+
+
+@pytest.fixture
+def two(monkeypatch):
+    fake = TwoQuestions()
+    monkeypatch.setattr(tryit, "TRANSPORT", httpx.MockTransport(fake))
+    return fake
+
+
+def test_tryit_samples_companies_you_decided_and_says_which_version_agrees(page, two, demo):
+    keys = _decide(demo, {1: "accepted", 2: "accepted", 3: "accepted", 4: "accepted", 5: "dismissed", 6: "dismissed", 7: "done"})
+    decided = {k: ("accepted" if n in (1, 2, 3, 4, 7) else "dismissed") for n, k in keys.items()}
+    before = (demo / "ninshubur.db").read_bytes()
+    status, out = _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK})
+    assert status == 200 and out["compare"] is True and out["samples"] == "decided"
+    got = [x["decided"] for x in out["subjects"]]
+    assert got == ["accepted"] * 3 + ["dismissed"] * 2  # about half each, the accepted get the odd one
+    assert "5 you decided (3 accepted, 2 dismissed)" in out["lines"][0] and "Asks the saved question too" in out["lines"][1]
+    status, lines = _stream(page, _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK, "confirm": True})[1]["stream"])
+    assert status == 200 and len(lines) == 5 and len(two.chats) == 10  # the saved question, then the edit, per company
+    for line in lines:
+        assert line["decided"] == decided[line["key"]]
+        assert line["label"] == "fit" and line["saved"]["label"] == "not_fit" and line["saved"]["from"] == "asked"
+        assert line["changed"] is True and line["positive"] == "fit" and line["saved"]["positive"] == "fit"
+        accepted = line["decided"] == "accepted"
+        assert line["agrees"] is accepted and line["saved"]["agrees"] is (not accepted)
+    assert (demo / "ninshubur.db").read_bytes() == before
+
+
+def test_tryit_uses_the_stored_answer_of_the_saved_question(page, two, demo):
+    from ninshubur.analyze import qualify as Q
+    from ninshubur.profiles import load_profiles
+    _decide(demo, {1: "accepted", 2: "dismissed"})
+    first = _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK})[1]["subjects"][0]
+    prep = tryit.prepare(demo, tryit._config(page.site)[1], connect_readonly(demo), "demo", BLOCK)
+    subject = next(x for x in prep.subjects if x.key == first["key"])
+    conn = connect(demo)
+    conn.execute("INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at) VALUES ('qualify','demo','local',?,?,?)",
+                 (MODEL, "h", NOW))
+    conn.execute("""INSERT INTO qualifications(run_id, profile, subject_key, subject_name, model, prompt_hash, evidence_hash, status,
+                                               label, reason, input_tokens, output_tokens, latency_ms, created_at)
+                    VALUES (1,'demo',?,?,?,?,?,'ok','unsure','Stored earlier.',300,20,900,?)""",
+                 (subject.key, subject.name, MODEL, Q.prompt_hash(load_profiles(demo)["demo"].qualify), subject.evidence_hash, NOW))
+    conn.commit()
+    conn.close()
+    status, lines = _try(page)
+    by = {x["key"]: x for x in lines}
+    assert status == 200 and len(two.chats) == 9  # one saved answer came from the database
+    assert by[first["key"]]["saved"] == {"label": "unsure", "reason": "Stored earlier.", "from": "stored", "status": "ok", "error": None,
+                                         "tokens_in": 300, "tokens_out": 20, "ms": 900, "positive": "fit", "agrees": False}
+
+
+def test_tryit_asks_one_row_again(page, two, demo):
+    keys = _decide(demo, {3: "accepted"})
+    status, lines = _try(page, {"only": keys[3]})
+    assert status == 200 and len(lines) == 1 and lines[0]["key"] == keys[3] and lines[0]["decided"] == "accepted"
+    assert len(two.chats) == 1 and lines[0]["saved"] is None and lines[0]["agrees"] is True  # the edit alone
+    status, out = _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK, "only": "company:nowhere.example"})
+    assert status == 404 and "no usable evidence" in out["error"]
+    assert _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK, "only": 7})[0] == 422
+
+
+def test_tryit_any_samples_ignore_your_decisions_and_bad_modes_are_refused(page, model, demo):
+    undecided = _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK})[1]["subjects"]
+    assert all(x["decided"] is None for x in undecided)  # no decision yet: the plain seeded draw
+    _decide(demo, {1: "accepted", 2: "dismissed"})
+    plain = _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK, "samples": "any"})[1]
+    assert plain["samples"] == "any" and [x["key"] for x in plain["subjects"]] == [x["key"] for x in undecided]
+    assert _post(page, "/api/tryit", {"profile": "demo", "block": BLOCK, "samples": "best"})[0] == 422
+
+
+def test_tryit_pick_decided_balances_and_fills():
+    subjects = [type("S", (), {"key": f"k{i}", "name": f"n{i}"})() for i in range(12)]
+    acc = {f"k{i}": "accepted" for i in range(0, 6)}
+    one_dis = {**acc, "k6": "dismissed"}
+    assert [acc.get(s.key, "-") for s in tryit.pick_decided(subjects, acc, "x")] == ["accepted"] * 5
+    picked = tryit.pick_decided(subjects, one_dis, "x")
+    assert [one_dis.get(s.key, "-") for s in picked] == ["accepted"] * 4 + ["dismissed"]
+    few = {"k0": "accepted", "k1": "dismissed"}
+    assert [few.get(s.key, "-") for s in tryit.pick_decided(subjects, few, "x")] == ["accepted", "dismissed", "-", "-", "-"]
+    assert tryit.pick_decided(subjects, one_dis, "x") == picked  # seeded
+
+
+def test_tryit_agrees_reads_the_first_label_as_yes():
+    assert tryit.agrees("fit", "fit", "accepted") is True and tryit.agrees("unsure", "fit", "accepted") is False
+    assert tryit.agrees("not_fit", "fit", "dismissed") is True and tryit.agrees("fit", "fit", "dismissed") is False
+    assert tryit.agrees("fit", "fit", None) is None and tryit.agrees(None, "fit", "accepted") is None

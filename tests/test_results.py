@@ -168,3 +168,117 @@ def test_results_rows_route_keeps_the_host_token_and_origin_checks(page):
     assert page.get("/api/results?profile=demo")[0] == 403
     assert page.get("/api/results?profile=demo", headers={web.TOKEN_HEADER: "wrong"})[0] == 403
     assert page.get("/api/results?profile=demo", headers={web.TOKEN_HEADER: page.site.token, "Origin": "http://evil.example"})[0] == 403
+
+
+# --- the patterns of the round 4 pick: stored items, independent sources, the grade, the window, deciding ---------
+def test_results_rows_carry_the_stored_items_without_links(fixture_db):
+    by = {r["name"]: r for r in _rows(fixture_db)}
+    a = by["Alpha Labs"]
+    assert a["items_total"] == 3 and [x["title"] for x in a["items"]] == ["Platform lead", "SRE", "Platform engineer"]
+    assert a["items"][0] == {"id": a["items"][0]["id"], "source": "feed", "tier": None, "title": "Platform lead", "place": "Berlin",
+                             "day": "2026-10-11", "copy": False}
+    assert "http" not in json.dumps(a["items"]) and "url" not in a["items"][0]
+    assert by["Beta Works"]["items_total"] == 1  # the held posting is not evidence
+
+
+def test_results_site_of_is_the_registrable_part_of_the_host():
+    assert results.site_of("https://api.ashbyhq.com/posting-api/x") == "ashbyhq.com"
+    assert results.site_of("https://www.jobs.example.co.uk/a?b=1") == "example.co.uk"
+    assert results.site_of("http://127.0.0.1:8000/x") == "127.0.0.1"
+    assert results.site_of("") is None and results.site_of(None) is None and results.site_of("not a url") is None
+
+
+def test_results_independent_sources_count_copies_of_one_post_once():
+    post = {"title": "Robotics engineer", "text": "Build arms for small warehouses; Lisbon office; " * 3}
+    first = {"id": 1, "source": "board", "url": "https://jobs.fern.example/42", "source_url": "https://api.board.example/fern",
+             "first_seen_at": 1.0, **post}
+    copy_by_link = {"id": 2, "source": "aggregator", "url": "https://jobs.fern.example/42/", "source_url": "https://agg.example/feed",
+                    "first_seen_at": 2.0, "title": "Robotics Engineer (copy)", "text": "short"}
+    copy_by_text = {"id": 3, "source": "mirror", "url": None, "source_url": "https://mirror.example/x", "first_seen_at": 3.0, **post}
+    same_site = {"id": 4, "source": "board-html", "url": "https://jobs.fern.example/43", "source_url": "https://www.board.example/fern",
+                 "first_seen_at": 4.0, "title": "Controls engineer", "text": "Other role"}
+    other = {"id": 5, "source": "forum", "url": None, "source_url": "https://forum.example/item?id=9", "first_seen_at": 5.0,
+             "title": "Fern | Lisbon | robotics engineers", "text": "onsite"}
+    out = results.independent([other, same_site, copy_by_text, copy_by_link, first])
+    assert out["copies"] == [2, 3] and out["posts"] == 3
+    assert out["origins"] == ["board.example", "forum.example"]  # the same site twice counts once
+    assert results.independent([first, copy_by_link, copy_by_text])["origins"] == ["board.example"]
+
+
+def test_results_grade_letters_follow_the_low_end_of_the_agreement_interval():
+    g = lambda low, n=12: results.letter({"low": low, "n": n})  # noqa: E731
+    assert [g(0.85), g(0.8), g(0.61), g(0.4), g(0.2), g(0.19), g(0.0)] == ["A", "A", "B", "C", "D", "E", "E"]
+    assert g(0.9, n=4) == "F" and results.letter({"low": None, "n": 0}) == "F"
+    assert results.company_grade(["a", "b"], 2, {"a": "C", "b": "B"}) == {"letter": "B", "number": 1, "word": "confirmed",
+                                                                          "independent": 2}
+    assert results.company_grade(["a"], 1, {"a": "F"}) == {"letter": "F", "number": 3, "word": "one source", "independent": 1}
+    assert results.company_grade([], 0, {})["number"] == 6
+    assert all(f"{lt} from {round(floor * 100)}%" in results.GRADE_METHOD for lt, floor in results.LETTERS[:-1])
+
+
+def test_results_rows_route_grades_each_company_and_takes_a_window(page):
+    status, _, body = page.get("/api/results?profile=demo&window=7", headers={web.TOKEN_HEADER: page.site.token})
+    out = json.loads(body)
+    assert status == 200 and out["window"] == "7" and out["scorecards"]["window"]["days"] == 7
+    by = {r["name"]: r for r in out["rows"]}
+    # board and feed postings all link to jobs.example: one site, so one independent source; too few decisions for a letter
+    assert by["Alpha Labs"]["grade"] == {"letter": "F", "number": 3, "word": "one source", "independent": 1}
+    assert out["grade_method"] == results.GRADE_METHOD
+    status, _, body = page.get("/api/results?profile=demo&window=all", headers={web.TOKEN_HEADER: page.site.token})
+    assert status == 200 and json.loads(body)["scorecards"]["window"]["days"] is None and json.loads(body)["window"] == "all"
+    assert page.get("/api/results?profile=demo&window=90", headers={web.TOKEN_HEADER: page.site.token})[0] == 422
+
+
+def _decide(page, payload):
+    status, _, body = page.post("/api/decide", payload)
+    return status, json.loads(body)
+
+
+def test_results_decide_previews_then_records_it_as_the_cli_does(page, fixture_db):
+    conn = connect(fixture_db)
+    sid = suggestion(conn, keys(fixture_db, conn)["Gamma Cloud"], [], fp="fp-gamma-demo")
+    conn.commit()
+    conn.close()
+    before = (fixture_db / "ninshubur.db").read_bytes()
+    status, out = _decide(page, {"suggestion": sid, "decision": "dismiss"})
+    assert status == 200 and out["written"] is False and out["status"] == "new" and out["title"] == f"Dismiss #{sid}?"
+    assert any("no scorecard changes" in x for x in out["lines"])
+    assert (fixture_db / "ninshubur.db").read_bytes() == before  # the preview writes nothing
+    assert _decide(page, {"suggestion": sid, "decision": "dismiss", "confirm": True, "expect": "accepted"})[0] == 409  # stale
+    status, out = _decide(page, {"suggestion": sid, "decision": "dismiss", "confirm": True, "expect": "new"})
+    assert status == 200 and out["written"] is True and out["status"] == "dismissed"
+    conn = connect_readonly(fixture_db)
+    try:
+        assert conn.execute("SELECT status FROM suggestions WHERE id=?", (sid,)).fetchone()[0] == "dismissed"
+        assert [tuple(r) for r in conn.execute("SELECT status FROM feedback WHERE suggestion_id=?", (sid,))] == [("dismissed",)]
+    finally:
+        conn.close()
+
+
+def test_results_decide_names_the_sources_it_feeds_and_refuses_what_the_cli_refuses(page, fixture_db):
+    conn = connect_readonly(fixture_db)
+    held = conn.execute("SELECT id FROM suggestions WHERE status='held'").fetchone()[0]
+    accepted = conn.execute("SELECT id FROM suggestions WHERE status='accepted'").fetchone()[0]
+    conn.close()
+    status, out = _decide(page, {"suggestion": held, "decision": "accept"})
+    assert status == 409 and "held" in out["error"] and "review the source first" in out["error"]
+    status, out = _decide(page, {"suggestion": accepted, "decision": "dismiss"})
+    assert status == 200 and out["sources"] == ["board", "feed"] and "board, feed" in out["lines"][1]
+    assert _decide(page, {"suggestion": 999, "decision": "accept"})[0] == 404
+    assert _decide(page, {"suggestion": accepted, "decision": "maybe"})[0] == 422
+    assert _decide(page, {"suggestion": "1", "decision": "accept"})[0] == 422
+
+
+def test_results_decide_keeps_the_write_checks(page, fixture_db):
+    payload = {"suggestion": 1, "decision": "dismiss", "confirm": True, "expect": "accepted"}
+    assert page.post("/api/decide", payload, token=None)[0] == 403
+    assert page.post("/api/decide", payload, origin="http://evil.example")[0] == 403
+    assert page.post("/api/decide", payload, host="evil.example")[0] == 421
+    assert page.get("/api/decide")[0] in (404, 405)
+
+
+def test_results_page_files_are_served(page):
+    for path, ctype in (("/static/results.js", "text/javascript"), ("/static/prompts.js", "text/javascript"),
+                        ("/static/panels.js", "text/javascript"), ("/static/panels.css", "text/css")):
+        status, head, _ = page.get(path)
+        assert status == 200 and head["content-type"].startswith(ctype), path

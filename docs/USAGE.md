@@ -824,6 +824,7 @@ counts) and `window`; each share also has `k` (how many of the `n` count as a su
 |---|---|
 | Tier (`tier`) | The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count. |
 | Reputation (`reputation`) | The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, schema drift and integrity events. |
+| Grade (`grade`) | Grade, after the Admiralty code. Letter: the low end of the source's 95% agreement interval, A from 80%, B from 60%, C from 40%, D from 20%, E below; F under 5 decisions, can't judge yet; n is the decisions, in the window. A company takes the best letter among its sources. Number: 1 confirmed by two or more independent sources, 3 one source only, 6 can't tell (no usable item); 5 (contradicted) is not given, because nothing records one source contradicting another. |
 | Health (`health`) | The source's health now (ok, suspect, broken, quarantined, disabled) and the reason the crawler last gave for it. |
 | Fetch success (`fetch_success`) | Fetches that answered 2xx or 304, divided by all fetches of the source in the window, refused and failed ones included. |
 | Parse success (`parse_success`) | Documents that parsed clean, divided by all documents parsed, since the source was added (a running count with no per-day record). |
@@ -832,7 +833,7 @@ counts) and `window`; each share also has `k` (how many of the `n` count as a su
 | Freshness (`freshness`) | When a fetch of the source last brought changed content, at any time; n is the changed fetches in the window. |
 | Yield (`yield`) | Items first seen in the window, then suggestions created in the window that cite one of them, then the ones of those accepted. |
 | Agreement (`agreement`) | Of the suggestions citing the source's items that you decided in the window, the share you accepted (accepted or done, divided by accepted, done and dismissed; your latest decision counts). |
-| Corroboration (`corroboration`) | Of the suggestions created in the window that cite the source's items, the share that also cite an item from another source. |
+| Corroboration (`corroboration`) | Of the suggestions created in the window that cite the source's items, the share backed by two or more independent sources: different sites, with copies of one post counted once. |
 
 Agreement needs at least 5 decisions; with fewer it says "not enough decisions yet" and shows no share. Decisions come
 from your accept, dismiss and done on suggestions, traced to a source through the items each suggestion cites, across all

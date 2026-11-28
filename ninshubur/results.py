@@ -6,10 +6,21 @@ value and cost, the latest qualify answer for this profile (label, model, reason
 and the sources behind it. Every crawled string goes through ``webstate.clean`` (contact details and links out, control
 characters out, capped) and the page draws it with ``textContent``; no address found in content is sent to the page.
 
-``GET /api/results?profile=P`` answers both, through web.py's ``GET_ROUTES``.
+Each row also carries the stored items behind it (declared fields only: source, title, place, day; no link), how many
+*independent* sources back it, and a two-part grade in the manner of the Admiralty code: a letter for how reliable its best
+source has been with your decisions, a number for how well the company's signal is confirmed (``GRADE_METHOD``).
+
+Independent sources: two items are copies of one post when they share a link (host and path) or the same title and opening
+text; each post counts once, for the site where it was seen first, and sources on the same site count as one. The scorecards'
+corroboration share uses the same rule.
+
+``GET /api/results?profile=P&window=7|30|all`` answers both, through web.py's ``GET_ROUTES``; ``POST /api/decide`` records an
+accept or dismiss from the page (preview, then ``confirm``), as ``ninshubur accept`` / ``dismiss`` would.
 """
 from __future__ import annotations
 
+import hashlib
+import re
 import sqlite3
 import time
 from datetime import UTC, datetime
@@ -21,7 +32,7 @@ from .analyze import qualify as Q
 from .companies import Resolver, evidence_items
 from .companies import companies as company_list
 from .config import Config, load_config
-from .db import connect_readonly, uj
+from .db import connect, connect_readonly, uj
 from .db import rows as db_rows
 from .policy import Policy
 from .profiles import ProfileError, load_profiles
@@ -79,6 +90,112 @@ def describe(name: str, items: list[dict], held: int = 0) -> str:
     return clean(" ".join(parts), DESCRIPTION_CHARS)
 
 
+def decisions_by_company(conn: sqlite3.Connection, profile: str) -> dict[str, str]:
+    """Company key -> 'accepted' or 'dismissed': your latest decision on any of the profile's suggestions naming the company
+    (``done`` counts as accepted). Reads only."""
+    out: dict[str, str] = {}
+    for r in db_rows(conn, """SELECT s.entity_keys AS keys, f.status AS status FROM feedback f JOIN suggestions s ON s.id = f.suggestion_id
+                              WHERE s.profile=? ORDER BY f.at, f.id""", (profile,)):
+        decision = "accepted" if r["status"] in ("accepted", "done") else "dismissed" if r["status"] == "dismissed" else None
+        for key in uj(r["keys"], []):
+            if isinstance(key, str) and key.startswith("company:"):
+                if decision:
+                    out[key] = decision
+                else:
+                    out.pop(key, None)
+    return out
+
+
+# --- independent sources ---------------------------------------------------------------------------------------
+_SECOND_LEVEL = {"co", "com", "org", "net", "ac", "gov", "edu"}
+_WORDS = re.compile(r"[^\w]+")
+COPY_TEXT_MIN = 80  # normalised characters of title and opening text before two items can be called copies by text alone
+
+
+def site_of(url: Any) -> str | None:
+    """The site of a link: its host without ``www.``, cut to the last two labels (three for ``co.uk``-style names).
+    A plain heuristic, no public-suffix list."""
+    if not isinstance(url, str) or not url:
+        return None
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return None
+    if not host:
+        return None
+    if host.replace(".", "").isdigit() or ":" in host:
+        return host
+    labels = host.split(".")
+    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return ".".join(labels[-keep:])
+
+
+def _copy_keys(it: dict) -> list[str]:
+    keys = []
+    url = it.get("url")
+    if isinstance(url, str) and url:
+        try:
+            u = urlsplit(url)
+            if u.hostname:
+                keys.append("u:" + u.hostname.lower().removeprefix("www.") + u.path.rstrip("/"))
+        except ValueError:
+            pass
+    words = _WORDS.sub(" ", f"{it.get('title') or ''} {str(it.get('text') or '')[:400]}".casefold()).strip()
+    if len(words) >= COPY_TEXT_MIN:
+        keys.append("t:" + hashlib.sha256(words[:300].encode("utf-8")).hexdigest()[:16])
+    return keys
+
+
+def origin_of(it: dict) -> str:
+    return site_of(it.get("source_url")) or site_of(it.get("url")) or f"source:{it.get('source')}"
+
+
+def independent(items: list[dict]) -> dict:
+    """Collapse copies of one post, then count the sites the posts were first seen on.
+
+    Returns ``{"origins": [site, ...], "posts": n, "copies": [item id, ...]}``: an item is a copy when an earlier item
+    (first seen sooner, then lower id) shares one of its keys."""
+    seen: dict[str, str] = {}       # copy key -> origin of the post's first sighting
+    origins: list[str] = []
+    copies: list[int] = []
+    posts = 0
+    for it in sorted(items, key=lambda x: (float(x.get("first_seen_at") or 0), int(x.get("id") or 0))):
+        keys = _copy_keys(it)
+        first = next((seen[k] for k in keys if k in seen), None)
+        if first is not None:
+            copies.append(int(it.get("id") or 0))
+            for k in keys:
+                seen.setdefault(k, first)
+            continue
+        posts += 1
+        origin = origin_of(it)
+        for k in keys:
+            seen[k] = origin
+        if origin not in origins:
+            origins.append(origin)
+    return {"origins": origins, "posts": posts, "copies": copies}
+
+
+# --- the grade ---------------------------------------------------------------------------------------------------
+#: Letter from the low end of a source's 95% agreement interval; F when there are too few decisions to judge.
+LETTERS: tuple[tuple[str, float], ...] = (("A", 0.8), ("B", 0.6), ("C", 0.4), ("D", 0.2), ("E", 0.0))
+NUMBERS = {1: "confirmed", 3: "one source", 6: "can't tell"}
+
+
+def letter(agreement: dict) -> str:
+    low = agreement.get("low")
+    if agreement.get("n", 0) < MIN_DECISIONS or low is None:
+        return "F"
+    return next(lt for lt, floor in LETTERS if low >= floor)
+
+
+def company_grade(sources: list[str], origins: int, letters: dict[str, str]) -> dict:
+    """The best letter among the company's sources (F when none can be judged) and the number from its independent sites."""
+    judged = sorted(letters.get(s, "F") for s in sources if letters.get(s, "F") != "F")
+    number = 1 if origins >= 2 else 3 if origins == 1 else 6
+    return {"letter": judged[0] if judged else "F", "number": number, "word": NUMBERS[number], "independent": origins}
+
+
 def _suggestions(conn: sqlite3.Connection, profile: str) -> dict[str, list[dict]]:
     """The profile's company suggestions by company key, newest first."""
     out: dict[str, list[dict]] = {}
@@ -120,6 +237,21 @@ def _answers(conn: sqlite3.Connection, profile: str) -> dict[str, dict]:
     return best
 
 
+ITEMS_SHOWN = 12
+
+
+def _stored_items(items: list[dict], tiers: dict[str, Any], copies: set[int]) -> list[dict]:
+    """The items behind a row as stored, newest first: declared fields only, each cleaned and capped; no link."""
+    out = []
+    for it in sorted(items, key=lambda x: -float(x.get("published_at") or x.get("first_seen_at") or 0))[:ITEMS_SHOWN]:
+        attrs = uj(it.get("attrs")) if isinstance(it.get("attrs"), str) else (it.get("attrs") or {})
+        out.append({"id": int(it["id"]), "source": clean(it.get("source"), 60), "tier": tiers.get(it.get("source")),
+                    "title": clean(Q._flat(it.get("title"), 160)[0], 160),
+                    "place": clean(Q._flat(attrs.get("location"), 80)[0], 80) if isinstance(attrs, dict) else "",
+                    "day": _day(it.get("published_at") or it.get("first_seen_at")), "copy": int(it["id"]) in copies})
+    return out
+
+
 def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, home: Path | None = None) -> list[dict]:
     """One row per company with an untainted hiring posting. Reads only."""
     profiles = load_profiles(home)
@@ -128,6 +260,8 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
     usable = evidence_items(conn, resolver)
     suggested = _suggestions(conn, profile)
     answers = _answers(conn, profile)
+    fetched = {int(r[0]): r[1] for r in conn.execute("SELECT id, source_url FROM items WHERE kind='hiring' AND tainted=0 AND held=0")}
+    tiers = {r[0]: r[1] for r in conn.execute("SELECT name, tier FROM sources")}
     out = []
     for c in summaries:
         name = clean(c.name, 80)
@@ -135,10 +269,16 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
         top = sugg[0] if sugg else None
         sources = set(c.sources) | (_item_sources(conn, uj(top["item_ids"], [])) if top else set())
         a = answers.get(c.key)
+        mine = [{**it, "source_url": fetched.get(int(it["id"]))} for it in usable.get(c.key, [])]
+        ind = independent(mine)
         out.append({
             "key": c.key, "name": name, "description": describe(name, usable.get(c.key, []), c.held),
-            "postings": c.postings, "first_seen": _day(c.first_at), "last_seen": _day(c.last_at),
+            "postings": c.postings, "first_seen": _day(c.first_at), "last_seen": _day(c.last_at), "last_seen_at": c.last_at,
             "suggested": top is not None, "suggestions": len(sugg),
+            "suggestion_id": int(top["id"]) if top else None, "suggested_at": float(top["created_at"]) if top else None,
+            "items": _stored_items(mine, tiers, set(ind["copies"])), "items_total": len(mine),
+            "independent": len(ind["origins"]), "posts": ind["posts"], "copies": len(ind["copies"]),
+            "evidence_sources": sorted({clean(it.get("source"), 60) for it in mine}),
             "why": _why(top) if top else None,
             "confidence": round(float(top["confidence"]), 3) if top else None,
             "est_value_usd": round(float(top["est_value"]), 2) if top else None,
@@ -178,9 +318,17 @@ METHODS: dict[str, str] = {
              "ones of those accepted.",
     "agreement": "Of the suggestions citing the source's items that you decided in the window, the share you accepted "
                  "(accepted or done, divided by accepted, done and dismissed; your latest decision counts).",
-    "corroboration": "Of the suggestions created in the window that cite the source's items, the share that also cite "
-                     "an item from another source.",
+    "corroboration": "Of the suggestions created in the window that cite the source's items, the share backed by two or "
+                     "more independent sources: different sites, with copies of one post counted once.",
 }
+#: The grade column, between reputation and health on the page; its thresholds are a proposal for Alex to judge.
+GRADE_METHOD = ("Grade, after the Admiralty code. Letter: the low end of the source's 95% agreement interval, A from 80%, "
+                "B from 60%, C from 40%, D from 20%, E below; F under 5 decisions, can't judge yet; n is the decisions, in "
+                "the window. A company takes the best letter among its sources. Number: 1 confirmed by two or more "
+                "independent sources, 3 one source only, 6 can't tell (no usable item); 5 (contradicted) is not given, "
+                "because nothing records one source contradicting another.")
+METHODS = {**{k: METHODS[k] for k in ("tier", "reputation")}, "grade": GRADE_METHOD,
+           **{k: v for k, v in METHODS.items() if k not in ("tier", "reputation")}}
 FLAG_METHOD = ("Most reliable: shown only when one source's 95% intervals on fetch success and on agreement both lie "
                f"wholly above the runner-up's (the next source by agreement, among sources with {MIN_DECISIONS} or more "
                "decisions).")
@@ -202,13 +350,18 @@ def _setting(value: Any) -> dict:
     return {"value": value, "n": None, "window": "now"}
 
 
-def _traced(conn: sqlite3.Connection) -> dict[int, set[str]]:
-    """Suggestion id → the sources of the items its ``item_ids`` name (through ``items``)."""
+def _traced(conn: sqlite3.Connection) -> tuple[dict[int, set[str]], dict[int, int]]:
+    """Suggestion id → the sources of the items its ``item_ids`` name (through ``items``), and suggestion id → how many
+    independent sites those items come from (``independent``)."""
     out: dict[int, set[str]] = {}
-    for r in db_rows(conn, """SELECT s.id AS sid, i.source AS source FROM suggestions s, json_each(s.item_ids) je
-                              JOIN items i ON i.id = je.value WHERE json_valid(s.item_ids)"""):
+    items: dict[int, list[dict]] = {}
+    for r in db_rows(conn, """SELECT s.id AS sid, i.id AS id, i.source AS source, i.url AS url, i.source_url AS source_url,
+                                     i.title AS title, i.text AS text, i.first_seen_at AS first_seen_at
+                              FROM suggestions s, json_each(s.item_ids) je JOIN items i ON i.id = je.value
+                              WHERE json_valid(s.item_ids)"""):
         out.setdefault(int(r["sid"]), set()).add(r["source"])
-    return out
+        items.setdefault(int(r["sid"]), []).append(r)
+    return out, {sid: len(independent(its)["origins"]) for sid, its in items.items()}
 
 
 def _decisions(conn: sqlite3.Connection, since: float, until: float) -> dict[int, str]:
@@ -233,10 +386,11 @@ def _apart(a: dict, b: dict) -> bool:
     return a["low"] is not None and b["high"] is not None and a["low"] > b["high"]
 
 
-def scorecards(conn: sqlite3.Connection, now: float, days: int = WINDOW_DAYS) -> dict:
-    """One scorecard per source over the last ``days`` days. Reads only. Decisions count across all profiles."""
-    since = now - days * 86400.0
-    win = f"last {days} days"
+def scorecards(conn: sqlite3.Connection, now: float, days: int | None = WINDOW_DAYS) -> dict:
+    """One scorecard per source over the last ``days`` days (``None``: all time). Reads only. Decisions count across all
+    profiles."""
+    since = now - days * 86400.0 if days else 0.0
+    win = f"last {days} days" if days else "all time"
     srcs = {r["name"]: r for r in db_rows(conn, "SELECT name, tier, reputation, health, health_reason FROM sources")}
     names = set(srcs) | {r[0] for r in conn.execute("SELECT DISTINCT source FROM fetches WHERE ts>=? AND ts<=?", (since, now))}
     fetches = _by_source(conn, "SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=? GROUP BY source", (since, now))
@@ -252,7 +406,7 @@ def scorecards(conn: sqlite3.Connection, now: float, days: int = WINDOW_DAYS) ->
                        (since, now))
     parse = {r["source"]: (int(r["parse_ok"]), int(r["parse_fail"]))
              for r in db_rows(conn, "SELECT source, parse_ok, parse_fail FROM source_stats")}
-    traced = _traced(conn)
+    traced, sites = _traced(conn)
     created = {int(r[0]) for r in conn.execute("SELECT id FROM suggestions WHERE created_at>=? AND created_at<=?", (since, now))}
     decided = _decisions(conn, since, now)
 
@@ -285,14 +439,16 @@ def scorecards(conn: sqlite3.Connection, now: float, days: int = WINDOW_DAYS) ->
                                 "accepted": sum(1 for sid in recent if decided.get(sid) == "accepted")},
                       "n": items.get(name, 0), "window": win},
             "agreement": agreement,
-            "corroboration": _share(sum(1 for sid in recent if len(traced[sid]) > 1), len(recent), win),
+            "corroboration": _share(sum(1 for sid in recent if sites.get(sid, 0) > 1), len(recent), win),
             "most_reliable": False,
         })
+        cards[-1]["grade"] = {"value": letter(agreement), "n": acc + dis, "window": win}
     flagged, why = _most_reliable(cards)
     for c in cards:
         c["most_reliable"] = c["source"] == flagged
     return {"window": {"days": days, "from": _day(since), "to": _day(now)},
             "columns": [{"key": k, "method": m} for k, m in METHODS.items()], "flag_method": FLAG_METHOD,
+            "letters": [{"letter": lt, "from": floor} for lt, floor in LETTERS],
             "min_decisions": MIN_DECISIONS, "most_reliable": flagged, "most_reliable_why": why, "sources": cards}
 
 
@@ -308,7 +464,10 @@ def _most_reliable(cards: list[dict]) -> tuple[str | None, str]:
 
 
 # --- the route ---------------------------------------------------------------------------------------------
-def build(home: Path, profile: str, now: float) -> tuple[int, dict]:
+WINDOWS = {"7": 7, "30": 30, "all": None}
+
+
+def build(home: Path, profile: str, now: float, days: int | None = WINDOW_DAYS) -> tuple[int, dict]:
     policy = Policy.load(home)
     cfg = load_config(home, policy=policy, quiet_overlay=True)
     profiles = load_profiles(home)
@@ -321,10 +480,14 @@ def build(home: Path, profile: str, now: float) -> tuple[int, dict]:
                      "note": "no database yet: run the crawler first"}
     try:
         found = rows(profile, conn=conn, cfg=cfg, home=home)
-        cards = scorecards(conn, now)
+        cards = scorecards(conn, now, days)
     finally:
         conn.close()
-    return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "scorecards": cards, "generated_at": now}
+    letters = {c["source"]: c["grade"]["value"] for c in cards["sources"]}
+    for r in found:
+        r["grade"] = company_grade(r["evidence_sources"], r["independent"], letters)
+    return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "scorecards": cards, "generated_at": now,
+                 "grade_method": GRADE_METHOD, "window": "all" if days is None else str(days)}
 
 
 def results_route(site, request) -> tuple[int, dict]:
@@ -334,6 +497,9 @@ def results_route(site, request) -> tuple[int, dict]:
         return bad
     query = parse_qs(urlsplit(request.path).query)
     profile = (query.get("profile") or [""])[0]
+    window = (query.get("window") or ["30"])[0]
+    if window not in WINDOWS:
+        return 422, {"error": "window is 7, 30 or all"}
     now = site.now() if callable(getattr(site, "now", None)) else time.time()
     try:
         if not profile:
@@ -341,14 +507,96 @@ def results_route(site, request) -> tuple[int, dict]:
             if not names:
                 return 404, {"error": "no profiles yet: add one to profiles.yaml", "profiles": []}
             profile = names[0]
-        return build(site.home, profile[:60], now)
+        return build(site.home, profile[:60], now, WINDOWS[window])
     except ProfileError as e:
         return 409, {"error": "profiles.yaml doesn't load: " + clean(str(e).splitlines()[0], 200)}
 
 
+# --- deciding from the page ------------------------------------------------------------------------------------
+DECISIONS = {"accept": "accepted", "dismiss": "dismissed"}
+
+
+def _refusal(status: str, decision: str, held_reason: str | None) -> str | None:
+    """The same refusals as ``feedback.Feedback``, said before anything is written."""
+    if decision == "accept" and status == "held":
+        return f"it is held ({clean(held_reason, 160) or 'no reason given'}); review the source first"
+    if decision == "accept" and status in ("expired", "redacted"):
+        return f"it is {status}"
+    if decision == "dismiss" and status in ("done", "redacted"):
+        return f"it is {status}"
+    return None
+
+
+def decide_route(site, body: dict) -> tuple[int, dict]:
+    """Accept or dismiss one suggestion. First call: what it would do and which scorecards it feeds; with ``confirm`` and
+    ``expect`` (the status the preview saw) it is recorded through ``feedback.Feedback``, as the CLI records it."""
+    from .feedback import Feedback, FeedbackError
+    from .sinks.ics import IcsSink
+    from .webwrites import _confirmed, _ok, _refuse
+    sid, decision = body.get("suggestion"), body.get("decision")
+    if type(sid) is not int or sid <= 0:
+        return _refuse("say which suggestion (its number)", 422)
+    if decision not in DECISIONS:
+        return _refuse("decision is accept or dismiss", 422)
+    try:
+        conn = connect_readonly(site.home)
+    except (FileNotFoundError, sqlite3.Error):
+        return _refuse("there is no database yet", 409)
+    try:
+        found = db_rows(conn, "SELECT id, title, status, held_reason, item_ids FROM suggestions WHERE id=?", (sid,))
+        if not found:
+            return _refuse(f"there is no suggestion #{sid}", 404)
+        sg = found[0]
+        sources = sorted(_item_sources(conn, uj(sg["item_ids"], [])))
+    finally:
+        conn.close()
+    why = _refusal(sg["status"], decision, sg["held_reason"])
+    if why:
+        return _refuse(f"#{sid} can't be {DECISIONS[decision]}: {why}", 409)
+    verb = "Accept" if decision == "accept" else "Dismiss"
+    feeds = (f"It counts toward the agreement and yield of {', '.join(clean(x, 60) for x in sources)} on the scorecards."
+             if sources else "None of its items can be traced to a source, so no scorecard changes.")
+    if not _confirmed(body):
+        return 200, {"written": False, "title": f"{verb} #{sid}?", "status": sg["status"], "sources": sources, "lines": [
+            clean(sg["title"], 200), feeds,
+            "It is recorded as `ninshubur " + decision + f" {sid}` would record it; you can decide the other way later."]}
+    if body.get("expect") != sg["status"]:
+        return _refuse("the suggestion changed since the preview; look again", 409)
+    policy = Policy.load(site.home)
+    cfg = load_config(site.home, policy=policy, quiet_overlay=True)
+    conn = connect(site.home)
+    try:
+        sinks = [IcsSink(conn, site.home, str(cfg.get("sinks", "ics", "path", default="feeds/timings.ics")), now=site.now)]
+        fb = Feedback(conn, sinks, now=site.now)
+        try:
+            if decision == "accept":
+                fb.accept(sid)
+            else:
+                fb.dismiss(sid)
+        except FeedbackError as e:
+            return _refuse(clean(str(e), 200), 409)
+        conn.commit()
+        for sink in sinks:
+            sink.write_all()
+    finally:
+        conn.close()
+    return _ok(f"#{sid} {DECISIONS[decision]}", [feeds], written=True, id=sid, status=DECISIONS[decision])
+
+
 def _register() -> None:
-    from .web import GET_ROUTES
+    from .web import GET_ROUTES, JS, POST_ROUTES, STATIC
+    from .webwrites import WRITE_LOCK
+
+    def locked(site, body: dict) -> tuple[int, dict]:
+        with WRITE_LOCK:
+            return decide_route(site, body)
+
     GET_ROUTES.setdefault("/api/results", results_route)
+    POST_ROUTES.setdefault("/api/decide", locked)
+    # The Results page and the helpers both new pages share join web.py's fixed static files (read when a Site starts).
+    STATIC.setdefault("/static/results.js", ("results.js", JS))
+    STATIC.setdefault("/static/panels.js", ("panels.js", JS))
+    STATIC.setdefault("/static/panels.css", ("panels.css", "text/css; charset=utf-8"))
 
 
 _register()

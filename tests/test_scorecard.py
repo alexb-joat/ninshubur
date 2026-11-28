@@ -137,7 +137,7 @@ def test_scorecard_agreement_shows_at_five_decisions(db):
 def test_scorecard_every_column_has_a_method_line(db):
     out = _cards(db)
     keys = [c["key"] for c in out["columns"]]
-    assert keys == ["tier", "reputation", "health", "fetch_success", "parse_success", "taint_events", "quarantines", "freshness",
+    assert keys == ["tier", "reputation", "grade", "health", "fetch_success", "parse_success", "taint_events", "quarantines", "freshness",
                     "yield", "agreement", "corroboration"]
     assert all(c["method"].endswith(".") and "\n" not in c["method"] for c in out["columns"])
     for card in out["sources"]:
@@ -200,3 +200,48 @@ def test_scorecard_every_method_sentence_is_in_the_usage_guide():
     for key, sentence in results.METHODS.items():
         assert sentence in usage, f"docs/USAGE.md lacks the method line for {key}"
     assert results.FLAG_METHOD in usage and results.NOT_ENOUGH in usage
+
+
+def test_scorecard_grade_is_the_letter_of_the_agreement_interval(db):
+    a, b = _cards(db)["sources"]
+    # alpha: 2 accepted of 4 decided -> under 5 decisions, F; beta: 2 of 2 -> F
+    assert a["grade"] == {"value": "F", "n": 4, "window": "last 30 days"} and b["grade"]["value"] == "F"
+    conn = connect(db)
+    a_items = [r[0] for r in conn.execute("SELECT id FROM items WHERE source='alpha' AND uid IN ('a1','a2','a3')")]
+    for k in range(6):
+        suggestion(conn, [a_items[k % 3]], 3, [("accepted", 2)])
+    conn.commit()
+    conn.close()
+    a = _cards(db)["sources"][0]
+    assert a["agreement"]["k"] == 8 and a["agreement"]["n"] == 10 and a["agreement"]["low"] == 0.4902
+    assert a["grade"] == {"value": "C", "n": 10, "window": "last 30 days"}  # 49.0%: from C's 40%, under B's 60%
+
+
+def test_scorecard_corroboration_counts_copies_of_one_post_once(home):
+    write_config(home, {})
+    conn = connect(home)
+    source(conn, "board", 1, 0.9)
+    source(conn, "mirror", 2, 0.6)
+    ids = []
+    for uid, name, site in (("p1", "board", "board.example"), ("p1-copy", "mirror", "mirror.example")):
+        cur = conn.execute("""INSERT INTO items(uid, source, kind, title, url, source_url, first_seen_at, last_seen_at, legal_basis)
+                              VALUES (?,?,?,?,?,?,?,?,?)""", (uid, name, "hiring", "Engineer", "https://jobs.fern.example/42",
+                                                            f"https://{site}/feed", NOW - DAY, NOW, "public_job_posting"))
+        ids.append(int(cur.lastrowid))
+    suggestion(conn, ids, 1)  # two sources, one post: not corroborated
+    conn.commit()
+    conn.close()
+    board, mirror = _cards(home)["sources"]
+    assert board["corroboration"]["k"] == 0 and board["corroboration"]["n"] == 1
+    assert mirror["corroboration"]["k"] == 0 and mirror["corroboration"]["n"] == 1
+
+
+def test_scorecard_all_time_window_counts_everything(db):
+    conn = connect_readonly(db)
+    try:
+        out = results.scorecards(conn, NOW, None)
+    finally:
+        conn.close()
+    a = out["sources"][0]
+    assert out["window"] == {"days": None, "from": None, "to": "2026-10-12"}
+    assert a["fetch_success"]["n"] == 11 and a["fetch_success"]["window"] == "all time" and a["taint_events"]["value"] == 3
