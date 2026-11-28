@@ -223,7 +223,7 @@ def test_results_rows_route_grades_each_company_and_takes_a_window(page):
     by = {r["name"]: r for r in out["rows"]}
     # board and feed postings all link to jobs.example: one site, so one independent source; too few decisions for a letter
     assert by["Alpha Labs"]["grade"] == {"letter": "F", "number": 3, "word": "one source", "independent": 1}
-    assert out["grade_method"] == results.GRADE_METHOD
+    assert out["grade_method"] == results.GRADE_METHOD and out["labels"] == ["fit", "not_fit", "unsure"]
     status, _, body = page.get("/api/results?profile=demo&window=all", headers={web.TOKEN_HEADER: page.site.token})
     assert status == 200 and json.loads(body)["scorecards"]["window"]["days"] is None and json.loads(body)["window"] == "all"
     assert page.get("/api/results?profile=demo&window=90", headers={web.TOKEN_HEADER: page.site.token})[0] == 422
@@ -247,6 +247,7 @@ def test_results_decide_previews_then_records_it_as_the_cli_does(page, fixture_d
     assert _decide(page, {"suggestion": sid, "decision": "dismiss", "confirm": True, "expect": "accepted"})[0] == 409  # stale
     status, out = _decide(page, {"suggestion": sid, "decision": "dismiss", "confirm": True, "expect": "new"})
     assert status == 200 and out["written"] is True and out["status"] == "dismissed"
+    assert out["lines"][0].endswith(": dismissed.")  # the answer names the suggestion, not only its number
     conn = connect_readonly(fixture_db)
     try:
         assert conn.execute("SELECT status FROM suggestions WHERE id=?", (sid,)).fetchone()[0] == "dismissed"
@@ -282,3 +283,22 @@ def test_results_page_files_are_served(page):
                         ("/static/panels.js", "text/javascript"), ("/static/panels.css", "text/css")):
         status, head, _ = page.get(path)
         assert status == 200 and head["content-type"].startswith(ctype), path
+
+
+def test_results_page_files_draw_text_only_and_keep_the_policy(page):
+    """The Prompts and Results pages put server text in as text nodes, link only to their own #pages, and need no inline style."""
+    import re
+    from pathlib import Path
+
+    static = Path(web.__file__).parent / "static"
+    for name in ("panels.js", "prompts.js", "results.js"):
+        src = (static / name).read_text()
+        for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style.", "h('select'"):
+            assert bad not in src, (name, bad)
+        hrefs = re.findall(r"href: ([^,}]+)", src)
+        assert all(x.strip().startswith("'#") for x in hrefs), (name, hrefs)  # never a URL taken from content
+    index = (static / "index.html").read_text()
+    for section in ('id="pg-prompts" data-page="prompts"', 'id="pg-results" data-page="results"', 'id="pages"'):
+        assert section in index
+    status, head, _ = page.get("/")
+    assert status == 200 and "style-src 'self';" in head["content-security-policy"] and "unsafe-inline" not in head["content-security-policy"]

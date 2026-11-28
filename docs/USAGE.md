@@ -766,9 +766,11 @@ Settings that change what is fetched, stored, sent or admitted are listed as loc
 
 ## 8c. Prompts and results from the page
 
-The page server (`ninshubur serve`, section 8b) also answers the routes below. They are what the Prompts and Results panels
-draw; the panels themselves are not on the page yet. Every route needs the page's token and its own `Origin`, answers 421 to
-another `Host`, and every write shows a preview that writes nothing before it takes effect.
+The page has three pages, picked by the links at the top or the address: `#overview` (the default, section 8b), `#prompts` and
+`#results`. Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
+read-only; Results lists every company once with its grade and evidence, lets you accept or dismiss, and carries the source
+scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and its own
+`Origin`, answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.
 
 ### Editing a profile's question
 
@@ -793,10 +795,21 @@ profiles it had and writes `profiles_reload_failed` with the loader's message.
 ### Try it
 
 Try it asks an edited question before you save it. `POST /api/tryit` with `{"profile": NAME, "block": {...}}` says which
-five companies it would ask about (a fixed sample of the profile's companies with evidence, the same five each time while the
-companies stay the same), out of how many, and which model. With `"confirm": true` it returns a link that works once, within 60 seconds:
-`GET /api/tryit/stream?ticket=...` sends one JSON line per company as each answer arrives, with the company, the label, the
-model's reason, the model, tokens in and out, and milliseconds.
+five companies it would ask about, out of how many, and which model. By default they are companies you already decided
+(accepted or dismissed, about half of each when both exist), so each answer can be set against your decision; when fewer than
+five are decided the rest are other companies with evidence. `"samples": "any"` draws from every company with evidence
+instead. The draw uses a fixed seed, so the same five come back each time while the companies stay the same. With
+`"confirm": true` it returns a link that works once, within 60 seconds: `GET /api/tryit/stream?ticket=...` sends one JSON
+line per company as each answer arrives, with the company, the label, the model's reason, the model, tokens in and out,
+milliseconds, your decision (`decided`) and whether the answer agrees with it (`agrees`: the profile's first label for an
+accepted company, any other for a dismissed one).
+
+When the edit differs from the saved block, each line also carries the saved block's answer (`saved`) and whether the two
+differ (`changed`). The saved answer is the one stored in the database when it was made by the same model, question and
+evidence; otherwise the saved block is asked too. `"compare": false` skips the saved answer. `"only": KEY` asks one company
+again (the page's ↻ on a row); on the page that one-row ask confirms without a dialog, because it is at most two calls on the
+local model and saves nothing. The page tints changed rows, can show only those, and sums up how many answers agree with
+your decisions under each version; five companies is a quick check, not a measure.
 
 - It uses `llm.local` only; `"slot": "router"` or `"cloud"` is refused (403). Remote models stay with `ninshubur qualify --slot`.
 - It saves nothing: no `qualifications` row, no budget row, nothing in the database. The usual text-free line per call
@@ -814,6 +827,18 @@ was suggested (the suggestion's kind, reasons and evidence fields); confidence; 
 reason; the status (open, accepted, dismissed, done, or not suggested); and the sources behind it. Every crawled string has
 contact details and links taken out, and the page draws it as text.
 
+Each row also carries its stored items (the newest 12, with source, tier, title, place and day; `items_total` says how many
+there are), the number of independent sources behind it (`independent`: two items are copies of one post when they share a
+link, host and path, or the same title and opening text; each post counts once, for the site where it was seen first, and
+sources on the same site count as one), and a two-part grade (`grade`, described in the
+table below). `?window=7`, `30` (the default) or `all` sets the scorecards' window; `labels` lists the profile's qualify
+answers, the first being the yes answer. On the page, a row opens its evidence with ▸ or Enter.
+
+`POST /api/decide` with `{"suggestion": ID, "decision": "accept" | "dismiss"}` previews what the decision records and which
+sources' scorecards it feeds; with `"confirm": true` and `"expect": <the status the preview returned>` it records it exactly as
+`ninshubur accept ID` or `ninshubur dismiss ID` would (the same calibration counters, and the calendar feed is written again),
+and refuses (409) when the suggestion changed since the preview. On the page, a focused row takes `a` and `d`.
+
 ### Source scorecards
 
 The same answer carries a scorecard for every source over the last 30 days. Each value comes with `n` (how many things it
@@ -822,7 +847,7 @@ counts) and `window`; each share also has `k` (how many of the `n` count as a su
 
 | Column | How it is computed |
 |---|---|
-| Tier (`tier`) | The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count. |
+| Tier (`tier`) | The source's tier from config.yaml (0 = authoritative, most trusted, to 3 = user-generated, least); a setting, not a count. |
 | Reputation (`reputation`) | The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, schema drift and integrity events. |
 | Grade (`grade`) | Grade, after the Admiralty code. Letter: the low end of the source's 95% agreement interval, A from 80%, B from 60%, C from 40%, D from 20%, E below; F under 5 decisions, can't judge yet; n is the decisions, in the window. A company takes the best letter among its sources. Number: 1 confirmed by two or more independent sources, 3 one source only, 6 can't tell (no usable item); 5 (contradicted) is not given, because nothing records one source contradicting another. |
 | Health (`health`) | The source's health now (ok, suspect, broken, quarantined, disabled) and the reason the crawler last gave for it. |

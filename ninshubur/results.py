@@ -301,7 +301,7 @@ NOT_ENOUGH = "not enough decisions yet"
 #: The scorecard's columns in page order, each with the one line the page shows on hover or focus. docs/USAGE.md repeats
 #: every sentence word for word (a test checks it), so change both together.
 METHODS: dict[str, str] = {
-    "tier": "The source's tier from config.yaml (1 = most trusted, 4 = least); a setting, not a count.",
+    "tier": "The source's tier from config.yaml (0 = authoritative, most trusted, to 3 = user-generated, least); a setting, not a count.",
     "reputation": "The source's reputation now, 0 to 1: it rises a little with each clean document and falls with taint, "
                   "schema drift and integrity events.",
     "health": "The source's health now (ok, suspect, broken, quarantined, disabled) and the reason the crawler last gave for it.",
@@ -486,8 +486,9 @@ def build(home: Path, profile: str, now: float, days: int | None = WINDOW_DAYS) 
     letters = {c["source"]: c["grade"]["value"] for c in cards["sources"]}
     for r in found:
         r["grade"] = company_grade(r["evidence_sources"], r["independent"], letters)
+    q = profiles[profile].qualify
     return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "scorecards": cards, "generated_at": now,
-                 "grade_method": GRADE_METHOD, "window": "all" if days is None else str(days)}
+                 "grade_method": GRADE_METHOD, "window": "all" if days is None else str(days), "labels": list(q.labels) if q else []}
 
 
 def results_route(site, request) -> tuple[int, dict]:
@@ -580,7 +581,8 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
             sink.write_all()
     finally:
         conn.close()
-    return _ok(f"#{sid} {DECISIONS[decision]}", [feeds], written=True, id=sid, status=DECISIONS[decision])
+    return _ok(f"#{sid} {DECISIONS[decision]}", [f"{clean(sg['title'], 200)}: {DECISIONS[decision]}.", feeds],
+               written=True, id=sid, status=DECISIONS[decision])
 
 
 def _register() -> None:
