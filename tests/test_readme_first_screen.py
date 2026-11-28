@@ -1,6 +1,6 @@
 """What a visitor sees before scrolling README.md: the one-line pitch, the measured result in the case study's own numbers,
-an invisible slot for the crawler-screen picture, and three offline lines that really run. Nothing in it may promise
-what v0.2.0 does not do."""
+the Crawler screen's picture (light and dark, from the demo data home), and three offline lines that really run. Nothing
+in it may promise what the changelog does not list."""
 from __future__ import annotations
 
 import os
@@ -17,7 +17,7 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 FIRST = README[:README.index("## What it looks like")]
 CASE = (ROOT / "docs" / "case-study.md").read_text(encoding="utf-8")
 SUMMARY = CASE[CASE.index("<!-- gen:summary -->"):CASE.index("<!-- /gen -->")]
-SLOT = "<!-- screenshot: crawler screen (brief D) -->"
+CHANGELOG = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 
 
 def visible(text: str) -> str:
@@ -54,14 +54,33 @@ def test_every_number_in_the_measured_result_is_the_case_studys_own():
     assert "](docs/case-study.md)" in line
 
 
-def test_the_screenshot_slot_is_there_once_and_invisible():
-    assert README.count(SLOT) == 1 and SLOT in FIRST
-    assert "screenshot" not in visible(FIRST).lower()
+def test_the_crawler_screen_picture_is_on_the_first_screen_in_both_themes_and_says_where_it_came_from():
+    m = re.search(r'<picture>\s*<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">\s*'
+                  r'<img alt="([^"]+)" src="([^"]+)"[^>]*>\s*</picture>\s*<sub>(.+?)</sub>', FIRST, re.S)
+    assert m, "the first screen needs the Crawler screen picture, a dark source and a caption"
+    dark, alt, light, caption = m.groups()
+    assert (dark, light) == ("docs/img/crawler-screen-dark.png", "docs/img/crawler-screen-light.png")
+    assert alt.startswith("The Crawler screen after a Look now") and len(alt) > 150, "the alt text says what the picture shows"
+    assert "demo data home" in caption and "invented companies" in caption and "not from live data" in caption
+    assert "scripts/demo_screen.py" in caption and (ROOT / "scripts" / "demo_screen.py").is_file()
 
 
-def test_the_first_screen_promises_nothing_the_release_lacks():
+def test_every_readme_picture_exists_and_is_under_400_kb():
+    srcs = re.findall(r'(?:srcset|src)="(docs/img/[^"]+)"', README)
+    assert len([s for s in srcs if s.endswith(".png")]) == 6, srcs
+    for src in srcs:
+        assert (ROOT / src).is_file(), src
+        if src.endswith(".png"):
+            assert (ROOT / src).stat().st_size < 400 * 1024, src
+
+
+def test_the_first_screen_promises_nothing_the_changelog_lacks():
     shown = visible(FIRST).lower()
-    for later in ("look now", "crawler screen", "scorecard", "try it on 5", "prompts panel", "results panel"):
+    listed = CHANGELOG.lower()
+    for feature in ("crawler screen", "look now"):
+        if feature in shown:
+            assert feature in listed, feature
+    for later in ("pip install ninshubur", "pypi"):
         assert later not in shown, later
     assert "/home/" not in FIRST and "/Users/" not in FIRST
 

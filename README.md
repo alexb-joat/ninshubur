@@ -27,7 +27,12 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
 
 **Measured: not yet as a filter.** Ninshubur's one model step (`ninshubur qualify`, run by hand) was checked against one person's labels. With the pre-registered prompt, the best Claude model (Opus 5.5) agreed with the labeller on 67 of 100 companies, against 68 for a rater that always says "no" (gap -1.0 points, 95% interval -11.0 to +9.0): not shown better. It found 7 of the 11 companies that person would say yes to, but also said yes to many they wouldn't, at $0.0075 per company assessed at list price. The method, a second sample and the limits are in [docs/case-study.md](docs/case-study.md).
 
-<!-- screenshot: crawler screen (brief D) -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/crawler-screen-dark.png">
+  <img alt="The Crawler screen after a Look now at an invented job board. Left: the JSON the crawler received, with kept fields highlighted, undeclared keys struck through as never stored, and rows shaded where a prompt injection, a shell command, a hidden character and a missing or unsafe URL were caught, each with its reason. Right: the nine steps from robots.txt to done, with the taint step chosen." src="docs/img/crawler-screen-light.png" width="860">
+</picture>
+
+<sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`python scripts/demo_screen.py build DIR`), not from live data.</sub>
 
 **Try it offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
 
@@ -68,7 +73,7 @@ $ ninshubur suggest --top 1
 |---|---|---|
 | A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, never fetch targets. | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. Raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
-These are tested invariants: over 950 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
+These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
 
 ## Status
 
@@ -96,9 +101,27 @@ ninshubur serve                     # its own page at http://127.0.0.1:8790/ (th
 
 ## The page
 
-`ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (this machine only, port 8790): the crawler on or off, the two lines the data travels (admitted sources to suggestions, and the explorer's trial ladder with its breaker), every source with its health and why it is paused, the day's budgets, and the settings. It changes nothing until you press a button and confirm a preview: **Stop all fetching** (also `ninshubur stop "reason"` and `ninshubur resume`, a `STOP` file that every fetch checks), pause or resume a source, close the explorer's breaker, apply or undo a setting. The page opens the database read-only and uses only the standard library. How it is secured, the JSON it draws from (`ninshubur status --json`) and the contract for framing it inside another page are in docs/USAGE.md, section 8b.
+New in 0.3.0. `ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (this machine only, port 8790): the crawler on or off, the two lines the data travels (admitted sources to suggestions, and the explorer's trial ladder with its breaker), every source with its health and why it is paused, the day's budgets, and the settings. It changes nothing until you press a button and confirm a preview: **Stop all fetching** (also `ninshubur stop "reason"` and `ninshubur resume`, a `STOP` file that every fetch checks), pause or resume a source, close the explorer's breaker, apply or undo a setting. The page opens the database read-only and uses only the standard library. How it is secured, the JSON it draws from (`ninshubur status --json`) and the contract for framing it inside another page are in docs/USAGE.md, section 8b.
 
 Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c).
+
+The page has four tabs, Overview · Crawler · Prompts · Results, picked at the top or by the address (`#crawler`, `#prompts`, `#results`):
+
+- **Crawler**: the page text as the crawler saw it beside the steps of the fetch, each step timed; Look now previews a look and starts it only when you confirm (pictured above).
+- **Prompts**: edit a profile's qualify question with a live diff, try the edit on five companies you already decided with the local model before saving it (nothing is saved in the database), then apply it with a backup and undo.
+- **Results**: every company once, with why it was suggested, its latest qualify answer and its evidence; accept or dismiss after a preview; and a 30-day scorecard for each source, every number with its count and window and every share with a 95% interval (docs/USAGE.md, section 8d).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/prompts-dark.png">
+  <img alt="The Prompts tab: the demo profile's qualify question edited to add 'in Europe', a diff that shows only that line changed, and Try it on five companies already decided, each with the saved question's answer beside the edit's, the model's reason, tokens and time. One company's answer changed from no to unsure." src="docs/img/prompts-light.png" width="860">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/results-dark.png">
+  <img alt="The Results tab: five suggested companies with why each was suggested, confidence, value and cost, the qualify answer and accept and dismiss buttons, one row opened to its evidence; below, the 30-day scorecard of the four demo sources with fetch and parse success, taint, freshness, yield, agreement and corroboration, each with its count and interval." src="docs/img/results-light.png" width="860">
+</picture>
+
+<sub>Prompts and Results from the same demo data home; Try it was answered by a stand-in model in `scripts/demo_screen.py`, not a real one.</sub>
 
 ## How a team uses it
 
