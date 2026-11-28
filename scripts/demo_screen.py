@@ -158,6 +158,12 @@ def config(home: Path, now: float, model_port: int) -> None:
     cfg = {"llm": {"local": {"base_url": f"http://127.0.0.1:{model_port}/v1", "model": "demo-model:3b"}}, "sources": sources}
     (home / "config.yaml").write_text("# Demo config for screenshots: every source and company is invented or a shipped sample.\n"
                                       + yaml.safe_dump(cfg, sort_keys=False, allow_unicode=True))
+    # The qualify block in the layout the page writes it, so a Prompts preview shows only the line that was edited.
+    block = {"question": "Would this company plausibly buy outsourced B2B outbound in the next three months?", "subject": "company",
+             "must": ["it sells to other businesses", "it is growing a sales or growth team"],
+             "must_not": ["it is itself a lead-generation or outbound agency"], "labels": ["yes", "no", "unsure"]}
+    qualify = "".join("    " + line + "\n" for line in yaml.safe_dump({"qualify": block}, sort_keys=False, default_flow_style=False,
+                                                                        allow_unicode=True, width=1_000_000).splitlines())
     (home / "profiles.yaml").write_text(f"""\
 # Demo profile for screenshots: an invented outbound agency in Lisbon.
 profiles:
@@ -173,13 +179,7 @@ profiles:
     home_base: Lisbon
     home_country: Portugal
     target_companies: [{{name: {name}, domain: {domain}, greenhouse: {slug}}}]
-    qualify:
-      subject: company
-      question: Would this company plausibly buy outsourced B2B outbound in the next three months?
-      must: [it sells to other businesses, it is growing a sales or growth team]
-      must_not: [it is itself a lead-generation or outbound agency]
-      labels: [yes, no, unsure]
-""")
+{qualify}""")
 
 
 class _Model(BaseHTTPRequestHandler):

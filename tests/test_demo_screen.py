@@ -36,6 +36,13 @@ def test_build_fills_a_demo_home_with_the_real_pipeline_and_invented_data_only(t
     assert demo.model_port_of(home) > 0
     text = (home / "config.yaml").read_text() + (home / "profiles.yaml").read_text()
     assert "/home/" not in text and "reviewed_by: demo" in text
+    import yaml
+
+    from ninshubur.profilewrites import render_block
+
+    block = yaml.safe_load((home / "profiles.yaml").read_text())["profiles"][demo.PROFILE]["qualify"]
+    lines = render_block(block, 4)
+    assert "\n".join(["    " + lines[0]] + lines[1:]) in text, "laid out as the page writes it: a Prompts preview shows only the edit"
 
     clean = json.loads((work / "fixtures" / "greenhouse" / "jobs.json").read_text())["jobs"]
     look = json.loads((work / "fixtures-look" / "greenhouse" / "jobs.json").read_text())["jobs"]
