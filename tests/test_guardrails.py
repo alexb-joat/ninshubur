@@ -86,6 +86,56 @@ def test_config_accepts_no_person_data_rule_but_local_only(home, rule):
         load_config(home)
 
 
+# --- load on other people's hosts: limits config.yaml can't cross ----------------------------------------------------
+
+@pytest.mark.parametrize("value", [0, -1, 2_000_000_001, 10**15, "200MB", 1.5, True, None])
+def test_the_daily_byte_budget_can_be_neither_switched_off_nor_made_endless(home, value):
+    write_config(home, {}, extra={"budgets": {"daily_bytes": value}})
+    with pytest.raises(ConfigError, match=r"budgets.daily_bytes must be a whole number from 1 to 2_000_000_000"):
+        load_config(home)
+
+
+@pytest.mark.parametrize("value", [1, 2_000_000_000])
+def test_a_daily_byte_budget_inside_the_limits_loads(home, value):
+    write_config(home, {}, extra={"budgets": {"daily_bytes": value}})
+    assert load_config(home).get("budgets", "daily_bytes") == value
+
+
+@pytest.mark.parametrize("value", [0.51, 1, 2, -0.1, "0.1", None])
+def test_jitter_can_not_bring_a_sources_next_run_to_the_next_tick(home, value):
+    write_config(home, {}, extra={"scheduler": {"jitter": value}})
+    with pytest.raises(ConfigError, match=r"scheduler.jitter must be a number from 0 to 0.5"):
+        load_config(home)
+
+
+@pytest.mark.parametrize("value", [0, -1, 1.01, 5, "1", None])
+def test_the_per_host_rate_in_config_is_refused_above_one_a_second_or_at_zero(home, value):
+    write_config(home, {}, extra={"scheduler": {"per_host_rps": value}})
+    with pytest.raises(ConfigError, match=r"scheduler.per_host_rps must be a number above 0 and at most 1.0"):
+        load_config(home)
+
+
+@pytest.mark.parametrize(("key", "value"), [("base_interval_s", 0), ("base_interval_s", 1), ("base_interval_s", 299),
+                                            ("max_interval_s", 60), ("base_interval_s", -5), ("base_interval_s", "600")])
+def test_a_source_can_not_be_asked_for_again_on_every_tick(home, key, value):
+    write_config(home, {"confs": {**DEFAULT_SOURCES["confs"], key: value}})
+    with pytest.raises(ConfigError, match=rf"source 'confs': {key} must be a whole number of seconds, at least 300"):
+        load_config(home)
+
+
+def test_a_sources_max_interval_below_its_base_is_refused(home):
+    write_config(home, {"confs": {**DEFAULT_SOURCES["confs"], "base_interval_s": 3600, "max_interval_s": 600}})
+    with pytest.raises(ConfigError, match=r"max_interval_s \(600\) is below base_interval_s \(3600\)"):
+        load_config(home)
+
+
+def test_the_shipped_load_defaults_sit_inside_the_limits(home):
+    write_config(home)
+    cfg = load_config(home)
+    assert cfg.get("budgets", "daily_bytes") == 200_000_000 and cfg.get("scheduler", "jitter") == 0.10
+    assert cfg.get("scheduler", "per_host_rps") == 1.0
+
+
 # --- page text never touches disk -------------------------------------------------------------------------------------
 
 GH = ("raw.githubusercontent.com", "/tech-conferences/conference-data/main/conferences/2026/general.json")

@@ -187,6 +187,7 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
         raise ConfigError(why)
     _validate_llm(cfg)
     _validate_api(cfg)
+    _validate_load(cfg)
     for name, s in (data.get("sources") or {}).items():
         cfg.sources[name] = _source(name, s, policy, cfg.warnings)
     return cfg
@@ -224,6 +225,50 @@ def _validate_llm(cfg: Config) -> None:
             raise ConfigError(f"llm.caps.{k} must be >= 0")
 
 
+# Load on other people's hosts: limits config.yaml can't cross. Each was a way to switch politeness off from config alone.
+DAILY_BYTES_MAX = 2_000_000_000  # ten times the shipped 200 MB; above it the budget no longer bounds anything
+JITTER_MAX = 0.5                 # at 1 or more a source's next run can land on the next tick, whatever its interval
+PER_HOST_RPS_MAX = 1.0           # the shipped policy's fetch.per_host_rps_max, which a user policy can only lower
+MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; under it a page is asked for every tick
+
+
+def _number(v: Any) -> float | None:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _validate_load(cfg: Config) -> None:
+    """The keys that set how hard Ninshubur asks other people's hosts for pages. config.yaml may make them gentler; past
+    these limits it is refused at load, with the key, the limit and the reason, rather than read as something else."""
+    daily = cfg.get("budgets", "daily_bytes")
+    if not isinstance(daily, int) or isinstance(daily, bool) or not 1 <= daily <= DAILY_BYTES_MAX:
+        raise ConfigError(f"budgets.daily_bytes must be a whole number from 1 to {DAILY_BYTES_MAX:_}, got {daily!r}: "
+                          "it caps the bytes downloaded a day, and the fetcher would read 0 as no cap at all")
+    jitter = _number(cfg.get("scheduler", "jitter"))
+    if jitter is None or not 0 <= jitter <= JITTER_MAX:
+        raise ConfigError(f"scheduler.jitter must be a number from 0 to {JITTER_MAX}, got {cfg.get('scheduler', 'jitter')!r}: "
+                          "it spreads each source's next run by that share of its interval, and at 1 or more a source "
+                          "could run again on the next tick")
+    rps = _number(cfg.get("scheduler", "per_host_rps"))
+    if rps is None or not 0 < rps <= PER_HOST_RPS_MAX:
+        raise ConfigError(f"scheduler.per_host_rps must be a number above 0 and at most {PER_HOST_RPS_MAX}, got "
+                          f"{cfg.get('scheduler', 'per_host_rps')!r}: one request a second to one host is the most "
+                          "Ninshubur sends")
+
+
+def _validate_interval(name: str, s: dict) -> None:
+    for key in ("base_interval_s", "max_interval_s"):
+        v = s.get(key)
+        if v is None:
+            continue
+        if not isinstance(v, int) or isinstance(v, bool) or v < MIN_INTERVAL_S:
+            raise ConfigError(f"source {name!r}: {key} must be a whole number of seconds, at least {MIN_INTERVAL_S}, got "
+                              f"{v!r}: under it the source's pages would be asked for again on every tick")
+    base, mx = s.get("base_interval_s"), s.get("max_interval_s")
+    if base is not None and mx is not None and mx < base:
+        raise ConfigError(f"source {name!r}: max_interval_s ({mx}) is below base_interval_s ({base}); the scheduler would "
+                          "use the smaller one")
+
+
 def _validate_api(cfg: Config) -> None:
     host = str(cfg.get("api", "host"))
     key = os.environ.get("NINSHUBUR_API_KEY", "")
@@ -236,6 +281,7 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
         raise ConfigError(f"source {name!r}: needs an adapter")
     if not isinstance(name, str) or not name.replace("-", "").replace("_", "").isalnum():
         raise ConfigError(f"source name {name!r}: letters, digits, - and _ only")
+    _validate_interval(name, s)
     trust = s.get("trust") or {}
     added = [] if policy is None else [k for k in policy.get("admission", "required_trust_fields", default=[])
                                        if isinstance(k, str) and k not in TRUST_FIELDS]
