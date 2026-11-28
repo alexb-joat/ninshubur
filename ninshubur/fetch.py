@@ -350,14 +350,41 @@ class LookLedger:
     """The looks in ``logs/fetch.jsonl`` (lines with ``"look": true``): when, which source, how many bytes.
 
     A look writes nothing to the database, so its bytes count against the day's budget from this log, and its rate limit
-    reads its last line here. The file is read once, then only what was appended since."""
+    reads its last line here. The log is never rotated, so the first read goes backwards from the end and stops at the
+    first line older than ``KEEP_S`` (plus an hour's slack for writers whose lines land a little out of order); later
+    reads take only what was appended since."""
 
     KEEP_S = 2 * 86400
+    SLACK_S = 3600
+    CHUNK = 1 << 16
 
     def __init__(self, path: Path):
         self.path = Path(path)
         self.offset = 0
         self.entries: list[tuple[float, str, int]] = []
+
+    def _tail(self, f, size: int, since: float) -> tuple[int, bytes]:
+        """The file from the first complete line at or after ``since`` to its end, as (start offset, bytes)."""
+        pos, buf = size, b""
+        while pos > 0:
+            step = min(self.CHUNK, pos)
+            pos -= step
+            f.seek(pos)
+            buf = f.read(step) + buf
+            if pos == 0:
+                break
+            cut = buf.find(b"\n")  # what comes before the first newline may be the end of a longer line: never parsed
+            if cut < 0 or cut + 1 >= len(buf):
+                continue
+            nxt = buf.find(b"\n", cut + 1)
+            try:  # the oldest complete line read so far: older than the window, so is everything before it
+                rec = json.loads(buf[cut + 1:nxt if nxt >= 0 else len(buf)])
+            except ValueError:
+                continue
+            at = _log_time(rec.get("ts")) if isinstance(rec, dict) else None
+            if at is not None and at < since:
+                return pos + cut + 1, buf[cut + 1:]
+        return 0, buf
 
     def refresh(self, now: float) -> None:
         try:
@@ -370,14 +397,17 @@ class LookLedger:
             return
         try:
             with open(self.path, "rb") as f:
-                f.seek(self.offset)
-                data = f.read(size - self.offset)
+                if self.offset == 0:
+                    start, data = self._tail(f, size, now - self.KEEP_S - self.SLACK_S)
+                else:
+                    f.seek(self.offset)
+                    start, data = self.offset, f.read(size - self.offset)
         except OSError:
             return
         end = data.rfind(b"\n")
         if end < 0:
             return
-        self.offset += end + 1
+        self.offset = start + end + 1
         for line in data[:end].split(b"\n"):
             if b'"look":true' not in line:
                 continue

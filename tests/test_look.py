@@ -9,12 +9,13 @@ import time
 import pytest
 from conftest import SAMPLES, _Clock, grep_home, make_transport, public_resolver, trust, write_config
 
+from ninshubur import fetch as fetch_mod
 from ninshubur import live
 from ninshubur.__main__ import main
 from ninshubur.adapters.base import get_adapter
 from ninshubur.config import load_config
 from ninshubur.db import connect
-from ninshubur.fetch import Fetcher
+from ninshubur.fetch import Fetcher, LookLedger
 from ninshubur.ingest import Ingestor
 from ninshubur.look import LOOK_EVERY_S, look, open_db, preflight
 from ninshubur.policy import Policy
@@ -186,3 +187,59 @@ def test_look_refuses_while_stopped(ran):
     (ran / "STOP").write_text("stopped by test\n")
     code, got, seen = run_look(ran, routes())
     assert code == 2 and got[0]["code"] == "stopped" and seen.calls == []
+
+
+def _full_read(path, now: float) -> list[tuple[float, str, int]]:
+    """What the ledger held when it read the whole log: every look line in the last KEEP_S."""
+    out = []
+    for line in path.read_bytes().splitlines():
+        rec = json.loads(line)
+        at = fetch_mod._log_time(rec.get("ts"))
+        if rec.get("look") is True and at is not None and at > now - LookLedger.KEEP_S:
+            out.append((at, rec["source"], rec["bytes"]))
+    return out
+
+
+def test_look_ledger_reads_only_the_end_of_a_long_fetch_log(tmp_path, monkeypatch):
+    now = time.time()
+    iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(t))  # noqa: E731
+    log = tmp_path / "fetch.jsonl"
+    old = "".join(json.dumps({"ts": iso(now - 30 * 86400 + i), "source": f"old-{i % 7}", "bytes": 900, "look": i % 5 == 0,
+                              "url": "https://old.example/" + "x" * 120}, separators=(",", ":")) + "\n" for i in range(40_000))
+    recent = "".join(json.dumps({"ts": iso(now - 3 * 86400 + i * 3600), "source": f"src-{i % 3}", "bytes": 100 + i,
+                                 "look": i % 2 == 0}, separators=(",", ":")) + "\n" for i in range(72))
+    log.write_text(old + recent)
+    size = log.stat().st_size
+    assert size > 6_000_000
+    read = []
+    real_open = open
+
+    class Counting:
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.f.close()
+
+        def seek(self, n):
+            return self.f.seek(n)
+
+        def read(self, n=-1):
+            data = self.f.read(n)
+            read.append(len(data))
+            return data
+
+    monkeypatch.setattr(fetch_mod, "open", lambda *a, **k: Counting(real_open(*a, **k)), raising=False)
+    ledger = LookLedger(log)
+    assert ledger.bytes_since(now - 86400, now) == sum(b for at, _, b in _full_read(log, now) if at >= now - 86400)
+    assert ledger.entries == _full_read(log, now) and len(ledger.entries) > 20
+    assert ledger.last("src-0", now) == max(at for at, s_, _ in _full_read(log, now) if s_ == "src-0")
+    assert ledger.last("old-0", now) is None  # a look a month ago is outside the window
+    assert sum(read) < len(recent) + 2 * LookLedger.CHUNK  # the month-old region was never read
+    read.clear()
+    with real_open(log, "a") as f:  # later reads take only what was appended
+        f.write(json.dumps({"ts": iso(now), "source": "src-9", "bytes": 7, "look": True}, separators=(",", ":")) + "\n")
+    assert ledger.last("src-9", now + 1) == int(now) and sum(read) < 200
