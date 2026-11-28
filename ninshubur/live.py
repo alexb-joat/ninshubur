@@ -229,7 +229,10 @@ class _Dropped(Exception):
 class LiveSocket:
     """The hub on ``<data home>/run/live.sock``: owner-only (0600 socket in a 0700 folder), at most ``MAX_VIEWERS`` viewers,
     removed when the daemon stops. Viewers only read: each gets one ``idle`` line on connect (``hello``) and then every
-    event as a JSON line. A viewer that falls ``MAX_BUFFER`` bytes behind is cut off; the daemon never waits for one."""
+    event as a JSON line. A viewer that falls ``MAX_BUFFER`` bytes behind is cut off; the daemon never waits for one.
+    A viewer past the cap takes the place of the one connected longest, which gets one ``closed`` line and is closed:
+    every viewer is this user's own, and the newest is the one most likely still watching (a relay whose page left
+    holds its place until it notices)."""
 
     def __init__(self, home: Path, *, hub: Hub = HUB, hello: Callable[[], dict] | None = None,
                  max_viewers: int = MAX_VIEWERS, max_buffer: int = MAX_BUFFER, log: Callable[[dict], None] | None = None):
@@ -240,7 +243,7 @@ class LiveSocket:
         self.max_buffer = max_buffer
         self.log = log or (lambda rec: None)
         self.server: asyncio.base_events.Server | None = None
-        self.writers: set[asyncio.StreamWriter] = set()
+        self.writers: dict[asyncio.StreamWriter, None] = {}  # in the order they connected
         self.dropped = 0
 
     async def start(self) -> bool:
@@ -288,11 +291,17 @@ class LiveSocket:
                 pass
 
     async def _viewer(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        if len(self.writers) >= self.max_viewers:
-            writer.write(encode({"step": "refused", "reason": f"{self.max_viewers} viewers are already watching"}))
-            writer.close()
-            return
-        self.writers.add(writer)
+        while len(self.writers) >= self.max_viewers:
+            oldest = next(iter(self.writers))
+            self.writers.pop(oldest)
+            try:
+                oldest.write(encode({"step": "closed", "reason": f"a newer viewer took this place; at most {self.max_viewers} "
+                                                                 "watch at once"}))
+            except (ConnectionError, OSError, RuntimeError):
+                pass
+            oldest.transport.close()  # the line goes out first; a viewer that reads nothing is cut off a moment later
+            asyncio.get_running_loop().call_later(1.0, oldest.transport.abort)
+        self.writers[writer] = None
 
         def send(ev: dict) -> None:
             if writer.is_closing():
@@ -318,7 +327,7 @@ class LiveSocket:
         finally:
             if sid is not None:
                 self.hub.unsubscribe(sid)
-            self.writers.discard(writer)
+            self.writers.pop(writer, None)
             writer.transport.abort()
 
 

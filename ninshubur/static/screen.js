@@ -226,6 +226,9 @@
     let ev;
     try { ev = JSON.parse(line); } catch (e) { return null; }
     if (!ev || typeof ev !== 'object' || typeof ev.step !== 'string') return null;
+    // the daemon's socket gave this page's place to a newer viewer (or, an older daemon, refused it): no fetch event,
+    // and no quick reconnect, so more open tabs than places take turns slowly instead of pushing each other out
+    if (ev.step === 'closed' || ev.step === 'refused') { S.conn = 'refused'; S.connMsg = String(ev.reason || ev.step); schedule(); return 'closed'; }
     const key = ev.seq + '|' + ev.ts + '|' + ev.step;
     if (ev.seq !== undefined && seen.has(key)) return 'dup';
     if (ev.seq !== undefined) {
@@ -246,7 +249,7 @@
     if (ctrl) ctrl.abort();
     const my = ++gen;
     ctrl = new AbortController();
-    let onlyIdle = true;
+    let onlyIdle = true, closed = false;
     try {
       const r = await fetch('/api/live' + (S.lastTs ? '?since=' + S.lastTs : ''), { headers: { 'X-Ninshubur-Token': P.TOKEN }, cache: 'no-store', credentials: 'same-origin', signal: ctrl.signal });
       if (!r.ok || !r.body) {
@@ -268,7 +271,9 @@
         while ((i = buf.indexOf('\n')) >= 0) {
           const line = buf.slice(0, i);
           buf = buf.slice(i + 1);
-          if (line.trim() && onLine(line) === 'event') onlyIdle = false;
+          const got = line.trim() ? onLine(line) : null;
+          if (got === 'event') onlyIdle = false;
+          if (got === 'closed') closed = true;
         }
         if (buf.length > MAX_LINE) { ctrl.abort(); break; }
       }
@@ -281,7 +286,7 @@
     }
     if (my !== gen) return;
     streaming = false;
-    reconnect(onlyIdle ? (document.hidden ? RETRY_HIDDEN_MS : RETRY_IDLE_MS) : 300);
+    reconnect(closed ? (document.hidden ? RETRY_HIDDEN_MS : RETRY_DOWN_MS) : onlyIdle ? (document.hidden ? RETRY_HIDDEN_MS : RETRY_IDLE_MS) : 300);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden && !streaming) reconnect(0); });
 

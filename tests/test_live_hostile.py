@@ -203,6 +203,7 @@ def test_live_hostile_the_live_stream_route_relays_lines_without_reading_them(tm
         def __init__(self):
             self.out = []
             self.wfile = self
+            self.connection, self.browser = socket.socketpair()  # the page's end stays open: it is still reading
 
         def write(self, b):
             self.out.append(b)
@@ -227,4 +228,6 @@ def test_live_hostile_the_live_stream_route_relays_lines_without_reading_them(tm
     webscreen._relay_socket(req, path)
     t.join(5)
     srv.close()
+    req.connection.close()
+    req.browser.close()
     assert b"".join(req.out) == b'{"step":"hello"}\n{"step":"idle"}\n'

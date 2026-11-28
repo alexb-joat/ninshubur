@@ -324,28 +324,35 @@ def test_live_socket_a_slow_viewer_is_dropped_not_waited_for(home):
 
 
 @posix_only
-def test_live_socket_at_most_four_viewers(home):
-    sock = live.LiveSocket(home)
+def test_live_socket_a_fifth_viewer_is_served_and_the_oldest_is_closed(home):
+    sock = live.LiveSocket(home, hello=lambda: {"step": "idle", "reason": "nothing fetching"})
 
     async def main():
         assert await sock.start()
         conns = []
         try:
-            for _ in range(4):
+            for _ in range(4):  # four viewers that connected and then read nothing: idle, or a relay whose page left
                 conns.append(await asyncio.open_unix_connection(str(live.socket_path(home))))
+                await until(lambda: len(sock.writers) == len(conns))
             await until(lambda: live.HUB.viewers == 4)
-            r, _ = await asyncio.open_unix_connection(str(live.socket_path(home)))
-            line = json.loads(await asyncio.wait_for(r.readline(), timeout=5))
-            eof = await asyncio.wait_for(r.read(), timeout=5)
-            return line, eof, live.HUB.viewers
+            r, w = await asyncio.open_unix_connection(str(live.socket_path(home)))
+            served = json.loads(await asyncio.wait_for(r.readline(), timeout=5))
+            oldest = conns[0][0]
+            told = [json.loads(x) for x in (await asyncio.wait_for(oldest.read(), timeout=5)).splitlines()]
+            await until(lambda: live.HUB.viewers == 4)
+            live.HUB.emit("idle", source=None, reason="next fetch in 5 min")
+            nxt = json.loads(await asyncio.wait_for(r.readline(), timeout=5))
+            w.close()
+            return served, told, nxt, len(sock.writers)
         finally:
-            for _, w in conns:
-                w.close()
+            for _, w_ in conns:
+                w_.close()
             await sock.close()
 
-    line, eof, viewers = asyncio.run(main())
-    assert line["step"] == "refused" and "4 viewers" in line["reason"]
-    assert eof == b"" and viewers == 4
+    served, told, nxt, writers = asyncio.run(main())
+    assert served["step"] == "idle" and nxt["reason"] == "next fetch in 5 min"  # the fifth is served, live events too
+    assert [e["step"] for e in told] == ["idle", "closed"] and "at most 4" in told[-1]["reason"]  # hello, then why, then EOF
+    assert writers == 4
 
 
 @posix_only

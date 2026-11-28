@@ -264,6 +264,55 @@ def test_api_live_relays_the_daemon_socket(page):
     assert [e["step"] for e in got] == ["hello", "idle"] and got[1]["reason"] == "next fetch in 5 min"
 
 
+def test_api_live_a_page_that_leaves_frees_its_daemon_place_at_once(page):
+    import socket as so
+    loop = asyncio.new_event_loop()
+    sock = live.LiveSocket(page.site.home, hello=lambda: {"step": "hello", "source": None})
+    ready = threading.Event()
+
+    def serve():
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(sock.start())
+        ready.set()
+        loop.run_forever()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    assert ready.wait(5)
+
+    def open_live() -> so.socket:
+        c = so.create_connection(("127.0.0.1", page.port), timeout=10)
+        c.sendall(f"GET /api/live HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\n{web.TOKEN_HEADER}: {page.site.token}\r\n\r\n".encode())
+        return c
+
+    def wait(cond, s=3.0) -> bool:
+        end = time.time() + s
+        while not cond() and time.time() < end:
+            time.sleep(0.02)
+        return cond()
+
+    try:
+        pages = [open_live() for _ in range(4)]
+        assert wait(lambda: len(sock.writers) == 4)
+        t0 = time.time()
+        for c in pages:  # the pages reconnect: each old stream is closed by the browser
+            c.close()
+        assert wait(lambda: len(sock.writers) == 0), "every place is free again"
+        assert time.time() - t0 < webscreen.PROBE_S / 3, "well before the relay's 15 s probe"
+        fifth = open_live()
+        got = b""
+        while b'"hello"' not in got:
+            chunk = fifth.recv(4096)
+            assert chunk, got
+            got += chunk
+        assert b'"closed"' not in got and len(sock.writers) == 1
+        fifth.close()
+    finally:
+        asyncio.run_coroutine_threadsafe(sock.close(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+        t.join(5)
+
+
 def test_api_live_a_stale_socket_says_idle(page):
     import socket as so
     path = live.socket_path(page.site.home)

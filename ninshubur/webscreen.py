@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import selectors
 import socket
 import threading
 import time
@@ -212,18 +213,25 @@ def _daemon_alive(home: Path, now: float) -> bool:
 
 
 def _relay_socket(request, path: Path) -> None:
+    """The daemon socket's event lines, relayed to the page. The page's own connection is watched too: the moment the page
+    closes it (it reconnects often), the daemon socket is closed and its viewer place is free again, not 15 s later."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sel = selectors.DefaultSelector()
     try:
         s.settimeout(PROBE_S)
         s.connect(str(path))
+        sel.register(s, selectors.EVENT_READ, "daemon")
+        sel.register(request.connection, selectors.EVENT_READ, "page")
         buf = b""
         while True:
-            try:
-                chunk = s.recv(65536)
-            except TimeoutError:
+            ready = sel.select(PROBE_S)
+            if not ready:
                 if not _write(request, b"\n"):
                     return
                 continue
+            if any(key.data == "page" for key, _ in ready):
+                return  # the page closed its end, or sent bytes, which a page reading a stream never does
+            chunk = s.recv(65536)
             if not chunk:
                 return
             buf += chunk
@@ -234,6 +242,7 @@ def _relay_socket(request, path: Path) -> None:
             if out and not _write(request, out):
                 return
     finally:
+        sel.close()
         s.close()
 
 
