@@ -216,6 +216,20 @@ def test_results_grade_letters_follow_the_low_end_of_the_agreement_interval():
     assert all(f"{lt} from {round(floor * 100)}%" in results.GRADE_METHOD for lt, floor in results.LETTERS[:-1])
 
 
+def test_results_a_source_name_longer_than_the_page_shows_is_still_graded(fixture_db, monkeypatch):
+    long = "board-" + "x" * 70  # 76 characters: the page shows 60
+    conn = connect(fixture_db)
+    item(conn, "d1", long, "Delta Robotics", domain="delta.example")
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(results, "scorecards", lambda conn, now, days: {"sources": [{"source": long, "grade": {"value": "B"}}]})
+    status, out = results.build(fixture_db, "demo", NOW, 30)
+    by = {r["name"]: r for r in out["rows"]}
+    assert status == 200 and by["Delta Robotics"]["grade"]["letter"] == "B"
+    assert by["Delta Robotics"]["evidence_sources"] == [long[:59] + "…"]  # cut for display only
+    assert by["Alpha Labs"]["grade"]["letter"] == "F"
+
+
 def test_results_rows_route_grades_each_company_and_takes_a_window(page):
     status, _, body = page.get("/api/results?profile=demo&window=7", headers={web.TOKEN_HEADER: page.site.token})
     out = json.loads(body)

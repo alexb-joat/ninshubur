@@ -252,8 +252,10 @@ def _stored_items(items: list[dict], tiers: dict[str, Any], copies: set[int]) ->
     return out
 
 
-def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, home: Path | None = None) -> list[dict]:
-    """One row per company with an untainted hiring posting. Reads only."""
+def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, home: Path | None = None,
+         letters: dict[str, str] | None = None) -> list[dict]:
+    """One row per company with an untainted hiring posting. Reads only. With ``letters`` (each source's letter, by its
+    name as stored), each row is graded from its sources' names as stored, not as cleaned for the page."""
     profiles = load_profiles(home)
     resolver = Resolver.load(cfg, profiles, home)
     summaries = company_list(conn, resolver)
@@ -290,6 +292,8 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
             "status": STATUS.get(top["status"], clean(top["status"], 20)) if top else "not suggested",
             "sources": sorted(clean(s, 60) for s in sources),
         })
+        if letters is not None:
+            out[-1]["grade"] = company_grade(sorted({str(it.get("source")) for it in mine}), len(ind["origins"]), letters)
     out.sort(key=lambda r: (not r["suggested"], -(r["est_value_usd"] or 0), -r["postings"], r["name"].lower()))
     return out
 
@@ -479,13 +483,10 @@ def build(home: Path, profile: str, now: float, days: int | None = WINDOW_DAYS) 
         return 200, {"profile": profile, "profiles": sorted(profiles), "rows": [], "scorecards": None, "generated_at": now,
                      "note": "no database yet: run the crawler first"}
     try:
-        found = rows(profile, conn=conn, cfg=cfg, home=home)
         cards = scorecards(conn, now, days)
+        found = rows(profile, conn=conn, cfg=cfg, home=home, letters={c["source"]: c["grade"]["value"] for c in cards["sources"]})
     finally:
         conn.close()
-    letters = {c["source"]: c["grade"]["value"] for c in cards["sources"]}
-    for r in found:
-        r["grade"] = company_grade(r["evidence_sources"], r["independent"], letters)
     q = profiles[profile].qualify
     return 200, {"profile": profile, "profiles": sorted(profiles), "rows": found, "scorecards": cards, "generated_at": now,
                  "grade_method": GRADE_METHOD, "window": "all" if days is None else str(days), "labels": list(q.labels) if q else []}
