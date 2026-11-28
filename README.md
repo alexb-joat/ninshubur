@@ -173,9 +173,19 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
-X / Reddit HTML, no fetching of URLs found in content, no person data outside the B2B
-professional whitelist, no cloud model for anything containing person data. These are tested
-invariants, not configuration.
+X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything containing
+person data. These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+with its code and test).
+
+The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
+pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
+same site only (G17). The explorer is the one part that
+follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, or install its hourly timer
+with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
+`mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
+finds, at most 2 hops and 20 links per page. Its pages are parsed in a bubblewrap sandbox. Its requests go through the
+same gate as the crawler's (robots.txt, the User-Agent, private addresses refused, STOP), under tighter limits
+of its own: 5 seconds between requests to a host, at most 20 pages per site a day, 50 MB a day (G42).
 
 License: [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 

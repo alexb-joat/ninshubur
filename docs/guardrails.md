@@ -95,3 +95,9 @@ How to read a row: **Promise** is the rule in plain words. **Enforced in** names
 | G39 | `scheduler.jitter` must be from 0 to 0.5, so it can't bring a source's next run forward to the next tick. | `ninshubur/config.py::_validate_load` | `tests/test_guardrails.py::test_jitter_can_not_bring_a_sources_next_run_to_the_next_tick` |
 | G40 | `scheduler.per_host_rps` must be above 0 and at most 1. A higher value is refused instead of being capped without a word. | `ninshubur/config.py::_validate_load` | `tests/test_guardrails.py::test_the_per_host_rate_in_config_is_refused_above_one_a_second_or_at_zero` |
 | G41 | A source's own `base_interval_s` and `max_interval_s` must be at least 300 seconds, with the max no lower than the base, so no page is asked for again on every tick. | `ninshubur/config.py::_validate_interval` | `tests/test_guardrails.py::test_a_source_can_not_be_asked_for_again_on_every_tick`<br>`tests/test_guardrails.py::test_a_sources_max_interval_below_its_base_is_refused` |
+
+## The explorer: off until you start it
+
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G42 | The explorer fetches nothing until a person runs `explore run`, `step` or `reach`, or installs its timer with `deploy/linux/install-explorer.sh`. No other installer sets it up, and the daemon only reads its hand-off files. When it runs, its requests go through the same `Fetcher` (robots.txt, the User-Agent, private addresses refused, STOP) with its own limits: 5 s between requests to a host, 20 pages per site a day, 50 MB a day, 2 link hops, 20 links per page. | `ninshubur/explorer/gate.py::ExplorerGate.__init__`<br>`ninshubur/schedule.py::Scheduler.read_explorer_inbox` | `tests/test_guardrails.py::test_a_fresh_home_with_the_shipped_defaults_makes_no_explorer_fetch`<br>`tests/test_guardrails.py::test_no_installer_but_the_explorers_own_sets_up_its_timer` |

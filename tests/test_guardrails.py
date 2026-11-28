@@ -136,6 +136,65 @@ def test_the_shipped_load_defaults_sit_inside_the_limits(home):
     assert cfg.get("scheduler", "per_host_rps") == 1.0
 
 
+# --- the explorer stays off until a person starts it -----------------------------------------------------------------
+
+def test_a_fresh_home_with_the_shipped_defaults_makes_no_explorer_fetch(home, monkeypatch):
+    """A new data folder, no config.yaml or policy.yaml of its own: `check`, `run`, `status` and three daemon ticks
+    (which read the explorer's hand-off inbox) open no connection and never reach the explorer's gate. The network is
+    blocked: any attempt is recorded (and raises, though a daemon tick swallows errors, hence the record)."""
+    import asyncio
+    import socket
+
+    from ninshubur.__main__ import App, main
+    from ninshubur.explorer import gate
+    from ninshubur.explorer.reach import net
+
+    attempts: list[str] = []
+
+    def blocked(what):
+        def refuse(*a, **k):
+            attempts.append(what)
+            raise AssertionError(f"{what} in a fresh home with the shipped defaults")
+        return refuse
+
+    for name in ("connect", "connect_ex"):
+        monkeypatch.setattr(socket.socket, name, blocked(f"socket.{name}"))
+    monkeypatch.setattr(socket, "create_connection", blocked("socket.create_connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", blocked("socket.getaddrinfo"))
+    monkeypatch.setattr(gate.ExplorerGate, "__init__", blocked("the explorer's gate"))
+    monkeypatch.setattr(net, "explorer_fetcher", blocked("the explorer's reach fetcher"))
+    assert not (home / "config.yaml").exists() and not (home / "policy.yaml").exists()
+
+    for argv in (["check"], ["run"], ["status"]):
+        assert main(argv) == 0, argv
+
+    async def ticks():
+        app = App()
+        stop = asyncio.Event()
+        task = asyncio.create_task(app.scheduler.daemon(stop=stop, tick_s=0.01))
+        await asyncio.sleep(0.05)
+        stop.set()
+        await task
+        await app.fetcher.aclose()
+        return app
+
+    app = asyncio.run(ticks())
+    assert attempts == []
+    assert app.cfg.sources == {}
+    assert not (home / "explorer" / "explorer.db").exists()
+    assert not list((home / "explorer").glob("logs/*")) if (home / "explorer").exists() else True
+    fetch_log = home / "logs" / "fetch.jsonl"
+    assert not fetch_log.exists() or fetch_log.read_text() == ""
+
+
+def test_no_installer_but_the_explorers_own_sets_up_its_timer():
+    """The explorer's systemd timer comes only from deploy/linux/install-explorer.sh, run by a person; the main
+    installers (Linux, macOS, Windows) never mention it."""
+    for f in ("deploy/linux/install.sh", "deploy/macos/install.sh", "deploy/windows/install.ps1"):
+        assert "explore" not in (ROOT / f).read_text(encoding="utf-8").lower(), f
+    assert "ninshubur explore run" in (ROOT / "deploy/linux/install-explorer.sh").read_text(encoding="utf-8")
+
+
 # --- page text never touches disk -------------------------------------------------------------------------------------
 
 GH = ("raw.githubusercontent.com", "/tech-conferences/conference-data/main/conferences/2026/general.json")
