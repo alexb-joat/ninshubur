@@ -22,7 +22,9 @@
 
   /* ---- the page switch ---- */
   const pages = () => [...document.querySelectorAll('#main > [data-page]')];
-  const current = () => { const id = decodeURIComponent(location.hash.slice(1)); return pages().some((p) => p.dataset.page === id) ? id : 'overview'; };
+  // the address's #part, decoded; a malformed one (such as #%) would throw, so it reads as the overview
+  const hashId = () => { try { return decodeURIComponent(location.hash.slice(1)); } catch (e) { return 'overview'; } };
+  const current = () => { const id = hashId(); return pages().some((p) => p.dataset.page === id) ? id : 'overview'; };
   let shown = null;
   function nav() {
     const el = $('pages');
@@ -41,7 +43,7 @@
       const first = shown === null;
       shown = page;
       if (!first && page !== 'overview') window.scrollTo(0, 0);
-      const target = page === 'overview' && location.hash.length > 1 ? document.getElementById(decodeURIComponent(location.hash.slice(1))) : null;
+      const target = page === 'overview' && location.hash.length > 1 ? document.getElementById(hashId()) : null;
       if (!first && target) target.scrollIntoView();  // the browser tried while the overview was hidden
       document.dispatchEvent(new CustomEvent('ninshubur:page', { detail: page }));
     }

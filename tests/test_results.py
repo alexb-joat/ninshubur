@@ -299,6 +299,28 @@ def test_results_page_files_are_served(page):
         assert status == 200 and head["content-type"].startswith(ctype), path
 
 
+def test_results_page_switch_reads_a_malformed_hash_as_the_overview():
+    """``#%`` makes decodeURIComponent throw: the page switch decodes the hash only through a helper that can't."""
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    src = (Path(web.__file__).parent / "static" / "panels.js").read_text()
+    assert src.count("decodeURIComponent(") == 1 and src.count("location.hash.slice(1)") == 1
+    helper = re.search(r"^ *const hashId = .*$", src, re.M)
+    assert helper and "try {" in helper.group(0) and "catch (e) { return 'overview'; }" in helper.group(0)
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed: the helper's text was checked, not run")
+    script = "const location = { hash: '' };\n" + helper.group(0) + """
+const out = [];
+for (const h of ['#%', '#%E0%A4%A', '#results', '#pg%2Dprompts', '']) { location.hash = h; out.push(hashId()); }
+console.log(JSON.stringify(out));"""
+    got = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=30, check=True)  # noqa: S603
+    assert json.loads(got.stdout) == ["overview", "overview", "results", "pg-prompts", ""]
+
+
 def test_results_page_files_draw_text_only_and_keep_the_policy(page):
     """The Prompts and Results pages put server text in as text nodes, link only to their own #pages, and need no inline style."""
     import re
