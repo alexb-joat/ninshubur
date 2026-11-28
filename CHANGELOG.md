@@ -6,6 +6,8 @@ heading and its date.
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-29
+
 ### Added
 
 - `ninshubur serve`: Ninshubur's own web page on this machine's loopback address only (default port 8790, `--port` or `serve.port`). It shows whether the crawler runs and when it fetches next, the two lines the data travels with the explorer's breaker, every source with its health and the reason it is paused, the day's budgets, the explorer, and the settings. A number it cannot read says so. It answers only to the loopback address and `localhost`, sends no CORS headers, draws crawled text as text, and opens the database read-only.
@@ -49,12 +51,18 @@ heading and its date.
 - One page that hit a bug in the explorer ended the whole `explore run` cycle with a traceback: the rest of the batch was never fetched, and the page stayed queued, so the next hourly run broke on it again. Now an unexpected exception ends that page only. The page leaves the queue marked `cycle_error:<ExceptionType>`, nothing counts against its site, and `explorer/logs/explorer.jsonl` gets one `cycle_error` line with the step and exception type (never the message, which can quote the page). Three in one cycle halt it. `explore run` names how many pages failed and where the log is, and exits 1.
 - When the explorer's folder was cleared and today's hand-off file written again, main skipped the new file until it grew past where main had stopped, then read it from the middle of a line: the records before that point were lost and the broken piece counted as refused. Main now reads such a file from its start, logs the reset as one `explorer_inbox_reset` line in `logs/policy.jsonl`, and updates records it already had instead of storing them twice. A database from an earlier release keeps where it had read to.
 - `explore check` (and `install-explorer.sh`, which runs it before installing) no longer says "NOT fenced" when Ninshubur runs on a Python installed under your home folder (uv, pyenv). That interpreter's folder is bound read-only, so `~` exists inside the sandbox with only the path down to it; the `~` row now reads `interpreter only`, an `interpreter: ~/…` line names the folder, and the verdict is fenced. Anything else visible in your home still reads `readable` and fails the check. What the sandbox can see is unchanged.
-- `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` are not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. They are ignored now, with a note.
 - A number in your `policy.yaml` set to `true` counted as 1, and `.inf` on a whole-number key stopped Ninshubur from starting. Both are ignored now, with a note.
 - `explorer.max_hops`, `links_per_page`, `trial_pages_per_day`, `trial_days`, `trial_clean_fetches`, `trial_min_clean`, `admitted_stale_days` and `content_shift_bits` were not in the shipped policy, so your `policy.yaml` could set them to any value, looser ones included. The shipped policy now holds each at the value the explorer already used (`max_hops` 2, `trial_days` 7, and so on), so a tighter value is taken and a looser one is ignored with a note.
 - An entry that is not a name (a number, an empty string) in a list your `policy.yaml` adds to (`fetch.denied_hosts`, `person_data.forbidden_fields`, `admission.required_trust_fields`) was taken as text. It is ignored now, with a note.
 - `explorer.daily_bytes: 0` in your `policy.yaml` turned the explorer's daily byte cap off, and `explorer.links_per_page: -1` followed every link on a page but the last. Both are refused now, with other values that made every fetch fail and counted it against the site or source (a 0 byte cap, parser limit or request deadline).
 - A fraction in your `policy.yaml` on a key the code reads as a decimal is kept: `fetch.request_deadline_s: 0.5` used to become 0.
+
+### Security
+
+- The page listens on 127.0.0.1 only and answers only when the request's `Host` is `127.0.0.1:PORT` or `localhost:PORT` (421 otherwise), so a web page that points your browser at this machine under another name gets nothing. It sends no CORS headers, so no other page can read an answer.
+- Every change from the page needs the token made when its server started and the page's own `Origin` (403 without them), and shows a preview that writes nothing first. Every page is sent with a `Content-Security-Policy` of `default-src 'self'` and `frame-ancestors` limited to `serve.frame_ancestors`.
+- Everything the page shows from a crawl is drawn as text, never as markup. Page text from a look or the live stream exists only in memory and on `run/live.sock`, which only your user can open; none of it is written to disk.
+- Try it asks only a local model and refuses a remote one, so an edited question and the companies it asks about never leave this machine.
 
 ## 0.2.0 - 2026-11-26
 
