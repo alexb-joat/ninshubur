@@ -17,6 +17,11 @@ from . import __version__
 from .home import data_home
 from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 
+# Every request names the crawler: the User-Agent starts with this, whatever config.yaml says, and robots.txt is read for
+# this product token alone, so a site owner can find the crawler in their logs and block it by name.
+UA_PREFIX = "Ninshubur/"
+ROBOTS_TOKEN = "Ninshubur"  # noqa: S105 - the robots.txt product token, not a secret
+
 DEFAULTS: dict[str, Any] = {
     "user_agent": f"Ninshubur/{__version__} (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)",
     "timezone": "Europe/Lisbon",
@@ -124,7 +129,21 @@ class Config:
 
     @property
     def user_agent(self) -> str:
-        return str(self.data["user_agent"])
+        ua = self.data.get("user_agent")
+        if (why := user_agent_problem(ua)) is not None:  # load_config refused it already; a Config built by hand can't skip it
+            raise ConfigError(why)
+        return str(ua)
+
+
+def user_agent_problem(ua: Any) -> str | None:
+    """Why ``ua`` can't be the User-Agent, or None. It must start with ``Ninshubur/`` and be one line of printable text."""
+    shown = repr(ua)[:80]
+    if not isinstance(ua, str) or not ua.startswith(UA_PREFIX) or len(ua) > 300 or any(ch < " " or ch == "\x7f" for ch in ua):
+        return (f"user_agent in config.yaml must start with `{UA_PREFIX}` (got {shown}): write `{UA_PREFIX}<anything>` on one "
+                f"line, at most 300 characters, for example `{UA_PREFIX}{__version__} (+https://example.org/contact)` with your own "
+                "contact URL. A site must be able to identify the crawler by name and block it in robots.txt, so it never "
+                "sends another program's name")
+    return None
 
 
 def _deep_merge(base: dict, over: dict) -> dict:
@@ -164,6 +183,8 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
     cfg = Config(data=data, sources={}, path=path, warnings=overlay_warnings)
+    if (why := user_agent_problem(data.get("user_agent"))) is not None:
+        raise ConfigError(why)
     _validate_llm(cfg)
     _validate_api(cfg)
     for name, s in (data.get("sources") or {}).items():

@@ -41,6 +41,7 @@ heading and its date.
 - A key your `policy.yaml` may not change is ignored with a note that says why (a tier name is a label, a reputation step is a scoring parameter, `fetch.follow_redirects` is read by no code), where it used to say only "not tightenable by the user policy". Every shipped key now has either a tightening rule or a written reason, and a test keeps new keys to that.
 - Every number your `policy.yaml` can tighten has a range of values its code reads as a limit. A value outside it (a negative count, a 0 the code reads as no limit) stops `ninshubur check` and every other command with exit code 3 and one line that names the key, the file, the range and the fix. `docs/USAGE.md` lists the ranges.
 - `retention.sweep_every_s` below 60 in your `policy.yaml` is refused with the fix, where it used to be ignored with a note.
+- `user_agent` in `config.yaml` must start with `Ninshubur/` (for example `Ninshubur/<version> (+https://example.org/contact)` with your own contact URL). Any other value, a browser's name included, now stops every command at load with a line that names the key, what is allowed and why: a site must be able to identify the crawler and block it in robots.txt by name. robots.txt is always read for the product token `Ninshubur`, where it used to take the token from the start of your `user_agent`.
 
 ### Fixed
 

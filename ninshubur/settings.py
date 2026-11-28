@@ -29,7 +29,7 @@ from typing import Any
 import yaml
 
 from . import lockfile
-from .config import DEFAULTS, config_path
+from .config import DEFAULTS, config_path, user_agent_problem
 from .logs import now_iso, read_jsonl
 
 OVERLAY = "settings.yaml"
@@ -168,7 +168,8 @@ def read_overlay(home: Path) -> Overlay:
     for key, value in flatten(raw).items():
         setting = REGISTRY.get(key)
         if setting is None:
-            problems.append(f"{key}: not a learnable key (guardrail and unknown keys are never read from {OVERLAY})")
+            ua = f"; {why}" if key == "user_agent" and (why := user_agent_problem(value)) else ""
+            problems.append(f"{key}: not a learnable key (guardrail and unknown keys are never read from {OVERLAY}){ua}")
         elif (why := check_value(setting, value)) is not None:
             problems.append(f"{key}: {why}")
         else:
@@ -237,6 +238,13 @@ def nearest(key: str, known: list[str]) -> str | None:
     return close[0] if close else None
 
 
+def _scalar(text: str) -> Any:
+    try:
+        return yaml.safe_load(text)
+    except yaml.YAMLError:
+        return text
+
+
 def plan(layers: Layers, specs: list[str]) -> tuple[list[Change], list[str]]:
     """The changes ``specs`` ask for, and one refusal line per spec that cannot be honoured."""
     changes: list[Change] = []
@@ -256,8 +264,9 @@ def plan(layers: Layers, specs: list[str]) -> tuple[list[Change], list[str]]:
         setting = REGISTRY.get(key)
         if setting is None:
             if key in layers.effective:
+                ua = f"; {why}" if key == "user_agent" and (why := user_agent_problem(_scalar(text))) else ""
                 refusals.append(f"{key}: a guardrail key (it changes what is fetched, stored, sent or admitted), so settings never "
-                                "sets it; edit config.yaml by hand, after reading docs/settings.md")
+                                f"sets it; edit config.yaml by hand, after reading docs/settings.md{ua}")
                 continue
             children = [k for k in known if k.startswith(key + ".")]
             if children:

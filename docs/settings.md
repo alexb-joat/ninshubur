@@ -57,6 +57,12 @@ shipped floor) is a separate file that `settings` never reads or writes; `ninshu
 outside its key's range, and says when a fraction was rounded down (USAGE.md, "Your own policy"). To change a guardrail
 key, edit `config.yaml` by hand; its comments are yours.
 
+`user_agent` must start with `Ninshubur/`: write `Ninshubur/<anything>` on one line, at most 300 characters, for example
+`Ninshubur/<version> (+https://example.org/contact)` with your own contact URL. Any other value stops every command at load
+with exit code 3 and a line that says so, and `settings` refuses it the same way. A site must be able to identify the
+crawler by name and block it in robots.txt, so robots.txt is always read for the product token `Ninshubur`, whatever
+follows the slash.
+
 Two of the learnable keys do less than their group suggests, as of this build:
 
 - `budgets.daily_human_minutes` is shown by `ninshubur budget` against the minutes you logged today. It does not change

@@ -635,3 +635,9 @@ def test_s5_draws_each_proposal_as_text_with_a_preview_button_that_feeds_the_exi
     assert "schedule();" in fn and "'aria-pressed'" in fn
     assert "/api/settings" not in fn                               # it never writes by itself: only the bar's Apply does
     assert "'aria-live': 'polite'" in writes
+
+
+def test_the_page_never_sets_a_browser_user_agent(page, data):
+    status, out = act(page, "/api/settings", {"changes": {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, "confirm": True})
+    assert status == 422 and "a guardrail key" in out["error"] and "must start with `Ninshubur/`" in out["error"]
+    assert not (data / "settings.yaml").exists()

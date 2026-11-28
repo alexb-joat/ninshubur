@@ -573,3 +573,19 @@ def test_the_overlay_is_read_whatever_config_file_is_named(home, monkeypatch, tm
     assert load_config(home, path=other).get("budgets", "hourly_rate_usd") == 70            # the overlay wins over config.yaml, as list says
     (home / "settings.yaml").unlink()
     assert load_config(home, path=other).get("budgets", "hourly_rate_usd") == 65 and load_config(home, path=other).warnings == []
+
+
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
+
+
+def test_settings_never_set_a_browser_user_agent_and_say_why(cli, home):
+    before = tree(home)
+    code, out, err = cli("settings", "apply", f"user_agent={BROWSER_UA}", "--yes")
+    assert code == 2 and "a guardrail key" in err and "must start with `Ninshubur/`" in err and "block it in robots.txt" in err
+    assert tree(home) == before
+    (home / "settings.yaml").write_text(yaml.safe_dump({"user_agent": BROWSER_UA}), encoding="utf-8")  # written by hand
+    from ninshubur.config import load_config
+    cfg = load_config(home, quiet_overlay=True)
+    assert cfg.user_agent.startswith("Ninshubur/")
+    assert any(w.startswith("settings.yaml: user_agent: not a learnable key") and "must start with `Ninshubur/`" in w
+               for w in cfg.warnings)

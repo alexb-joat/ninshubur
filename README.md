@@ -171,7 +171,8 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 ## What it will not do
 
-No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no LinkedIn / Facebook /
+No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
+(it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
 X / Reddit HTML, no fetching of URLs found in content, no person data outside the B2B
 professional whitelist, no cloud model for anything containing person data. These are tested
 invariants, not configuration.

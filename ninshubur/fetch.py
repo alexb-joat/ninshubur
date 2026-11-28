@@ -28,7 +28,7 @@ import httpx
 
 from . import detectors
 from .adapters.base import AdapterSpec, Fetched, FetchPlan
-from .config import Config, SourceConfig
+from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
@@ -321,14 +321,15 @@ class RobotsCache:
                           (host, body, self.now(), status, crawl_delay))
 
     @staticmethod
-    def evaluate(body: str, status: int | None, url: str, ua: str) -> tuple[bool, float | None]:
+    def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
+        """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``, then ``*``."""
         if RobotsCache.unreachable(status) or status in (401, 403):
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
         rp = urllib.robotparser.RobotFileParser()
         rp.parse(body.splitlines())
-        token = ua.split("/")[0]
+        token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
         allowed = rp.can_fetch(token, url) and rp.can_fetch("*", url) if not rp.can_fetch(token, url) else rp.can_fetch(token, url)
         delay = rp.crawl_delay(token) or rp.crawl_delay("*")
         try:
@@ -800,14 +801,13 @@ class Fetcher:
         return Refusal("robots_disallow", f"robots.txt on {host} disallows {urlsplit(url).path}"), crawl_delay
 
     async def _robots_allow(self, host: str, url: str, spec: AdapterSpec) -> tuple[bool, float | None, int | None]:
-        ua = self.cfg.user_agent
         rec = self.robots.cached(host)
         if rec is None:
             body, status = await self._read_robots(host, spec)
-            _, delay = RobotsCache.evaluate(body, status, url, ua)
+            _, delay = RobotsCache.evaluate(body, status, url)
             self.robots.store(host, body, status, delay)
             rec = {"body": body, "status": status, "crawl_delay": delay}
-        allowed, delay = RobotsCache.evaluate(rec["body"], rec["status"], url, ua)
+        allowed, delay = RobotsCache.evaluate(rec["body"], rec["status"], url)
         return allowed, delay, rec["status"]
 
     async def _read_robots(self, host: str, spec: AdapterSpec) -> tuple[str, int | None]:

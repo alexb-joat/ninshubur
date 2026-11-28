@@ -17,7 +17,7 @@ from ninshubur.db import connect, rows
 from ninshubur.fetch import Fetcher, RobotsCache
 from ninshubur.logs import read_jsonl
 from ninshubur.policy import Policy
-from tests.conftest import NOW, Seen, make_transport, public_resolver
+from tests.conftest import NOW, Seen, make_transport, public_resolver, write_config
 
 HOST = "api.example"
 SPEC = AdapterSpec(name="t", kind="events", hosts=frozenset({HOST}), schema="confs_tech.v1", schemas=("confs_tech.v1",),
@@ -199,12 +199,12 @@ def test_robots_disallow_and_crawl_delay(home, policy):
 
 
 def test_robots_403_means_no_robots_allowed():
-    assert RobotsCache.evaluate("", 403, "https://h/x", "Ninshubur/0.1") == (False, None)
-    assert RobotsCache.evaluate("", 404, "https://h/x", "Ninshubur/0.1") == (True, None)
-    assert RobotsCache.evaluate("", 503, "https://h/x", "Ninshubur/0.1") == (False, None)  # unreachable: RFC 9309 2.3.1.4
-    assert RobotsCache.evaluate("", None, "https://h/x", "Ninshubur/0.1") == (False, None)  # network error
+    assert RobotsCache.evaluate("", 403, "https://h/x") == (False, None)
+    assert RobotsCache.evaluate("", 404, "https://h/x") == (True, None)
+    assert RobotsCache.evaluate("", 503, "https://h/x") == (False, None)  # unreachable: RFC 9309 2.3.1.4
+    assert RobotsCache.evaluate("", None, "https://h/x") == (False, None)  # network error
     allowed, delay = RobotsCache.evaluate("User-agent: Ninshubur\nDisallow: /\nUser-agent: *\nAllow: /", 200,
-                                          "https://h/x", "Ninshubur/0.1")
+                                          "https://h/x")
     assert allowed is False
 
 
@@ -815,3 +815,19 @@ def test_such_a_location_on_robots_txt_leaves_it_unreadable(home, policy):
     f, conn, seen, _ = make(home, policy, routes)
     r = run(f.fetch(FetchPlan(url=f"https://{HOST}/go", key="k"), SRC, SPEC))
     assert r.error == "refused:robots_unreachable" and [c[1] for c in seen.calls] == ["/robots.txt"]
+
+
+def test_robots_rules_for_ninshubur_apply_whatever_the_user_agent_adds(home, policy):
+    write_config(home, sources={}, extra={"user_agent": "Ninshubur/9.9 (+https://example.org/my-team; contact: ops@example.org)"})
+    sent = []
+
+    def robots(request):
+        sent.append(request.headers["user-agent"])
+        return httpx.Response(200, text="User-agent: Ninshubur\nDisallow: /\n\nUser-agent: *\nAllow: /\n",
+                              headers={"Content-Type": "text/plain"})
+    routes = {(HOST, "/robots.txt"): robots, (HOST, "/x.json"): {"body": {"a": 1}}}
+    f, conn, seen, _ = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k"), SRC, SPEC))
+    assert r.error == "refused:robots_disallow" and [c[1] for c in seen.calls] == ["/robots.txt"]
+    assert sent == ["Ninshubur/9.9 (+https://example.org/my-team; contact: ops@example.org)"]
+    run(f.aclose())
