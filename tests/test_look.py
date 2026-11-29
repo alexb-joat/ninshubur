@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import sqlite3
 import time
 
 import pytest
@@ -59,7 +60,10 @@ def test_look_changes_nothing_but_one_fetch_log_line(ran, tmp_path, capsys):
     events = stream_lines(capsys.readouterr().out)
     after = snapshot(ran)
     changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
-    assert changed == {"logs/fetch.jsonl"}, changed
+    # Besides its fetch-log line, a look books its request start in the shared clock (pace.py), as every fetch does.
+    assert changed == {"logs/fetch.jsonl", "explorer/pace.db"}, changed
+    with sqlite3.connect(ran / "explorer" / "pace.db") as db:
+        assert {h for (h,) in db.execute("SELECT host FROM pace")} == {"boards-api.greenhouse.io"}
     log_after = (ran / "logs" / "fetch.jsonl").read_bytes()
     assert log_after.startswith(log_before)
     added = log_after[len(log_before):].decode().splitlines()
