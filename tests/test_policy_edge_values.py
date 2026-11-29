@@ -180,6 +180,14 @@ def derived_links_allowed(p, home) -> int:
                                     adapter=adapter) is None for n in (0, 5, 50, 150))
 
 
+def derived_links_per_page(p, home) -> int:
+    """How many links found on one page the gate lets through, out of ten that pass every other check."""
+    dl = p.get("fetch", "derived_links")
+    term, adapter = (dl.get("path_terms") or ["events"])[0], dl["allowed_adapters"][0]
+    return sum(p.allow_derived_link(f"https://ex.org/{term}/{n}", base_url="https://ex.org/", adapter=adapter, already=n)
+               is None for n in range(10))
+
+
 def not_quarantined(field):
     """Sources at several reputations with no taint event: how many stay out of quarantine (or out of suspect)."""
     def probe(p, home):
@@ -264,8 +272,7 @@ def limit(field, sign=1):
 
 
 # Keys no code reads yet: a value is checked against its range and shown by `ninshubur check`, and that is all.
-NO_READER = {("fetch", "derived_links", "max_per_document"),
-             ("detectors", "item_explosion_factor")}
+NO_READER = {("detectors", "item_explosion_factor")}
 
 PROBES = {
     ("fetch", "max_hops"): lambda p, h: _fetcher(p, h).max_hops,
@@ -276,6 +283,7 @@ PROBES = {
     ("fetch", "per_host_rps_max"): lambda p, h: 1 / _fetcher(p, h).gate.min_gap,
     ("fetch", "robots", "cache_s"): lambda p, h: _fetcher(p, h).robots.ttl,
     ("fetch", "derived_links", "max_query_len"): derived_links_allowed,
+    ("fetch", "derived_links", "max_per_document"): derived_links_per_page,
     ("explorer", "max_url_len"): offered_urls,
     ("explorer", "max_depth"): offered_urls,
     ("explorer", "max_query_params"): offered_urls,

@@ -174,7 +174,7 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("fetch", "per_host_rps_max"): Range(0.01, why="the fetcher reads anything lower as 0.01, one request to a host "
                                                    "every 100 s"),
     ("fetch", "robots", "cache_s"): Range(0, why="0 reads robots.txt again before every request; " + _SECONDS),
-    ("fetch", "derived_links", "max_per_document"): Range(0, whole=True, why=_COUNT + "; " + _NO_READER),
+    ("fetch", "derived_links", "max_per_document"): Range(0, whole=True, why="links followed from one page, " + _COUNT),
     ("fetch", "derived_links", "max_query_len"): Range(0, whole=True, why="characters, " + _COUNT),
     ("explorer", "max_url_len"): Range(0, whole=True, why="characters, " + _COUNT),
     ("explorer", "max_depth"): Range(0, whole=True, why="path segments, " + _COUNT),
@@ -604,12 +604,16 @@ class Policy:
             return Refusal("review_overdue", "source review is overdue (H8)")
         return None
 
-    def allow_derived_link(self, url: str, *, base_url: str, adapter: str, anchor_text: str = "") -> Refusal | None:
-        """May ``adapter`` follow ``url`` found on the page ``base_url``? The only relaxation of the
-        never-fetch-content-URLs rule, and a narrow one."""
+    def allow_derived_link(self, url: str, *, base_url: str, adapter: str, anchor_text: str = "",
+                           already: int = 0) -> Refusal | None:
+        """May ``adapter`` follow ``url`` found on the page ``base_url``, after ``already`` links from that page were
+        let through? The only relaxation of the never-fetch-content-URLs rule, and a narrow one."""
         dl = self.get("fetch", "derived_links", default={}) or {}
         if adapter not in set(_as_list(dl.get("allowed_adapters"))):
             return Refusal("derived_links_not_allowed", f"adapter {adapter} may not follow links")
+        cap = int(dl.get("max_per_document", 4))
+        if already >= cap:
+            return Refusal("derived_too_many", f"{cap} links from this page were already followed (max_per_document)")
         code = check_url(url)
         if code:
             return Refusal(code, f"derived url rejected: {url[:120]}")

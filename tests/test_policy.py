@@ -221,6 +221,8 @@ def test_derived_links_policy(policy: Policy):
     assert policy.allow_derived_link("http://event.example/speakers", base_url=base, adapter="event_sites").code == "url_not_https"
     assert policy.allow_derived_link("https://www.linkedin.com/in/x", base_url="https://www.linkedin.com/", adapter="event_sites").code == "host_denied"
     assert policy.allow_derived_link("javascript:alert(1)", base_url=base, adapter="event_sites").code == "url_scheme"
+    assert policy.allow_derived_link("https://event.example/speakers/", base_url=base, adapter="event_sites", already=3) is None
+    assert policy.allow_derived_link("https://event.example/speakers/", base_url=base, adapter="event_sites", already=4).code == "derived_too_many"
 
 
 def test_derived_links_user_policy_tightens_only(home: Path):
@@ -232,6 +234,7 @@ def test_derived_links_user_policy_tightens_only(home: Path):
     assert dl["allowed_adapters"] == ["event_sites"] and dl["max_per_document"] == 2 and dl["path_terms"] == ["speaker"]
     assert dl["same_host_only"] is True and p.get("fetch", "refuse_private_addresses") is True
     assert p.allow_derived_link("https://e.example/sponsors", base_url="https://e.example/", adapter="event_sites").code == "derived_path_term"
+    assert p.allow_derived_link("https://e.example/speakers", base_url="https://e.example/", adapter="event_sites", already=2).code == "derived_too_many"
 
 
 def test_allow_fetch_extra_hosts(policy: Policy, now: float):

@@ -252,17 +252,20 @@ class Scheduler:
         integrity = False
         broken_hits = 0
         seen_keys = {p.key for p in queue}
+        followed: dict[str, int] = {}  # derived links let through, per page they were found on
         for round_no in range(MAX_FOLLOWUP_ROUNDS + 1):
             nxt: list[FetchPlan] = []
             for plan in queue:
                 row = self.ingestor.source(name)
                 health = row["health"] if row else "ok"
                 if plan.derived_from:
-                    r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text)
+                    r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text,
+                                                       already=followed.get(plan.derived_from, 0))
                     if r:
                         self.fetcher.refuse(plan, name, r)
                         report.refused += 1
                         continue
+                    followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts)
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
