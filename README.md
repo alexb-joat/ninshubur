@@ -41,6 +41,13 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
 pipx run ninshubur demo   # Ctrl+C stops it and removes the folder
 ```
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/look-now-dark.gif">
+  <img alt="A Look now in the demo, about 13 seconds, looping: the Crawler screen starts idle, the preview names the source, host and rate limit, the nine steps from robots.txt to done stream in on the right, the JSON the crawler received fills the left, and the view scrolls down to the rows shaded where a prompt injection, a shell command, a hidden character and a missing or unsafe URL were caught." src="docs/img/look-now-light.gif" width="860">
+</picture>
+
+<sub>One Look now at the demo's invented job board, recorded from `ninshubur demo` 0.3.1 in Chromium.</sub>
+
 **Try the CLI offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
 
 ```bash
