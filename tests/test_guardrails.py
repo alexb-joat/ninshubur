@@ -117,7 +117,7 @@ def test_the_per_host_rate_in_config_is_refused_above_one_a_second_or_at_zero(ho
 
 @pytest.mark.parametrize(("key", "value"), [("base_interval_s", 0), ("base_interval_s", 1), ("base_interval_s", 299),
                                             ("max_interval_s", 60), ("base_interval_s", -5), ("base_interval_s", "600")])
-def test_a_source_can_not_be_asked_for_again_on_every_tick(home, key, value):
+def test_a_source_can_not_be_asked_again_sooner_than_every_5_minutes(home, key, value):
     write_config(home, {"confs": {**DEFAULT_SOURCES["confs"], key: value}})
     with pytest.raises(ConfigError, match=rf"source 'confs': {key} must be a whole number of seconds, at least 300"):
         load_config(home)

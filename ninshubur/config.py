@@ -229,7 +229,7 @@ def _validate_llm(cfg: Config) -> None:
 DAILY_BYTES_MAX = 2_000_000_000  # ten times the shipped 200 MB; above it the budget no longer bounds anything
 JITTER_MAX = 0.5                 # at 1 or more a source's next run can land on the next tick, whatever its interval
 PER_HOST_RPS_MAX = 1.0           # the shipped policy's fetch.per_host_rps_max, which a user policy can only lower
-MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; under it a page is asked for every tick
+MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; half the shortest shipped adapter's (600 s)
 
 
 def _number(v: Any) -> float | None:
@@ -262,7 +262,8 @@ def _validate_interval(name: str, s: dict) -> None:
             continue
         if not isinstance(v, int) or isinstance(v, bool) or v < MIN_INTERVAL_S:
             raise ConfigError(f"source {name!r}: {key} must be a whole number of seconds, at least {MIN_INTERVAL_S}, got "
-                              f"{v!r}: under it the source's pages would be asked for again on every tick")
+                              f"{v!r}: the shipped adapters wait 10 minutes to a day, and under 5 minutes one site is asked for "
+                              "the same pages again within a few ticks")
     base, mx = s.get("base_interval_s"), s.get("max_interval_s")
     if base is not None and mx is not None and mx < base:
         raise ConfigError(f"source {name!r}: max_interval_s ({mx}) is below base_interval_s ({base}); the scheduler would "
