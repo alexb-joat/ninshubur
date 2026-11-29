@@ -1,0 +1,5 @@
+# What the source distribution ships beyond the package: setuptools adds tests/test_*.py on its own, which can't run
+# without tests/conftest.py and tests/samples, so the tests stay in the repository. tests/test_package_contents.py
+# builds the sdist and the wheel and holds them to this.
+prune tests
+global-exclude *.local.* *.pyc

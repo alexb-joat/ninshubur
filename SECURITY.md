@@ -2,8 +2,16 @@
 
 Ninshubur treats every byte from the network as hostile data.
 
-- **Single network gate.** `ninshubur/fetch.py` is the only module that opens a connection.
-  It refuses anything the policy does not allow (https only, host must be in the adapter's
+Each promise below, and the others Ninshubur makes, is listed in [docs/guardrails.md](docs/guardrails.md) with the
+function that enforces it and the test that fails without it. They describe the code as shipped: a fork can remove any of them.
+
+Run a website and want to recognise, block or report Ninshubur? See
+[For site owners](README.md#for-site-owners) in the README.
+
+- **Single network gate.** Every request to a website goes through `ninshubur/fetch.py`. The only
+  other connections are to the model endpoints in `config.yaml` (local by default), to Unix sockets on
+  this machine for the live page, and to a loopback self-test of the explorer's sandbox
+  (`tests/test_guardrails.py` holds the package to that list). The gate refuses anything the policy does not allow (https only, host must be in the adapter's
   fixed set, no userinfo, no IP literals, no punycode, denied hosts, robots.txt, source health,
   review expiry), never follows a redirect off-host or to http, streams under a byte cap with a
   decompression guard, and logs every request to `logs/fetch.jsonl`.

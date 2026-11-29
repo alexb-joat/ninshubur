@@ -186,3 +186,17 @@ def test_followups_prefer_list_pages_and_sponsors_first():
     urls = [f.url for f in res.followups]
     assert urls == ["https://ev0.example/aibda/sponsors", "https://www.ev0.example/aibda/exhibitors", "https://ev0.example/aibda/speakers"]
     assert ("other.example", "https://other.example/sponsors", "event subpage on another host") in res.candidates
+
+
+def test_the_policy_caps_links_followed_per_page_whatever_config_asks(home):
+    """pages_per_event in config.yaml can ask for more; fetch.derived_links.max_per_document in policy.yaml decides."""
+    import yaml
+    write_config(home)
+    write_profiles(home)
+    (home / "policy.yaml").write_text(yaml.safe_dump({"fetch": {"derived_links": {"max_per_document": 1}}}))
+    env = Env(home, dict(SAMPLE_ROUTES))
+    ev = {r.source: r for r in env.run_once()}["event-sites"]
+    # PyCon PT homepage + 1 of its 3 subpages; SaaStock homepage; the online summit's homepage
+    assert ev.fetched == 4 and ev.refused == 2 and ev.errors == 0
+    refusals = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e.get("code") == "derived_too_many"]
+    assert len(refusals) == 2

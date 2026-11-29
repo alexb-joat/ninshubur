@@ -4,7 +4,8 @@ dataset and up to a few same-host pages that list speakers, sponsors, exhibitors
 Why this adapter is different: its hosts are not fixed. The scheduler hands it the events from the
 ``items`` table (``state["events"]``) and builds the per-run host allowlist from *their* URLs; a
 page can never add a host. Links found on a page are followed only through
-``policy.allow_derived_link`` (same host, allowed path terms, at most ``pages_per_event``), and
+``policy.allow_derived_link`` (same host, allowed path terms, at most ``pages_per_event`` and never
+more than the policy's ``max_per_document``), and
 everything extracted goes through ``event_person.v1`` / ``event_org.v1`` like any other source.
 Each event keeps its own health in the source state so one hostile site cannot poison the batch.
 """

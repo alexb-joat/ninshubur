@@ -23,7 +23,7 @@ from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
 from .policy import Policy, host_of
 
-BROKEN_STATUSES = {403, 404, 410}
+BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row stop the source until a person looks
 BROKEN_AFTER = 5
 MAX_FOLLOWUP_ROUNDS = 2
 
@@ -252,17 +252,20 @@ class Scheduler:
         integrity = False
         broken_hits = 0
         seen_keys = {p.key for p in queue}
+        followed: dict[str, int] = {}  # derived links let through, per page they were found on
         for round_no in range(MAX_FOLLOWUP_ROUNDS + 1):
             nxt: list[FetchPlan] = []
             for plan in queue:
                 row = self.ingestor.source(name)
                 health = row["health"] if row else "ok"
                 if plan.derived_from:
-                    r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text)
+                    r = self.policy.allow_derived_link(plan.url, base_url=plan.derived_from, adapter=spec.name, anchor_text=plan.anchor_text,
+                                                       already=followed.get(plan.derived_from, 0))
                     if r:
                         self.fetcher.refuse(plan, name, r)
                         report.refused += 1
                         continue
+                    followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts)
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
@@ -408,7 +411,7 @@ class Scheduler:
         self.conn.execute("UPDATE sources SET interval_s=?, next_due_at=?, last_run_at=?, last_change_at=?, fail_count=?, updated_at=? WHERE name=?",
                           (interval, now + jittered, now, last_change, fail, now, src.name))
         if broken_hits and fail >= BROKEN_AFTER:
-            self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 403/404/410 responses")
+            self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 401/403/404/410 responses")
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None) -> list[RunReport]:

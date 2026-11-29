@@ -162,6 +162,25 @@ def test_size_cap_streams_and_aborts(home, policy):
     assert rows(conn, "SELECT * FROM fetch_state") == []  # nothing marked good
 
 
+def test_a_body_that_declares_no_length_is_cut_off_at_the_cap(home, policy):
+    """httpx sets Content-Length for a body given whole, which the declared-size check refuses before reading; a
+    chunked answer declares nothing, so only the streaming cap stops it, a chunk past the limit, not at the end."""
+    sent = {"chunks": 0}
+
+    async def endless():
+        for _ in range(1000):  # 64 MB if read to the end
+            sent["chunks"] += 1
+            yield b"x" * 65_536
+
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
+              (HOST, "/chunked"): lambda req: httpx.Response(200, content=endless(), headers={"Content-Type": "application/json"})}
+    f, conn, seen, _ = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/chunked", key="k", max_bytes=1_000_000), SRC, SPEC))
+    assert [x.code for x in r.findings] == ["body_too_large"] and len(r.body) == 0
+    assert sent["chunks"] <= 17  # 1 MB is 15.3 chunks: it stopped within one chunk of the cap
+    assert rows(conn, "SELECT * FROM fetch_state") == []
+
+
 def test_decompression_bomb_guard(home, policy):
     payload = gzip.compress(b"0" * 20_000_000)  # ~20 KB compressed -> 20 MB
     routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
@@ -830,4 +849,36 @@ def test_robots_rules_for_ninshubur_apply_whatever_the_user_agent_adds(home, pol
     r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k"), SRC, SPEC))
     assert r.error == "refused:robots_disallow" and [c[1] for c in seen.calls] == ["/robots.txt"]
     assert sent == ["Ninshubur/9.9 (+https://example.org/my-team; contact: ops@example.org)"]
+    run(f.aclose())
+
+
+def readme_robots_block() -> str:
+    """The robots.txt example in the README's "For site owners" section, as a site owner would paste it."""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## For site owners", 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```\n(.*?)```", section, flags=re.S)
+    assert len(blocks) == 1, "the section shows one robots.txt example"
+    return blocks[0]
+
+
+def test_the_readme_robots_block_shuts_ninshubur_out_within_a_day(home, policy):
+    """The README tells a site owner to paste a block into robots.txt. The real robots code refuses every path under
+    it, for the shipped User-Agent and for one an operator changed, and a newly added block applies at most a day
+    after the last read of robots.txt."""
+    block = readme_robots_block()
+    assert block == "User-agent: Ninshubur\nDisallow: /\n"
+    for path in ("/", "/x.json", "/events/2026?page=2"):
+        assert RobotsCache.evaluate(block, 200, f"https://{HOST}{path}") == (False, None)
+
+    write_config(home, sources={}, extra={"user_agent": "Ninshubur/9.9 (+https://example.org/my-team)"})
+    state = {"body": ""}  # no rules yet
+    routes = {(HOST, "/robots.txt"): lambda req: httpx.Response(200, text=state["body"], headers={"Content-Type": "text/plain"}),
+              (HOST, "/x.json"): {"body": {"a": 1}}}
+    f, conn, seen, clock = make(home, policy, routes)
+    assert run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k"), SRC, SPEC)).ok
+    state["body"] = block  # the site owner adds the block
+    clock.t += 86_400 + 1
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x.json", key="k2"), SRC, SPEC))
+    assert r.error == "refused:robots_disallow"
+    assert [c[1] for c in seen.calls] == ["/robots.txt", "/x.json", "/robots.txt"]  # read again, then nothing
     run(f.aclose())

@@ -77,6 +77,8 @@ These are tested invariants: over 1,700 tests, including a malicious-input corpu
 
 ## Status
 
+This README describes the milestone Ninshubur is heading for. [docs/milestone.md](docs/milestone.md) lists where the code is still short of it.
+
 Phase 1 (policy core, rules-only analysis): `confs_tech`, `greenhouse`, `ashby`, `lever`, `hn`, `statuspage`
 adapters, plus `provider_docs` (LLM providers' model documentation, exported with `ninshubur export euboulia-facts` for the Euboulia extension); builders `cfp_submit`, `conference_prospecting`, `service_request_lead`,
 `hiring_signal_outreach`, `tool_outage`; ICS calendar sink; Markdown/HTML/CSV exports; CLI. One LLM call, run by hand: `ninshubur qualify` asks a model the
@@ -196,9 +198,56 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
-X / Reddit HTML, no fetching of URLs found in content, no person data outside the B2B
-professional whitelist, no cloud model for anything containing person data. These are tested
-invariants, not configuration.
+X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything containing
+person data. These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+with its code and test).
+
+The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
+pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
+same site only (G17). The explorer is the one part that
+follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, or install its hourly timer
+with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
+`mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
+finds, at most 2 hops and 20 links per page. Its pages are parsed in a bubblewrap sandbox. Its requests go through the
+same gate as the crawler's (robots.txt, the User-Agent, private addresses refused, STOP), under tighter limits
+of its own: 5 seconds between requests to a host, at most 20 pages per site a day, 50 MB a day (G42).
+
+## For site owners
+
+If Ninshubur reaches your site, this is how to recognise it, block it and report it. The G numbers are rows in
+[docs/guardrails.md](docs/guardrails.md), each with the code and the test behind it.
+
+**Recognise it.** Every request's User-Agent starts with `Ninshubur/`. As shipped it reads
+`Ninshubur/<version> (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)`.
+Whoever runs it may put their own contact after `Ninshubur/`, but can't remove that prefix (G1). Requests come
+straight from that person's machine, never through a proxy (G26). It sends at most one request a second to your
+host from each running copy, one at a time (G9).
+
+**Block it.** Add this to your robots.txt:
+
+```
+User-agent: Ninshubur
+Disallow: /
+```
+
+robots.txt is read for the token `Ninshubur`, whatever the rest of the User-Agent says, and the `*` group applies
+when there is no `Ninshubur` group (G2, G3). A new rule takes effect the next time Ninshubur reads your robots.txt,
+at most a day after its last read (G2). It honours `Crawl-delay` (G8). If your robots.txt can't be read (a server
+error, a timeout, a redirect off your site), your whole host is off limits until it can be read, and Ninshubur asks
+again after ten minutes (G4, G7).
+
+**What it does with your answers.**
+- robots.txt answering 401 or 403: your whole host is off limits. The one exception: the person running it has read
+  your terms and recorded that exact answer for a source, and then only for the fixed hosts its adapter names (G5).
+- A page answering 401, 403, 404 or 410: the source waits longer before each new try, and after five such answers in
+  a row it stops until its operator clears it by hand (G43).
+- 429 or 503: a `Retry-After` given in seconds is honoured for your host, up to one hour. A missing one, or one given
+  as a date, counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
+
+**Report it.** Public reports: [GitHub issues](https://github.com/alexb-joat/ninshubur/issues). Anything sensitive:
+[a private report](https://github.com/alexb-joat/ninshubur/security/advisories/new) ([SECURITY.md](SECURITY.md)).
+Include the User-Agent, the time and your host. Ninshubur is open source, so a modified copy can change any of the
+above, and this project can act only on its own code.
 
 License: [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 
