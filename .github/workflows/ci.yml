@@ -18,7 +18,7 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-2025]
         python: ["3.11", "3.13", "3.14"]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 20  # macOS jobs take 9.5–10 min (29 Nov), so 10 cut them off
     steps:
       # Actions pinned to full commit SHAs (tags can be moved; SHAs can't).
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
