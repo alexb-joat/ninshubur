@@ -142,6 +142,11 @@ def cmd_serve(args, app) -> int:
     return web.run(args.port)
 
 
+def cmd_demo(args, app) -> int:
+    from . import demo
+    return demo.run(args.dir, args.port, open_browser=not args.no_open, check=args.check)
+
+
 def cmd_resume(args, app) -> int:
     home = data_home()
     note = control.read_stop(home)
@@ -1026,6 +1031,15 @@ def build_parser() -> argparse.ArgumentParser:
                                     "change a setting (each with a preview first). This machine only. See docs/USAGE.md.")
     sv.add_argument("--port", type=int, help="default 8790, or the config key serve.port (8787 to 8789 belong to Trioditis and Lunete)")
     sv.set_defaults(fn=cmd_serve, bare=True)
+    dm = sub.add_parser("demo", help="try the page on invented companies: a throwaway data folder, no network, no model",
+                        description="Builds a demo data folder (invented companies, a demo profile, the real pipeline on replay "
+                                    "fixtures, a stand-in model on 127.0.0.1), serves the page on it and opens it. Your own data "
+                                    "folder is never read. Ctrl+C stops it and removes the folder unless --dir is given.")
+    dm.add_argument("--port", type=int, help="the page's port (default 8795, or a free one if that is taken)")
+    dm.add_argument("--dir", type=Path, help="keep the demo in DIR instead of a temp folder; a DIR that holds one is reused")
+    dm.add_argument("--no-open", action="store_true", help="print the address; don't open a browser")
+    dm.add_argument("--check", action="store_true", help="build the demo, report, remove it and exit (no page)")
+    dm.set_defaults(fn=cmd_demo, bare=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
     r.add_argument("--daemon", action="store_true")

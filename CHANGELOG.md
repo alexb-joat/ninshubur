@@ -6,10 +6,20 @@ heading and its date.
 
 ## Unreleased
 
+### Added
+
+- `ninshubur demo`: try the page in one command, with nothing to set up (`pipx run ninshubur demo`). It builds a throwaway data folder with invented companies, runs the real pipeline on replay fixtures with a stand-in model on this machine's loopback address, serves the page on a free port (8795 if it is free) and opens it; Ctrl+C stops it and removes the folder. `--dir DIR` keeps the folder (and reuses it next time), `--no-open` only prints the address, `--check` builds, reports and removes it. Your own data folder is never read, and nothing connects beyond this machine. It replaces `scripts/demo_screen.py`; its two sample fixtures ship in the package (`ninshubur/data/demo/`).
+
 ### Changed
+
+- Ninshubur is on PyPI: `pip install ninshubur` or `pipx install ninshubur`. The release check now also runs `ninshubur demo --check` on the built wheel.
 
 - The one-request-a-second limit per host now holds for all the processes on one data folder together, not for each one: the daemon, `run`, `look`, `lookup`, the page's Look now and the explorer book each request's start in one shared clock, `explorer/pace.db`, before sending it. A process that can't use the file keeps its own pace and says so once in its policy log (`pace_shared_unavailable`). See docs/guardrails.md, G44.
 - One crawl at a time per data folder: a crawl holds `crawl.lock` while it runs. `ninshubur run` started during the daemon's crawl refuses with exit 2 and names the process holding the lock; a daemon tick that finds another crawl under way skips its crawl and logs `daemon_tick_waits_for_crawl` once (G45).
+
+### Fixed
+
+- The page no longer warns that the explorer's database could not be opened when the explorer has never run. The shared request clock keeps `explorer/pace.db` in that folder, so the folder now exists before the explorer does; no explorer database still reads as "never run".
 
 ## 0.3.0 - 2026-11-29
 

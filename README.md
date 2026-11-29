@@ -11,6 +11,7 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
 
 [![ci](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml)
 [![codeql](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml)
+[![pypi](https://img.shields.io/pypi/v/ninshubur)](https://pypi.org/project/ninshubur/)
 ![python](https://img.shields.io/badge/python-3.11%2B-3776AB)
 ![platforms](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-555)
 ![dependencies](https://img.shields.io/badge/runtime%20dependencies-2-5fd6ae)
@@ -32,9 +33,15 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
   <img alt="The Crawler screen after a Look now at an invented job board. Left: the JSON the crawler received, with kept fields highlighted, undeclared keys struck through as never stored, and rows shaded where a prompt injection, a shell command, a hidden character and a missing or unsafe URL were caught, each with its reason. Right: the nine steps from robots.txt to done, with the taint step chosen." src="docs/img/crawler-screen-light.png" width="860">
 </picture>
 
-<sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`python scripts/demo_screen.py build DIR`), not from live data.</sub>
+<sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`ninshubur demo`), not from live data.</sub>
 
-**Try it offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
+**Try it in one command.** [pipx](https://pipx.pypa.io) downloads it from PyPI; after that nothing connects beyond this machine. It builds a throwaway data folder with invented companies, runs the real pipeline on replay fixtures with a stand-in model, and opens the page. Your own data folder is never read.
+
+```bash
+pipx run ninshubur demo   # Ctrl+C stops it and removes the folder
+```
+
+**Try the CLI offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
 
 ```bash
 export NINSHUBUR_HOME=$(mktemp -d) NINSHUBUR_CONFIG=config.example.yaml NINSHUBUR_PROFILES=profiles.example.yaml
@@ -86,6 +93,8 @@ profile's own question about each company and keeps only answers that cite evide
 
 ## Quick start
 
+`pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository:
+
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -e .
@@ -123,7 +132,7 @@ The page has four tabs, Overview · Crawler · Prompts · Results, picked at the
   <img alt="The Results tab: five suggested companies with why each was suggested, confidence, value and cost, the qualify answer and accept and dismiss buttons, one row opened to its evidence; below, the 30-day scorecard of the four demo sources with fetch and parse success, taint, freshness, yield, agreement and corroboration, each with its count and interval." src="docs/img/results-light.png" width="860">
 </picture>
 
-<sub>Prompts and Results from the same demo data home; Try it was answered by a stand-in model in `scripts/demo_screen.py`, not a real one.</sub>
+<sub>Prompts and Results from the same demo data home; Try it was answered by the stand-in model in `ninshubur demo`, not a real one.</sub>
 
 ## How a team uses it
 

@@ -63,7 +63,8 @@ jobs:
           /tmp/clean/bin/pip install dist/*.whl
           cd "$(mktemp -d)"
           NINSHUBUR_HOME="$PWD/home" /tmp/clean/bin/ninshubur check
-          /tmp/clean/bin/python -c "import importlib.resources as r; p = r.files('ninshubur'); assert all((p / f).is_file() for f in ('policy.yaml', 'static/index.html', 'data/public_suffix_list.dat')); print('package data in the wheel')"
+          HOME="$PWD/user" /tmp/clean/bin/ninshubur demo --check   # the one-command demo builds from the wheel alone
+          /tmp/clean/bin/python -c "import importlib.resources as r; p = r.files('ninshubur'); assert all((p / f).is_file() for f in ('policy.yaml', 'static/index.html', 'data/public_suffix_list.dat', 'data/demo/confs_tech/general.json')); print('package data in the wheel')"
 
   pypi:
     needs: [build, check]

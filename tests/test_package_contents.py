@@ -80,6 +80,7 @@ def test_the_sdist_ships_the_package_and_nothing_stray(built):
 def test_the_wheel_ships_the_package_and_nothing_stray(built):
     _, wnames = built
     assert {"ninshubur/policy.yaml", "ninshubur/fetch.py", "ninshubur/static/index.html",
-            "ninshubur/data/public_suffix_list.dat"} <= set(wnames)
+            "ninshubur/data/public_suffix_list.dat", "ninshubur/demo.py", "ninshubur/data/demo/confs_tech/general.json",
+            "ninshubur/data/demo/event_sites/home.html"} <= set(wnames)
     assert [(n, why) for n in wnames if (why := forbidden(n))] == []
     assert {n.split("/")[0] for n in wnames} == {"ninshubur", next(n.split("/")[0] for n in wnames if ".dist-info/" in n)}
