@@ -1,14 +1,17 @@
 """One writer at a time: a lock file made with O_EXCL (atomic on Linux, macOS and Windows), mode 0600, holding the writer's
-pid, and removed when the writer ends, however it ends. ``settings.exclusive`` and ``profilewrites.exclusive`` use it.
+pid, and removed when the writer ends, however it ends. ``settings.exclusive`` and ``profilewrites.exclusive`` use it, and
+so does a crawl (``schedule.Scheduler.run_once``), which holds ``crawl.lock`` for minutes and so renews it (``renew_s``).
 
 A lock left behind by a writer that was killed (SIGKILL, the OOM killer, a power cut) is taken over: its pid is gone, or it
-is older than ``STALE_S``, which no write comes near. A lock held by a live writer is never removed."""
+is older than ``STALE_S``, which no write comes near and a renewed lock never reaches. A lock held by a live writer is
+never removed."""
 from __future__ import annotations
 
 import contextlib
 import os
 import re
 import secrets
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -17,8 +20,9 @@ STALE_S = 600  # a write takes milliseconds: a lock this old was left by a proce
 
 
 @contextlib.contextmanager
-def held(path: Path, busy: type[Exception]) -> Iterator[None]:
-    """Hold the lock file at ``path`` for the ``with`` block. Raises ``busy(str(path))`` while a live writer holds it."""
+def held(path: Path, busy: type[Exception], *, renew_s: float | None = None) -> Iterator[None]:
+    """Hold the lock file at ``path`` for the ``with`` block. Raises ``busy(str(path))`` while a live writer holds it.
+    ``renew_s``: touch the file this often while held, for a holder that may outlast ``STALE_S``."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         fd = _create(path)
@@ -35,9 +39,25 @@ def held(path: Path, busy: type[Exception]) -> Iterator[None]:
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
             f.write(f"pid {os.getpid()}\n")
-        yield
+        done = threading.Event()
+        renewer = threading.Thread(target=_renew, args=(path, renew_s, done), name=f"renew {path.name}", daemon=True) \
+            if renew_s else None
+        if renewer:
+            renewer.start()
+        try:
+            yield
+        finally:
+            done.set()
+            if renewer:  # stopped before the unlink, so it never touches a lock someone takes after us
+                renewer.join()
     finally:
         path.unlink(missing_ok=True)
+
+
+def _renew(path: Path, every: float, done: threading.Event) -> None:
+    while not done.wait(every):
+        with contextlib.suppress(OSError):
+            os.utime(path)
 
 
 def _create(path: Path) -> int:

@@ -45,7 +45,7 @@ from .look import add_command as add_look_command
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .runreport import run as run_report
-from .schedule import Scheduler, budgets, health_label, per_source_stats, status_summary
+from .schedule import CrawlBusy, Scheduler, budgets, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -220,6 +220,11 @@ def cmd_run(args, app: App) -> int:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
     except KeyError as e:
         print(e, file=sys.stderr)
+        return 2
+    except CrawlBusy as e:
+        who = e.holder() or "a process"
+        print(f"refused: another crawl is running on this data folder ({who} holds {e.args[0]}); run again when it ends",
+              file=sys.stderr)
         return 2
     if not reports:
         print("nothing due (use --force to run anyway)")
