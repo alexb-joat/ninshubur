@@ -80,7 +80,11 @@ def test_two_real_processes_never_start_within_the_gap(tmp_path):
     assert all(p.returncode == 0 for p in procs)
     assert len(starts) == 12
     gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
-    assert min(gaps) >= 0.2 - 0.02, gaps  # 5 rps = 0.2 s; 20 ms for scheduling noise. Without the shared file: ~0
+    # The file books starts 0.2 s apart (5 rps); a time is printed when a process wakes, and a late wake shortens the
+    # next gap by as much. Without the shared file the two run side by side: about half this span, gaps near 0.
+    assert starts[-1] - starts[0] >= 11 * 0.2 - 0.05, gaps
+    # Wakes are late by a few ms on Linux and macOS; on Windows CI by up to 66 ms seen (timer ticks of 15.6 ms).
+    assert min(gaps) >= (0.2 - 0.02 if os.name == "posix" else 0.1), gaps
 
 
 def test_an_unusable_file_keeps_the_own_pace_and_says_so_once(tmp_path):

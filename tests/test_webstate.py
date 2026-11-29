@@ -177,7 +177,8 @@ def test_an_explorer_folder_holding_only_the_crawlers_pace_db_reads_as_never_run
     (home / "explorer").mkdir(exist_ok=True)
     (home / "explorer" / "pace.db").write_bytes(b"")  # the shared per-host clock (G44) lives here before the explorer ever runs
     state = built(home)
-    assert state["explorer"]["present"] is False and state["explorer"]["ladder"] is None
+    if state["explorer"]["available"]:  # Linux; elsewhere the section only says the explorer is not available here
+        assert state["explorer"]["present"] is False and state["explorer"]["ladder"] is None
     assert not any("explorer" in g for g in state["gaps"]), state["gaps"]
 
 
