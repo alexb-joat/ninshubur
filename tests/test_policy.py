@@ -414,3 +414,11 @@ def test_list_tightening_is_shown_as_what_it_adds_and_drops(home: Path):
     assert p.tightened[0] == "fetch.denied_hosts adds evil.example"
     assert p.tightened[1] == ("person_data.allowed_fields drops handle, title, company, company_domain, office_city, "
                               "tz, seniority, department")
+
+
+def test_a_user_policy_that_still_sets_the_removed_default_crawl_delay_loads_with_a_note(home: Path):
+    """fetch.robots.default_crawl_delay_s was read by no code and is gone; a policy.yaml written for 0.2.0 still loads."""
+    (home / "policy.yaml").write_text(yaml.safe_dump({"fetch": {"robots": {"default_crawl_delay_s": 5.0}}}))
+    p = Policy.load(home)
+    assert p.get("fetch", "robots", "default_crawl_delay_s") is None
+    assert "ignored fetch.robots.default_crawl_delay_s: not a key of the shipped policy" in p.notes

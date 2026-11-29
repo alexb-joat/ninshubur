@@ -264,7 +264,7 @@ def limit(field, sign=1):
 
 
 # Keys no code reads yet: a value is checked against its range and shown by `ninshubur check`, and that is all.
-NO_READER = {("fetch", "robots", "default_crawl_delay_s"), ("fetch", "derived_links", "max_per_document"),
+NO_READER = {("fetch", "derived_links", "max_per_document"),
              ("detectors", "item_explosion_factor")}
 
 PROBES = {

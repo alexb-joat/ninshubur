@@ -9,7 +9,6 @@ fetch:
   robots:
     honour: true
     cache_s: 86400
-    default_crawl_delay_s: 1.0
   denied_hosts:
     - linkedin.com
     - www.linkedin.com

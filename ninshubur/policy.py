@@ -60,7 +60,6 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("fetch", "decompression_ratio_max"): "min",
     ("fetch", "per_host_rps_max"): "min",
     ("fetch", "robots", "cache_s"): "min",
-    ("fetch", "robots", "default_crawl_delay_s"): "max",
     ("fetch", "derived_links", "allowed_adapters"): "intersection",
     ("fetch", "derived_links", "max_per_document"): "min",
     ("fetch", "derived_links", "path_terms"): "intersection",
@@ -175,7 +174,6 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("fetch", "per_host_rps_max"): Range(0.01, why="the fetcher reads anything lower as 0.01, one request to a host "
                                                    "every 100 s"),
     ("fetch", "robots", "cache_s"): Range(0, why="0 reads robots.txt again before every request; " + _SECONDS),
-    ("fetch", "robots", "default_crawl_delay_s"): Range(0, why=_SECONDS + "; " + _NO_READER),
     ("fetch", "derived_links", "max_per_document"): Range(0, whole=True, why=_COUNT + "; " + _NO_READER),
     ("fetch", "derived_links", "max_query_len"): Range(0, whole=True, why="characters, " + _COUNT),
     ("explorer", "max_url_len"): Range(0, whole=True, why="characters, " + _COUNT),
