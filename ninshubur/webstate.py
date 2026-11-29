@@ -166,7 +166,7 @@ def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str
     if note:
         state = "breaker_open" if note["by"] == "tripwire" else "stopped"
     out: dict[str, Any] = {
-        "available": True, "state": state, "present": d.is_dir(),
+        "available": True, "state": state, "present": (d / store.DB_NAME).exists(),  # its database, not the folder: the crawler keeps pace.db there too
         "stop": ({"by": clean(note["by"], 40), "at": note["at"], "reason": clean(note["reason"])} if note else None),
         "sandbox": Sandbox(limits_from(lim)).unavailable(), "bytes_24h": None, "bytes_cap": lim.daily_bytes,
         "disk_bytes": None, "disk_cap": lim.disk_quota_bytes, "ladder": None, "tripwire": None, "handoff": None,
