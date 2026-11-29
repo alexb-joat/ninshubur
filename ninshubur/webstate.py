@@ -176,19 +176,20 @@ def _explorer(home: Path, policy: Policy, stop: dict, now: float, gaps: list[str
     if not d.is_dir():
         return out  # never run: nothing to read, and nothing is made here
     out["disk_bytes"] = store.walk_bytes(d)
-    try:
-        conn = connect_readonly(path=d / store.DB_NAME)
-    except (FileNotFoundError, sqlite3.Error):
-        _gap(gaps, "the explorer's database could not be opened, so its counts are missing")
-    else:
+    if out["present"]:  # no database yet is "never run", not a gap: the folder can hold only pace.db, a tripwire log or STOP
         try:
-            from .db import ledger_sum
-            out["ladder"] = site_counts(conn)
-            out["bytes_24h"] = ledger_sum(conn, "bytes", now - 86400)
-        except sqlite3.Error:
-            _gap(gaps, "the explorer's database could not be read, so its counts are missing")
-        finally:
-            conn.close()
+            conn = connect_readonly(path=d / store.DB_NAME)
+        except (FileNotFoundError, sqlite3.Error):
+            _gap(gaps, "the explorer's database could not be opened, so its counts are missing")
+        else:
+            try:
+                from .db import ledger_sum
+                out["ladder"] = site_counts(conn)
+                out["bytes_24h"] = ledger_sum(conn, "bytes", now - 86400)
+            except sqlite3.Error:
+                _gap(gaps, "the explorer's database could not be read, so its counts are missing")
+            finally:
+                conn.close()
     tc = tripwire.count(home, now=now, window_s=lim.tripwire_window_s)
     # The last few attempts that count: when, which site, how. Never the URL (it can carry a query string).
     attempts = [{"at": h["at"], "site": clean(h.get("site") or host_of(str(h.get("url", ""))), 80), "via": clean(h.get("via"), 20)}
