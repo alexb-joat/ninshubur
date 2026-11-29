@@ -7,6 +7,7 @@ import os
 import random
 import socket
 import stat
+from pathlib import Path
 
 import httpx
 import pytest
@@ -112,6 +113,40 @@ def test_live_events_a_broken_viewer_is_dropped_and_the_fetch_goes_on(home):
     finally:
         live.HUB.unsubscribe(sid)
     assert report.stored > 0
+    assert not live.HUB.on
+
+
+def test_live_events_a_channel_sees_only_its_own_events():
+    """``ninshubur demo`` runs the daemon on a thread beside the page's looks: each watches only its own channel."""
+    import threading
+
+    main_seen, daemon_seen = [], []
+    sid_main = live.HUB.subscribe(main_seen.append)
+
+    def daemon_side(ready, go):
+        live.channel.set("demo-daemon")
+        sid = live.HUB.subscribe(daemon_seen.append)
+        assert live.LiveSocket(Path(".")).channel == "demo-daemon"
+        ready.set()
+        go.wait(5)
+        live.HUB.emit("idle", reason="from the daemon")
+        live.HUB.unsubscribe(sid)
+
+    ready, go = threading.Event(), threading.Event()
+    t = threading.Thread(target=daemon_side, args=(ready, go))
+    t.start()
+    try:
+        ready.wait(5)
+        live.HUB.emit("request", source="look", reason="from the look")
+        live.HUB.page(source="look", url="https://a.example/", body=b"{}", content_type="application/json")
+        go.set()
+        t.join(5)
+    finally:
+        live.HUB.unsubscribe(sid_main)
+    assert [e["reason"] for e in main_seen if e["step"] != "page"] == ["from the look"]
+    assert [e["step"] for e in main_seen] == ["request", "page"]
+    assert [e["reason"] for e in daemon_seen] == ["from the daemon"]
+    assert live.LiveSocket(Path(".")).channel is None, "every other process keeps the one default channel"
     assert not live.HUB.on
 
 

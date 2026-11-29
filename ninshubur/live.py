@@ -3,7 +3,9 @@
 ``HUB`` is one per process. The pipeline calls it at each step (fetch.py, schemas.project, schedule.py, ingest.py, look.py),
 always behind the cheap check ``if HUB.on:``, so with nobody watching no event object is ever built. A watcher is a
 function that takes the event dict: ``ninshubur look --stream`` subscribes one that prints JSON lines, and the daemon
-serves the hub on an owner-only Unix socket, ``<data home>/run/live.sock``, one subscriber per connected viewer.
+serves the hub on an owner-only Unix socket, ``<data home>/run/live.sock``, one subscriber per connected viewer. A
+watcher sees the events of its own ``channel`` only: one channel everywhere, except that ``ninshubur demo`` puts the
+daemon it runs on a thread beside the page's looks on a channel of its own.
 
 An event::
 
@@ -44,6 +46,12 @@ SOCKET_NAME = "live.sock"
 #: The source the current task is working on, for events emitted deep in the pipeline (``schemas.project``) that are not
 #: told which source they serve. Each asyncio task has its own copy, so concurrent sources don't mix.
 current_source: contextvars.ContextVar[str | None] = contextvars.ContextVar("ninshubur_live_source", default=None)
+
+#: The hub channel the current code emits on and subscribes to. Every command uses the one default channel; ``ninshubur
+#: demo`` runs the daemon on a thread beside the page's looks and puts it on a channel of its own, so a look never shows
+#: the daemon's events and the daemon's viewers never get the look's (nor are written to from the look's thread).
+channel: contextvars.ContextVar[str | None] = contextvars.ContextVar("ninshubur_live_channel", default=None)
+CALLERS = object()  # ``Hub.subscribe(on=...)`` left out: the subscriber's own channel
 
 
 def clean_url(url: str | None) -> str | None:
@@ -150,18 +158,20 @@ class Hub:
     """Fan-out of pipeline events to whoever is watching. ``on`` is the only thing a caller asks when nobody is."""
 
     def __init__(self) -> None:
-        self._sinks: dict[int, tuple[Callable[[dict], None], bool]] = {}
+        self._sinks: dict[int, tuple[Callable[[dict], None], bool, str | None]] = {}
         self._ids = itertools.count(1)
         self._seq = itertools.count(1)
         self._lock = threading.Lock()
         self.on = False  # a plain attribute, so the check at each step is one attribute read
         self.wants_page = False
 
-    def subscribe(self, sink: Callable[[dict], None], *, page: bool = True) -> int:
-        """Add a watcher. ``page=False``: it never gets the page text (``look`` without ``--stream``). Returns its id."""
+    def subscribe(self, sink: Callable[[dict], None], *, page: bool = True, on: str | None | object = CALLERS) -> int:
+        """Add a watcher. ``page=False``: it never gets the page text (``look`` without ``--stream``). ``on``: the channel
+        it watches, the caller's own (``channel``) unless named. Returns its id."""
+        on = channel.get() if on is CALLERS else on
         with self._lock:
             sid = next(self._ids)
-            self._sinks[sid] = (sink, page)
+            self._sinks[sid] = (sink, page, on)
             self._update()
         return sid
 
@@ -172,7 +182,7 @@ class Hub:
 
     def _update(self) -> None:
         self.on = bool(self._sinks)
-        self.wants_page = any(p for _, p in self._sinks.values())
+        self.wants_page = any(p for _, p, _ in self._sinks.values())
 
     @property
     def viewers(self) -> int:
@@ -198,10 +208,11 @@ class Hub:
         self._deliver(ev, page=True)
 
     def _deliver(self, ev: dict, *, page: bool) -> None:
+        here = channel.get()
         with self._lock:
             sinks = list(self._sinks.items())
-        for sid, (sink, takes_page) in sinks:
-            if page and not takes_page:
+        for sid, (sink, takes_page, on) in sinks:
+            if on != here or (page and not takes_page):
                 continue
             try:
                 sink(ev)
@@ -245,6 +256,7 @@ class LiveSocket:
         self.server: asyncio.base_events.Server | None = None
         self.writers: dict[asyncio.StreamWriter, None] = {}  # in the order they connected
         self.dropped = 0
+        self.channel = channel.get()  # its viewers watch the channel of the daemon that built it
 
     async def start(self) -> bool:
         """Listen. False (and one policy-log line) when this system has no Unix sockets, the folder is not this user's, or
@@ -319,7 +331,7 @@ class LiveSocket:
                     writer.write(encode(self.hello()))
                 except Exception:  # noqa: BLE001, S110 - a hello that can't be built leaves the viewer with the live events
                     pass
-            sid = self.hub.subscribe(send)
+            sid = self.hub.subscribe(send, on=self.channel)
             while await reader.read(4096):  # a viewer only reads; anything it sends is discarded, EOF ends it
                 pass
         except (ConnectionError, OSError):

@@ -43,6 +43,8 @@ ALLOWED = {
     "live.py": "a Unix socket on this machine for the live page",
     "webscreen.py": "a Unix socket on this machine for the live page",
     "explorer/sandbox.py": "a loopback self-test proving the parser sandbox has no network",
+    "demo.py": "loopback only: the stand-in model's server, a free-port probe, the page's own address, and a slow wrapper "
+               "around replay.py's MockTransport; tests/test_demo.py fails it on any other address",
 }
 CLIENT_MODULES = {"fetch.py", "llm.py", "tryit.py"}  # the only places an HTTP client is built
 

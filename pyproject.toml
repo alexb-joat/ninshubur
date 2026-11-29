@@ -28,7 +28,7 @@ packages = ["ninshubur", "ninshubur.parse", "ninshubur.adapters", "ninshubur.ana
 include-package-data = true
 
 [tool.setuptools.package-data]
-ninshubur = ["policy.yaml", "data/*.json", "data/*.dat", "static/*"]
+ninshubur = ["policy.yaml", "data/*.json", "data/*.dat", "data/demo/*/*", "static/*"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["*.local.*"]  # a file named like private-words.local.sha256 never ships, even inside the package

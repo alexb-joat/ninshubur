@@ -142,6 +142,11 @@ def cmd_serve(args, app) -> int:
     return web.run(args.port)
 
 
+def cmd_demo(args, app) -> int:
+    from . import demo
+    return demo.run(args.dir, args.port, open_browser=not args.no_open, check=args.check)
+
+
 def cmd_resume(args, app) -> int:
     home = data_home()
     note = control.read_stop(home)
@@ -191,25 +196,36 @@ def cmd_check(args, app: App) -> int:
     return 0 if bad == 0 else 1
 
 
+def use_replay(app: App, transport, resolve) -> None:
+    """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
+    real host names, and a replay needs no network."""
+    app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve)
+    app.scheduler.fetcher = app.fetcher
+    app.scheduler.reachable = lambda host: True
+
+
+def prepare_daemon(app: App) -> None:
+    """What the daemon does after each tick (rebuild suggestions, write the sinks and weekly digests) and its profile watch."""
+    def after_tick() -> None:
+        built = app.suggester.build_all()
+        if HUB.on:
+            HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
+        for sink in app.sinks:
+            sink.write_all()
+        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
+            print(f"weekly digest written: {path}")
+    app.scheduler.after_tick = after_tick
+    app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
+
+
 def cmd_run(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
     if args.replay:
         from .replay import replay_resolver, replay_transport
-        app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=replay_transport(Path(args.replay)),
-                              resolve=replay_resolver)
-        app.scheduler.fetcher = app.fetcher
+        use_replay(app, replay_transport(Path(args.replay)), replay_resolver)
     if args.daemon:
-        def after_tick() -> None:
-            built = app.suggester.build_all()
-            if HUB.on:
-                HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
-            for sink in app.sinks:
-                sink.write_all()
-            for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
-                print(f"weekly digest written: {path}")
-        app.scheduler.after_tick = after_tick
-        app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
+        prepare_daemon(app)
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
         try:
             asyncio.run(app.scheduler.daemon())
@@ -1026,6 +1042,15 @@ def build_parser() -> argparse.ArgumentParser:
                                     "change a setting (each with a preview first). This machine only. See docs/USAGE.md.")
     sv.add_argument("--port", type=int, help="default 8790, or the config key serve.port (8787 to 8789 belong to Trioditis and Lunete)")
     sv.set_defaults(fn=cmd_serve, bare=True)
+    dm = sub.add_parser("demo", help="try the page on invented companies: a throwaway data folder, no network, no model",
+                        description="Builds a demo data folder (invented companies, a demo profile, the real pipeline on replay "
+                                    "fixtures, a stand-in model on 127.0.0.1), serves the page on it and opens it. Your own data "
+                                    "folder is never read. Ctrl+C stops it and removes the folder unless --dir is given.")
+    dm.add_argument("--port", type=int, help="the page's port (default 8795, or a free one if that is taken)")
+    dm.add_argument("--dir", type=Path, help="keep the demo in DIR instead of a temp folder; a DIR that holds one is reused")
+    dm.add_argument("--no-open", action="store_true", help="print the address; don't open a browser")
+    dm.add_argument("--check", action="store_true", help="build the demo, report, remove it and exit (no page)")
+    dm.set_defaults(fn=cmd_demo, bare=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
     r.add_argument("--daemon", action="store_true")

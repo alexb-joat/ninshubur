@@ -31,8 +31,8 @@ def measured() -> str:
 
 
 def try_block() -> list[str]:
-    m = re.search(r"\*\*Try it offline\*\*.*?```bash\n(.*?)```", FIRST, re.S)
-    assert m, "the first screen needs the offline try-it block"
+    m = re.search(r"\*\*Try the CLI offline\*\*.*?```bash\n(.*?)```", FIRST, re.S)
+    assert m, "the first screen needs the offline CLI block"
     return [x for x in m.group(1).splitlines() if x.strip()]
 
 
@@ -62,7 +62,7 @@ def test_the_crawler_screen_picture_is_on_the_first_screen_in_both_themes_and_sa
     assert (dark, light) == ("docs/img/crawler-screen-dark.png", "docs/img/crawler-screen-light.png")
     assert alt.startswith("The Crawler screen after a Look now") and len(alt) > 150, "the alt text says what the picture shows"
     assert "demo data home" in caption and "invented companies" in caption and "not from live data" in caption
-    assert "scripts/demo_screen.py" in caption and (ROOT / "scripts" / "demo_screen.py").is_file()
+    assert "`ninshubur demo`" in caption and (ROOT / "ninshubur" / "demo.py").is_file()
 
 
 def test_every_readme_picture_exists_and_is_under_400_kb():
@@ -77,11 +77,9 @@ def test_every_readme_picture_exists_and_is_under_400_kb():
 def test_the_first_screen_promises_nothing_the_changelog_lacks():
     shown = visible(FIRST).lower()
     listed = CHANGELOG.lower()
-    for feature in ("crawler screen", "look now"):
+    for feature in ("crawler screen", "look now", "ninshubur demo", "pypi"):
         if feature in shown:
             assert feature in listed, feature
-    for later in ("pip install ninshubur", "pypi"):
-        assert later not in shown, later
     assert "/home/" not in FIRST and "/Users/" not in FIRST
 
 
@@ -110,3 +108,25 @@ def test_the_three_offline_lines_really_run_in_a_temporary_home(tmp_path):
         outs.append(p.stdout)
     assert "suggestions:" in outs[0]
     assert re.search(r"^#\d+ \[", outs[1], re.M), outs[1]
+
+
+def test_the_one_command_demo_is_on_the_first_screen_and_the_cli_accepts_it():
+    m = re.search(r"\*\*Try it in one command\.\*\*(.*?)```bash\n(.*?)```", FIRST, re.S)
+    assert m, "the first screen needs the one-command demo"
+    prose, block = m.groups()
+    assert "nothing connects beyond this machine" in prose and "invented companies" in prose and "never read" in prose
+    line = block.strip()
+    argv = shlex.split(re.sub(r"\s+#.*$", "", line))
+    assert argv[:3] == ["pipx", "run", "ninshubur"], line
+    build_parser().parse_args(argv[3:])
+    for flag in re.findall(r"--[a-z-]+", line):
+        assert flag in _demo_help(), flag
+
+
+def _demo_help() -> str:
+    import contextlib
+    import io
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
+        build_parser().parse_args(["demo", "--help"])
+    return out.getvalue()

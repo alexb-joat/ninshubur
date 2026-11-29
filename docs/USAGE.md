@@ -10,6 +10,8 @@ Everything lives on the machine that runs it, in one folder: `~/.ninshubur/`.
 
 ## 1. Install (once per machine)
 
+Only looking? `pipx run ninshubur demo` builds a throwaway data folder with invented companies and opens the page on it (no network after the download, your own data never read; `ninshubur demo --help` lists the options). The steps below set up a real installation.
+
 ```bash
 git clone git@github.com:alexb-joat/ninshubur.git ~/ninshubur
 cd ~/ninshubur

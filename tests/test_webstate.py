@@ -173,6 +173,14 @@ def test_settings_show_where_each_value_comes_from_and_what_can_be_undone(cli, h
     assert built(home)["settings"]["undo_id"] is None
 
 
+def test_an_explorer_folder_holding_only_the_crawlers_pace_db_reads_as_never_run_without_a_warning(home):
+    (home / "explorer").mkdir(exist_ok=True)
+    (home / "explorer" / "pace.db").write_bytes(b"")  # the shared per-host clock (G44) lives here before the explorer ever runs
+    state = built(home)
+    assert state["explorer"]["present"] is False and state["explorer"]["ladder"] is None
+    assert not any("explorer" in g for g in state["gaps"]), state["gaps"]
+
+
 @needs_linux
 def test_the_explorer_section_reads_the_ladder_the_stop_file_and_the_tripwire_without_making_anything(cli, home):
     from ninshubur.explorer import killswitch, store

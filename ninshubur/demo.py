@@ -1,41 +1,42 @@
-#!/usr/bin/env python3
-"""A demo data home for screenshots: invented companies, the real pipeline, no network.
+"""``ninshubur demo``: the page on a throwaway data home with invented companies, the real pipeline, no network.
 
-    python scripts/demo_screen.py build DIR              # DIR/fixtures, DIR/home, then `ninshubur run --replay`
-    python scripts/demo_screen.py serve DIR [--port N]   # `ninshubur serve` on DIR/home (default port 8795)
-    python scripts/demo_screen.py daemon DIR             # `ninshubur run --daemon --replay` with one source due now
+    ninshubur demo                 # build a demo home in a temp folder, serve the page, open it; Ctrl+C removes the folder
+    ninshubur demo --dir DIR       # keep it in DIR (reused next time, so a second Look now needn't wait for a rebuild)
+    ninshubur demo --check         # build, report, remove, exit 0 (no page; the release check runs this)
 
-``build`` writes replay fixtures (the shipped ``tests/samples`` with an invented job board and invented "Who is hiring?"
-posts), a config that admits four sources, and one demo profile. It fills the home the way a person would: ``ninshubur
-run --replay``, then a few ``accept`` and ``dismiss`` decisions, then ``ninshubur qualify`` answered by a stand-in model
-on 127.0.0.1. Every company, person and address in it is invented; nothing is read from ``~/.ninshubur``.
+The build writes replay fixtures (two shipped samples, an invented job board and invented "Who is hiring?" posts), a
+config that admits four sources, and one demo profile. It fills the home the way a person would: ``ninshubur run
+--replay``, then a few ``accept`` and ``dismiss`` decisions, then ``ninshubur qualify`` answered by a stand-in model on
+127.0.0.1. Every company, person and address in it is invented; nothing is read from the real data folder.
 
-``serve`` runs ``ninshubur serve`` on that home with two stand-ins, both on this machine: the stand-in model (so Try it
-answers) and a slow fixture server for Look now (it waits 0.3 s, then sends the body over about 0.12 s, so the steps
-stream the way a real fetch does). Look now allows one look per source per 10 minutes; build one home per look.
-
-``daemon`` runs the real daemon loop on the replay fixtures, with ``hn-hiring`` made due, so the page's live stream
-shows a real tick from the daemon's socket. Ctrl+C stops ``serve`` and ``daemon``. Nothing here opens a network
-connection beyond 127.0.0.1.
+Serving adds two stand-ins, both on this machine: the stand-in model (so Try it answers) and a slow fixture server for
+Look now (it waits 0.3 s, then sends the body over about 0.12 s, so the steps stream the way a real fetch does). Look now
+keeps the real limit, one look per source per 10 minutes. The real daemon runs too, on a thread of this process and on
+the same fixtures (``Daemon``), so the page shows a running crawler. Nothing here opens a network connection beyond
+127.0.0.1.
 """
 from __future__ import annotations
 
-import argparse
 import asyncio
+import contextlib
+import io
 import json
 import os
 import shutil
+import signal
+import socket
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
+import webbrowser
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
-SAMPLES = REPO / "tests" / "samples"
-MODEL_PORT = 8796
+DATA = Path(__file__).resolve().parent / "data" / "demo"  # the two shipped samples the demo config admits
+PORT = 8795  # the page; 8787 to 8790 are left to Trioditis, Lunete and a real `ninshubur serve`
 DAY = 86400.0
 PROFILE = "demo-agency"
 EDITED_WORD = "Europe"  # the stand-in model answers the edited question differently when it says this word
@@ -82,8 +83,10 @@ def _iso(ts: float) -> str:
 
 
 def fixtures(root: Path, now: float, planted: bool = False) -> None:
-    """The shipped samples, with an invented job board and hiring posts; ``planted`` adds six roles the checks must catch."""
-    shutil.copytree(SAMPLES, root)
+    """Two shipped samples, an invented job board and hiring posts; ``planted`` adds six roles the checks must catch."""
+    shutil.copytree(DATA, root)
+    (root / "greenhouse").mkdir()
+    (root / "hn").mkdir()
     host = BOARD[2]
     jobs = []
     for i, (title, place) in enumerate(ROLES):
@@ -112,8 +115,6 @@ def fixtures(root: Path, now: float, planted: bool = False) -> None:
     (root / "greenhouse" / "jobs.json").write_text(json.dumps({"jobs": jobs, "meta": {"total": len(jobs)}}, indent=1))
 
     hn = root / "hn"
-    for p in hn.glob("*.json"):
-        p.unlink()
     hiring, freelance = 50100001, 50100002
     (hn / "stories.json").write_text(json.dumps({"hits": [
         {"objectID": str(hiring), "title": "Ask HN: Who is hiring? (November 2026)", "author": "whoishiring",
@@ -247,12 +248,16 @@ def slow_replay(root: Path):
     return Slow(), replay_resolver
 
 
-def _cli(home: Path, *argv: str) -> int:
-    from ninshubur.__main__ import main
-
+def _point_at(home: Path) -> None:
     os.environ["NINSHUBUR_HOME"] = str(home)
     for k in ("NINSHUBUR_CONFIG", "NINSHUBUR_PROFILES"):
         os.environ.pop(k, None)
+
+
+def _cli(home: Path, *argv: str) -> int:
+    from ninshubur.__main__ import main
+
+    _point_at(home)
     return main(list(argv))
 
 
@@ -304,44 +309,147 @@ def model_port_of(home: Path) -> int:
     return int(url.rsplit(":", 1)[1].split("/", 1)[0])
 
 
+class Daemon:
+    """The real daemon (``Scheduler.daemon``, as ``ninshubur run --daemon`` runs it) on a thread of this process, fetching
+    from the same slow fixtures as Look now, so the page shows it running: heartbeat, idle line, live socket. A thread,
+    not a process: the package starts no process outside the explorer's sandbox (SECURITY.md). It emits on its own hub
+    channel, so a look on the page's thread and the daemon never see each other's events."""
+
+    def __init__(self, work: Path, tick_s: float = 30.0):
+        self.work, self.tick_s = work, tick_s
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.stop_event: asyncio.Event | None = None
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="demo-daemon")
+
+    def start(self) -> Daemon:
+        self.thread.start()
+        self.ready.wait(15)
+        return self
+
+    def _run(self) -> None:
+        from .__main__ import App, prepare_daemon, use_replay
+        from .live import channel
+
+        channel.set("demo-daemon")  # set before asyncio.run, so every task of the daemon (and its to_thread calls) inherits it
+        app = None
+        try:
+            app = App(quiet_overlay=True)
+            use_replay(app, *slow_replay(self.work / "fixtures-look"))
+            prepare_daemon(app)
+
+            async def main() -> None:
+                self.loop, self.stop_event = asyncio.get_running_loop(), asyncio.Event()
+                self.ready.set()
+                await app.scheduler.daemon(stop=self.stop_event, tick_s=self.tick_s)
+
+            asyncio.run(main())
+        except Exception as e:  # noqa: BLE001 - the page still works without it; it says no daemon runs
+            print(f"the demo daemon stopped: {type(e).__name__}: {e}", file=sys.stderr)
+        finally:
+            self.ready.set()
+            if app is not None and "fetcher" in app.__dict__:
+                with contextlib.suppress(Exception):
+                    asyncio.run(app.fetcher.aclose())
+            if app is not None and "conn" in app.__dict__:
+                app.conn.close()
+
+    def stop(self, timeout_s: float = 10.0) -> None:
+        if self.loop is not None and self.stop_event is not None:
+            with contextlib.suppress(RuntimeError):  # the loop already ended
+                self.loop.call_soon_threadsafe(self.stop_event.set)
+        self.thread.join(timeout_s)
+
+
 def serve(work: Path, port: int) -> int:
-    from ninshubur import webscreen
+    from . import webscreen
 
     transport = slow_replay(work / "fixtures-look")
     webscreen.look_network = lambda: transport
-    start_model(model_port_of(work / "home"))
-    return _cli(work / "home", "serve", "--port", str(port))
+    model = start_model(model_port_of(work / "home"))
+    _point_at(work / "home")
+    daemon = Daemon(work).start()
+    try:
+        return _cli(work / "home", "serve", "--port", str(port))
+    finally:
+        daemon.stop()
+        model.shutdown()
 
 
-def daemon(work: Path, delay_s: float = 20.0) -> int:
-    """The real daemon loop on the replay fixtures, with ``hn-hiring`` due ``delay_s`` from now (time to open the page)."""
+def free_port(want: int) -> int:
+    """``want`` if nothing listens there, else any free port on 127.0.0.1."""
+    for port in (want, 0):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+            return s.getsockname()[1]
+    raise OSError("no free port on 127.0.0.1")
+
+
+def _open_when_up(port: int, timeout_s: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        with socket.socket() as s:
+            s.settimeout(0.5)
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                webbrowser.open(f"http://127.0.0.1:{port}/")
+                return
+        time.sleep(0.2)
+
+
+def _interrupt(signum, frame):
+    raise KeyboardInterrupt  # SIGTERM and SIGHUP stop the demo the way Ctrl+C does, so the folder goes too
+
+
+def _quiet_build(work: Path) -> int:
+    """``build`` with its run output kept back; printed only if the build fails."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rc = build(work, 0)  # port 0: the stand-in model takes a free port, written into config.yaml
+    if rc != 0:
+        print(out.getvalue(), end="")
+    return rc
+
+
+def run(dir_: Path | None = None, port: int | None = None, open_browser: bool = True, check: bool = False) -> int:
+    """``ninshubur demo``. Returns the exit code; a temp folder is removed on the way out, a ``dir_`` is kept."""
+    if port is not None and not 1024 <= port <= 65535:
+        print("--port must be a whole number from 1024 to 65535", file=sys.stderr)
+        return 2
+    work = dir_ or Path(tempfile.mkdtemp(prefix="ninshubur-demo-"))
     home = work / "home"
-    db = sqlite3.connect(home / "ninshubur.db")
-    db.execute("UPDATE sources SET next_due_at=? WHERE name='hn-hiring'", (time.time() + delay_s,))
-    db.commit()
-    db.close()
-    return _cli(home, "run", "--daemon", "--replay", str(work / "fixtures"))
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("build", "serve", "daemon"):
-        sp = sub.add_parser(name)
-        sp.add_argument("dir", type=Path, help="the demo folder (build makes DIR/fixtures and DIR/home)")
-        if name == "build":
-            sp.add_argument("--model-port", type=int, default=MODEL_PORT,
-                            help=f"the stand-in model's port, written into config.yaml (default {MODEL_PORT}; 0 picks a free one)")
-        if name == "serve":
-            sp.add_argument("--port", type=int, default=8795, help="the page's port (default 8795; 8787 to 8790 are left alone)")
-    args = ap.parse_args(argv)
-    sys.path.insert(0, str(REPO))
-    if args.cmd == "build":
-        return build(args.dir, args.model_port)
-    if args.cmd == "serve":
-        return serve(args.dir, args.port)
-    return daemon(args.dir)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    restore = {}
+    if threading.current_thread() is threading.main_thread():
+        for name in ("SIGTERM", "SIGHUP"):
+            if (sig := getattr(signal, name, None)) is not None:
+                restore[sig] = signal.signal(sig, _interrupt)
+    try:
+        if (home / "ninshubur.db").is_file() and (work / "fixtures-look").is_dir():
+            print(f"reusing the demo in {work}")
+        else:
+            print("building a demo data folder: invented companies, the real pipeline, no network.\n"
+                  "About 20 s: the crawler keeps its 1 s gap between requests to one host even on replay ...")
+            if rc := _quiet_build(work):
+                return rc
+        if check:
+            db = sqlite3.connect(home / "ninshubur.db")
+            sources = db.execute("SELECT count(*) FROM sources WHERE health='ok'").fetchone()[0]
+            suggestions = db.execute("SELECT count(*) FROM suggestions").fetchone()[0]
+            answers = db.execute("SELECT count(*) FROM qualifications WHERE status='ok'").fetchone()[0]
+            db.close()
+            print(f"demo check ok: {sources} sources ok, {suggestions} suggestions, {answers} qualify answers")
+            return 0
+        port = port or free_port(PORT)
+        print("Every company, person and page in this demo is invented. Nothing connects beyond 127.0.0.1.\n"
+              "Try: Crawler screen > Look now on fernhill-jobs (one look per source per 10 minutes, as on a real installation).")
+        if open_browser:
+            threading.Thread(target=_open_when_up, args=(port,), daemon=True, name="demo-open").start()
+        return serve(work, port)
+    finally:
+        for sig, handler in restore.items():
+            signal.signal(sig, handler)
+        if dir_ is None:
+            shutil.rmtree(work, ignore_errors=True)
+            print("removed the demo folder")

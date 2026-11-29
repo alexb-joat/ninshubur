@@ -89,7 +89,7 @@ class LookRun:
             self._add(line)
 
     def _work(self, home: Path, timeout: float, runner) -> None:
-        sid = live.HUB.subscribe(self._sink, page=True)  # this server crawls nothing else, so every event is the look's
+        sid = live.HUB.subscribe(self._sink, page=True)  # nothing else crawls on this channel (the demo's daemon has its own)
         code: int | None = None
         why: str | None = None
         try:
