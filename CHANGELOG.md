@@ -35,6 +35,7 @@ heading and its date.
 - Try it asks companies you already decided by default (`"samples": "any"` for any company with evidence), gives the saved question's answer beside the edit's on each line (the stored answer when the model, question and evidence match), says whether each agrees with your decision, and can ask one company again (`"only"`). The page tints changed rows and can show only those.
 - Each company and source gets a two-part grade after the Admiralty code: a letter from the low end of the 95% agreement interval (A from 80% down to E; F under 5 decisions) and a number for confirmation (1 two or more independent sources, 3 one, 6 no usable item). Corroboration counts independent sources only: copies of one post count once.
 - On the Results page every row opens its stored items, and `POST /api/decide` accepts or dismisses a suggestion (preview, then confirm), recording it as `ninshubur accept` / `dismiss` would; `/api/results` takes `?window=7|30|all`.
+- `.github/workflows/release.yml`: a `v*` tag builds the sdist and wheel with hash-pinned tools, checks the wheel in a clean venv and attaches both to a draft GitHub release. Publishing to PyPI stays off until the repository variable `PYPI_PUBLISH` is `true`, and then waits for an approval in the `pypi` environment.
 
 ### Changed
 
