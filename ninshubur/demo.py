@@ -11,7 +11,9 @@ config that admits four sources, and one demo profile. It fills the home the way
 
 Serving adds two stand-ins, both on this machine: the stand-in model (so Try it answers) and a slow fixture server for
 Look now (it waits 0.3 s, then sends the body over about 0.12 s, so the steps stream the way a real fetch does). Look now
-keeps the real limit, one look per source per 10 minutes. Nothing here opens a network connection beyond 127.0.0.1.
+keeps the real limit, one look per source per 10 minutes. The real daemon runs too, on a thread of this process and on
+the same fixtures (``Daemon``), so the page shows a running crawler. Nothing here opens a network connection beyond
+127.0.0.1.
 """
 from __future__ import annotations
 
@@ -246,12 +248,16 @@ def slow_replay(root: Path):
     return Slow(), replay_resolver
 
 
-def _cli(home: Path, *argv: str) -> int:
-    from ninshubur.__main__ import main
-
+def _point_at(home: Path) -> None:
     os.environ["NINSHUBUR_HOME"] = str(home)
     for k in ("NINSHUBUR_CONFIG", "NINSHUBUR_PROFILES"):
         os.environ.pop(k, None)
+
+
+def _cli(home: Path, *argv: str) -> int:
+    from ninshubur.__main__ import main
+
+    _point_at(home)
     return main(list(argv))
 
 
@@ -303,15 +309,70 @@ def model_port_of(home: Path) -> int:
     return int(url.rsplit(":", 1)[1].split("/", 1)[0])
 
 
+class Daemon:
+    """The real daemon (``Scheduler.daemon``, as ``ninshubur run --daemon`` runs it) on a thread of this process, fetching
+    from the same slow fixtures as Look now, so the page shows it running: heartbeat, idle line, live socket. A thread,
+    not a process: the package starts no process outside the explorer's sandbox (SECURITY.md). It emits on its own hub
+    channel, so a look on the page's thread and the daemon never see each other's events."""
+
+    def __init__(self, work: Path, tick_s: float = 30.0):
+        self.work, self.tick_s = work, tick_s
+        self.loop: asyncio.AbstractEventLoop | None = None
+        self.stop_event: asyncio.Event | None = None
+        self.ready = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True, name="demo-daemon")
+
+    def start(self) -> Daemon:
+        self.thread.start()
+        self.ready.wait(15)
+        return self
+
+    def _run(self) -> None:
+        from .__main__ import App, prepare_daemon, use_replay
+        from .live import channel
+
+        channel.set("demo-daemon")  # set before asyncio.run, so every task of the daemon (and its to_thread calls) inherits it
+        app = None
+        try:
+            app = App(quiet_overlay=True)
+            use_replay(app, *slow_replay(self.work / "fixtures-look"))
+            prepare_daemon(app)
+
+            async def main() -> None:
+                self.loop, self.stop_event = asyncio.get_running_loop(), asyncio.Event()
+                self.ready.set()
+                await app.scheduler.daemon(stop=self.stop_event, tick_s=self.tick_s)
+
+            asyncio.run(main())
+        except Exception as e:  # noqa: BLE001 - the page still works without it; it says no daemon runs
+            print(f"the demo daemon stopped: {type(e).__name__}: {e}", file=sys.stderr)
+        finally:
+            self.ready.set()
+            if app is not None and "fetcher" in app.__dict__:
+                with contextlib.suppress(Exception):
+                    asyncio.run(app.fetcher.aclose())
+            if app is not None and "conn" in app.__dict__:
+                app.conn.close()
+
+    def stop(self, timeout_s: float = 10.0) -> None:
+        if self.loop is not None and self.stop_event is not None:
+            with contextlib.suppress(RuntimeError):  # the loop already ended
+                self.loop.call_soon_threadsafe(self.stop_event.set)
+        self.thread.join(timeout_s)
+
+
 def serve(work: Path, port: int) -> int:
     from . import webscreen
 
     transport = slow_replay(work / "fixtures-look")
     webscreen.look_network = lambda: transport
     model = start_model(model_port_of(work / "home"))
+    _point_at(work / "home")
+    daemon = Daemon(work).start()
     try:
         return _cli(work / "home", "serve", "--port", str(port))
     finally:
+        daemon.stop()
         model.shutdown()
 
 

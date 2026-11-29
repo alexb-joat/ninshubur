@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import signal
 import socket
 import sqlite3
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import httpx
 import pytest
@@ -159,8 +161,15 @@ def test_free_port_falls_back_when_the_default_is_taken():
 @pytest.mark.skipif(os.name != "posix", reason="stops the child with SIGINT or SIGTERM, as Ctrl+C or a closed terminal would")
 @pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM] if os.name == "posix" else [None])
 def test_the_page_answers_and_stopping_removes_the_folder(tmp_path, stop):
-    tmp = tmp_path / "tmp"
-    tmp.mkdir()
+    # A short temp folder, as a real one is: pytest's own is too long for <home>/run/live.sock (107 bytes at most)
+    tmp = Path(tempfile.mkdtemp(prefix="nh", dir="/tmp"))  # noqa: S108 - a fresh private folder, removed below
+    try:
+        _page_answers_and_stopping_removes_the_folder(tmp_path, tmp, stop)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _page_answers_and_stopping_removes_the_folder(tmp_path, tmp, stop):
     env = {**os.environ, "TMPDIR": str(tmp), "HOME": str(tmp_path / "user"), "NINSHUBUR_HOME": str(tmp_path / "real-home")}
     env.pop("NINSHUBUR_CONFIG", None)
     env.pop("NINSHUBUR_PROFILES", None)
@@ -176,9 +185,57 @@ def test_the_page_answers_and_stopping_removes_the_folder(tmp_path, stop):
                 time.sleep(0.3)
         assert status == 200
         assert len(list(tmp.iterdir())) == 1, "one demo folder while it runs"
+        home = next(tmp.iterdir()) / "home"
+        beat = json.loads((home / "logs" / "daemon.json").read_text())
+        assert beat["pid"] == proc.pid and time.time() - beat["at"] < 60, "the daemon runs, on a thread of the demo itself"
+        assert (home / "run" / "live.sock").exists(), "and serves its live socket"
     finally:
         proc.send_signal(stop)
         out = proc.communicate(timeout=30)[0]
     assert proc.returncode == 0, out
     assert "Every company, person and page in this demo is invented" in out and "removed the demo folder" in out
     assert list(tmp.iterdir()) == [] and not (tmp_path / "real-home").exists()
+
+
+def test_the_daemon_runs_on_a_thread_on_its_own_channel_and_stops(isolated, monkeypatch):
+    """The real daemon beside a look in one process: heartbeat and idle events, none of them on the look's channel, no
+    network, and it stops when asked."""
+    from ninshubur import control, live
+
+    work = isolated / "demo"
+    assert demo._quiet_build(work) == 0
+    real_gai = socket.getaddrinfo
+
+    def gai(host, *a, **k):
+        if host not in ("127.0.0.1", "::1", "localhost") and not str(host).startswith("/"):
+            raise AssertionError(f"the demo daemon tried to resolve {host}")
+        return real_gai(host, *a, **k)
+
+    monkeypatch.setattr(socket, "getaddrinfo", gai)
+    # Every source due now: the daemon's tick fetches them (from the fixtures) and skips the "is the network back?" check.
+    db = sqlite3.connect(work / "home" / "ninshubur.db")
+    db.execute("UPDATE sources SET next_due_at=0")
+    db.commit()
+    db.close()
+    look_seen, daemon_seen = [], []
+    sid_look = live.HUB.subscribe(look_seen.append)  # a look's subscription, on the page's (default) channel
+    sid_daemon = live.HUB.subscribe(daemon_seen.append, on="demo-daemon")
+    demo._point_at(work / "home")
+    d = demo.Daemon(work, tick_s=0.2).start()
+    try:
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not any(e["step"] == "done" for e in daemon_seen):
+            time.sleep(0.1)
+        while time.monotonic() < deadline and sum(e["step"] == "idle" for e in daemon_seen) < 2:
+            time.sleep(0.1)
+        beat = control.read_heartbeat(work / "home")
+        assert beat and beat["pid"] == os.getpid() and beat["tick_s"] == 0.2
+    finally:
+        d.stop()
+        live.HUB.unsubscribe(sid_look)
+        live.HUB.unsubscribe(sid_daemon)
+    assert not d.thread.is_alive(), "stopped when asked"
+    steps = {e["step"] for e in daemon_seen}
+    assert {"request", "response", "done", "idle", "suggestion"} <= steps, steps
+    assert look_seen == [], "a look never sees the daemon's events"
+    assert not (work / "home" / "run" / "live.sock").exists(), "its socket is removed when it stops"

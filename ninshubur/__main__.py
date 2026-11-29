@@ -196,25 +196,36 @@ def cmd_check(args, app: App) -> int:
     return 0 if bad == 0 else 1
 
 
+def use_replay(app: App, transport, resolve) -> None:
+    """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
+    real host names, and a replay needs no network."""
+    app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve)
+    app.scheduler.fetcher = app.fetcher
+    app.scheduler.reachable = lambda host: True
+
+
+def prepare_daemon(app: App) -> None:
+    """What the daemon does after each tick (rebuild suggestions, write the sinks and weekly digests) and its profile watch."""
+    def after_tick() -> None:
+        built = app.suggester.build_all()
+        if HUB.on:
+            HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
+        for sink in app.sinks:
+            sink.write_all()
+        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
+            print(f"weekly digest written: {path}")
+    app.scheduler.after_tick = after_tick
+    app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
+
+
 def cmd_run(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
     if args.replay:
         from .replay import replay_resolver, replay_transport
-        app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=replay_transport(Path(args.replay)),
-                              resolve=replay_resolver)
-        app.scheduler.fetcher = app.fetcher
+        use_replay(app, replay_transport(Path(args.replay)), replay_resolver)
     if args.daemon:
-        def after_tick() -> None:
-            built = app.suggester.build_all()
-            if HUB.on:
-                HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
-            for sink in app.sinks:
-                sink.write_all()
-            for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
-                print(f"weekly digest written: {path}")
-        app.scheduler.after_tick = after_tick
-        app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
+        prepare_daemon(app)
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
         try:
             asyncio.run(app.scheduler.daemon())

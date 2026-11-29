@@ -8,7 +8,7 @@ heading and its date.
 
 ### Added
 
-- `ninshubur demo`: try the page in one command, with nothing to set up (`pipx run ninshubur demo`). It builds a throwaway data folder with invented companies, runs the real pipeline on replay fixtures with a stand-in model on this machine's loopback address, serves the page on a free port (8795 if it is free) and opens it; Ctrl+C stops it and removes the folder. `--dir DIR` keeps the folder (and reuses it next time), `--no-open` only prints the address, `--check` builds, reports and removes it. Your own data folder is never read, and nothing connects beyond this machine. It replaces `scripts/demo_screen.py`; its two sample fixtures ship in the package (`ninshubur/data/demo/`).
+- `ninshubur demo`: try the page in one command, with nothing to set up (`pipx run ninshubur demo`). It builds a throwaway data folder with invented companies, runs the real pipeline on replay fixtures with a stand-in model on this machine's loopback address, serves the page on a free port (8795 if it is free) and opens it. The real daemon runs beside the page on the same fixtures, as a thread of the demo (no second process), so the page shows a running crawler; Ctrl+C stops it and removes the folder. `--dir DIR` keeps the folder (and reuses it next time), `--no-open` only prints the address, `--check` builds, reports and removes it. Your own data folder is never read, and nothing connects beyond this machine. It replaces `scripts/demo_screen.py`; its two sample fixtures ship in the package (`ninshubur/data/demo/`).
 
 ### Changed
 
@@ -19,6 +19,7 @@ heading and its date.
 
 ### Fixed
 
+- `ninshubur run --daemon --replay DIR` no longer checks the real network before a tick: a replay fetches from fixtures, and that check looked up real host names.
 - The page no longer warns that the explorer's database could not be opened when the explorer has never run. The shared request clock keeps `explorer/pace.db` in that folder, so the folder now exists before the explorer does; no explorer database still reads as "never run".
 
 ## 0.3.0 - 2026-11-29
