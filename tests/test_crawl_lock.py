@@ -68,6 +68,8 @@ def test_a_long_crawl_keeps_its_lock_fresh(tmp_path):
 def test_a_crawl_lock_left_by_a_dead_process_is_taken_over(home):
     write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
     (home / CRAWL_LOCK).write_text("pid 999999999\n")  # no such process
+    if os.name == "nt":  # Windows can't ask whether a pid lives (lockfile.alive): there the lock's age decides
+        os.utime(home / CRAWL_LOCK, (time.time() - 2 * lockfile.STALE_S,) * 2)
     env = Env(home, SAMPLE_ROUTES)
     assert env.run_once(force=True)
     assert not (home / CRAWL_LOCK).exists()
