@@ -69,7 +69,8 @@ def test_slow_replay_waits_then_drips_the_whole_body(tmp_path):
             return headers_at, time.monotonic() - t0, body
 
     headers_at, total, body = asyncio.run(get())
-    assert headers_at >= 0.3 and total >= headers_at + 0.1
+    tick = 0.02  # Windows' clock moves in ~15.6 ms steps: a 0.3 s sleep can read as 0.297
+    assert headers_at >= 0.3 - tick and total >= headers_at + 0.1 - tick
     assert len(json.loads(body)["jobs"]) == 20
 
 
