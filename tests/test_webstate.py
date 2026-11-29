@@ -177,8 +177,10 @@ def test_settings_show_where_each_value_comes_from_and_what_can_be_undone(cli, h
 def test_the_explorer_section_reads_the_ladder_the_stop_file_and_the_tripwire_without_making_anything(cli, home):
     from ninshubur.explorer import killswitch, store
     from ninshubur.explorer.frontier import ensure_schema
+    folder_before = sorted(p.name for p in (home / "explorer").glob("*"))  # the crawler's pace.db may already be there
     assert built(home)["explorer"]["present"] is False  # never run: nothing is made by looking
-    assert not (home / "explorer").exists()
+    assert not (home / "explorer" / store.DB_NAME).exists()
+    assert sorted(p.name for p in (home / "explorer").glob("*")) == folder_before
     conn = store.connect(home)
     ensure_schema(conn)
     for i, (stage, status) in enumerate([("candidate", "open")] * 3 + [("trial", "open")] * 2 + [("trial", "stopped")]):

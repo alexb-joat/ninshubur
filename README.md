@@ -220,8 +220,8 @@ If Ninshubur reaches your site, this is how to recognise it, block it and report
 **Recognise it.** Every request's User-Agent starts with `Ninshubur/`. As shipped it reads
 `Ninshubur/<version> (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)`.
 Whoever runs it may put their own contact after `Ninshubur/`, but can't remove that prefix (G1). Requests come
-straight from that person's machine, never through a proxy (G26). It sends at most one request a second to your
-host from each running copy, one at a time (G9).
+straight from that person's machine, never through a proxy (G26). It starts at most one request a second to your
+host from each copy, however many of its processes run, and each process sends them one at a time (G9, G44).
 
 **Block it.** Add this to your robots.txt:
 

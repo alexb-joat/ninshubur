@@ -6,6 +6,11 @@ heading and its date.
 
 ## Unreleased
 
+### Changed
+
+- The one-request-a-second limit per host now holds for all the processes on one data folder together, not for each one: the daemon, `run`, `look`, `lookup`, the page's Look now and the explorer book each request's start in one shared clock, `explorer/pace.db`, before sending it. A process that can't use the file keeps its own pace and says so once in its policy log (`pace_shared_unavailable`). See docs/guardrails.md, G44.
+- One crawl at a time per data folder: a crawl holds `crawl.lock` while it runs. `ninshubur run` started during the daemon's crawl refuses with exit 2 and names the process holding the lock; a daemon tick that finds another crawl under way skips its crawl and logs `daemon_tick_waits_for_crawl` once (G45).
+
 ## 0.3.0 - 2026-11-29
 
 ### Added

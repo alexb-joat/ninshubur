@@ -32,6 +32,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
+from .pace import SharedPace, pace_path
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
@@ -243,10 +244,11 @@ class HostGate:
     """Serialises requests per host and enforces the slowest of every delay rule."""
 
     def __init__(self, per_host_rps: float, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 now: Callable[[], float] = time.time):
+                 now: Callable[[], float] = time.time, shared: SharedPace | None = None):
         self.min_gap = 1.0 / max(0.01, per_host_rps)
         self.sleep = sleep
         self.now = now
+        self.shared = shared  # pace.py: the same clock in every process on this data folder
         self.hosts: dict[str, HostState] = {}
 
     def state(self, host: str) -> HostState:
@@ -261,6 +263,10 @@ class HostGate:
         gap = max(self.min_gap, min_delay, crawl_delay or 0.0)
         now = self.now()
         due = max(st.last_request_at + gap, st.retry_after_until)
+        if self.shared is not None:  # book the start with every other process on this data folder; None: keep our own pace
+            booked = self.shared.claim(host, gap, max(now, due))
+            if booked is not None:
+                due = booked
         delay = max(0.0, due - now)
         if delay > 0:
             await self.sleep(delay)
@@ -446,8 +452,6 @@ class Fetcher:
         self.cfg = cfg
         self.home = home
         self.now = now
-        self.gate = HostGate(min(float(cfg.get("scheduler", "per_host_rps", default=1.0)),
-                                 float(policy.get("fetch", "per_host_rps_max", default=1.0))), sleep, now)
         self.robots = RobotsCache(conn, float(policy.get("fetch", "robots", "cache_s", default=86400)), now, persist=not look)
         self.fetch_log = JsonlLog(home / "logs" / "fetch.jsonl")
         self.looks = LookLedger(home / "logs" / "fetch.jsonl")
@@ -468,6 +472,11 @@ class Fetcher:
         # The global STOP file sits in the data folder. The explorer's fetchers are made with the explorer's own folder
         # as ``home``, so they pass ``stop_file`` to point at the same file.
         self.stop_file = Path(stop_file) if stop_file else Path(home) / "STOP"
+        # The STOP file's folder is the data folder for the crawler and the explorer alike, so both book from one clock.
+        shared = SharedPace(pace_path(self.stop_file.parent), now,
+                            on_error=lambda e: self.policy_log.write({"event": "pace_shared_unavailable", "error": e}))
+        self.gate = HostGate(min(float(cfg.get("scheduler", "per_host_rps", default=1.0)),
+                                 float(policy.get("fetch", "per_host_rps_max", default=1.0))), sleep, now, shared)
         self._client = httpx.AsyncClient(
             transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},

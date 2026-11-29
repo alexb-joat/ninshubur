@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import control
+from . import control, lockfile
 from .adapters.base import Adapter, FetchPlan, get_adapter
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
@@ -55,6 +55,25 @@ class RunReport:
         return sum(i.held for i in self.ingests)
 
 
+CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
+CRAWL_RENEW_S = 60.0       # a crawl can outlast lockfile.STALE_S, so its lock is touched this often
+
+
+class CrawlBusy(Exception):
+    """Another process on this data folder is crawling: it holds ``crawl.lock``. The argument is the lock's path."""
+
+    def __init__(self, path: str):
+        super().__init__(path)
+        try:  # read now: the holder may let go before anyone asks
+            self._holder = Path(path).read_text(encoding="utf-8", errors="replace")[:64].strip()
+        except OSError:
+            self._holder = ""
+
+    def holder(self) -> str:
+        """What the lock file said about its holder ("pid 1234"), or "" when it couldn't be read."""
+        return self._holder
+
+
 class Scheduler:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, home: Path, fetcher: Fetcher,
                  ingestor: Ingestor, now: Callable[[], float] = time.time, rng: random.Random | None = None,
@@ -74,6 +93,7 @@ class Scheduler:
         self.max_concurrent = int(cfg.get("scheduler", "max_concurrent_sources", default=4))
         self.adapters: dict[str, Adapter] = {}
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._config_stamp = self._stamp()
 
     def adapter(self, name: str) -> Adapter:
@@ -415,8 +435,15 @@ class Scheduler:
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None) -> list[RunReport]:
+        """Fetch the due sources (or ``only``). Raises CrawlBusy while another process on this data folder crawls: the
+        daemon's tick and a manual ``run`` never crawl at once. ``look`` and ``lookup`` take no lock: they fetch one page
+        or one event, and the shared clock (pace.py) spaces their requests with the crawl's."""
         if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
             return []
+        with lockfile.held(self.home / CRAWL_LOCK, CrawlBusy, renew_s=CRAWL_RENEW_S):
+            return await self._run_once(force=force, only=only)
+
+    async def _run_once(self, *, force: bool, only: str | None) -> list[RunReport]:
         self.sync_sources()
         names = [only] if only else [r["name"] for r in self.due(force=force)]
         if only and only not in self.cfg.sources:
@@ -504,7 +531,13 @@ class Scheduler:
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
                 if not stopped and (not self.due() or await self.network_ready()):
-                    await self.run_once()
+                    try:
+                        await self.run_once()
+                        self.crawl_busy = False
+                    except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
+                        if not self.crawl_busy:  # one line per wait, not one per tick
+                            self.ingestor.policy_log.write({"event": "daemon_tick_waits_for_crawl", "holder": e.holder()})
+                        self.crawl_busy = True
                 self.ingestor.decay()
                 self.read_explorer_inbox()
                 self.retention_sweep()

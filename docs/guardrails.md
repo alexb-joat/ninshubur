@@ -108,14 +108,13 @@ How to read a row: **Promise** is the rule in plain words. **Enforced in** names
 |---|---|---|---|
 | G43 | A page answering 401, 403, 404 or 410 makes the source wait longer before each new try (its interval doubles, up to its maximum); five such answers in a row stop the source until a person clears it with `ninshubur sources review --clear`. | `ninshubur/schedule.py::Scheduler._reschedule`<br>`ninshubur/schedule.py::BROKEN_STATUSES`<br>`ninshubur/policy.py::SOURCE_HEALTH_FETCHABLE` | `tests/test_schedule.py::test_errors_back_off_and_break` |
 
-## Known gap: each process keeps its own pace
+## Processes on one data folder
 
-The one-request-a-second rule (G9) and the explorer's 5 seconds between requests to a host (G42) hold inside one process. Each process keeps its own clock per host (`ninshubur/fetch.py::HostGate`), and nothing shares it across processes, even on one data folder. So two processes that reach the same host at the same moment each keep their own pace:
+The daemon, a manual `ninshubur run`, `look`, `lookup`, the page's Look now and the explorer are separate processes. These two rules make them act as one crawler towards a site.
 
-- the daemon and a manual `ninshubur run --force`, `look` or `lookup`;
-- two daemons started on one data folder;
-- the daemon and the explorer (its own process, started by hand or by its hourly timer), on a host both of them reach.
+| # | Promise | Enforced in | Test |
+|---|---|---|---|
+| G44 | Every process on one data folder books each request's start to a host in one shared clock (`explorer/pace.db`) before sending it, so the gaps of G9 and G42 hold for all of them together: a host gets at most one request a second from all the crawler's processes, and the explorer's 5 seconds count from the last request any of them sent. When the file can't be used, the process keeps its own pace and writes `pace_shared_unavailable` to its policy log once. | `ninshubur/pace.py::SharedPace.claim`<br>`ninshubur/fetch.py::HostGate.wait`<br>`ninshubur/fetch.py::Fetcher.__init__` | `tests/test_pace.py::test_two_real_processes_never_start_within_the_gap`<br>`tests/test_pace.py::test_two_gates_on_one_data_folder_pace_together`<br>`tests/test_pace.py::test_the_crawler_and_the_explorer_book_in_one_file`<br>`tests/test_pace.py::test_an_unusable_file_keeps_the_own_pace_and_says_so_once` |
+| G45 | One crawl at a time per data folder. A crawl (the daemon's tick, or `ninshubur run`) holds `crawl.lock` and renews it while it runs. A manual `run` started meanwhile refuses with exit 2 and names the holder; a daemon tick skips its crawl and logs `daemon_tick_waits_for_crawl` once. A lock left by a process that died is taken over. `look` and `lookup` take no lock: they fetch one page or one event, and G44 spaces them. | `ninshubur/schedule.py::Scheduler.run_once`<br>`ninshubur/lockfile.py::held` | `tests/test_crawl_lock.py::test_a_crawl_refuses_while_another_holds_the_lock`<br>`tests/test_crawl_lock.py::test_the_daemon_skips_its_tick_while_a_manual_run_crawls`<br>`tests/test_crawl_lock.py::test_a_long_crawl_keeps_its_lock_fresh` |
 
-At worst a host gets one request a second from each crawler process, plus one every 5 seconds from the explorer. The crawler processes do share the day's byte budget, because each reads it from the same database. No test covers the combined pace, and none can pass until one of the fixes below is built.
-
-Possible fixes, not yet chosen: one crawl lock per data folder, so a second crawler process waits or refuses while one runs; or the last request time per host kept in the database, so every process waits for the others. Until then, the README's site-owner section says the limit holds "from each running copy".
+What stays with each process: the shared clock spaces the *starts* of requests. One process sends its requests to a host one at a time (G9); a request from another process can start while one is still under way, after the gap. A `Retry-After` answer and the error breaker (both G10) slow down only the process that received them. Two data folders on one machine are two crawlers and share nothing.

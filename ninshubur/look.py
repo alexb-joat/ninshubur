@@ -256,7 +256,8 @@ def cmd_look(args, app) -> int:
 def add_command(sub) -> None:
     lk = sub.add_parser("look", help="fetch one source now and show every step (nothing stored; once per source per 10 min)",
                         description="One fetch of one admitted source through every policy gate and detector, parsed but "
-                                    "never stored. Writes one line to logs/fetch.jsonl, marked look.")
+                                    "never stored. Writes one line to logs/fetch.jsonl, marked look, and books its request in "
+                                    "the shared clock (explorer/pace.db) like every fetch.")
     lk.add_argument("source", help="a source name from config.yaml (`ninshubur sources list`)")
     lk.add_argument("--stream", action="store_true", help="print every step as a JSON line, page text included")
     lk.add_argument("--replay", metavar="DIR", help="serve samples from DIR instead of the network")
