@@ -792,8 +792,8 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 
 ## 8d. Prompts and results from the page
 
-The page has three pages, picked by the links at the top or the address: `#overview` (the default, section 8b), `#prompts` and
-`#results`. Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
+The page has four tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
+`#prompts` and `#results`. Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
 read-only; Results lists every company once with its grade and evidence, lets you accept or dismiss, and carries the source
 scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and its own
 `Origin`, answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.

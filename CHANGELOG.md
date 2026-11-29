@@ -62,7 +62,7 @@ heading and its date.
 - The page listens on 127.0.0.1 only and answers only when the request's `Host` is `127.0.0.1:PORT` or `localhost:PORT` (421 otherwise), so a web page that points your browser at this machine under another name gets nothing. It sends no CORS headers, so no other page can read an answer.
 - Every change from the page needs the token made when its server started and the page's own `Origin` (403 without them), and shows a preview that writes nothing first. Every page is sent with a `Content-Security-Policy` of `default-src 'self'` and `frame-ancestors` limited to `serve.frame_ancestors`.
 - Everything the page shows from a crawl is drawn as text, never as markup. Page text from a look or the live stream exists only in memory and on `run/live.sock`, which only your user can open; none of it is written to disk.
-- Try it asks only a local model and refuses a remote one, so an edited question and the companies it asks about never leave this machine.
+- Try it uses only the `llm.local` slot: it refuses the remote slots (`router`, `cloud`) and a local address that answers as a router, so an edited question and the companies it asks about go only to the model you set as local. Point `llm.local.base_url` at this machine to keep them here.
 
 ## 0.2.0 - 2026-11-26
 
