@@ -438,7 +438,7 @@
           if (e.reason) { const k = e.reason.split(':')[0]; why[k] = (why[k] || 0) + 1; }
         }
         const n = c.kept + c.held + c.dropped;
-        const t1 = n ? plural(n, 'item') + ': ' + (f.look ? 'would keep ' : 'kept ') + c.kept + (c.held ? ' · held ' + c.held : '') + (c.dropped ? ' · dropped ' + c.dropped : '')
+        const t1 = n ? plural(n, 'item') + ': ' + (f.look ? 'would keep ' : 'kept ') + num.format(c.kept) + (c.held ? ' · held ' + num.format(c.held) : '') + (c.dropped ? ' · dropped ' + num.format(c.dropped) : '')
           : plural(rows, 'row') + ' dropped while parsing';
         const t2 = [];
         if (Object.keys(why).length) t2.push(Object.entries(why).map(([k, m]) => m + ' ' + k).join(' · '));
@@ -526,8 +526,8 @@
     const f = S.shown;
     if (!f) {
       put($('c2-title'), 'Coming up');
-      const sig = JSON.stringify(['idle', P.state && P.state.generated_at]);
-      if (drawn.steps !== sig) { drawn.steps = sig; put($('c2-body'), upcoming()); }
+      const sig = JSON.stringify(['idle', P.state && P.state.generated_at, S.keys]);
+      if (drawn.steps !== sig) { drawn.steps = sig; put($('c2-body'), upcoming(), h('div', { class: 'keys' }, keysButton()), S.keys ? keyList() : null); }
       return;
     }
     const rows = rowsOf(f);
@@ -554,10 +554,14 @@
     const legend = h('div', { class: 'bars' }, h('span', null, h('span', { class: 'wf' }, h('i', { class: 'wait' })), 'waiting for the server'),
       h('span', null, h('span', { class: 'wf' }, h('i', { class: 'dl' })), 'receiving bytes'), t.pause ? h('span', null, h('span', { class: 'wf' }, h('i', { class: 'pause' })), 'polite pause') : null,
       h('span', null, h('span', { class: 'wf' }, h('i')), 'Ninshubur\'s own work'));
-    const keysBtn = h('button', { class: 'btn sm', type: 'button', 'data-f': 'keys', 'aria-expanded': S.keys ? 'true' : 'false', 'aria-controls': 'cr-keylist' }, kbd('?'), ' all keys');
-    keysBtn.addEventListener('click', () => { S.keys = !S.keys; schedule(); });
-    const keys = h('div', { class: 'keys' }, h('span', null, kbd('j'), kbd('k'), ' step'), h('span', null, kbd('Enter'), ' show in page'), h('span', null, kbd('Space'), ' pause or follow'), keysBtn);
+    const keys = h('div', { class: 'keys' }, h('span', null, kbd('j'), kbd('k'), ' step'), h('span', null, kbd('Enter'), ' show in page'), h('span', null, kbd('Space'), ' pause or follow'), keysButton());
     put($('c2-body'), h('p', { class: 'dim small' }, timeSentence(f)), legend, list, keys, S.keys ? keyList() : null);
+  }
+
+  function keysButton() {
+    const b = h('button', { class: 'btn sm', type: 'button', 'data-f': 'keys', 'aria-expanded': S.keys ? 'true' : 'false', 'aria-controls': 'cr-keylist' }, kbd('?'), ' all keys');
+    b.addEventListener('click', () => { S.keys = !S.keys; drawn.steps = null; schedule(); });
+    return b;
   }
 
   function keyList() {
@@ -648,22 +652,22 @@
 
   function buildText(f) {
     const pg = f.page;
-    const kindWord = pg ? (pg.kind === 'json' ? 'JSON tree' : 'HTML text tree') : '';
+    let data, asText = false;
+    if (pg && pg.kind === 'json') { try { data = JSON.parse(pg.text); } catch (e) { asText = true; } }
+    const kindWord = pg ? (asText ? 'plain text' : pg.kind === 'json' ? 'JSON tree' : 'HTML text tree') : '';
     put($('c1-title'), 'What the crawler saw · ' + (f.source || 'unknown source') + (pg ? ' · ' + size(pg.bytes) + ' · ' + kindWord + (pg.truncated ? ' · cut at 256 KB' : '') : ''));
     nodes = new Map();
     ranges = [];
     if (!pg) { put($('c1-body'), h('div', { class: 'cr-empty' }, noPage(f))); return; }
-    const legend = h('div', { class: 'legend' }, h('span', null, h('span', { class: 'kept mono' }, 'kept'), 'declared field, kept'),
-      h('span', null, h('span', { class: 'cut mono' }, 'struck'), 'not declared or not valid, never stored'),
+    const legend = h('div', { class: 'legend' }, asText ? null : h('span', null, h('span', { class: 'kept mono' }, 'kept'), 'declared field, kept'),
+      asText ? null : h('span', null, h('span', { class: 'cut mono' }, 'struck'), 'not declared or not valid, never stored'),
       h('span', null, h('mark', { class: 'taint mono' }, 'marked'), 'what a taint detector found'),
       h('span', null, h('span', { class: 'mono out-sample' }, 'outlined'), 'what the chosen step touched'),
       h('span', null, 'links are plain text: nothing here is clickable or fetched'));
     const box = h('div', { class: 'tree', id: 'cr-tree', tabindex: '0', role: 'region', 'aria-label': 'The page text as the crawler saw it' });
     let tool = null, summary = null;
     if (pg.kind === 'json') {
-      let data, ok = true;
-      try { data = JSON.parse(pg.text); } catch (e) { ok = false; }
-      if (ok) {
+      if (!asText) {
         const t = jsonTree(f, data, box);
         tool = t.tool; summary = t.summary;
       } else {

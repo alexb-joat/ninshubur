@@ -185,8 +185,8 @@ async def _look(home, policy, cfg, conn, name, *, now, transport, resolve, sleep
         HUB.emit("suggestion", source=name, verdict="skipped",
                  reason="a look stores nothing, so it suggests nothing; the daemon's next run of this source does", look=True)
         HUB.emit("done", source=name, url=shown, status=200, nbytes=len(f.body), ms=f.duration_ms, verdict="ok",
-                 reason=f"{len(parsed.items)} items: {counts['kept']} would be kept, {counts['held']} held, "
-                        f"{counts['dropped']} dropped; nothing stored", look=True, **counts)
+                 reason=f"{len(parsed.items):,} items: {counts['kept']:,} would be kept, {counts['held']:,} held, "
+                        f"{counts['dropped']:,} dropped; nothing stored", look=True, **counts)
     return 0
 
 

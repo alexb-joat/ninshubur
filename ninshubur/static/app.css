@@ -47,7 +47,7 @@ html[data-framed] .hud{display:none}
 .mapscroll{overflow-x:auto}.mapscroll svg{display:block;width:100%;min-width:900px;height:auto}
 svg text{font-family:var(--font);fill:var(--ink)}svg .s{font-size:12.5px;fill:var(--ink2)}svg .nm{font-size:14px;font-weight:700}svg .cd{font:700 11px var(--mono);fill:var(--accent)}
 svg .note{font-size:12.5px;font-weight:700;fill:var(--accent)}svg .alarmtx{font-size:12.5px;font-weight:700;fill:var(--stop)}
-svg a:focus-visible{outline:none}svg a:focus-visible .nm{text-decoration:underline;fill:var(--accent)}svg a:focus-visible .cd{text-decoration:underline}
+svg a:focus-visible{outline:none}svg a .ring{fill:none;stroke:none}svg a:focus-visible .ring{stroke:var(--focus);stroke-width:3px}svg a:focus-visible .nm{fill:var(--accent)}
 svg .line{stroke:var(--accent);fill:none}svg .line2{stroke:var(--lane2);fill:none}svg .dash{stroke:var(--surface);fill:none}
 svg .ring-ok{fill:var(--surface);stroke:var(--ok);stroke-width:4}svg .ring-warn{fill:var(--surface);stroke:var(--warn);stroke-width:4}
 svg .ring-stop{fill:var(--stop);stroke:var(--stop);stroke-width:2}svg .ring-unk{fill:var(--surface);stroke:var(--ink2);stroke-width:3;stroke-dasharray:3 3}

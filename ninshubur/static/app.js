@@ -163,7 +163,14 @@
       s('text', { class: 's', x: stop.code === 'E3' ? 440 : x, y: ty }, text)];
     if (stop.code === 'S5' && pending) inner.push(s('text', { class: 'note', x, y: ty + 16 }, pending + (pending === 1 ? ' setting change waiting' : ' setting changes waiting')));
     if (link) {
-      const a = s('a', { href: link, 'aria-label': label }, ...inner);
+      const ring = s('rect', { class: 'ring', rx: 6 });
+      const a = s('a', { href: link, 'aria-label': label }, ring, ...inner);
+      a.addEventListener('focus', () => { // a ring like every other control's, around the code and the name
+        const bs = inner.slice(0, 2).map((t) => t.getBBox());
+        const x0 = Math.min(...bs.map((r) => r.x)), y0 = Math.min(...bs.map((r) => r.y));
+        const x1 = Math.max(...bs.map((r) => r.x + r.width)), y1 = Math.max(...bs.map((r) => r.y + r.height));
+        Object.entries({ x: x0 - 6, y: y0 - 4, width: x1 - x0 + 12, height: y1 - y0 + 8 }).forEach(([k, v]) => ring.setAttribute(k, v));
+      });
       g.append(a);
     } else {
       g.append(s('g', { role: 'img', 'aria-label': label }, ...inner));

@@ -76,7 +76,7 @@ html[data-page]:not([data-page=overview]) #main > :not([data-page]){display:none
 .pg .grade.f{border-style:dashed;border-color:var(--ink2);color:var(--ink2)}
 .rs-gw{max-width:130px;font-size:12px;color:var(--ink2);white-space:normal}
 .rs-more{font:600 12.5px var(--font);color:var(--accent);background:none;border:0;padding:2px 0;cursor:pointer;white-space:nowrap}
-.rs-acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.rs-acts{display:flex;gap:6px;margin-top:6px;flex-wrap:nowrap}
 .rs-co td.decide{white-space:normal;min-width:160px}
 .rs-co tr.ev td{background:var(--panel);font-size:12.5px;white-space:normal}
 .rs-evl{display:grid;gap:4px;margin-top:6px}
@@ -107,6 +107,7 @@ html[data-page]:not([data-page=overview]) #main > :not([data-page]){display:none
   .pp-two{grid-template-columns:1fr}
   .pg .head .sp{display:none}
   .pp-res td.why,.rs-co td.decide,.rs-co .nm{min-width:0}
+  .rs-acts{flex-wrap:wrap}
   .rs-co tr.ev{margin-top:-8px;border-top:0;border-radius:0 0 8px 8px}
   .rs-co tr.ev td{display:block;text-align:left}
   .rs-gw{max-width:none}
