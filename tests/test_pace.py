@@ -67,24 +67,35 @@ def test_two_real_processes_never_start_within_the_gap(tmp_path):
     code = ("import asyncio, sys, time\n"
             "from ninshubur.fetch import HostGate\n"
             "from ninshubur.pace import SharedPace\n"
-            "g = HostGate(5.0, now=time.time, shared=SharedPace(sys.argv[1], time.time))\n"
+            "shared = SharedPace(sys.argv[1], time.time)\n"
+            "claim = shared.claim\n"
+            "def booked(*a):\n"
+            "    t = claim(*a)\n"
+            "    print('booked', repr(t), flush=True)\n"
+            "    return t\n"
+            "shared.claim = booked\n"
+            "g = HostGate(5.0, now=time.time, shared=shared)\n"
             "async def go():\n"
             "    for _ in range(6):\n"
             "        await g.wait('x.example', 0.0, None)\n"
-            "        print(time.time(), flush=True)\n"
+            "        print('woke', time.time(), flush=True)\n"
             "asyncio.run(go())\n")
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     procs = [subprocess.Popen([sys.executable, "-c", code, str(path)], stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
              for _ in range(2)]
-    starts = sorted(float(x) for p in procs for x in p.communicate(timeout=60)[0].split())
+    lines = [line.split() for p in procs for line in p.communicate(timeout=60)[0].splitlines()]
     assert all(p.returncode == 0 for p in procs)
-    assert len(starts) == 12
-    gaps = [b - a for a, b in zip(starts, starts[1:], strict=False)]
-    # The file books starts 0.2 s apart (5 rps); a time is printed when a process wakes, and a late wake shortens the
-    # next gap by as much. Without the shared file the two run side by side: about half this span, gaps near 0.
-    assert starts[-1] - starts[0] >= 11 * 0.2 - 0.05, gaps
-    # CI runners wake late by up to 66 ms seen (Windows, timer ticks of 15.6 ms) and 29 ms (macOS).
-    assert min(gaps) >= 0.1, gaps
+    booked = sorted(float(v) for k, v in lines if k == "booked")
+    woke = sorted(float(v) for k, v in lines if k == "woke")
+    assert len(booked) == 12 and len(woke) == 12
+    # What the file promises: every start either process booked is 0.2 s (5 rps) after the one before it.
+    gaps = [b - a for a, b in zip(booked, booked[1:], strict=False)]
+    assert min(gaps) >= 0.2 - 1e-6, gaps
+    # And the processes waited for those starts. Wake times are noisy on CI runners (a print 145 ms late seen on macOS,
+    # 81 ms on Windows), so this bound is loose; side by side, without the file, the span would be about 1 s.
+    assert woke[-1] - woke[0] >= 11 * 0.2 - 0.4, woke
+    # asyncio may run a timer up to one clock tick early (15.6 ms on Windows), and time.time() can read a tick behind
+    assert all(w >= b - 0.05 for b, w in zip(booked, woke, strict=True)), "no process started before its booked start"
 
 
 def test_an_unusable_file_keeps_the_own_pace_and_says_so_once(tmp_path):
