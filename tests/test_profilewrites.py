@@ -50,7 +50,7 @@ def pfile(home):
 
 
 def _snapshot(home):
-    return {str(f.relative_to(home)): f.read_bytes() for f in sorted(home.rglob("*")) if f.is_file()}
+    return {f.relative_to(home).as_posix(): f.read_bytes() for f in sorted(home.rglob("*")) if f.is_file()}
 
 
 def _cut(text: str, profile: str) -> str:

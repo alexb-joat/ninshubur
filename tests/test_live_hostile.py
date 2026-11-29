@@ -8,6 +8,7 @@ import re
 import socket
 from pathlib import Path
 
+import pytest
 from conftest import SAMPLES, _Clock, grep_home, make_transport, public_resolver, trust, write_config
 
 from ninshubur import live
@@ -81,6 +82,7 @@ def test_live_hostile_a_10_mb_body_is_cut_at_the_cap_and_marked():
     assert len(line) < 7 * live.PAGE_CAP, "an escaped line stays bounded too"
 
 
+@pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 def test_live_hostile_page_over_the_real_socket_is_inert_and_capped(tmp_path):
     big = (HOSTILE_HTML + "<p>" + "y" * (10 * 1024 * 1024) + "</p>").encode()
 
@@ -107,7 +109,7 @@ def test_live_hostile_page_over_the_real_socket_is_inert_and_capped(tmp_path):
 
 
 def hostile_jobs() -> bytes:
-    body = json.loads((SAMPLES / "greenhouse" / "jobs.json").read_text())
+    body = json.loads((SAMPLES / "greenhouse" / "jobs.json").read_text(encoding="utf-8"))
     body["jobs"][0]["title"] = "Engineer " + HOSTILE_TEXT
     body["jobs"][0]["absolute_url"] = "javascript:alert(4)"
     body["meta"] = {"note": HOSTILE_TEXT, "image": EVIL}
@@ -190,11 +192,12 @@ def test_live_hostile_the_pages_scripts_have_no_markup_or_url_sinks():
     scripts = sorted(STATIC.glob("*.js"))
     assert scripts
     for js in scripts:
-        hits = [(js.name, line.strip()) for line in js.read_text().splitlines()
+        hits = [(js.name, line.strip()) for line in js.read_text(encoding="utf-8").splitlines()
                 if not line.lstrip().startswith(("//", "*", "/*")) and SINKS.search(line)]
         assert [h for h in hits if h not in VETTED] == [], hits
 
 
+@pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 def test_live_hostile_the_live_stream_route_relays_lines_without_reading_them(tmp_path):
     """A line that is not one whole JSON object (a fragment, a raw page) is not relayed from the daemon's socket."""
     from ninshubur import webscreen

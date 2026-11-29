@@ -306,7 +306,7 @@ def test_results_page_switch_reads_a_malformed_hash_as_the_overview():
     import subprocess
     from pathlib import Path
 
-    src = (Path(web.__file__).parent / "static" / "panels.js").read_text()
+    src = (Path(web.__file__).parent / "static" / "panels.js").read_text(encoding="utf-8")
     assert src.count("decodeURIComponent(") == 1 and src.count("location.hash.slice(1)") == 1
     helper = re.search(r"^ *const hashId = .*$", src, re.M)
     assert helper and "try {" in helper.group(0) and "catch (e) { return 'overview'; }" in helper.group(0)
@@ -328,12 +328,12 @@ def test_results_page_files_draw_text_only_and_keep_the_policy(page):
 
     static = Path(web.__file__).parent / "static"
     for name in ("panels.js", "prompts.js", "results.js"):
-        src = (static / name).read_text()
+        src = (static / name).read_text(encoding="utf-8")
         for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style.", "h('select'"):
             assert bad not in src, (name, bad)
         hrefs = re.findall(r"href: ([^,}]+)", src)
         assert all(x.strip().startswith("'#") for x in hrefs), (name, hrefs)  # never a URL taken from content
-    index = (static / "index.html").read_text()
+    index = (static / "index.html").read_text(encoding="utf-8")
     for section in ('id="pg-prompts" data-page="prompts"', 'id="pg-results" data-page="results"', 'id="pages"'):
         assert section in index
     status, head, _ = page.get("/")

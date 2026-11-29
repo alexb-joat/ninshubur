@@ -26,7 +26,7 @@ JOBS = "/v1/boards/acme/jobs"
 
 
 def snapshot(home) -> dict[str, tuple[int, str]]:
-    return {str(p.relative_to(home)): (p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
+    return {p.relative_to(home).as_posix(): (p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())
             for p in sorted(home.rglob("*")) if p.is_file()}
 
 

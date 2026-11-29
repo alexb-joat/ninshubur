@@ -42,7 +42,7 @@ def confs_env(home) -> Env:
 def test_stop_writes_a_private_note_logs_it_and_keeps_the_first_note(home):
     first = control.stop(home, "first", by="alex", now=100.0)
     assert control.stop(home, "second", now=200.0) == control.read_stop(home) == {**first, "reason": "first"}
-    assert os.stat(control.stop_path(home)).st_mode & 0o777 == 0o600
+    assert os.name == "nt" or os.stat(control.stop_path(home)).st_mode & 0o777 == 0o600  # Windows has no POSIX modes
     assert not [p for p in home.iterdir() if p.name.startswith(".STOP")]
     assert control.resume(home, now=300.0)["reason"] == "first" and control.read_stop(home) is None and control.resume(home) is None
     log = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"].startswith("fetching_")]

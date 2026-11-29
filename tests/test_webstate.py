@@ -69,7 +69,7 @@ def snapshot(root: Path) -> dict[str, tuple]:
         for name in (*dirs, *files):
             p = Path(dirpath) / name
             st = p.lstat()
-            out[str(p.relative_to(root))] = (st.st_mtime_ns, st.st_size, st.st_mode)
+            out[p.relative_to(root).as_posix()] = (st.st_mtime_ns, st.st_size, st.st_mode)
     return out
 
 

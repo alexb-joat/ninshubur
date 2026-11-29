@@ -157,8 +157,16 @@ def test_a_fresh_home_with_the_shipped_defaults_makes_no_explorer_fetch(home, mo
             raise AssertionError(f"{what} in a fresh home with the shipped defaults")
         return refuse
 
+    real_connect, real_pair = socket.socket.connect, socket.socketpair
+
+    def pair(*a, **k):  # asyncio's self-pipe on Windows is a loopback socket pair made with connect(): not a fetch
+        with monkeypatch.context() as m:
+            m.setattr(socket.socket, "connect", real_connect)
+            return real_pair(*a, **k)
+
     for name in ("connect", "connect_ex"):
         monkeypatch.setattr(socket.socket, name, blocked(f"socket.{name}"))
+    monkeypatch.setattr(socket, "socketpair", pair)
     monkeypatch.setattr(socket, "create_connection", blocked("socket.create_connection"))
     monkeypatch.setattr(socket, "getaddrinfo", blocked("socket.getaddrinfo"))
     monkeypatch.setattr(gate.ExplorerGate, "__init__", blocked("the explorer's gate"))

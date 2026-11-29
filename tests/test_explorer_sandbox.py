@@ -237,6 +237,11 @@ class _ExtraBinds(Sandbox):
         return a
 
 
+def _bind_before_command(a: list[str], path: str) -> list[str]:
+    i = a.index("--")
+    return [*a[:i], "--ro-bind", path, path, *a[i:]]
+
+
 @pytest.fixture
 def uv_home(monkeypatch):
     """A fake home holding a fake uv interpreter prefix and a secret, outside /tmp (the sandbox's /tmp is an empty
@@ -256,6 +261,10 @@ def uv_home(monkeypatch):
     (home / ".ssh").mkdir()
     (home / ".ssh" / "id_ed25519").write_text("not a key")
     (home / "secret.txt").write_text("key")
+    real = os.path.realpath(sys.base_prefix)
+    if not real.startswith("/usr"):  # CI's Python lives in /opt/hostedtoolcache: the fake prefix would hide the real one
+        argv = Sandbox.argv
+        monkeypatch.setattr(Sandbox, "argv", lambda self, code, args=(): _bind_before_command(argv(self, code, args), real))
     monkeypatch.setattr(sys, "base_prefix", str(prefix))
     yield home, prefix
     shutil.rmtree(root)

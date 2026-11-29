@@ -42,7 +42,7 @@ def _items(conn, companies: int = 7) -> None:
 @pytest.fixture
 def demo(home):
     write_config(home, {})
-    (home / "profiles.yaml").write_text(PROFILES, encoding="utf-8")
+    (home / "profiles.yaml").write_bytes(PROFILES.encode())  # LF on every system: the page hashes the bytes
     conn = connect(home)
     _items(conn)
     conn.close()

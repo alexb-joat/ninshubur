@@ -219,6 +219,7 @@ def test_api_live_without_a_daemon_says_idle(page):
     assert events[0]["reason"] == "daemon not running"
 
 
+@pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 def test_api_live_relays_the_daemon_socket(page):
     home = page.site.home
     loop = asyncio.new_event_loop()
@@ -264,6 +265,7 @@ def test_api_live_relays_the_daemon_socket(page):
     assert [e["step"] for e in got] == ["hello", "idle"] and got[1]["reason"] == "next fetch in 5 min"
 
 
+@pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 def test_api_live_a_page_that_leaves_frees_its_daemon_place_at_once(page):
     import socket as so
     loop = asyncio.new_event_loop()
@@ -313,6 +315,7 @@ def test_api_live_a_page_that_leaves_frees_its_daemon_place_at_once(page):
         t.join(5)
 
 
+@pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 def test_api_live_a_stale_socket_says_idle(page):
     import socket as so
     path = live.socket_path(page.site.home)

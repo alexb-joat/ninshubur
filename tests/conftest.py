@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import sys
+import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,6 +23,13 @@ def pytest_collection_modifyitems(items):
         for item in items:
             if item.path.name.startswith("test_explorer_"):
                 item.add_marker(pytest.mark.skip(reason=why))
+
+
+def pytest_configure(config) -> None:
+    """macOS caps a Unix socket path at 104 bytes, and pytest's own temp folder there (/private/var/folders/...) leaves
+    no room for <home>/run/live.sock. A short folder under /tmp keeps the live-socket tests' paths under the cap."""
+    if sys.platform == "darwin" and not config.option.basetemp:
+        config.option.basetemp = tempfile.mkdtemp(prefix="nh", dir="/tmp")  # noqa: S108 - a fresh private folder
 
 
 @pytest.fixture
@@ -261,7 +270,7 @@ def grep_home(home: Path, needle: str) -> list[str]:
         if p.is_file():
             try:
                 if needle.encode("utf-8") in p.read_bytes():
-                    hits.append(str(p.relative_to(home)))
+                    hits.append(p.relative_to(home).as_posix())
             except OSError:
                 pass
     return hits
