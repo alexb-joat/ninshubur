@@ -26,7 +26,11 @@ FREELANCER_THREAD = re.compile(r"^Ask HN: Freelancer\b", re.IGNORECASE)
 ROLE_TERMS = ("sdr", "bdr", "sales development", "business development", "account executive", "sales", "growth",
               "marketing", "revenue", "demand generation", "partnerships", "customer success")
 _ROLE_RES = [(t, re.compile(r"(?<!\w)" + re.escape(t) + r"(?!\w)", re.IGNORECASE)) for t in ROLE_TERMS]
+TERM_RE = re.compile(r"^[a-z0-9][a-z0-9 .+#/-]{0,39}$")
 FRESH_THREAD_S = 45 * 86400
+COMMENT_PAGE = 200    # Algolia hits per page, and hn_comment.v1's max_items
+MAX_COMMENT_PAGES = 5  # Sep–Nov 2026 hiring threads had 377–387 comments; 1,000 is the most read
+URL_IN_NAME = re.compile(r"\(\s*https?://[^)]*\)|https?://\S+")
 HN_ITEM = "https://news.ycombinator.com/item?id="
 BASE = "https://hn.algolia.com/api/v1/search_by_date"
 COMPANY_SLUG = re.compile(r"[^a-z0-9]+")
@@ -89,14 +93,19 @@ class HackerNews:
             title = row["title"]
             kind = "hiring" if WHO_IS_HIRING.match(title) else ("freelancer" if FREELANCER_THREAD.match(title) else None)
             if thread_search and kind and now - row["created_at"] < FRESH_THREAD_S:
-                res.followups.append(FetchPlan(
-                    url=f"{BASE}?tags=comment,story_{sid}&hitsPerPage=200&page=0",
-                    key=f"hn:comments:{sid}", schema="hn_comment.v1", purpose=f"{kind} thread {sid} comments"))
+                # every page the story's comment count needs, built from the story id and a counter only
+                pages = min(MAX_COMMENT_PAGES, max(1, -(-int(row.get("num_comments") or 0) // COMMENT_PAGE)))
+                for n in range(pages):
+                    res.followups.append(FetchPlan(
+                        url=f"{BASE}?tags=comment,story_{sid}&hitsPerPage={COMMENT_PAGE}&page={n}",
+                        key=f"hn:comments:{sid}" + (f":p{n}" if n else ""), schema="hn_comment.v1",
+                        purpose=f"{kind} thread {sid} comments" + (f", page {n + 1} of {pages}" if pages > 1 else "")))
         return res
 
     def _parse_comments(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, "hn_comment.v1", now, spec=self.spec)
         res = ParseResult(projection=proj)
+        role_res = role_patterns(src.params.get("role_terms"))
         for row in proj.rows:
             text = row.get("comment_text") or ""
             cid = row["objectID"]
@@ -111,7 +120,7 @@ class HackerNews:
                             attrs={**attrs, "classification": "SEEKING_WORK"}, **common)
             else:
                 company = company_of(text)
-                roles = [t for t, rx in _ROLE_RES if rx.search(text)]
+                roles = [t for t, rx in role_res if rx.search(text)]
                 if company and roles:
                     slug = COMPANY_SLUG.sub("-", company.lower()).strip("-")[:40]
                     item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="hiring",
@@ -127,12 +136,25 @@ class HackerNews:
         return res
 
 
+def role_patterns(terms) -> list[tuple[str, re.Pattern]]:
+    """The role terms that make a hiring-thread comment a hiring item: the source's `role_terms` param when it
+    is a list (lowercase words, as in config), else the built-in sales and growth terms. Malformed terms are
+    dropped, and a list with none left falls back to the built-in terms rather than matching nothing."""
+    if isinstance(terms, list):
+        picked = [t for t in (str(x).strip().lower() for x in terms) if TERM_RE.match(t)]
+        if picked:
+            return [(t, re.compile(r"(?<!\w)" + re.escape(t) + r"(?!\w)", re.IGNORECASE)) for t in dict.fromkeys(picked)]
+    return _ROLE_RES
+
+
 def company_of(text: str) -> str | None:
-    """'Company | Role | Location | ...' convention of the hiring threads: the first segment, sanitised.
-    Returns None when there is no pipe or the segment looks like a sentence rather than a name."""
+    """'Company | Role | Location | ...' convention of the hiring threads: the first segment, sanitised, with any
+    link in it removed ("Acme ( https://acme.example )" is Acme). Returns None when there is no pipe or the
+    segment looks like a sentence rather than a name."""
     if "|" not in text:
         return None
-    head = sanitize_str(text.split("|", 1)[0], 80)
+    head = sanitize_str(text.split("|", 1)[0], 200)
+    head = sanitize_str(URL_IN_NAME.sub(" ", head), 80) if head else None
     if not head or len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")):
         return None
     return head

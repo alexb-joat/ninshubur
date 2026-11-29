@@ -188,7 +188,7 @@ def growing_thread(home, posts):
             for h in stories["hits"]:
                 h["num_comments"] = (h.get("num_comments") or 0) + n["i"] + 1
             return httpx.Response(200, content=json.dumps(stories).encode(), headers={"Content-Type": "application/json"})
-        if q["tags"] == f"comment,story_{THREAD}":
+        if q["tags"] == f"comment,story_{THREAD}" and q.get("page", "0") == "0":  # the whole thread fits on page 1
             n["i"] += 1
             body = {"hits": comments(n["i"])}
         else:

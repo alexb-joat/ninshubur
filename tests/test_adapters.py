@@ -155,7 +155,7 @@ def test_hn_stories_followups_from_ids_only():
     assert [p.key for p in plans] == ["hn:whoishiring:latest", "hn:whoishiring:freelancer", "hn:show:lead gen"]
     res = a.parse(src, fetched(plans[1], load_sample("hn/freelancer_stories.json")), NOW)
     assert len(res.items) == 3 and all(i.kind == "thread" and i.tier == 2 for i in res.items)
-    assert [f.key for f in res.followups] == ["hn:comments:45400001"]  # only the fresh freelancer thread
+    assert [f.key for f in res.followups] == ["hn:comments:45400001", "hn:comments:45400001:p1"]  # only the fresh freelancer thread, 210 comments
     assert res.followups[0].url == "https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_45400001&hitsPerPage=200&page=0"
     assert res.followups[0].schema == "hn_comment.v1"
     assert ("example.org", "https://example.org/old", "linked from HN story") in res.candidates
@@ -219,7 +219,10 @@ def test_hn_who_is_hiring_threads_and_comments():
     assert plan.key == "hn:whoishiring:latest" and "query=" not in plan.url
     res = a.parse(src, fetched(plan, load_sample("hn/whoishiring_stories.json")), NOW)
     # October + September "Who is hiring?" are fresh (< 45 d); "Who wants to be hired?" skipped; 2025 freelancer thread stale
-    assert [f.key for f in res.followups] == ["hn:comments:49922569", "hn:comments:49522897"]
+    # one page per 200 comments: October has 450, September 500
+    assert [f.key for f in res.followups] == ["hn:comments:49922569", "hn:comments:49922569:p1", "hn:comments:49922569:p2",
+                                              "hn:comments:49522897", "hn:comments:49522897:p1", "hn:comments:49522897:p2"]
+    assert res.followups[2].url.endswith("tags=comment,story_49922569&hitsPerPage=200&page=2")
     cplan = FetchPlan(url="https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_49922569", key="hn:comments:49922569", schema="hn_comment.v1")
     res = a.parse(src, fetched(cplan, load_sample("hn/whoishiring_comments.json")), NOW)
     by = {i.attrs["author"]: i for i in res.items}
@@ -235,9 +238,67 @@ def test_hn_who_is_hiring_threads_and_comments():
     assert not any("@" in (i.attrs.get("company") or "") for i in res.items)  # no emails extracted
 
 
+def test_hn_comment_pages_capped_and_built_from_ids():
+    import json
+
+    from ninshubur.adapters.hn import MAX_COMMENT_PAGES
+    a = get_adapter("hn")
+    src = SourceConfig(name="hn", adapter="hn", trust={"legal_basis": "public_business_info"})
+    plan = a.plan(src, {}, NOW)[0]
+    doc = json.loads(load_sample("hn/whoishiring_stories.json"))
+    doc["hits"][0]["num_comments"] = 50_000
+    doc["hits"][2]["num_comments"] = 0
+    res = a.parse(src, fetched(plan, json.dumps(doc).encode()), NOW)
+    keys = [f.key for f in res.followups]
+    assert sum(k.startswith("hn:comments:49922569") for k in keys) == MAX_COMMENT_PAGES
+    assert [k for k in keys if k.startswith("hn:comments:49522897")] == ["hn:comments:49522897"]  # no count: still one page
+    assert all(f.url.startswith("https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_") for f in res.followups)
+
+
+def test_hn_role_terms_param():
+    a = get_adapter("hn")
+    cplan = FetchPlan(url="https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_49922569", key="hn:comments:49922569", schema="hn_comment.v1")
+    src = SourceConfig(name="hn", adapter="hn", params={"role_terms": ["Engineer", "backend", "<b>bad</b>", "sales"]},
+                       trust={"legal_basis": "public_business_info"})
+    by = {i.attrs["author"]: i for i in a.parse(src, fetched(cplan, load_sample("hn/whoishiring_comments.json")), NOW).items}
+    assert by["quietlabs"].kind == "hiring" and by["quietlabs"].attrs["roles"] == ["engineer", "backend"]
+    assert by["acme_cto"].kind == "hiring" and by["acme_cto"].attrs["roles"] == ["sales"]
+    assert by["nimbus_hr"].kind == "social"  # growth and marketing are no longer listed
+    for empty in ([], ["<bad>"], "engineer"):  # nothing usable, or not a list: the built-in sales and growth terms
+        src = SourceConfig(name="hn", adapter="hn", params={"role_terms": empty}, trust={"legal_basis": "public_business_info"})
+        by = {i.attrs["author"]: i for i in a.parse(src, fetched(cplan, load_sample("hn/whoishiring_comments.json")), NOW).items}
+        assert by["quietlabs"].kind == "social" and by["nimbus_hr"].kind == "hiring"
+
+
 def test_company_of():
     from ninshubur.adapters.hn import company_of
+    assert company_of('Baserow ( <a href="https:&#x2F;&#x2F;baserow.io" rel="nofollow">https:&#x2F;&#x2F;baserow.io</a> ) | Backend') == "Baserow"
+    assert company_of("Typify.dev (https://typify.dev) | Remote") == "Typify.dev"
+    assert company_of("https://only-a-link.example | Remote") is None
     assert company_of("Acme Inc | SDR | Lisbon") == "Acme Inc"
     assert company_of("no pipes here") is None
     assert company_of("We are a small team looking for help with our sales process and more | SDR") is None
     assert company_of("Acme <b>Inc</b>​ | SDR") == "Acme Inc"
+
+
+def test_reingest_applies_a_new_kind_and_logs_it(home):
+    """A role term added later turns a stored 'social' comment into a hiring item on its next fetch."""
+    from tests.conftest import Env, write_config
+    write_config(home)
+    env = Env(home, {})
+    a = get_adapter("hn")
+    cplan = FetchPlan(url="https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_49922569", key="hn:comments:49922569", schema="hn_comment.v1")
+    body = load_sample("hn/whoishiring_comments.json")
+    src = env.cfg.sources["hn"]
+    env.ingestor.ensure_source(src, a.spec)
+    env.ingestor.ingest(src, a.spec, a.parse(src, fetched(cplan, body), NOW), fetched(cplan, body))
+    kind = "SELECT id, kind, first_seen_at FROM items WHERE json_extract(attrs, '$.author')='quietlabs'"
+    before = env.conn.execute(kind).fetchone()
+    assert before["kind"] == "social"
+    env.clock.advance(3600)
+    wide = SourceConfig(name="hn", adapter="hn", params={"role_terms": ["engineer"]}, trust=src.trust)
+    env.ingestor.ingest(wide, a.spec, a.parse(wide, fetched(cplan, body), NOW), fetched(cplan, body))
+    after = env.conn.execute(kind).fetchone()
+    assert after["kind"] == "hiring" and after["id"] == before["id"] and after["first_seen_at"] == before["first_seen_at"]
+    change = env.conn.execute("SELECT old, new FROM item_changes WHERE item_id=? AND field='kind'", (after["id"],)).fetchall()
+    assert [tuple(r) for r in change] == [("social", "hiring")]

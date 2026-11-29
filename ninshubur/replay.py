@@ -50,8 +50,13 @@ def replay_transport(root: Path) -> httpx.MockTransport:
         elif host == "api.lever.co":
             body = _first(root / "lever", "*.json")
         elif host == "hn.algolia.com":
-            tags = dict(req.url.params).get("tags", "")
-            body = _first(root / "hn", "*comments*.json") if tags.startswith("comment") else _first(root / "hn", "*stories*.json")
+            q = dict(req.url.params)
+            if not q.get("tags", "").startswith("comment"):
+                body = _first(root / "hn", "*stories*.json")
+            elif q.get("page", "0") == "0":
+                body = _first(root / "hn", "*comments*.json")
+            else:
+                body = b'{"hits": []}'  # a comments fixture is one thread's first page; later pages are empty
         elif host.startswith("status."):
             body = _first(root / "statuspage", "*.json")
         elif (root / "event_sites").is_dir() and not host.endswith((".io", ".com")) or host in ("pycon.pt", "www.saastock.com", "growthsummit.example"):

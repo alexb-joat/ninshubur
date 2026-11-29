@@ -289,7 +289,7 @@ class Ingestor:
         attrs_json = j(attrs)
         attrs_hash = hashlib.sha256(attrs_json.encode()).hexdigest()[:16]
         now = self.now()
-        existing = one(self.conn, "SELECT id, title, attrs, attrs_hash, held, tainted FROM items WHERE uid=?", (it.uid,))
+        existing = one(self.conn, "SELECT id, kind, title, attrs, attrs_hash, held, tainted FROM items WHERE uid=?", (it.uid,))
         if existing is None:
             cur = self.conn.execute(
                 """INSERT INTO items(uid, source, kind, title, url, text, published_at, first_seen_at, last_seen_at, attrs, attrs_hash,
@@ -310,12 +310,16 @@ class Ingestor:
             if existing["title"] != it.title:
                 self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
                                   (item_id, now, "title", existing["title"], it.title))
+            # the adapter may read the same record differently now (a new role term makes a comment a hiring item)
+            if existing["kind"] != it.kind:
+                self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
+                                  (item_id, now, "kind", existing["kind"], it.kind))
             # a previously clean item never becomes un-held by a later suspect fetch; a held one is released on clean ingest
             self.conn.execute(
-                """UPDATE items SET title=?, url=?, text=?, published_at=?, last_seen_at=?, attrs=?, attrs_hash=?, tainted=?, taint_codes=?,
-                   held=?, fetched_at=? WHERE id=?""",
-                (it.title, it.url, it.text, it.published_at, now, attrs_json, attrs_hash, int(it.tainted), ",".join(it.taint_codes),
-                 int(held), fetched_at, item_id))
+                """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=?, last_seen_at=?, attrs=?, attrs_hash=?, tainted=?,
+                   taint_codes=?, held=?, fetched_at=? WHERE id=?""",
+                (it.kind, it.title, it.url, it.text, it.published_at, now, attrs_json, attrs_hash, int(it.tainted),
+                 ",".join(it.taint_codes), int(held), fetched_at, item_id))
             created = False
         self.conn.execute("DELETE FROM item_dates WHERE item_id=?", (item_id,))
         for d in it.dates:

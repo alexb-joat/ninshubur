@@ -207,6 +207,8 @@ def hn_router(stories: bytes, comments: bytes):
     def route(request: httpx.Request) -> httpx.Response:
         q = dict(request.url.params)
         body = comments if q.get("tags", "").startswith("comment") else stories
+        if body is comments and q.get("page", "0") != "0":
+            body = b'{"hits": []}'  # the sample's comments are all on the first page
         return httpx.Response(200, content=body, headers={"Content-Type": "application/json"})
     return route
 

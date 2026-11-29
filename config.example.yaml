@@ -89,6 +89,8 @@ sources:
 
   hn-freelancer:
     adapter: hn
+    # A "Who is hiring?" comment becomes a hiring item when it names one of the role terms; without role_terms, the
+    # built-in sales, growth and marketing terms. For engineering roles, e.g. role_terms: [engineer, developer, software].
     params: {whoishiring: true, freelancer_threads: true, show_hn_queries: [lead generation, outbound]}
     trust:
       tier: 2

@@ -6,6 +6,19 @@ heading and its date.
 
 ## Unreleased
 
+### Added
+
+- HN sources take `role_terms`: the role words that make a "Who is hiring?" comment a hiring item. Without it, the built-in sales, growth and marketing terms still apply, so a comment hiring only engineers stays a plain comment unless the source lists engineering terms.
+
+### Changed
+
+- An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
+
+### Fixed
+
+- A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
+- A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
+
 ## 0.3.1 - 2026-11-29
 
 ### Added
