@@ -107,3 +107,15 @@ How to read a row: **Promise** is the rule in plain words. **Enforced in** names
 | # | Promise | Enforced in | Test |
 |---|---|---|---|
 | G43 | A page answering 401, 403, 404 or 410 makes the source wait longer before each new try (its interval doubles, up to its maximum); five such answers in a row stop the source until a person clears it with `ninshubur sources review --clear`. | `ninshubur/schedule.py::Scheduler._reschedule`<br>`ninshubur/schedule.py::BROKEN_STATUSES`<br>`ninshubur/policy.py::SOURCE_HEALTH_FETCHABLE` | `tests/test_schedule.py::test_errors_back_off_and_break` |
+
+## Known gap: each process keeps its own pace
+
+The one-request-a-second rule (G9) and the explorer's 5 seconds between requests to a host (G42) hold inside one process. Each process keeps its own clock per host (`ninshubur/fetch.py::HostGate`), and nothing shares it across processes, even on one data folder. So two processes that reach the same host at the same moment each keep their own pace:
+
+- the daemon and a manual `ninshubur run --force`, `look` or `lookup`;
+- two daemons started on one data folder;
+- the daemon and the explorer (its own process, started by hand or by its hourly timer), on a host both of them reach.
+
+At worst a host gets one request a second from each crawler process, plus one every 5 seconds from the explorer. The crawler processes do share the day's byte budget, because each reads it from the same database. No test covers the combined pace, and none can pass until one of the fixes below is built.
+
+Possible fixes, not yet chosen: one crawl lock per data folder, so a second crawler process waits or refuses while one runs; or the last request time per host kept in the database, so every process waits for the others. Until then, the README's site-owner section says the limit holds "from each running copy".
