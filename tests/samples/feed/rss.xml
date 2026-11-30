@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Example Studio Notes</title>
+    <link>https://blog.example.com/</link>
+    <description>Notes from an invented studio.</description>
+    <item>
+      <title>Opening the second workshop</title>
+      <link>https://blog.example.com/posts/second-workshop</link>
+      <guid isPermaLink="false">post-102</guid>
+      <pubDate>Tue, 24 Nov 2026 09:30:00 GMT</pubDate>
+      <description>&lt;p&gt;We are &lt;b&gt;opening&lt;/b&gt; a second workshop in the spring.&lt;/p&gt;&lt;script&gt;SCRIPT-MARKER&lt;/script&gt;</description>
+      <author>writer@example.com (A. Writer)</author>
+    </item>
+    <item>
+      <title>Spring schedule</title>
+      <link>https://partner.example.org/schedule</link>
+      <guid>post-101</guid>
+      <pubDate>Mon, 16 Nov 2026 08:00:00 +0100</pubDate>
+      <description><![CDATA[<p>Classes start in <i>March</i>.</p>]]></description>
+    </item>
+    <item>
+      <title>Undated note</title>
+      <link>https://blog.example.com/posts/undated</link>
+      <pubDate>sometime last week</pubDate>
+      <description>No usable date here.</description>
+    </item>
+    <item>
+      <title>Plain http link</title>
+      <link>http://blog.example.com/posts/plain</link>
+      <guid>post-099</guid>
+      <description>Dropped: the link is not https.</description>
+    </item>
+  </channel>
+</rss>

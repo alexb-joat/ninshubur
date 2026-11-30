@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Org Releases</title>
+  <id>urn:example:org:releases</id>
+  <updated>2026-11-25T10:00:00Z</updated>
+  <link rel="self" href="https://releases.example.org/feed.atom"/>
+  <entry>
+    <title>Version 2.1 is out</title>
+    <id>tag:releases.example.org,2026:2.1</id>
+    <link rel="self" href="https://releases.example.org/feed/2.1"/>
+    <link rel="alternate" type="text/html" href="https://releases.example.org/2.1"/>
+    <published>2026-11-25T09:00:00Z</published>
+    <updated>2026-11-25T10:00:00+01:00</updated>
+    <summary type="html">&lt;p&gt;Faster &lt;em&gt;startup&lt;/em&gt; and a new report.&lt;/p&gt;</summary>
+    <author><name>A. Person</name></author>
+  </entry>
+  <entry>
+    <title>Version 2.0.3</title>
+    <id>tag:releases.example.org,2026:2.0.3</id>
+    <link href="https://releases.example.org/2.0.3"/>
+    <updated>2026-11-10T08:00:00Z</updated>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>Bug fixes only.</p></div></content>
+  </entry>
+</feed>

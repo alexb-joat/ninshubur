@@ -1,0 +1,3 @@
+<?xml version="1.0"?>
+<rss version="2.0"><channel><title>t</title><item><title>x</title><link>https://blog.example.com/a</link></item></channel></rss>
+<!-- the declaration may sit anywhere: <!ENTITY xxe SYSTEM "file:///etc/passwd"> -->
