@@ -148,8 +148,8 @@ def test_rank_mode_adds_fit_and_leaves_the_p0_prompt_and_hash_as_they_were():
 
 
 @pytest.mark.parametrize("fit, want", [
-    (87, 87), ("87", 87), (0, 0), (100, 100), (64.9, 64), (101, None), (-1, None), ("high", None), (True, None),
-    (None, None), ("1e400", None),
+    (87, 87), ("87", 87), (85.0, 85), (0, 0), (100, 100), (64.9, None), (-0.5, None), (101, None), (-1, None),
+    ("high", None), ("64.9", None), (True, None), (None, None), ("1e400", None),
 ])
 def test_rank_replies_read_fit_strictly(fit, want):
     body = {"label": "yes", "evidence": [1], "reason": "Fits."}
@@ -467,6 +467,8 @@ def test_cli_dry_run_then_run_then_show(cli, home):
     assert code == 0 and "at most about $" in out and cli.server.requests == []
     code, out = cli("qualify", "--profile", "agency-eu", "--show")
     assert code == 0 and "no stored answers" in out
+    code, out = cli("qualify", "--profile", "agency-eu", "--show", "--rank")  # --show filters nothing by prompt
+    assert code == 2 and "drop --rank" in out and cli.server.requests == []
     code, out = cli("qualify", "--profile", "agency-eu")
     assert code == 0 and f"asked {n} of {n}, answered {n} (fit {n})" in out and "It sells to businesses." in out
     assert len(cli.server.requests) == n

@@ -265,6 +265,8 @@ def test_cli_asks_on_the_sheet_as_drawn_and_on_a_second_prompt(cli, home):  # no
     conn = connect(home)
     got = {(r["subject_key"], r["evidence_hash"]) for r in rows(conn, "SELECT subject_key, evidence_hash FROM qualifications")}
     assert got == {(r["subject_key"], r["evidence_hash"]) for r in meta["rows"]}
+    code, out = cli("qualify", "--profile", "agency-eu", "--from-sheet", str(path), "--rank", "--dry-run")
+    assert code == 0 and f"is the sheet's {meta['prompt_hash']} with fit asked too (--rank)" in out and "differs" not in out
 
     second = home / "p1.yaml"
     second.write_text("qualify:\n  question: Would this company buy the service within a month?\n  labels: [fit, no_fit, unsure]\n",

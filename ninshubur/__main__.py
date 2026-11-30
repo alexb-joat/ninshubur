@@ -791,7 +791,12 @@ def _money(usd: float) -> str:
 
 def _print_qualification(r: dict) -> None:
     cited = ",".join(str(n) for n in r["cited"]) or "-"
-    head = (r["label"] + ("" if r.get("fit") is None else f" fit {r['fit']}")) if r["status"] == "ok" else f"failed ({r['error']})"
+    if r["status"] != "ok":
+        head = f"failed ({r['error']})"
+    elif r.get("fit") is None:
+        head = r["label"]
+    else:
+        head = f"{r['label']} fit {r['fit']}"
     note = f"  [{r['error']}]" if r["status"] == "ok" and r["error"] else ""
     print(f"  {head:<22} {r['name'][:32]:<32} lines {cited:<10} {r['reason'] or ''}{note}")
 
@@ -827,6 +832,10 @@ def cmd_qualify(args, app: App) -> int:
         print(f"profile {profile.name} has no qualify: block; add one with a question (see profiles.example.yaml)", file=sys.stderr)
         return 2
     if args.show:
+        if args.rank:
+            print("--show lists the newest stored answer per subject and model, with its fit when it has one; drop --rank",
+                  file=sys.stderr)
+            return 2
         found = qualifier.latest(app.conn, profile.name, args.model)
         if args.json:
             print(json.dumps(found, indent=2, ensure_ascii=False))
@@ -862,10 +871,15 @@ def cmd_qualify(args, app: App) -> int:
             print(f"cannot ask on {Path(args.from_sheet).name}: {problem}", file=sys.stderr)
             return 2
         subjects = [r.subject for r in sheet.rows]
-        same = qualifier.prompt_hash(profile.qualify) == sheet.meta.get("prompt_hash")
+        phash, drawn = qualifier.prompt_hash(profile.qualify), sheet.meta.get("prompt_hash")
+        if phash == drawn:
+            how = "is the one the sheet was drawn with"
+        elif profile.qualify.rank and qualifier.prompt_hash(dataclasses.replace(profile.qualify, rank=False)) == drawn:
+            how = f"is the sheet's {drawn} with fit asked too (--rank)"
+        else:
+            how = f"differs from the sheet's {drawn}"
         print(f"from sheet {sheet.path.name} (sha256 {sheet.sha256[:16]}): {len(subjects)} subject(s), evidence exactly as drawn; "
-              f"prompt {qualifier.prompt_hash(profile.qualify)} "
-              + ("is the one the sheet was drawn with" if same else f"differs from the sheet's {sheet.meta.get('prompt_hash')}"))
+              f"prompt {phash} {how}")
     else:
         subjects = qualify_subjects(app, profile)
     try:

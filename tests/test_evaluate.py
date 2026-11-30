@@ -278,6 +278,12 @@ def test_a_rater_without_fit_has_no_ranking_and_the_report_says_nothing_about_it
     assert rep["raters"][0]["ranking"] is None and "Ranking" not in E.render_markdown(rep)
 
 
+def test_a_sheet_without_a_positive_row_has_no_ap_and_its_report_is_strict_json():
+    g = E.ranking(["no_fit"] * 5, [10, 20, 30, None, 50], "fit", reps=200)
+    assert (g["ap"], g["ap_ci"], g["random_ap"], g["recall_top"], g["without_fit"]) == (None, None, None, None, 1)
+    assert json.loads(json.dumps(g, allow_nan=False))["ap_ci"] is None  # NaN would write a bare NaN token
+
+
 def test_stored_fits_rank_and_a_database_from_before_fit_still_scores(home, sheet):
     s = L.read_sheet(sheet)
     conn = connect(home)

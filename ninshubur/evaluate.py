@@ -248,7 +248,7 @@ def ranking(truth: list[str], fits: list[int | None], positive: str, *, reps: in
     out = {"n": n, "positives": positives, "without_fit": sum(f is None for f in fits), "top_fraction": TOP_FRACTION,
            "top_rows": k, "recall_top_random": k / n}
     if not positives:
-        return {**out, "ap": None, "ap_ci": (float("nan"), float("nan")), "random_ap": None, "recall_top": None}
+        return {**out, "ap": None, "ap_ci": None, "random_ap": None, "recall_top": None}
     return {**out, "ap": S.average_precision(truth, scores, positive),
             "ap_ci": S.bootstrap_scores(truth, scores, S.score_stat(S.average_precision, positive), reps=reps, seed=seed),
             "random_ap": S.expected_ap_random(n, positives),

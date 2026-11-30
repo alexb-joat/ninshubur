@@ -161,7 +161,7 @@ SCHEMAS: dict[str, dict] = {
         "required": ["label", "evidence"],
         "fields": {
             "label": {"type": "str", "max": 24, "pattern": r"^[a-z][a-z0-9_-]{0,23}$"},
-            "fit": {"type": "int", "min": 0, "max": 100},
+            "fit": {"type": "int", "min": 0, "max": 100, "whole": True},  # 64.9 is refused, not cut to 64
             "evidence": {"type": "list_str", "max_items": 12, "max": 6},
             "reason": {"type": "str", "max": 300, "text": True},
         },
@@ -402,6 +402,8 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
         except (TypeError, ValueError, OverflowError):  # OverflowError: JSON 1e400 or Infinity reads as float inf
             return None, False
         if iv < spec.get("min", -2**53) or iv > spec.get("max", 2**53):
+            return None, False
+        if spec.get("whole") and isinstance(value, float) and value != iv:  # "whole": a fraction is a bad value
             return None, False
         return iv, True
     if t == "float":

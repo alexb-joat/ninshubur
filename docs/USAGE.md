@@ -462,7 +462,7 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **Ranking.** `qualify --rank` asks the same question with the same answers and also asks for `fit`, a
   whole number from 0 (surely not) to 100 (surely the first label), under its own prompt hash; a reply
   without a usable fit gets the one retry, then fails as `bad_fit`. For a rater with fit (or a `--rater`
-  copy with a `fit` column), `evaluate` adds a ranking table: average precision for the first label
+  copy whose `fit` column was filled beside its labels), `evaluate` adds a ranking table: average precision for the first label
   with its bootstrap interval, the exact average precision of a random order of the same rows (higher
   than the share of first-label rows on small sheets: 0.23, not 0.20, for 20 of 100), and recall in
   the top 20% of rows (a random order gets 20%). Equal fits put your first-label rows last, and a row
