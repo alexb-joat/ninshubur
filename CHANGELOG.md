@@ -10,10 +10,14 @@ heading and its date.
 
 - `ninshubur sources boards` lists the Greenhouse, Ashby and Lever job boards that "Who is hiring?" comments link, with the company and how often each was linked. None is fetched until you run `--watch ID`, which fetches the board once as a preview, asks, then adds it to `boards.yaml` in the data folder (merged into the source's boards when the config loads; `config.yaml` is left as it is). After upgrading, run `ninshubur sources boards --scan-stored` once to find the links in comments already stored.
 - `ninshubur qualify --rank` also asks for `fit`, 0 to 100, with the same question and answers (its own prompt hash; answers asked without it keep theirs). `ninshubur evaluate` then reports how well fit ranks your first-label rows: average precision with its 95% interval, the exact random-order value to compare it with, and recall in the top 20%. A sheet copy passed with `--rater` can carry a `fit` column too. The database gains a `fit` column on its next start.
+- A passing `sources test` or `sources add` stores an admission record (the H1 to H8 rows and a hash of the source's adapter, trust block and host-naming params). `ninshubur sources test --all` tests every enabled source in turn, prints a line each and a summary, and exits 1 if any was refused. `status` and `check` list the sources still waiting for a record.
 - HN sources take `role_terms`: the role words that make a "Who is hiring?" comment a hiring item. Without it, the built-in sales, growth and marketing terms still apply, so a comment hiring only engineers stays a plain comment unless the source lists engineering terms.
 
 ### Changed
 
+- **Upgrading: run `ninshubur sources test --all` once.** A source is now fetched only while it has an admission record and none exist yet, so until you do every source stops fetching (the daemon, `run`, `lookup` and Look now say `has no current admission record` and name the fix).
+- A source written into `config.yaml` by hand is no longer fetched until `sources test` has passed for it, and changing its trust block (including renewing `reviewed_at`) means testing it again. This makes the README rule "fetched only after a named reviewer admitted it through the H1–H8 checklist" true.
+- `ninshubur demo` writes its own admission records, so it streams as before.
 - `explore reach --only boards` finds boards with the same extractor as `sources boards`: it now reads Greenhouse's embedded board links (`embed/job_board?for=NAME`) and skips names HN cut short with "...".
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
 
@@ -21,6 +25,7 @@ heading and its date.
 
 - A number too large for a whole-number field (JSON `1e400` or `Infinity`) in a fetched payload or a model's reply is now dropped as a bad value; it used to stop the whole page from being read.
 - A recruiter's "Who is hiring?" post that opens with their own name ("Jane Example | Talent Sourcer @ Acme | ...") is now Acme's, not a company named after the recruiter.
+- `sources add` no longer overwrites a source of the same name without a word: it refuses unless you pass `--replace`, and it first copies `config.yaml` to `config.yaml.bak-<date-time>`. It says that comments in `config.yaml` are not kept.
 - A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
 - A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
 

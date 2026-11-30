@@ -28,6 +28,11 @@ def main() -> int:
         (home / "config.yaml").write_text((ROOT / "config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
         (home / "profiles.yaml").write_text((ROOT / "profiles.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
         run(home, "check")
+        # The sources are fetched from replayed samples, so there is no live checklist to pass; give them the records
+        # `sources test` would leave (a source with none is refused, which `check` just listed).
+        subprocess.run([sys.executable, "-c", "import sys,time; from pathlib import Path; from ninshubur.demo import admit; "
+                        "admit(Path(sys.argv[1]), time.time())", str(home)], check=True, cwd=ROOT,
+                       env={**os.environ, "NINSHUBUR_HOME": str(home), "PYTHONPATH": str(ROOT)})
         out = run(home, "run", "--replay", str(SAMPLES))
         assert "suggestions:" in out
         run(home, "status")

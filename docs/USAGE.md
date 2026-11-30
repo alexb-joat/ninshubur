@@ -37,6 +37,20 @@ ninshubur status                         # source health, counts
 ninshubur suggest                        # the ranked queue
 ```
 
+A source is fetched only while it has an **admission record**: a passing `sources test NAME` (or
+`sources add`) stores the H1 to H8 rows with a hash of the source's adapter, its trust block
+(including `reviewed_at` and `review_every_days`) and the params that choose a host. Change any of
+those in `config.yaml`, or renew a review, and the record no longer matches: the source waits until you run
+`sources test NAME` again. `ninshubur sources test --all` tests every enabled source one after another
+(same request pace), prints a line each and a summary, and exits 1 if any was refused. A refused checklist
+stores nothing.
+
+A source with no current record is not fetched by the daemon, `run`, `lookup` or Look now. They say
+`source NAME has no current admission record (never tested, or its trust block changed since); run
+`ninshubur sources test NAME``, and `status` and `check` list the waiting sources.
+
+**After upgrading, run `ninshubur sources test --all` once, or every source stops fetching.**
+
 `run` fetches a few hundred kilobytes and takes seconds. A second `run` right away says
 "nothing due": each source has its own cadence (conference data daily, Hacker News every 2 to 12
 hours). `run --force` fetches anyway.
@@ -181,7 +195,9 @@ For a bigger site set `--param max_postings=1000` (at most 2000); a run whose la
 so in its notes. Sites on Lever's EU instance (`jobs.eu.lever.co`) are not read yet.
 
 `sources add` runs the eight admission checks against the live source and refuses to write the
-config if any fails. That is deliberate: a source nobody vouched for is never fetched.
+config if any fails, and a pass stores the admission record. That is deliberate: a source nobody vouched for is never fetched.
+A name that already exists is refused unless you pass `--replace`; either way `config.yaml` is first copied to
+`config.yaml.bak-<date-time>`, and `sources add` rewrites the file, so comments in it are not kept.
 
 A distributed team: profiles are per client *and* per person who works them. If two people in
 different countries cover the same client, make two profiles with different home bases.
@@ -966,6 +982,7 @@ exports are.
 | "refusing to run" | the message names the config or policy line |
 | a source shows `suspect` or `quarantined` | `ninshubur sources review <name>`; `--clear` after reading the reasons |
 | a source shows `paused` | someone ran `sources disable`; `sources enable <name>` resumes it |
+| "has no current admission record" | `ninshubur sources test NAME` (or `sources test --all`); a changed trust block needs a new test |
 | a source shows `review_overdue` | update `reviewed_at` in its trust block after re-checking its terms |
 | refused with `robots.txt on <host> answers 401` | the host hides robots.txt behind a login; after reading its terms, set `robots_reviewed_status` in the source's trust block (section 6) |
 | a source shows `broken` | it answered 401/403/404/410 five times in a row; the URL or the service changed, or the site said no |
