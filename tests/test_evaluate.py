@@ -234,3 +234,57 @@ def test_cli_prices_flag(cli, home, sheet, facts):  # noqa: F811
     code, out = cli("evaluate", "--sheet", str(sheet), "--rater", f"{rater}=second", "--no-save",
                     "--prices", str(home / "absent.json"))
     assert code == 2 and "cannot evaluate: cannot read the prices file" in out
+
+
+# -- ranking by fit ---------------------------------------------------------------------------------
+# Person: fit on rows 1-25 (TRUTH). Fits: rows 1-10 and 26-30 tie at 90, rows 11-25 at 50, rows 31-50 at 10.
+# The tie puts the 5 no_fit rows first, so the 25 fit rows sit at places 6..30: the j-th at place 5 + j.
+FITS = {i: 90 if i <= 10 or 26 <= i <= 30 else 50 if i <= 25 else 10 for i in range(1, N + 1)}
+HAND_AP = sum(j / (5 + j) for j in range(1, 26)) / 25
+
+
+def test_a_copy_with_fit_scores_the_hand_worked_ranking(home, sheet):
+    s = L.read_sheet(sheet)
+    copy = copy_with(home, sheet, RATER, edit=lambda r: r.update(fit=str(FITS[int(r["row"])])))
+    rep = E.evaluate(s, [E.sheet_rater(copy, s, "ranker")], reps=500, now=NOW)
+    g = rep["raters"][0]["ranking"]
+    assert (g["n"], g["positives"], g["without_fit"], g["top_rows"]) == (50, 25, 0, 10)
+    assert g["ap"] == pytest.approx(HAND_AP) and g["random_ap"] == pytest.approx(S.expected_ap_random(50, 25))
+    assert g["ap_ci"][0] < g["ap"] < g["ap_ci"][1]
+    # top 10 rows: places 1-5 are the tied no_fit rows, 6-10 five fit rows: 5 of 25; a random order gets 10/50
+    assert g["recall_top"] == pytest.approx(5 / 25) and g["recall_top_random"] == pytest.approx(0.2)
+    md = E.render_markdown(rep)
+    assert "## Ranking by fit" in md and f"| ranker | own | 50 | 25 | {HAND_AP:.2f} (" in md
+    assert f"| {S.expected_ap_random(50, 25):.2f} | 20% of 25 (20%) | 0 |" in md and "top 10 rows" in md
+
+
+def test_a_row_without_an_answer_ranks_last_and_a_bad_fit_is_refused(home, sheet):
+    s = L.read_sheet(sheet)
+    # row 1 (fit, scored 90 above) has no label now: its fit is not read and it ranks below row 50's 10
+    labels = {**RATER, 1: ""}
+    copy = copy_with(home, sheet, labels, edit=lambda r: r.update(fit=str(FITS[int(r["row"])])))
+    g = E.evaluate(s, [E.sheet_rater(copy, s, "ranker")], reps=200, now=NOW)["raters"][0]["ranking"]
+    # fit rows now: 9 at places 6..14 (j = 1..9), 15 at places 15..29 (j = 10..24), and row 1 at place 50 (j = 25)
+    want = (sum(j / (5 + j) for j in range(1, 25)) + 25 / 50) / 25
+    assert g["without_fit"] == 1 and g["ap"] == pytest.approx(want)
+    bad = copy_with(home, sheet, RATER, name="bad.csv", edit=lambda r: r.update(fit="101" if r["row"] == "3" else "50"))
+    with pytest.raises(L.LabelSheetError, match=r"row 3: fit is '101', not a whole number from 0 to 100"):
+        E.sheet_rater(bad, s)
+
+
+def test_a_rater_without_fit_has_no_ranking_and_the_report_says_nothing_about_it(home, sheet):
+    s = L.read_sheet(sheet)
+    rep = E.evaluate(s, [E.sheet_rater(copy_with(home, sheet, RATER), s, "second")], reps=200, now=NOW)
+    assert rep["raters"][0]["ranking"] is None and "Ranking" not in E.render_markdown(rep)
+
+
+def test_stored_fits_rank_and_a_database_from_before_fit_still_scores(home, sheet):
+    s = L.read_sheet(sheet)
+    conn = connect(home)
+    store(conn, s, {i: ("ok", RATER[i]) for i in range(1, N + 1)}, model="opus", slot="router", phash="p0r")
+    for r in s.rows:
+        conn.execute("UPDATE qualifications SET fit=? WHERE subject_key=?", (FITS[r.row], r.subject.key))
+    r = E.stored_rater(conn, s, "opus", "p0r")
+    assert E.ranking([x.label for x in s.rows], r.fits, "fit", reps=200)["ap"] == pytest.approx(HAND_AP)
+    conn.execute("ALTER TABLE qualifications DROP COLUMN fit")
+    assert E.stored_rater(conn, s, "opus", "p0r").fits is None

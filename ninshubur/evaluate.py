@@ -20,6 +20,12 @@ model is compared with the best remote rater by the paired bootstrap difference 
 non-inferior when that interval's lower bound is at least ``-MARGIN`` and it failed on at most
 ``MAX_FAILED`` rows (rule fixed on 23 Nov 2026, before any model was run).
 
+Ranking, for a rater that gave a 0-100 ``fit`` (``qualify --rank``, or a sheet copy's ``fit`` column): average
+precision for the positive label with a bootstrap interval, the exact average precision of a random order of the
+same rows, and recall in the top ``TOP_FRACTION`` (a random order's is the top's share of the rows). Rows are
+sorted by fit; equal fits put the positives last and a row without a usable answer ranks below every fit, so
+neither a tie nor a failure can raise the number.
+
 Tokens: each rater's input and output token totals over the rows it was scored on, as each call reported them
 (a sheet copy's ``input_tokens``/``output_tokens`` columns; ``ninshubur qualify``'s stored counts), and the median
 latency per row. With a provider-facts file (``ninshubur export euboulia-facts``, read by ``load_prices``), each
@@ -48,6 +54,8 @@ from .labelsheet import FilledSheet, LabelSheetError, read_sheet
 FAILED = "failed"
 MARGIN = 0.10
 MAX_FAILED = 5
+TOP_FRACTION = 0.2
+UNRANKED = -1  # the score of a row without a usable answer: below every fit (0..100)
 
 
 @dataclass
@@ -65,6 +73,7 @@ class Rater:
     latencies: list[int] = field(default_factory=list)  # milliseconds, per row that reported it
     answered_at: tuple[float, float] | None = None  # first and last stored answer (stored raters)
     written_at: float | None = None  # the copy's file modification time (sheet raters)
+    fits: list[int | None] | None = None  # 0..100 per row (None: no usable answer); None: the rater gave no fit at all
 
 
 def stored_pairs(conn: sqlite3.Connection, sheet: FilledSheet) -> list[tuple[str, str]]:
@@ -81,18 +90,18 @@ def stored_pairs(conn: sqlite3.Connection, sheet: FilledSheet) -> list[tuple[str
 def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, prompt_hash: str) -> Rater:
     """The newest answer per row from ``ninshubur qualify`` for one model and prompt, on the row's own evidence."""
     newest: dict[tuple[str, str], dict] = {}
-    for r in rows(conn, """SELECT q.id, q.run_id, q.subject_key, q.evidence_hash, q.status, q.label, l.slot,
-                                  q.input_tokens, q.output_tokens, q.latency_ms, q.created_at
-                           FROM qualifications q JOIN llm_runs l ON l.id = q.run_id
+    # q.*: a database from before schema 7 has no fit column, and evaluate never migrates; r.get("fit") is None there.
+    for r in rows(conn, """SELECT q.*, l.slot FROM qualifications q JOIN llm_runs l ON l.id = q.run_id
                            WHERE q.profile=? AND q.model=? AND q.prompt_hash=? ORDER BY q.id""",
                   (sheet.meta["profile"], model, prompt_hash)):
         newest[(r["subject_key"], r["evidence_hash"])] = r
     labels, failed, missing, runs, local = [], 0, 0, set(), True
-    usage, latencies, times = [], [], []
+    usage, latencies, times, fits = [], [], [], []
     for row in sheet.rows:
         r = newest.get((row.subject.key, row.subject.evidence_hash))
         if r is None:
             labels.append(FAILED)
+            fits.append(None)
             missing += 1
             continue
         runs.add(r["run_id"])
@@ -103,16 +112,19 @@ def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, promp
         local = local and r["slot"] == "local"
         if r["status"] == "ok" and r["label"] in sheet.labels:
             labels.append(r["label"])
+            fits.append(r.get("fit"))
         else:
             labels.append(FAILED)
+            fits.append(None)
             failed += 1
     return Rater(name=model, kind="stored", local=local and bool(runs), prompt_hash=prompt_hash,
                  source="run " + ", ".join(map(str, sorted(runs))) if runs else "no run", labels=labels, failed=failed,
                  missing=missing, model=model, usage=usage if runs else None, latencies=latencies,
-                 answered_at=(min(times), max(times)) if times else None)
+                 answered_at=(min(times), max(times)) if times else None,
+                 fits=fits if any(f is not None for f in fits) else None)
 
 
-def _count(raw, what: str, path: Path, row: int) -> int | None:
+def _count(raw, what: str, path: Path, row: int, top: int | None = None) -> int | None:
     raw = (raw or "").strip()
     if not raw:
         return None
@@ -120,17 +132,20 @@ def _count(raw, what: str, path: Path, row: int) -> int | None:
         v = int(raw)
     except ValueError:
         v = -1
-    if v < 0:
-        raise LabelSheetError(f"{Path(path).name} row {row}: {what} is {raw!r}, not a whole number of 0 or more")
+    if v < 0 or (top is not None and v > top):
+        raise LabelSheetError(f"{Path(path).name} row {row}: {what} is {raw!r}, not a whole number "
+                              + ("of 0 or more" if top is None else f"from 0 to {top}"))
     return v
 
 
 def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, local: bool = False) -> Rater:
     """A filled copy of the sheet. Optional columns, read if present: ``status`` (ok/failed), ``prompt_hash``,
-    ``model``, and per row ``input_tokens``, ``output_tokens`` and ``latency_ms``."""
+    ``model``, and per row ``input_tokens``, ``output_tokens``, ``latency_ms`` and ``fit`` (0 to 100; read only on
+    a row that has a label)."""
     copy = read_sheet(path, meta=sheet.meta)
     labels, failed, missing, hashes, models = [], 0, 0, set(), set()
-    usage, latencies, has_tokens = [], [], False
+    usage, latencies, has_tokens, fits = [], [], False, []
+    has_fit = any("fit" in r.extra for r in copy.rows)
     for r in copy.rows:
         status = (r.extra.get("status") or "").strip().lower()
         if r.extra.get("prompt_hash"):
@@ -146,12 +161,14 @@ def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, loca
             latencies.append(ms)
         if r.label is None:
             labels.append(FAILED)
+            fits.append(None)
             if status and status != "ok":
                 failed += 1
             else:
                 missing += 1
         else:
             labels.append(r.label)
+            fits.append(_count(r.extra.get("fit"), "fit", path, r.row, top=100) if has_fit else None)
     if len(hashes) > 1:
         raise LabelSheetError(f"{Path(path).name} mixes answers from {len(hashes)} prompts; score one prompt per file")
     if len(models) > 1:
@@ -160,7 +177,7 @@ def sheet_rater(path: Path, sheet: FilledSheet, name: str | None = None, *, loca
     return Rater(name=name or Path(path).stem, kind="sheet", local=local, prompt_hash=next(iter(hashes), None),
                  source=f"{Path(path).name} (sha256 {copy.sha256[:16]})", labels=labels, failed=failed, missing=missing,
                  model=next(iter(models), None), usage=usage if has_tokens else None, latencies=latencies,
-                 written_at=Path(path).stat().st_mtime)
+                 written_at=Path(path).stat().st_mtime, fits=fits if has_fit else None)
 
 
 # --- list prices -----------------------------------------------------------------------------------
@@ -223,6 +240,21 @@ def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
     return {"basis": "list price", "model": entry["key"], "price": price, "long_context_rows": long_rows, **per(usd)}
 
 
+def ranking(truth: list[str], fits: list[int | None], positive: str, *, reps: int = S.REPS, seed: int = S.SEED) -> dict:
+    """How well a rater's fit puts the person's positive rows first. A row without a fit ranks last."""
+    scores = [UNRANKED if f is None else f for f in fits]
+    n, k = len(truth), S.top_count(len(truth), TOP_FRACTION)
+    positives = sum(t == positive for t in truth)
+    out = {"n": n, "positives": positives, "without_fit": sum(f is None for f in fits), "top_fraction": TOP_FRACTION,
+           "top_rows": k, "recall_top_random": k / n}
+    if not positives:
+        return {**out, "ap": None, "ap_ci": (float("nan"), float("nan")), "random_ap": None, "recall_top": None}
+    return {**out, "ap": S.average_precision(truth, scores, positive),
+            "ap_ci": S.bootstrap_scores(truth, scores, S.score_stat(S.average_precision, positive), reps=reps, seed=seed),
+            "random_ap": S.expected_ap_random(n, positives),
+            "recall_top": S.recall_at_fraction(truth, scores, positive, TOP_FRACTION)}
+
+
 def score(truth: list[str], rater: Rater, labels: tuple[str, ...], positive: str, *, reps: int = S.REPS,
           seed: int = S.SEED) -> dict:
     pred = rater.labels
@@ -250,6 +282,7 @@ def score(truth: list[str], rater: Rater, labels: tuple[str, ...], positive: str
         "median_latency_ms": statistics.median(rater.latencies) if rater.latencies else None,
         "answered_at": [_iso(x) for x in rater.answered_at] if rater.answered_at else None,
         "written_at": _iso(rater.written_at) if rater.written_at is not None else None,
+        "ranking": None if rater.fits is None else ranking(truth, rater.fits, positive, reps=reps, seed=seed),
     }
 
 
@@ -297,7 +330,8 @@ def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, see
                   "question": sheet.meta.get("question"), "prompt_hash": sheet.meta.get("prompt_hash"), "labels": list(sheet.labels),
                   "positive": sheet.positive, "n": len(truth), "counts": dict(Counter(truth)),
                   "totals_recorded": all("total" in r for r in sheet.meta["rows"])},
-        "method": {"bootstrap_reps": reps, "seed": seed, "interval": "95%", "margin": MARGIN, "max_failed": MAX_FAILED},
+        "method": {"bootstrap_reps": reps, "seed": seed, "interval": "95%", "margin": MARGIN, "max_failed": MAX_FAILED,
+                   "top_fraction": TOP_FRACTION},
         "baseline": {"label": commonest, "agree": top, "agreement": top / len(truth), "agreement_ci": S.wilson(top, len(truth))},
         "raters": scores,
         "rows": [{"row": r.row, "subject": r.subject.name, "truth": r.label, **{x.name + (f" [{x.prompt_hash}]" if x.prompt_hash else ""):
@@ -365,6 +399,24 @@ def render_markdown(rep: dict) -> str:
                 f"remote rater's has a lower bound of at least -{m['margin']:.2f}, with at most {m['max_failed']} failed rows. "
                 f"F1 is for \"{sh['positive']}\" against the rest, with the same bootstrap (resamples where it is undefined "
                 f"are dropped); – where the rater never said \"{sh['positive']}\"."]
+    ranked = [s for s in rep["raters"] if s.get("ranking")]
+    if ranked:
+        top = ranked[0]["ranking"]
+        out += ["", "## Ranking by fit", "",
+                f"| Rater | Prompt | n | \"{sh['positive']}\" rows | Average precision (95%) | Random-order AP | "
+                f"Recall in top {_pct(top['top_fraction'])} (random) | Without fit |", "|---|---|---|---|---|---|---|---|"]
+        for s in ranked:
+            g = s["ranking"]
+            rnd = "–" if g["random_ap"] is None else f"{g['random_ap']:.2f}"
+            out.append(f"| {s['rater']} | {_prompt(s['prompt_hash'], sh['prompt_hash'])} | {g['n']} | {g['positives']} | "
+                       f"{_point_ci(g['ap'], g['ap_ci'])} | {rnd} | "
+                       f"{_pct(g['recall_top'])} of {g['positives']} ({_pct(g['recall_top_random'])}) | {g['without_fit']} |")
+        out += ["", f"Ranking: rows sorted by the rater's fit (0-100); equal fits put the \"{sh['positive']}\" rows last, and a "
+                    f"row without a usable answer ranks below every fit. Average precision is the mean, over the "
+                    f"\"{sh['positive']}\" rows, of the share of \"{sh['positive']}\" rows at or above each one; its interval "
+                    f"is the same percentile bootstrap. Random-order AP is the exact mean for a random order of these rows. "
+                    f"Recall in the top {_pct(top['top_fraction'])} is the share of the \"{sh['positive']}\" rows among the "
+                    f"top {top['top_rows']} rows; a random order's is the top's share of all rows."]
     out += ["", "## Tokens and cost", "",
             "| Rater | Model | Rows with tokens | Input tokens | Output tokens | Median latency per row | List-price cost | "
             f"Per company assessed | Per true \"{sh['positive']}\" |", "|---|---|---|---|---|---|---|---|---|"]
