@@ -154,6 +154,18 @@ SCHEMAS: dict[str, dict] = {
             "reason": {"type": "str", "max": 300, "text": True},
         },
     },
+    # The same reply from `ninshubur qualify --rank`, which also gives fit. fit is not required here, so a reply
+    # without a usable one still parses and the qualifier names the fault (bad_fit) instead of bad_shape.
+    "llm_qualify_rank.v1": {
+        "max_items": 1,
+        "required": ["label", "evidence"],
+        "fields": {
+            "label": {"type": "str", "max": 24, "pattern": r"^[a-z][a-z0-9_-]{0,23}$"},
+            "fit": {"type": "int", "min": 0, "max": 100},
+            "evidence": {"type": "list_str", "max_items": 12, "max": 6},
+            "reason": {"type": "str", "max": 300, "text": True},
+        },
+    },
     "statuspage_summary.v1": {
         "root": "incidents",
         "max_items": 100,

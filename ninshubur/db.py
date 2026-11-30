@@ -150,9 +150,12 @@ MIGRATIONS: list[tuple[str, str]] = [
     ("entities", "ALTER TABLE entities ADD COLUMN seen_events INTEGER NOT NULL DEFAULT 0"),
     ("entities", "ALTER TABLE entities ADD COLUMN company TEXT"),
     ("entities", "ALTER TABLE entities ADD COLUMN role TEXT"),
+    # 7: the 0-100 score of `qualify --rank` (NULL for answers asked without it, and for failed ones)
+    ("qualifications", "ALTER TABLE qualifications ADD COLUMN fit INTEGER"),
 ]
 
-SCHEMA_VERSION = 6  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions
+SCHEMA_VERSION = 7  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
+#                     7: qualifications.fit
 
 
 def db_path(home: Path | None = None) -> Path:

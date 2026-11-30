@@ -34,12 +34,14 @@ class Qualify:
 
     ``question`` is the one thing to decide; ``must`` and ``must_not`` are the rules it is decided by;
     ``labels`` are the only answers allowed, and the first one is the positive answer (the one precision
-    and recall are counted for); ``subject`` is the noun for what one row is."""
+    and recall are counted for); ``subject`` is the noun for what one row is. ``rank`` (``qualify --rank``, never
+    read from a profile file) also asks for ``fit``, 0 to 100, so the answers can be ranked."""
     question: str
     labels: tuple[str, ...] = DEFAULT_LABELS
     subject: str = "company"
     must: tuple[str, ...] = ()
     must_not: tuple[str, ...] = ()
+    rank: bool = False
 
     @property
     def positive(self) -> str:

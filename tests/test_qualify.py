@@ -19,6 +19,8 @@ from tests.test_llm import LOCAL, Server, make, ok, write_cfg
 QUAL = Qualify(question="Would this organisation plausibly take on the offered work this quarter?", labels=("yes", "no", "unsure"),
                subject="organisation", must=("the work can be done from another country",), must_not=("a clearance is needed",))
 PROFILE = Profile(name="acme", keywords=["automation", "python"], negative_keywords=["internship"], qualify=QUAL)
+RANKED = Qualify(**{**QUAL.__dict__, "rank": True})
+RANKED_PROFILE = Profile(name="acme", keywords=PROFILE.keywords, negative_keywords=PROFILE.negative_keywords, qualify=RANKED)
 
 
 def item(i: int, title: str, *, text: str = "", attrs: dict | None = None, at: float = NOW, kind: str = "hiring", **flags) -> dict:
@@ -117,7 +119,8 @@ def test_crawled_text_stays_inside_the_block_and_the_rules_outside():
 
 
 def test_the_prompt_knows_nothing_about_what_the_subjects_are():
-    text = (Q.SYSTEM + " ".join(Q.RETRY_HINTS.values()) + Q.retry_message("bad_label", QUAL, subject())["content"]).lower()
+    text = (Q.SYSTEM + Q.SYSTEM_RANK + " ".join(Q.RETRY_HINTS.values()) + Q.retry_message("bad_label", QUAL, subject())["content"]
+            + Q.retry_message("bad_fit", RANKED, subject())["content"]).lower()
     for word in ("hiring", "job", "company", "employer", "vacanc", "posting", "candidate", "outbound", "lead"):
         assert word not in text, word
 
@@ -128,6 +131,58 @@ def test_the_prompt_hash_moves_with_any_rule():
     for change in ({"question": QUAL.question + " Now?"}, {"must": ()}, {"must_not": ("x y z",)}, {"labels": ("yes", "no")},
                    {"subject": "team"}):
         assert Q.prompt_hash(Qualify(**{**QUAL.__dict__, **change})) != base, change
+
+
+def test_rank_mode_adds_fit_and_leaves_the_p0_prompt_and_hash_as_they_were():
+    assert Q.prompt_hash(QUAL) == "60d7b47d5a32e77e"  # P0's hash on 30 Nov 2026, before rank mode existed
+    assert "fit" not in Q.build_messages(QUAL, subject())[0]["content"]
+    assert set(Q.response_format(QUAL)["json_schema"]["schema"]["properties"]) == {"label", "evidence", "reason"}
+    assert Q.prompt_hash(RANKED) not in (Q.prompt_hash(QUAL), "")
+    msgs, plain = Q.build_messages(RANKED, subject()), Q.build_messages(QUAL, subject())
+    assert msgs[1] == plain[1]  # the question, rules and evidence are P0's
+    assert '"fit": <whole number from 0 to 100>' in msgs[0]["content"] and 'supports the answer "yes"' in msgs[0]["content"]
+    schema = Q.response_format(RANKED)["json_schema"]["schema"]
+    assert schema["required"] == ["label", "fit", "evidence", "reason"] and schema["properties"]["fit"] == {"type": "integer"}
+    assert "Give fit as a whole number from 0 to 100." in Q.retry_message("bad_fit", RANKED, subject())["content"]
+    assert "fit" not in Q.retry_message("bad_label", QUAL, subject())["content"]
+
+
+@pytest.mark.parametrize("fit, want", [
+    (87, 87), ("87", 87), (0, 0), (100, 100), (64.9, 64), (101, None), (-1, None), ("high", None), (True, None),
+    (None, None), ("1e400", None),
+])
+def test_rank_replies_read_fit_strictly(fit, want):
+    body = {"label": "yes", "evidence": [1], "reason": "Fits."}
+    if fit is not None:
+        body["fit"] = fit
+    text = json.dumps(body).replace('"1e400"', "1e400")  # a bare 1e400 reads as float inf
+    got = Q.parse_reply(text, rank=True)
+    assert isinstance(got, Q.Answer) and got.fit == want
+    assert Q.ground(got, RANKED, subject()) == (None if want is not None else "bad_fit")
+    plain = Q.parse_reply(text)  # without rank, fit is never read and never needed
+    assert isinstance(plain, Q.Answer) and plain.fit is None and Q.ground(plain, QUAL, subject()) is None
+
+
+def test_a_ranked_answer_stores_its_fit_and_a_missing_fit_gets_the_one_retry(home):
+    write_cfg(home)
+    with_fit = ok(text=json.dumps({"label": "no", "fit": 12, "evidence": [2], "reason": "Line 2 rules it out."}))
+    server = Server(reply("no", (2,)), with_fit)
+    _, rep, conn = run_once(home, server, [subject()], profile=RANKED_PROFILE)
+    assert (rep.answered, rep.failed) == (1, 0) and len(server.requests) == 2
+    assert "its fit was not a whole number from 0 to 100" in sent(server, 1)["messages"][2]["content"]
+    row = one(conn, "SELECT status, label, fit, attempts, prompt_hash FROM qualifications")
+    assert (row["status"], row["label"], row["fit"], row["attempts"], row["prompt_hash"]) == ("ok", "no", 12, 2, Q.prompt_hash(RANKED))
+    assert Q.latest(conn, "acme")[0]["fit"] == 12
+
+
+def test_two_replies_without_fit_fail_with_bad_fit_and_a_p0_answer_stores_no_fit(home):
+    write_cfg(home)
+    _, rep, conn = run_once(home, Server(ok(text=json.dumps({"label": "yes", "fit": 300, "evidence": [1]}))), [subject("company:a")],
+                            profile=RANKED_PROFILE)
+    assert dict(rep.errors) == {"bad_fit": 1}
+    run_once(home, Server(reply("yes", (1,))), [subject("company:b")])
+    got = {r["subject_key"]: (r["status"], r["error"], r["fit"]) for r in rows(conn, "SELECT * FROM qualifications")}
+    assert got == {"company:a": ("failed", "bad_fit", None), "company:b": ("ok", None, None)}
 
 
 # -- reply ------------------------------------------------------------------------------------------
@@ -348,6 +403,19 @@ def test_an_older_database_gains_the_two_tables_on_connect(home):
     assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == str(SCHEMA_VERSION)
 
 
+def test_a_database_from_before_rank_mode_gains_the_fit_column_and_keeps_its_answers(home):
+    write_cfg(home)
+    _, _, conn = run_once(home, Server(reply("yes", (1,))), [subject()])
+    conn.execute("ALTER TABLE qualifications DROP COLUMN fit")
+    conn.execute("DELETE FROM meta WHERE key='migration:4'")
+    conn.execute("UPDATE meta SET value='6' WHERE key='schema_version'")
+    conn.close()
+    conn = connect(home)
+    assert "fit" in {r["name"] for r in rows(conn, "PRAGMA table_info(qualifications)")}
+    assert [(r["label"], r["fit"]) for r in rows(conn, "SELECT label, fit FROM qualifications")] == [("yes", None)]
+    assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == "7"
+
+
 # -- command line -----------------------------------------------------------------------------------
 QUALIFY_BLOCK = {"question": "Would this company plausibly buy the service this quarter?", "labels": ["fit", "no_fit", "unsure"],
                  "must": ["it sells to other businesses"]}
@@ -412,3 +480,14 @@ def test_cli_dry_run_then_run_then_show(cli, home):
     assert code == 0 and len(json.loads(out)) == n
     code, out = cli("qualify", "--profile", "agency-eu", "--again", "--limit", "1", "--json")
     assert code == 0 and json.loads(out[out.index("{\n"):])["asked"] == 1
+
+
+def test_cli_rank_asks_for_fit_under_its_own_prompt_hash_and_shows_it(cli):
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    cli.server.answers[:] = [ok(text=json.dumps({"label": "fit", "fit": 81, "evidence": [1], "reason": "It sells to businesses."}),
+                                model=None)]
+    code, out = cli("qualify", "--profile", "agency-eu", "--rank", "--limit", "1")
+    assert code == 0 and "with fit 0-100 (--rank)" in out and "fit fit 81" in out and "answered 1 (fit 1)" in out
+    assert "fit" in json.loads(cli.server.requests[-1].content)["response_format"]["json_schema"]["schema"]["required"]
+    code, out = cli("qualify", "--profile", "agency-eu", "--limit", "1", "--dry-run")
+    assert code == 0 and "to ask: 1" in out and "unchanged since their last good answer: 0" in out  # P0 is a separate prompt

@@ -791,7 +791,7 @@ def _money(usd: float) -> str:
 
 def _print_qualification(r: dict) -> None:
     cited = ",".join(str(n) for n in r["cited"]) or "-"
-    head = r["label"] if r["status"] == "ok" else f"failed ({r['error']})"
+    head = (r["label"] + ("" if r.get("fit") is None else f" fit {r['fit']}")) if r["status"] == "ok" else f"failed ({r['error']})"
     note = f"  [{r['error']}]" if r["status"] == "ok" and r["error"] else ""
     print(f"  {head:<22} {r['name'][:32]:<32} lines {cited:<10} {r['reason'] or ''}{note}")
 
@@ -849,6 +849,8 @@ def cmd_qualify(args, app: App) -> int:
         except ProfileError as e:
             print(f"cannot use {args.qualify_file}: {e}", file=sys.stderr)
             return 2
+    if args.rank:
+        profile = dataclasses.replace(profile, qualify=dataclasses.replace(profile.qualify, rank=True))
     if args.from_sheet:
         try:
             sheet = read_label_sheet(Path(args.from_sheet), meta=_sheet_meta(args.meta))
@@ -877,7 +879,8 @@ def cmd_qualify(args, app: App) -> int:
     print(f"profile {profile.name}: {len(subjects)} subject(s) ({q.subject}) with evidence, {shown} line(s) shown of "
           f"{sum(s.total for s in subjects)}, {sum(s.redactions for s in subjects)} contact detail(s) redacted")
     where = "this machine" if plan.slot.local else f"remote, {plan.slot.base_url}"
-    print(f"model {plan.slot.model} on slot {plan.slot.name} ({where}); answers: {'/'.join(q.labels)}")
+    print(f"model {plan.slot.model} on slot {plan.slot.name} ({where}); answers: {'/'.join(q.labels)}"
+          + ("; with fit 0-100 (--rank)" if q.rank else ""))
     print(f"to ask: {len(plan.todo)}; unchanged since their last good answer: {plan.unchanged}"
           + (f"; --limit {args.limit}" if args.limit is not None else ""))
     cost = "no charge (local model)" if plan.slot.local else (
@@ -1139,6 +1142,8 @@ def build_parser() -> argparse.ArgumentParser:
     ql.add_argument("--meta", metavar="FILE", help="the sheet's meta file, when it is not beside the sheet as <sheet>.meta.json")
     ql.add_argument("--qualify-file", metavar="FILE", help="ask a qualify: block from this YAML file instead of the profile's "
                     "(a second prompt to compare; it must keep the same answers)")
+    ql.add_argument("--rank", action="store_true", help="also ask for fit, 0 to 100, so the answers can be ranked "
+                    "(`ninshubur evaluate` then reports average precision); same answers and rules, its own prompt hash")
     ql.add_argument("--json", action="store_true")
     ql.set_defaults(fn=cmd_qualify)
     sh = sub.add_parser("show")

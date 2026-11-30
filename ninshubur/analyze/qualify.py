@@ -9,9 +9,12 @@ module or in its prompt knows what the subjects are. One call per subject:
    ones naming most of the profile's own terms (wanted or unwanted) first, the newest first among equals.
 2. Prompt. The evidence sits in a marked block that the instructions call data, not instructions.
 3. Reply. Read as untrusted text: one JSON object, projected through schema ``llm_qualify.v1`` (only label,
-   evidence and reason are read; a reason that trips a taint detector is dropped).
+   evidence and reason are read; a reason that trips a taint detector is dropped). In rank mode
+   (``Qualify.rank``, ``qualify --rank``) the reply also gives ``fit``, a whole number from 0 to 100 for how
+   strongly the evidence supports the positive answer, read through ``llm_qualify_rank.v1``; the label set and
+   rules are unchanged, so one call gives both a label and a score.
 4. Grounding check. The label must be one of the profile's answers, at least one line must be cited and
-   every cited number must be a line that was shown. One retry; after that the subject is recorded as
+   every cited number must be a line that was shown; in rank mode fit must be there and within 0..100. One retry; after that the subject is recorded as
    failed, with the cause.
 5. Record. ``llm_runs`` gets one row per run, ``qualifications`` one row per subject and run. A subject
    whose evidence, question and model are unchanged since its last good answer is not asked again.
@@ -45,6 +48,7 @@ from . import relevance as rel
 
 TASK = "qualify"
 SCHEMA_ID = "llm_qualify.v1"
+RANK_SCHEMA_ID = "llm_qualify_rank.v1"
 MAX_LINES = 12
 MAX_LINE_CHARS = 600
 MAX_TITLE_CHARS = 200
@@ -70,12 +74,20 @@ SYSTEM = (
     "the question, give the allowed answer that says so if there is one, and cite the lines you weighed."
 )
 
+# Rank mode: the same prompt with fit added to the shape and one rule about it. P0's text above stays byte for
+# byte what it was, so answers asked without --rank keep their prompt hash.
+SYSTEM_RANK = SYSTEM.replace('"evidence": [', '"fit": <whole number from 0 to 100>, "evidence": [', 1) + (
+    "\nfit says how strongly the evidence supports the answer \"{positive}\": 0 = surely not, 100 = surely yes. "
+    "Give fit with every answer, and use the whole range, so that every {subject} can be ranked by it."
+)
+
 RETRY_HINTS = {
     "not_json": "it was not a single JSON object",
     "bad_shape": "it lacked a usable label or evidence list",
     "bad_label": "its label was not one of the allowed answers",
     "no_citation": "it cited no evidence line",
     "bad_citation": "it cited a number that is not an evidence line",
+    "bad_fit": "its fit was not a whole number from 0 to 100",
 }
 
 
@@ -200,8 +212,13 @@ def build_messages(q: Qualify, s: Subject) -> list[dict]:
     user.append(f"name: {s.name}")
     user.extend(f"[{i}] {line}" for i, line in enumerate(s.lines, 1))
     user.append(BLOCK_CLOSE)
-    return [{"role": "system", "content": SYSTEM.format(subject=q.subject, open=BLOCK_OPEN, close=BLOCK_CLOSE)},
-            {"role": "user", "content": "\n".join(user)}]
+    return [{"role": "system", "content": system_text(q)}, {"role": "user", "content": "\n".join(user)}]
+
+
+def system_text(q: Qualify) -> str:
+    if q.rank:
+        return SYSTEM_RANK.format(subject=q.subject, open=BLOCK_OPEN, close=BLOCK_CLOSE, positive=q.positive)
+    return SYSTEM.format(subject=q.subject, open=BLOCK_OPEN, close=BLOCK_CLOSE)
 
 
 def retry_message(problem: str, q: Qualify, s: Subject) -> dict:
@@ -209,15 +226,19 @@ def retry_message(problem: str, q: Qualify, s: Subject) -> dict:
     return {"role": "user", "content": (
         f"Your last reply could not be used: {RETRY_HINTS.get(problem, 'it did not follow the shape')}. "
         f"Reply again with the JSON object only. The label must be one of: {', '.join(q.labels)}. "
-        f"Cite at least one evidence line by its number, between 1 and {len(s.lines)}.")}
+        f"Cite at least one evidence line by its number, between 1 and {len(s.lines)}."
+        + (" Give fit as a whole number from 0 to 100." if q.rank else ""))}
 
 
 def response_format(q: Qualify) -> dict:
+    """The reply's JSON schema for servers that enforce one. fit's range is checked by ``ground``, not here: not
+    every server's strict mode takes minimum and maximum."""
+    props: dict = {"label": {"type": "string", "enum": list(q.labels)}}
+    if q.rank:
+        props["fit"] = {"type": "integer"}
+    props |= {"evidence": {"type": "array", "items": {"type": "integer"}}, "reason": {"type": "string"}}
     return {"type": "json_schema", "json_schema": {"name": "qualification", "strict": True, "schema": {
-        "type": "object", "additionalProperties": False, "required": ["label", "evidence", "reason"],
-        "properties": {"label": {"type": "string", "enum": list(q.labels)},
-                       "evidence": {"type": "array", "items": {"type": "integer"}},
-                       "reason": {"type": "string"}}}}}
+        "type": "object", "additionalProperties": False, "required": list(props), "properties": props}}}
 
 
 def prompt_hash(q: Qualify) -> str:
@@ -225,6 +246,8 @@ def prompt_hash(q: Qualify) -> str:
     spec = {"system": SYSTEM, "question": q.question, "subject": q.subject, "must": list(q.must),
             "must_not": list(q.must_not), "labels": list(q.labels), "schema": SCHEMA_ID, "lines": MAX_LINES,
             "line_chars": MAX_LINE_CHARS, "reply_tokens": MAX_REPLY_TOKENS, "attrs": EVIDENCE_ATTRS}
+    if q.rank:  # added only in rank mode, so a P0 hash is the one it always was
+        spec |= {"system": SYSTEM_RANK, "schema": RANK_SCHEMA_ID, "rank": True}
     return hashlib.sha256(j(spec).encode("utf-8")).hexdigest()[:16]
 
 
@@ -235,13 +258,15 @@ class Answer:
     cited: tuple[int, ...]
     reason: str | None = None
     note: str | None = None  # why a reason was dropped
+    fit: int | None = None   # rank mode only: 0..100, None when the reply gave no usable one
 
 
 _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, linear on long blank runs
 
 
-def parse_reply(text: str, now: float | None = None) -> Answer | str:
-    """The Answer in a model's reply, or the code of what is wrong with it."""
+def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> Answer | str:
+    """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
+    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name."""
     body = _FENCE.sub("", (text or "").strip()).strip()
     start, end = body.find("{"), body.rfind("}")
     if start < 0 or end <= start:
@@ -254,7 +279,7 @@ def parse_reply(text: str, now: float | None = None) -> Answer | str:
         return "not_json"
     if isinstance(data.get("label"), str):
         data["label"] = data["label"].strip().lower()
-    p = project(data, get_schema(SCHEMA_ID), now)
+    p = project(data, get_schema(RANK_SCHEMA_ID if rank else SCHEMA_ID), now)
     if not p.rows:
         return "bad_shape"
     row = p.rows[0]
@@ -268,7 +293,8 @@ def parse_reply(text: str, now: float | None = None) -> Answer | str:
         reason, note = None, "reason_dropped:" + ",".join(row.get("_taint") or ())
     elif reason:
         reason = redact(reason).text
-    return Answer(label=row["label"], cited=tuple(dict.fromkeys(cited)), reason=reason or None, note=note)
+    return Answer(label=row["label"], cited=tuple(dict.fromkeys(cited)), reason=reason or None, note=note,
+                  fit=row.get("fit") if rank else None)
 
 
 def ground(a: Answer, q: Qualify, s: Subject) -> str | None:
@@ -279,6 +305,8 @@ def ground(a: Answer, q: Qualify, s: Subject) -> str | None:
         return "no_citation"
     if any(n < 1 or n > len(s.lines) for n in a.cited):
         return "bad_citation"
+    if q.rank and (a.fit is None or not 0 <= a.fit <= 100):
+        return "bad_fit"
     return None
 
 
@@ -350,7 +378,7 @@ class RunReport:
 async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float]) -> dict:
     """Ask about one subject, with one retry. Returns the row to store. A fatal LLMError passes through."""
     msgs = build_messages(q, s)
-    out: dict = {"subject": s, "status": "failed", "label": None, "cited": (), "reason": None, "error": None,
+    out: dict = {"subject": s, "status": "failed", "label": None, "fit": None, "cited": (), "reason": None, "error": None,
                  "attempts": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0, "latency_ms": 0}
     problem: str | None = None
     for attempt in (1, 2):
@@ -369,10 +397,11 @@ async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: in
         out["output_tokens"] += reply.output_tokens
         out["usd"] += reply.usd
         out["latency_ms"] += reply.latency_ms
-        parsed = parse_reply(reply.text, now())
+        parsed = parse_reply(reply.text, now(), rank=q.rank)
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
         if problem is None and isinstance(parsed, Answer):  # problem is None only for an Answer: a str reply is its own problem
-            out.update(status="ok", label=parsed.label, cited=parsed.cited, reason=parsed.reason, error=parsed.note)
+            out.update(status="ok", label=parsed.label, fit=parsed.fit, cited=parsed.cited, reason=parsed.reason,
+                       error=parsed.note)
             return out
     out["error"] = problem
     return out
@@ -382,9 +411,9 @@ def _store(conn: sqlite3.Connection, run_id: int, p: Plan, r: dict, now: float) 
     s: Subject = r["subject"]
     conn.execute(
         """INSERT INTO qualifications(run_id, profile, subject_key, subject_name, model, prompt_hash, evidence_hash, status,
-               label, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, latency_ms, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (run_id, p.profile, s.key, s.name, p.slot.model, p.prompt_hash, s.evidence_hash, r["status"], r["label"],
+               label, fit, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, latency_ms, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (run_id, p.profile, s.key, s.name, p.slot.model, p.prompt_hash, s.evidence_hash, r["status"], r["label"], r.get("fit"),
          j(list(r["cited"])), j(list(s.item_ids)), r["reason"], r["error"], r["attempts"], r["input_tokens"],
          r["output_tokens"], r["usd"], r["latency_ms"], now))
 
