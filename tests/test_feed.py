@@ -271,6 +271,58 @@ def test_a_tainted_entry_offers_no_candidate_host():
     assert len(res.items) == 1 and res.items[0].tainted and res.candidates == []
 
 
+# --- end to end through the Scheduler, no network -----------------------------------------------------
+ATOM_URL = "https://releases.example.org/feed.atom"
+ATOM_TYPE = {"Content-Type": "application/atom+xml"}
+
+
+def _run_config(home):
+    from tests.conftest import trust, write_config
+    write_config(home, {"site-feeds": {"adapter": "feed", "params": {"feeds": [FEED, ATOM_URL]},
+                                       "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}})
+
+
+def _routes(rss_body=None):
+    return {("blog.example.com", "/robots.txt"): {"status": 404, "body": ""},
+            ("releases.example.org", "/robots.txt"): {"status": 404, "body": ""},
+            ("blog.example.com", "/feed.xml"): {"body": rss_body or load_sample("feed/rss.xml"), "headers": RSS_TYPE, "etag": '"r1"'},
+            ("releases.example.org", "/feed.atom"): {"body": load_sample("feed/atom.xml"), "headers": ATOM_TYPE}}  # no ETag: content hash decides
+
+
+def test_two_ticks_store_the_entries_once_and_touch_only_the_listed_hosts(home):
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    env = Env(home, _routes())
+    (first,) = env.run_once()
+    assert first.fetched == 2 and first.changed == 2 and first.errors == 0 and first.refused == 0
+    stored = rows(env.conn, "SELECT kind, title, url, text, tainted FROM items ORDER BY title")
+    assert len(stored) == 5 and {r["kind"] for r in stored} == {"news"} and not any(r["tainted"] for r in stored)
+    assert "Version 2.1 is out" in [r["title"] for r in stored]
+    assert env.seen.hosts() == {"blog.example.com", "releases.example.org"}  # the partner link in an entry was never asked
+    cands = rows(env.conn, "SELECT host, found_in_source FROM candidates")
+    assert [(c["host"], c["found_in_source"]) for c in cands] == [("partner.example.org", "site-feeds")]
+    assert env.source("site-feeds")["health"] == "ok"
+    # a second tick with unchanged bodies (a 304 for one feed, an identical body for the other) stores nothing new
+    env.clock.advance(2 * 86400)
+    (second,) = env.run_once()
+    assert second.fetched == 2 and second.unchanged == 2 and second.changed == 0 and second.errors == 0
+    assert len(rows(env.conn, "SELECT id FROM items")) == 5
+    assert env.seen.hosts() == {"blog.example.com", "releases.example.org"}
+
+
+def test_a_feed_that_declares_a_doctype_is_quarantined_and_stores_nothing(home):
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    env = Env(home, _routes(load_sample("feed/billion_laughs.xml")))
+    (report,) = env.run_once()
+    assert rows(env.conn, "SELECT title FROM items WHERE title LIKE 'Opening%' OR title LIKE 'lol%'") == []
+    q = rows(env.conn, "SELECT detector_codes, action FROM quarantine WHERE source='site-feeds'")
+    assert q and any("xml_doctype" in r["detector_codes"] for r in q) and report.errors + report.changed >= 1
+    assert sorted(t["title"] for t in rows(env.conn, "SELECT title FROM items")) == ["Version 2.0.3", "Version 2.1 is out"]  # the Atom feed still lands
+
+
 def test_a_refused_body_is_a_structure_finding_for_the_quarantine_path():
     from ninshubur.adapters.base import Fetched, get_adapter
     from tests.conftest import NOW
