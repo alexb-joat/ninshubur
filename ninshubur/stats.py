@@ -10,6 +10,9 @@ Standard library only. Every interval that resamples is seeded, so a report repr
   The paired form resamples the same rows for both raters, so it compares two models on the same subjects.
 - ``mcnemar_exact``: whether two paired raters disagree in one direction more than the other (two-sided
   exact binomial test on the discordant counts).
+- ``average_precision``, ``expected_ap_random`` and ``recall_at_fraction``: how well a score (a rater's 0-100
+  ``fit``) puts the positive rows first. Tied scores are ordered with the positives last, so a tie never helps.
+  ``bootstrap_scores`` is ``bootstrap`` for a statistic of (labels, scores).
 """
 from __future__ import annotations
 
@@ -24,6 +27,8 @@ SEED = 7
 
 Labels = Sequence[str]
 Stat = Callable[[Labels, Labels], float]
+Scores = Sequence[float]
+ScoreStat = Callable[[Labels, Scores], float]
 
 
 def wilson(k: int, n: int, z: float = Z95) -> tuple[float, float]:
@@ -161,3 +166,74 @@ def paired_bootstrap_diff(truth: Labels, x: Labels, y: Labels, stat: Stat, *, re
         vals.append(stat(t, [x[i] for i in idx]) - stat(t, [y[i] for i in idx]))
     lo, hi = _percentile(vals, level)
     return point, lo, hi
+
+
+# --- ranking ---------------------------------------------------------------------------------------
+def _ranked(truth: Labels, scores: Scores, positive: str) -> list[bool]:
+    """Whether each place in the ranking holds a positive row, best score first; among equal scores the rest come
+    before the positives, so ties are counted against the ranker."""
+    if len(truth) != len(scores):
+        raise ValueError(f"labels and scores differ in length ({len(truth)} and {len(scores)})")
+    if not truth:
+        raise ValueError("no rows to rank")
+    return [t == positive for _, t in sorted(zip(scores, truth, strict=True), key=lambda x: (-x[0], x[1] == positive))]
+
+
+def average_precision(truth: Labels, scores: Scores, positive: str) -> float | None:
+    """Mean, over the positive rows, of the share of positives among the rows ranked at or above each one.
+
+    1.0 when every positive comes first. None when no row is positive (nothing to find)."""
+    hits, total = 0, 0.0
+    for k, pos in enumerate(_ranked(truth, scores, positive), 1):
+        if pos:
+            hits += 1
+            total += hits / k
+    return total / hits if hits else None
+
+
+def expected_ap_random(n: int, r: int) -> float:
+    """The exact mean average precision of a uniformly random order of n rows with r positives.
+
+    A positive at place k has, on average, 1 + (k - 1)(r - 1)/(n - 1) positives at or above it, so the mean is
+    (1/n) * (H_n + (r - 1)/(n - 1) * (n - H_n)), H_n being the n-th harmonic number. It is r/n only for large n:
+    for n = 100 and r = 20 it is about 0.23, not 0.20."""
+    if not 1 <= r <= n:
+        raise ValueError(f"expected_ap_random: r={r} is outside 1..{n}")
+    if n == 1:
+        return 1.0
+    h = sum(1 / k for k in range(1, n + 1))
+    return (h + (r - 1) / (n - 1) * (n - h)) / n
+
+
+def top_count(n: int, frac: float) -> int:
+    """How many rows the top ``frac`` of n holds: n * frac rounded half up, at least 1."""
+    if not 0 < frac <= 1:
+        raise ValueError(f"frac={frac} is outside (0, 1]")
+    return max(1, math.floor(n * frac + 0.5))
+
+
+def recall_at_fraction(truth: Labels, scores: Scores, positive: str, frac: float = 0.2) -> float | None:
+    """Share of the positive rows that rank in the top ``frac`` (``top_count`` rows; ties against the ranker).
+    A random order gets top_count(n, frac) / n on average. None when no row is positive."""
+    ranked = _ranked(truth, scores, positive)
+    hits = sum(ranked)
+    return sum(ranked[:top_count(len(ranked), frac)]) / hits if hits else None
+
+
+def score_stat(fn: Callable[..., float | None], *args) -> ScoreStat:
+    """A ranking statistic as a ``bootstrap_scores`` statistic: NaN where it is undefined, so that resample drops."""
+    def stat(t: Labels, s: Scores) -> float:
+        v = fn(t, s, *args)
+        return float("nan") if v is None else v
+    return stat
+
+
+def bootstrap_scores(truth: Labels, scores: Scores, stat: ScoreStat, *, reps: int = REPS, seed: int = SEED,
+                     level: float = 0.95) -> tuple[float, float]:
+    """Percentile interval of ``stat(truth, scores)`` over row resamples (the rows ``bootstrap`` would draw)."""
+    if len(truth) != len(scores):
+        raise ValueError(f"labels and scores differ in length ({len(truth)} and {len(scores)})")
+    if not truth:
+        raise ValueError("no rows to rank")
+    vals = [stat([truth[i] for i in idx], [scores[i] for i in idx]) for idx in _draws(len(truth), reps, seed)]
+    return _percentile(vals, level)

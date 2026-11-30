@@ -111,3 +111,83 @@ def test_f1_bootstrap_is_seeded_and_brackets_the_point():
     assert S.bootstrap(a, a, S.f1_stat("yes"), reps=200) == (1.0, 1.0)  # every resample of a perfect rater
     lo, hi = S.bootstrap(a, ["no"] * 50, S.f1_stat("yes"), reps=200)    # undefined in every resample
     assert math.isnan(lo) and math.isnan(hi)
+
+
+# -- ranking ----------------------------------------------------------------------------------------
+def test_average_precision_hand_values():
+    # order (best first): yes, no, yes, no, no. Positives at places 1 and 3: (1/1 + 2/3) / 2 = 5/6
+    truth = ["yes", "no", "yes", "no", "no"]
+    assert S.average_precision(truth, [90, 70, 60, 40, 10], "yes") == pytest.approx(5 / 6)
+    # every positive first: 1.0; every positive last (places 4 and 5): (1/4 + 2/5) / 2 = 0.325
+    assert S.average_precision(truth, [90, 10, 80, 20, 30], "yes") == pytest.approx(1.0)
+    assert S.average_precision(truth, [0, 50, 1, 60, 70], "yes") == pytest.approx(0.325)
+    # labels other than the positive one ("unsure", "failed") are all "not positive"
+    assert S.average_precision(["yes", "unsure", "failed"], [1, 3, 2], "yes") == pytest.approx(1 / 3)
+    assert S.average_precision(["no", "no"], [1, 2], "yes") is None
+
+
+def test_ties_count_against_the_ranker():
+    # all four rows tie: the two negatives go first, so positives sit at places 3 and 4: (1/3 + 2/4) / 2 = 5/12
+    truth = ["yes", "no", "yes", "no"]
+    assert S.average_precision(truth, [50, 50, 50, 50], "yes") == pytest.approx(5 / 12)
+    # a tie at the top between one yes and one no: no first, yes at place 2 (1/2); the other yes alone at 3 (2/3)
+    assert S.average_precision(truth, [80, 80, 60, 10], "yes") == pytest.approx((1 / 2 + 2 / 3) / 2)
+    # top 20% of 4 rows is 1 row (0.8 rounds to 1); that row is the tied "no", so recall is 0
+    assert S.recall_at_fraction(truth, [80, 80, 60, 10], "yes") == 0.0
+
+
+def test_recall_in_the_top_fifth_hand_values():
+    # 10 rows, top 20% = 2 rows (scores 95 and 90): one of the three positives is there, so 1/3
+    truth = ["no", "yes", "no", "no", "yes", "no", "no", "yes", "no", "no"]
+    scores = [95, 90, 80, 70, 60, 50, 40, 30, 20, 10]
+    assert S.recall_at_fraction(truth, scores, "yes") == pytest.approx(1 / 3)
+    assert S.recall_at_fraction(truth, scores, "yes", frac=0.5) == pytest.approx(2 / 3)
+    assert S.top_count(100, 0.2) == 20 and S.top_count(7, 0.2) == 1 and S.top_count(3, 0.2) == 1 and S.top_count(13, 0.2) == 3
+    assert S.recall_at_fraction(["no"], [1], "yes") is None
+    with pytest.raises(ValueError):
+        S.top_count(10, 0)
+
+
+def test_random_order_ap_is_exact():
+    # every way of placing r positives among n places, averaged: equal to the closed form
+    from itertools import combinations
+    for n, r in ((1, 1), (2, 1), (5, 2), (6, 3), (7, 7), (8, 1)):
+        aps = []
+        for places in combinations(range(n), r):
+            truth = ["yes" if i in places else "no" for i in range(n)]
+            aps.append(S.average_precision(truth, [n - i for i in range(n)], "yes"))
+        assert S.expected_ap_random(n, r) == pytest.approx(sum(aps) / len(aps), abs=1e-12), (n, r)
+    assert S.expected_ap_random(100, 20) == pytest.approx(0.23384, abs=1e-5)  # not r/n = 0.20
+    with pytest.raises(ValueError):
+        S.expected_ap_random(5, 0)
+
+
+def test_random_order_ap_matches_200000_shuffles():
+    import random
+    rnd = random.Random(11)
+    n, r = 20, 5
+    order = ["yes"] * r + ["no"] * (n - r)
+    scores = list(range(n, 0, -1))
+    total = 0.0
+    for _ in range(200_000):
+        rnd.shuffle(order)
+        hits, ap = 0, 0.0
+        for k, t in enumerate(order, 1):
+            if t == "yes":
+                hits += 1
+                ap += hits / k
+        total += ap / r
+    assert S.average_precision(order, scores, "yes") == pytest.approx(ap / r)  # the loop above is average_precision
+    assert abs(total / 200_000 - S.expected_ap_random(n, r)) < 0.002
+
+
+def test_bootstrap_scores_is_seeded_and_drops_resamples_without_positives():
+    truth = ["yes", "no", "no", "no", "yes", "no"]
+    scores = [90, 80, 20, 30, 70, 10]
+    stat = S.score_stat(S.average_precision, "yes")
+    a = S.bootstrap_scores(truth, scores, stat, reps=500)
+    assert a == S.bootstrap_scores(truth, scores, stat, reps=500)
+    assert 0 < a[0] <= S.average_precision(truth, scores, "yes") <= a[1] <= 1
+    assert all(math.isnan(x) for x in S.bootstrap_scores(["no"] * 3, [1, 2, 3], stat, reps=50))
+    with pytest.raises(ValueError):
+        S.bootstrap_scores(truth, scores[:-1], stat)
