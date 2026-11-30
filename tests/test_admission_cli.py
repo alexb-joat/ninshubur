@@ -14,7 +14,7 @@ def cli(home, capsys, monkeypatch):
     from ninshubur.__main__ import App, main
     from ninshubur.fetch import Fetcher
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
-    write_config(home)
+    write_config(home, admit=False)  # these tests are about the records: none to start with
     clock = _Clock()
     routes = dict(SAMPLE_ROUTES)
 
@@ -62,7 +62,7 @@ def test_a_refused_sources_test_writes_no_record(cli, home):
 def test_test_all_tests_each_enabled_source_one_line_each_and_exits_1_when_any_is_refused(cli, home):
     sources = {k: DEFAULT_SOURCES[k] for k in ("confs", "acme-jobs", "claude-status")}
     sources["paused"] = {**DEFAULT_SOURCES["acme-jobs"], "enabled": False}
-    write_config(home, sources)
+    write_config(home, sources, admit=False)
     code, out = cli("sources", "test", "--all")
     assert code == 0, out
     lines = out.strip().splitlines()

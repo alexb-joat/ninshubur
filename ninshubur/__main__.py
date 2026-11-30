@@ -185,6 +185,8 @@ def cmd_check(args, app: App) -> int:
             continue
         due = src.review_due_at()
         flag = "REVIEW OVERDUE" if due is not None and due <= now else f"review due {app.day(due)}"
+        if src.enabled and admission.current(app.conn, src) is None:  # a warning, like an overdue review: it does not fail the check
+            flag += f"  NOT ADMITTED: run `ninshubur sources test {src.name}`"
         if src.schema_id not in spec.schemas and src.schema_id != spec.schema:
             print(f"  source {src.name}: schema {src.schema_id} is not one of {spec.schemas}")
             bad += 1
@@ -404,6 +406,8 @@ def cmd_lookup(args, app: App) -> int:
     report, collected = asyncio.run(app.scheduler.crawl_event(srcs[0].name, dict(ev), dry_run=args.dry_run))
     print(f"fetched {report.fetched} refused {report.refused} errors {report.errors} | "
           f"stored {report.stored} dropped {report.dropped} held {report.held} | {report.note}".rstrip(" |"))
+    if report.unadmitted:
+        return 2
     for plan, f, parsed in collected:
         it = parsed.items[0] if parsed.items else None
         a = it.attrs if it else {}
@@ -441,6 +445,10 @@ def cmd_status(args, app: App) -> int:
         reason = f"  ({src['health_reason']})" if src["health_reason"] and src["health"] != "ok" else ""
         print(f"  {src['name']:<20} {src['adapter']:<12} T{src['tier']} rep {src['reputation']:.2f} {health_label(src):<20} "
               f"next {app.local(src['next_due_at']):<16} review {app.day(due)}{reason}")
+    waiting = [n for n, c in app.cfg.sources.items() if c.enabled and admission.current(app.conn, c) is None]
+    if waiting:
+        print(f"not admitted (no current admission record, not fetched): {', '.join(waiting)}; "
+              "run `ninshubur sources test --all`")
     print(f"items held {s['items_held']}, tainted {s['items_tainted']}; quarantine rows (7 d) {s['quarantine_7d']}; "
           f"new candidates {s['candidates_new']}")
     print("suggestions: " + (", ".join(f"{k} {v}" for k, v in sorted(s["suggestions"].items())) or "none"))

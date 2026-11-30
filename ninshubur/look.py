@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import control
+from . import admission, control
 from .adapters.base import get_adapter
 from .db import connect_readonly, migrate, one, uj
 from .erase import Forgotten
@@ -108,6 +108,8 @@ def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, 
     due = src.review_due_at()
     if due is not None and due <= now:
         return refuse("review_overdue", f"{name}'s trust review is overdue: renew reviewed_at in its trust block")
+    if admission.current(conn, src) is None:
+        return refuse("no_admission", admission.refusal(name))
     if pf.next_allowed is not None and pf.next_allowed > now:
         return refuse("rate_limit", f"{name} was looked at {_ago(now - pf.last_look)} ago; one look per source per "
                                     f"{LOOK_EVERY_S // 60} min, the next in {_minutes(pf.next_allowed - now)}")

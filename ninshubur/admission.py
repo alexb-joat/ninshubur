@@ -73,7 +73,10 @@ def write(conn: sqlite3.Connection, src: SourceConfig, checks: Iterable[Any], *,
 
 
 def latest(conn: sqlite3.Connection, name: str) -> Record | None:
-    row = one(conn, "SELECT * FROM admissions WHERE source=? ORDER BY admitted_at DESC, rowid DESC LIMIT 1", (name,))
+    try:
+        row = one(conn, "SELECT * FROM admissions WHERE source=? ORDER BY admitted_at DESC, rowid DESC LIMIT 1", (name,))
+    except sqlite3.OperationalError:  # a database from before this version that nothing has migrated yet (Look reads it read-only)
+        return None
     if row is None:
         return None
     return Record(row["source"], row["record_hash"], row["adapter"], row["reviewer"], row["admitted_at"],

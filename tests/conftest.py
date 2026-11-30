@@ -156,12 +156,36 @@ def page(name: str, status: int = 200) -> dict:
     return {"body": (root / name).read_bytes(), "headers": {"Content-Type": "text/html; charset=utf-8"}, "status": status}
 
 
-def write_config(home: Path, sources: dict | None = None, extra: dict | None = None) -> Path:
+def admit_sources(conn, cfg, how: str = "test fixture") -> None:
+    """Give every source in ``cfg`` an admission record that fits it, as if `sources test` had passed. A source that
+    already has a current record is left alone. The one place the tests do this."""
+    from ninshubur import admission
+    for src in cfg.sources.values():
+        if admission.current(conn, src) is None:
+            admission.write(conn, src, [], how=how, now=NOW)
+
+
+def write_config(home: Path, sources: dict | None = None, extra: dict | None = None, admit: bool = True) -> Path:
+    """Write ``home``/config.yaml. With ``admit`` (the default) every source in it also gets an admission record, so a test
+    that is not about admission can fetch; ``admit=False`` leaves them unrecorded."""
     import yaml
     cfg = {"sources": sources if sources is not None else DEFAULT_SOURCES}
     cfg.update(extra or {})
     p = home / "config.yaml"
     p.write_text(yaml.safe_dump(cfg))
+    if admit and cfg["sources"]:  # no sources, nothing to admit, and no database made
+        from ninshubur.config import ConfigError, load_config
+        from ninshubur.db import connect
+        from ninshubur.policy import Policy
+        try:
+            loaded = load_config(home, policy=Policy.load(home), quiet_overlay=True)
+        except ConfigError:  # a test of a broken config: nothing to admit, the test expects the error
+            return p
+        conn = connect(home)
+        try:
+            admit_sources(conn, loaded)
+        finally:
+            conn.close()
     return p
 
 
@@ -219,7 +243,7 @@ def public_resolver(host: str) -> list[str]:
 
 
 class Env:
-    def __init__(self, home: Path, routes: dict, clock=None):
+    def __init__(self, home: Path, routes: dict, clock=None, admit: bool = True):
         import random
 
         from ninshubur.config import load_config
@@ -235,6 +259,8 @@ class Env:
         self.policy = Policy.load(home)
         self.cfg = load_config(home, policy=self.policy)
         self.conn = connect(home)
+        if admit:
+            admit_sources(self.conn, self.cfg)
         self.fetcher = Fetcher(self.conn, self.policy, self.cfg, home, transport=make_transport(routes, self.seen),
                                sleep=self.clock.sleep, now=self.clock.now, resolve=public_resolver)
         self.ingestor = Ingestor(self.conn, self.policy, self.cfg, home, now=self.clock.now)

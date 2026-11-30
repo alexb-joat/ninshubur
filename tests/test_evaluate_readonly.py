@@ -72,6 +72,7 @@ def test_a_database_another_connection_holds_open_is_neither_blocked_nor_changed
 
 def test_no_database_still_scores_a_rater_file_and_creates_none(cli, home, sheet):  # noqa: F811
     path = db_path(home)
+    path.unlink(missing_ok=True)  # the fixture's config.yaml wrote its sources' admission records; this test starts with no database
     assert not path.exists()
     rater = copy_with(home, sheet, RATER)
     code, out = cli("evaluate", "--sheet", str(sheet), "--no-save", "--reps", "200", "--rater", f"{rater}=second")

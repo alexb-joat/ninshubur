@@ -129,7 +129,11 @@ def test_look_robots_refusal_is_shown_as_a_step(home):
     assert robots["verdict"] == "refused" and "disallows /v1/boards/acme/jobs" in robots["reason"]
     assert got[-1]["step"] == "done" and got[-1]["verdict"] == "refused"
     assert [c[1] for c in seen.calls] == ["/robots.txt"]  # the page itself was never asked for
-    assert not (home / "ninshubur.db").exists()  # no database was made, and the robots answer was not stored
+    # the database holds only the source's admission record (a look needs one): the robots answer was not stored
+    conn = sqlite3.connect(home / "ninshubur.db")
+    assert conn.execute("SELECT COUNT(*) FROM robots").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM fetch_state").fetchone()[0] == 0
+    conn.close()
     lines = (home / "logs" / "fetch.jsonl").read_text().splitlines()  # a refused look counts once, like any look
     assert len(lines) == 1 and json.loads(lines[0])["look"] is True and json.loads(lines[0])["error"] == "refused:robots_disallow"
 

@@ -23,7 +23,7 @@ def no_network(monkeypatch):
 @pytest.fixture
 def cli(home, capsys, monkeypatch):
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
-    write_config(home)
+    write_config(home, admit=False)  # the explorer never opens main's database
     write_profiles(home)
 
     def call(*args: str) -> tuple[int, str]:

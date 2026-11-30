@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import control, lockfile
+from . import admission, control, lockfile
 from .adapters.base import Adapter, FetchPlan, get_adapter
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
@@ -42,6 +42,7 @@ class RunReport:
     next_due_at: float = 0.0
     note: str = ""
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
+    unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
 
     @property
     def stored(self) -> int:
@@ -95,6 +96,7 @@ class Scheduler:
         self.adapters: dict[str, Adapter] = {}
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
+        self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._config_stamp = self._stamp()
 
     def adapter(self, name: str) -> Adapter:
@@ -230,6 +232,19 @@ class Scheduler:
                 out.append(row)
         return out
 
+    def admission_refusal(self, src: SourceConfig) -> str | None:
+        """Why ``src`` may not be fetched for want of a current admission record, or None. The one gate every
+        configured-source fetch of the scheduler (daemon, ``run``, ``lookup``) goes through; the first refusal of a source
+        is written to policy.jsonl, then it stays quiet until the source has been admitted again."""
+        if admission.current(self.conn, src) is not None:
+            self._unadmitted.discard(src.name)
+            return None
+        why = admission.refusal(src.name)
+        if src.name not in self._unadmitted:
+            self._unadmitted.add(src.name)
+            self.ingestor.policy_log.write({"event": "source_not_admitted", "source": src.name, "detail": why})
+        return why
+
     # -- one source -----------------------------------------------------------------------------
     async def run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
         token = current_source.set(name)
@@ -238,8 +253,9 @@ class Scheduler:
         finally:
             current_source.reset(token)
         if HUB.on:
-            HUB.emit("done", source=name, verdict="stopped" if report.stopped else "refused" if report.note.startswith("not fetchable")
-                     else "ok", reason=report.note or None, fetched=report.fetched, changed=report.changed,
+            HUB.emit("done", source=name, verdict="stopped" if report.stopped
+                     else "refused" if report.unadmitted or report.note.startswith("not fetchable") else "ok",
+                     reason=report.note or None, fetched=report.fetched, changed=report.changed,
                      unchanged=report.unchanged, refused=report.refused, errors=report.errors, stored=report.stored,
                      held=report.held, dropped=report.dropped, health=report.health, next_due_at=report.next_due_at or None)
         return report
@@ -253,6 +269,9 @@ class Scheduler:
         now = self.now()
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            return report
+        if (why := self.admission_refusal(src)) is not None:
+            report.note, report.unadmitted, report.next_due_at = why, True, float(row["next_due_at"])
             return report
         state = uj(row["state"])
         extra_hosts: set[str] = set()
@@ -380,6 +399,9 @@ class Scheduler:
         state = uj(row["state"])
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            return report, []
+        if (why := self.admission_refusal(src)) is not None:
+            report.note, report.unadmitted = why, True
             return report, []
         plan = FetchPlan(url=event["url"], key=f"event_sites:{event['uid']}:home", max_bytes=2_000_000,
                          expected_content_type="text/html", purpose=f"event homepage: {event.get('title', '')[:60]}")
