@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET  # noqa: S405 - nothing reaches the parser before refuse_before_parsing() has passed it
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
 
 from ..detectors import Finding
+from .htmltree import DROP
 
 MAX_ELEMENTS = 50_000  # "<" characters in the body, an upper bound on elements, comments and CDATA sections
 MAX_DEPTH = 24         # real feeds nest 4 to 8 deep (rss > channel > item > ...)
@@ -65,4 +68,123 @@ def parse_xml(body: bytes, max_bytes: int) -> tuple[ET.Element | None, Finding |
             return None, Finding("high", "xml_too_deep", f"over {MAX_DEPTH} levels")
         stack.extend((c, d + 1) for c in el)
     return root, None
+
+
+# --- rows ---------------------------------------------------------------------------------------
+ATOM = "{http://www.w3.org/2005/Atom}"
+MAX_ENTRIES_READ = 2_000  # entries turned into rows; the schema's max_items then flags anything over its own, lower cap
+MAX_RAW_TEXT = 20_000     # characters of one element looked at before the schema's own, much lower, caps
+_BREAKS = frozenset({"p", "div", "li", "br", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "ul", "ol", "table"})
+
+
+@dataclass
+class FeedRead:
+    rows: list[dict] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+    format: str = ""  # "rss" | "atom" | ""
+
+
+class _Reducer(HTMLParser):
+    """Summary HTML to plain text, in document order; script, style and the other DROP elements are discarded.
+    (``htmltree.Node.text`` is not used: it lists a node's own text before its children's, which scrambles a
+    sentence with inline markup.) Nothing is normalised here: hidden characters stay visible to the schema's
+    detectors."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0  # depth inside a dropped element
+
+    def handle_starttag(self, tag, attrs):
+        if tag in DROP:
+            self.skip += 1
+        elif not self.skip and tag in _BREAKS:
+            self.parts.append(" ")
+
+    def handle_startendtag(self, tag, attrs):  # <br/>, <svg/>: opens nothing that needs closing
+        if not self.skip and tag in _BREAKS:
+            self.parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in DROP:
+            self.skip = max(0, self.skip - 1)
+        elif not self.skip and tag in _BREAKS:
+            self.parts.append(" ")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_to_text(raw: str) -> str:
+    r = _Reducer()
+    try:
+        r.feed(raw[:MAX_RAW_TEXT])
+        r.close()
+    except Exception:  # noqa: BLE001, S110 - html.parser can raise on pathological input; what was read so far is kept
+        pass
+    return "".join(r.parts)
+
+
+def _text(el: ET.Element | None) -> str | None:
+    if el is None:
+        return None
+    t = "".join(el.itertext())[:MAX_RAW_TEXT].strip()
+    return t or None
+
+
+def _rss_rows(root: ET.Element) -> list[dict]:
+    rows: list[dict] = []
+    for item in root.findall("./channel/item")[:MAX_ENTRIES_READ]:
+        link = _text(item.find("link"))
+        rows.append({
+            "id": _text(item.find("guid")) or link,
+            "title": _text(item.find("title")),
+            "link": link,
+            "published": _text(item.find("pubDate")),
+            "summary": html_to_text(_text(item.find("description")) or "") or None,
+        })
+    return rows
+
+
+def _atom_link(entry: ET.Element) -> str | None:
+    for el in entry.findall(f"{ATOM}link"):
+        if el.get("rel", "alternate") == "alternate" and el.get("href"):
+            return el.get("href", "").strip()
+    return None
+
+
+def _atom_rows(root: ET.Element) -> list[dict]:
+    rows: list[dict] = []
+    for e in root.findall(f"{ATOM}entry")[:MAX_ENTRIES_READ]:
+        body = e.find(f"{ATOM}summary")
+        if body is None:
+            body = e.find(f"{ATOM}content")
+        rows.append({
+            "id": _text(e.find(f"{ATOM}id")),
+            "title": _text(e.find(f"{ATOM}title")),
+            "link": _atom_link(e),
+            "published": _text(e.find(f"{ATOM}published")),
+            "updated": _text(e.find(f"{ATOM}updated")),
+            "summary": html_to_text(_text(body) or "") or None,
+        })
+    return rows
+
+
+def read_feed(body: bytes, max_bytes: int) -> FeedRead:
+    """Rows (plain strings, nothing validated yet) from an RSS 2.0 or Atom 1.0 body, or a finding saying why not.
+    Only these fields are read: id, title, link, published, updated, summary. No author, no person field."""
+    out = FeedRead()
+    root, finding = parse_xml(body, max_bytes)
+    if finding:
+        out.findings.append(finding)
+        return out
+    if root.tag == "rss":
+        out.format, out.rows = "rss", _rss_rows(root)
+    elif root.tag == f"{ATOM}feed":
+        out.format, out.rows = "atom", _atom_rows(root)
+    else:
+        out.findings.append(Finding("high", "xml_not_a_feed", f"root element {root.tag[:60]!r}"))
+    out.rows = [{k: v for k, v in r.items() if v is not None} for r in out.rows]
+    return out
 
