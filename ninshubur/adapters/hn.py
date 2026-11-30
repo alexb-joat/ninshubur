@@ -32,6 +32,9 @@ FRESH_THREAD_S = 45 * 86400
 COMMENT_PAGE = 200    # Algolia hits per page, and hn_comment.v1's max_items
 MAX_COMMENT_PAGES = 5  # Sep–Nov 2026 hiring threads had 377–387 comments; 1,000 is the most read
 URL_IN_NAME = re.compile(r"\(\s*https?://[^)]*\)|https?://\S+")
+# A recruiter's post: "Jane Example | Talent Sourcer @ Acme | ..." names the poster first and the company after "@".
+# The "@" must stand alone (a space before it), so an address such as jobs@acme.example never matches.
+ROLE_AT = re.compile(r"^[^@|]{2,80}?\s@\s*([^@|]{2,80})$")
 HN_ITEM = "https://news.ycombinator.com/item?id="
 BASE = "https://hn.algolia.com/api/v1/search_by_date"
 COMPANY_SLUG = re.compile(r"[^a-z0-9]+")
@@ -154,11 +157,14 @@ def role_patterns(terms) -> list[tuple[str, re.Pattern]]:
 
 def company_of(text: str) -> str | None:
     """'Company | Role | Location | ...' convention of the hiring threads: the first segment, sanitised, with any
-    link in it removed ("Acme ( https://acme.example )" is Acme). Returns None when there is no pipe or the
+    link in it removed ("Acme ( https://acme.example )" is Acme). When the second segment reads "Role @ Company",
+    the first is the poster, not the company, and the name after "@" is taken instead. Returns None when there is no pipe or the
     segment looks like a sentence rather than a name."""
     if "|" not in text:
         return None
-    head = sanitize_str(text.split("|", 1)[0], 200)
+    parts = text.split("|", 2)
+    at = ROLE_AT.match((sanitize_str(parts[1].split("\n", 1)[0], 200) or "").strip())
+    head = sanitize_str(at.group(1) if at else parts[0], 200)
     head = sanitize_str(URL_IN_NAME.sub(" ", head), 80) if head else None
     if not head or len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")):
         return None

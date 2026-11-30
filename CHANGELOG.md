@@ -18,6 +18,7 @@ heading and its date.
 
 ### Fixed
 
+- A recruiter's "Who is hiring?" post that opens with their own name ("Jane Example | Talent Sourcer @ Acme | ...") is now Acme's, not a company named after the recruiter.
 - A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
 - A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
 

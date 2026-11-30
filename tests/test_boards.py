@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from ninshubur.adapters.base import FetchPlan, get_adapter
-from ninshubur.boards import OVERLAY, board_links, merge_watched, normalise, read_watched
+from ninshubur.boards import OVERLAY, board_links, merge_watched, names_board, normalise, read_watched
 from ninshubur.config import SourceConfig, load_config
 from ninshubur.db import rows
 from ninshubur.logs import read_jsonl
@@ -80,8 +80,21 @@ def test_store_boards_counts_each_page_once(home):
     assert store("hn", [("ashby", "zeta", "https://news.ycombinator.com/item?id=1", "Zeta")]) == 0  # same page again
     assert store("hn", [("ashby", "Zeta", "https://news.ycombinator.com/item?id=2", "Zeta Inc")]) == 1
     (row,) = rows(env.conn, "SELECT * FROM board_candidates")
-    assert (row["board"], row["company"], row["status"]) == ("Zeta", "Zeta Inc", "new")  # the first company named, kept
+    assert (row["board"], row["company"], row["status"]) == ("Zeta", "Zeta", "new")  # the page seen again filled it in
     assert rows(env.conn, "SELECT count(*) AS n FROM board_mentions")[0]["n"] == 2
+
+
+def test_a_company_that_names_the_board_replaces_a_poster_name(home):
+    write_config(home)
+    env = Env(home, dict(SAMPLE_ROUTES))
+    store = env.ingestor.store_boards
+    store("hn", [("ashby", "footprint", "https://news.ycombinator.com/item?id=1", "Jane Example")])
+    store("hn", [("ashby", "footprint", "https://news.ycombinator.com/item?id=2", "Footprint")])
+    store("hn", [("ashby", "footprint", "https://news.ycombinator.com/item?id=3", "Footprint Labs Holding")])
+    store("hn", [("ashby", "footprint", "https://news.ycombinator.com/item?id=4", "Someone Else")])
+    assert rows(env.conn, "SELECT company FROM board_candidates")[0]["company"] == "Footprint"  # first match, kept
+    assert names_board("K2 Space", "k2spacecorporation") and names_board("Close", "close")
+    assert not names_board("NYC", "norm-ai") and not names_board("AI", "ai") and not names_board(None, "acme")
 
 
 def test_board_candidates_are_never_fetched(home):

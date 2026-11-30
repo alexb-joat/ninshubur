@@ -277,6 +277,10 @@ def test_company_of():
     assert company_of("https://only-a-link.example | Remote") is None
     assert company_of("Acme Inc | SDR | Lisbon") == "Acme Inc"
     assert company_of("no pipes here") is None
+    # a recruiter's post names the poster first; the company follows "@" in the second segment
+    assert company_of("Jane Example | Talent Sourcer @ Acme | NYC (onsite)") == "Acme"
+    assert company_of("Jane Example | Talent Sourcer @ Acme\n\nAcme builds things | more") == "Acme"
+    assert company_of("Acme | jobs@acme.example | Remote") == "Acme"  # an address is not "@ Company"
     assert company_of("We are a small team looking for help with our sales process and more | SDR") is None
     assert company_of("Acme <b>Inc</b>​ | SDR") == "Acme Inc"
 

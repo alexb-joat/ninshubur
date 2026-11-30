@@ -62,6 +62,14 @@ def normalise(platform: str, board: str) -> str | None:
     return token
 
 
+def names_board(company: str | None, board: str) -> bool:
+    """Whether a company name and a board token look like the same name ("K2 Space" and ``k2spacecorporation``):
+    one is the start of the other once case and punctuation are dropped, and the shorter has 3 characters or more."""
+    a, b = (re.sub(r"[^a-z0-9]", "", s.lower()) for s in (company or "", board))
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= 3 and long_.startswith(short)
+
+
 def board_links(text: str) -> list[BoardRef]:
     """Every Greenhouse, Ashby or Lever board linked in ``text``, once each, in order of first appearance."""
     if not text:

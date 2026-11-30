@@ -18,6 +18,7 @@ from pathlib import Path
 
 from . import detectors
 from .adapters.base import AdapterSpec, Fetched, ParseResult
+from .boards import names_board
 from .config import Config, SourceConfig
 from .db import j, one, uj
 from .erase import Forgotten
@@ -384,14 +385,21 @@ class Ingestor:
         now = self.now()
         for platform, board, url, company in boards:
             if self.conn.execute("INSERT OR IGNORE INTO board_mentions(platform, board, url, seen_at) VALUES (?,?,?,?)",
-                                 (platform, board, url, now)).rowcount == 0:
+                                 (platform, board, url, now)).rowcount:
+                n += 1
+                self.conn.execute(
+                    """INSERT INTO board_candidates(platform, board, company, example_url, found_in_source, first_seen, last_seen)
+                       VALUES (?,?,?,?,?,?,?) ON CONFLICT(platform, board) DO UPDATE SET last_seen=excluded.last_seen,
+                       company=coalesce(board_candidates.company, excluded.company)""",
+                    (platform, board, company, url, source, now, now))
+            # The first company named sticks, unless a later page names one that matches the board and it doesn't
+            # (a recruiter's own name first, the company's own post later). A page seen again can still correct it.
+            if not (company and names_board(company, board)):
                 continue
-            n += 1
-            self.conn.execute(
-                """INSERT INTO board_candidates(platform, board, company, example_url, found_in_source, first_seen, last_seen)
-                   VALUES (?,?,?,?,?,?,?) ON CONFLICT(platform, board) DO UPDATE SET last_seen=excluded.last_seen,
-                   company=coalesce(board_candidates.company, excluded.company)""",
-                (platform, board, company, url, source, now, now))
+            had = one(self.conn, "SELECT id, company FROM board_candidates WHERE platform=? AND board=? COLLATE NOCASE",
+                      (platform, board))
+            if had and not names_board(had["company"], board):
+                self.conn.execute("UPDATE board_candidates SET company=? WHERE id=?", (company, had["id"]))
         return n
 
     def _snapshot(self, source: str, items: list[Item]) -> None:
