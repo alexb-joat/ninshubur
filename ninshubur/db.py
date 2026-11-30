@@ -142,6 +142,12 @@ SCHEMA: list[str] = [
     # The do-not-collect list written by ``ninshubur forget``: salted hashes of forgotten names, domains and keys
     # (erase.py). No name is stored; ingest skips an entity whose hash is here.
     """CREATE TABLE IF NOT EXISTS forgotten (mark TEXT PRIMARY KEY, type TEXT NOT NULL, at REAL NOT NULL)""",
+    # One row per passing admission checklist (admission.py): which source, a hash of what it was admitted on (adapter,
+    # trust block, host-naming params), who reviewed, the H1-H8 rows, and how ('sources test', 'sources add', 'demo').
+    """CREATE TABLE IF NOT EXISTS admissions (
+        source TEXT NOT NULL, record_hash TEXT NOT NULL, adapter TEXT NOT NULL, reviewer TEXT NOT NULL DEFAULT '',
+        admitted_at REAL NOT NULL, checks_json TEXT NOT NULL DEFAULT '[]', how TEXT NOT NULL, version TEXT NOT NULL DEFAULT '')""",
+    """CREATE INDEX IF NOT EXISTS admissions_source_at ON admissions(source, admitted_at)""",
 ]
 
 # (table, statement) pairs applied once each, in order, after SCHEMA. Add to the end only.
