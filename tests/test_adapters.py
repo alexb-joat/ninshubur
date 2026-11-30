@@ -205,14 +205,31 @@ def test_not_json_is_a_structure_finding():
     assert res.items == [] and [f.code for f in res.findings] == ["not_json"]
 
 
-@pytest.mark.parametrize("name", ["confs_tech", "greenhouse", "ashby", "hn", "statuspage"])
+EVENT_HOSTS = ("pycon.example.com", "summit.example.org")  # the hosts an admitted Tier 1 dataset lists, as the scheduler hands them over
+PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "anthropic", "year": 2026, "topics": ["general"],
+               "feeds": ["https://blog.example.com/feed.xml"]}
+
+
+@pytest.mark.parametrize("name", sorted(all_adapters()))
 def test_adapter_never_fetches_urls_from_content(name):
-    """Every follow-up URL must be built on the adapter's own hosts."""
+    """Every adapter in the registry plans fetches only on hosts that did not come from page content: its own fixed
+    hosts, the hosts the person wrote into this source's params (feed), or, for the one adapter with a named
+    exception, the event hosts the scheduler takes from an admitted dataset (event_sites; its same-site links are G17)."""
+    from ninshubur.adapters.base import source_hosts
+    from ninshubur.policy import host_of
     a = get_adapter(name)
-    src = SourceConfig(name=name, adapter=name, params={"host": "status.claude.com", "boards": ["acme"]})
-    for plan in a.plan(src, {}, NOW):
-        from ninshubur.policy import host_of
-        assert host_of(plan.url) in a.spec.hosts
+    src = SourceConfig(name=name, adapter=name, params=dict(PLAN_PARAMS))
+    state: dict = {}
+    allowed = set(a.spec.hosts) | set(source_hosts(a, src))
+    if a.spec.dynamic_hosts:  # event_sites: the one named exception
+        assert name == "event_sites", f"{name} is dynamic-host but has no named exception here"
+        state["events"] = [{"uid": f"e{i}", "url": f"https://{h}/", "title": "x", "start": NOW + 86400, "end": NOW + 2 * 86400}
+                           for i, h in enumerate(EVENT_HOSTS)]
+        allowed |= set(EVENT_HOSTS)
+    plans = a.plan(src, state, NOW)
+    assert plans, f"{name} planned nothing for these params, so this test would prove nothing"
+    for plan in plans:
+        assert host_of(plan.url) in allowed, f"{name} planned {plan.url}"
 
 
 def test_hn_who_is_hiring_threads_and_comments():
