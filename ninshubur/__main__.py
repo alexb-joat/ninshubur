@@ -688,19 +688,34 @@ def cmd_sources_add(args, app: App) -> int:
     except ConfigError as e:
         print(e, file=sys.stderr)
         return 2
+    path = app.cfg.path or (app.home / "config.yaml")
+    data = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}) or {}
+    if args.name in (data.get("sources") or {}) and not args.replace:
+        print(f"source {args.name!r} already exists in {path}; nothing was changed. "
+              f"Pass --replace to overwrite it (config.yaml is copied to a .bak file first).", file=sys.stderr)
+        return 2
     checks, _ = _test_source(app, src, how="sources add")
     for c in checks:
         print(f"  {c.criterion} {'PASS' if c.ok else 'FAIL'}  {c.detail}")
     if not Policy.admitted(checks):
         print("REFUSED: not written to config", file=sys.stderr)
         return 1
-    path = app.cfg.path or (app.home / "config.yaml")
-    data = (yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}) or {}
+    backup = None
+    if path.is_file():
+        stamp = time.strftime("%Y-%m-%d-%H%M%S")
+        backup = path.with_name(f"{path.name}.bak-{stamp}")
+        n = 1
+        while backup.exists():  # two writes in one second keep both copies
+            n += 1
+            backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
+        write_private(backup, path.read_text(encoding="utf-8"))
     data.setdefault("sources", {})[args.name] = {"adapter": args.adapter, "params": params, "trust": trust}
     write_private(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
     if args.from_candidate:
         app.conn.execute("UPDATE candidates SET status='admitted' WHERE id=?", (args.from_candidate,))
     print(f"admitted: {args.name} written to {path}")
+    if backup:
+        print(f"  the previous config.yaml is saved as {backup.name}; `sources add` rewrites the file, so comments in it are not kept")
     return 0
 
 
@@ -1152,6 +1167,7 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--robots-reviewed-status", type=int, choices=[401, 403],
                    help="the status this host's robots.txt answers, recorded after you have read the host's terms; "
                         "without it a 401 or 403 on robots.txt puts the whole host off limits")
+    a.add_argument("--replace", action="store_true", help="overwrite a source of the same name (config.yaml is copied to a .bak file first)")
     a.set_defaults(fn=cmd_sources_add)
     rv = ss.add_parser("review", help="show quarantine reasons; --clear restores a quarantined source")
     rv.add_argument("name")

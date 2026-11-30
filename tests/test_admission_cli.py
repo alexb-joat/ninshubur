@@ -101,3 +101,41 @@ def test_sources_add_leaves_a_record_that_fits_the_config_it_wrote(cli, home):
     src = load_config(home).sources["status-gh"]
     assert admission.current(conn, src) is not None  # the hash of the config as loaded back equals the one recorded
     conn.close()
+
+
+def _answer_status_gh(cli):
+    cli.routes[("www.githubstatus.com", "/robots.txt")] = {"status": 404, "body": ""}
+    cli.routes[("www.githubstatus.com", "/api/v2/summary.json")] = cli.routes[("status.claude.com", "/api/v2/summary.json")]
+
+
+def test_sources_add_refuses_a_name_that_exists_unless_replace(cli, home):
+    _answer_status_gh(cli)
+    assert cli(*ADD)[0] == 0
+    before = (home / "config.yaml").read_text(encoding="utf-8")
+    code, out = cli(*ADD)
+    assert code == 2 and "already exists" in out and "--replace" in out
+    assert (home / "config.yaml").read_text(encoding="utf-8") == before  # nothing changed
+    assert len(list(home.glob("config.yaml.bak-*"))) == 1  # the first add's own copy; the refused call made none
+    assert [r for r in records(home) if r[0] == "status-gh"] == [("status-gh", "sources add")]  # no second record either
+
+
+def test_sources_add_replace_copies_config_first_and_says_where(cli, home):
+    _answer_status_gh(cli)
+    cli(*ADD)
+    before = (home / "config.yaml").read_text(encoding="utf-8")
+    first = set(home.glob("config.yaml.bak-*"))
+    code, out = cli(*ADD, "--replace", "--owner", "GitHub Inc")
+    assert code == 0 and "admitted: status-gh written to" in out, out
+    backups = list(set(home.glob("config.yaml.bak-*")) - first)  # even inside one second, the earlier copy is kept
+    assert len(backups) == 1 and backups[0].read_text(encoding="utf-8") == before
+    assert backups[0].name in out and "comments" in out and "not kept" in out
+    assert "GitHub Inc" in (home / "config.yaml").read_text(encoding="utf-8")
+    assert oct(backups[0].stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_first_sources_add_with_no_config_makes_no_backup(cli, home):
+    _answer_status_gh(cli)
+    (home / "config.yaml").unlink()
+    code, out = cli(*ADD)
+    assert code == 0, out
+    assert list(home.glob("config.yaml.bak-*")) == [] and "saved as" not in out
