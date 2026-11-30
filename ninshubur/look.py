@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import admission, control
-from .adapters.base import get_adapter
+from .adapters.base import get_adapter, source_hosts
 from .db import connect_readonly, migrate, one, uj
 from .erase import Forgotten
 from .fetch import STOPPED, Fetcher, LookLedger
@@ -148,7 +148,8 @@ async def _look(home, policy, cfg, conn, name, *, now, transport, resolve, sleep
         adapter = get_adapter(src.adapter)
         row = one(conn, "SELECT state FROM sources WHERE name=?", (name,))
         plan = adapter.plan(src, uj(row["state"]) if row else {}, t)[0]
-        f = await fetcher.fetch(plan, src, adapter.spec, health=pf.health, review_due_at=src.review_due_at())
+        f = await fetcher.fetch(plan, src, adapter.spec, health=pf.health, review_due_at=src.review_due_at(),
+                                extra_hosts=source_hosts(adapter, src))
         error = f.error or "error"
     except BaseException as e:
         cancelled = isinstance(e, (asyncio.CancelledError, KeyboardInterrupt))

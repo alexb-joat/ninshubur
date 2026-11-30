@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 from . import __version__, admission, control
-from .adapters.base import all_adapters, get_adapter, run_projection
+from .adapters.base import all_adapters, get_adapter, run_projection, source_hosts
 from .analyze import qualify as qualifier
 from .analyze.suggest import TOP, Suggester
 from .boardcmd import add_command as add_boards_command
@@ -572,12 +572,14 @@ def _probe_source(app: App, src: SourceConfig) -> tuple[list, dict]:
     if "events" in spec.needs:  # event-sites names no host of its own: it reads the homepages of events other sources stored
         state["events"] = app.scheduler.events_for(spec)
     plans = adapter.plan(src, state, app.now())
-    probe_hosts: set[str] = set()
+    for problem in getattr(adapter, "plan_problems", lambda s: [])(src):  # params the adapter refused to plan (feed: a non-https URL)
+        print(f"  note: {problem}", file=sys.stderr)
+    probe_hosts: set[str] = set(source_hosts(adapter, src))  # feed: the hosts of the https URLs the person listed
     if spec.dynamic_hosts:
         # Probe the one event page its next run would ask first, and let H3 accept that page's host, the same
         # extra_hosts gate a run uses. With no stored event there is nothing to probe, so H4-H6 fail and it says why.
         plans = plans[:1]
-        probe_hosts = {host_of(p.url) for p in plans}
+        probe_hosts |= {host_of(p.url) for p in plans}
         if not plans:
             print(f"  note: {src.name} has no stored event with a URL to probe; its pages come from events other "
                   "sources stored, so run those first", file=sys.stderr)

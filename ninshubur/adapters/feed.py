@@ -1,0 +1,102 @@
+"""RSS 2.0 and Atom 1.0 feeds a person lists in a source's ``params.feeds`` (Tier 2, public content).
+
+The one adapter whose hosts come from the source's own config: exactly the hosts of the https URLs listed in
+``params.feeds`` (at most ``MAX_FEEDS``), handed to the fetcher as its per-source allowlist through the same
+``extra_hosts`` gate event sites use. A feed's content never adds a host: an entry that links elsewhere only
+becomes a *candidate* (a host to consider admitting), never a fetch target. XML that declares a DOCTYPE or ENTITY
+is refused before any parser runs (``parse/feedxml.py``) and goes down the quarantine path as a structure finding.
+Only id, title, link, dates and a text summary are kept (schema ``feed_entry.v1``); no author or person field."""
+from __future__ import annotations
+
+import hashlib
+
+from ..config import SourceConfig
+from ..items import DateRef, Item, apply_taint, item_uid
+from ..parse.feedxml import read_feed
+from ..policy import check_url, host_of, same_site
+from ..schemas import Projection, get_schema, project
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
+
+MAX_FEEDS = 5            # feed URLs per source: one source is one site or one reader's short list, not a crawl
+MAX_CANDIDATES = 20      # distinct entry-link hosts offered per fetched feed
+FEED_MAX_BYTES = 1_000_000
+
+
+def feed_urls(params: dict) -> tuple[list[str], list[str]]:
+    """(usable feed URLs, problems in plain words). A usable URL is https, has no userinfo, no IP-literal host and no
+    port other than 443; at most MAX_FEEDS are used, in the order listed; repeats are ignored."""
+    raw = params.get("feeds")
+    if raw is None:
+        return [], ["params.feeds is missing: list the feed URLs, e.g. feeds: [https://blog.example.com/feed.xml]"]
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, list):
+        return [], [f"params.feeds must be a list of https URLs, not {type(raw).__name__}"]
+    urls: list[str] = []
+    problems: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            problems.append(f"feed {str(item)[:60]!r} is not a URL string")
+            continue
+        url = item.strip()
+        why = {"url_not_https": "only https feeds are read", "url_scheme": "only https feeds are read",
+               "url_userinfo": "a URL with a user name or password is refused", "url_ip_literal": "an IP address is not a feed host",
+               "url_port": "only the default port 443 is read", "url_punycode": "internationalised (xn--) hosts are refused"}
+        code = check_url(url)
+        if code:
+            problems.append(f"feed {url[:80]!r} refused: {why.get(code, code)}")
+        elif url in urls:
+            continue
+        elif len(urls) >= MAX_FEEDS:
+            problems.append(f"feed {url[:80]!r} ignored: at most {MAX_FEEDS} feeds per source")
+        else:
+            urls.append(url)
+    return urls, problems
+
+
+@register
+class Feed:
+    spec = AdapterSpec(
+        name="feed", kind="news", hosts=frozenset(), schema="feed_entry.v1", schemas=("feed_entry.v1",),
+        expected_content_type="application/rss+xml|application/atom+xml",
+        base_interval_s=3 * 3600, max_interval_s=24 * 3600, default_tier=2, legal_basis="public_business_info",
+        min_delay_s=2.0,
+        questions=("What did the sites I follow publish since I last looked?",),
+    )
+
+    # -- hosts: only the ones the person wrote into this source's params ----------------------------------------
+    def source_hosts(self, src: SourceConfig) -> frozenset[str]:
+        return frozenset(host_of(u) for u in feed_urls(src.params)[0])
+
+    def plan_problems(self, src: SourceConfig) -> list[str]:
+        return feed_urls(src.params)[1]
+
+    def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
+        return [FetchPlan(url=u, key=f"feed:{host_of(u)}:{hashlib.sha256(u.encode()).hexdigest()[:12]}", purpose=f"feed of {host_of(u)}",
+                          max_bytes=FEED_MAX_BYTES)
+                for u in feed_urls(src.params)[0]]
+
+    def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
+        feed_host = host_of(fetched.plan.url)
+        read = read_feed(fetched.body, fetched.plan.max_bytes)
+        if read.findings:
+            p = Projection()
+            p.findings.extend(read.findings)
+            return ParseResult(projection=p)
+        proj = project(read.rows, get_schema("feed_entry.v1"), now, allowlisted_hosts=(feed_host,))
+        res = ParseResult(projection=proj)
+        seen: set[str] = set()
+        for row in proj.rows:
+            at = row.get("published") or row.get("updated")
+            item = Item(
+                uid=item_uid(src.name, row["id"]), source=src.name, kind="news", title=row["title"], url=row["link"],
+                text=row.get("summary", ""), published_at=at, dates=[DateRef("posted", at)] if at else [],
+                attrs={"feed_host": feed_host, "updated_at": row.get("updated")}, legal_basis=src.legal_basis,
+            )
+            apply_taint(item, row)
+            res.items.append(item)
+            h = host_of(row["link"])
+            if h and not item.tainted and not same_site(h, feed_host) and h not in seen and len(seen) < MAX_CANDIDATES:
+                seen.add(h)
+                res.candidates.append((h, row["link"], "linked from a feed entry"))  # offered to the person, never fetched
+        return res

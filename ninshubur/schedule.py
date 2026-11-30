@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import admission, control, lockfile
-from .adapters.base import Adapter, FetchPlan, get_adapter
+from .adapters.base import Adapter, FetchPlan, get_adapter, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
@@ -282,10 +282,14 @@ class Scheduler:
             state["events"] = self.events_for(spec)
         if spec.dynamic_hosts:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
+        extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
         state.pop("events", None)  # not persisted
+        problems = getattr(adapter, "plan_problems", lambda s: [])(src)
+        if problems:
+            report.note = "; ".join(problems)[:300]
         if not queue:
-            report.note = "adapter produced no plans (check params)"
+            report.note = report.note or "adapter produced no plans (check params)"
         integrity, broken_hits = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now)
         if report.stopped:  # nothing was asked, so nothing is learned: no state change, no backoff, due again after the resume
             report.note = "all fetching is stopped"

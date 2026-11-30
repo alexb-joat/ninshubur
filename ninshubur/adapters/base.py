@@ -123,6 +123,13 @@ def run_projection(fetched: Fetched, schema_id: str, now: float, *, spec: Adapte
     return project(data, schema, now, detectors_cfg=detectors_cfg, allowlisted_hosts=tuple(sorted(spec.hosts)))
 
 
+def source_hosts(adapter: Adapter, src: SourceConfig) -> frozenset[str]:
+    """Hosts a source's own params name (``feed``: the https URLs a person listed), as the per-source allowlist the
+    fetcher takes in ``extra_hosts``. Empty for every adapter without a ``source_hosts`` hook. Never read from fetched content."""
+    hook = getattr(adapter, "source_hosts", None)
+    return frozenset(h.lower() for h in hook(src)) if hook else frozenset()
+
+
 REGISTRY: dict[str, type] = {}
 _LOADED = False
 

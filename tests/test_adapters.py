@@ -17,7 +17,10 @@ def test_every_adapter_declares_known_schemas_and_hosts():
         spec = cls.spec
         assert spec.name == name
         assert spec.schema in SCHEMAS and all(s in SCHEMAS for s in spec.schemas)
-        assert spec.hosts or spec.dynamic_hosts, f"{name} has no hosts and is not dynamic"
+        # fixed hosts, hosts from other sources' data, or (feed) exactly the hosts the person wrote into this source's params
+        assert spec.hosts or spec.dynamic_hosts or hasattr(cls, "source_hosts"), f"{name} has no hosts and is not dynamic"
+        if hasattr(cls, "source_hosts"):
+            assert not spec.hosts and not spec.dynamic_hosts, f"{name} mixes fixed hosts with a params-named host list"
         assert all("/" not in h and h == h.lower() for h in spec.hosts)
         if spec.dynamic_hosts:
             assert spec.needs, f"{name} is dynamic but declares no scheduler-provided data"
