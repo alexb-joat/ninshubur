@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import __version__, control
+from . import __version__, admission, control
 from .adapters.base import all_adapters, get_adapter, run_projection
 from .analyze import qualify as qualifier
 from .analyze.suggest import TOP, Suggester
@@ -550,7 +550,15 @@ def cmd_sources_list(args, app: App) -> int:
     return 0
 
 
-def _test_source(app: App, src: SourceConfig) -> tuple[list, dict]:
+def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tuple[list, dict]:
+    """Run H1-H8 on ``src``. A pass writes its admission record (``how`` says which command); a refusal writes nothing."""
+    checks, test = _probe_source(app, src)
+    if Policy.admitted(checks):
+        admission.write(app.conn, src, checks, how=how, now=app.now())
+    return checks, test
+
+
+def _probe_source(app: App, src: SourceConfig) -> tuple[list, dict]:
     adapter = get_adapter(src.adapter)
     spec = adapter.spec
     plans = adapter.plan(src, {}, app.now())
@@ -591,6 +599,11 @@ def _test_source(app: App, src: SourceConfig) -> tuple[list, dict]:
 def cmd_sources_test(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
+    if args.all:
+        return _test_all(app)
+    if not args.name:
+        print("name a source, or use --all to test every enabled one", file=sys.stderr)
+        return 2
     src = app.cfg.sources.get(args.name)
     if src is None:
         print(f"unknown source {args.name!r} (add it to config.yaml first, or use `sources add`)", file=sys.stderr)
@@ -603,6 +616,33 @@ def cmd_sources_test(args, app: App) -> int:
     ok = Policy.admitted(checks)
     print("admitted" if ok else "REFUSED: fix the failing hard criteria before enabling this source")
     return 0 if ok else 1
+
+
+def _test_all(app: App) -> int:
+    """`sources test --all`: every enabled source, one after another through the same fetcher and request pace, one line each."""
+    names = [s.name for s in app.cfg.sources.values() if s.enabled]
+    if not names:
+        print("no enabled sources in config.yaml; nothing to test")
+        return 0
+    admitted: list[str] = []
+    refused: list[str] = []
+    for name in names:
+        try:
+            checks, _ = _test_source(app, app.cfg.sources[name])
+        except KeyError as e:  # an adapter this version doesn't have: that source can't pass, the others still run
+            refused.append(name)
+            print(f"{name:<20} REFUSED  {e.args[0] if e.args else 'unknown adapter'}")
+            continue
+        if Policy.admitted(checks):
+            admitted.append(name)
+            print(f"{name:<20} admitted")
+        else:
+            refused.append(name)
+            failed = ", ".join(f"{c.criterion} ({c.detail})" for c in checks if not c.ok)
+            print(f"{name:<20} REFUSED  {failed}")
+    print(f"{len(admitted)} admitted, {len(refused)} refused of {len(names)} enabled source(s)"
+          + (f"; refused: {', '.join(refused)}" if refused else ""))
+    return 1 if refused else 0
 
 
 def cmd_sources_add(args, app: App) -> int:
@@ -640,7 +680,7 @@ def cmd_sources_add(args, app: App) -> int:
     except ConfigError as e:
         print(e, file=sys.stderr)
         return 2
-    checks, _ = _test_source(app, src)
+    checks, _ = _test_source(app, src, how="sources add")
     for c in checks:
         print(f"  {c.criterion} {'PASS' if c.ok else 'FAIL'}  {c.detail}")
     if not Policy.admitted(checks):
@@ -1082,7 +1122,8 @@ def build_parser() -> argparse.ArgumentParser:
     ss = s.add_subparsers(dest="scmd", required=True)
     ss.add_parser("list").set_defaults(fn=cmd_sources_list)
     t = ss.add_parser("test", help="run the admission checklist (H1-H8) against a configured source")
-    t.add_argument("name")
+    t.add_argument("name", nargs="?")
+    t.add_argument("--all", action="store_true", help="test every enabled source, one after another; exit 1 if any is refused")
     t.set_defaults(fn=cmd_sources_test)
     a = ss.add_parser("add", help="admit a new source: the checklist must pass before it is written to config")
     a.add_argument("name")

@@ -1,0 +1,103 @@
+"""The writers: `sources test`, `sources test --all` and `sources add` leave admission records; a refusal leaves none."""
+from __future__ import annotations
+
+import pytest
+
+from ninshubur import admission
+from ninshubur.db import connect
+from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, _Clock, make_transport, public_resolver, write_config
+
+
+@pytest.fixture
+def cli(home, capsys, monkeypatch):
+    """The real command line over the sample responses: no network, a clock pinned to the samples' date."""
+    from ninshubur.__main__ import App, main
+    from ninshubur.fetch import Fetcher
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home)
+    clock = _Clock()
+    routes = dict(SAMPLE_ROUTES)
+
+    def fetcher(self):
+        return Fetcher(self.conn, self.policy, self.cfg, self.home, transport=make_transport(routes), resolve=public_resolver,
+                       sleep=clock.sleep, now=self.now)
+
+    monkeypatch.setattr(App, "fetcher", property(fetcher))
+
+    def call(*args: str) -> tuple[int, str]:
+        code = main(list(args))
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    call.routes = routes  # a test can change an answer before it calls
+    return call
+
+
+def records(home) -> list[tuple[str, str]]:
+    conn = connect(home)
+    try:
+        return [(r["source"], r["how"]) for r in conn.execute("SELECT source, how FROM admissions ORDER BY rowid")]
+    finally:
+        conn.close()
+
+
+def test_a_passing_sources_test_writes_a_record_with_the_checklist_rows(cli, home):
+    code, out = cli("sources", "test", "acme-jobs")
+    assert code == 0 and out.rstrip().endswith("admitted")
+    assert records(home) == [("acme-jobs", "sources test")]
+    conn = connect(home)
+    rec = admission.latest(conn, "acme-jobs")
+    assert [c["criterion"] for c in rec.checks] == [f"H{i}" for i in range(1, 9)] and all(c["ok"] for c in rec.checks)
+    assert rec.reviewer == "alex" and rec.version
+    conn.close()
+
+
+def test_a_refused_sources_test_writes_no_record(cli, home):
+    cli.routes[("boards-api.greenhouse.io", "/v1/boards/acme/jobs")] = {"status": 500, "body": ""}
+    code, out = cli("sources", "test", "acme-jobs")
+    assert code == 1 and "REFUSED" in out
+    assert records(home) == []
+
+
+def test_test_all_tests_each_enabled_source_one_line_each_and_exits_1_when_any_is_refused(cli, home):
+    sources = {k: DEFAULT_SOURCES[k] for k in ("confs", "acme-jobs", "claude-status")}
+    sources["paused"] = {**DEFAULT_SOURCES["acme-jobs"], "enabled": False}
+    write_config(home, sources)
+    code, out = cli("sources", "test", "--all")
+    assert code == 0, out
+    lines = out.strip().splitlines()
+    assert [ln.split()[0] for ln in lines[:-1]] == ["acme-jobs", "claude-status", "confs"]  # config order; the paused one is left alone
+    assert all(ln.split()[1] == "admitted" for ln in lines[:-1])
+    assert lines[-1] == "3 admitted, 0 refused of 3 enabled source(s)"
+    assert sorted(n for n, _ in records(home)) == ["acme-jobs", "claude-status", "confs"]
+
+    cli.routes[("boards-api.greenhouse.io", "/v1/boards/acme/jobs")] = {"status": 500, "body": ""}
+    code, out = cli("sources", "test", "--all")
+    assert code == 1
+    lines = out.strip().splitlines()
+    assert lines[0].startswith("acme-jobs") and "REFUSED" in lines[0]
+    assert lines[-1].startswith("2 admitted, 1 refused of 3 enabled source(s); refused: acme-jobs")
+    assert [n for n, _ in records(home)].count("acme-jobs") == 1  # the failed run added nothing for it
+
+
+def test_sources_test_needs_a_name_or_all(cli):
+    code, out = cli("sources", "test")
+    assert code == 2 and "--all" in out
+
+
+ADD = ["sources", "add", "status-gh", "--adapter", "statuspage", "--param", "host=www.githubstatus.com", "--tier", "0",
+       "--owner", "GitHub", "--owner-url", "https://www.githubstatus.com", "--terms-url", "https://docs.github.com/terms",
+       "--licence", "public status page", "--rate-limit", "1 req/10 min", "--reviewed-by", "alex"]
+
+
+def test_sources_add_leaves_a_record_that_fits_the_config_it_wrote(cli, home):
+    from ninshubur.config import load_config
+    cli.routes[("www.githubstatus.com", "/robots.txt")] = {"status": 404, "body": ""}
+    cli.routes[("www.githubstatus.com", "/api/v2/summary.json")] = cli.routes[("status.claude.com", "/api/v2/summary.json")]
+    code, out = cli(*ADD)
+    assert code == 0 and "admitted: status-gh written to" in out, out
+    assert records(home) == [("status-gh", "sources add")]
+    conn = connect(home)
+    src = load_config(home).sources["status-gh"]
+    assert admission.current(conn, src) is not None  # the hash of the config as loaded back equals the one recorded
+    conn.close()
