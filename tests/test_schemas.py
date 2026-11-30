@@ -145,3 +145,11 @@ def test_hidden_unicode_in_non_text_field_still_taints(now):
     cf = [{"name": "PyCon", "url": "https://a.example", "startDate": "2026-11-10", "city": "Lis‮bon"}]
     p = project(cf, SCHEMAS["confs_tech.v1"], now)
     assert "hidden_unicode" in p.rows[0]["_taint"] and p.rows[0]["city"] == "Lisbon"
+
+
+def test_an_int_field_holding_json_infinity_is_a_violation_not_a_crash():
+    # json reads 1e400 and Infinity as float inf, and int(inf) raises OverflowError
+    from ninshubur.detectors import load_json
+    schema = {"max_items": 5, "required": ["n"], "fields": {"n": {"type": "int", "min": 0, "max": 10}}}
+    p = project(load_json('[{"n": 1e400}, {"n": Infinity}, {"n": 7}]'), schema)
+    assert [r["n"] for r in p.rows] == [7] and p.violations >= 2

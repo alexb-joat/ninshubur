@@ -387,7 +387,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
             return None, False
         try:
             iv = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):  # OverflowError: JSON 1e400 or Infinity reads as float inf
             return None, False
         if iv < spec.get("min", -2**53) or iv > spec.get("max", 2**53):
             return None, False
