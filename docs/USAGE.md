@@ -201,6 +201,35 @@ Ninshubur drops it at projection, and reads each site in pages of 200 so no answ
 For a bigger site set `--param max_postings=1000` (at most 2000); a run whose last page comes back full says
 so in its notes. Sites on Lever's EU instance (`jobs.eu.lever.co`) are not read yet.
 
+A site with no adapter of its own but an RSS 2.0 or Atom 1.0 feed is read with `--adapter feed`. List the
+feed's https URLs in `feeds` (up to 5 per source) and give the site's own owner and terms links:
+
+```bash
+ninshubur sources add studio-notes --adapter feed --param 'feeds=[https://blog.example.com/feed.xml]' --tier 2 \
+    --owner "Example Studio" --owner-url https://blog.example.com/about \
+    --terms-url https://blog.example.com/terms --licence "published for readers" \
+    --rate-limit "ETag; one request per feed every 3 h" --reviewed-by <your name>
+```
+
+What it reads and what it does not:
+
+- **Hosts.** Exactly the hosts of the https URLs you list, and nothing else. A URL with `http`, a user name or password,
+  an IP address or a port other than 443 is left out, and `sources add` and `run` say which and why. A link inside
+  an entry to another site is never fetched; it shows up as a candidate (`ninshubur sources candidates`) for you to
+  admit by hand.
+- **Kept per entry:** its id, title, https link, published and updated dates (RFC 822 or RFC 3339; a date nobody can
+  read is dropped, not guessed) and a plain-text summary of at most 500 characters (the HTML in `description`,
+  `summary` or `content` is reduced to text; script and style content is discarded). Items are stored as `news`.
+- **Dropped:** the author, categories, enclosures, images and the full article body. An entry whose only link is
+  `http` is dropped and counted.
+- **Refused before parsing:** a body that contains `<!DOCTYPE` or `<!ENTITY` anywhere (including inside quoted
+  text), one over 1 MB, one in a wide encoding, or one that isn't well-formed XML. It is quarantined like any
+  flagged page (`sources review NAME` shows it) and the source's other feeds are still read (G46).
+- **Limits.** Only the first 100 entries of a feed are read, and a feed with more is flagged (`too_many_items`,
+  a quarantine record and a reputation penalty, as for every adapter) rather than trimmed silently. The admission check H4 asks for 95 % valid fields: a feed where many entries have an `http` link
+  or a date format nobody can read (as in some old blogs) fails it, and the refusal says so.
+- Hidden characters and instruction-like text in a title or summary taint that entry, as everywhere else.
+
 `sources add` runs the eight admission checks against the live source and refuses to write the
 config if any fails, and a pass stores the admission record. That is deliberate: a source nobody vouched for is never fetched.
 A name that already exists is refused unless you pass `--replace`; either way `config.yaml` is first copied to

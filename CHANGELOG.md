@@ -12,6 +12,7 @@ heading and its date.
 - `ninshubur qualify --rank` also asks for `fit`, 0 to 100, with the same question and answers (its own prompt hash; answers asked without it keep theirs). `ninshubur evaluate` then reports how well fit ranks your first-label rows: average precision with its 95% interval, the exact random-order value to compare it with, and recall in the top 20%. A sheet copy passed with `--rater` can carry a `fit` column too. The database gains a `fit` column on its next start.
 - A passing `sources test` or `sources add` stores an admission record (the H1 to H8 rows and a hash of the source's adapter, trust block and host-naming params). `ninshubur sources test --all` tests every enabled source in turn, prints a line each and a summary, and exits 1 if any was refused. `status` and `check` list the sources still waiting for a record.
 - HN sources take `role_terms`: the role words that make a "Who is hiring?" comment a hiring item. Without it, the built-in sales, growth and marketing terms still apply, so a comment hiring only engineers stays a plain comment unless the source lists engineering terms.
+- A `feed` adapter: a site with no adapter of its own but an RSS 2.0 or Atom 1.0 feed can now be read. List its https feed URLs in a source's `params.feeds` (up to 5) and admit it like any source (`ninshubur sources add NAME --adapter feed --param 'feeds=[https://…]' --tier 2 …`; an example is in `config.example.yaml`, the details in docs/USAGE.md). Exactly the hosts you list are read; a link inside an entry to another host only becomes a candidate for you to admit by hand. Per entry it keeps the id, title, https link, dates and a text summary of up to 500 characters, and no author. A feed whose body declares a `<!DOCTYPE` or `<!ENTITY` is refused before any XML is parsed and quarantined like any flagged page (G46). No new dependency: it uses the standard library's XML parser.
 
 ### Changed
 
@@ -22,6 +23,8 @@ heading and its date.
 - `sources test` for an `event_sites` source fetches one stored event page (the one its next run would ask first) instead of nothing, so it can be admitted. With no stored event it is refused and says why.
 - `explore reach --only boards` finds boards with the same extractor as `sources boards`: it now reads Greenhouse's embedded board links (`embed/job_board?for=NAME`) and skips names HN cut short with "...".
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
+- The admission check H3 (`sources add`, `sources test`) counts the hosts a source's own params name (the feed adapter's listed URLs) as its fixed hosts. Every other adapter is unchanged.
+- The test that no adapter fetches a URL taken from content now runs for every registered adapter, not five named ones.
 
 ### Fixed
 

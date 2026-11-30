@@ -203,6 +203,29 @@ sources:
   #     reviewed_at: 2026-11-13
   #     review_every_days: 180
 
+  # Example feed source: any RSS 2.0 or Atom 1.0 feed a site publishes. List up to 5 https feed URLs in params.feeds;
+  # exactly those hosts are read, nothing a feed links to is ever fetched (an entry's link to another host only
+  # becomes a candidate you can admit yourself). Kept per entry: id, title, https link, dates, a text summary
+  # (500 characters); no author. A feed that declares a DOCTYPE or ENTITY is refused before it is parsed, and one
+  # with more than 100 entries is flagged. Tier 2, because what a site says about itself is its own claim.
+  # Replace the example URLs and the owner and terms links with the site's own, and read its terms before admitting it.
+  # example-news:
+  #   adapter: feed
+  #   params: {feeds: ["https://blog.example.com/feed.xml", "https://releases.example.org/feed.atom"]}
+  #   trust:
+  #     tier: 2
+  #     owner: "Example Studio (blog)"
+  #     owner_url: https://blog.example.com/about
+  #     terms_url: https://blog.example.com/terms
+  #     licence: "published for readers; the site's terms apply"
+  #     legal_basis: public_business_info
+  #     rate_limit: "ETag where offered; one request per feed every 3 h; robots.txt Crawl-delay honoured"
+  #     expected_content_type: application/rss+xml|application/atom+xml
+  #     schema: feed_entry.v1
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-11-30
+  #     review_every_days: 90
+
   # Example Lever site (the site name is the last part of jobs.lever.co/<site>). Read in pages of 200;
   # max_postings (default 400, at most 2000) sets how many pages. No robots exception is needed.
   # acme-lever:

@@ -311,6 +311,16 @@ def test_two_ticks_store_the_entries_once_and_touch_only_the_listed_hosts(home):
     assert env.seen.hosts() == {"blog.example.com", "releases.example.org"}
 
 
+def test_run_says_which_listed_feed_was_left_out_and_why(home):
+    from tests.conftest import Env, trust, write_config
+    write_config(home, {"site-feeds": {"adapter": "feed", "params": {"feeds": ["http://blog.example.com/old.xml", FEED]},
+                                       "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}})
+    env = Env(home, _routes())
+    (report,) = env.run_once()
+    assert report.fetched == 1 and "only https feeds are read" in report.note and "http://blog.example.com/old.xml" in report.note
+    assert env.seen.hosts() == {"blog.example.com"} and all(c[1] != "/old.xml" for c in env.seen.calls)
+
+
 def test_a_feed_that_declares_a_doctype_is_quarantined_and_stores_nothing(home):
     from ninshubur.db import rows
     from tests.conftest import Env
@@ -321,6 +331,73 @@ def test_a_feed_that_declares_a_doctype_is_quarantined_and_stores_nothing(home):
     q = rows(env.conn, "SELECT detector_codes, action FROM quarantine WHERE source='site-feeds'")
     assert q and any("xml_doctype" in r["detector_codes"] for r in q) and report.errors + report.changed >= 1
     assert sorted(t["title"] for t in rows(env.conn, "SELECT title FROM items")) == ["Version 2.0.3", "Version 2.1 is out"]  # the Atom feed still lands
+
+
+def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch):
+    """The command docs/USAGE.md shows: the probe fetches the listed feed through the one gate, then the source is written."""
+    import yaml
+
+    import ninshubur.__main__ as cli_mod
+    from tests.conftest import NOW, make_transport, public_resolver, write_config, write_profiles
+    write_config(home, {})
+    write_profiles(home)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    monkeypatch.setattr("ninshubur.fetch.resolve_host", public_resolver)
+    clean = ("<rss version='2.0'><channel><title>t</title>"
+             + "".join(f"<item><title>Post {i}</title><link>https://blog.example.com/p{i}</link><guid>g{i}</guid>"
+                       f"<pubDate>Tue, 24 Nov 2026 09:30:00 GMT</pubDate><description>Text {i}.</description></item>" for i in range(3))
+             + "</channel></rss>")
+    transport = make_transport(_routes(clean))
+    real = cli_mod.App
+    monkeypatch.setattr(cli_mod, "App", lambda **kw: real(transport=transport, **kw))
+    cmd = ["sources", "add", "studio-notes", "--adapter", "feed", "--param", f"feeds=[{FEED}]", "--tier", "2",
+           "--owner", "Example Studio", "--owner-url", "https://blog.example.com/about",
+           "--terms-url", "https://blog.example.com/terms", "--licence", "published for readers",
+           "--rate-limit", "ETag; one request per feed every 3 h", "--reviewed-by", "alex"]
+    assert cli_mod.main(cmd) == 0
+    out = capsys.readouterr().out
+    assert "admitted: studio-notes" in out and "FAIL" not in out
+    saved = yaml.safe_load((home / "config.yaml").read_text())["sources"]["studio-notes"]
+    assert saved["adapter"] == "feed" and saved["params"] == {"feeds": [FEED]}
+    assert saved["trust"]["schema"] == "feed_entry.v1" and saved["trust"]["expected_content_type"] == "application/rss+xml|application/atom+xml"
+    # an http feed is refused with its reason, and nothing is written
+    bad = [x.replace(FEED, FEED.replace("https", "http")) if x.startswith("feeds=") else x for x in cmd]
+    bad[2] = "studio-http"
+    assert cli_mod.main(bad) == 1
+    err = capsys.readouterr().err
+    assert "only https feeds are read" in err and "REFUSED" in err
+    assert "studio-http" not in (home / "config.yaml").read_text()
+
+
+def test_admission_h3_accepts_only_the_hosts_the_person_listed(policy):
+    from ninshubur.adapters.base import get_adapter
+    from tests.conftest import NOW, trust
+    spec = get_adapter("feed").spec
+    t = trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")
+    probe = {"status": 200, "schema_known": True, "field_validity": 1.0, "urls": [FEED], "robots_allowed": True}
+    h3 = lambda test: next(c for c in policy.admission_check(t, spec, test, now=NOW) if c.criterion == "H3")  # noqa: E731
+    assert h3({**probe, "source_hosts": ["blog.example.com"]}).ok
+    assert not h3(probe).ok  # the adapter has no fixed host to fall back on
+    assert not h3({**probe, "source_hosts": ["releases.example.org"]}).ok
+
+
+def test_a_feed_with_an_http_link_and_an_unreadable_date_does_not_reach_the_admission_validity_bar(home, capsys, monkeypatch):
+    """Entries with an http link or a date nobody can read are dropped (G46's neighbours), and they count against H4's 0.95."""
+    import ninshubur.__main__ as cli_mod
+    from tests.conftest import NOW, make_transport, public_resolver, write_config, write_profiles
+    write_config(home, {})
+    write_profiles(home)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    monkeypatch.setattr("ninshubur.fetch.resolve_host", public_resolver)
+    transport = make_transport(_routes())  # rss.xml: four entries, one with an http link, one with a date no one can read
+    real = cli_mod.App
+    monkeypatch.setattr(cli_mod, "App", lambda **kw: real(transport=transport, **kw))
+    code = cli_mod.main(["sources", "add", "studio-notes", "--adapter", "feed", "--param", f"feeds=[{FEED}]", "--tier", "2",
+                         "--owner", "Example Studio", "--owner-url", "https://blog.example.com/about",
+                         "--terms-url", "https://blog.example.com/terms", "--licence", "published for readers",
+                         "--rate-limit", "ETag", "--reviewed-by", "alex"])
+    out = capsys.readouterr().out
+    assert code == 1 and "H4 FAIL" in out and "validity 0.9" in out and "H3 PASS" in out
 
 
 def test_a_refused_body_is_a_structure_finding_for_the_quarantine_path():
