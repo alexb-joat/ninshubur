@@ -261,6 +261,23 @@ def _cli(home: Path, *argv: str) -> int:
     return main(list(argv))
 
 
+def admit(home: Path, now: float) -> None:
+    """Give the demo's sources their admission records (how = 'demo'): they are fetched from replayed fixtures, so there is
+    no live probe to pass, and without a record the daemon and `run` would refuse every one of them."""
+    from . import admission
+    from .config import load_config
+    from .db import connect
+    from .policy import Policy
+
+    cfg = load_config(home, path=home / "config.yaml", policy=Policy.load(home), quiet_overlay=True)
+    conn = connect(home)
+    try:
+        for src in cfg.sources.values():
+            admission.write(conn, src, [], how="demo", now=now)
+    finally:
+        conn.close()
+
+
 def build(work: Path, model_port: int) -> int:
     if work.exists() and any(work.iterdir()):
         print(f"{work} is not empty; pick a new folder (build never writes over one)", file=sys.stderr)
@@ -276,6 +293,7 @@ def build(work: Path, model_port: int) -> int:
     srv = start_model(model_port)  # port 0 picks a free one; serve reads it back from config.yaml
     try:
         config(home, now, srv.server_address[1])
+        admit(home, now)
         return _fill(work, home)
     finally:
         srv.shutdown()

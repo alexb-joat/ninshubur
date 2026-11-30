@@ -45,6 +45,7 @@ def test_build_fills_a_demo_home_with_the_real_pipeline_and_invented_data_only(t
     db = sqlite3.connect(home / "ninshubur.db")
     health = dict(db.execute("SELECT name, health FROM sources"))
     assert health == {"fernhill-jobs": "ok", "hn-hiring": "ok", "confs-2026": "ok", "event-sites": "ok"}
+    assert dict(db.execute("SELECT source, how FROM admissions")) == {n: "demo" for n in health}, "each demo source has its record"
     status = dict(db.execute("SELECT status, count(*) FROM suggestions GROUP BY status"))
     assert status.get("accepted") and status.get("dismissed") and status.get("new"), status
     answers = {r[0] for r in db.execute("SELECT subject_name FROM qualifications WHERE status='ok'")}
