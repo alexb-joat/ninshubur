@@ -91,6 +91,7 @@ class ParseResult:
     notes: list[str] = field(default_factory=list)
     candidates: list[tuple[str, str, str]] = field(default_factory=list)  # (host, example_url, reason)
     dropped_rows: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)  # (url, codes, excerpt) -> quarantine
+    boards: list[tuple[str, str, str, str | None]] = field(default_factory=list)  # (platform, board, found at, company) -> board candidates, never fetched
 
     @property
     def findings(self) -> list[Finding]:

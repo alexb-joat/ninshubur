@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import control, lockfile
 from .adapters.base import Adapter, FetchPlan, get_adapter
+from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
 from .fetch import STOPPED, Fetcher, reachable
@@ -102,12 +103,21 @@ class Scheduler:
         return self.adapters[name]
 
     # -- registry sync --------------------------------------------------------------------------
-    def _stamp(self) -> tuple[int, int] | None:
+    def _stamp(self) -> tuple | None:
+        """config.yaml's (mtime, size), plus boards.yaml's when it exists: a board added with `sources boards --watch`
+        while the daemon runs is followed like a config edit."""
         try:
             st = self.cfg.path.stat() if self.cfg.path else None
         except OSError:
             return None
-        return (st.st_mtime_ns, st.st_size) if st else None
+        if not st:
+            return None
+        try:
+            b = (self.home / OVERLAY).stat()
+            boards = (b.st_mtime_ns, b.st_size)
+        except OSError:
+            boards = None
+        return (st.st_mtime_ns, st.st_size, boards)
 
     def reload_sources(self) -> bool:
         """Follow edits to config.yaml made while the daemon runs (`sources enable/disable`, `sources add`, a hand
@@ -118,13 +128,14 @@ class Scheduler:
             return False
         self._config_stamp = stamp
         try:
-            new = load_config(path=self.cfg.path, policy=self.policy)
+            new = load_config(self.home, path=self.cfg.path, policy=self.policy)
         except ConfigError as e:
             self.ingestor.policy_log.write({"event": "config_reload_failed", "detail": str(e)[:200]})
             return False
         changed = sorted(n for n in set(new.sources) | set(self.cfg.sources) if new.sources.get(n) != self.cfg.sources.get(n))
         restart = sorted(k for k in set(new.data) | set(self.cfg.data) if k != "sources" and new.data.get(k) != self.cfg.data.get(k))
         self.cfg.sources = new.sources
+        self.cfg.watched = new.watched
         self.cfg.data["sources"] = new.data.get("sources") or {}
         self.ingestor.policy_log.write({"event": "config_reloaded", "sources": changed,
                                         **({"restart_needed_for": restart} if restart else {})})

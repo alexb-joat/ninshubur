@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from ninshubur.analyze import qualify as Q
-from ninshubur.db import connect, j, one, rows
+from ninshubur.db import SCHEMA_VERSION, connect, j, one, rows
 from ninshubur.llm import LLMClient, LLMError
 from ninshubur.profiles import Profile, Qualify
 from tests.conftest import NOW, SAMPLES, write_config, write_profiles
@@ -345,7 +345,7 @@ def test_an_older_database_gains_the_two_tables_on_connect(home):
     conn = connect(home)
     names = {r["name"] for r in rows(conn, "SELECT name FROM sqlite_master WHERE type='table'")}
     assert {"llm_runs", "qualifications"} <= names
-    assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == "5"
+    assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == str(SCHEMA_VERSION)
 
 
 # -- command line -----------------------------------------------------------------------------------

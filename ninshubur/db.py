@@ -44,6 +44,13 @@ SCHEMA: list[str] = [
         id INTEGER PRIMARY KEY, host TEXT NOT NULL, example_url TEXT, found_in_source TEXT NOT NULL, reason TEXT,
         count INTEGER NOT NULL DEFAULT 1, first_seen REAL NOT NULL, last_seen REAL NOT NULL,
         status TEXT NOT NULL DEFAULT 'new', UNIQUE(host, found_in_source))""",
+    """CREATE TABLE IF NOT EXISTS board_candidates (
+        id INTEGER PRIMARY KEY, platform TEXT NOT NULL, board TEXT NOT NULL, company TEXT, example_url TEXT,
+        found_in_source TEXT NOT NULL, first_seen REAL NOT NULL, last_seen REAL NOT NULL,
+        status TEXT NOT NULL DEFAULT 'new', status_at REAL, UNIQUE(platform, board COLLATE NOCASE))""",
+    """CREATE TABLE IF NOT EXISTS board_mentions (
+        platform TEXT NOT NULL, board TEXT NOT NULL, url TEXT NOT NULL, seen_at REAL NOT NULL,
+        UNIQUE(platform, board COLLATE NOCASE, url))""",
     """CREATE TABLE IF NOT EXISTS items (
         id INTEGER PRIMARY KEY, uid TEXT UNIQUE NOT NULL, source TEXT NOT NULL, kind TEXT NOT NULL,
         title TEXT NOT NULL, url TEXT, text TEXT NOT NULL DEFAULT '', published_at REAL,
@@ -145,7 +152,7 @@ MIGRATIONS: list[tuple[str, str]] = [
     ("entities", "ALTER TABLE entities ADD COLUMN role TEXT"),
 ]
 
-SCHEMA_VERSION = 5  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten
+SCHEMA_VERSION = 6  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions
 
 
 def db_path(home: Path | None = None) -> Path:

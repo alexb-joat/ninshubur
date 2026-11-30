@@ -39,6 +39,7 @@ class IngestReport:
     tainted: int = 0
     held: int = 0
     candidates: int = 0
+    boards: int = 0
     health_before: str = "ok"
     health_after: str = "ok"
     reputation: float = 0.0
@@ -264,6 +265,7 @@ class Ingestor:
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         rep.candidates = self._store_candidates(name, parsed.candidates)
+        rep.boards = self.store_boards(name, parsed.boards)
         self.conn.execute("UPDATE source_stats SET items_total=items_total+? WHERE source=?", (rep.stored, name))
         if clean_doc and parsed.items:
             self._snapshot(name, [i for i in parsed.items if i.taint_severity is None])
@@ -373,6 +375,23 @@ class Ingestor:
                    VALUES (?,?,?,?,1,?,?) ON CONFLICT(host, found_in_source) DO UPDATE SET count=count+1, last_seen=excluded.last_seen""",
                 (host, example, source, reason, now, now))
             n += 1
+        return n
+
+    def store_boards(self, source: str, boards: list[tuple[str, str, str, str | None]]) -> int:
+        """Job boards linked in content, as board candidates (``sources boards``); never fetched from here. One mention
+        per (board, page it was found on), so a page fetched again does not count twice. Returns the new mentions."""
+        n = 0
+        now = self.now()
+        for platform, board, url, company in boards:
+            if self.conn.execute("INSERT OR IGNORE INTO board_mentions(platform, board, url, seen_at) VALUES (?,?,?,?)",
+                                 (platform, board, url, now)).rowcount == 0:
+                continue
+            n += 1
+            self.conn.execute(
+                """INSERT INTO board_candidates(platform, board, company, example_url, found_in_source, first_seen, last_seen)
+                   VALUES (?,?,?,?,?,?,?) ON CONFLICT(platform, board) DO UPDATE SET last_seen=excluded.last_seen,
+                   company=coalesce(board_candidates.company, excluded.company)""",
+                (platform, board, company, url, source, now, now))
         return n
 
     def _snapshot(self, source: str, items: list[Item]) -> None:

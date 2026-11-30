@@ -16,25 +16,16 @@ Network: ``boards-api.greenhouse.io``, ``api.ashbyhq.com``, ``api.lever.co``, on
 """
 from __future__ import annotations
 
-import re
 import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 
-from ...adapters.ashby import BOARD_RE as ASHBY_RE
 from ...adapters.base import Fetched, FetchPlan, run_projection
-from ...adapters.greenhouse import BOARD_RE as GREENHOUSE_RE
-from ...adapters.lever import BOARD_RE as LEVER_RE
+from ...boards import board_links
 from ...config import Config, SourceConfig
 from ...profiles import BOARD_ADAPTERS, Profile
 from .net import reach_source, reach_spec
 
-LINK_RE = re.compile(
-    r"https?://(?:boards|job-boards)\.greenhouse\.io/(?:embed/job_board\?for=)?(?P<greenhouse>[A-Za-z0-9_-]{1,64})"
-    r"|https?://jobs\.ashbyhq\.com/(?P<ashby>[A-Za-z0-9_-]{1,64})(?![A-Za-z0-9_.%-])"
-    r"|https?://jobs\.lever\.co/(?P<lever>[A-Za-z0-9_-]{1,64})(?![A-Za-z0-9_.%-])")
-NOT_TOKENS = {"embed", "v1", "jobs", "api"}
-TOKEN_RE = {"greenhouse": GREENHOUSE_RE, "ashby": ASHBY_RE, "lever": LEVER_RE}
 LEVER_PROBE_LIMIT = 100  # a probe only counts jobs; Lever's answer carries every description otherwise
 
 SPECS = {
@@ -79,17 +70,9 @@ def probe_plan(t: Token) -> FetchPlan:
 
 
 def tokens_in(text: str) -> list[tuple[str, str, str]]:
-    """(platform, token, link) for every board link in ``text``."""
-    out = []
-    for m in LINK_RE.finditer(text or ""):
-        platform = next(k for k in ("greenhouse", "ashby", "lever") if m.group(k))
-        tok = m.group(platform)
-        if platform == "greenhouse":  # Greenhouse tokens are lowercase; its links are not always
-            tok = tok.lower()
-        if tok.lower() in NOT_TOKENS or not TOKEN_RE[platform].match(tok):
-            continue
-        out.append((platform, tok, m.group(0)))
-    return out
+    """(platform, token, link) for every board linked in ``text``, once each: the main crawler's own
+    :func:`ninshubur.boards.board_links`, so `sources boards` and the explorer read the same links the same way."""
+    return [(b.platform, b.board, b.url) for b in board_links(text or "")]
 
 
 def known_tokens(cfg: Config, profiles: dict[str, Profile]) -> set[tuple[str, str]]:

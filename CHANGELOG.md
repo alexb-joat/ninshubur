@@ -8,10 +8,12 @@ heading and its date.
 
 ### Added
 
+- `ninshubur sources boards` lists the Greenhouse, Ashby and Lever job boards that "Who is hiring?" comments link, with the company and how often each was linked. None is fetched until you run `--watch ID`, which fetches the board once as a preview, asks, then adds it to `boards.yaml` in the data folder (merged into the source's boards when the config loads; `config.yaml` is left as it is). After upgrading, run `ninshubur sources boards --scan-stored` once to find the links in comments already stored.
 - HN sources take `role_terms`: the role words that make a "Who is hiring?" comment a hiring item. Without it, the built-in sales, growth and marketing terms still apply, so a comment hiring only engineers stays a plain comment unless the source lists engineering terms.
 
 ### Changed
 
+- `explore reach --only boards` finds boards with the same extractor as `sources boards`: it now reads Greenhouse's embedded board links (`embed/job_board?for=NAME`) and skips names HN cut short with "...".
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
 
 ### Fixed

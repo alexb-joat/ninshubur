@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from urllib.parse import quote
 
+from ..boards import board_links
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
@@ -133,6 +134,10 @@ class HackerNews:
                                 attrs={**attrs, "classification": "OTHER"}, **common)
             apply_taint(item, row)
             res.items.append(item)
+            if item.attrs.get("classification") != "SEEKING_WORK" and not item.tainted:
+                # job boards the comment links become board candidates for a person (never fetched from here)
+                company = item.attrs.get("company") or company_of(text)
+                res.boards.extend((b.platform, b.board, common["url"], company) for b in board_links(text))
         return res
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -118,6 +119,7 @@ class Config:
     sources: dict[str, SourceConfig]
     path: Path | None
     warnings: list[str] = field(default_factory=list)
+    watched: dict[str, list[str]] = field(default_factory=dict)  # boards boards.yaml added, per source
 
     def get(self, *path: str, default: Any = None) -> Any:
         cur: Any = self.data
@@ -182,7 +184,11 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     data = _deep_merge(copy.deepcopy(DEFAULTS), raw)   # a copy: a caller that changes its config never changes the defaults
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
-    cfg = Config(data=data, sources={}, path=path, warnings=overlay_warnings)
+    from .boards import merge_watched  # boards.yaml: the job boards `ninshubur sources boards --watch` added
+    data, watched, board_warnings = merge_watched(data, home or data_home())
+    for w in board_warnings if not quiet_overlay else ():
+        print(f"warning: {w}", file=sys.stderr)
+    cfg = Config(data=data, sources={}, path=path, warnings=overlay_warnings + board_warnings, watched=watched)
     if (why := user_agent_problem(data.get("user_agent"))) is not None:
         raise ConfigError(why)
     _validate_llm(cfg)

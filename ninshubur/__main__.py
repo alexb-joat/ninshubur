@@ -20,6 +20,7 @@ from . import __version__, control
 from .adapters.base import all_adapters, get_adapter, run_projection
 from .analyze import qualify as qualifier
 from .analyze.suggest import TOP, Suggester
+from .boardcmd import add_command as add_boards_command
 from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
@@ -187,7 +188,8 @@ def cmd_check(args, app: App) -> int:
         if src.schema_id not in spec.schemas and src.schema_id != spec.schema:
             print(f"  source {src.name}: schema {src.schema_id} is not one of {spec.schemas}")
             bad += 1
-        print(f"  source {src.name:<20} {src.adapter:<12} tier {src.tier}  {flag}")
+        extra = f"  +{len(app.cfg.watched[src.name])} board(s) from boards.yaml" if app.cfg.watched.get(src.name) else ""
+        print(f"  source {src.name:<20} {src.adapter:<12} tier {src.tier}  {flag}{extra}")
     if app.suggester.aliases_error:
         print(f"  aliases: {app.suggester.aliases_error}")
         bad += 1
@@ -543,7 +545,8 @@ def cmd_sources_list(args, app: App) -> int:
         row = app.ingestor.source(src.name) or {}
         print(f"{src.name:<20} {src.adapter:<12} T{src.tier} rep {row.get('reputation', 0):.2f} "
               f"{health_label(row) if row else '?':<20} "
-              f"owner {src.trust.get('owner')!s:<30} licence {src.trust.get('licence')}  review {app.day(src.review_due_at())}")
+              f"owner {src.trust.get('owner')!s:<30} licence {src.trust.get('licence')}  review {app.day(src.review_due_at())}"
+              + (f"  +{len(app.cfg.watched[src.name])} board(s) from boards.yaml" if app.cfg.watched.get(src.name) else ""))
     return 0
 
 
@@ -1094,6 +1097,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--reject", type=int, metavar="ID", help="mark one candidate as rejected")
     c.add_argument("--reject-host", metavar="HOST", help="reject every new candidate on this host (and subdomains)")
     c.set_defaults(fn=cmd_sources_candidates)
+    add_boards_command(ss)
     for name, about in (("enable", "resume a paused source (a quarantine stays until `review --clear`)"),
                         ("disable", "pause a source (its health and any quarantine stay on record)")):
         e = ss.add_parser(name, help=about)

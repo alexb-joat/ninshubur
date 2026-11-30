@@ -263,6 +263,37 @@ dry run, nothing written: 1 live per-posting hiring suggestion(s)
   1 per-posting suggestion(s) a person accepted, dismissed or marked done stay untouched
 ```
 
+### Job boards that hiring comments link
+
+"Who is hiring?" comments often link the employer's board on Greenhouse, Ashby or Lever, services Ninshubur
+already reads. Each run of an HN source stores those links as *board candidates*: a board name, the company the
+comment names, and the comments that linked it. A board candidate is never fetched. You look at them and pick.
+
+```bash
+ninshubur sources boards                     # new candidates, most linked first
+ninshubur sources boards --all --json        # watched and rejected ones too, as JSON
+ninshubur sources boards --watch 12          # one preview fetch of board #12, then it asks
+ninshubur sources boards --reject 13         # never list #13 again
+ninshubur sources boards --unwatch acme      # stop fetching a board --watch added
+ninshubur sources boards --scan-stored       # once after upgrading: links in comments already stored, no fetch
+```
+
+`--watch` needs an enabled source with that board's adapter (`job-boards-greenhouse`, say); with none it refuses
+and prints the `sources add` line that admits one through the H1-H8 checklist. With several, name one with
+`--into SOURCE`. The preview goes through that source's gate (robots.txt, its rate limit, size cap) and shows the
+number of open postings and the first titles; nothing from it is stored. On `y` the board goes into
+`~/.ninshubur/boards.yaml` and one line into `logs/boards.jsonl`. `config.yaml` is not rewritten: the boards in
+`boards.yaml` join the source's `params.boards` when the config loads, `sources list` and `check` say how many,
+and the daemon picks the file up at its next tick. Without a terminal, `--watch` needs `--yes`. A STOP refuses it.
+
+Only `boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com` and `jobs.lever.co` links count. EU
+Greenhouse boards (`job-boards.eu.greenhouse.io`) are left out, since the adapter's API host may not serve them,
+and Workable, Teamtailor or Recruitee links have no adapter. Links HN cut short with "..." are skipped; comments
+marked SEEKING WORK or tainted by the detectors give none.
+
+`ninshubur explore reach --only boards` (section 6d) reads the same links with the same extractor, but probes up to
+10 boards on its own and prints YAML for you to paste. `sources boards` fetches nothing until you pick one.
+
 ## 6b. Conference prospecting
 
 Conferences are prospect lists, not trips. The companies that paid for a stand, a sponsorship or a
@@ -453,7 +484,7 @@ ninshubur explore candidates                 # counts by kind and status, then t
 |---|---|---|
 | `logged` | hosts the main crawler logged as candidates | none |
 | `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, as search terms; one declared URL field per answer (story URL, repository homepage, post link card) | up to `--max-queries` (4) per API, least recently asked first |
-| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds, minus the ones already configured | one per token, up to `--max-probes` (10) |
+| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10) |
 
 A board with open jobs is marked `trial` and the run prints the YAML lines to add to `config.yaml` by hand.
 Every request goes through the same fetcher as the main crawler (robots.txt, public addresses only, caps),
