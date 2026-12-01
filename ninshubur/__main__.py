@@ -138,6 +138,20 @@ def cmd_stop(args, app) -> int:
     return 0
 
 
+def cmd_health(args, app) -> int:
+    """ok, degraded or stopped, each with its reasons and since when. Exit code 0, 1 or 2."""
+    from . import health
+    now = time.time()
+    h = health.read(data_home(), now)
+    if args.json:
+        print(json.dumps(h.as_json(), ensure_ascii=False))
+    else:
+        tz = ZoneInfo("UTC")
+        local = lambda t: datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M UTC")  # noqa: E731
+        print("\n".join(health.lines(h, local)))
+    return health.STATES.index(h.state)
+
+
 def cmd_serve(args, app) -> int:
     from . import web
     return web.run(args.port)
@@ -1167,6 +1181,12 @@ def build_parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("resume", help="remove the global STOP file")
     rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
     rs.set_defaults(fn=cmd_resume, bare=True)
+    he = sub.add_parser("health", help="ok, degraded or stopped, with the reasons and since when (exit code 0, 1, 2)",
+                        description="Five stand-still rules: a STOP file; no explorer page for 3 awake hours with URLs "
+                                    "waiting; a source overdue by two intervals; hand-off files unread; a lock past its "
+                                    "lease. Reads only; works when the config is broken.")
+    he.add_argument("--json", action="store_true", help="the same answer as /healthz's state, since and why")
+    he.set_defaults(fn=cmd_health, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
                         description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
                                     "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "

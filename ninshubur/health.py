@@ -1,0 +1,246 @@
+"""``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
+
+Five stand-still rules, each a short code, one plain sentence and a start time:
+
+``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
+``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
+``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
+``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
+``lock_expired``    a lock file is older than its lease (``lockfile.STALE_S``): ``degraded``.
+
+The state is the worst rule hit. While a STOP file exists the other rules stay quiet, since a stopped crawler is
+overdue by design and its STOP row already says so. Awake time is the time since a moment minus what the heartbeats
+excuse (suspend, offline, machine off: ``heartbeat.excused``); with no heartbeat it is plain elapsed time.
+
+Everything here reads: the STOP files, the two databases (opened read only), the hand-off folder, the lock files' ages
+and the heartbeat folder. Nothing is written. A row's text holds no page text and no URL; a source name is
+shortened and cleaned. ``why`` holds at most ``MAX_WHY`` rows.
+"""
+from __future__ import annotations
+
+import re
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import control, heartbeat, lockfile
+from .config import ConfigError, load_config
+from .db import connect_readonly
+from .policy import Policy, PolicyError
+
+IDLE_AWAKE_S = 3 * 3600
+UNREAD_AFTER_S = 15 * 60
+OVERDUE_INTERVALS = 2
+MAX_WHY = 5
+STATES = ("ok", "degraded", "stopped")
+_NAME_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
+
+
+@dataclass(frozen=True)
+class Reason:
+    code: str
+    text: str
+    since: float
+    severity: str  # "stopped" or "degraded"
+
+    def as_json(self) -> dict:
+        return {"code": self.code, "text": self.text, "since": round(self.since)}
+
+
+@dataclass
+class Health:
+    state: str = "ok"
+    since: float | None = None
+    why: list[Reason] = field(default_factory=list)
+
+    def as_json(self) -> dict:
+        """The three keys ``/healthz`` adds to its answer: ``state``, ``since`` and ``why`` (at most five rows)."""
+        return {"state": self.state, "since": None if self.since is None else round(self.since),
+                "why": [r.as_json() for r in self.why[:MAX_WHY]]}
+
+
+def _name(raw: object) -> str:
+    """A name from a config or a note, made plain: letters, digits and ``_.-`` only, at most 40 of them."""
+    return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
+
+
+def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
+    """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
+    home = Path(home)
+    rows: list[Reason] = []
+    stop = _stop_rule(home, now)
+    if stop is not None:
+        rows.append(stop)
+    else:
+        beats = heartbeat.read(home, now - 60 * 86400, now)
+        excused = heartbeat.excused(beats, now)
+        for rule in (_explorer_idle, _sources_overdue, _handoff_unread, _lock_expired):
+            if rule is _handoff_unread and not inbox_enabled:
+                continue
+            try:
+                hit = rule(home, now, excused)
+            except (OSError, sqlite3.Error):
+                hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
+            if hit is not None:
+                rows.append(hit)
+    rows = rows[:MAX_WHY]
+    if not rows:
+        return Health()
+    worst = "stopped" if any(r.severity == "stopped" for r in rows) else "degraded"
+    return Health(worst, min(r.since for r in rows if r.severity == worst), rows)
+
+
+def read(home: Path, now: float) -> Health:
+    """``check`` for a command or the page: it also asks the config whether main reads the hand-off files at all (when
+    the config cannot be read, it assumes it does)."""
+    inbox = True
+    try:
+        cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
+        inbox = cfg.get("explorer", "read_inbox", default=True) is not False
+    except (PolicyError, ConfigError, OSError):
+        pass
+    return check(home, now, inbox_enabled=inbox)
+
+
+def lines(h: Health, local=None) -> list[str]:
+    """The state as printed: one line for the state, then one per reason with since when."""
+    fmt = local or (lambda t: f"{t:.0f}")
+    head = h.state + (f" since {fmt(h.since)}" if h.since is not None else "")
+    return [f"health: {head}"] + [f"  {r.code}: {r.text} (since {fmt(r.since)})" for r in h.why]
+
+
+# -- rule 1 ----------------------------------------------------------------------------------------------------------
+def _stop_rule(home: Path, now: float) -> Reason | None:
+    from .explorer import killswitch
+    for note, path, what in ((control.read_stop(home), control.stop_path(home), "All fetching is stopped"),
+                             (killswitch.read_stop(home), killswitch.stop_path(home), "The explorer is stopped")):
+        if note is None:
+            continue
+        at = note.get("at")
+        if type(at) not in (int, float):
+            try:
+                at = path.stat().st_mtime
+            except OSError:
+                at = now
+        by = _name(note.get("by", "?"))
+        fix = "`ninshubur resume`" if what.startswith("All") else "`ninshubur explore resume`"
+        return Reason("stop_file", f"{what} by a STOP file (set by {by}); {fix} starts it again.", float(at), "stopped")
+    return None
+
+
+# -- rules 2 to 5 ----------------------------------------------------------------------------------------------------
+def _explorer_conn(home: Path) -> sqlite3.Connection | None:
+    from .explorer.store import DB_NAME, explorer_home
+    try:
+        return connect_readonly(path=explorer_home(home) / DB_NAME)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+
+
+def _main_conn(home: Path) -> sqlite3.Connection | None:
+    try:
+        return connect_readonly(home)
+    except (FileNotFoundError, sqlite3.Error):
+        return None
+
+
+def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    conn = _explorer_conn(home)
+    if conn is None:
+        return None
+    try:
+        waiting = conn.execute("SELECT MIN(added_at) AS oldest, COUNT(*) AS n FROM explorer_frontier WHERE status='queued'").fetchone()
+        if not waiting or not waiting["n"]:
+            return None
+        last = conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"]
+    finally:
+        conn.close()
+    since = float(last if last is not None else waiting["oldest"])
+    idle = heartbeat.awake_s(excused, since, now)
+    if idle <= IDLE_AWAKE_S:
+        return None
+    return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
+                                   f"{waiting['n']} URLs wait.", since, "degraded")
+
+
+def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("""SELECT s.name, s.next_due_at, s.interval_s, s.base_interval_s FROM sources s
+                                WHERE s.enabled=1 AND s.health IN ('ok','suspect')
+                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
+                                ORDER BY s.next_due_at""").fetchall()
+    finally:
+        conn.close()
+    late = [r for r in found if heartbeat.awake_s(excused, r["next_due_at"], now)
+            > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))]
+    if not late:
+        return None
+    first = late[0]
+    more = f" and {len(late) - 1} more" if len(late) > 1 else ""
+    return Reason("source_overdue", f"Source {_name(first['name'])}{more} is overdue by more than "
+                                    f"{OVERDUE_INTERVALS} intervals.", float(first["next_due_at"]), "degraded")
+
+
+def _unread_files(home: Path, conn: sqlite3.Connection | None) -> list[tuple[str, float]]:
+    """(name, mtime) of the hand-off files holding whole lines main has not read."""
+    from .explorer.handoff import FILE_NAME, out_dir
+    d = out_dir(home)
+    if not d.is_dir() or d.is_symlink():
+        return []
+    offsets: dict[str, int] = {}
+    if conn is not None:
+        try:
+            offsets = {r["file"]: int(r["offset"]) for r in conn.execute("SELECT file, offset FROM explorer_inbox")}
+        except sqlite3.Error:
+            offsets = {}  # main has never read one: no table yet
+    out = []
+    for p in sorted(d.iterdir()):
+        if not FILE_NAME.match(p.name):
+            continue
+        try:
+            st = p.lstat()
+            start = offsets.get(p.name, 0)
+            if st.st_size <= start:
+                continue
+            with open(p, "rb") as f:
+                f.seek(start)
+                rest = f.read(1_000_000)
+        except OSError:
+            continue
+        if b"\n" in rest:  # a tail without a line end is a write in progress, not a backlog
+            out.append((p.name, st.st_mtime))
+    return out
+
+
+def _handoff_unread(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    conn = _main_conn(home)
+    try:
+        unread = _unread_files(home, conn)
+    finally:
+        if conn is not None:
+            conn.close()
+    unread = [(n, at) for n, at in unread if heartbeat.awake_s(excused, at, now) > UNREAD_AFTER_S]
+    if not unread:
+        return None
+    since = min(at for _, at in unread)
+    return Reason("handoff_unread", f"{len(unread)} explorer hand-off file{'s' if len(unread) > 1 else ''} "
+                                    "still hold lines that main has not read.", since, "degraded")
+
+
+def _lock_expired(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    old = []
+    for p in sorted(home.glob("*.lock")):
+        try:
+            age = now - p.lstat().st_mtime
+            if age > lockfile.STALE_S:
+                old.append((p.name, p.lstat().st_mtime))
+        except OSError:
+            continue
+    if not old:
+        return None
+    name, at = old[0]
+    return Reason("lock_expired", f"The lock file {_name(name)} is older than its {lockfile.STALE_S // 60}-minute lease; "
+                                  "the process that took it has died or hung.", at, "degraded")
