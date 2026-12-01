@@ -14,7 +14,7 @@ from ..config import SourceConfig
 from ..items import DateRef, Item, apply_taint, item_uid
 from ..parse.feedxml import read_feed
 from ..policy import check_url, host_of, same_site
-from ..schemas import Projection, get_schema, project
+from ..schemas import FIVE_YEARS, THREE_YEARS, Projection, get_schema, parse_when, plausible, project
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
 
 MAX_FEEDS = 5            # feed URLs per source: one source is one site or one reader's short list, not a crawl
@@ -54,6 +54,28 @@ def feed_urls(params: dict) -> tuple[list[str], list[str]]:
     return urls, problems
 
 
+def without_implausible_dates(rows: list[dict], now: float) -> tuple[list[dict], int]:
+    """(rows, entries left out). A readable date more than 5 years back or 3 years ahead is dropped before the schema
+    sees it, so a quiet blog's old posts are not counted as broken fields (``schema_drift``, H4); an entry left with
+    no date at all is left out rather than stored as if it were new. A date nobody can read still reaches the schema
+    and counts against it."""
+    kept: list[dict] = []
+    left_out = 0
+    for row in rows:
+        row = dict(row)
+        dropped = False
+        for key in ("published", "updated"):
+            ts = parse_when(row[key]) if key in row else None
+            if ts is not None and not plausible(ts, now):
+                del row[key]
+                dropped = True
+        if dropped and "published" not in row and "updated" not in row:
+            left_out += 1
+            continue
+        kept.append(row)
+    return kept, left_out
+
+
 @register
 class Feed:
     spec = AdapterSpec(
@@ -83,8 +105,12 @@ class Feed:
             p = Projection()
             p.findings.extend(read.findings)
             return ParseResult(projection=p)
-        proj = project(read.rows, get_schema("feed_entry.v1"), now, allowlisted_hosts=(feed_host,))
+        rows, left_out = without_implausible_dates(read.rows, now)
+        proj = project(rows, get_schema("feed_entry.v1"), now, allowlisted_hosts=(feed_host,))
         res = ParseResult(projection=proj)
+        if left_out:
+            res.notes.append(f"{left_out} {'entry' if left_out == 1 else 'entries'} of {feed_host} dated more than "
+                             f"{FIVE_YEARS / 31_557_600:.0f} years back or {THREE_YEARS / 31_557_600:.0f} ahead left out")
         seen: set[str] = set()
         for row in proj.rows:
             at = row.get("published") or row.get("updated")

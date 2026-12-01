@@ -510,3 +510,26 @@ def test_sources_test_admits_a_feed_source_only_after_each_feed_passed(home, cap
     assert code == 0 and "admitted" in out and "FAIL" not in out, out + err
     assert {(c[0], c[1]) for c in seen.calls} >= {("blog.example.com", "/feed.xml"), ("releases.example.org", "/feed.atom")}
     assert "feed 2 of 2" in err and "passed" in err
+
+
+def test_a_quiet_blogs_old_posts_are_left_out_without_counting_as_broken_fields():
+    """Entries over 5 years old failed both date fields, so a quiet blog's Atom feed read as schema_drift and failed H4."""
+    from ninshubur.adapters.base import Fetched, get_adapter
+    from tests.conftest import NOW
+    entries = [("old-a", "2015-03-01T10:00:00Z", "2015-03-01T10:00:00Z"), ("old-b", "2016-05-02T10:00:00Z", "2016-05-02T10:00:00Z"),
+               ("old-c", "2017-07-03T10:00:00Z", "2017-07-03T10:00:00Z"), ("revised", "2014-01-01T10:00:00Z", "2026-11-20T10:00:00Z"),
+               ("new", "2026-11-25T10:00:00Z", "2026-11-25T10:00:00Z"), ("unreadable", "the day after the launch", None)]
+    body = ("<feed xmlns='http://www.w3.org/2005/Atom'><title>q</title>"
+            + "".join(f"<entry><id>urn:q:{i}</id><title>{i}</title><link href='https://releases.example.org/{i}'/>"
+                      f"<published>{p}</published>" + (f"<updated>{u}</updated>" if u else "") + "<summary>s</summary></entry>"
+                      for i, p, u in entries)
+            + "</feed>").encode()
+    a = get_adapter("feed")
+    src = _src([ATOM_URL])
+    res = a.parse(src, Fetched(plan=a.plan(src, {}, NOW)[0], status=200, body=body, headers=ATOM_TYPE, changed=True, fetched_at=NOW), NOW)
+    assert sorted(i.title for i in res.items) == ["new", "revised", "unreadable"]
+    assert [f.code for f in res.findings] == []  # no schema_drift
+    assert res.projection.violations == 1  # only the date nobody can read counts
+    revised = next(i for i in res.items if i.title == "revised")
+    assert revised.published_at is not None and revised.published_at > NOW - 30 * 86400  # its readable recent date is kept
+    assert res.notes == ["3 entries of releases.example.org dated more than 5 years back or 3 ahead left out"]

@@ -222,7 +222,8 @@ What it reads and what it does not:
   an entry to another site is never fetched; it shows up as a candidate (`ninshubur sources candidates`) for you to
   admit by hand.
 - **Kept per entry:** its id, title, https link, published and updated dates (RFC 822 or RFC 3339; a date nobody can
-  read is dropped, not guessed) and a plain-text summary of at most 500 characters (the HTML in `description`,
+  read is dropped, not guessed, and counts against H4; an entry dated more than 5 years back or 3 years ahead is left
+  out without counting, and the run's note says how many) and a plain-text summary of at most 500 characters (the HTML in `description`,
   `summary` or `content` is reduced to text; script and style content is discarded). Items are stored as `news`.
 - **Dropped:** the author, categories, enclosures, images and the full article body. An entry whose only link is
   `http` is dropped and counted.
