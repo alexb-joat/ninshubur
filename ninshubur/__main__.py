@@ -204,6 +204,7 @@ def use_replay(app: App, transport, resolve) -> None:
     """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
     real host names, and a replay needs no network."""
     app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve)
+    app.fetcher.offline = True  # no connection can leave this fetcher, so the admission gate lets its runs through
     app.scheduler.fetcher = app.fetcher
     app.scheduler.reachable = lambda host: True
 
@@ -399,9 +400,7 @@ def cmd_lookup(args, app: App) -> int:
         return 2
     if args.replay:
         from .replay import replay_resolver, replay_transport
-        app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=replay_transport(Path(args.replay)),
-                              resolve=replay_resolver)
-        app.scheduler.fetcher = app.fetcher
+        use_replay(app, replay_transport(Path(args.replay)), replay_resolver)
     print(f"{'dry run: ' if args.dry_run else ''}{ev['title']} ({ev['url']})")
     report, collected = asyncio.run(app.scheduler.crawl_event(srcs[0].name, dict(ev), dry_run=args.dry_run))
     print(f"fetched {report.fetched} refused {report.refused} errors {report.errors} | "
@@ -569,13 +568,27 @@ def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tupl
 def _probe_source(app: App, src: SourceConfig) -> tuple[list, dict]:
     adapter = get_adapter(src.adapter)
     spec = adapter.spec
-    plans = adapter.plan(src, {}, app.now())
+    state: dict = {}
+    if "events" in spec.needs:  # event-sites names no host of its own: it reads the homepages of events other sources stored
+        state["events"] = app.scheduler.events_for(spec)
+    plans = adapter.plan(src, state, app.now())
+    probe_hosts: set[str] = set()
+    if spec.dynamic_hosts:
+        # Probe the one event page its next run would ask first, and let H3 accept that page's host, the same
+        # extra_hosts gate a run uses. With no stored event there is nothing to probe, so H4-H6 fail and it says why.
+        plans = plans[:1]
+        probe_hosts = {host_of(p.url) for p in plans}
+        if not plans:
+            print(f"  note: {src.name} has no stored event with a URL to probe; its pages come from events other "
+                  "sources stored, so run those first", file=sys.stderr)
     test: dict = {"urls": [p.url for p in plans], "schema_known": True}
+    if probe_hosts:
+        test["source_hosts"] = sorted(probe_hosts)
     if not plans:
         test.update(status=None, size=None, field_validity=None)
         return app.policy.admission_check(src.trust, spec, test, now=app.now()), test
     plan = plans[0]
-    f = asyncio.run(app.fetcher.fetch(plan, src, spec))
+    f = asyncio.run(app.fetcher.fetch(plan, src, spec, extra_hosts=probe_hosts))
     # A probe must not count as a fetch: otherwise the first real run sees the page as unchanged (ETag /
     # content hash) and never parses it. Forget the state the probe recorded.
     app.conn.execute("DELETE FROM fetch_state WHERE key=?", (plan.key,))

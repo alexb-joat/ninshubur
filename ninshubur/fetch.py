@@ -437,6 +437,8 @@ class LookLedger:
 
 
 class Fetcher:
+    offline = False  # True only on a replay fetcher (__main__.use_replay): it serves local files and opens no connection
+
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, home: Path, *,
                  transport: httpx.AsyncBaseTransport | None = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,

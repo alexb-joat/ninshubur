@@ -8,7 +8,7 @@ import pytest
 from ninshubur import admission
 from ninshubur.db import connect
 from ninshubur.look import preflight
-from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, SAMPLES, Env, write_config, write_profiles
+from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, SAMPLES, Env, make_transport, public_resolver, write_config, write_profiles
 from tests.test_admission_cli import cli  # noqa: F401  (the fixture: the real command line over the sample responses)
 
 TWO = {k: DEFAULT_SOURCES[k] for k in ("confs", "acme-jobs")}
@@ -35,9 +35,9 @@ def policy_events(home, name: str) -> list[dict]:
     return [e for e in lines if e.get("event") == name]
 
 
-def test_run_refuses_a_source_with_a_full_trust_block_and_no_record(run, home):
+def test_run_refuses_a_source_with_a_full_trust_block_and_no_record(cli, home):  # noqa: F811
     write_config(home, TWO, admit=False)
-    code, out = run("run", "--replay", str(SAMPLES))
+    code, out = cli("run")
     assert code == 0
     for name in TWO:
         line = next(ln for ln in out.splitlines() if ln.startswith(name))
@@ -49,19 +49,19 @@ def test_run_refuses_a_source_with_a_full_trust_block_and_no_record(run, home):
     assert not (home / "logs" / "fetch.jsonl").exists()  # nothing was asked of the network
 
 
-def test_run_one_source_refuses_it_too(run, home):
+def test_run_one_source_refuses_it_too(cli, home):  # noqa: F811
     write_config(home, TWO, admit=False)
-    code, out = run("run", "--source", "acme-jobs", "--force", "--replay", str(SAMPLES))
+    code, out = cli("run", "--source", "acme-jobs", "--force")
     assert "source acme-jobs has no current admission record" in out and not (home / "logs" / "fetch.jsonl").exists()
 
 
-def test_a_source_whose_trust_block_changed_after_its_record_is_refused(run, home):
+def test_a_source_whose_trust_block_changed_after_its_record_is_refused(cli, home):  # noqa: F811
     write_config(home, TWO)
-    code, out = run("run", "--force", "--replay", str(SAMPLES))
+    code, out = cli("run", "--force")
     assert code == 0 and "no current admission record" not in out
     changed = {**TWO, "acme-jobs": {**TWO["acme-jobs"], "trust": {**TWO["acme-jobs"]["trust"], "owner": "Another Owner"}}}
     write_config(home, changed, admit=False)
-    code, out = run("run", "--force", "--replay", str(SAMPLES))
+    code, out = cli("run", "--force")
     assert "source acme-jobs has no current admission record" in out
     assert "source confs has no current admission record" not in out  # the untouched source goes on
 
@@ -110,16 +110,16 @@ def test_the_look_command_refuses_with_exit_2_and_the_fix(run, home):
     assert not (home / "logs" / "fetch.jsonl").exists()
 
 
-def test_lookup_refuses_a_source_without_a_record(run, home):
+def test_lookup_refuses_a_source_without_a_record(cli, home):  # noqa: F811
     write_config(home, {**TWO, "event-sites": DEFAULT_SOURCES["event-sites"]})
-    assert run("run", "--force", "--replay", str(SAMPLES))[0] == 0  # the events come from the confs source
+    assert cli("run", "--force")[0] == 0  # the events come from the confs source
     es = DEFAULT_SOURCES["event-sites"]
     reviewed_again = {**es, "trust": {**es["trust"], "owner": "Another Owner"}}  # the trust block changed after its record
     write_config(home, {**TWO, "event-sites": reviewed_again}, admit=False)
-    code, out = run("lookup", "PyCon", "--dry-run", "--replay", str(SAMPLES))
+    code, out = cli("lookup", "PyCon", "--dry-run")
     assert code == 2 and "source event-sites has no current admission record" in out
     write_config(home, {**TWO, "event-sites": reviewed_again})
-    code, out = run("lookup", "PyCon", "--dry-run", "--replay", str(SAMPLES))
+    code, out = cli("lookup", "PyCon", "--dry-run")
     assert code == 0 and "no current admission record" not in out
 
 
@@ -135,3 +135,30 @@ def test_status_and_check_name_the_unadmitted_source_and_check_still_passes(run,
     code, out = run("status")
     assert "not admitted" not in out
     assert "NOT ADMITTED" not in run("check")[1]
+
+
+def test_a_replay_run_needs_no_record_and_writes_none(run, home):
+    """The README's offline line: a replay serves local files and opens no connection, so the gate lets it through,
+    and it admits nothing: the next live run is still refused."""
+    write_config(home, TWO, admit=False)
+    code, out = run("run", "--replay", str(SAMPLES))
+    assert code == 0 and "no current admission record" not in out
+    assert "fetched 1" in next(ln for ln in out.splitlines() if ln.startswith("acme-jobs"))
+    conn = connect(home)
+    assert conn.execute("SELECT COUNT(*) FROM admissions").fetchone()[0] == 0
+    conn.close()
+    assert policy_events(home, "source_not_admitted") == []
+
+
+def test_a_live_fetcher_put_in_after_a_replay_is_gated_again(home):
+    """The pass belongs to the replay fetcher itself, not to the scheduler: swap in a fetcher that can reach the
+    network and the refusal is back."""
+    from ninshubur.__main__ import use_replay
+    write_config(home, TWO, admit=False)
+    env = Env(home, SAMPLE_ROUTES, admit=False)
+    live = env.fetcher
+    app = type("A", (), {"conn": env.conn, "policy": env.policy, "cfg": env.cfg, "home": home, "scheduler": env.scheduler})()
+    use_replay(app, make_transport(SAMPLE_ROUTES), public_resolver)
+    assert env.scheduler.admission_refusal(env.cfg.sources["acme-jobs"]) is None
+    env.scheduler.fetcher = live  # not marked offline
+    assert env.scheduler.admission_refusal(env.cfg.sources["acme-jobs"]) == admission.refusal("acme-jobs")

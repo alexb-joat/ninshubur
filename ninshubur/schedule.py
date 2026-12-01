@@ -235,7 +235,10 @@ class Scheduler:
     def admission_refusal(self, src: SourceConfig) -> str | None:
         """Why ``src`` may not be fetched for want of a current admission record, or None. The one gate every
         configured-source fetch of the scheduler (daemon, ``run``, ``lookup``) goes through; the first refusal of a source
-        is written to policy.jsonl, then it stays quiet until the source has been admitted again."""
+        is written to policy.jsonl, then it stays quiet until the source has been admitted again. A replay run is let
+        through: its fetcher (marked ``offline`` by ``use_replay``) serves local files and opens no connection."""
+        if getattr(self.fetcher, "offline", False):  # a replay (use_replay): fixtures only, nothing leaves the machine
+            return None
         if admission.current(self.conn, src) is not None:
             self._unadmitted.discard(src.name)
             return None
@@ -276,7 +279,7 @@ class Scheduler:
         state = uj(row["state"])
         extra_hosts: set[str] = set()
         if "events" in spec.needs:
-            state["events"] = self._events_for(spec)
+            state["events"] = self.events_for(spec)
         if spec.dynamic_hosts:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
@@ -429,7 +432,7 @@ class Scheduler:
         if hook:
             hook(state, plan, ok=ok, codes=tuple(codes), now=now)
 
-    def _events_for(self, spec) -> list[dict]:
+    def events_for(self, spec) -> list[dict]:
         """Events from the items table for a dynamic-host adapter: uid, url, title, dates, place."""
         out = []
         for r in rows(self.conn, """SELECT i.uid, i.url, i.title, i.attrs,

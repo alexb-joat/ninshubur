@@ -1,6 +1,8 @@
 """The writers: `sources test`, `sources test --all` and `sources add` leave admission records; a refusal leaves none."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ninshubur import admission
@@ -78,6 +80,32 @@ def test_test_all_tests_each_enabled_source_one_line_each_and_exits_1_when_any_i
     assert lines[0].startswith("acme-jobs") and "REFUSED" in lines[0]
     assert lines[-1].startswith("2 admitted, 1 refused of 3 enabled source(s); refused: acme-jobs")
     assert [n for n, _ in records(home)].count("acme-jobs") == 1  # the failed run added nothing for it
+
+
+EVENTS = {k: DEFAULT_SOURCES[k] for k in ("confs", "event-sites")}
+
+
+def test_event_sites_with_no_stored_event_is_refused_and_says_why(cli, home):
+    write_config(home, EVENTS, admit=False)
+    code, out = cli("sources", "test", "event-sites")
+    assert code == 1 and "REFUSED" in out
+    assert "event-sites has no stored event with a URL to probe" in out
+    assert records(home) == []
+
+
+def test_event_sites_is_tested_on_one_stored_event_page(cli, home):
+    """Its hosts come from the events another source stored, so the probe asks the one event page its next run
+    would ask first, through the same extra-hosts gate, and H1-H8 all apply."""
+    write_config(home, EVENTS, admit=False)
+    assert cli("sources", "test", "confs")[0] == 0
+    assert cli("run", "--source", "confs", "--force")[0] == 0  # the confs sample stores the events
+    code, out = cli("sources", "test", "event-sites")
+    assert "  H3 PASS" in out, out
+    assert code == 0 and out.rstrip().endswith("admitted"), out
+    assert records(home)[-1] == ("event-sites", "sources test")
+    log = [json.loads(x) for x in (home / "logs" / "fetch.jsonl").read_text().splitlines()]
+    asked = [e["url"] for e in log if e.get("source") == "event-sites" and not e["url"].endswith("/robots.txt")]
+    assert len(asked) == 1 and asked[0].split("/")[2] in ("pycon.pt", "www.saastock.com", "growthsummit.example"), asked
 
 
 def test_sources_test_needs_a_name_or_all(cli):

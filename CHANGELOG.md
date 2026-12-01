@@ -18,6 +18,8 @@ heading and its date.
 - **Upgrading: run `ninshubur sources test --all` once.** A source is now fetched only while it has an admission record and none exist yet, so until you do every source stops fetching (the daemon, `run`, `lookup` and Look now say `has no current admission record` and name the fix).
 - A source written into `config.yaml` by hand is no longer fetched until `sources test` has passed for it, and changing its trust block (including renewing `reviewed_at`) means testing it again. This makes the README rule "fetched only after a named reviewer admitted it through the H1–H8 checklist" true.
 - `ninshubur demo` writes its own admission records, so it streams as before.
+- A replay (`run --replay`, `lookup --replay`) needs no admission record, since it opens no connection, and stores none. The README's offline lines work in a fresh data folder.
+- `sources test` for an `event_sites` source fetches one stored event page (the one its next run would ask first) instead of nothing, so it can be admitted. With no stored event it is refused and says why.
 - `explore reach --only boards` finds boards with the same extractor as `sources boards`: it now reads Greenhouse's embedded board links (`embed/job_board?for=NAME`) and skips names HN cut short with "...".
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
 

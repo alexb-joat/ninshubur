@@ -49,6 +49,13 @@ A source with no current record is not fetched by the daemon, `run`, `lookup` or
 `source NAME has no current admission record (never tested, or its trust block changed since); run
 `ninshubur sources test NAME``, and `status` and `check` list the waiting sources.
 
+Two cases work differently. A replay (`run --replay DIR`, `lookup --replay DIR`) needs no record: it reads saved
+responses from DIR and opens no connection, so the README's offline lines work in a fresh data folder. A replay
+also stores no record, so the next live run still waits for `sources test`. An `event_sites` source names no
+host of its own (it reads the homepages of events other sources stored), so `sources test` for it fetches the one
+event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
+refused and says so: run the conference source first.
+
 **After upgrading, run `ninshubur sources test --all` once, or every source stops fetching.**
 
 `run` fetches a few hundred kilobytes and takes seconds. A second `run` right away says
