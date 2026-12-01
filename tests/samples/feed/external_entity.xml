@@ -1,3 +1,4 @@
 <?xml version="1.0"?>
-<rss version="2.0"><channel><title>t</title><item><title>x</title><link>https://blog.example.com/a</link></item></channel></rss>
-<!-- the declaration may sit anywhere: <!ENTITY xxe SYSTEM "file:///etc/passwd"> -->
+<!-- an external entity: the parser would read the file into the title -->
+<!DOCTYPE rss [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
+<rss version="2.0"><channel><title>&xxe;</title><item><title>x</title><link>https://blog.example.com/a</link></item></channel></rss>

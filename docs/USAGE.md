@@ -222,8 +222,9 @@ What it reads and what it does not:
   `summary` or `content` is reduced to text; script and style content is discarded). Items are stored as `news`.
 - **Dropped:** the author, categories, enclosures, images and the full article body. An entry whose only link is
   `http` is dropped and counted.
-- **Refused before parsing:** a body that contains `<!DOCTYPE` or `<!ENTITY` anywhere (including inside quoted
-  text), one over 1 MB, one in a wide encoding, or one that isn't well-formed XML. It is quarantined like any
+- **Refused before parsing:** a body that declares a `<!DOCTYPE` or `<!ENTITY` before its root element (the only
+  place XML allows one; `<!DOCTYPE html>` quoted inside a post is text and is read), one over 1 MB, one in a wide
+  encoding, or one that isn't well-formed XML. It is quarantined like any
   flagged page (`sources review NAME` shows it) and the source's other feeds are still read (G48).
 - **Limits.** Only the first 100 entries of a feed are read, and a feed with more is flagged (`too_many_items`,
   a quarantine record and a reputation penalty, as for every adapter) rather than trimmed silently. The admission check H4 asks for 95 % valid fields: a feed where many entries have an `http` link

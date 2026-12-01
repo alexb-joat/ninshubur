@@ -22,7 +22,7 @@ def no_parser(monkeypatch):
 
 @pytest.mark.parametrize("sample, code", [
     ("feed/billion_laughs.xml", "xml_doctype"),
-    ("feed/external_entity.xml", "xml_entity"),
+    ("feed/external_entity.xml", "xml_doctype"),
     ("feed/doctype_only.xml", "xml_doctype"),
 ])
 def test_refuse_declarations_before_parsing(no_parser, sample, code):
@@ -32,9 +32,14 @@ def test_refuse_declarations_before_parsing(no_parser, sample, code):
 
 @pytest.mark.parametrize("body, code", [
     (b"\xef\xbb\xbf  \n<?xml version='1.0'?><!DOCTYPE x><rss/>", "xml_doctype"),  # after a BOM and whitespace
-    (b"<rss><channel><!doctype lower></channel></rss>", "xml_doctype"),             # any case
-    (b"<rss><![CDATA[ <!ENTITY a 'b'> ]]></rss>", "xml_entity"),                    # anywhere in the body, CDATA included
-    (b"<rss><! DOCTYPE x></rss>", "xml_doctype"),                                   # a space inside the marker
+    (b"<?xml version='1.0'?>\n<!doctype lower><rss/>", "xml_doctype"),              # any case
+    (b"<!ENTITY a 'b'><rss/>", "xml_entity"),                                       # an entity with no DOCTYPE around it
+    (b"<! DOCTYPE x><rss/>", "xml_doctype"),                                        # a space inside the marker
+    (b"<!ELEMENT rss ANY><rss/>", "xml_doctype"),                                   # any other declaration before the root
+    (b"<!-- <rss> --><?pi <rss>?><!DOCTYPE x><rss/>", "xml_doctype"),               # a root-like tag inside a comment or PI
+    (b"stray text <!DOCTYPE x><rss/>", "xml_doctype"),                              # a prolog the walk doesn't know: search on
+    (b"< rss><!DOCTYPE x></rss>", "xml_doctype"),
+    (b"<!-- never closed <!DOCTYPE x><rss/>", "xml_doctype"),
     ("<?xml version='1.0' encoding='UTF-16'?><rss/>".encode("utf-16"), "xml_encoding"),
     (b"<?xml version='1.0' encoding='cp037'?><rss/>", "xml_encoding"),
     (b"<rss>\x00<channel/></rss>", "xml_encoding"),
@@ -44,6 +49,37 @@ def test_refuse_declarations_before_parsing(no_parser, sample, code):
 def test_refuse_odd_bodies_before_parsing(no_parser, body, code):
     root, finding = feedxml.parse_xml(body, MAX)
     assert root is None and finding.code == code
+
+
+@pytest.mark.parametrize("body", [
+    b"<rss><channel><title><![CDATA[<!DOCTYPE html><!ENTITY a 'b'>]]></title></channel></rss>",
+    b"<rss><channel><title>t</title></channel></rss>\n<!-- <!ENTITY xxe SYSTEM 'file:///etc/passwd'> -->",
+    b"<?xml version='1.0'?><!-- a <!DOCTYPE in a comment before the root --><rss><channel/></rss>",
+])
+def test_a_declaration_quoted_in_cdata_or_a_comment_is_text_and_the_feed_is_read(body):
+    """A whole feed used to be refused when a post quoted <!DOCTYPE html> inside its CDATA, costing reputation each fetch."""
+    root, finding = feedxml.parse_xml(body, MAX)
+    assert finding is None and root.tag == "rss"
+
+
+def test_a_web_dev_post_that_quotes_a_doctype_in_its_cdata_body_becomes_a_row():
+    body = (b"<?xml version='1.0'?><rss version='2.0'><channel><title>t</title><item><title>Starting an HTML page</title>"
+            b"<link>https://blog.example.com/html</link><guid>g1</guid><pubDate>Tue, 24 Nov 2026 09:30:00 GMT</pubDate>"
+            b"<description><![CDATA[<p>Every page starts with</p><pre><!DOCTYPE html></pre>]]></description></item></channel></rss>")
+    read = feedxml.read_feed(body, MAX)
+    assert read.findings == [] and [r["title"] for r in read.rows] == ["Starting an HTML page"]
+
+
+@pytest.mark.parametrize("body", [
+    b"<rss><!DOCTYPE x [<!ENTITY a 'expanded'>]><x>&a;</x></rss>",
+    b"<rss><channel><!doctype lower></channel></rss>",
+    b"<rss><! DOCTYPE x></rss>",
+    b"<rss><!ENTITY a 'b'></rss>",
+])
+def test_a_declaration_after_the_root_is_rejected_by_the_parser_and_declares_nothing(body):
+    """Past the prolog the parser rejects a declaration at its marker, so nothing in it is ever expanded or fetched."""
+    root, finding = feedxml.parse_xml(body, MAX)
+    assert root is None and finding.code == "xml_malformed" and finding.severity == "high"
 
 
 def test_refuse_a_body_over_the_plan_cap_before_parsing(no_parser):
