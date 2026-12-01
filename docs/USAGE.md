@@ -224,7 +224,7 @@ What it reads and what it does not:
   `http` is dropped and counted.
 - **Refused before parsing:** a body that contains `<!DOCTYPE` or `<!ENTITY` anywhere (including inside quoted
   text), one over 1 MB, one in a wide encoding, or one that isn't well-formed XML. It is quarantined like any
-  flagged page (`sources review NAME` shows it) and the source's other feeds are still read (G46).
+  flagged page (`sources review NAME` shows it) and the source's other feeds are still read (G48).
 - **Limits.** Only the first 100 entries of a feed are read, and a feed with more is flagged (`too_many_items`,
   a quarantine record and a reputation penalty, as for every adapter) rather than trimmed silently. The admission check H4 asks for 95 % valid fields: a feed where many entries have an `http` link
   or a date format nobody can read (as in some old blogs) fails it, and the refusal says so.

@@ -644,7 +644,8 @@ class Policy:
         checks: list[Check] = []
         trust = trust or {}
         hosts = {h.lower() for h in getattr(spec, "hosts", ())}
-        hosts |= {h.lower() for h in t.get("source_hosts", ())}  # the hosts the source's own params name (feed) or the stored event page the probe asked (event-sites)
+        # The hosts a source's own params name (feed) or the stored event page the probe asked (event-sites).
+        hosts |= {h.lower() for h in t.get("source_hosts", ())}
 
         owner, owner_url = trust.get("owner"), trust.get("owner_url")
         ok = bool(owner) and bool(owner_url) and check_url(str(owner_url or "")) is None

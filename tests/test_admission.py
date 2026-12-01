@@ -65,6 +65,15 @@ def test_a_param_that_picks_the_host_changes_the_hash():
     assert admission.record_hash(relabelled) == admission.record_hash(status)
 
 
+def test_a_feed_url_is_a_host_so_changing_the_feed_list_changes_the_hash():
+    feed_trust = trust(2, "feed_entry.v1", "application/rss+xml")
+    one = SourceConfig("f", "feed", {"feeds": ["https://blog.example.com/feed.xml"]}, trust=feed_trust)
+    other = SourceConfig("f", "feed", {"feeds": ["https://blog.example.org/feed.xml"]}, trust=feed_trust)
+    more = SourceConfig("f", "feed", {"feeds": ["https://blog.example.com/feed.xml", "https://news.example.net/atom"]},
+                        trust=feed_trust)
+    assert len({admission.record_hash(x) for x in (one, other, more)}) == 3
+
+
 def test_a_record_is_current_until_the_config_stops_matching_it(home):
     conn = connect(home)
     s = src()

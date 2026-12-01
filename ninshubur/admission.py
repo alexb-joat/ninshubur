@@ -20,12 +20,13 @@ from .db import j, one
 # Trust keys that are hashed when a source has them, on top of every TRUST_FIELDS key (tier and legal_basis are in it).
 EXTRA_TRUST_FIELDS = ("robots_reviewed_status",)
 
-# Adapter name -> the params that pick which host is fetched. A change to one of these needs a new test. Add the
-# feed adapter's ``feeds`` here. Board lists (``params.boards``) are left out on purpose: they sit on the adapter's
+# Adapter name -> the params that pick which host is fetched. A change to one of these needs a new test (a feed's
+# ``feeds`` URLs are its hosts, so adding or changing one does too). Board lists (``params.boards``) are left out on purpose: they sit on the adapter's
 # fixed API host, so adding a board does not change which host is asked.
 HOST_PARAMS: dict[str, tuple[str, ...]] = {
     "statuspage": ("host",),
     "provider_docs": ("provider",),
+    "feed": ("feeds",),
 }
 
 

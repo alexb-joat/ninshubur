@@ -382,7 +382,7 @@ def test_admission_h3_accepts_only_the_hosts_the_person_listed(policy):
 
 
 def test_a_feed_with_an_http_link_and_an_unreadable_date_does_not_reach_the_admission_validity_bar(home, capsys, monkeypatch):
-    """Entries with an http link or a date nobody can read are dropped (G46's neighbours), and they count against H4's 0.95."""
+    """Entries with an http link or a date nobody can read are dropped (G48's neighbours), and they count against H4's 0.95."""
     import ninshubur.__main__ as cli_mod
     from tests.conftest import NOW, make_transport, public_resolver, write_config, write_profiles
     write_config(home, {})
