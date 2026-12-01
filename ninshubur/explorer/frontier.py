@@ -50,7 +50,8 @@ SCHEMA = [
 # Columns added after E1 (the ladder's, then the probe count); an older database gets them on first open.
 SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL", "trial_started": "REAL",
                 "clean_fetches": "INTEGER NOT NULL DEFAULT 0", "last_clean": "REAL", "fingerprint": "TEXT",
-                "nets": "TEXT NOT NULL DEFAULT '[]'", "probe_misses": "INTEGER NOT NULL DEFAULT 0"}
+                "nets": "TEXT NOT NULL DEFAULT '[]'", "probe_misses": "INTEGER NOT NULL DEFAULT 0",
+                "resumes": "INTEGER NOT NULL DEFAULT 0"}  # resumes: how often stopcodes.resume_sites reopened the site
 
 # Refusal codes that name an attempt to reach this machine or its network rather than a public page.
 SSRF_CODES = frozenset({"url_ip_literal", "url_port", "url_numeric_host", "url_userinfo", "url_single_label",
@@ -140,6 +141,7 @@ class Frontier:
         ensure_schema(conn)
         self.conn = conn
         self.policy = policy
+        self.home = home
         self.now = now
         self.limits = limits or Limits.from_policy(policy)
         self.log = JsonlLog(explorer_home(home) / "logs" / "explorer.jsonl")
@@ -259,9 +261,10 @@ class Frontier:
                               ("fetched" if status == 200 else "failed", now, (outcome or str(status))[:120], url))
             self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
                                    pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?,
-                                   useful_total=useful_total+?, since_useful=?, recent=?, parked=COALESCE(?, parked)
+                                   useful_total=useful_total+?, since_useful=?, recent=?, parked=COALESCE(?, parked),
+                                   probe_misses=CASE WHEN ? THEN 0 ELSE probe_misses END
                                  WHERE site=?""",
-                              (today, today, 1 if useful else 0, since, json.dumps(recent), parked, site))
+                              (today, today, 1 if useful else 0, since, json.dumps(recent), parked, status is not None, site))
         if stop:
             self.stop_site(site, stop)
         return stop
@@ -291,8 +294,9 @@ class Frontier:
         """The random-path probe for ``site`` got no answer: the site is down, or its robots.txt refuses the path.
 
         The try uses up the site's page for today, so the next batch goes on to other sites instead of asking this
-        one again every run, and after ``probe_tries`` tries without an answer the site is stopped. Returns the
-        stop reason, if it was."""
+        one again every run, and after ``probe_tries`` tries without an answer the site is stopped (``record`` ends
+        the count when a request is answered). Returns the stop reason, if it was; ``stopcodes.resume_sites`` may
+        reopen the site later, when the cause was the network's."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         n = int(self._site(site)["probe_misses"]) + 1
         with self.conn:

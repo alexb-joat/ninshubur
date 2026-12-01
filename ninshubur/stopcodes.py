@@ -165,3 +165,111 @@ def cause_of(reason: str | None) -> str:
     """The cause named at the end of a ``probe_no_answer`` reason: ``(last: ConnectTimeout)``."""
     m = re.search(r"\(last: ([^)]*)\)", reason or "")
     return m.group(1).strip() if m else ""
+
+
+# -- resume: sites ---------------------------------------------------------------------------------------------------------
+def resume_sites(fr, now: float | None = None) -> list[str]:
+    """Reopen the sites whose stop is an environment code, whose cause was a transport fault, and whose wait is over.
+
+    Called at the start of every explorer cycle, with the frontier's clock (injectable). The wait is ``backoff_s[n]`` after the
+    stop, ``n`` being the reopenings so far; at ``cap`` reopenings the reason becomes ``resume_cap: ...`` (safety, so nothing
+    reopens it again). A site's dropped URLs go back in the queue and its candidate rows back to ``candidate``. Returns the sites reopened."""
+    from .db import rows
+    now = fr.now() if now is None else now
+    opened: list[str] = []
+    for s in rows(fr.conn, "SELECT site, status_reason, status_at, resumes FROM explorer_sites WHERE status='stopped'"):
+        reason = s["status_reason"] or ""
+        row = classify(reason)
+        if row.cls != ENVIRONMENT or not row.backoff_s or s["status_at"] is None:
+            continue
+        if row.code == "probe_no_answer" and cause_of(reason) not in ENV_CAUSES:
+            continue  # the site refused, or the cause is not known: that is the site's answer
+        n = int(s["resumes"] or 0)
+        if row.cap is not None and n >= row.cap:
+            _cap(fr, s, row, n, now)
+            continue
+        if now - float(s["status_at"]) < row.backoff_s[min(n, len(row.backoff_s) - 1)]:
+            continue
+        _reopen(fr, s["site"], row, n, now)
+        opened.append(s["site"])
+    return opened
+
+
+def _reopen(fr, site: str, row: Row, n: int, now: float) -> None:
+    with fr.conn:
+        fr.conn.execute("UPDATE explorer_sites SET status='open', status_reason=NULL, status_at=NULL, probe_misses=0, resumes=?, "
+                        "day=NULL, pages_day=0 WHERE site=?", (n + 1, site))
+        fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
+                        (site, f"site stopped: {row.code}%"))
+        if fr.conn.execute("SELECT 1 FROM sqlite_master WHERE name='explorer_candidates'").fetchone():
+            fr.conn.execute("UPDATE explorer_candidates SET status='candidate', status_reason=?, status_at=? WHERE status='rejected' "
+                            "AND id IN (SELECT candidate_id FROM explorer_frontier WHERE site=? AND status='queued' "
+                            "AND candidate_id IS NOT NULL)", (f"reopened after {row.code}", now, site))
+    fr.log.write({"event": "site_resumed", "site": site, "code": row.code, "resumes": n + 1, "at": round(now, 3)})
+
+
+def _cap(fr, s: dict, row: Row, n: int, now: float) -> None:
+    reason = f"resume_cap: reopened {n} times and stopped again ({s['status_reason']})"[:200]
+    with fr.conn:
+        fr.conn.execute("UPDATE explorer_sites SET status_reason=? WHERE site=?", (reason, s["site"]))
+    fr.log.write({"event": "resume_cap", "site": s["site"], "code": row.code, "resumes": n, "at": round(now, 3)})
+
+
+# -- resume: the halts of one cycle ----------------------------------------------------------------------------------------
+STREAK = "halt-streak.json"
+
+
+def _streak_path(home: Path) -> Path:
+    from .explorer.store import explorer_home
+    return explorer_home(home) / STREAK
+
+
+def _load(home: Path) -> dict:
+    try:
+        data = json.loads(_streak_path(home).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save(home: Path, data: dict) -> None:
+    p = _streak_path(home)
+    tmp = p.with_name(f".{STREAK}.{os.getpid()}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump(data, f)
+        os.replace(tmp, p)
+    except OSError:
+        tmp.unlink(missing_ok=True)  # the count is a convenience: a disk that can't take it must not end the run
+
+
+def note_halt(home: Path, code: str, now: float, *, by: str = "stopcodes") -> str | None:
+    """A cycle ended on ``code``. Counts the runs in a row that did, and at the row's cap (a safety code: at the first) writes the
+    explorer's STOP file. Returns the reason written, else None. A code with no cap is not counted at all."""
+    from .explorer import killswitch
+    row = TABLE.get(code, UNKNOWN)
+    limit = row.cap if row.cls == ENVIRONMENT else 1
+    if limit is None:
+        return None
+    data = _load(home)
+    entry = data.get(code) if isinstance(data.get(code), dict) else {}
+    n = entry.get("n", 0) + 1 if isinstance(entry.get("n", 0), int) else 1
+    if n < limit:
+        data[code] = {"n": n, "first": entry.get("first", round(now, 3)), "last": round(now, 3)}
+        _save(home, data)
+        return None
+    data.pop(code, None)
+    _save(home, data)
+    reason = f"{code}: {n} {'run' if n == 1 else 'runs in a row'} ended on it; stopped for Alex ({row.why})"[:300]
+    killswitch.stop(home, reason, by=by, now=now)
+    return reason
+
+
+def note_ok(home: Path, *codes: str) -> None:
+    """A run got past these checks: their counts start again."""
+    data = _load(home)
+    if any(c in data for c in codes):
+        for c in codes:
+            data.pop(c, None)
+        _save(home, data)

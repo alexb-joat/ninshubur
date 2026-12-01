@@ -164,9 +164,12 @@ def tripped_by(home: Path, *, limit: int, window_s: float) -> Tripped:
 
 def check(home: Path, limits, *, now: float) -> str | None:
     """None when the explorer may run; otherwise why not (and, at the threshold, the STOP file is written)."""
+    from .. import stopcodes
     c = count(home, now=now, window_s=limits.tripwire_window_s)
     if c.error:
+        stopcodes.note_halt(home, "tripwire_unreadable", now)  # an unreadable log six runs in a row is Alex's to look at
         return f"tripwire can't count ({c.error}); refusing to run"
+    stopcodes.note_ok(home, "tripwire_unreadable")
     if c.n >= limits.tripwire_ssrf:
         hosts = ", ".join(dict.fromkeys(str(h.get("site") or h.get("url", ""))[:80] for h in c.last or []))
         reason = f"tripwire: {c.n} attempts to reach denied addresses in {limits.tripwire_window_s / 3600:g} h ({hosts})"
