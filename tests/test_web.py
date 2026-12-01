@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import re
 import shutil
 import socket
@@ -101,7 +102,44 @@ def page(data):
 def test_healthz_says_who_and_which_version(page):
     status, headers, body = page.get("/healthz")
     assert status == 200 and headers["content-type"].startswith("application/json")
-    assert json.loads(body) == {"ok": True, "name": "ninshubur", "version": __version__}
+    got = json.loads(body)
+    assert {k: got[k] for k in ("ok", "name", "version")} == {"ok": True, "name": "ninshubur", "version": __version__}
+
+
+def test_healthz_keeps_the_old_keys_and_adds_state_since_and_why(page):
+    """The contract shared with Lunete: a reader that knows only ``ok``, ``name`` and ``version`` keeps working."""
+    got = json.loads(page.get("/healthz")[2])
+    assert set(got) == {"ok", "name", "version", "state", "since", "why"}
+    assert got["ok"] is True and got["state"] == "ok" and got["since"] is None and got["why"] == []
+    old_reader_ok = json.loads(page.get("/healthz")[2]).get("ok")  # what a client that ignores new keys does
+    assert old_reader_ok is True
+
+
+def test_healthz_says_stopped_with_the_reason_and_still_answers_ok(page, data):
+    from ninshubur import control
+    control.stop(data, "a URL https://example.org/private?q=1 and page text", by="alex", now=NOW - 90)
+    got = json.loads(page.get("/healthz")[2])
+    assert got["ok"] is True and got["state"] == "stopped" and got["since"] == round(NOW - 90)
+    (row,) = got["why"]
+    assert set(row) == {"code", "text", "since"} and row["code"] == "stop_file" and row["since"] == round(NOW - 90)
+    assert "example.org" not in json.dumps(got) and "page text" not in json.dumps(got)
+
+
+def test_healthz_degraded_lists_at_most_five_rows(page, data):
+    lock = data / "crawl.lock"
+    lock.write_text("pid 1\n")
+    os.utime(lock, (NOW - 7200, NOW - 7200))
+    got = json.loads(page.get("/healthz")[2])
+    assert got["ok"] is True and got["state"] == "degraded" and got["since"] == round(NOW - 7200)
+    assert [r["code"] for r in got["why"]] == ["lock_expired"] and len(got["why"]) <= 5
+
+
+def test_healthz_still_answers_ok_when_the_health_check_itself_fails(page, monkeypatch):
+    def broken(home, now):
+        raise RuntimeError("boom")
+    monkeypatch.setattr("ninshubur.health.read", broken)
+    got = json.loads(page.get("/healthz")[2])
+    assert got["ok"] is True and got["state"] == "degraded" and got["why"][0]["code"] == "health_unreadable"
 
 
 def test_the_page_is_served_with_a_content_security_policy_with_no_inline_anything(page):

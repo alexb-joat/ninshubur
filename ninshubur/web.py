@@ -7,8 +7,10 @@ every crawled string with ``textContent``, never as markup.
 The contract with anyone who frames the page (Lunete shows it inside its own frame):
 
 * it binds 127.0.0.1 only; the default port is 8790 (``--port`` or the config key ``serve.port``);
-* ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...}``;
-  other GET paths come from ``GET_ROUTES``, which other modules fill (they can add a path, never replace one of these);
+* ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...,
+  "state": "ok"|"degraded"|"stopped", "since": <epoch s or null>, "why": [{"code", "text", "since"}, ...]}`` (``ok`` stays true
+  while this page answers; ``why`` is empty when ``state`` is ``ok``, holds at most 5 rows and carries no page text and no URL;
+  see ``health.py``); other GET paths come from ``GET_ROUTES``, which other modules fill (they can add a path, never replace one of these);
 * the ``Content-Security-Policy`` header is ``default-src 'self'`` with no inline script, and ``frame-ancestors 'self'`` plus the
   origins in the config key ``serve.frame_ancestors`` (default ``http://127.0.0.1:8788 http://localhost:8788``);
 * ``?parent=<URL>&theme=light|dark``: when the origin of ``parent`` is one of those origins the page drops its own top bar and
@@ -183,6 +185,17 @@ class Site(ThreadingHTTPServer):
         self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
         self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
 
+    def healthz(self) -> dict:
+        """The ``state``, ``since`` and ``why`` of ``/healthz``. A health check that cannot run is reported, not hidden."""
+        from . import health
+        now = self.now()
+        try:
+            return health.read(self.home, now).as_json()
+        except Exception:  # noqa: BLE001 - /healthz must answer while the page process lives
+            return {"state": "degraded", "since": round(now),
+                    "why": [{"code": "health_unreadable", "text": "The health check could not read the data folder.",
+                             "since": round(now)}]}
+
     def render_index(self, query: str) -> bytes:
         parent = framed_parent(query, self.frame_ancestors)
         page = (self.index.replace("{{token}}", self.token).replace("{{parent}}", html.escape(parent, quote=True))
@@ -249,7 +262,7 @@ class _Handler(BaseHTTPRequestHandler):
         if sp.path == "/":
             return self._send(200, "text/html; charset=utf-8", site.render_index(sp.query))
         if sp.path == "/healthz":
-            return self._json({"ok": True, "name": "ninshubur", "version": __version__})
+            return self._json({"ok": True, "name": "ninshubur", "version": __version__, **site.healthz()})
         if sp.path == "/api/state":
             try:
                 return self._json(read_state(site.home, site.now()))

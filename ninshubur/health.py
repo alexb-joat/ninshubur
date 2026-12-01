@@ -160,7 +160,7 @@ def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -
     if idle <= IDLE_AWAKE_S:
         return None
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
-                                   f"{waiting['n']} URLs wait.", since, "degraded")
+                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.", since, "degraded")
 
 
 def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:

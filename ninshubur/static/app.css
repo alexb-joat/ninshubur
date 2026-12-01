@@ -80,6 +80,7 @@ input.v[aria-invalid=true]{border-color:var(--stop);border-width:2px}
 .notice{margin:0 20px 10px;padding:9px 14px;border-radius:8px;border:1px solid var(--line);background:var(--surface)}
 .notice.stop{border:2px solid var(--stop);background:var(--stopbg)}.notice.warn{border-color:var(--warn);background:var(--warnbg)}
 .notice p{margin:2px 0}
+.hb-why{margin:4px 0 2px;padding-left:20px}.hb-why li{margin:2px 0;overflow-wrap:anywhere}
 .foot{margin:12px 20px 16px;color:var(--ink2);font-size:12px}
 .why dl{margin:0;display:grid;grid-template-columns:110px 1fr;gap:2px 10px}.why dt{color:var(--ink2)}.why dd{margin:0;overflow-wrap:anywhere}
 .empty{color:var(--ink2);padding:10px 0}
