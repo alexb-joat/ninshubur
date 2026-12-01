@@ -503,9 +503,11 @@ class Scheduler:
         return reports
 
     async def network_ready(self) -> bool:
-        """Whether a fixed host of any enabled source is reachable. A laptop that wakes from sleep runs the daemon
-        before Wi-Fi is back; fetching then would fail every due source and back each one off for days."""
-        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled for h in self.adapter(s.adapter).spec.hosts})
+        """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that
+        wakes from sleep runs the daemon before Wi-Fi is back; fetching then would fail every due source and back each
+        one off for days."""
+        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled
+                        for h in self.adapter(s.adapter).spec.hosts | source_hosts(self.adapter(s.adapter), s)})
         if not hosts:
             return True
         for host in hosts:

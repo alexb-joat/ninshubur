@@ -408,3 +408,21 @@ def test_a_refused_body_is_a_structure_finding_for_the_quarantine_path():
     res = a.parse(src, Fetched(plan=a.plan(src, {}, NOW)[0], status=200, body=load_sample("feed/billion_laughs.xml"),
                                headers=RSS_TYPE, changed=True, fetched_at=NOW), NOW)
     assert res.items == [] and [f.code for f in res.findings] == ["xml_doctype"] and res.findings[0].severity == "high"
+
+
+def test_a_feed_only_daemon_waits_for_the_network_after_waking(home):
+    """The wake-up check asked only adapters' fixed hosts; a feed has none, so a feed-only daemon fetched before Wi-Fi was back."""
+    from ninshubur.logs import read_jsonl
+    from tests.conftest import Env
+    from tests.test_schedule import one_tick
+    _run_config(home)
+    env = Env(home, _routes())
+    asked: list[str] = []
+    env.scheduler.reachable = lambda host: asked.append(host) or False
+    one_tick(env)
+    assert env.seen.calls == [] and env.source("site-feeds")["fail_count"] == 0
+    assert set(asked) == {"blog.example.com", "releases.example.org"}  # the hosts the person listed, nothing else
+    assert [p["event"] for p in read_jsonl(home / "logs" / "policy.jsonl") if p["event"] == "offline"] == ["offline"]
+    env.scheduler.reachable = lambda host: host == "releases.example.org"
+    one_tick(env)
+    assert env.seen.hosts() == {"blog.example.com", "releases.example.org"} and env.source("site-feeds")["last_run_at"] is not None
