@@ -78,7 +78,7 @@ qualifier's own prompt builder and grounding check, one retry).
 - **Missing answers:** a row with no usable answer after the one retry gets the label "failed" (it counts as a
   disagreement) and ranks below every fit. The count is reported for each rater.
 - **Fewest positives:** if seed 9 has fewer than 8 "yes" rows, the primary question is reported as
-  underpowered and makes no claim either way. *To confirm before the freeze.*
+  underpowered and makes no claim either way.
 - **No changes after the freeze:** prompts, models, rater settings and these rules stay as written. Anything
   else run on seed 9 is labelled exploratory.
 
