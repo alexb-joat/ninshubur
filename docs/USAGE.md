@@ -211,6 +211,10 @@ ninshubur sources add studio-notes --adapter feed --param 'feeds=[https://blog.e
     --rate-limit "ETag; one request per feed every 3 h" --reviewed-by <your name>
 ```
 
+`sources add` and `sources test` fetch every listed feed, one after another, and admit the source only if each one
+passes; the first that fails is named and its H1 to H8 rows are shown. Adding or changing a feed URL later means
+testing the source again.
+
 What it reads and what it does not:
 
 - **Hosts.** Exactly the hosts of the https URLs you list, and nothing else. A URL with `http`, a user name or password,

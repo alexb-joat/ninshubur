@@ -462,3 +462,51 @@ def test_a_feed_only_daemon_waits_for_the_network_after_waking(home):
     env.scheduler.reachable = lambda host: host == "releases.example.org"
     one_tick(env)
     assert env.seen.hosts() == {"blog.example.com", "releases.example.org"} and env.source("site-feeds")["last_run_at"] is not None
+
+
+def _clean_rss(n: int = 3) -> str:
+    return ("<rss version='2.0'><channel><title>t</title>"
+            + "".join(f"<item><title>Post {i}</title><link>https://blog.example.com/p{i}</link><guid>g{i}</guid>"
+                      f"<pubDate>Tue, 24 Nov 2026 09:30:00 GMT</pubDate><description>Text {i}.</description></item>" for i in range(n))
+            + "</channel></rss>")
+
+
+def _sources_test(home, capsys, monkeypatch, routes: dict):
+    """`ninshubur sources test site-feeds` over ``routes``: (exit code, stdout, stderr, every request made)."""
+    import ninshubur.__main__ as cli_mod
+    from tests.conftest import NOW, Seen, make_transport, public_resolver, trust, write_config, write_profiles
+    write_config(home, {"site-feeds": {"adapter": "feed", "params": {"feeds": [FEED, ATOM_URL]},
+                                       "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}}, admit=False)
+    write_profiles(home)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    monkeypatch.setattr("ninshubur.fetch.resolve_host", public_resolver)
+    seen = Seen()
+    transport = make_transport(routes, seen)
+    real = cli_mod.App
+    monkeypatch.setattr(cli_mod, "App", lambda **kw: real(transport=transport, **kw))
+    code = cli_mod.main(["sources", "test", "site-feeds"])
+    out = capsys.readouterr()
+    return code, out.out, out.err, seen
+
+
+def test_sources_test_probes_every_listed_feed_because_the_record_covers_them_all(home, capsys, monkeypatch):
+    """Only the first feed URL used to be probed, yet the admission record then covered all of them: feeds 2 to 5 got in unprobed."""
+    routes = {**_routes(_clean_rss()), ("releases.example.org", "/feed.atom"): {"status": 404, "body": "gone"}}
+    code, out, err, seen = _sources_test(home, capsys, monkeypatch, routes)
+    assert code == 1 and "REFUSED" in out and "H1 PASS" in out
+    assert f"feed 1 of 2 {FEED}: passed" in err and f"feed 2 of 2 {ATOM_URL}: REFUSED" in err
+    assert ("releases.example.org", "/feed.atom", "GET", False) in seen.calls
+    from ninshubur.db import connect, rows
+    assert rows(connect(home), "SELECT source FROM admissions") == []  # nothing recorded for a source with a refused feed
+
+
+def test_sources_test_admits_a_feed_source_only_after_each_feed_passed(home, capsys, monkeypatch):
+    clean_atom = ("<feed xmlns='http://www.w3.org/2005/Atom'><title>r</title>"
+                  + "".join(f"<entry><id>urn:r:{i}</id><title>Release {i}</title><link href='https://releases.example.org/r{i}'/>"
+                            f"<updated>2026-11-20T10:00:00Z</updated><summary>Notes {i}.</summary></entry>" for i in range(3))
+                  + "</feed>")
+    routes = {**_routes(_clean_rss()), ("releases.example.org", "/feed.atom"): {"body": clean_atom, "headers": ATOM_TYPE}}
+    code, out, err, seen = _sources_test(home, capsys, monkeypatch, routes)
+    assert code == 0 and "admitted" in out and "FAIL" not in out, out + err
+    assert {(c[0], c[1]) for c in seen.calls} >= {("blog.example.com", "/feed.xml"), ("releases.example.org", "/feed.atom")}
+    assert "feed 2 of 2" in err and "passed" in err

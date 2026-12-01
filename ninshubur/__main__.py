@@ -589,7 +589,24 @@ def _probe_source(app: App, src: SourceConfig) -> tuple[list, dict]:
     if not plans:
         test.update(status=None, size=None, field_validity=None)
         return app.policy.admission_check(src.trust, spec, test, now=app.now()), test
-    plan = plans[0]
+    if not source_hosts(adapter, src):
+        return _probe_plan(app, src, adapter, plans[0], probe_hosts, test)
+    # Feed: the admission record covers every listed URL, so each one is probed, in order, and the first refusal is the
+    # answer (its own H1-H8 rows). The requests stop there: a feed after it is tested once it can pass.
+    for i, plan in enumerate(plans, 1):
+        checks, result = _probe_plan(app, src, adapter, plan, probe_hosts, dict(test))
+        ok = Policy.admitted(checks)
+        if len(plans) > 1:
+            print(f"  note: feed {i} of {len(plans)} {plan.url}: {'passed' if ok else 'REFUSED, rows below'}", file=sys.stderr)
+        if not ok:
+            break
+    return checks, result
+
+
+def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str], test: dict) -> tuple[list, dict]:
+    """Fetch one plan through the one gate, parse it as a run would, and run H1-H8 on what came back."""
+    spec = adapter.spec
+    test["probed_url"] = plan.url
     f = asyncio.run(app.fetcher.fetch(plan, src, spec, extra_hosts=probe_hosts))
     # A probe must not count as a fetch: otherwise the first real run sees the page as unchanged (ETag /
     # content hash) and never parses it. Forget the state the probe recorded.
