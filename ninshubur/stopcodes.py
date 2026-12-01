@@ -53,7 +53,8 @@ def _e(code: str, where: str, why: str, backoff_s: tuple[float, ...], cap: int |
 
 _ROWS = (
     # -- the explorer's STOP file ------------------------------------------------------------------------------
-    _s("stop_alex", "explorer/killswitch", "Alex (or the page, at his click) wrote the STOP file; only `explore resume` removes it."),
+    _s("stop_alex", "explorer/killswitch",
+       "the person running Ninshubur (by command, or with a click on its page) wrote the STOP file; only `explore resume` removes it."),
     _s("stop_file", "explorer/killswitch", "a STOP file with no note, or one written by something unknown, stops as much as any other."),
     _s("stop_global", "control", "the global STOP file stops all fetching; only `ninshubur resume` removes it."),
     _s("tripwire", "explorer/tripwire", "three attempts to reach a denied address in 24 h: what the explorer sent, not the network's state."),
@@ -93,8 +94,8 @@ _ROWS = (
        "the clock moved by minutes during one URL's work (a suspend or a time sync): a request that failed then says nothing about its site.",
        (HOUR,), 3),
     _e("sandbox_unavailable", "explorer/cycle",
-       "the parser sandbox cannot run (bubblewrap missing or blocked after an update); nothing is fetched without it. A fix is Alex's, "
-       "so six runs in a row stop the explorer where he can see it.", (HOUR,), 6),
+       "the parser sandbox cannot run (bubblewrap missing or blocked after an update); nothing is fetched without it. A fix is the owner's, "
+       "so six runs in a row stop the explorer where its owner can see it.", (HOUR,), 6),
     _e("byte_budget", "explorer/cycle",
        "the 24-hour byte budget is spent; the queue waits and the window slides on by itself. The halt costs no request and the budget "
        "is the limit, so there is no cap on halts.", (HOUR,), None),

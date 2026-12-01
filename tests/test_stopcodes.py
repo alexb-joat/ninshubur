@@ -87,6 +87,29 @@ def test_a_code_with_no_row_is_safety():
     assert classify("taint: high-severity content (x) on https://a.example/").cls == SAFETY
 
 
+def test_the_doc_table_is_the_one_in_the_code():
+    """docs/guardrails.md prints the table; its codes, classes, waits and caps are the code's, and none is left out."""
+    text = (ROOT.parent / "docs" / "guardrails.md").read_text(encoding="utf-8")
+    block = text.split("The table (waits and caps", 1)[1].split("\n\n", 2)[1]
+    seen: dict[str, tuple[str, str, str]] = {}
+    for line in block.splitlines()[2:]:
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        assert len(cells) == 5, line
+        for code in re.findall(r"`(\w+)`", cells[0]):
+            seen[code] = (cells[1], cells[3], cells[4])
+    assert set(seen) == set(TABLE), sorted(set(seen) ^ set(TABLE))
+    for code, row in TABLE.items():
+        cls, wait, cap = seen[code]
+        assert cls == row.cls, code
+        assert (wait == "never") == (not row.backoff_s), code
+        if row.cls == SAFETY:
+            assert cap == "never resumes", code
+        elif row.cap is not None:
+            assert cap == str(row.cap), code
+        else:
+            assert cap.startswith("none"), code
+
+
 def test_a_new_stop_reason_in_the_code_fails_this_table(tmp_path):
     """The scan itself: a module that writes a reason with no row is reported."""
     mod = tmp_path / "m.py"
