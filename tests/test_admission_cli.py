@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 
 import pytest
 
@@ -165,7 +166,8 @@ def test_sources_add_replace_copies_config_first_and_says_where(cli, home):
     assert len(backups) == 1 and backups[0].read_text(encoding="utf-8") == before
     assert backups[0].name in out and "comments" in out and "not kept" in out
     assert "GitHub Inc" in (home / "config.yaml").read_text(encoding="utf-8")
-    assert oct(backups[0].stat().st_mode & 0o777) == "0o600"
+    if os.name == "posix":  # Windows has no owner-only mode bits to read back
+        assert oct(backups[0].stat().st_mode & 0o777) == "0o600"
 
 
 def test_a_first_sources_add_with_no_config_makes_no_backup(cli, home):
