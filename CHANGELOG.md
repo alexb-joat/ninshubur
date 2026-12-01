@@ -28,6 +28,7 @@ heading and its date.
 
 ### Fixed
 
+- `sources test` on a data folder the daemon already fetches from no longer refuses a source whose page has not changed since the daemon's last fetch. The test asked with the daemon's ETag, got `304 Not Modified` with no body, and failed H4 and H5. It now always asks for the full page, then leaves the daemon's fetch state (ETag, content hash, last fetch time) as it was. Before, it also erased that state, so the daemon's next fetch of each tested page downloaded it in full.
 - A number too large for a whole-number field (JSON `1e400` or `Infinity`) in a fetched payload or a model's reply is now dropped as a bad value; it used to stop the whole page from being read.
 - A recruiter's "Who is hiring?" post that opens with their own name ("Jane Example | Talent Sourcer @ Acme | ...") is now Acme's, not a company named after the recruiter.
 - `sources add` no longer overwrites a source of the same name without a word: it refuses unless you pass `--replace`, and it first copies `config.yaml` to `config.yaml.bak-<date-time>`. It says that comments in `config.yaml` are not kept.

@@ -526,7 +526,9 @@ class Fetcher:
 
     async def fetch(self, plan: FetchPlan, src: SourceConfig, spec: AdapterSpec, *, health: str = "ok",
                     boosted: bool = False, review_due_at: float | None = None,
-                    extra_hosts: Iterable[str] = ()) -> Fetched:
+                    extra_hosts: Iterable[str] = (), unconditional: bool = False) -> Fetched:
+        # ``unconditional``: send no If-None-Match / If-Modified-Since, so a page comes back even when it is unchanged
+        # (the admission probe needs a body to check; a 304 has none).
         now = self.now()
         if self.stopped:  # first, before any lookup or check: nothing is asked of anyone while the file exists
             if HUB.on:
@@ -564,7 +566,7 @@ class Fetcher:
             "SELECT etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
         headers = dict(plan.headers)
         conditional = False
-        if state and plan.method == "GET":
+        if state and plan.method == "GET" and not unconditional:
             if state["etag"]:
                 headers["If-None-Match"] = state["etag"]
                 conditional = True

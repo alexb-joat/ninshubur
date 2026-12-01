@@ -184,3 +184,47 @@ def test_admission_probe_leaves_no_fetch_state(home, now):
     checks, test = _test_source(app, src)
     assert test["status"] == 200 and test["rows"] > 0
     assert env.conn.execute("SELECT COUNT(*) FROM fetch_state WHERE key LIKE 'provider_docs:%'").fetchone()[0] == 0
+
+
+def test_admission_probe_on_a_fetched_page_asks_unconditionally_and_keeps_the_daemons_state(home, now):
+    """On a live home the daemon has fetched the page before. The probe must still get a body to check (a 304 has
+    none, so H4 and H5 would refuse an unchanged source), and must leave the daemon's ETag and content hash as they were."""
+    import types
+
+    import httpx
+
+    from ninshubur.__main__ import _test_source
+    from ninshubur.adapters.base import get_adapter
+    from ninshubur.config import SourceConfig
+    from ninshubur.policy import Policy
+    from tests.conftest import Env, write_config, write_profiles
+    write_config(home)
+    write_profiles(home)
+    body = load_sample("provider_docs/anthropic-pricing.md")
+    asked: list[dict] = []
+
+    def answer(req):
+        asked.append(dict(req.headers))
+        if req.headers.get("if-none-match") == '"v1"':
+            return httpx.Response(304)
+        return httpx.Response(200, content=body, headers={"Content-Type": "text/markdown", "ETag": '"v1"'})
+
+    env = Env(home, {("platform.claude.com", "*"): answer})
+    src = SourceConfig(name="pd", adapter="provider_docs", params={"provider": "anthropic", "pages": ["pricing"]},
+                       trust={"tier": 0, "legal_basis": "public_business_info", "schema": "provider_model.v1", "reviewed_by": "alex",
+                              "reviewed_at": "2026-10-12", "review_every_days": 90, "owner": "Anthropic", "owner_url": "https://platform.claude.com/docs",
+                              "terms_url": "https://www.anthropic.com/legal/consumer-terms", "licence": "public docs", "rate_limit": "1/day",
+                              "expected_content_type": "text/markdown|text/plain"})
+    key = get_adapter("provider_docs").plan(src, {}, env.clock.now())[0].key
+    daemon_row = (key, "https://platform.claude.com/docs/en/about-claude/pricing.md", '"v1"', "Mon, 30 Nov 2026 10:00:00 GMT",
+                  "daemon-hash", 1764496800.0, 1764400000.0, 41236)
+    env.conn.execute("INSERT INTO fetch_state(key, url, etag, last_modified, content_hash, last_fetched_at, last_changed_at, size)"
+                     " VALUES (?,?,?,?,?,?,?,?)", daemon_row)
+    env.conn.commit()
+    app = types.SimpleNamespace(fetcher=env.fetcher, policy=env.policy, conn=env.conn, now=env.clock.now)
+    checks, test = _test_source(app, src)
+    assert asked and not any(h in a for a in asked for h in ("if-none-match", "if-modified-since"))
+    assert test["status"] == 200 and test["rows"] > 0 and Policy.admitted(checks)
+    row = env.conn.execute("SELECT key, url, etag, last_modified, content_hash, last_fetched_at, last_changed_at, size"
+                           " FROM fetch_state WHERE key=?", (key,)).fetchone()
+    assert tuple(row) == daemon_row

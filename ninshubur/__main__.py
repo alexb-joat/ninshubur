@@ -607,10 +607,15 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
     """Fetch one plan through the one gate, parse it as a run would, and run H1-H8 on what came back."""
     spec = adapter.spec
     test["probed_url"] = plan.url
-    f = asyncio.run(app.fetcher.fetch(plan, src, spec, extra_hosts=probe_hosts))
-    # A probe must not count as a fetch: otherwise the first real run sees the page as unchanged (ETag /
-    # content hash) and never parses it. Forget the state the probe recorded.
+    # A probe must not count as a fetch, and on a live home it must not erase the daemon's. It asks unconditionally (a
+    # 304 would leave nothing to check), then puts the page's fetch state back as it was: the daemon's ETag and content
+    # hash if it had fetched the page, no row if it had not (else the first real run would see the page as unchanged).
+    cols = "key, url, etag, last_modified, content_hash, last_fetched_at, last_changed_at, size"
+    before = app.conn.execute(f"SELECT {cols} FROM fetch_state WHERE key=?", (plan.key,)).fetchone()  # noqa: S608 - fixed columns
+    f = asyncio.run(app.fetcher.fetch(plan, src, spec, extra_hosts=probe_hosts, unconditional=True))
     app.conn.execute("DELETE FROM fetch_state WHERE key=?", (plan.key,))
+    if before is not None:
+        app.conn.execute(f"INSERT INTO fetch_state({cols}) VALUES (?,?,?,?,?,?,?,?)", tuple(before))  # noqa: S608 - fixed columns
     app.conn.commit()
     codes = [x.code for x in f.findings]
     test.update(status=f.status, size=len(f.body), tls_ok="cert_error" not in codes, off_host_redirect="off_host_redirect" in codes,
