@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
 from ..detectors import Finding
-from .htmltree import DROP
+from .htmltree import DROP, VOID
 
 MAX_ELEMENTS = 50_000  # "<" characters in the body, an upper bound on elements, comments and CDATA sections
 MAX_DEPTH = 24         # real feeds nest 4 to 8 deep (rss > channel > item > ...)
@@ -135,7 +135,7 @@ class _Reducer(HTMLParser):
         self.skip = 0  # depth inside a dropped element
 
     def handle_starttag(self, tag, attrs):
-        if tag in DROP:
+        if tag in DROP and tag not in VOID:  # <embed> has no end tag: counting it would drop the rest of the summary
             self.skip += 1
         elif not self.skip and tag in _BREAKS:
             self.parts.append(" ")
@@ -145,7 +145,7 @@ class _Reducer(HTMLParser):
             self.parts.append(" ")
 
     def handle_endtag(self, tag):
-        if tag in DROP:
+        if tag in DROP and tag not in VOID:
             self.skip = max(0, self.skip - 1)
         elif not self.skip and tag in _BREAKS:
             self.parts.append(" ")

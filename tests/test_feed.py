@@ -533,3 +533,19 @@ def test_a_quiet_blogs_old_posts_are_left_out_without_counting_as_broken_fields(
     revised = next(i for i in res.items if i.title == "revised")
     assert revised.published_at is not None and revised.published_at > NOW - 30 * 86400  # its readable recent date is kept
     assert res.notes == ["3 entries of releases.example.org dated more than 5 years back or 3 ahead left out"]
+
+
+@pytest.mark.parametrize("html", [
+    "<p>Before <embed src='https://blog.example.com/clip.swf'> after</p><p>More text</p>",
+    "<p>Before <embed src='clip.swf'></embed> after</p><p>More text</p>",
+    "<p>Before <embed src='clip.swf'/> after</p><p>More text</p>",
+])
+def test_an_embed_in_a_summary_does_not_swallow_the_text_after_it(html):
+    """<embed> has no end tag, but it was counted as an open dropped element, so everything after it was lost."""
+    text = feedxml.html_to_text(html)
+    assert "Before" in text and "after" in text and "More text" in text
+
+
+def test_dropped_elements_still_drop_their_content_around_an_embed():
+    text = feedxml.html_to_text("<p>Shown</p><script>hidden()</script><embed src='x'><video>no<embed src='y'>track</video><p>also shown</p>")
+    assert "Shown" in text and "also shown" in text and "hidden" not in text and "track" not in text and "no" not in text.split()
