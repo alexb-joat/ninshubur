@@ -152,6 +152,28 @@ def cmd_health(args, app) -> int:
     return health.STATES.index(h.state)
 
 
+def cmd_uptime(args, app) -> int:
+    """Of the cycles due while the machine was awake and online, the share that worked; n; the excused hours."""
+    from . import uptime
+    rep = uptime.read(data_home(), time.time(), args.days)
+    if args.json:
+        print(json.dumps(rep.as_json()))
+    else:
+        tz = ZoneInfo("UTC")
+        print("\n".join(uptime.lines(rep, lambda t: datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M UTC"))))
+    return 0
+
+
+def positive_days(text: str) -> float:
+    try:
+        days = float(text)
+    except ValueError:
+        days = 0.0
+    if not 0 < days <= 365:
+        raise argparse.ArgumentTypeError("days must be a number above 0 and at most 365")
+    return days
+
+
 def cmd_serve(args, app) -> int:
     from . import web
     return web.run(args.port)
@@ -1187,6 +1209,12 @@ def build_parser() -> argparse.ArgumentParser:
                                     "lease. Reads only; works when the config is broken.")
     he.add_argument("--json", action="store_true", help="the same answer as /healthz's state, since and why")
     he.set_defaults(fn=cmd_health, bare=True)
+    up = sub.add_parser("uptime", help="share of awake-and-online due cycles that worked, n, and the excused hours",
+                        description="Counted from the heartbeats the daemon and `explore run` write; hours asleep, offline "
+                                    "or off are excused and printed beside the number.")
+    up.add_argument("--days", type=positive_days, default=7.0, help="how many days back (default 7)")
+    up.add_argument("--json", action="store_true", help="the report as JSON")
+    up.set_defaults(fn=cmd_uptime, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
                         description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
                                     "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "
