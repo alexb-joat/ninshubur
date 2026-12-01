@@ -217,7 +217,10 @@ class Scheduler:
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 
-    def due(self, now: float | None = None, force: bool = False) -> list[dict]:
+    def due(self, now: float | None = None, force: bool = False, admitted_only: bool = False) -> list[dict]:
+        """Enabled, fetchable sources whose next run is due (every one with ``force``). ``admitted_only`` (the daemon) also
+        leaves out a source with no current admission record: it would only be refused, every tick, after taking the
+        crawl lock and asking whether the network is up. ``run`` keeps it, so its report names the source and the fix."""
         now = self.now() if now is None else now
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
@@ -227,6 +230,8 @@ class Scheduler:
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
                 self.ingestor.set_health(row["name"], "review_overdue", "trust review overdue (H8)")
+                continue
+            if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
             if force or row["next_due_at"] <= now:
                 out.append(row)
@@ -474,18 +479,18 @@ class Scheduler:
             self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 401/403/404/410 responses")
 
     # -- ticks ----------------------------------------------------------------------------------
-    async def run_once(self, *, force: bool = False, only: str | None = None) -> list[RunReport]:
+    async def run_once(self, *, force: bool = False, only: str | None = None, admitted_only: bool = False) -> list[RunReport]:
         """Fetch the due sources (or ``only``). Raises CrawlBusy while another process on this data folder crawls: the
         daemon's tick and a manual ``run`` never crawl at once. ``look`` and ``lookup`` take no lock: they fetch one page
         or one event, and the shared clock (pace.py) spaces their requests with the crawl's."""
         if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
             return []
         with lockfile.held(self.home / CRAWL_LOCK, CrawlBusy, renew_s=CRAWL_RENEW_S):
-            return await self._run_once(force=force, only=only)
+            return await self._run_once(force=force, only=only, admitted_only=admitted_only)
 
-    async def _run_once(self, *, force: bool, only: str | None) -> list[RunReport]:
+    async def _run_once(self, *, force: bool, only: str | None, admitted_only: bool = False) -> list[RunReport]:
         self.sync_sources()
-        names = [only] if only else [r["name"] for r in self.due(force=force)]
+        names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
         sem = asyncio.Semaphore(max(1, self.max_concurrent))
@@ -572,9 +577,9 @@ class Scheduler:
                     self.ingestor.policy_log.write({"event": "daemon_fetching_stopped" if stopped else "daemon_fetching_resumed"})
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
-                if not stopped and (not self.due() or await self.network_ready()):
+                if not stopped and (not self.due(admitted_only=True) or await self.network_ready()):
                     try:
-                        await self.run_once()
+                        await self.run_once(admitted_only=True)
                         self.crawl_busy = False
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
                         if not self.crawl_busy:  # one line per wait, not one per tick

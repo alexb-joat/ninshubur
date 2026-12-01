@@ -162,3 +162,28 @@ def test_a_live_fetcher_put_in_after_a_replay_is_gated_again(home):
     assert env.scheduler.admission_refusal(env.cfg.sources["acme-jobs"]) is None
     env.scheduler.fetcher = live  # not marked offline
     assert env.scheduler.admission_refusal(env.cfg.sources["acme-jobs"]) == admission.refusal("acme-jobs")
+
+
+def test_the_daemon_leaves_an_unadmitted_source_out_of_its_ticks_until_it_is_admitted(home):
+    """An unadmitted source stayed due: every 30 s tick asked whether the network was up and ran it only to refuse it."""
+    from tests.conftest import admit_sources
+    from tests.test_schedule import one_tick
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]}, admit=False)
+    env = Env(home, SAMPLE_ROUTES, admit=False)
+    asked: list[str] = []
+    ran: list[str] = []
+    env.scheduler.reachable = lambda host: asked.append(host) or True
+    real_run_source = env.scheduler.run_source
+
+    async def run_source(name, **kw):
+        ran.append(name)
+        return await real_run_source(name, **kw)
+    env.scheduler.run_source = run_source
+    for _ in range(3):
+        one_tick(env)
+    assert asked == [] and ran == [] and env.seen.calls == []
+    assert [e["source"] for e in policy_events(home, "source_not_admitted")] == ["confs"]  # said once, not once per tick
+    assert env.source("confs")["fail_count"] == 0
+    admit_sources(env.conn, env.cfg)  # `ninshubur sources test confs` passed
+    one_tick(env)
+    assert ran == ["confs"] and asked and env.seen.calls and env.source("confs")["last_run_at"] is not None
