@@ -196,7 +196,8 @@ SCHEMAS: dict[str, dict] = {
     },
     # One entry of an RSS 2.0 or Atom 1.0 feed (adapter feed, rows built by parse/feedxml.py). No author or any person
     # field is declared. max_items 100 equals statuspage_summary.v1, the lowest cap of the list-shaped
-    # schemas (hn_story.v1 and lever are 200 and up); a feed with more entries is flagged (too_many_items) like any other's. The link must be
+    # schemas (hn_story.v1 and lever are 200 and up). The adapter hands over only a feed's newest 100 entries (feed.newest),
+    # so a feed that lists its archive is trimmed, not flagged. The link must be
     # https (the url type): an entry that only offers an http link has no link and is dropped.
     "feed_entry.v1": {
         "max_items": 100,

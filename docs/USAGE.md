@@ -231,8 +231,9 @@ What it reads and what it does not:
   place XML allows one; `<!DOCTYPE html>` quoted inside a post is text and is read), one over 1 MB, one in a wide
   encoding, or one that isn't well-formed XML. It is quarantined like any
   flagged page (`sources review NAME` shows it) and the source's other feeds are still read (G48).
-- **Limits.** Only the first 100 entries of a feed are read, and a feed with more is flagged (`too_many_items`,
-  a quarantine record and a reputation penalty, as for every adapter) rather than trimmed silently. The admission check H4 asks for 95 % valid fields: a feed where many entries have an `http` link
+- **Limits.** A feed's newest 100 entries (by date; in the feed's order when it gives none) are read. A feed that
+  lists more, such as a site's whole archive, is trimmed to those, with no quarantine record or reputation penalty,
+  and the run's note says how many were left out. The admission check H4 asks for 95 % valid fields: a feed where many entries have an `http` link
   or a date format nobody can read (as in some old blogs) fails it, and the refusal says so.
 - Hidden characters and instruction-like text in a title or summary taint that entry, as everywhere else.
 

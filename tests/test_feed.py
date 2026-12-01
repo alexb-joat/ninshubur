@@ -549,3 +549,54 @@ def test_an_embed_in_a_summary_does_not_swallow_the_text_after_it(html):
 def test_dropped_elements_still_drop_their_content_around_an_embed():
     text = feedxml.html_to_text("<p>Shown</p><script>hidden()</script><embed src='x'><video>no<embed src='y'>track</video><p>also shown</p>")
     assert "Shown" in text and "also shown" in text and "hidden" not in text and "track" not in text and "no" not in text.split()
+
+
+def _dated_rss(n: int, edit: str = "") -> bytes:
+    """n clean entries, entry i posted i hours after 1 Nov 2026 09:00 UTC, listed oldest first; ``edit`` changes the newest title."""
+    from datetime import UTC, datetime, timedelta
+    from email.utils import format_datetime
+    items = "".join(f"<item><title>Post {i}{edit if i == n - 1 else ''}</title><link>https://blog.example.com/p{i}</link><guid>g{i}</guid>"
+                    f"<pubDate>{format_datetime(datetime(2026, 11, 1, 9, tzinfo=UTC) + timedelta(hours=i), usegmt=True)}</pubDate>"
+                    f"<description>Text {i}.</description></item>" for i in range(n))
+    return f"<rss version='2.0'><channel><title>t</title>{items}</channel></rss>".encode()
+
+
+def test_a_feed_over_the_cap_is_trimmed_to_its_newest_entries_without_a_finding():
+    """A feed that lists its archive was flagged too_many_items on every new post, and quarantined by the third (Alex, 1 Dec: trim)."""
+    from ninshubur.adapters.base import Fetched, get_adapter
+    from ninshubur.schemas import SCHEMAS
+    from tests.conftest import NOW
+    cap = SCHEMAS["feed_entry.v1"]["max_items"]
+    a = get_adapter("feed")
+    src = _src([FEED])
+    res = a.parse(src, Fetched(plan=a.plan(src, {}, NOW)[0], status=200, body=_dated_rss(cap + 50), headers=RSS_TYPE,
+                               changed=True, fetched_at=NOW), NOW)
+    assert res.findings == [] and len(res.items) == cap
+    assert {i.title for i in res.items} == {f"Post {i}" for i in range(50, cap + 50)}  # the newest, though the feed lists them last
+    assert res.notes == [f"50 older entries of blog.example.com left out: a feed read keeps its newest {cap}"]
+
+
+def test_a_feed_without_dates_over_the_cap_keeps_its_first_entries_in_order():
+    from ninshubur.adapters.feed import newest
+    rows = [{"id": str(i)} for i in range(7)]
+    assert newest(rows, 5) == (rows[:5], 2) and newest(rows, 7) == (rows, 0)
+
+
+def test_a_big_clean_feed_keeps_its_reputation_across_new_posts(home):
+    from ninshubur.db import rows
+    from tests.conftest import Env, trust, write_config
+    write_config(home, {"big": {"adapter": "feed", "params": {"feeds": [FEED]},
+                                "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}})
+    routes = {("blog.example.com", "/robots.txt"): {"status": 404, "body": ""},
+              ("blog.example.com", "/feed.xml"): {"body": _dated_rss(150), "headers": RSS_TYPE}}
+    env = Env(home, routes)
+    start = None
+    for k in range(4):  # a new post every fetch: the body changes, so it is parsed every time
+        routes[("blog.example.com", "/feed.xml")]["body"] = _dated_rss(150, edit=f" (edit {k})")
+        (report,) = env.run_once(force=True)
+        assert report.changed == 1
+        start = start if start is not None else env.source("big")["reputation"]
+        env.clock.advance(4 * 3600)
+    s = env.source("big")
+    assert s["health"] == "ok" and s["reputation"] >= start
+    assert rows(env.conn, "SELECT id FROM quarantine WHERE source='big'") == []

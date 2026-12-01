@@ -54,6 +54,19 @@ def feed_urls(params: dict) -> tuple[list[str], list[str]]:
     return urls, problems
 
 
+def newest(rows: list[dict], cap: int) -> tuple[list[dict], int]:
+    """(at most ``cap`` rows, how many were left out): the newest by published or updated date, in the feed's own order
+    among equal or missing dates. A feed that lists its whole archive is trimmed to its newest posts, not flagged: the
+    schema's ``too_many_items`` would cost a harmless feed reputation on every new post until it was quarantined."""
+    if len(rows) <= cap:
+        return rows, 0
+    def when(r: dict) -> float:
+        ts = parse_when(r.get("published") or r.get("updated") or "")
+        return ts if ts is not None else float("-inf")
+    keep = sorted(range(len(rows)), key=lambda i: when(rows[i]), reverse=True)[:cap]
+    return [rows[i] for i in sorted(keep)], len(rows) - cap
+
+
 def without_implausible_dates(rows: list[dict], now: float) -> tuple[list[dict], int]:
     """(rows, entries left out). A readable date more than 5 years back or 3 years ahead is dropped before the schema
     sees it, so a quiet blog's old posts are not counted as broken fields (``schema_drift``, H4); an entry left with
@@ -105,9 +118,14 @@ class Feed:
             p = Projection()
             p.findings.extend(read.findings)
             return ParseResult(projection=p)
+        schema = get_schema("feed_entry.v1")
         rows, left_out = without_implausible_dates(read.rows, now)
-        proj = project(rows, get_schema("feed_entry.v1"), now, allowlisted_hosts=(feed_host,))
+        rows, trimmed = newest(rows, int(schema["max_items"]))
+        proj = project(rows, schema, now, allowlisted_hosts=(feed_host,))
         res = ParseResult(projection=proj)
+        if trimmed:
+            res.notes.append(f"{trimmed} older {'entry' if trimmed == 1 else 'entries'} of {feed_host} left out: "
+                             f"a feed read keeps its newest {schema['max_items']}")
         if left_out:
             res.notes.append(f"{left_out} {'entry' if left_out == 1 else 'entries'} of {feed_host} dated more than "
                              f"{FIVE_YEARS / 31_557_600:.0f} years back or {THREE_YEARS / 31_557_600:.0f} ahead left out")
