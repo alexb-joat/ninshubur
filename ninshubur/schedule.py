@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import admission, control, lockfile
+from . import admission, control, heartbeat, lockfile
 from .adapters.base import Adapter, FetchPlan, get_adapter, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
@@ -565,7 +565,10 @@ class Scheduler:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
         stop = stop or asyncio.Event()
         was_stopped = False
+        sleep = heartbeat.SleepMeter()
         while not stop.is_set():
+            due = online = worked = None  # what this tick's heartbeat records; None: not asked
+            why = ""
             control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
             try:
                 self.reload_sources()
@@ -577,14 +580,20 @@ class Scheduler:
                     self.ingestor.policy_log.write({"event": "daemon_fetching_stopped" if stopped else "daemon_fetching_resumed"})
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
-                if not stopped and (not self.due(admitted_only=True) or await self.network_ready()):
+                due = not stopped and bool(self.due(admitted_only=True))
+                why = "stop_file" if stopped else ""
+                if not stopped and (not due or (online := await self.network_ready())):
                     try:
                         await self.run_once(admitted_only=True)
                         self.crawl_busy = False
+                        worked = due
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
                         if not self.crawl_busy:  # one line per wait, not one per tick
                             self.ingestor.policy_log.write({"event": "daemon_tick_waits_for_crawl", "holder": e.holder()})
                         self.crawl_busy = True
+                        why = "crawl_busy"
+                elif online is False:
+                    why = "offline"
                 self.ingestor.decay()
                 self.read_explorer_inbox()
                 self.retention_sweep()
@@ -592,6 +601,9 @@ class Scheduler:
                     self.after_tick()
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
+                why = why or "tick_error:" + type(e).__name__
+            heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,
+                           online=online, slept_s=sleep.lap(), period_s=tick, boot=heartbeat.boot_time(self.now()))
             if HUB.on:
                 try:
                     ev = self.idle_event()

@@ -1,0 +1,180 @@
+"""A small record per daemon tick and per explorer run: was the machine awake and online, was something due, did the
+work happen, and if not, why not. ``ninshubur uptime`` counts these; ``ninshubur health`` reads the same folder.
+
+One file per UTC day in ``logs/beats/``, one JSON line per beat, mode 0600, appended and never rewritten; a file
+older than ``KEEP_DAYS`` is removed when a new day's file is made. The clock is a parameter (``now``), so a test
+passes its own. Writing is best effort: a beat that cannot be written never stops a tick or a run.
+
+``why`` is a short code (lower case letters, digits, ``_`` ``:`` ``-``), never free text: it can reach a page and a
+command's output. ``slept_s`` is how long the machine was suspended since the same process's previous beat
+(``SleepMeter``); the interval ``[at - slept_s, at]`` is time that ``uptime`` and ``health`` excuse. ``boot`` is when the
+machine last started (Linux: from ``/proc/uptime``; None where that is not known): a daemon beat with a later ``boot`` than
+the one before it means the machine was off between the two, and that stretch is excused too.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+DIR = "logs/beats"
+KEEP_DAYS = 35
+WHO = ("daemon", "explorer")
+WHY_MAX = 40
+EXPLORER_PERIOD_S = 3600.0  # the explorer's timer fires hourly (deploy/linux/install-explorer.sh)
+MIN_SLEEP_S = 60.0  # less than this between the wall and the monotonic clock is a clock correction, not a suspend
+_WHY_BAD = re.compile(r"[^a-z0-9_:\-]+")
+
+
+def day_file(home: Path, at: float) -> Path:
+    return Path(home) / DIR / (time.strftime("%Y-%m-%d", time.gmtime(at)) + ".jsonl")
+
+
+def clean_why(why: str) -> str:
+    """A reason as a short code: lower case, no spaces and no ``/``, so no URL or page text gets through."""
+    return _WHY_BAD.sub("_", str(why).lower()).strip("_")[:WHY_MAX]
+
+
+def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s: float, why: str = "",
+         online: bool | None = None, awake: bool = True, slept_s: float = 0.0, boot: float | None = None) -> None:
+    """Append one beat. ``online`` is None when the process did not ask. ``period_s`` is how often this process expects
+    to beat (the daemon's tick; the explorer's timer), which is how ``uptime`` knows how many beats are missing."""
+    if who not in WHO:
+        raise ValueError(f"who must be one of {WHO}")
+    rec = {"at": round(float(now), 3), "who": who, "awake": bool(awake), "online": online, "due": bool(due),
+           "worked": bool(worked), "why": clean_why(why), "period_s": float(period_s), "slept_s": round(float(slept_s), 1),
+           "boot": None if boot is None else round(float(boot))}
+    try:
+        path = day_file(home, now)
+        new_day = not path.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        if new_day:
+            _prune(path.parent, now)
+    except OSError:
+        pass
+
+
+def halt_code(halted: str | None) -> str:
+    """A short code for why an explorer cycle ended early (its ``halted`` sentence), for the beat's ``why``."""
+    text = (halted or "").lower()
+    for needle, code in (("stop file", "stop_file"), ("offline", "offline"), ("byte budget", "byte_budget"),
+                         ("sandbox", "sandbox"), ("unexpected error", "too_many_errors")):
+        if needle in text:
+            return code
+    return "halted" if text else ""
+
+
+def explorer_beat(home: Path, *, now: float, due: bool, worked: bool, why: str = "", online: bool | None = None) -> None:
+    """One beat for one ``explore run``: ``due`` is whether URLs were waiting, ``worked`` whether it read a page."""
+    beat(home, "explorer", now=now, due=due, worked=worked, why=why, online=online, period_s=EXPLORER_PERIOD_S)
+
+
+def boot_time(now: float, *, uptime_file: str = "/proc/uptime") -> float | None:
+    """When this machine started, from the seconds it has been up (Linux counts suspended time too, so a suspend does
+    not move it). None where the file is not there."""
+    try:
+        with open(uptime_file, encoding="ascii") as f:
+            return now - float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def _merge(iv: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for a, b in sorted(x for x in iv if x[1] > x[0]):
+        if out and a <= out[-1][1]:
+            out[-1] = (out[-1][0], max(out[-1][1], b))
+        else:
+            out.append((a, b))
+    return out
+
+
+BOOT_JITTER_S = 120.0  # two boot times read at different moments differ by this much without a restart in between
+
+
+def excused(beats: list[dict], now: float) -> list[tuple[float, float]]:
+    """The stretches the beats show as not the process's fault, merged and oldest first: the machine suspended
+    (``slept_s``), offline or not awake (a beat that says so covers the period before it), or off (the daemon's
+    ``boot`` moved between two beats: from the earlier beat to the new boot)."""
+    iv: list[tuple[float, float]] = []
+    prev: dict | None = None
+    for b in sorted(beats, key=lambda r: r["at"]):
+        at = float(b["at"])
+        if (b.get("slept_s") or 0) > 0:
+            iv.append((at - float(b["slept_s"]), at))
+        if b.get("awake") is False or b.get("online") is False:
+            iv.append((at - float(b["period_s"]), at))
+        if b["who"] == "daemon":
+            boot, before = b.get("boot"), (prev or {}).get("boot")
+            if prev is not None and type(boot) in (int, float) and type(before) in (int, float) \
+                    and boot - before > BOOT_JITTER_S:
+                iv.append((float(prev["at"]), min(float(boot), at)))
+            prev = b
+    return _merge([(a, min(z, now)) for a, z in iv])
+
+
+def awake_s(excused_iv: list[tuple[float, float]], a: float, b: float) -> float:
+    """Seconds from ``a`` to ``b`` that are not in an excused stretch."""
+    if b <= a:
+        return 0.0
+    gone = sum(max(0.0, min(z, b) - max(s, a)) for s, z in excused_iv)
+    return max(0.0, (b - a) - gone)
+
+
+def _prune(folder: Path, now: float) -> None:
+    keep_from = time.strftime("%Y-%m-%d", time.gmtime(now - KEEP_DAYS * 86400))
+    try:
+        for p in folder.glob("*.jsonl"):
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem) and p.stem < keep_from:
+                p.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _valid(rec) -> bool:
+    return (isinstance(rec, dict) and rec.get("who") in WHO and type(rec.get("at")) in (int, float)
+            and type(rec.get("period_s")) in (int, float))
+
+
+def read(home: Path, since: float, until: float | None = None) -> list[dict]:
+    """The beats with ``since <= at <= until``, oldest first. Lines that are not whole, or not beats, are skipped."""
+    until = time.time() if until is None else until
+    out: list[dict] = []
+    day = int(since // 86400) * 86400
+    while day <= until:
+        try:
+            with open(day_file(home, day), encoding="utf-8") as f:
+                for line in f:
+                    try:
+                        rec = json.loads(line)
+                    except ValueError:
+                        continue
+                    if _valid(rec) and since <= rec["at"] <= until:
+                        out.append(rec)
+        except OSError:
+            pass
+        day += 86400
+    return sorted(out, key=lambda r: r["at"])
+
+
+class SleepMeter:
+    """How long the machine was suspended between two laps of one process. The wall clock runs through a suspend and the
+    monotonic clock (on Linux) does not, so the difference of their advances is the sleep. The first lap says 0."""
+
+    def __init__(self, wall: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic):
+        self.wall, self.mono = wall, mono
+        self._last: tuple[float, float] | None = None
+
+    def lap(self) -> float:
+        w, m = self.wall(), self.mono()
+        last, self._last = self._last, (w, m)
+        if last is None:
+            return 0.0
+        gap = (w - last[0]) - (m - last[1])
+        return float(gap) if gap >= MIN_SLEEP_S else 0.0
