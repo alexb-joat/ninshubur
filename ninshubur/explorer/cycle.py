@@ -18,13 +18,21 @@ explorer's own stops, not the page's: the URL stays queued and nothing is counte
 
 An exception the cycle doesn't expect, from any step of one URL, ends that URL only: it leaves the queue marked
 ``cycle_error:<Type>``, the log gets its type and step (never its message, which can quote the page), and the rest of
-the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL.
+the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL, and write the STOP file: a
+bug is not the network's, so it waits for Alex.
+
+A request that got no answer for a reason of this machine's or the network's (a lookup that failed, a robots.txt that did not
+answer, a timeout) leaves its URL queued and costs the site one of its three tries; three in a row stop the site, and
+``stopcodes.resume_sites`` reopens it after a wait that grows (1, 3, 7 days, three times at most). If the clock moved by more than
+``JUMP_S`` while one URL had no answer (a suspend), the cycle ends and nothing is counted. How each halt ended is told to
+``stopcodes`` (``_settle``): the environment ones count toward a cap of runs in a row and then write the STOP file.
 """
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from .. import stopcodes
 from . import store, traps
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
@@ -56,6 +64,7 @@ class CycleReport:
     probes: int = 0
     records: list[dict] = field(default_factory=list)
     halted: str | None = None
+    stopped_for_alex: str | None = None   # set when this halt was the one that wrote the STOP file (stopcodes.note_halt)
 
     @property
     def errors(self) -> int:
@@ -76,6 +85,22 @@ MAX_URL_ERRORS = 3
 TOO_MANY_ERRORS = (f"{MAX_URL_ERRORS} pages failed with an unexpected error, a bug in the explorer rather than the sites; "
                    "the rest of the queue waits (event cycle_error in explorer/logs)")
 NO_BUDGET = "the byte budget for 24 hours is used up (explorer: daily_bytes in policy.yaml); the queue waits"
+# One URL's work (the probe, robots.txt, the page, redirect hops) is bounded by the fetcher's deadline of 20 s a request. A clock that
+# moved by more than this while one URL had no answer was a suspend or a time sync: the failure says nothing about the site.
+JUMP_S = 600.0
+CLOCK_JUMP = ("the clock moved by more than 10 minutes while one URL was being asked for (a suspend, or a time sync); nothing was "
+              "counted against its site and the queue waits")
+# The stop table's code for each halt (stopcodes.py); a halt with no entry here (the STOP file) is Alex's own.
+HALT_CODES = {NO_SANDBOX: "sandbox_unavailable", OFFLINE: "offline", NO_BUDGET: "byte_budget", CLOCK_JUMP: "clock_jump",
+              TOO_MANY_ERRORS: "cycle_errors"}
+# One URL's work (the probe, robots.txt, the page, redirect hops) is bounded by the fetcher's deadline of 20 s a request. A clock that
+# moved by more than this while one URL had no answer was a suspend or a time sync: the failure says nothing about the site.
+JUMP_S = 600.0
+CLOCK_JUMP = ("the clock moved by more than 10 minutes while one URL was being asked for (a suspend, or a time sync); nothing was "
+              "counted against its site and the queue waits")
+# The stop table's code for each halt (stopcodes.py); a halt with no entry here (the STOP file) is Alex's own.
+HALT_CODES = {NO_SANDBOX: "sandbox_unavailable", OFFLINE: "offline", NO_BUDGET: "byte_budget", CLOCK_JUMP: "clock_jump",
+              TOO_MANY_ERRORS: "cycle_errors"}
 
 
 def _candidate_status(stage: str, stopped: str | None, by_frontier: bool) -> str:
@@ -91,6 +116,16 @@ def _offline(fr) -> str:
     fr.log.write({"event": "offline", "detail": "no fixed host of an enabled source is reachable; the cycle ended, "
                                                 "nothing was counted against any site"})
     return OFFLINE
+
+
+def _jumped(fr, at: _At) -> bool:
+    return abs(fr.now() - at.t0) > JUMP_S
+
+
+def _clock_jump(fr) -> str:
+    fr.log.write({"event": "clock_jump", "detail": "the clock moved during one URL's request; the cycle ended, nothing was counted "
+                                                   "against its site"})
+    return CLOCK_JUMP
 
 
 def _mark(fr, row: dict, status: str, reason: str) -> None:
@@ -111,11 +146,13 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     fr = gate.frontier
     ladder = Ladder(fr)
     rep = CycleReport()
+    if not gate.stopped:
+        stopcodes.resume_sites(fr)  # the sites whose stop was the network's and whose wait is over (stopcodes.py)
     for row in fr.next_batch(limit):
         if gate.stopped:
             rep.halted = f"the STOP file exists ({gate.stop_path})"
             break
-        at = _At()
+        at = _At(t0=fr.now())
         try:
             rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online)
         except Exception as e:  # noqa: BLE001 — the guard's whole point: one page's bug must not end the cycle
@@ -124,7 +161,18 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
                 rep.halted = TOO_MANY_ERRORS
         if rep.halted:
             break
+    _settle(gate, rep)
     return rep
+
+
+def _settle(gate: ExplorerGate, rep: CycleReport) -> None:
+    """Tell the stop table how this cycle ended: a halt on an environment code counts toward its cap of runs in a row (the STOP
+    file at the cap), a halt on a safety code stops at once, a cycle that got through starts the counts again."""
+    code = HALT_CODES.get(rep.halted or "")
+    stopcodes.note_ok(gate.app_home, *(c for c in ("sandbox_unavailable", "clock_jump") if c != code))
+    if code:
+        rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now(),
+                                                   by="cycle" if code == "cycle_errors" else "stopcodes")
 
 
 @dataclass
@@ -134,6 +182,7 @@ class _At:
     step: str = "probe"
     status: int | None = None
     bytes: int = 0
+    t0: float = 0.0   # the frontier's clock when this URL's work began
 
 
 def _type_name(e: BaseException) -> str:
@@ -169,6 +218,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 return f"the STOP file exists ({gate.stop_path})"
             if gate.probe_error == "byte_budget":
                 return NO_BUDGET
+            if _jumped(fr, at):
+                return _clock_jump(fr)
             if online and not online():  # nothing answered: is it the site, or this machine's network?
                 return _offline(fr)
             now = ladder.site(site)
@@ -195,8 +246,19 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         return f"the STOP file exists ({gate.stop_path})"
     if out.code == "byte_budget":
         return NO_BUDGET
+    if out.status is None and _jumped(fr, at):
+        return _clock_jump(fr)
     if out.status is None and online and not online():  # as for the probe; the URL stays queued
         return _offline(fr)
+    if out.status is None and out.code in stopcodes.ENV_CAUSES:
+        # Nothing answered, for a reason that is the network's or the host's own outage (a lookup that failed, a robots.txt that did
+        # not answer, a timeout): the URL stays queued and the site loses one of its tries, as for the probe, instead of a page
+        # marked failed and counted as one without yield. Three in a row stop the site, and stopcodes reopens it after a wait.
+        gone = fr.note_probe_miss(site, out.code)
+        rep.lines.append(Line(url, out.code, None, 0, stage=ladder.site(site).get("stage", "candidate"), stopped=gone))
+        if gone:
+            _mark(fr, row, "rejected", gone)
+        return None
     code, page = out.code, None
     if out.body:
         at.step = "parse"

@@ -37,6 +37,16 @@ def test_print_shows_a_fenced_oneshot_that_writes_only_its_folder(tmp_path):
     assert "explore run --limit 10" in out and "OnCalendar=hourly" in out
 
 
+def test_a_run_missed_in_a_sleep_fires_once_after_the_wake_behind_the_same_checks(tmp_path):
+    out = printed(tmp_path)
+    timer = out.split("ninshubur-explorer.timer", 1)[1]
+    assert "Persistent=true" in timer.splitlines() and "Persistent=false" not in out
+    assert "OnCalendar=hourly" in timer  # one calendar entry: systemd fires a missed hourly run once, not once per missed hour
+    service = out.split("ninshubur-explorer.timer", 1)[0]
+    assert f"ConditionPathExists=!{tmp_path / 'nh'}/explorer/STOP" in service.splitlines()  # the kill switch still holds
+    assert "After=network-online.target" in service.splitlines() and "explore run --limit" in service  # `explore run` asks the online check
+
+
 def test_unknown_arguments_install_nothing(tmp_path):
     r = subprocess.run(["sh", str(SCRIPT), "--yes"], capture_output=True, text=True,
                        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)}, timeout=10)

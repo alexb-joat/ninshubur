@@ -1,0 +1,47 @@
+"""scripts/drill.py: the eight fault cases pass, each one on its own, and the script's exit code follows them."""
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+SPEC = importlib.util.spec_from_file_location("drill", ROOT / "scripts" / "drill.py")
+drill = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(drill)
+
+
+def test_the_drill_has_the_eight_cases_of_the_plan():
+    assert [name for name, _ in drill.CASES] == [
+        "wake with no network", "a name that does not resolve", "the clock jumps across a suspend", "robots.txt unreachable",
+        "a run killed halfway", "a stale lock", "a half-written hand-off file", "the byte budget spent"]
+
+
+@pytest.mark.parametrize("name,fn", drill.CASES, ids=[n for n, _ in drill.CASES])
+def test_each_case_ends_recovered_or_stopped_with_its_reason(name, fn, tmp_path, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path / "home"))  # restored after the test: the rig sets it for its own folder
+    how = fn(tmp_path)
+    assert how.startswith(("recovered", "stopped"))
+
+
+def test_the_script_prints_a_line_per_case_and_exits_0_when_all_pass(tmp_path):
+    p = subprocess.run([sys.executable, str(ROOT / "scripts" / "drill.py")], capture_output=True, text=True, cwd=tmp_path,
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, timeout=300)
+    lines = [x for x in p.stdout.splitlines() if x.startswith("case ")]
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert len(lines) == 8 and all(": passed" in x for x in lines)
+    assert p.stdout.splitlines()[-1] == "all 8 cases passed"
+
+
+def test_a_failing_case_is_named_with_its_reason_and_the_exit_code_is_1(monkeypatch, capsys):
+    def bad(tmp):
+        drill.check(False, "the queue was lost")
+
+    def crash(tmp):
+        raise KeyError("boom")
+    monkeypatch.setattr(drill, "CASES", (("bad", bad), ("crash", crash), ("fine", lambda tmp: "recovered: ok")))
+    assert drill.main() == 1
+    out = capsys.readouterr().out
+    assert "case 1 bad: failed: the queue was lost" in out and "case 2 crash: failed: KeyError: 'boom'" in out
+    assert "case 3 fine: passed" in out and "2 of 3 cases passed" not in out and "1 of 3 cases passed" in out

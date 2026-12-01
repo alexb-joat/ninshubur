@@ -71,7 +71,9 @@ Description=Ninshubur explorer: one cycle an hour
 [Timer]
 OnCalendar=hourly
 RandomizedDelaySec=10min
-Persistent=false
+# A run missed while the machine slept fires once after it wakes (not once per missed hour). The cycle still asks its own
+# online check before any request counts against a site, and the STOP file still keeps the unit from starting.
+Persistent=true
 
 [Install]
 WantedBy=timers.target
