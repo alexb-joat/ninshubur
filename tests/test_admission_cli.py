@@ -113,6 +113,13 @@ def test_sources_test_needs_a_name_or_all(cli):
     assert code == 2 and "--all" in out
 
 
+def test_sources_test_refuses_a_name_with_all_instead_of_testing_everything(cli, home):
+    """`sources test confs --all` used to ignore the name and fetch every enabled source."""
+    code, out = cli("sources", "test", "confs", "--all")
+    assert code == 2 and "not both" in out and "ninshubur sources test confs" in out
+    assert records(home) == [] and not (home / "logs" / "fetch.jsonl").exists()  # nothing asked, nothing recorded
+
+
 ADD = ["sources", "add", "status-gh", "--adapter", "statuspage", "--param", "host=www.githubstatus.com", "--tier", "0",
        "--owner", "GitHub", "--owner-url", "https://www.githubstatus.com", "--terms-url", "https://docs.github.com/terms",
        "--licence", "public status page", "--rate-limit", "1 req/10 min", "--reviewed-by", "alex"]

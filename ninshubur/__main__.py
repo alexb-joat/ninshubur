@@ -639,6 +639,10 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
 def cmd_sources_test(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
+    if args.all and args.name:
+        print(f"sources test takes a source name or --all, not both: run `ninshubur sources test {args.name}` for that "
+              "one, or `ninshubur sources test --all` for every enabled source", file=sys.stderr)
+        return 2
     if args.all:
         return _test_all(app)
     if not args.name:
