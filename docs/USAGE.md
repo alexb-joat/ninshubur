@@ -663,7 +663,9 @@ running cycle halts at its next one, and the systemd unit won't start while it e
 **The tripwire.** A request that would reach a private or reserved address (a site resolving to one, a redirect
 pointing at one or at a port other than 443) stops that site and counts; three in 24 hours write the STOP file
 (`by: tripwire`). Links a page only mentions (`http://localhost:8000` in a tutorial) are refused and logged but
-don't count, and neither does a redirect to an app link or an FTP server. `explore resume` starts the count again from
+don't count, and neither does a redirect to an app link or an FTP server, nor a name that doesn't resolve (DNS down
+or Wi-Fi not back after a wake: the cycle asks whether the machine is online, as for any request that gets no
+answer). `ninshubur status` says so while the explorer is stopped. `explore resume` starts the count again from
 zero, and so does deleting the STOP file by hand after a tripwire stop. `explore run` also refuses when the
 explorer folder is over 500 MB (`disk_quota_bytes`).
 

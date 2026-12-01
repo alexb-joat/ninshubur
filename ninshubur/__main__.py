@@ -444,6 +444,13 @@ def cmd_status(args, app: App) -> int:
         reason = f"  ({src['health_reason']})" if src["health_reason"] and src["health"] != "ok" else ""
         print(f"  {src['name']:<20} {src['adapter']:<12} T{src['tier']} rep {src['reputation']:.2f} {health_label(src):<20} "
               f"next {app.local(src['next_due_at']):<16} review {app.day(due)}{reason}")
+    from . import control
+    from .explorer import killswitch
+    if control.read_stop(app.home):
+        print(control.stopped_line(app.home, app.local))
+    if killswitch.read_stop(app.home):  # the source row above still says ok: the explorer's own STOP file says otherwise
+        from .explorer.cli import _stopped_line
+        print(_stopped_line(app) + "; `ninshubur explore status` lists why")
     waiting = [n for n, c in app.cfg.sources.items() if c.enabled and admission.current(app.conn, c) is None]
     if waiting:
         print(f"not admitted (no current admission record, not fetched): {', '.join(waiting)}; "

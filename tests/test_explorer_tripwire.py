@@ -42,6 +42,36 @@ def test_links_a_page_only_mentions_never_count(home, policy):
     assert check(home, Limits(), now=NOW) is None and read_stop(home) is None
 
 
+def test_names_that_do_not_resolve_never_count(home, policy):
+    # 24 Nov 2026: three lookups failed on flaky Wi-Fi (gitnation.com, dify.ai, scrapling.readthedocs.io) for sites
+    # whose robots.txt answer was already cached; each failure was counted as an attempt to reach a denied address,
+    # and the tripwire stopped the explorer for a week.
+    dns = {"up": True}
+
+    def flaky(host):
+        if not dns["up"]:
+            raise OSError("Temporary failure in name resolution")
+        return ["93.184.215.14"]
+
+    sites = [f"site-{i}.example" for i in range(6)]
+    routes = {(s, "/robots.txt"): NO_ROBOTS for s in sites} | {(s, "*"): page("x") for s in sites}
+    gate, seen, clock = make(home, policy, routes, resolve=flaky)
+    for s in sites:  # robots.txt read and cached while DNS works
+        assert fetch(gate, f"https://{s}/a").status == 200
+    dns["up"] = False
+    clock.t += 601  # past the 10-minute address cache: the next request looks the name up again
+    sent = len(seen.calls)
+    for s in sites[:3]:
+        out = fetch(gate, f"https://{s}/b")
+        assert out.code == "NameNotResolved" and out.status is None
+    for s in sites[3:]:
+        assert run(gate.probe_soft404(s)) is None and gate.probe_error == "NameNotResolved"
+    assert len(seen.calls) == sent and not gate.stopped and gate.tripped is None and read_stop(home) is None
+    assert count(home, now=clock.t, window_s=86400).n == 0
+    assert not [e for e in log(home) if e.get("event") == "ssrf_attempt"]
+    assert gate.frontier.offer("https://site-0.example/c").queued  # the site goes on; it was never stopped
+
+
 def test_the_window_and_resume_reset_the_count(home, policy):
     gate, _, clock = make(home, policy, {("inside.example", "*"): page("x")}, resolve=private)
     fetch(gate, "https://inside.example/")

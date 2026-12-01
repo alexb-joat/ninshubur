@@ -339,7 +339,8 @@ def test_public_address_and_resolver_failure(home, policy):
     assert run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k"), SRC, SPEC)).status == 200
     f2, conn2, seen2, _ = make(home, policy, {(HOST, "/x"): {"body": {}}}, resolve=lambda h: (_ for _ in ()).throw(OSError("dns down")))
     r = run(f2.fetch(FetchPlan(url=f"https://{HOST}/x", key="k2"), SRC, SPEC))
-    assert r.error == "AddressRefused" and seen2.calls == []  # unresolvable fails closed: nothing is sent anywhere
+    assert r.error == "NameNotResolved" and seen2.calls == []  # unresolvable fails closed: nothing is sent anywhere
+    assert "did not resolve" in r.error_detail
 
 
 def test_connection_goes_to_the_checked_address_with_the_name_kept_for_tls(home, policy):

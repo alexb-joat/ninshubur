@@ -162,6 +162,20 @@ def test_run_refuses_when_tripped(cli, home):
     assert code == 2 and "tripwire: 3 attempts" in out and read_stop(home)["by"] == "tripwire"
 
 
+def test_the_main_status_says_the_explorer_is_stopped_until_it_resumes(cli, home):
+    # 24 Nov to 1 Dec 2026 the tripwire held the explorer stopped while `ninshubur status` said nothing about it.
+    from ninshubur.explorer.killswitch import stop
+    code, out = cli("status")
+    assert code == 0 and "explorer is stopped" not in out
+    stop(home, "tripwire: 3 attempts to reach denied addresses in 24 h (a.example)", by="tripwire", now=NOW)
+    code, out = cli("status")
+    line = next(ln for ln in out.splitlines() if "explorer is stopped" in ln)
+    assert code == 0 and "by tripwire" in line and "a.example" in line
+    assert "`ninshubur explore resume`" in line and "`ninshubur explore status`" in line
+    cli("explore", "resume")
+    assert "explorer is stopped" not in cli("status")[1]
+
+
 def test_status_lists_the_attempts_that_tripped_it(cli, home):
     import json
 

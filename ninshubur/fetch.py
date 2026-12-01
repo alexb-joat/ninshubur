@@ -146,7 +146,13 @@ def is_public_address(addr: str) -> bool:
 
 
 class AddressRefused(httpx.ConnectError):
-    """The pinned-address check refused a connection: no answer, or an address that is not public."""
+    """The pinned-address check refused a connection: an address that is not public, or no address to use."""
+
+
+class NameNotResolved(httpx.ConnectError):
+    """The host's name did not resolve (DNS down, Wi-Fi not back after a wake, or no such name). Nothing was sent.
+    Kept apart from ``AddressRefused``: a failed lookup is the network's answer, not an attempt to reach a denied
+    address, so the explorer's tripwire must not count it."""
 
 
 STOPPED = "stopped"  # Fetched.error when the global STOP file (control.py) refused the request
@@ -710,7 +716,7 @@ class Fetcher:
         """The addresses a connection to ``host`` may use: exactly those the check saw, IPv4 first."""
         addrs, bad = self._lookup(host)
         if not addrs:
-            raise AddressRefused(f"{host} did not resolve")
+            raise NameNotResolved(f"{host} did not resolve")
         if bad and self.refuse_private:
             self.policy_log.write({"event": "address_refused", "host": host, "address": bad,
                                    "reason": "resolved to a non-public address at connect time"})
