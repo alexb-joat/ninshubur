@@ -897,6 +897,24 @@ A look goes through the same fetcher as the daemon: every policy gate, robots.tx
 
 Every event line is plain ASCII: non-ASCII characters, control characters, bidi overrides and `<`, `>` and `&` are written as JSON escapes, so a hostile page can't change a terminal or start markup on the way. The page draws page text as text, never as markup, and a URL found in a page is never fetched and never made a link.
 
+## 8e. Is it standing still? Health and uptime
+
+**Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`) to `logs/beats/YYYY-MM-DD.jsonl` in the data folder: whether a source or a queued URL was due, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `tick_error:<Type>`). The daemon's line also carries how long the machine was suspended since its last tick (the wall clock's advance minus the monotonic clock's) and, on Linux, when the machine last started. Files are mode 0600, append-only, and removed after 35 days. A line holds no page text and no URL.
+
+**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Five rules:
+
+- `stop_file` (stopped): the global STOP file or the explorer's own exists.
+- `explorer_idle` (degraded): the explorer read no page for more than 3 awake hours while URLs wait.
+- `source_overdue` (degraded): an enabled, admitted source is overdue by more than two of its intervals, awake time only.
+- `handoff_unread` (degraded): explorer hand-off files hold whole lines main has not read for more than 15 awake minutes (skipped when `explorer.read_inbox` is false).
+- `lock_expired` (degraded): a `*.lock` file in the data folder is older than the 10-minute lease.
+
+While a STOP file exists only its row is shown, since everything else is stopped by design. "Awake" time is elapsed time minus the stretches the heartbeats show as suspended, offline or off; before the first heartbeat it is plain elapsed time, so the first hours after an upgrade can read as a stand-still the machine only slept through.
+
+**`/healthz`** answers `{"ok": true, "name": "ninshubur", "version": …, "state": …, "since": <epoch seconds or null>, "why": [{"code", "text", "since"}]}`. `ok` is true while the page process answers; `why` is empty when `state` is `ok`, holds at most 5 rows, and carries no page text and no URL. A reader that knows only `ok`, `name` and `version` keeps working. If the health check itself fails, the answer is `degraded` with the code `health_unreadable`. The page shows a banner above its notices for `degraded` and `stopped`, with the reasons and since when.
+
+**`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count. Time the machine was suspended, offline or off is excused and printed beside the number. The count starts at the first heartbeat in the window; nothing earlier is reconstructed. `--json` prints the same numbers.
+
 ## 8d. Prompts and results from the page
 
 The page has four tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),

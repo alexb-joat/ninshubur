@@ -138,6 +138,42 @@ def cmd_stop(args, app) -> int:
     return 0
 
 
+def cmd_health(args, app) -> int:
+    """ok, degraded or stopped, each with its reasons and since when. Exit code 0, 1 or 2."""
+    from . import health
+    now = time.time()
+    h = health.read(data_home(), now)
+    if args.json:
+        print(json.dumps(h.as_json(), ensure_ascii=False))
+    else:
+        tz = ZoneInfo("UTC")
+        local = lambda t: datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M UTC")  # noqa: E731
+        print("\n".join(health.lines(h, local)))
+    return health.STATES.index(h.state)
+
+
+def cmd_uptime(args, app) -> int:
+    """Of the cycles due while the machine was awake and online, the share that worked; n; the excused hours."""
+    from . import uptime
+    rep = uptime.read(data_home(), time.time(), args.days)
+    if args.json:
+        print(json.dumps(rep.as_json()))
+    else:
+        tz = ZoneInfo("UTC")
+        print("\n".join(uptime.lines(rep, lambda t: datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M UTC"))))
+    return 0
+
+
+def positive_days(text: str) -> float:
+    try:
+        days = float(text)
+    except ValueError:
+        days = 0.0
+    if not 0 < days <= 365:
+        raise argparse.ArgumentTypeError("days must be a number above 0 and at most 365")
+    return days
+
+
 def cmd_serve(args, app) -> int:
     from . import web
     return web.run(args.port)
@@ -1167,6 +1203,18 @@ def build_parser() -> argparse.ArgumentParser:
     rs = sub.add_parser("resume", help="remove the global STOP file")
     rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
     rs.set_defaults(fn=cmd_resume, bare=True)
+    he = sub.add_parser("health", help="ok, degraded or stopped, with the reasons and since when (exit code 0, 1, 2)",
+                        description="Five stand-still rules: a STOP file; no explorer page for 3 awake hours with URLs "
+                                    "waiting; a source overdue by two intervals; hand-off files unread; a lock past its "
+                                    "lease. Reads only; works when the config is broken.")
+    he.add_argument("--json", action="store_true", help="the same answer as /healthz's state, since and why")
+    he.set_defaults(fn=cmd_health, bare=True)
+    up = sub.add_parser("uptime", help="share of awake-and-online due cycles that worked, n, and the excused hours",
+                        description="Counted from the heartbeats the daemon and `explore run` write; hours asleep, offline "
+                                    "or off are excused and printed beside the number.")
+    up.add_argument("--days", type=positive_days, default=7.0, help="how many days back (default 7)")
+    up.add_argument("--json", action="store_true", help="the report as JSON")
+    up.set_defaults(fn=cmd_uptime, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
                         description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
                                     "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "

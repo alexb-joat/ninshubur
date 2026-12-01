@@ -1,0 +1,226 @@
+"""The heartbeat: one small record per daemon tick and per explorer run (awake, online, due, worked, why not)."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+import pytest
+
+from ninshubur import heartbeat
+
+T0 = 1_800_000_000.0  # a fixed epoch second; every test passes its clock in
+
+
+def test_a_beat_is_one_line_with_the_facts(tmp_path):
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=True, worked=False, why="offline", online=False, period_s=30)
+    files = list((tmp_path / "logs" / "beats").glob("*.jsonl"))
+    assert len(files) == 1
+    lines = files[0].read_text().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {"at": T0, "who": "daemon", "awake": True, "online": False, "due": True,
+                                    "worked": False, "why": "offline", "period_s": 30.0, "slept_s": 0.0, "boot": None}
+
+
+def test_beats_append_and_read_back_in_time_order(tmp_path):
+    for i in (2, 0, 1):
+        heartbeat.beat(tmp_path, "explorer", now=T0 + i * 3600, due=True, worked=True, period_s=3600)
+    got = heartbeat.read(tmp_path, T0 - 1, T0 + 10 * 3600)
+    assert [b["at"] for b in got] == [T0, T0 + 3600, T0 + 7200]
+    assert heartbeat.read(tmp_path, T0, T0 + 3600) == got[:2]  # the window is inclusive at both ends
+
+
+def test_each_utc_day_has_its_own_file_and_a_window_reads_across_them(tmp_path):
+    day = 86400
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=False, worked=False, period_s=30)
+    heartbeat.beat(tmp_path, "daemon", now=T0 + day, due=False, worked=False, period_s=30)
+    assert len(list((tmp_path / "logs" / "beats").glob("*.jsonl"))) == 2
+    assert len(heartbeat.read(tmp_path, T0 - 1, T0 + day + 1)) == 2
+
+
+def test_files_older_than_the_keep_window_are_removed_when_a_new_day_starts(tmp_path):
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=False, worked=False, period_s=30)
+    later = T0 + (heartbeat.KEEP_DAYS + 2) * 86400
+    heartbeat.beat(tmp_path, "daemon", now=later, due=False, worked=False, period_s=30)
+    names = sorted(p.name for p in (tmp_path / "logs" / "beats").glob("*.jsonl"))
+    assert names == [heartbeat.day_file(tmp_path, later).name]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are a POSIX notion")
+def test_the_file_is_private(tmp_path):
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=False, worked=False, period_s=30)
+    f = next((tmp_path / "logs" / "beats").glob("*.jsonl"))
+    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+
+
+def test_a_broken_line_or_a_foreign_record_is_skipped_not_fatal(tmp_path):
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=True, worked=True, period_s=30)
+    with open(heartbeat.day_file(tmp_path, T0), "a", encoding="utf-8") as h:
+        h.write("not json\n")
+        h.write('{"at": "soon", "who": "daemon", "period_s": 30}\n')
+        h.write(f'{{"at": {T0 + 5}, "who": "x", "period_s": 30}}\n')
+        h.write("[1,2]\n")
+    assert [b["at"] for b in heartbeat.read(tmp_path, T0 - 1, T0 + 1000)] == [T0]
+
+
+def test_a_beat_that_cannot_be_written_never_raises(tmp_path):
+    (tmp_path / "logs").write_text("a file where the folder should be")
+    heartbeat.beat(tmp_path, "daemon", now=T0, due=True, worked=True, period_s=30)  # no exception
+    assert heartbeat.read(tmp_path, T0 - 1, T0 + 1) == []
+
+
+def test_why_is_a_short_code_never_free_text(tmp_path):
+    heartbeat.beat(tmp_path, "explorer", now=T0, due=True, worked=False,
+                   why="https://example.org/secret?q=1 and some page text that goes on", period_s=3600)
+    (rec,) = heartbeat.read(tmp_path, T0 - 1, T0 + 1)
+    assert "://" not in rec["why"] and " " not in rec["why"] and "/" not in rec["why"]
+    assert len(rec["why"]) <= heartbeat.WHY_MAX
+
+
+def test_unknown_who_is_refused(tmp_path):
+    with pytest.raises(ValueError):
+        heartbeat.beat(tmp_path, "web", now=T0, due=True, worked=True, period_s=30)
+
+
+def test_sleep_meter_reports_what_the_wall_clock_gained_over_the_monotonic_one():
+    wall, mono = [T0], [1000.0]
+    m = heartbeat.SleepMeter(wall=lambda: wall[0], mono=lambda: mono[0])
+    assert m.lap() == 0.0  # the first lap has nothing to compare with
+    wall[0] += 30
+    mono[0] += 30
+    assert m.lap() == 0.0  # an ordinary tick
+    wall[0] += 3 * 3600 + 30  # a suspend of three hours: the monotonic clock did not run
+    mono[0] += 30
+    assert m.lap() == 3 * 3600
+    wall[0] += 30
+    mono[0] += 30
+    assert m.lap() == 0.0  # and the next tick is ordinary again
+
+
+def test_sleep_meter_ignores_a_small_clock_step():
+    wall, mono = [T0], [0.0]
+    m = heartbeat.SleepMeter(wall=lambda: wall[0], mono=lambda: mono[0])
+    m.lap()
+    wall[0] += 40  # ten seconds of clock correction is not a sleep
+    mono[0] += 30
+    assert m.lap() == 0.0
+
+
+# -- the daemon's tick writes one beat ---------------------------------------------------------------------------------
+def _tick(env) -> None:
+    import asyncio
+
+    async def go():
+        stop = asyncio.Event()
+        env.scheduler.after_tick = stop.set
+        await env.scheduler.daemon(stop=stop, tick_s=0.01)
+    asyncio.run(go())
+
+
+def _beats(home):
+    return heartbeat.read(home, 0, 4_000_000_000)
+
+
+def _daemon_env(home):
+    from tests.conftest import DEFAULT_SOURCES, SAMPLE_ROUTES, Env, write_config
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
+    return Env(home, SAMPLE_ROUTES)
+
+
+def test_a_tick_that_crawled_a_due_source_beats_worked(home):
+    env = _daemon_env(home)
+    _tick(env)
+    (b,) = _beats(home)
+    assert (b["who"], b["awake"], b["online"], b["due"], b["worked"], b["why"]) == ("daemon", True, True, True, True, "")
+    _tick(env)  # nothing is due any more: a beat that says so, which uptime does not count
+    b = _beats(home)[-1]
+    assert (b["due"], b["worked"], b["online"]) == (False, False, None)
+
+
+def test_a_tick_without_network_beats_due_not_worked_offline(home):
+    env = _daemon_env(home)
+    env.scheduler.reachable = lambda host: False
+    _tick(env)
+    (b,) = _beats(home)
+    assert (b["due"], b["worked"], b["online"], b["why"]) == (True, False, False, "offline")
+
+
+def test_a_tick_under_the_stop_file_beats_due_false_with_its_reason(home):
+    from ninshubur import control
+    env = _daemon_env(home)
+    control.stop(home, "test")
+    _tick(env)
+    (b,) = _beats(home)
+    assert (b["due"], b["worked"], b["why"]) == (False, False, "stop_file")
+
+
+def test_a_tick_that_waits_for_another_crawl_beats_crawl_busy(home):
+    from ninshubur import lockfile
+    from ninshubur.schedule import CRAWL_LOCK, CrawlBusy
+    env = _daemon_env(home)
+    with lockfile.held(home / CRAWL_LOCK, CrawlBusy):
+        _tick(env)
+    (b,) = _beats(home)
+    assert (b["due"], b["worked"], b["why"]) == (True, False, "crawl_busy")
+
+
+def test_a_failing_tick_beats_the_error_type_and_the_daemon_goes_on(home, monkeypatch):
+    import asyncio
+    env = _daemon_env(home)
+    stop = asyncio.Event()
+    real = heartbeat.beat
+
+    def beat_then_stop(*a, **k):  # the failed tick never reaches after_tick, so the beat ends the loop
+        real(*a, **k)
+        stop.set()
+
+    def boom():
+        raise RuntimeError("page text that must not reach the beat")
+    monkeypatch.setattr(env.scheduler, "read_explorer_inbox", boom)
+    monkeypatch.setattr(heartbeat, "beat", beat_then_stop)
+    asyncio.run(asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=0.01), 20))
+    (b,) = _beats(home)
+    assert b["why"] == "tick_error:runtimeerror" and "page text" not in json.dumps(b)
+
+
+# -- excused time: what the beats show as not the process's fault ------------------------------------------------------
+def _b(at, who="daemon", **kw):
+    base = {"at": at, "who": who, "awake": True, "online": True, "due": False, "worked": False, "why": "", "period_s": 30.0,
+            "slept_s": 0.0, "boot": None}
+    return base | kw
+
+
+def test_a_suspend_excuses_the_stretch_before_the_beat_that_reports_it():
+    ex = heartbeat.excused([_b(T0), _b(T0 + 4 * 3600, slept_s=4 * 3600 - 30)], T0 + 5 * 3600)
+    assert ex == [(T0 + 30, T0 + 4 * 3600)]
+    assert heartbeat.awake_s(ex, T0, T0 + 5 * 3600) == 3600 + 30
+
+
+def test_an_offline_beat_excuses_one_period_and_a_run_of_them_merges():
+    beats = [_b(T0 + 30 * i, online=False) for i in range(1, 4)]
+    assert heartbeat.excused(beats, T0 + 1000) == [(T0, T0 + 90)]
+
+
+def test_a_new_boot_between_two_daemon_beats_excuses_the_time_the_machine_was_off():
+    beats = [_b(T0, boot=T0 - 5000), _b(T0 + 30, boot=T0 - 5000), _b(T0 + 8 * 3600, boot=T0 + 8 * 3600 - 120)]
+    assert heartbeat.excused(beats, T0 + 9 * 3600) == [(T0 + 30, T0 + 8 * 3600 - 120)]
+
+
+def test_a_boot_time_that_moves_by_jitter_excuses_nothing_and_an_unknown_one_excuses_nothing():
+    jitter = [_b(T0, boot=T0 - 5000), _b(T0 + 30, boot=T0 - 5000 + 20)]
+    assert heartbeat.excused(jitter, T0 + 100) == []
+    assert heartbeat.excused([_b(T0, boot=None), _b(T0 + 8 * 3600, boot=T0)], T0 + 9 * 3600) == []
+
+
+def test_excused_stretches_never_reach_past_now():
+    assert heartbeat.excused([_b(T0 + 100, online=False, period_s=500.0)], T0 + 200) == [(T0 - 400, T0 + 100)]
+    assert heartbeat.excused([_b(T0, slept_s=100.0)], T0 - 10) == [(T0 - 100, T0 - 10)]
+
+
+def test_boot_time_is_now_minus_the_seconds_up(tmp_path):
+    f = tmp_path / "uptime"
+    f.write_text("5000.25 18000.5\n")
+    assert heartbeat.boot_time(T0, uptime_file=str(f)) == T0 - 5000.25
+    assert heartbeat.boot_time(T0, uptime_file=str(tmp_path / "none")) is None
+    f.write_text("garbage")
+    assert heartbeat.boot_time(T0, uptime_file=str(f)) is None

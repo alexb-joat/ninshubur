@@ -239,29 +239,37 @@ def cmd_check(args, app) -> int:
 
 def cmd_run(args, app) -> int:
     """One cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder."""
+    from .. import heartbeat
     from .cycle import run_cycle
     from .gate import ExplorerGate
     conn = store.connect(app.home)
     gate = ExplorerGate(conn, app.policy, app.cfg, app.home, now=app.now)
+    waiting = conn.execute("SELECT 1 FROM explorer_frontier WHERE status='queued' LIMIT 1").fetchone() is not None
+
+    def beat(code: int, why: str = "", *, worked: bool = False, online: bool | None = None) -> int:
+        """The heartbeat of this run (not of a dry run), then the exit code."""
+        if not args.dry_run:
+            heartbeat.explorer_beat(app.home, now=app.now(), due=waiting, worked=worked, why=why, online=online)
+        return code
     try:
         if gate.stopped:
             print(_stopped_line(app), file=sys.stderr)
-            return 2
+            return beat(2, "stop_file")
         from . import tripwire
         why = tripwire.check(app.home, gate.frontier.limits, now=app.now())
         if why:
             print(why + "; `ninshubur explore status` shows the count, `explore resume` starts again", file=sys.stderr)
-            return 2
+            return beat(2, "tripwire")
         used, quota = store.disk_use(app.home), gate.frontier.limits.disk_quota_bytes
         if used > quota:
             print(f"explore run: the explorer folder holds {used:,} bytes, over disk_quota_bytes {quota:,} in policy.yaml; "
                   "nothing is fetched (old handoff files are pruned to 14; look at explorer/logs)", file=sys.stderr)
-            return 2
+            return beat(2, "disk_quota")
         sb = _sandbox(app)
         why = sb.unavailable()
         if why:
             print(f"explore run: {why}; nothing is fetched without the parser sandbox", file=sys.stderr)
-            return 2
+            return beat(2, "sandbox")
         if args.dry_run:
             batch = gate.frontier.next_batch(args.limit)
             for r in batch:
@@ -281,7 +289,9 @@ def cmd_run(args, app) -> int:
                   + (f" ({writer.failed})" if writer.failed else ""))
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
-        return run_exit(rep)
+        offline = heartbeat.halt_code(rep.halted) == "offline"
+        return beat(run_exit(rep), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else ""),
+                    worked=any(not x.error_step for x in rep.lines), online=False if offline else None)
     finally:
         asyncio.run(gate.aclose())
         conn.close()

@@ -126,6 +126,25 @@
     put($('notices'), out);
   }
 
+  /* ---- the health banner: GET /healthz says ok, degraded or stopped, with the reasons and since when ---- */
+  function banner(j, now) {
+    const el = $('healthbar');
+    if (!j || (j.state !== 'degraded' && j.state !== 'stopped') || !Array.isArray(j.why)) { put(el); return; }
+    const stopped = j.state === 'stopped';
+    const rows = j.why.slice(0, 5).map((r) => h('li', null, code(String(r.code)), ' ', sentence(r.text), h('span', { class: 'dim' }, ' Since ' + when(r.since, now) + '.')));
+    put(el, h('div', { class: 'notice ' + (stopped ? 'stop' : 'warn') },
+      h('p', null, st(stopped ? 'stop' : 'warn', stopped ? 'Stopped' : 'Degraded'), ' ',
+        stopped ? 'Ninshubur is standing still.' : 'Ninshubur is running, but something has stood still.'),
+      h('ul', { class: 'hb-why' }, rows)));
+  }
+
+  async function health(now) {
+    try {
+      const r = await fetch('/healthz', { cache: 'no-store', credentials: 'same-origin' });
+      banner(r.ok ? await r.json() : null, now);
+    } catch (e) { /* the page's own notice already says when the server does not answer */ }
+  }
+
   /* ---- the two lines ---- */
   const SX = [90, 294, 498, 702, 906, 1110], EX = [90, 294, 498, 702];
   const LINK = { S1: '#s1', S2: '#budgets', S3: '#s3', S4: '#s4', S5: '#s5', E1: '#e', E2: '#e', E3: '#e', E4: '#e' };
@@ -473,6 +492,7 @@
       if (!r.ok) { failed((j.error || 'The server answered an error') + (j.detail ? ': ' + j.detail : '') + '.'); return; }
       state = j;
       render();
+      health(j.generated_at);
     } catch (e) {
       failed('Ninshubur\'s server did not answer. Is `ninshubur serve` still running? The page tries again in ' + REFRESH_MS / 1000 + ' s.');
     }
