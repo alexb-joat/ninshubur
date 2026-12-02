@@ -254,3 +254,54 @@ def test_check_names_the_interpreter_folder_under_home(cli, home, monkeypatch, t
     assert row.split()[:4] == ["~", "interpreter", "only", "readable"], out  # inside the sandbox, then the control
     assert "interpreter: ~/.local/share/uv/python/cpython-3.12.7-linux-x86_64-gnu (its own folder, bound read-only)" in out
     assert code == 0 and "fenced: nothing of home but the interpreter's own folder" in out
+
+
+# -- the three hooks of the stop follow-up --------------------------------------------------------------------------
+def test_a_jumped_clock_exits_zero_like_an_offline_machine():
+    from ninshubur.explorer.cli import run_exit
+    from ninshubur.explorer.cycle import CLOCK_JUMP, NO_BUDGET, OFFLINE, CycleReport
+    assert run_exit(CycleReport(halted=CLOCK_JUMP)) == 0 and run_exit(CycleReport(halted=OFFLINE)) == 0
+    assert run_exit(CycleReport(halted=NO_BUDGET)) == 2  # the others still show as a failed unit
+
+
+def test_a_run_that_cannot_sandbox_counts_toward_the_cap_and_the_cap_writes_the_stop_file(cli, home, monkeypatch):
+    import json
+
+    from ninshubur import stopcodes
+    from ninshubur.explorer.killswitch import read_stop
+    monkeypatch.setattr("ninshubur.explorer.sandbox.shutil.which", lambda name: None)
+    cap = stopcodes.TABLE["sandbox_unavailable"].cap
+    streak = home / "explorer" / "halt-streak.json"
+    cli("explore", "run", "--dry-run")  # a dry run counts nothing
+    assert not streak.exists()
+    for n in range(1, cap):
+        code, out = cli("explore", "run")
+        assert code == 2 and read_stop(home) is None
+        assert json.loads(streak.read_text())["sandbox_unavailable"]["n"] == n
+    code, out = cli("explore", "run")
+    note = read_stop(home)
+    assert code == 2 and note["by"] == "stopcodes" and "sandbox_unavailable" in note["reason"]
+    assert "stopped for Alex" in out and "explore resume" in out
+    assert "sandbox_unavailable" not in json.loads(streak.read_text())
+
+
+def test_run_says_so_when_its_halt_wrote_the_stop_file(cli, home, monkeypatch):
+    from ninshubur.explorer.cycle import CycleReport
+    monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
+
+    async def cycle(*a, **k):
+        return CycleReport(halted="made-up halt", stopped_for_alex="clock_jump: 3 runs in a row ended on it; stopped for Alex (x)")
+    monkeypatch.setattr("ninshubur.explorer.cycle.run_cycle", cycle)
+    cli("explore", "offer", "https://ex.org/a")
+    code, out = cli("explore", "run")
+    assert code == 2 and "stopped for Alex: clock_jump: 3 runs in a row" in out and "explore resume" in out
+
+
+def test_a_run_that_cannot_count_the_tripwire_counts_one_halt_not_two(cli, home):
+    import json
+
+    from ninshubur.explorer.tripwire import log_path
+    log_path(home).mkdir(parents=True)  # a directory where the log should be: unreadable
+    code, out = cli("explore", "run")
+    assert code == 2 and "tripwire can't count" in out
+    assert json.loads((home / "explorer" / "halt-streak.json").read_text())["tripwire_unreadable"]["n"] == 1

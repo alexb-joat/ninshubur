@@ -93,14 +93,6 @@ CLOCK_JUMP = ("the clock moved by more than 10 minutes while one URL was being a
 # The stop table's code for each halt (stopcodes.py); a halt with no entry here (the STOP file) is Alex's own.
 HALT_CODES = {NO_SANDBOX: "sandbox_unavailable", OFFLINE: "offline", NO_BUDGET: "byte_budget", CLOCK_JUMP: "clock_jump",
               TOO_MANY_ERRORS: "cycle_errors"}
-# One URL's work (the probe, robots.txt, the page, redirect hops) is bounded by the fetcher's deadline of 20 s a request. A clock that
-# moved by more than this while one URL had no answer was a suspend or a time sync: the failure says nothing about the site.
-JUMP_S = 600.0
-CLOCK_JUMP = ("the clock moved by more than 10 minutes while one URL was being asked for (a suspend, or a time sync); nothing was "
-              "counted against its site and the queue waits")
-# The stop table's code for each halt (stopcodes.py); a halt with no entry here (the STOP file) is Alex's own.
-HALT_CODES = {NO_SANDBOX: "sandbox_unavailable", OFFLINE: "offline", NO_BUDGET: "byte_budget", CLOCK_JUMP: "clock_jump",
-              TOO_MANY_ERRORS: "cycle_errors"}
 
 
 def _candidate_status(stage: str, stopped: str | None, by_frontier: bool) -> str:
