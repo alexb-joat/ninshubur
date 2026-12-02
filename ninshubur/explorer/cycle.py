@@ -161,7 +161,13 @@ def _settle(gate: ExplorerGate, rep: CycleReport) -> None:
     """Tell the stop table how this cycle ended: a halt on an environment code counts toward its cap of runs in a row (the STOP
     file at the cap), a halt on a safety code stops at once, a cycle that got through starts the counts again."""
     code = HALT_CODES.get(rep.halted or "")
-    stopcodes.note_ok(gate.app_home, *(c for c in ("sandbox_unavailable", "clock_jump", "cycle_errors") if c != code))
+    # cycle_errors starts again only after a cycle that read a page with no error of ours (Alex, 2 Dec): an offline,
+    # byte-budget or empty-queue cycle says nothing about whether the bug is gone, so it keeps the count
+    read_a_page = any(x.status is not None and not x.error_step for x in rep.lines)
+    ok = [c for c in ("sandbox_unavailable", "clock_jump") if c != code]
+    if read_a_page and code != "cycle_errors":
+        ok.append("cycle_errors")
+    stopcodes.note_ok(gate.app_home, *ok)
     if code:
         rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now())
 

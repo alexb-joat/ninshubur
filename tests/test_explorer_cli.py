@@ -264,6 +264,13 @@ def test_a_jumped_clock_exits_zero_like_an_offline_machine():
     assert run_exit(CycleReport(halted=NO_BUDGET)) == 2  # the others still show as a failed unit
 
 
+def test_the_run_whose_jumped_clock_wrote_the_stop_file_exits_2():
+    """Review, 2 Dec: the capped clock_jump run is the only one that can show the stop; later ticks are skipped."""
+    from ninshubur.explorer.cli import run_exit
+    from ninshubur.explorer.cycle import CLOCK_JUMP, CycleReport
+    assert run_exit(CycleReport(halted=CLOCK_JUMP, stopped_for_alex="clock_jump: 3 runs in a row")) == 2
+
+
 def test_a_run_that_cannot_sandbox_counts_toward_the_cap_and_the_cap_writes_the_stop_file(cli, home, monkeypatch):
     import json
 

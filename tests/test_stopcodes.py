@@ -373,6 +373,17 @@ def test_a_cycle_that_got_through_between_halts_starts_the_count_again(home, pol
     assert _streak(home) == 0 and killswitch.read_stop(home) is None
 
 
+def test_a_cycle_that_read_no_page_keeps_the_count(home, policy):
+    """Alex, 2 Dec: only a cycle that read a page starts the count again; one with nothing to read keeps it."""
+    e = _errors_env(home, policy)
+    for names in ("abc", "def"):
+        assert _cycle_of(e, names, Boom()).halted == TOO_MANY_ERRORS
+    assert _cycle_of(e, "", InProcess()).halted is None  # an empty queue: no page read
+    assert _streak(home) == 2
+    assert _cycle_of(e, "ghi", Boom()).halted == TOO_MANY_ERRORS
+    assert killswitch.read_stop(home) is not None
+
+
 def test_the_count_after_an_answered_cycle_needs_three_halts_again(home):
     stopcodes.note_halt(home, "cycle_errors", 1000.0)
     stopcodes.note_halt(home, "cycle_errors", 1001.0)

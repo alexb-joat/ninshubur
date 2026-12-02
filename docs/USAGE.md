@@ -641,8 +641,8 @@ the outcome `cycle_error:<ExceptionType>`, so the next run doesn't take it first
 about it counts against its site: the bug is the explorer's. Its line in `explore run` ends with `failed in <step>`,
 and `explorer/logs/explorer.jsonl` gets one `cycle_error` line (URL, site, step, exception type). The exception's
 message is never written or printed, since it can quote the page. Three such pages in one cycle halt it, and the
-rest of the queue waits; three halted cycles in a row write the STOP file (a cycle that ends any other way starts the count
-again). `explore run` then ends with a line naming how many pages failed and the log to read, and
+rest of the queue waits; three halted cycles in a row write the STOP file (only a cycle that reads a page with no error of
+ours starts the count again; an offline, byte-budget or empty-queue cycle keeps it). `explore run` then ends with a line naming how many pages failed and the log to read, and
 exits 1 (2 stays for the explorer's own stops: STOP file, byte budget, no sandbox). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
 

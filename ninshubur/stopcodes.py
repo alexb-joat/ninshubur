@@ -102,7 +102,7 @@ _ROWS = (
     _e("cycle_errors", "explorer/cycle",
        "three pages in one cycle failed with an exception of our own: a bug that would break the rest of the queue too, or a fault of this "
        "machine that passes. The queue waits and the next timer run tries again; three cycles in a row that end this way stop the "
-       "explorer where its owner can see it, and a cycle that ends any other way starts the count again.", (HOUR,), 3),
+       "explorer where its owner can see it, and only a cycle that reads a page with no error of ours starts the count again.", (HOUR,), 3),
     _s("cycle_error", "explorer/cycle", "one URL failed with an exception of our own: it leaves the queue and nothing retries it."),
     _s("disk_quota", "explorer/cli", "the explorer folder is over disk_quota_bytes; that limit is Alex's."),
     # -- locks and the hand-off ---------------------------------------------------------------------------------
