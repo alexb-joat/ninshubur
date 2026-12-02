@@ -1,0 +1,176 @@
+"""``ninshubur score``: the table of 1 Dec (234 pages in 12 days, 5 days worked, 84 of 464 requests lost to the page cap,
+2,087 URLs waiting) rebuilt from a hand-written data folder. Fake clock, no network, never ``~/.ninshubur``.
+
+The Wilson intervals below were worked out by hand with the formula
+``(p + z^2/2n +- z*sqrt(p(1-p)/n + z^2/4n^2)) / (1 + z^2/n)``, z = 1.96, not read back from ``stats.py``."""
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from ninshubur import heartbeat, score, stopcodes
+from ninshubur.__main__ import main
+from ninshubur.explorer import frontier, store
+
+DAY = 86400.0
+NOW = datetime(2026, 12, 1, 18, 0, tzinfo=UTC).timestamp()   # the day of the measurement
+D1 = datetime(2026, 11, 20, tzinfo=UTC).timestamp()          # the first of the 12 days
+
+
+def at(day: int, hour: float = 10.0) -> float:
+    return D1 + day * DAY + hour * 3600
+
+
+def build(home, *, errors=None, queued=2087, sites=345, records=52):
+    """The explorer's folder as the Context table found it. ``errors``: cause -> requests lost of the 464."""
+    errors = {"body_too_large": 84, "ConnectTimeout": 10} if errors is None else errors
+    conn = store.connect(home)
+    with conn:
+        for stmt in frontier.SCHEMA:
+            conn.execute(stmt)
+        # 234 pages over 5 of the 12 days (20 to 24 Nov)
+        n = 0
+        for day, count in enumerate((47, 47, 47, 47, 46)):
+            for i in range(count):
+                conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status, fetched_at, outcome) "
+                             "VALUES (?,?,?,?,?,?,?,?,?)",
+                             (f"https://s{n}.example/p", f"s{n % 40}.example", f"s{n}.example", "x", 0, at(0, 1), "fetched",
+                              at(day, 8 + i * 0.1), "ok"))
+                n += 1
+        # 2,087 URLs waiting on 345 sites; the oldest was added on 19 Nov
+        for i in range(queued):
+            conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status) VALUES (?,?,?,?,?,?,?)",
+                         (f"https://q{i}.example/p", f"q{i % sites}.example", f"q{i}.example", "x", 0, at(-1, 6) + i, "queued"))
+        for j in range(sites):
+            conn.execute("INSERT INTO explorer_sites(site, first_seen) VALUES (?, ?)", (f"q{j}.example", at(-1, 6)))
+        # 464 requests in the window, the lost ones with their error
+        bad = [c for c, k in errors.items() for _ in range(k)]
+        for i in range(464):
+            conn.execute("INSERT INTO fetches(ts, source, url, status, bytes, duration_ms, error) VALUES (?,?,?,?,?,?,?)",
+                         (at(i % 5, 8 + i / 100), "explorer", f"https://r{i}.example/", 200 if i >= len(bad) else None,
+                          10_000, 300, bad[i] if i < len(bad) else None))
+    conn.close()
+    out = home / "explorer" / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "2026-11-22.jsonl").write_text("".join(json.dumps({"v": 1, "id": f"r{i}", "type": "event", "found_at": at(i % 5)}) + "\n"
+                                                  for i in range(records)), encoding="utf-8")
+    return home
+
+
+@pytest.fixture
+def home(tmp_path):
+    return build(tmp_path)
+
+
+def test_the_context_table_is_reproduced(home):
+    s = score.summary(home, NOW, 12)
+    assert s["pages"] == 234
+    assert s["days_worked"] == 5 and s["days"] == 12
+    r = s["requests"]["explorer"]
+    assert (r["k"], r["n"]) == (94, 464)
+    cap = next(x for x in s["losses"] if x["cause"] == "body_too_large")
+    assert (cap["k"], cap["n"]) == (84, 464)
+    assert round(cap["share"] * 100) == 18
+    # worked by hand: p = 0.18103, interval 14.87% to 21.86%
+    assert cap["lo"] == pytest.approx(0.1487, abs=5e-4) and cap["hi"] == pytest.approx(0.2186, abs=5e-4)
+    assert s["waiting"]["urls"] == 2087 and s["waiting"]["sites"] == 345
+
+
+def test_the_interval_of_a_small_loss_by_hand(home):
+    s = score.summary(home, NOW, 12)
+    timeout = next(x for x in s["losses"] if x["cause"] == "ConnectTimeout")
+    assert (timeout["k"], timeout["n"]) == (10, 464)
+    assert timeout["lo"] == pytest.approx(0.0117, abs=5e-4) and timeout["hi"] == pytest.approx(0.0392, abs=5e-4)  # by hand
+
+
+def test_a_share_of_too_few_requests_has_no_interval(tmp_path):
+    build(tmp_path)
+    conn = store.connect(tmp_path)
+    with conn:
+        conn.execute("DELETE FROM fetches WHERE ts < ?", (at(4, 0),))
+        conn.execute("DELETE FROM fetches WHERE rowid NOT IN (SELECT rowid FROM fetches ORDER BY rowid LIMIT 12)")
+    conn.close()
+    s = score.summary(tmp_path, NOW, 12)
+    r = s["requests"]["explorer"]
+    assert r["n"] < score.MIN_N and r["lo"] is None and r["hi"] is None
+    assert "no interval" in "\n".join(score.lines(s))
+
+
+def test_the_command_prints_the_numbers_of_the_table(home, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score", "--days", "12"]) == 0
+    out = capsys.readouterr().out
+    assert "234 in 12 days" in out
+    assert "5 of 12" in out
+    assert "84 of 464 (18.1%, 95% interval 14.9% to 21.9%)" in out
+    assert "2,087 on 345 sites" in out
+    assert "52 written, 22.2 per 100 pages (n=234 pages)" in out
+    assert "2026-11-20 to 2026-12-01" in out
+
+
+def test_the_command_stores_one_row_a_day_and_replaces_it_on_a_second_run(home, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score"]) == 0
+    assert main(["score"]) == 0
+    rows = [json.loads(x) for x in (home / "score" / "daily.jsonl").read_text().splitlines()]
+    assert [r["day"] for r in rows] == ["2026-12-01"]
+    assert rows[0]["waiting"]["urls"] == 2087
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW + DAY)
+    assert main(["score"]) == 0
+    rows = [json.loads(x) for x in (home / "score" / "daily.jsonl").read_text().splitlines()]
+    assert [r["day"] for r in rows] == ["2026-12-01", "2026-12-02"]
+
+
+def test_a_past_day_keeps_the_urls_waiting_its_stored_row_had(home):
+    score.store_today(home, NOW)
+    s = score.summary(home, NOW + DAY, 3)
+    assert [r["day"] for r in s["rows"]] == ["2026-11-30", "2026-12-01", "2026-12-02"]
+    assert s["rows"][1]["waiting"]["urls"] == 2087 and s["rows"][0]["waiting"] is None
+
+
+def test_the_stored_row_is_private_and_holds_no_url(home):
+    score.store_today(home, NOW)
+    text = (home / "score" / "daily.jsonl").read_text()
+    assert "example" not in text and "http" not in text
+
+
+def test_an_empty_home_scores_zeros_with_their_n(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score", "--days", "3"]) == 0
+    out = capsys.readouterr().out
+    assert "0 in 3 days" in out and "n=0" in out
+    assert not (tmp_path / "ninshubur.db").exists() and not (tmp_path / "explorer").exists()
+
+
+def test_uptime_comes_from_the_heartbeats(tmp_path):
+    for h in range(10):
+        heartbeat.beat(tmp_path, "explorer", now=at(0, 6 + h), due=True, worked=h < 6, why="" if h < 6 else "tripwire", period_s=3600)
+    s = score.summary(tmp_path, at(0, 16), 1)
+    assert s["uptime"]["explorer"]["n"] == 10 and s["uptime"]["explorer"]["worked"] == 6
+    assert s["cycles_lost"] == {"tripwire": 4}
+
+
+def test_the_publication_delay_is_a_median_with_its_n(tmp_path):
+    from ninshubur import db
+    conn = db.connect(home=tmp_path)
+    with conn:
+        for i, delay in enumerate((3600.0, 7200.0, 10800.0)):
+            conn.execute("INSERT INTO items(uid, source, kind, title, published_at, first_seen_at, last_seen_at, legal_basis) "
+                         "VALUES (?,?,?,?,?,?,?,?)", (f"v{i}", "explorer", "event", "t", at(1) - delay, at(1), at(1), "x"))
+        conn.execute("INSERT INTO items(uid, source, kind, title, published_at, first_seen_at, last_seen_at, legal_basis) "
+                     "VALUES ('later','explorer','event','t',?,?,?, 'x')", (at(2) + 5000, at(2), at(2)))
+    conn.close()
+    d = score.summary(tmp_path, NOW, 12)["publication_to_stored"]
+    assert (d["n"], d["left_out"], d["median_s"]) == (3, 1, 7200.0)
+
+
+def test_the_stop_names_are_the_table_s(home):
+    assert score._class_of("body_too_large")[0] == "safety"
+    assert score._class_of("ConnectTimeout")[0] == "environment"
+    assert score._class_of("not_a_code") == ("none", "")
+    assert stopcodes.TABLE["body_too_large"].where == "explorer/ladder"

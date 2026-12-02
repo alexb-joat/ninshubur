@@ -164,6 +164,30 @@ def cmd_uptime(args, app) -> int:
     return 0
 
 
+def cmd_score(args, app) -> int:
+    """How the crawler performed over N days, each number with its n; stores today's row, one a day."""
+    from . import score
+    home, now = data_home(), time.time()
+    if not args.no_store:
+        score.store_today(home, now)
+    s = score.summary(home, now, args.days)
+    if args.json:
+        print(json.dumps(s))
+    else:
+        print("\n".join(score.lines(s) + [""] + score.table(s)))
+    return 0
+
+
+def whole_days(text: str) -> int:
+    try:
+        days = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of days") from None
+    if not 1 <= days <= 400:
+        raise argparse.ArgumentTypeError("days must be 1 to 400")
+    return days
+
+
 def positive_days(text: str) -> float:
     try:
         days = float(text)
@@ -1215,6 +1239,14 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--days", type=positive_days, default=7.0, help="how many days back (default 7)")
     up.add_argument("--json", action="store_true", help="the report as JSON")
     up.set_defaults(fn=cmd_uptime, bare=True)
+    sc = sub.add_parser("score", help="pages, days worked, requests lost by cause with intervals, URLs waiting; stores today's row",
+                        description="Counts read from this data folder, each with its n; a share of 20 or more requests or cycles "
+                                    "gets a Wilson 95% interval. Writes one row a day to score/daily.jsonl (running it again "
+                                    "replaces that day's row).")
+    sc.add_argument("--days", type=whole_days, default=7, help="how many days back, as whole UTC days ending today (default 7)")
+    sc.add_argument("--json", action="store_true", help="the score as JSON")
+    sc.add_argument("--no-store", action="store_true", help="print only; do not write today's row")
+    sc.set_defaults(fn=cmd_score, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
                         description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
                                     "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "
