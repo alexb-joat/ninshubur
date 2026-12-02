@@ -20,7 +20,7 @@ from . import detectors
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
-from .db import j, one, uj
+from .db import j, one, rows, uj
 from .erase import Forgotten
 from .items import Item
 from .live import HUB
@@ -211,19 +211,34 @@ class Ingestor:
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
         live = HUB.on
+        # A dropped item is never stored, so a re-fetched document (a growing thread) would show it as new each time
+        # and one post would quarantine its whole source. It counts once: when its URL and text are first dropped
+        # with these codes. An edited post or a new code counts again. Read from the quarantine's hashes, not text.
+        new_high = 0
+        seen_again = 0
         for it in high_items:
-            self._quarantine(name, it.url, it.taint_codes, "high", it.text or it.title, "dropped_item")
-            self._taint_event(name, "high", it.taint_codes)
             rep.dropped += 1
+            if self._dropped_before(name, it.url, it.taint_codes, it.text or it.title, "dropped_item"):
+                seen_again += 1
+            else:
+                new_high += 1
+                self._quarantine(name, it.url, it.taint_codes, "high", it.text or it.title, "dropped_item")
+                self._taint_event(name, "high", it.taint_codes)
             if live:
                 HUB.emit("item", source=name, verdict="dropped", reason="high taint: " + ", ".join(it.taint_codes),
                          title=it.title[:200], uid=it.uid)
         for url_, codes_, excerpt_ in parsed.dropped_rows:  # hostile rows inside an otherwise kept document
-            self._quarantine(name, url_, tuple(codes_), "high", excerpt_, "dropped_row")
-            self._taint_event(name, "high", tuple(codes_))
             rep.dropped += 1
-        if high_items or parsed.dropped_rows:
+            if self._dropped_before(name, url_, tuple(codes_), excerpt_, "dropped_row"):
+                seen_again += 1
+            else:
+                new_high += 1
+                self._quarantine(name, url_, tuple(codes_), "high", excerpt_, "dropped_row")
+                self._taint_event(name, "high", tuple(codes_))
+        if new_high:
             self.adjust_reputation(name, self.rep.get("taint_high", -0.25))
+        if seen_again:
+            self.policy_log.write({"event": "taint_seen_again", "source": name, "items": seen_again, "action": "dropped"})
         # A re-fetched document (a growing thread) shows the same stored items again: a medium item counts
         # once, when it is new, edited, or carries a code it did not have. Read before the upserts below.
         new_medium = [i for i in medium_items if self._new_taint(i)]
@@ -241,7 +256,7 @@ class Ingestor:
         else:
             self.conn.execute("UPDATE source_stats SET parse_fail=parse_fail+1 WHERE source=?", (name,))
 
-        health = self._reevaluate_health(name, high=bool(high_items or doc_high or parsed.dropped_rows), drift=drift)
+        health = self._reevaluate_health(name, high=bool(new_high or doc_high), drift=drift)
         hold_all = health in ("suspect", "quarantined")
 
         skipped = 0
@@ -277,6 +292,18 @@ class Ingestor:
         return rep
 
     # -- storage ----------------------------------------------------------------------------------
+    def _dropped_before(self, name: str, url: str | None, codes: tuple[str, ...], excerpt: str | None, action: str) -> bool:
+        """True when this source already dropped the same URL and text with every code it carries now. Without both
+        hashes there is nothing to match on, so it counts as new (fail closed)."""
+        uh, eh = _h(url), _h(excerpt)
+        if uh is None or eh is None:
+            return False
+        for r in rows(self.conn, "SELECT detector_codes FROM quarantine WHERE source=? AND url_hash=? AND excerpt_hash=? AND action=?",
+                      (name, uh, eh, action)):
+            if set(codes) <= set(filter(None, (r["detector_codes"] or "").split(","))):
+                return True
+        return False
+
     def _new_taint(self, it: Item) -> bool:
         """True unless this item is already stored as tainted, with the same title and text and every code it
         carries now. An edited post is new content, so it counts again."""
