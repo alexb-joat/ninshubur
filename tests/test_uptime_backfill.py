@@ -5,6 +5,8 @@ import json
 import os
 import sqlite3
 
+import pytest
+
 from ninshubur import heartbeat, uptime
 from ninshubur import uptime_backfill as ub
 from ninshubur.__main__ import main
@@ -104,6 +106,29 @@ def test_real_beat_files_are_byte_identical_before_and_after(tmp_path):
     assert not list((tmp_path / ub.DIR).glob("*.tmp"))
     if os.name == "posix":
         assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name != "posix", reason="symlinks need POSIX here")
+def test_a_planted_tmp_symlink_is_removed_not_written_through(tmp_path):
+    """A .tmp link pointing at a real beat file must not overwrite it (review, 2 Dec)."""
+    heartbeat.explorer_beat(tmp_path, now=T0 + 6 * H, due=True, worked=True, why="")
+    before = tree(tmp_path / heartbeat.DIR)
+    real = next(p for p in (tmp_path / heartbeat.DIR).rglob("*") if p.is_file())
+    (tmp_path / ub.DIR).mkdir(parents=True, exist_ok=True)
+    os.symlink(real, ub.path(tmp_path).with_name(ub.path(tmp_path).name + ".tmp"))
+    ub.write(tmp_path, ub.reconstruct(frontier([(T0, "fetched", T0 + 60)]), T0 + 2 * H))
+    assert tree(tmp_path / heartbeat.DIR) == before
+    assert ub.load(tmp_path)
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink") or os.name != "posix", reason="symlinks need POSIX here")
+def test_a_symlinked_reconstructed_folder_is_refused(tmp_path):
+    (tmp_path / heartbeat.DIR).mkdir(parents=True, exist_ok=True)
+    ub.path(tmp_path).parent.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(tmp_path / heartbeat.DIR, ub.path(tmp_path).parent)
+    with pytest.raises(OSError, match="symlink"):
+        ub.write(tmp_path, ub.reconstruct(frontier([(T0, "fetched", T0 + 60)]), T0 + 2 * H))
+    assert not list((tmp_path / heartbeat.DIR).iterdir())
 
 
 def test_written_beats_load_back_and_a_rerun_replaces_them(tmp_path):

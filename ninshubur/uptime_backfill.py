@@ -98,12 +98,21 @@ def write(home: Path, beats: list[dict]) -> Path:
     """Replace the reconstructed file with ``beats``, whole and in one step. Never writes under ``logs/beats/``."""
     target = path(home)
     target.parent.mkdir(parents=True, exist_ok=True)
+    if target.parent.is_symlink():  # a linked folder could point the write at logs/beats/ or anywhere else
+        raise OSError(f"{target.parent} is a symlink; nothing was written")
     tmp = target.with_name(target.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        for b in beats:
-            f.write(json.dumps(b, separators=(",", ":")) + "\n")
-    os.replace(tmp, target)
+    tmp.unlink(missing_ok=True)  # a stray or planted .tmp (a symlink included) is removed, never written through
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for b in beats:
+                f.write(json.dumps(b, separators=(",", ":")) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, target)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return target
 
 
