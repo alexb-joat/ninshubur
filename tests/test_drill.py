@@ -7,6 +7,12 @@ from pathlib import Path
 
 import pytest
 
+from ninshubur.explorer import linux_only
+
+# The drill drives the explorer, which is Linux only (conftest skips tests/test_explorer_*.py the same way); on Windows
+# its open explorer.db also stops the temporary folder from being removed (WinError 32).
+pytestmark = pytest.mark.skipif(bool(linux_only()), reason=linux_only() or "")
+
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = importlib.util.spec_from_file_location("drill", ROOT / "scripts" / "drill.py")
 drill = importlib.util.module_from_spec(SPEC)
