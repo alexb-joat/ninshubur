@@ -6,6 +6,9 @@ The Wilson intervals below were worked out by hand with the formula
 from __future__ import annotations
 
 import json
+import os
+import stat
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
@@ -136,6 +139,119 @@ def test_the_stored_row_is_private_and_holds_no_url(home):
     score.store_today(home, NOW)
     text = (home / "score" / "daily.jsonl").read_text()
     assert "example" not in text and "http" not in text
+    if os.name == "posix":
+        assert stat.S_IMODE((home / "score" / "daily.jsonl").stat().st_mode) == 0o600
+        assert stat.S_IMODE((home / "score").stat().st_mode) == 0o700
+    assert not list((home / "score").glob("*.tmp"))
+
+
+def test_two_writers_at_once_leave_one_whole_row_a_day(home):
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda i: score.store_today(home, NOW + i), range(8)))
+    lines = (home / "score" / "daily.jsonl").read_text().splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["day"] == "2026-12-01"
+    assert not list((home / "score").glob("*.tmp"))
+
+
+# -- the review's cases (2 Dec): each failed before its fix ---------------------------------------------------------------------
+def _frontier_rows(home, rows):
+    conn = store.connect(home)
+    with conn:
+        for stmt in frontier.SCHEMA:
+            conn.execute(stmt)
+        for i, (status, ts) in enumerate(rows):
+            conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status, fetched_at, outcome) "
+                         "VALUES (?,?,?,?,?,?,?,?,?)", (f"https://f{i}.example/", "f.example", "f.example", "x", 0, ts - 60, status, ts, "x"))
+    conn.close()
+
+
+def _fetches(home, rows):
+    conn = store.connect(home)
+    with conn:
+        for stmt in frontier.SCHEMA:
+            conn.execute(stmt)
+        for i, (ts, error) in enumerate(rows):
+            conn.execute("INSERT INTO fetches(ts, source, url, status, bytes, duration_ms, error) VALUES (?,?,?,?,?,?,?)",
+                         (ts, "explorer", f"https://e{i}.example/", None if error else 200, 0, 100, error))
+    conn.close()
+
+
+def test_a_failed_fetch_is_not_a_page_and_not_a_day_worked(tmp_path):
+    _frontier_rows(tmp_path, [("failed", at(1, 8 + i * 0.1)) for i in range(10)] + [("fetched", at(2, 9))])
+    s = score.summary(tmp_path, NOW, 12)
+    assert (s["pages"], s["days_worked"]) == (1, 1)
+
+
+def test_each_refusal_code_is_its_own_cause(tmp_path):
+    _fetches(tmp_path, [(at(1, 8), "refused:robots_disallow")] * 3 + [(at(1, 9), "refused:tripwire")] * 2 + [(at(1, 10), "refused")])
+    causes = {x["cause"]: x["k"] for x in score.summary(tmp_path, NOW, 12)["losses"]}
+    assert causes == {"refused:robots_disallow": 3, "refused:tripwire": 2, "refused": 1}
+    assert score._class_of("refused:tripwire") == score._class_of("tripwire")
+
+
+def test_a_run_whose_requests_failed_is_counted_once(tmp_path):
+    # hourly beats; the 08:00 run made 10 requests that all timed out, then beat cycle_error; the 09:00 run beat
+    # tripwire before any request
+    for h in range(6, 12):
+        why = {8: "cycle_error", 9: "tripwire"}.get(h, "")
+        heartbeat.beat(tmp_path, "explorer", now=at(0, h), due=True, worked=not why, why=why, period_s=3600)
+    _fetches(tmp_path, [(at(0, 7.5 + i * 0.01), "ConnectTimeout") for i in range(10)])
+    rep = score.losses(tmp_path, at(0, 11.5), 1)
+    cost = {e["cause"]: e["cost"] for e in rep["causes"]}
+    assert cost == {"ConnectTimeout": 10, "tripwire": 10, "cycle_error": 0}
+    line = next(x for x in score.loss_lines(rep) if "cycle_error" in x)
+    assert "1 after requests, counted as requests" in line
+
+
+def test_urls_an_environment_stop_gives_back_are_shown_but_not_costed(tmp_path):
+    _stop_site(tmp_path, "slow.example", "ConnectTimeout: 3 timeouts in a row", 1000, at(1))
+    _stop_site(tmp_path, "big.example", "body_too_large: a page was bigger than the cap", 5, at(1))
+    conn = store.connect(tmp_path)
+    with conn:  # a queued URL of a stopped site is in "URLs waiting", not in "dropped"
+        conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status) VALUES (?,?,?,?,?,?,?)",
+                     ("https://big.example/q", "big.example", "big.example", "x", 0, at(0), "queued"))
+    conn.close()
+    rep = score.losses(tmp_path, NOW, 12)
+    by = {e["cause"]: e for e in rep["causes"]}
+    assert (by["body_too_large"]["urls_held"], by["body_too_large"]["cost"]) == (5, 5)
+    assert (by["ConnectTimeout"]["urls_held"], by["ConnectTimeout"]["cost"], by["ConnectTimeout"]["urls_return"]) == (1000, 0, True)
+    assert [e["cause"] for e in rep["causes"]] == ["body_too_large", "ConnectTimeout"]
+    assert "1,000 URLs dropped on 1 site (they return" in "\n".join(score.loss_lines(rep))
+
+
+def test_the_day_after_a_dead_stretch_is_not_100_percent(tmp_path):
+    # hourly beats to day 0 19:30, none on day 1, again from day 2 10:30 to 23:30
+    for h in range(20):
+        heartbeat.beat(tmp_path, "explorer", now=at(0, h + 0.5), due=True, worked=True, period_s=3600)
+    for h in range(10, 24):
+        heartbeat.beat(tmp_path, "explorer", now=at(2, h + 0.5), due=True, worked=True, period_s=3600)
+    s = score.summary(tmp_path, at(2, 23.75), 3)
+    up = {r["day"]: (r["uptime"]["explorer"]["worked"], r["uptime"]["explorer"]["n"]) for r in s["rows"]}
+    assert list(up.values()) == [(20, 24), (0, 24), (14, 24)]
+    assert (s["uptime"]["explorer"]["worked"], s["uptime"]["explorer"]["n"]) == (34, 72)
+    assert s["rows"][0]["uptime"]["explorer"]["since"] is None  # 00:30 is within the first period: no partial-day note
+
+
+def test_a_day_the_heartbeats_began_on_says_so(tmp_path):
+    for h in range(15, 24):
+        heartbeat.beat(tmp_path, "explorer", now=at(0, h + 0.5), due=True, worked=True, period_s=3600)
+    s = score.summary(tmp_path, at(0, 23.75), 1)
+    assert s["uptime"]["explorer"]["since"] == at(0, 15.5)
+    assert "counted from its first beat" in "\n".join(score.lines(s))
+
+
+def test_records_older_than_the_hand_off_keeps_are_pruned_not_zero(home):
+    s = score.summary(home, at(0) + 20 * DAY, 30)
+    old = [r for r in s["rows"] if r["day"] < score.day_of(score.records_from(at(0) + 20 * DAY))]
+    assert old and all(r["records"] is None for r in old)
+    assert "pruned" in "\n".join(score.table(s))
+
+
+def test_days_beyond_the_heartbeats_kept_are_refused(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path))
+    with pytest.raises(SystemExit):
+        main(["score", "--days", "36"])
+    assert "1 to 35" in capsys.readouterr().err
 
 
 def test_an_empty_home_scores_zeros_with_their_n(tmp_path, capsys, monkeypatch):

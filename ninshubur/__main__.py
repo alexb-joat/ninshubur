@@ -187,8 +187,9 @@ def whole_days(text: str) -> int:
         days = int(text)
     except ValueError:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of days") from None
-    if not 1 <= days <= 400:
-        raise argparse.ArgumentTypeError("days must be 1 to 400")
+    from .heartbeat import KEEP_DAYS
+    if not 1 <= days <= KEEP_DAYS:
+        raise argparse.ArgumentTypeError(f"days must be 1 to {KEEP_DAYS} (heartbeats are kept {KEEP_DAYS} days)")
     return days
 
 

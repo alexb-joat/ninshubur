@@ -10,11 +10,13 @@
   const n0 = (n) => (typeof n === 'number' ? n.toLocaleString('en') : '—');
   const pc = (x) => (typeof x === 'number' ? (x * 100).toFixed(1) + '%' : '—');
   const WINDOWS = [['7', '7 days'], ['14', '14 days'], ['30', '30 days']];
-  const S = { loaded: false, loading: false, error: '', data: null, days: '7', readAt: 0 };
+  const S = { loaded: false, loading: false, error: '', data: null, days: '7', readAt: 0, seq: 0 };
 
   async function load() {
+    const mine = ++S.seq;  // a window switched while a read is out: only the newest answer is drawn
     S.loading = true;
     const res = await X.get('/api/score?days=' + encodeURIComponent(S.days));
+    if (mine !== S.seq) return;
     S.loading = false;
     S.loaded = true;
     if (!res.ok) { S.error = res.body.error || 'The score could not be read.'; S.data = null; }
@@ -39,7 +41,8 @@
     const lines = [
       h('b', null, n0(sum.pages)), ' pages read in ' + sum.days + ' days; the explorer worked on ', h('b', null, sum.days_worked + ' of ' + sum.days), ' days · ',
       h('b', null, n0(w.urls)), ' URLs waiting on ' + n0(w.sites) + ' sites, the oldest ' + age(w.oldest_age_s) + ' · ',
-      sum.records_per_100_pages === null ? 'no records rate (no pages, n=0)' : h('span', null, h('b', null, sum.records_per_100_pages.toFixed(1)), ' records per 100 pages (n=' + n0(sum.pages) + ' pages)'),
+      sum.records_per_100_pages === null ? 'no records rate (no pages, n=0)' : h('span', null, h('b', null, sum.records_per_100_pages.toFixed(1)), ' records per 100 pages (n=' + n0(sum.records_pages) + ' pages'
+        + (sum.records_from && sum.records_from !== sum.from ? ', since ' + sum.records_from + '; older hand-off files are pruned' : '') + ')'),
       ' · explorer uptime ', up && up.share !== null ? h('span', null, h('b', null, pc(up.share)), ' (n=' + n0(up.n) + ' due cycles)') : 'not counted yet (n=0)',
     ];
     return h('p', { class: 'pf-sum' }, lines);
@@ -54,8 +57,10 @@
         h('td', { 'data-label': 'Day' }, r.day, r.partial ? h('span', { class: 'dim small' }, ' · so far') : null),
         h('td', { class: 'n', 'data-label': 'Pages' }, n0(r.pages)),
         h('td', { class: 'n', 'data-label': 'Requests lost (explorer)' }, share(r.requests.explorer, minN)),
-        h('td', { class: 'n', 'data-label': 'Records' }, n0(r.records)),
-        h('td', { class: 'n', 'data-label': 'Uptime' }, up && up.share !== null ? pc(up.share) + ' of ' + n0(up.n) : h('span', { class: 'dim' }, '—')),
+        h('td', { class: 'n', 'data-label': 'Records' }, r.records === null ? h('span', { class: 'dim', title: 'hand-off files older than 14 days are pruned' }, 'pruned') : n0(r.records)),
+        h('td', { class: 'n', 'data-label': 'Uptime' }, up && up.share !== null
+          ? h('span', null, pc(up.share) + ' of ' + n0(up.n), up.since ? h('span', { class: 'dim small' }, ' from ' + P.hhmm(up.since)) : null)
+          : h('span', { class: 'dim', title: 'no heartbeat yet' }, '—')),
         h('td', { class: 'n', 'data-label': 'URLs waiting' }, r.waiting ? n0(r.waiting.urls) : h('span', { class: 'dim', title: 'only known for a day this command ran' }, 'n/a')));
     });
     const head = ['Day', 'Pages', 'Requests lost (explorer)', 'Records', 'Uptime', 'URLs waiting'];
@@ -69,8 +74,13 @@
     const body = l.causes.map((e, i) => {
       const parts = [];
       if (e.requests_lost) parts.push(h('div', null, 'requests ', share({ k: e.requests_lost, n: e.requests, share: e.share, lo: e.lo, hi: e.hi }, l.min_n)));
-      if (e.cycles_lost) parts.push(h('div', null, 'runs lost ' + n0(e.cycles_lost) + ' of ' + n0(e.cycles)));
-      if (e.urls_held) parts.push(h('div', null, n0(e.urls_held) + ' URLs dropped on ' + n0(e.sites_held) + (e.sites_held === 1 ? ' site' : ' sites')));
+      if (e.cycles_lost) {
+        const after = e.cycles_lost - (e.cycles_lost_before_a_request ?? e.cycles_lost);
+        parts.push(h('div', null, 'runs lost ' + n0(e.cycles_lost) + ' of ' + n0(e.cycles),
+          after ? h('span', { class: 'dim small' }, ' (' + n0(after) + ' after requests, counted as requests)') : null));
+      }
+      if (e.urls_held) parts.push(h('div', null, n0(e.urls_held) + (e.urls_held === 1 ? ' URL' : ' URLs') + ' dropped on ' + n0(e.sites_held) + (e.sites_held === 1 ? ' site' : ' sites'),
+        e.urls_return ? h('span', { class: 'dim small' }, ' (they return when the site reopens; not in the cost)') : null));
       return h('tr', null,
         h('td', { class: 'n', 'data-label': 'Rank' }, String(i + 1)),
         h('td', { 'data-label': 'Cause' }, h('span', { class: 'code-name' }, e.cause), ' ', h('span', { class: 'dim small' }, e.stream)),
