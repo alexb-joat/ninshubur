@@ -273,6 +273,8 @@ def cmd_run(args, app) -> int:
         if used > quota:
             print(f"explore run: the explorer folder holds {used:,} bytes, over disk_quota_bytes {quota:,} in policy.yaml; "
                   "nothing is fetched (old handoff files are pruned to 14; look at explorer/logs)", file=sys.stderr)
+            if not args.dry_run:  # a safety row: the first refusal writes the STOP file; a dry run counts nothing
+                _say_stopped(stopcodes.note_halt(app.home, "disk_quota", app.now()))
             return beat(2, "disk_quota")
         sb = _sandbox(app)
         why = sb.unavailable()
