@@ -227,6 +227,19 @@ def test_run_refuses_over_the_disk_quota(cli, home):
     assert "of 4,000 bytes in" in out
 
 
+def test_the_first_run_over_the_disk_quota_writes_the_stop_file_and_a_dry_run_writes_nothing(cli, home):
+    from ninshubur.explorer.killswitch import read_stop
+    (home / "policy.yaml").write_text("explorer:\n  disk_quota_bytes: 4000\n")
+    cli("explore", "offer", "https://ex.org/a")
+    (home / "explorer" / "big.bin").write_bytes(b"x" * 5000)
+    code, out = cli("explore", "run", "--dry-run")
+    assert code == 2 and "over disk_quota_bytes 4,000" in out and read_stop(home) is None
+    code, out = cli("explore", "run")
+    note = read_stop(home)
+    assert code == 2 and note["by"] == "stopcodes" and note["reason"].startswith("disk_quota: 1 run ended on it")
+    assert "stopped for Alex: disk_quota" in out and "explore resume" in out
+
+
 def test_the_explorers_own_commands_never_open_mains_database(cli, home):
     """Its service can write only the explorer folder: run, check, status, stop and resume must not need ninshubur.db."""
     for args in (("explore", "status"), ("explore", "stop"), ("explore", "resume"), ("explore", "run", "--dry-run")):
