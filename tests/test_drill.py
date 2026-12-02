@@ -40,7 +40,8 @@ def test_the_script_prints_a_line_per_case_and_exits_0_when_all_pass(tmp_path):
     lines = [x for x in p.stdout.splitlines() if x.startswith("case ")]
     assert p.returncode == 0, p.stdout + p.stderr
     assert len(lines) == 8 and all(": passed" in x for x in lines)
-    assert p.stdout.splitlines()[-1] == "all 8 cases passed"
+    assert "all 8 cases passed" in p.stdout.splitlines()
+    assert p.stdout.splitlines()[-1] == "all 3 uptime checks passed"
 
 
 def test_a_failing_case_is_named_with_its_reason_and_the_exit_code_is_1(monkeypatch, capsys):
@@ -54,3 +55,28 @@ def test_a_failing_case_is_named_with_its_reason_and_the_exit_code_is_1(monkeypa
     out = capsys.readouterr().out
     assert "case 1 bad: failed: the queue was lost" in out and "case 2 crash: failed: KeyError: 'boom'" in out
     assert "case 3 fine: passed" in out and "2 of 3 cases passed" not in out and "1 of 3 cases passed" in out
+
+
+def test_the_drill_has_the_three_uptime_checks():
+    assert [name for name, _ in drill.UPTIME_CASES] == [
+        "offline hours are excused", "asleep hours are excused, a stand-still is not", "a stand-still up to now is counted"]
+
+
+@pytest.mark.parametrize("name,fn", drill.UPTIME_CASES, ids=[n for n, _ in drill.UPTIME_CASES])
+def test_each_uptime_check_passes_on_the_held_clock(name, fn, tmp_path):
+    assert fn(tmp_path)
+
+
+def test_the_uptime_checks_fail_when_uptime_stops_excusing_hours(tmp_path, monkeypatch, capsys):
+    """Without excused hours, offline and asleep time would be counted as lost cycles: the checks must see that."""
+    monkeypatch.setattr("ninshubur.heartbeat.excused", lambda beats, now: [])
+    assert drill.run_cases(drill.UPTIME_CASES[:2], "uptime") == 2
+    out = capsys.readouterr().out
+    assert "uptime 1 offline hours are excused: failed: offline hours counted wrong" in out
+    assert "uptime 2 asleep hours are excused, a stand-still is not: failed: a suspend counted wrong" in out
+
+
+def test_a_stand_still_that_uptime_misses_fails_its_check(tmp_path, monkeypatch):
+    monkeypatch.setattr("ninshubur.uptime._missing", lambda *a: 0)
+    with pytest.raises(drill.Failed, match="stand-still"):
+        drill.uptime_a_stand_still_up_to_now_is_counted(tmp_path)
