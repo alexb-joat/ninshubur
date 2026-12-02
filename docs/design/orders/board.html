@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Orders, mockup round 1</title>
+<style>
+:root{--bg:#f6f6f4;--surface:#fff;--panel:#efefec;--ink:#1d1d1b;--ink2:#5d5d5a;--line:#dcdcd9;--accent:#3b5bdb;--accentbg:#e9edfc;
+  --ok:#26734a;--warn:#8a5c00;--stop:#b3261e;--okbg:#e6f2ea;--warnbg:#faefd4;--stopbg:#fbe8e6;--lane2:#7a7a76;--focus:#1b3fc4;
+  --font:"Atkinson Hyperlegible",system-ui,"Noto Sans",sans-serif;--mono:"JetBrains Mono",ui-monospace,"DejaVu Sans Mono",monospace}
+:root[data-theme=dark]{--bg:#111112;--surface:#1a1a1c;--panel:#232326;--ink:#ececea;--ink2:#a3a3a0;--line:#37373b;
+  --accent:#8ea6ff;--accentbg:#1e2440;--ok:#7fca9d;--warn:#e5b54a;--stop:#f38b82;--okbg:#1b2a21;--warnbg:#2d2613;--stopbg:#33201e;--lane2:#9a9a96;--focus:#b9c8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--panel);color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums;padding:24px}
+.board{display:grid;grid-template-columns:1000px 1000px;gap:28px;align-items:start}
+.bh{grid-column:1/-1;display:flex;align-items:baseline;gap:16px}
+.bh b{font-size:20px}.bh span{color:var(--ink2)}
+.frame{background:var(--bg);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.ft{font:600 12px var(--mono);color:var(--surface);background:var(--ink);padding:5px 12px;display:flex;gap:10px}
+.ft i{font-style:normal;opacity:.75;font-weight:400}
+.tabs{display:flex;gap:2px;padding:8px 16px 0;background:var(--surface);border-bottom:1px solid var(--line)}
+.tabs span{padding:6px 12px;color:var(--ink2);border-bottom:3px solid transparent}
+.tabs span.on{color:var(--ink);font-weight:700;border-color:var(--accent)}
+.in{padding:14px 16px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.top h1{font-size:19px;margin:0}
+.muted{color:var(--ink2)}.sm{font-size:12.5px}
+h2{font-size:12.5px;margin:0 0 8px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink2);font-weight:600}
+.code{font:700 11px var(--mono);color:var(--accent);border:1.5px solid var(--accent);border-radius:4px;padding:0 4px;margin-right:6px;background:var(--accentbg);vertical-align:1px}
+.panel{border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);min-width:0}
+.btn{font:inherit;padding:5px 11px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:600}
+.btn.sm{padding:2px 8px;font-size:13px}
+.btn.off{opacity:.55}
+kbd{font:11px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;background:var(--surface)}
+.btn.pri kbd{background:transparent;color:var(--surface);border-color:rgba(255,255,255,.6)}
+table{border-collapse:collapse;width:100%}
+th{font-size:12px;font-weight:600;color:var(--ink2);text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:bottom}
+td{padding:6px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n,th.n{text-align:right}
+.st{display:inline-flex;align-items:center;gap:5px;font-weight:600;font-size:13px;white-space:nowrap}
+.st::before{content:"";width:9px;height:9px;display:inline-block}
+.st.run{color:var(--ok)}.st.run::before{background:var(--ok);border-radius:50%}
+.st.pause{color:var(--warn)}.st.pause::before{border-left:3px solid var(--warn);border-right:3px solid var(--warn);width:3px;height:10px}
+.st.draft{color:var(--ink2)}.st.draft::before{border:1.5px dashed var(--ink2);border-radius:2px}
+.st.done{color:var(--accent)}.st.done::before{content:"✓";width:auto;height:auto;font-size:12px}
+.st.stop{color:var(--stop)}.st.stop::before{background:var(--stop);clip-path:polygon(30% 0,70% 0,100% 30%,100% 70%,70% 100%,30% 100%,0 70%,0 30%)}
+.chip{padding:1px 8px;border-radius:12px;font-size:12.5px;white-space:nowrap;display:inline-block}
+.chip.ok{background:var(--okbg)}.chip.warn{background:var(--warnbg)}.chip.stop{background:var(--stopbg)}.chip.unk{background:var(--panel)}
+.bar{display:inline-block;width:70px;height:6px;background:var(--panel);border-radius:3px;vertical-align:2px;margin-left:6px;position:relative}
+.bar b{position:absolute;left:0;top:0;bottom:0;background:var(--accent);border-radius:3px}
+.ttl{font-weight:700}.q{color:var(--ink2);font-size:12.5px}
+.rule td{background:var(--panel);font-size:12px;color:var(--ink2);font-weight:600;padding:4px 6px}
+.ro{color:var(--ink2)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.blk{border:1px solid var(--line);border-radius:8px;background:var(--surface);margin-bottom:10px}
+.blk>header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
+.blk>header b{font-size:13.5px}.blk>header .sp{flex:1}
+.blk.fold>header{border-bottom:0}
+.blk .body{padding:10px 12px}
+.fld{border:1px solid var(--line);border-radius:6px;padding:5px 8px;background:var(--surface);font-size:13.5px;min-height:30px}
+.fld.area{min-height:48px}
+.fld.focus{outline:3px solid var(--focus);outline-offset:1px}
+.lab{font-size:12px;color:var(--ink2);font-weight:600;margin:6px 0 3px}
+.mono{font-family:var(--mono);font-size:12px}
+.yaml{font:12px/1.5 var(--mono);background:var(--panel);border-radius:6px;padding:8px 10px;white-space:pre;overflow:hidden}
+.yaml .k{color:var(--accent)}
+.fc td{border:0;padding:3px 6px}
+.fc td:first-child{color:var(--ink2);width:46%}
+.cant{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink2)}
+.cant li{margin:2px 0}
+.warnbox{background:var(--warnbg);border-left:3px solid var(--warn);padding:6px 10px;border-radius:4px;font-size:13px}
+.okbox{background:var(--okbg);border-left:3px solid var(--ok);padding:6px 10px;border-radius:4px;font-size:13px}
+.sheet{max-width:620px;margin:30px auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);box-shadow:0 8px 30px rgba(0,0,0,.12)}
+.sheet header{padding:14px 18px;border-bottom:1px solid var(--line)}
+.sheet .body{padding:14px 18px}
+.sheet footer{display:flex;gap:8px;justify-content:flex-end;padding:12px 18px;border-top:1px solid var(--line);align-items:center}
+.dim{position:relative;background:var(--bg)}
+.dim::before{content:"";position:absolute;inset:0;background:rgba(20,20,20,.35)}
+.dim .sheet{position:relative}
+.writes li{margin:4px 0}
+.trace td{font-size:12.5px;padding:4px 6px}
+.trace .mono{font-size:11.5px}
+.loss{color:var(--stop);font-weight:600}
+.empty{border:1.5px dashed var(--line);border-radius:8px;padding:18px;text-align:center;background:var(--surface)}
+.note{font-size:12px;color:var(--ink2);margin-top:8px}
+.toast{display:inline-flex;gap:10px;align-items:center;background:var(--ink);color:var(--surface);padding:6px 12px;border-radius:6px;font-size:13px}
+.toast u{color:var(--accentbg)}
+.wide{grid-column:1/-1}
+</style></head>
+<body>
+<div class="board">
+  <div class="bh"><b>Ninshubur · Orders tab · mockup round 1</b><span>2 Dec 2026 · invented sites (.example) and numbers · light theme · 1000 px, Lunete's frame width</span></div>
+
+  <!-- O1 list -->
+  <section class="frame">
+    <div class="ft">A · LIST <i>what Alex sees at a glance</i></div>
+    <div class="tabs"><span>Crawler</span><span>Prompts</span><span>Results</span><span class="on">Orders</span><span>Performance</span></div>
+    <div class="in">
+      <div class="top"><h1>Orders</h1><span class="muted sm">3 running · 1 paused · 1 draft · explorer pages today 61 of 240 · bytes 9.8 of 50 MB</span><span style="flex:1"></span><button class="btn pri">New order <kbd>n</kbd></button></div>
+      <div class="panel" style="padding:4px 8px 8px">
+      <table>
+        <tr><th>State</th><th>Order</th><th class="n">Records<br>total · today</th><th>Pages today<br>of quota</th><th>Yield · records per 100 pages<br>95% interval · n pages</th><th>Last record</th><th>Next look</th></tr>
+        <tr><td><span class="st run">running</span></td><td><div class="ttl">Free machine-learning courses</div><div class="q">Which free online ML courses start in the next three months?</div></td><td class="n">74 · 9</td><td>28 of 40<span class="bar"><b style="width:70%"></b></span></td><td>31 <span class="muted sm">[24–39] · n 238</span></td><td>21:40</td><td>22:46</td></tr>
+        <tr><td><span class="st run">running</span></td><td><div class="ttl">Open-source tooling grants</div><div class="q">Which open calls fund developer tools in Europe?</div></td><td class="n">3 · 0</td><td>12 of 20<span class="bar"><b style="width:60%"></b></span></td><td>4 <span class="muted sm">[1–11] · n 76</span><div class="sm" style="color:var(--warn)">▲ most pages carry no structured data</div></td><td>yesterday</td><td>22:46</td></tr>
+        <tr><td><span class="st run">running</span></td><td><div class="ttl">API price changes</div><div class="q">Which developer APIs changed their prices this month?</div></td><td class="n">0 · 0</td><td>8 of 20<span class="bar"><b style="width:40%"></b></span></td><td><span class="muted">no history · 8 of 20 pages</span></td><td>—</td><td>22:46</td></tr>
+        <tr><td><span class="st pause">paused</span></td><td><div class="ttl">Robotics meetups in Novi Sad</div><div class="q">Paused 1 Dec by Alex: “enough for now”</div></td><td class="n">18 · —</td><td><span class="muted">0 of 10</span></td><td>22 <span class="muted sm">[14–33] · n 81</span></td><td>30 Nov</td><td><button class="btn sm">Resume <kbd>p</kbd></button></td></tr>
+        <tr><td><span class="st draft">draft</span></td><td><div class="ttl">Climate datasets released</div><div class="q">not previewed yet</div></td><td class="n">—</td><td>—</td><td>—</td><td>—</td><td><button class="btn sm">Preview</button></td></tr>
+        <tr class="rule"><td colspan="7">Made in code · read-only · shown so every topic lives in one list</td></tr>
+        <tr class="ro"><td><span class="st run">running</span></td><td><div class="ttl" style="color:var(--ink)">Hiring</div><div class="q">job posts → companies (hiring builders)</div></td><td class="n">412 · 6</td><td>—</td><td>—</td><td>21:12</td><td>by source</td></tr>
+        <tr class="ro"><td><span class="st run">running</span></td><td><div class="ttl" style="color:var(--ink)">Events</div><div class="q">conferences → sponsors and speakers</div></td><td class="n">52 · 0</td><td>—</td><td>—</td><td>28 Nov</td><td>by source</td></tr>
+      </table>
+      <div class="note">A row with focus: <kbd>Enter</kbd> opens it, <kbd>p</kbd> pauses or resumes (asks first). “No history” until an order has read 20 pages.</div>
+      </div>
+      <div style="margin-top:14px"><h2>Empty state, the first visit</h2>
+        <div class="empty"><div style="font-size:15px;font-weight:700;margin-bottom:4px">No orders yet.</div>
+        <div class="muted" style="margin-bottom:10px">An order says what to collect, where to look and how much to spend. Ninshubur does the rest on its timer.</div>
+        <button class="btn pri">Start from an example</button> <button class="btn">New order</button></div></div>
+    </div>
+  </section>
+
+  <!-- O2 editor -->
+  <section class="frame">
+    <div class="ft">B · EDITOR + PREVIEW <i>one form, the preview updates as Alex types (decision D1)</i></div>
+    <div class="tabs"><span>Crawler</span><span>Prompts</span><span>Results</span><span class="on">Orders</span><span>Performance</span></div>
+    <div class="in">
+      <div class="top"><h1>New order</h1><span class="chip unk">draft · saved 21:52</span><span class="muted sm">preview → confirm → apply, with a backup, an audit line and undo</span></div>
+      <div class="two">
+        <div>
+          <div class="blk"><header><span class="code">1</span><b>What</b><span class="sp"></span><span class="muted sm">question and fields</span></header>
+            <div class="body">
+              <div class="lab">Question</div><div class="fld area">Which free online machine-learning courses start in the next three months?</div>
+              <div class="lab">Fields · one of ten types · ✓ required</div>
+              <table class="sm">
+                <tr><th>Field</th><th>Type</th><th></th><th>Read from</th></tr>
+                <tr><td class="mono">name</td><td>text ▾</td><td>✓</td><td class="mono">name</td></tr>
+                <tr><td class="mono">provider</td><td>text ▾</td><td></td><td class="mono">provider.name</td></tr>
+                <tr><td class="mono">starts</td><td>date ▾</td><td></td><td class="mono">hasCourseInstance.startDate</td></tr>
+                <tr><td class="mono">price</td><td>number ▾</td><td></td><td class="mono">offers.price</td></tr>
+                <tr><td class="mono">url</td><td>link ▾</td><td>✓</td><td class="mono">url</td></tr>
+              </table>
+              <button class="btn sm" style="margin-top:6px">+ field</button>
+            </div></div>
+          <div class="blk"><header><span class="code">2</span><b>Where</b><span class="sp"></span><span class="muted sm">sites, search terms, sources</span></header>
+            <div class="body">
+              <div class="lab">Sites or URLs · one per line</div><div class="fld area mono">learn.alder.example<br>courses.birchwood.example</div>
+              <div class="sm" style="margin-top:4px"><span class="chip unk">new · starts in trial</span> <span class="chip ok">alder: admitted</span></div>
+              <div class="lab">Search terms · HN, GitHub, Mastodon readers</div><div class="fld">free machine learning course</div>
+            </div></div>
+          <div class="blk fold"><header><span class="code">3</span><b>How</b><span class="sp"></span><span class="sm">Course data (JSON-LD, then microdata) · recipes <span class="muted">not built yet</span> · person fields off</span></header></div>
+          <div class="blk fold"><header><span class="code">4</span><b>How much</b><span class="sp"></span><span class="sm">40 pages a day of 240 · 20% of 50 MB · stop at 200 records or 30 days · look again weekly</span></header></div>
+        </div>
+        <div>
+          <div class="panel" style="margin-bottom:10px"><h2><span class="code">O1</span>Preview · nothing is written yet</h2>
+            <div class="yaml"><span class="k">schema</span>: order.courses-ml.v1
+<span class="k">required</span>: [name, url]
+<span class="k">fields</span>: name str · provider str · starts date
+        price float · url url</div>
+            <h2 style="margin-top:12px">Forecast, from measured rates</h2>
+            <table class="fc sm">
+              <tr><td>Pages a day</td><td><b>40</b> <span class="muted">(quota; budget allows 64 at 0.16 MB a page)</span></td></tr>
+              <tr><td>Records a day · alder</td><td><b>11</b> <span class="muted">[8–15], from 238 pages read</span></td></tr>
+              <tr><td>Records a day · birchwood</td><td><span class="muted">no history · the first 20 pages measure it</span></td></tr>
+              <tr><td>First run</td><td>22:46, 10 pages</td></tr>
+            </table>
+            <h2 style="margin-top:10px">What it can’t do</h2>
+            <ul class="cant"><li>add a source or lift a cap: its 40 pages are inside the explorer’s 240</li><li>admit birchwood: it enters trial, like any new site</li><li>keep any field not listed above</li></ul>
+            <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn">Discard</button><button class="btn pri">Apply…</button></div>
+          </div>
+          <div class="panel"><h2><span class="code">O2</span>Try on a page · one URL, held in memory (decision D2)</h2>
+            <div class="fld mono" style="margin-bottom:8px">https://courses.birchwood.example/ml-basics</div>
+            <table class="sm">
+              <tr><th>Field</th><th>This page gives</th></tr>
+              <tr><td class="mono">name</td><td>Machine Learning Basics</td></tr>
+              <tr><td class="mono">provider</td><td>Birchwood Institute</td></tr>
+              <tr><td class="mono">starts</td><td>2027-01-12</td></tr>
+              <tr><td class="mono">price</td><td><span class="muted">not on this page</span></td></tr>
+              <tr><td class="mono">url</td><td class="mono">…/ml-basics</td></tr>
+            </table>
+            <div class="sm" style="margin-top:6px">Also on this page: <span class="chip unk">Organization</span> <span class="chip unk">BreadcrumbList</span> <button class="btn sm">use a property as a field</button></div>
+            <div class="note">142 KB, counted in today’s budget · robots.txt allows · no detector flag · nothing stored</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- O3 apply -->
+  <section class="frame">
+    <div class="ft">C · APPLY <i>the exact writes, then undo</i></div>
+    <div class="tabs"><span>Crawler</span><span>Prompts</span><span>Results</span><span class="on">Orders</span><span>Performance</span></div>
+    <div class="dim" style="padding:2px 0 40px">
+      <div class="sheet">
+        <header><div style="font-size:16px;font-weight:700">Apply “Free machine-learning courses”?</div><div class="muted sm">This is what changes. Undo puts every line back.</div></header>
+        <div class="body">
+          <ol class="writes">
+            <li>writes <span class="mono">orders/courses-ml.yaml</span> <span class="muted">(backup kept)</span></li>
+            <li>registers schema <span class="mono">order.courses-ml.v1</span>, 5 fields</li>
+            <li>queues <b>12 URLs</b> on 2 sites: alder (admitted, 9), birchwood (new, trial, 3)</li>
+            <li>adds one audit line: who, when, the note</li>
+          </ol>
+          <table class="fc sm" style="margin:6px 0 10px">
+            <tr><td>First run</td><td>22:46, 10 pages, about 54 s <span class="muted">(median of the last 20 runs)</span></td></tr>
+            <tr><td>Records a day</td><td>11 [8–15] from alder; birchwood unknown</td></tr>
+          </table>
+          <div class="lab">Note · optional</div><div class="fld">first order, test of the courses map</div>
+        </div>
+        <footer><span class="muted sm" style="flex:1"><kbd>Esc</kbd> goes back and keeps the draft</span><button class="btn">Back</button><button class="btn pri">Apply</button></footer>
+      </div>
+      <div style="text-align:center;margin-top:18px"><span class="toast">Applied · first run 22:46 <u>Undo</u> <span style="opacity:.7">30 s, then in the audit log</span></span></div>
+    </div>
+    <div class="in">
+      <h2>When the preview finds nothing to read</h2>
+      <div class="warnbox"><b>None of the 3 pages tried carries Grant data.</b> Until recipes exist (step 5), this order will likely find nothing on these sites. You can still apply it; its row will show the losses.</div>
+      <div class="okbox" style="margin-top:8px"><b>Both pages tried carry Course data;</b> 4 of 5 fields filled on each.</div>
+    </div>
+  </section>
+
+  <!-- O4 running order -->
+  <section class="frame">
+    <div class="ft">D · RUNNING ORDER <i>trace, losses, records</i></div>
+    <div class="tabs"><span>Crawler</span><span>Prompts</span><span>Results</span><span class="on">Orders</span><span>Performance</span></div>
+    <div class="in">
+      <div class="top"><span class="muted">Orders /</span><h1>Free machine-learning courses</h1><span class="st run">running</span><span class="muted sm">74 of 200 records · day 4 of 30</span><span class="bar" style="width:110px"><b style="width:37%"></b></span><span style="flex:1"></span><button class="btn">Edit</button><button class="btn">Pause <kbd>p</kbd></button></div>
+      <div class="two" style="grid-template-columns:1.15fr .85fr">
+        <div class="panel"><h2><span class="code">O1</span>Trace · last run 21:40, 10 pages</h2>
+          <table class="trace">
+            <tr><th>Time</th><th>Host</th><th>Step</th><th>Result</th></tr>
+            <tr><td>21:40:52</td><td class="mono">learn.alder.example</td><td>stored held</td><td>3 records</td></tr>
+            <tr><td>21:40:51</td><td class="mono">learn.alder.example</td><td>read · Course</td><td>3 of 3 have name and url</td></tr>
+            <tr><td>21:40:47</td><td class="mono">courses.birchwood…</td><td>fetched</td><td class="loss">✕ over 1 MB cap</td></tr>
+            <tr><td>21:40:41</td><td class="mono">learn.alder.example</td><td>read · Course</td><td class="loss">✕ required url missing</td></tr>
+            <tr><td>21:40:33</td><td class="mono">courses.birchwood…</td><td>read · Course</td><td>1 record</td></tr>
+            <tr><td>21:40:20</td><td class="mono">learn.alder.example</td><td>fetched</td><td>200 · 0.21 MB · 1.4 s</td></tr>
+          </table>
+        </div>
+        <div class="panel"><h2><span class="code">O2</span>Losses · this order · 7 days</h2>
+          <table class="sm">
+            <tr><th>Cause</th><th class="n">pages</th><th class="n">share · 95%</th></tr>
+            <tr><td>no Course data on page</td><td class="n">61</td><td class="n">26% [20–32]</td></tr>
+            <tr><td>over 1 MB cap</td><td class="n">22</td><td class="n">9% [6–14]</td></tr>
+            <tr><td>required field missing</td><td class="n">9</td><td class="n">4% [2–7]</td></tr>
+            <tr><td>robots.txt says no</td><td class="n">3</td><td class="n">1% [0–4]</td></tr>
+          </table>
+          <div class="note">n = 238 pages. The loop reads the same causes from <span class="mono">score --losses</span>.</div>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:12px"><h2><span class="code">O3</span>Records · 74 · held, Tier 3 · fields as columns</h2>
+        <div style="display:flex;gap:8px;margin:-2px 0 6px;justify-content:flex-end"><button class="btn sm">CSV</button><button class="btn sm">JSON</button><span class="muted sm">also in Results, under an order picker (D3)</span></div>
+        <table class="sm">
+          <tr><th>name</th><th>provider</th><th>starts</th><th class="n">price</th><th>source</th><th>stage · grade</th><th>found</th></tr>
+          <tr><td>Machine Learning Basics</td><td>Birchwood Institute</td><td>2027-01-12</td><td class="n muted">—</td><td class="mono">birchwood</td><td>trial · F n 0</td><td>21:40</td></tr>
+          <tr><td>Practical Deep Learning</td><td>Alder Learning</td><td>2026-12-15</td><td class="n">0.00</td><td class="mono">alder</td><td>admitted · F n 0</td><td>21:40</td></tr>
+          <tr><td>Intro to Probabilistic Models</td><td>Alder Learning</td><td>2027-02-03</td><td class="n">0.00</td><td class="mono">alder</td><td>admitted · F n 0</td><td>21:40</td></tr>
+          <tr><td>Reinforcement Learning, Part 1</td><td>Alder Learning</td><td>2027-01-20</td><td class="n">0.00</td><td class="mono">alder</td><td>admitted · F n 0</td><td>20:39</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+</div>
+</body></html>
