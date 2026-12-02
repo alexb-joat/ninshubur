@@ -241,8 +241,8 @@ def test_a_halt_with_no_cap_never_stops_the_explorer(home):
 
 
 def test_a_halt_in_the_safety_class_stops_at_once(home):
-    assert stopcodes.note_halt(home, "cycle_errors", 1000.0, by="cycle")
-    assert stopcodes.stop_code(killswitch.read_stop(home)) == "cycle_errors"
+    assert stopcodes.note_halt(home, "made_up_code", 1000.0)  # no row: safety, so the first halt is the stop
+    assert killswitch.read_stop(home)["by"] == "stopcodes"
 
 
 def test_a_torn_streak_file_starts_over_and_never_raises(home):
@@ -323,18 +323,63 @@ def test_an_answer_ends_the_count_of_misses(home, policy):
     assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='one.example'").fetchone()[0] == 0
 
 
-def test_three_unexpected_errors_in_a_cycle_stop_the_explorer_for_alex(home, policy):
-    e = Env(home, policy, {(f"{u}.example", "*"): site({"/": html(u)}) for u in "abc"})
-    for u in "abc":
-        e.fr.offer(f"https://{u}.example/")
+class Boom(InProcess):
+    def parse(self, *a):
+        raise ZeroDivisionError
 
-    class Boom(InProcess):
-        def parse(self, *a):
-            raise ZeroDivisionError
 
-    rep = e.cycle(sandbox=Boom(), online=lambda: True)
-    assert rep.halted == TOO_MANY_ERRORS and stopcodes.stop_code(killswitch.read_stop(home)) == "cycle_errors"
-    assert rep.stopped_for_alex and "exception of our own" in rep.stopped_for_alex
+def _errors_env(home, policy):
+    return Env(home, policy, {(f"{n}.example", "*"): site({"/": html(n)}) for n in ("a", "b", "c", "d", "e", "f", "g", "h", "i")})
+
+
+def _cycle_of(e, names, sandbox):
+    """One cycle over three fresh pages; a Boom sandbox makes all three fail with an exception of our own."""
+    for n in names:
+        e.fr.offer(f"https://{n}.example/")
+    rep = e.cycle(sandbox=sandbox, online=lambda: True)
+    e.clock.t += 3600
+    return rep
+
+
+def _streak(home) -> int:
+    p = home / "explorer" / "halt-streak.json"
+    return json.loads(p.read_text()).get("cycle_errors", {}).get("n", 0) if p.exists() else 0
+
+
+def test_cycle_errors_is_an_environment_row_with_a_cap_of_three_and_cert_error_stays_safety():
+    row = TABLE["cycle_errors"]
+    assert row.cls == ENVIRONMENT and row.cap == 3 and row.backoff_s
+    assert TABLE["cert_error"].cls == SAFETY
+
+
+def test_three_halted_cycles_of_unexpected_errors_in_a_row_stop_the_explorer_for_alex(home, policy):
+    e = _errors_env(home, policy)
+    for count, names in ((1, "abc"), (2, "def")):
+        rep = _cycle_of(e, names, Boom())
+        assert rep.halted == TOO_MANY_ERRORS and rep.stopped_for_alex is None  # cycles 1 and 2: halted, no STOP file
+        assert killswitch.read_stop(home) is None and _streak(home) == count
+    rep = _cycle_of(e, "ghi", Boom())
+    assert rep.halted == TOO_MANY_ERRORS and rep.stopped_for_alex and "cycle_errors: 3 runs in a row" in rep.stopped_for_alex
+    note = killswitch.read_stop(home)
+    assert note["by"] == "stopcodes" and stopcodes.stop_code(note) == "stopcodes" and classify("stopcodes").cls == SAFETY
+
+
+def test_a_cycle_that_got_through_between_halts_starts_the_count_again(home, policy):
+    e = _errors_env(home, policy)
+    for names in ("abc", "def"):
+        assert _cycle_of(e, names, Boom()).halted == TOO_MANY_ERRORS
+    assert _streak(home) == 2
+    assert _cycle_of(e, "g", InProcess()).halted is None  # an answered cycle
+    assert _streak(home) == 0 and killswitch.read_stop(home) is None
+
+
+def test_the_count_after_an_answered_cycle_needs_three_halts_again(home):
+    stopcodes.note_halt(home, "cycle_errors", 1000.0)
+    stopcodes.note_halt(home, "cycle_errors", 1001.0)
+    stopcodes.note_ok(home, "cycle_errors")
+    assert stopcodes.note_halt(home, "cycle_errors", 1002.0) is None and stopcodes.note_halt(home, "cycle_errors", 1003.0) is None
+    assert killswitch.read_stop(home) is None
+    assert stopcodes.note_halt(home, "cycle_errors", 1004.0) and killswitch.read_stop(home) is not None
 
 
 def test_an_offline_halt_leaves_no_stop_however_often_it_repeats(home, policy):

@@ -18,8 +18,8 @@ explorer's own stops, not the page's: the URL stays queued and nothing is counte
 
 An exception the cycle doesn't expect, from any step of one URL, ends that URL only: it leaves the queue marked
 ``cycle_error:<Type>``, the log gets its type and step (never its message, which can quote the page), and the rest of
-the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL, and write the STOP file: a
-bug is not the network's, so it waits for Alex.
+the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL; the next timer run tries
+again, and three halted cycles in a row write the STOP file, which waits for Alex (``stopcodes``, row ``cycle_errors``).
 
 A request that got no answer for a reason of this machine's or the network's (a lookup that failed, a robots.txt that did not
 answer, a timeout) leaves its URL queued and costs the site one of its three tries; three in a row stop the site, and
@@ -161,10 +161,9 @@ def _settle(gate: ExplorerGate, rep: CycleReport) -> None:
     """Tell the stop table how this cycle ended: a halt on an environment code counts toward its cap of runs in a row (the STOP
     file at the cap), a halt on a safety code stops at once, a cycle that got through starts the counts again."""
     code = HALT_CODES.get(rep.halted or "")
-    stopcodes.note_ok(gate.app_home, *(c for c in ("sandbox_unavailable", "clock_jump") if c != code))
+    stopcodes.note_ok(gate.app_home, *(c for c in ("sandbox_unavailable", "clock_jump", "cycle_errors") if c != code))
     if code:
-        rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now(),
-                                                   by="cycle" if code == "cycle_errors" else "stopcodes")
+        rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now())
 
 
 @dataclass
