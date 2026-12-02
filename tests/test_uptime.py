@@ -137,6 +137,15 @@ def test_the_json_form_carries_the_same_numbers(tmp_path):
     assert j["excused_hours"] == 0 and j["days"] == 1
 
 
+def test_with_no_reconstruction_the_output_is_the_real_report_alone(tmp_path):
+    """The backfill adds a part only when it was run: otherwise neither the lines nor the JSON mention it."""
+    hourly(tmp_path, range(0, 4))
+    rep = report(tmp_path, T0 + 3.5 * H)
+    assert rep.reconstructed is None
+    assert "reconstructed" not in json.dumps(rep.as_json()) and "RECONSTRUCTED" not in "\n".join(uptime.lines(rep))
+    assert list(rep.as_json()) == ["days", "since", "until", "excused_hours", "streams", "why_lost"]
+
+
 def test_the_command_prints_the_report_and_refuses_a_bad_day_count(home, capsys, monkeypatch):
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: T0 + 3.5 * H)
     hourly(home, range(0, 4))
