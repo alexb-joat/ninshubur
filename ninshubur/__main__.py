@@ -168,6 +168,10 @@ def cmd_score(args, app) -> int:
     """How the crawler performed over N days, each number with its n; stores today's row, one a day."""
     from . import score
     home, now = data_home(), time.time()
+    if args.losses:
+        rep = score.losses(home, now, args.days)
+        print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
+        return 0
     if not args.no_store:
         score.store_today(home, now)
     s = score.summary(home, now, args.days)
@@ -1244,7 +1248,9 @@ def build_parser() -> argparse.ArgumentParser:
                                     "gets a Wilson 95% interval. Writes one row a day to score/daily.jsonl (running it again "
                                     "replaces that day's row).")
     sc.add_argument("--days", type=whole_days, default=7, help="how many days back, as whole UTC days ending today (default 7)")
-    sc.add_argument("--json", action="store_true", help="the score as JSON")
+    sc.add_argument("--losses", action="store_true",
+                    help="rank the causes of loss by what they cost (pages lost); reads only, stores nothing")
+    sc.add_argument("--json", action="store_true", help="the score (or with --losses, the ranking) as JSON")
     sc.add_argument("--no-store", action="store_true", help="print only; do not write today's row")
     sc.set_defaults(fn=cmd_score, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",

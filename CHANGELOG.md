@@ -8,6 +8,7 @@ heading and its date.
 
 ### Added
 
+- `ninshubur score --days N` prints pages read, days worked, requests lost by cause with a Wilson 95% interval, URLs waiting, records per 100 pages and uptime, each with its n, and stores one row a day in `score/daily.jsonl`; `ninshubur score --losses [--json]` ranks the causes of loss by what they cost in pages.
 - `ninshubur health` says `ok`, `degraded` or `stopped` with a reason and since-when for each of five stand-still rules (a STOP file, no explorer page for 3 awake hours with URLs waiting, a source overdue by two intervals, hand-off files unread, a lock past its lease), and exits 0, 1 or 2. `/healthz` keeps `ok`, `name` and `version` and gains `state`, `since` and `why` (at most 5 rows, no page text, no URL), and the page shows a banner for `degraded` and `stopped`.
 - The daemon and every `explore run` write a small heartbeat (awake, online, due, worked, why not) to `logs/beats/`, kept 35 days. `ninshubur uptime --days N` counts them: the share of awake-and-online due cycles that worked, how many cycles that was, and the hours excused because the machine was suspended, offline or off.
 - `python scripts/drill.py` replays eight faults offline (no network after a wake, a name that does not resolve, a clock that jumps across a suspend, robots.txt unreachable, a run killed halfway, a stale lock, a half-written hand-off file, a spent byte budget) and prints whether each one recovered.

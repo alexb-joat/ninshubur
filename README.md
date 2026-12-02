@@ -114,6 +114,8 @@ ninshubur run                       # fetch due sources, rebuild suggestions
 ninshubur suggest --plan 45m        # best set for 45 minutes of human time
 ninshubur show 3 && ninshubur accept 3
 ninshubur status                    # health, held, quarantined, candidates
+ninshubur score --days 12          # pages, days worked, requests lost by cause with intervals, URLs waiting
+ninshubur score --losses            # causes of loss ranked by what they cost
 ninshubur serve                     # its own page at http://127.0.0.1:8790/ (this machine only)
 ```
 

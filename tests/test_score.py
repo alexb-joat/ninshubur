@@ -174,3 +174,78 @@ def test_the_stop_names_are_the_table_s(home):
     assert score._class_of("ConnectTimeout")[0] == "environment"
     assert score._class_of("not_a_code") == ("none", "")
     assert stopcodes.TABLE["body_too_large"].where == "explorer/ladder"
+
+
+# -- score --losses ----------------------------------------------------------------------------------------------------------
+def _stop_site(home, site, reason, dropped, at_ts):
+    conn = store.connect(home)
+    with conn:
+        for stmt in frontier.SCHEMA:
+            conn.execute(stmt)
+        conn.execute("INSERT INTO explorer_sites(site, first_seen, status, status_reason, status_at) VALUES (?,?,?,?,?)",
+                     (site, at(0), "stopped", reason, at_ts))
+        for i in range(dropped):
+            conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status) VALUES (?,?,?,?,?,?,?)",
+                         (f"https://{site}/d{i}", site, site, "x", 0, at(0), "dropped"))
+    conn.close()
+
+
+def test_the_losses_are_ranked_by_what_they_cost_in_pages(home):
+    # 84 requests to the page cap + 40 URLs dropped with a stopped site = 124; 10 timeouts + 3 probe stops of 10 pages = 40;
+    # a tripwire that lost 5 runs = 50; the order is the arithmetic, not the share
+    _stop_site(home, "capped.example", "body_too_large: a page was bigger than the cap", 40, at(2))
+    now = at(7, 9.5)
+    for i in range(28):  # hourly from 06:00 on day 6: five tripwire refusals, three probe stops, then work, no gap between
+        why = "tripwire" if i < 5 else "probe_no_answer" if i < 8 else ""
+        heartbeat.beat(home, "explorer", now=at(6, 6 + i), due=True, worked=not why, why=why, period_s=3600)
+    rep = score.losses(home, now, 8)
+    assert [(e["cause"], e["cost"]) for e in rep["causes"]] == [
+        ("body_too_large", 124), ("tripwire", 50), ("probe_no_answer", 30), ("ConnectTimeout", 10)]
+    top = rep["causes"][0]
+    assert (top["requests_lost"], top["requests"], top["urls_held"], top["sites_held"]) == (84, 464, 40, 1)
+    assert top["lo"] == pytest.approx(0.1487, abs=5e-4) and top["hi"] == pytest.approx(0.2186, abs=5e-4)
+    assert top["class"] == "safety" and top["where"] == "explorer/ladder"
+    assert [e["class"] for e in rep["causes"]] == ["safety", "safety", "environment", "environment"]
+    assert "pages lost" in rep["cost"]
+
+
+def test_equal_costs_keep_one_order(home):
+    for _ in range(2):
+        rep = score.losses(home, NOW, 12)
+        assert [e["cause"] for e in rep["causes"]] == ["body_too_large", "ConnectTimeout"]
+
+
+def test_the_command_prints_the_ranking_and_says_what_cost_means(home, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score", "--losses", "--days", "12"]) == 0
+    out = capsys.readouterr().out
+    assert "ranked by cost" in out and "cost = pages lost" in out
+    assert out.index("body_too_large") < out.index("ConnectTimeout")
+    assert "84 of 464 (18.1%, 95% 14.9% to 21.9%)" in out
+    assert not (home / "score").exists()  # the ranking reads only
+
+
+def test_the_json_ranking_parses_and_keeps_the_numbers(home, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score", "--losses", "--json", "--days", "12"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert [e["cause"] for e in rep["causes"]] == ["body_too_large", "ConnectTimeout"]
+    assert rep["causes"][0]["requests_lost"] == 84 and rep["causes"][0]["requests"] == 464
+    assert rep["days"] == 12 and rep["min_n"] == score.MIN_N and "pages lost" in rep["cost"]
+
+
+def test_a_window_with_no_loss_says_so_with_its_n(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path))
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    assert main(["score", "--losses"]) == 0
+    assert "nothing lost in this window (n=0 explorer requests, 0 daemon requests)" in capsys.readouterr().out
+
+
+def test_a_cycle_loss_with_no_beat_is_named_no_heartbeat_and_is_not_a_stop_code(tmp_path):
+    for h in (0, 1, 2, 9):  # four beats an hour apart, then nothing for six hours, then one more
+        heartbeat.beat(tmp_path, "explorer", now=at(0, 6 + h), due=True, worked=True, period_s=3600)
+    rep = score.losses(tmp_path, at(0, 16), 1)
+    e = next(x for x in rep["causes"] if x["cause"] == "no_heartbeat")
+    assert e["cycles_lost"] == 6 and e["class"] == "none" and "no_heartbeat" not in stopcodes.TABLE

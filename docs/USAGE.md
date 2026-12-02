@@ -915,6 +915,16 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 **`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count. Time the machine was suspended, offline or off is excused and printed beside the number. The count starts at the first heartbeat in the window; nothing earlier is reconstructed. `--json` prints the same numbers.
 
+## 8f. How well is it doing? The score
+
+**`ninshubur score --days N`** (whole UTC days ending today, default 7) prints counts from this data folder, each with its `n`: explorer pages read and the days with at least one; bytes read against the explorer's `daily_bytes`; requests lost (a request with an error code or an HTTP status of 400 or more) for the explorer and the daemon, in total and by cause, as `k of n` with the Wilson 95% interval; URLs waiting, on how many sites, and the age of the oldest; records written to the hand-off folder per 100 pages; the median time from an item's publication to Ninshubur first storing it, where an item carries a publication time; and the uptime of `ninshubur uptime`. A share of fewer than 20 requests or cycles gets no interval and says so. It then prints one line per day.
+
+It also stores today's row in `score/daily.jsonl` (counts only, no URL); running it again the same day replaces that row, so there is one row a day. `--no-store` prints without writing. Past days are computed from the data again each time; only the URLs waiting, which no table can look back at, come from the row stored that day, and show `n/a` where there is none.
+
+**`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests that brought no page, plus runs lost times 10 (the pages a timer run reads; an upper bound, since a refused run reads none), plus URLs dropped when a site was stopped for that cause. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data.
+
+What the score does not show: it counts this installation only, a day with no heartbeat has no uptime, the daemon's requests are not pages, and "records" counts hand-off lines, not checked facts.
+
 ## 8d. Prompts and results from the page
 
 The page has four tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
