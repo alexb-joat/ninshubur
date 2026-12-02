@@ -28,6 +28,7 @@ import json
 import os
 import sqlite3
 import statistics
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -263,9 +264,9 @@ def summary(home: Path, now: float, days: int) -> dict:
 
 
 # -- the loss list ---------------------------------------------------------------------------------------------------------
-def losses(home: Path, now: float, days: int) -> dict:
+def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
     """Causes ranked by cost (``COST_UNIT``), biggest first; ties by the cause's name, so the order is the same every time."""
-    s = summary(home, now, days)
+    s = summary(home, now, days) if s is None else s
     causes: dict[tuple[str, str], dict] = {}
 
     def entry(stream: str, cause: str) -> dict:
@@ -375,3 +376,31 @@ def loss_lines(rep: dict) -> list[str]:
             parts.append(f"{e['urls_held']:,} URLs held on {e['sites_held']:,} sites")
         out.append(f"  {i}. {e['cause']} [{e['stream']}, {e['class']}] cost {e['cost']:,}: " + "; ".join(parts))
     return out
+
+
+# -- the page's route --------------------------------------------------------------------------------------------------------
+PAGE_DAYS = (7, 14, 30)
+
+
+def route(site, request) -> tuple[int, dict]:
+    """``GET /api/score?days=7|14|30``: the summary with its daily rows, and the loss ranking. Counts and codes only, no URL;
+    only for the page itself (its token, no foreign Origin). It reads and stores nothing."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from .tryit import _guard_get
+    if (bad := _guard_get(request)) is not None:
+        return bad
+    raw = (parse_qs(urlsplit(request.path).query).get("days") or ["7"])[0]
+    if not raw.isdigit() or int(raw) not in PAGE_DAYS:
+        return 422, {"error": "days is 7, 14 or 30"}
+    now = site.now() if callable(getattr(site, "now", None)) else time.time()
+    s = summary(site.home, now, int(raw))
+    return 200, {"generated_at": now, "days": int(raw), "choices": list(PAGE_DAYS), "summary": s,
+                 "losses": losses(site.home, now, int(raw), s)}
+
+
+def register() -> None:
+    """Add the Performance tab's route and script to the page (called by web.py once its registries exist)."""
+    from .web import GET_ROUTES, JS, STATIC
+    GET_ROUTES.setdefault("/api/score", route)
+    STATIC.setdefault("/static/score.js", ("score.js", JS))

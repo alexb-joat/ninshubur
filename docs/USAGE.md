@@ -923,12 +923,12 @@ It also stores today's row in `score/daily.jsonl` (counts only, no URL); running
 
 **`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests that brought no page, plus runs lost times 10 (the pages a timer run reads; an upper bound, since a refused run reads none), plus URLs dropped when a site was stopped for that cause. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data.
 
-What the score does not show: it counts this installation only, a day with no heartbeat has no uptime, the daemon's requests are not pages, and "records" counts hand-off lines, not checked facts.
+What the score does not show: it counts this installation only, a day with no heartbeat has no uptime, the daemon's requests are not pages, and "records" counts hand-off lines, not checked facts. The page's **Performance** tab (`#performance`) shows the same day-by-day table and the same ranking for 7, 14 or 30 days, from `GET /api/score?days=7|14|30` (the page's token and Origin checks, reads only, counts and stop codes with no URL).
 
 ## 8d. Prompts and results from the page
 
-The page has four tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
-`#prompts` and `#results`. Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
+The page has five tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
+`#prompts`, `#results` and `#performance` (section 8f). Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
 read-only; Results lists every company once with its grade and evidence, lets you accept or dismiss, and carries the source
 scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and its own
 `Origin`, answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.

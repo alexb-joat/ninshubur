@@ -329,6 +329,12 @@ class _Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
 
 
+# The Performance tab's route and its script register themselves (score.py), after the registries above exist.
+from . import score as _score  # noqa: E402
+
+_score.register()
+
+
 # --- the command --------------------------------------------------------------------------------
 def run(port: int | None = None) -> int:
     """``ninshubur serve``: bind 127.0.0.1 and answer until Ctrl+C. Nothing is created or changed in the data folder."""

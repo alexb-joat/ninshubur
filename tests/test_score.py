@@ -249,3 +249,62 @@ def test_a_cycle_loss_with_no_beat_is_named_no_heartbeat_and_is_not_a_stop_code(
     rep = score.losses(tmp_path, at(0, 16), 1)
     e = next(x for x in rep["causes"] if x["cause"] == "no_heartbeat")
     assert e["cycles_lost"] == 6 and e["class"] == "none" and "no_heartbeat" not in stopcodes.TABLE
+
+
+# -- the Performance tab's route and files -------------------------------------------------------------------------------------
+@pytest.fixture
+def page(home):
+    from tests.test_web import Page
+    p = Page(home)
+    p.site.now = lambda: NOW
+    yield p
+    p.close()
+
+
+def _get(page, path, **kw):
+    from ninshubur import web
+    return page.get(path, headers={web.TOKEN_HEADER: page.site.token}, **kw)
+
+
+def test_the_route_serves_the_daily_rows_and_the_ranking(page):
+    status, _, body = _get(page, "/api/score?days=14")
+    out = json.loads(body)
+    assert status == 200 and out["days"] == 14 and out["choices"] == [7, 14, 30]
+    assert [r["day"] for r in out["summary"]["rows"]][-1] == "2026-12-01" and len(out["summary"]["rows"]) == 14
+    assert out["summary"]["pages"] == 234 and out["summary"]["waiting"]["urls"] == 2087
+    assert [e["cause"] for e in out["losses"]["causes"]] == ["body_too_large", "ConnectTimeout"]
+    assert "http" not in body.decode()  # counts and codes only: no URL reaches the page
+
+
+def test_the_route_reads_and_stores_nothing(page, home):
+    _get(page, "/api/score?days=7")
+    assert not (home / "score").exists()
+
+
+def test_the_route_refuses_a_bad_window_and_keeps_the_page_checks(page):
+    from ninshubur import web
+    assert _get(page, "/api/score?days=9")[0] == 422
+    assert _get(page, "/api/score?days=x")[0] == 422
+    assert page.get("/api/score?days=7")[0] == 403
+    assert page.get("/api/score?days=7", headers={web.TOKEN_HEADER: "wrong"})[0] == 403
+    assert page.get("/api/score?days=7", headers={web.TOKEN_HEADER: page.site.token, "Origin": "http://evil.example"})[0] == 403
+    assert page.get("/api/score?days=7", headers={web.TOKEN_HEADER: page.site.token}, host="evil.example")[0] == 421
+
+
+def test_the_tab_script_is_served_and_draws_text_only():
+    import re
+    from pathlib import Path
+
+    from ninshubur import web
+    static = Path(web.__file__).parent / "static"
+    src = (static / "score.js").read_text(encoding="utf-8")
+    for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style.", "h('select'"):
+        assert bad not in src, bad
+    assert all(x.strip().startswith("'#") for x in re.findall(r"href: ([^,}]+)", src))
+    index = (static / "index.html").read_text(encoding="utf-8")
+    assert 'id="pg-performance" data-page="performance"' in index and '/static/score.js' in index
+
+
+def test_the_tab_script_file_is_served(page):
+    status, head, body = page.get("/static/score.js")
+    assert status == 200 and head["content-type"].startswith("text/javascript") and b"pg-performance" in body
