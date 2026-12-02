@@ -147,11 +147,11 @@ def test_script_in_title_is_dropped(home):
 def test_three_taint_events_quarantine(home):
     confs_only(home)
     data = json.loads(load_sample("confs_tech/general.json"))
-    data[0]["name"] = "PyCon ‮"
     n = {"i": 0}
 
-    def changing(req):  # a different body each time, so each run really re-parses
+    def changing(req):  # a new hostile name each time: three different items, three events
         n["i"] += 1
+        data[0]["name"] = f"PyCon edition {n['i']} ‮"
         data[1]["name"] = f"SaaStock Dublin edition {n['i']}"
         return httpx.Response(200, content=json.dumps(data).encode(), headers={"Content-Type": "text/plain"})
 
@@ -250,6 +250,54 @@ def test_same_medium_item_with_a_new_code_counts_again(home):
     assert medium_events(env) == 2
     it = one(env.conn, "SELECT taint_codes FROM items WHERE text=?", (longer,))
     assert set(it["taint_codes"].split(",")) == {"shell_fragment", "base64_run"}
+
+
+def high_events(env):
+    return one(env.conn, "SELECT COUNT(*) AS n FROM taint_events WHERE source='hn' AND severity='high'")["n"]
+
+
+# 2 Dec 2026: one post in a who-is-hiring thread carried U+202A before a phone number; the thread was fetched three
+# times and the whole HN source was quarantined for that one dropped post
+HOSTILE = "Example Co | Building measurement | US. Call: ‪+1 555 0100"
+
+
+def test_same_high_item_in_a_growing_thread_counts_once(home):
+    env = growing_thread(home, lambda i: {"778": HOSTILE})
+    assert high_events(env) == 1
+    assert env.source("hn")["health"] == "suspect"  # the first sighting still holds new items for review
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE text=?", (HOSTILE,))["n"] == 0  # dropped on every sighting
+    assert [r["action"] for r in rows(env.conn, "SELECT action FROM quarantine WHERE source='hn'")] == ["dropped_item"]
+    again = [p for p in read_jsonl(home / "logs" / "policy.jsonl") if p["event"] == "taint_seen_again"]
+    assert [p["items"] for p in again] == [1, 1]
+
+
+def test_standing_high_item_costs_reputation_once(home):
+    env = growing_thread(home, lambda i: {"778": HOSTILE})
+    before = env.source("hn")["reputation"]
+    env.run_once(force=True)  # a fourth fetch, the post is still there
+    assert high_events(env) == 1
+    assert env.source("hn")["reputation"] >= before
+
+
+def test_three_different_high_items_still_quarantine(home):
+    env = growing_thread(home, lambda i: {f"78{k}": f"{HOSTILE} ext {k}" for k in range(i)})
+    assert high_events(env) == 3
+    assert env.source("hn")["health"] == "quarantined"
+
+
+def test_edited_high_item_counts_again(home):
+    env = growing_thread(home, lambda i: {"778": HOSTILE if i < 3 else HOSTILE + " or email"})
+    assert high_events(env) == 2
+    assert env.source("hn")["health"] == "suspect"
+
+
+def test_a_cleared_source_is_not_quarantined_again_by_the_post_it_was_cleared_for(home):
+    env = growing_thread(home, lambda i: {"778": HOSTILE})
+    env.ingestor.clear("hn")
+    for _ in range(3):
+        env.clock.advance(3600)
+        env.run_once(force=True)
+    assert high_events(env) == 0 and env.source("hn")["health"] == "ok"
 
 
 def test_suggest_still_serves_from_snapshot_when_quarantined(home):
