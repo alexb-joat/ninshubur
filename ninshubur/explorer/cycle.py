@@ -18,8 +18,8 @@ explorer's own stops, not the page's: the URL stays queued and nothing is counte
 
 An exception the cycle doesn't expect, from any step of one URL, ends that URL only: it leaves the queue marked
 ``cycle_error:<Type>``, the log gets its type and step (never its message, which can quote the page), and the rest of
-the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL, and write the STOP file: a
-bug is not the network's, so it waits for Alex.
+the batch goes on. Three in one cycle halt it, since that is a bug that would break every URL; the next timer run tries
+again, and three halted cycles in a row write the STOP file, which waits for Alex (``stopcodes``, row ``cycle_errors``).
 
 A request that got no answer for a reason of this machine's or the network's (a lookup that failed, a robots.txt that did not
 answer, a timeout) leaves its URL queued and costs the site one of its three tries; three in a row stop the site, and
@@ -85,14 +85,6 @@ MAX_URL_ERRORS = 3
 TOO_MANY_ERRORS = (f"{MAX_URL_ERRORS} pages failed with an unexpected error, a bug in the explorer rather than the sites; "
                    "the rest of the queue waits (event cycle_error in explorer/logs)")
 NO_BUDGET = "the byte budget for 24 hours is used up (explorer: daily_bytes in policy.yaml); the queue waits"
-# One URL's work (the probe, robots.txt, the page, redirect hops) is bounded by the fetcher's deadline of 20 s a request. A clock that
-# moved by more than this while one URL had no answer was a suspend or a time sync: the failure says nothing about the site.
-JUMP_S = 600.0
-CLOCK_JUMP = ("the clock moved by more than 10 minutes while one URL was being asked for (a suspend, or a time sync); nothing was "
-              "counted against its site and the queue waits")
-# The stop table's code for each halt (stopcodes.py); a halt with no entry here (the STOP file) is Alex's own.
-HALT_CODES = {NO_SANDBOX: "sandbox_unavailable", OFFLINE: "offline", NO_BUDGET: "byte_budget", CLOCK_JUMP: "clock_jump",
-              TOO_MANY_ERRORS: "cycle_errors"}
 # One URL's work (the probe, robots.txt, the page, redirect hops) is bounded by the fetcher's deadline of 20 s a request. A clock that
 # moved by more than this while one URL had no answer was a suspend or a time sync: the failure says nothing about the site.
 JUMP_S = 600.0
@@ -169,10 +161,15 @@ def _settle(gate: ExplorerGate, rep: CycleReport) -> None:
     """Tell the stop table how this cycle ended: a halt on an environment code counts toward its cap of runs in a row (the STOP
     file at the cap), a halt on a safety code stops at once, a cycle that got through starts the counts again."""
     code = HALT_CODES.get(rep.halted or "")
-    stopcodes.note_ok(gate.app_home, *(c for c in ("sandbox_unavailable", "clock_jump") if c != code))
+    # cycle_errors starts again only after a cycle that read a page with no error of ours (Alex, 2 Dec): an offline,
+    # byte-budget or empty-queue cycle says nothing about whether the bug is gone, so it keeps the count
+    read_a_page = any(x.status is not None and not x.error_step for x in rep.lines)
+    ok = [c for c in ("sandbox_unavailable", "clock_jump") if c != code]
+    if read_a_page and code != "cycle_errors":
+        ok.append("cycle_errors")
+    stopcodes.note_ok(gate.app_home, *ok)
     if code:
-        rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now(),
-                                                   by="cycle" if code == "cycle_errors" else "stopcodes")
+        rep.stopped_for_alex = stopcodes.note_halt(gate.app_home, code, gate.frontier.now())
 
 
 @dataclass

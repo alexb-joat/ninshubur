@@ -4,7 +4,8 @@
 
 Every case runs in its own temporary home with a mock network and a clock the case holds; nothing touches ~/.ninshubur, no request
 leaves the machine, and no case sleeps. It prints ``case N <name>: passed`` or ``case N <name>: failed: <why>`` and exits 0 only when
-all eight pass. The checks look at the state a case leaves (the queue, the site rows, the STOP file), not at names in the code, so the
+all eight pass; then three checks that ``ninshubur uptime`` counts right on a clock the check holds (``uptime N ...``, same exit
+code). The checks look at the state a case leaves (the queue, the site rows, the STOP file), not at names in the code, so the
 same script can be run against an older checkout to see which cases that checkout fails.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ sys.path.insert(0, str(ROOT))  # the checkout this script sits in, not an instal
 
 import httpx  # noqa: E402
 
+from ninshubur import heartbeat, uptime  # noqa: E402
 from ninshubur.config import load_config  # noqa: E402
 from ninshubur.explorer import killswitch, store  # noqa: E402
 from ninshubur.explorer.cycle import run_cycle  # noqa: E402
@@ -350,21 +352,81 @@ CASES = (
 )
 
 
-def main() -> int:
+# -- uptime counted right ------------------------------------------------------------------------------------------------------
+def _beats(home: Path, plan: list[dict], first: float = NOW) -> None:
+    """Write explorer beats on the held clock: ``at`` is hours after ``first``; the rest are the beat's own fields."""
+    for b in plan:
+        heartbeat.beat(home, "explorer", now=first + b.pop("at") * HOUR, period_s=heartbeat.EXPLORER_PERIOD_S, **b)
+
+
+def _explorer(home: Path, hours: float, first: float = NOW):
+    rep = uptime.compute(heartbeat.read(home, first - DAY, first + hours * HOUR), first + hours * HOUR, 2)
+    return rep, rep.streams["explorer"]
+
+
+def uptime_offline_hours_are_excused(tmp: Path) -> str:
+    """Six hourly runs on a machine with no route (due, did not work, offline) cost nothing: the hours are excused."""
+    ok = {"due": True, "worked": True, "online": True}
+    off = {"due": True, "worked": False, "online": False, "why": "offline"}
+    _beats(tmp, [{"at": 0, **ok}, *({"at": h, **off} for h in range(1, 7)), {"at": 7, **ok}])
+    rep, st = _explorer(tmp, 7)
+    check((st.worked, st.lost, st.excused) == (2, 0, 6) and abs(rep.excused_h - 6.0) < 0.01 and st.share == 1.0,
+          f"offline hours counted wrong: worked {st.worked}, lost {st.lost}, offline beats {st.excused}, excused {rep.excused_h:.2f} h")
+    return "six offline hours excused, none lost"
+
+
+def uptime_asleep_hours_are_excused_and_a_stand_still_is_not(tmp: Path) -> str:
+    """A laptop asleep for five hours (the next beat says so) loses no cycle; the same five hours awake and silent lose five."""
+    ok = {"due": True, "worked": True, "online": True}
+    _beats(tmp / "asleep", [{"at": 0, **ok}, {"at": 6, **ok, "slept_s": 5 * HOUR}])
+    rep, st = _explorer(tmp / "asleep", 6)
+    check((st.worked, st.lost) == (2, 0) and abs(rep.excused_h - 5.0) < 0.01,
+          f"a suspend counted wrong: worked {st.worked}, lost {st.lost}, excused {rep.excused_h:.2f} h")
+    _beats(tmp / "still", [{"at": 0, **ok}, {"at": 6, **ok}])
+    rep, st = _explorer(tmp / "still", 6)
+    check((st.worked, st.lost) == (2, 5) and rep.excused_h == 0.0,
+          f"a stand-still counted wrong: worked {st.worked}, lost {st.lost} (want 2 and 5), excused {rep.excused_h:.2f} h")
+    return "five hours asleep cost nothing, five hours awake and silent cost five cycles"
+
+
+def uptime_a_stand_still_up_to_now_is_counted(tmp: Path) -> str:
+    """No beat for four awake hours after the last one: the process that should have run was not there; three cycles lost."""
+    _beats(tmp, [{"at": 0, "due": True, "worked": True, "online": True}])
+    rep, st = _explorer(tmp, 4)
+    check((st.worked, st.lost) == (1, 3), f"the stand-still up to now counted wrong: worked {st.worked}, lost {st.lost} (want 1 and 3)")
+    check(abs(st.share - 0.25) < 1e-9, f"the share is {st.share}, want 0.25")
+    return "four awake hours without a beat: three cycles lost, share 0.25"
+
+
+UPTIME_CASES = (
+    ("offline hours are excused", uptime_offline_hours_are_excused),
+    ("asleep hours are excused, a stand-still is not", uptime_asleep_hours_are_excused_and_a_stand_still_is_not),
+    ("a stand-still up to now is counted", uptime_a_stand_still_up_to_now_is_counted),
+)
+
+
+def run_cases(cases, label: str, start: int = 1) -> int:
     failed = 0
-    for n, (name, fn) in enumerate(CASES, 1):
+    for n, (name, fn) in enumerate(cases, start):
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 how = fn(Path(tmp))
-                print(f"case {n} {name}: passed ({how})")
+                print(f"{label} {n} {name}: passed ({how})")
             except Failed as e:
                 failed += 1
-                print(f"case {n} {name}: failed: {e}")
+                print(f"{label} {n} {name}: failed: {e}")
             except Exception as e:  # noqa: BLE001 - a case that crashed is a failed case, with its type and message
                 failed += 1
-                print(f"case {n} {name}: failed: {type(e).__name__}: {str(e)[:200]}")
+                print(f"{label} {n} {name}: failed: {type(e).__name__}: {str(e)[:200]}")
+    return failed
+
+
+def main() -> int:
+    failed = run_cases(CASES, "case")
     print(f"{len(CASES) - failed} of {len(CASES)} cases passed" if failed else f"all {len(CASES)} cases passed")
-    return 1 if failed else 0
+    bad = run_cases(UPTIME_CASES, "uptime")
+    print(f"{len(UPTIME_CASES) - bad} of {len(UPTIME_CASES)} uptime checks passed" if bad else f"all {len(UPTIME_CASES)} uptime checks passed")
+    return 1 if failed or bad else 0
 
 
 if __name__ == "__main__":

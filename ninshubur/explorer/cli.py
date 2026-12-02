@@ -165,11 +165,13 @@ def _online(app):
 
 def run_exit(rep) -> int:
     """`explore run`'s exit code: 2 when the cycle was halted by one of the explorer's own stops (STOP file, byte
-    budget, sandbox), except for a machine that is offline: waiting for the network is no failure, and a laptop's
-    timer would otherwise show a failed unit after every wake. 1 when a page raised an unexpected exception (a bug of
+    budget, sandbox), except for a machine that is offline or whose clock jumped (a suspend): waiting is no failure,
+    and a laptop's timer would otherwise show a failed unit after every wake. 1 when a page raised an unexpected exception (a bug of
     ours, so the timer's unit shows failed), including the halt after three of them. 0 otherwise."""
-    from .cycle import OFFLINE, TOO_MANY_ERRORS
-    if rep.halted and rep.halted not in (OFFLINE, TOO_MANY_ERRORS):
+    from .cycle import CLOCK_JUMP, OFFLINE, TOO_MANY_ERRORS
+    if getattr(rep, "stopped_for_alex", None) and not rep.errors:  # the run whose halt wrote the STOP file always shows failed:
+        return 2  # later ticks are skipped, not failed (the unit's ConditionPathExists), so this run is the only signal
+    if rep.halted and rep.halted not in (OFFLINE, CLOCK_JUMP, TOO_MANY_ERRORS):
         return 2
     return 1 if rep.errors else 0
 
@@ -181,6 +183,13 @@ def error_line(rep, log) -> str:
             f"unexpected error, a bug in the explorer rather than the {'site' if n == 1 else 'sites'}; "
             f"{'it was' if n == 1 else 'they were'} taken off the queue, and the exception type and step are in "
             f"{log} (event cycle_error)")
+
+
+def _say_stopped(reason: str | None) -> None:
+    """When a halt was the one that wrote the STOP file (stopcodes.note_halt), say so where the timer's log shows it."""
+    if reason:
+        print(f"explore run: the explorer is stopped for Alex: {reason}; `ninshubur explore resume` starts it again",
+              file=sys.stderr)
 
 
 def run_line(x) -> str:
@@ -239,7 +248,7 @@ def cmd_check(args, app) -> int:
 
 def cmd_run(args, app) -> int:
     """One cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder."""
-    from .. import heartbeat
+    from .. import heartbeat, stopcodes
     from .cycle import run_cycle
     from .gate import ExplorerGate
     conn = store.connect(app.home)
@@ -269,6 +278,8 @@ def cmd_run(args, app) -> int:
         why = sb.unavailable()
         if why:
             print(f"explore run: {why}; nothing is fetched without the parser sandbox", file=sys.stderr)
+            if not args.dry_run:  # the run counts toward the cap of runs in a row (stopcodes); a dry run counts nothing
+                _say_stopped(stopcodes.note_halt(app.home, "sandbox_unavailable", app.now()))
             return beat(2, "sandbox")
         if args.dry_run:
             batch = gate.frontier.next_batch(args.limit)
@@ -284,6 +295,7 @@ def cmd_run(args, app) -> int:
             print(run_line(x))
         print(f"{len(rep.lines)} pages, {rep.probes} probes, {len(rep.records)} records"
               + (f"; halted: {rep.halted}" if rep.halted else ""))
+        _say_stopped(rep.stopped_for_alex)
         if rep.records or writer.failed:
             print(f"handoff: {writer.written} written to {out_dir(app.home)}, {writer.refused} not written"
                   + (f" ({writer.failed})" if writer.failed else ""))
