@@ -1,0 +1,563 @@
+"""``ninshubur score``: how the crawler performed, as numbers with their n, read from its own data folder.
+
+Nothing here is a judgement: every count says of how many, and every share of requests or cycles carries its Wilson 95%
+interval (``stats.wilson``), or says that n is too small for one (under ``MIN_N``).
+
+Where the numbers come from, all read-only:
+
+* **pages**: rows of the explorer's ``explorer_frontier`` with status ``fetched`` and a ``fetched_at`` in the window (a
+  ``failed`` row has a ``fetched_at`` too, but brought no page); **days worked**: UTC days with at least one page;
+  **URLs waiting**: rows still ``queued``, as of now (a point in time, so a past day has one only when
+  ``ninshubur score`` stored a row that day);
+* **requests and losses**: rows of ``fetches`` (the explorer's own database and the main one). A request is lost when it
+  has an ``error`` (a refusal or detector code, or an exception class) or an HTTP status of 400 or more; the cause is
+  that code, named by ``stopcodes`` where the table has it;
+* **bytes** against the explorer's ``daily_bytes`` budget, **pages** against the timer's ceiling (``PAGES_PER_RUN`` a
+  run, one run an hour);
+* **uptime**: ``uptime.py``, from the heartbeats; a day's uptime also counts the cycles missed between the last beat
+  before that day and its first beat (or the whole day, when it has none), so a day after a dead stretch is not 100%;
+* **records per 100 pages**: lines in ``explorer/out/*.jsonl`` written in the window, over pages in the window; the
+  hand-off keeps ``handoff.KEEP_DAYS`` days of files, so an older day has no records count and the rate covers only the
+  kept days;
+* **publication to stored**: for items of the source ``explorer`` that carry a publication time, the median of
+  ``first_seen_at - published_at`` (items whose publication time is later than they were first seen are left out and
+  counted); with none, the line says so.
+
+``ninshubur score`` stores today's row in ``<data home>/score/daily.jsonl`` (one row a day; running it again replaces that
+day's row, so it is idempotent). ``losses`` ranks what went wrong by its cost; ``docs/USAGE.md`` section 8f says what each
+number means.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import statistics
+import tempfile
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+from . import heartbeat, stopcodes, uptime
+from .db import connect_readonly
+from .explorer.handoff import KEEP_DAYS as RECORD_KEEP_DAYS
+from .explorer.store import DB_NAME as EXPLORER_DB
+from .logs import read_jsonl
+from .stats import wilson
+
+MIN_N = 20             # under this many requests or cycles a share gets no interval: Wilson is defined, but says too little
+PAGES_PER_RUN = 10     # `explore run --limit` default; the timer fires hourly (heartbeat.EXPLORER_PERIOD_S)
+DEFAULT_DAILY_BYTES = 50_000_000
+DAY = 86400.0
+STORE = "score/daily.jsonl"
+KEEP_ROWS = 400
+COST_UNIT = ("pages lost: requests (explorer or daemon) that brought no page, plus explorer runs lost before any request "
+             f"times the pages a run may read ({PAGES_PER_RUN}, an upper bound), plus URLs dropped for good when a site was "
+             "stopped for that cause (an environment stop gives its URLs back when the site reopens, so those are not counted)")
+
+_ERRORED = "(error IS NOT NULL AND error != '') OR COALESCE(status, 0) >= 400"
+
+
+# -- window --------------------------------------------------------------------------------------------------------------
+def day_of(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
+
+
+def day_start(ts: float) -> float:
+    return float(int(ts // DAY) * DAY)
+
+
+def window_days(now: float, days: int) -> list[str]:
+    """The ``days`` UTC calendar days ending with today."""
+    first = day_start(now) - (days - 1) * DAY
+    return [day_of(first + i * DAY) for i in range(days)]
+
+
+# -- readers ---------------------------------------------------------------------------------------------------------------
+def _open(path: Path) -> sqlite3.Connection | None:
+    try:
+        return connect_readonly(path=path)
+    except (FileNotFoundError, sqlite3.Error, OSError):
+        return None
+
+
+def _all(conn: sqlite3.Connection | None, sql: str, params: tuple = ()) -> list[tuple]:
+    if conn is None:
+        return []
+    try:
+        return [tuple(r) for r in conn.execute(sql, params)]
+    except sqlite3.Error:
+        return []
+
+
+def _interval(k: int, n: int) -> dict:
+    out: dict = {"n": n, "k": k, "share": None, "lo": None, "hi": None}
+    if n > 0:
+        out["share"] = k / n
+        if n >= MIN_N:
+            out["lo"], out["hi"] = wilson(k, n)
+    return out
+
+
+REFUSED = "refused:"  # the fetcher writes a gate's refusal as ``refused:<code>`` (fetch.py); each code is its own cause
+
+
+def _cause(error: str | None, status: int | None) -> str:
+    first = (error or "").split(",")[0].strip()
+    if first.startswith(REFUSED):
+        sub = stopcodes.code_of(first[len(REFUSED):])
+        return REFUSED + sub if sub else "refused"
+    code = stopcodes.code_of(first) if first else ""
+    return code or (f"http_{status}" if status else "unknown")
+
+
+def _class_of(code: str) -> tuple[str, str]:
+    if code.startswith(REFUSED):
+        code = code[len(REFUSED):]
+    row = stopcodes.TABLE.get(code)
+    if row:
+        return row.cls, row.where
+    return (stopcodes.ENVIRONMENT, "") if code in stopcodes.ENV_CAUSES else ("none", "")
+
+
+def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float) -> dict:
+    """Requests in [a, b) and the lost ones by cause, with the bytes read."""
+    n, nbytes = (_all(conn, "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM fetches WHERE ts>=? AND ts<?", (a, b)) or [(0, 0)])[0]
+    lost: dict[str, int] = {}
+    for error, status, k in _all(conn, f"SELECT error, status, COUNT(*) FROM fetches WHERE ts>=? AND ts<? AND ({_ERRORED}) GROUP BY 1, 2", (a, b)):  # noqa: S608 — constant fragment; values go as parameters
+        c = _cause(error, status)
+        lost[c] = lost.get(c, 0) + k
+    return {"requests": n, "bytes": int(nbytes), "lost": lost}
+
+
+def record_times(home: Path) -> list[float]:
+    """The ``found_at`` of every record line the hand-off still keeps (read once per summary, not once per day)."""
+    out: list[float] = []
+    folder = home / "explorer" / "out"
+    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
+        for rec in read_jsonl(f):
+            at = rec.get("found_at")
+            if isinstance(at, (int, float)):
+                out.append(float(at))
+    return out
+
+
+def records_from(now: float) -> float:
+    """The start of the oldest UTC day whose hand-off file is still kept; records before it are pruned, not absent."""
+    return day_start(now) - (RECORD_KEEP_DAYS - 1) * DAY
+
+
+def _publication_delay(main: sqlite3.Connection | None, a: float, b: float) -> dict:
+    rows = _all(main, "SELECT first_seen_at, published_at FROM items WHERE source='explorer' AND published_at IS NOT NULL "
+                      "AND first_seen_at>=? AND first_seen_at<?", (a, b))
+    delays = [fs - pub for fs, pub in rows if fs >= pub]
+    out: dict = {"n": len(delays), "left_out": len(rows) - len(delays), "median_s": None}
+    if delays:
+        out["median_s"] = statistics.median(delays)
+    return out
+
+
+def _waiting(fr: sqlite3.Connection | None, now: float) -> dict:
+    n, sites, oldest = (_all(fr, "SELECT COUNT(*), COUNT(DISTINCT site), MIN(added_at) FROM explorer_frontier WHERE status='queued'")
+                        or [(0, 0, None)])[0]
+    return {"urls": n, "sites": sites, "oldest_age_s": None if oldest is None else max(0.0, now - oldest)}
+
+
+def _held(fr: sqlite3.Connection | None, since: float) -> dict[str, dict]:
+    """URLs dropped because their site was stopped in the window (a stop drops the site's queue), by the code of the stop
+    reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". ``returns`` marks an environment stop,
+    whose URLs go back to the queue when the site reopens (``stopcodes._reopen``): delayed, not lost."""
+    out: dict[str, dict] = {}
+    for reason, urls, sites in _all(fr, "SELECT s.status_reason, COUNT(f.url), COUNT(DISTINCT s.site) FROM explorer_sites s "
+                                        "LEFT JOIN explorer_frontier f ON f.site=s.site AND f.status='dropped' "
+                                        "WHERE s.status != 'open' AND COALESCE(s.status_at, 0) >= ? GROUP BY s.status_reason", (since,)):
+        code = stopcodes.code_of(reason) or "unknown"
+        d = out.setdefault(code, {"urls": 0, "sites": 0, "returns": _class_of(code)[0] == stopcodes.ENVIRONMENT})
+        d["urls"] += urls
+        d["sites"] += sites
+    return out
+
+
+def _lost_beats(beats: list[dict], a: float, b: float) -> list[tuple[dict, float]]:
+    """Explorer beats in [a, b) that were due, not excused and did not work, each with the time the run could have
+    started (the previous explorer beat, at most one period back)."""
+    out, prev = [], None
+    for x in sorted((x for x in beats if x["who"] == "explorer"), key=lambda r: r["at"]):
+        if a <= x["at"] < b and x.get("due") and not x.get("worked") \
+                and x.get("awake") is not False and x.get("online") is not False:
+            start = x["at"] - float(x.get("period_s") or heartbeat.EXPLORER_PERIOD_S)
+            out.append((x, max(start, prev["at"]) if prev else start))
+        prev = x
+    return out
+
+
+def _lost_cycles(lost: list[tuple[dict, float]], fetch_times: list[float] | None = None) -> dict[str, int]:
+    """The lost runs by the code they gave; with ``fetch_times``, only the runs that made no request (a run whose
+    requests all failed is already counted, request by request, under their own causes)."""
+    out: dict[str, int] = {}
+    for x, start in lost:
+        if fetch_times is not None and any(start < t <= x["at"] for t in fetch_times):
+            continue
+        c = x.get("why") or "unknown"
+        out[c] = out.get(c, 0) + 1
+    return out
+
+
+def _day_uptime(beats: list[dict], a: float, b: float) -> tuple[dict, float]:
+    """Uptime of [a, b) by stream, counting from the last beat before ``a``: the cycles missed between it and the
+    span's first beat are lost here too, and a span with no beat after a beat before it is all lost cycles. A stream
+    with no beat before ``a`` counts from its first beat in the span and says so (``since``)."""
+    inside = [x for x in beats if a <= x["at"] < b]
+    up = uptime.compute(inside, b, max((b - a) / DAY, 1e-9))
+    out = {w: {"share": s.share, "n": s.n, "worked": s.worked, "lost": s.lost, "since": None} for w, s in up.streams.items()}
+    for who in heartbeat.WHO:
+        before = [x for x in beats if x["who"] == who and x["at"] < a]
+        mine = [x for x in inside if x["who"] == who]
+        if not before:
+            if mine and mine[0]["at"] > a + float(mine[0].get("period_s") or 0):
+                out[who]["since"] = mine[0]["at"]
+            continue
+        anchor = before[-1]
+        period = float(anchor.get("period_s") or 0) or 1.0
+        excused = heartbeat.excused([anchor, *inside], b)
+        if mine:
+            gap = max(0, int(heartbeat.awake_s(excused, a, mine[0]["at"]) / period + 0.5) - 1)
+        else:
+            gap = int(heartbeat.awake_s(excused, a, b) / period + 0.5)
+        if not gap:
+            continue
+        d = out.setdefault(who, {"share": None, "n": 0, "worked": 0, "lost": 0, "since": None})
+        d["lost"] += gap
+        d["n"] += gap
+        d["share"] = d["worked"] / d["n"]
+    return out, up.excused_h
+
+
+def _budget(home: Path) -> int:
+    try:
+        from .policy import Policy
+        v = Policy.load(home).get("explorer", "daily_bytes", default=DEFAULT_DAILY_BYTES)
+        return int(v)
+    except Exception:  # noqa: BLE001 — a policy this build cannot read must not stop the score; the shipped default stands
+        return DEFAULT_DAILY_BYTES
+
+
+# -- one measure over [a, b) -----------------------------------------------------------------------------------------------
+PAGES_SQL = "FROM explorer_frontier WHERE status='fetched' AND fetched_at>=? AND fetched_at<?"
+
+
+def read_beats(home: Path, a: float, b: float) -> list[dict]:
+    """The beats of [a, b], with the ones before ``a`` that the heartbeat folder still keeps (a day's uptime counts
+    from the last beat before it)."""
+    return heartbeat.read(home, a - heartbeat.KEEP_DAYS * DAY, b)
+
+
+def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: list[dict] | None = None,
+            point_in_time: bool = False, record_at: list[float] | None = None) -> dict:
+    """The score of the span ``a`` to ``b`` (``b`` at most ``now``). ``point_in_time`` adds what is only known as of now.
+    ``beats`` may reach back before ``a`` (``read_beats``); ``record_at`` is ``record_times(home)``, read once."""
+    b = min(b, now + 1e-6)
+    kept = records_from(now)
+    fr = _open(home / "explorer" / EXPLORER_DB)
+    main = _open(home / "ninshubur.db")
+    try:
+        pages = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (a, b)) or [(0,)])[0][0]  # noqa: S608 — constant fragment
+        worked_days = sorted({r[0] for r in _all(fr, f"SELECT DISTINCT date(fetched_at, 'unixepoch') {PAGES_SQL}", (a, b))})  # noqa: S608
+        rec_a = max(a, kept)
+        if rec_a >= b:
+            pages_kept = 0
+        elif rec_a == a:
+            pages_kept = pages
+        else:
+            pages_kept = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (rec_a, b)) or [(0,)])[0][0]  # noqa: S608
+        streams = {"explorer": _fetch_stream(fr, a, b), "daemon": _fetch_stream(main, a, b)}
+        fetch_times = [r[0] for r in _all(fr, "SELECT ts FROM fetches WHERE ts>? AND ts<?", (a - heartbeat.EXPLORER_PERIOD_S, b))]
+        delay = _publication_delay(main, a, b)
+        waiting = _waiting(fr, now) if point_in_time else None
+        held = _held(fr, a) if point_in_time else {}
+    finally:
+        for c in (fr, main):
+            if c is not None:
+                c.close()
+    record_at = record_times(home) if record_at is None else record_at
+    records = sum(1 for t in record_at if rec_a <= t < b) if rec_a < b else None
+    beats = read_beats(home, a, b) if beats is None else [x for x in beats if x["at"] < b]
+    up, excused_h = _day_uptime(beats, a, b)
+    lost = _lost_beats(beats, a, b)
+    span_days = (b - a) / DAY
+    return {
+        "from": day_of(a), "to": day_of(max(a, b - 1)), "days": days, "span_days": span_days,
+        "pages": pages, "pages_budget": int(PAGES_PER_RUN * 24 * days), "days_worked": len(worked_days),
+        "bytes": streams["explorer"]["bytes"], "bytes_budget": int(_budget(home) * days),
+        "requests": {k: _interval(sum(v["lost"].values()), v["requests"]) for k, v in streams.items()},
+        "losses": [{"stream": k, "cause": c, "class": _class_of(c)[0], "where": _class_of(c)[1], **_interval(n, v["requests"])}
+                   for k, v in streams.items() for c, n in sorted(v["lost"].items(), key=lambda kv: (-kv[1], kv[0]))],
+        "uptime": up,
+        "uptime_excused_h": round(excused_h, 2),
+        "cycles_lost": _lost_cycles(lost), "cycles_lost_before_a_request": _lost_cycles(lost, fetch_times),
+        "records": records, "records_from": day_of(rec_a) if rec_a < b else None,
+        "records_per_100_pages": None if records is None or not pages_kept else records * 100.0 / pages_kept,
+        "records_pages": pages_kept,
+        "publication_to_stored": delay,
+        "waiting": waiting, "held": held,
+    }
+
+
+# -- the stored rows -------------------------------------------------------------------------------------------------------
+def store_path(home: Path) -> Path:
+    return home / STORE
+
+
+def stored(home: Path) -> dict[str, dict]:
+    return {r["day"]: r for r in read_jsonl(store_path(home)) if isinstance(r, dict) and isinstance(r.get("day"), str)}
+
+
+def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None, *, current: bool = False,
+              record_at: list[float] | None = None) -> dict:
+    a = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
+    m = measure(home, a, a + DAY, now, days=1, beats=beats, point_in_time=current, record_at=record_at)
+    return {"day": day, "partial": now < a + DAY, **{k: v for k, v in m.items() if k not in ("from", "to", "days", "span_days")}}
+
+
+@contextlib.contextmanager
+def _locked(path: Path):
+    """One writer at a time for ``path`` (the morning timer and a hand-run ``ninshubur score`` can meet): an exclusive
+    ``flock`` on a lock file beside it where the platform has one; elsewhere the unique temp file below still keeps
+    every write whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # Windows: no flock
+        yield
+        return
+    fd = os.open(path.with_name(path.name + ".lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _write_whole(path: Path, text: str) -> None:
+    """Write through a temp file of its own (a fixed temp name lets two writers tear each other's file), 0600, then
+    replace."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        if os.name == "posix":
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def store_today(home: Path, now: float) -> dict:
+    """Write (or replace) today's row: one row a day, whatever the number of runs."""
+    row = daily_row(home, day_of(now), now, current=True)
+    row["at"] = now
+    path = store_path(home)
+    with _locked(path):
+        rows = stored(home)
+        rows[row["day"]] = row
+        keep = [rows[d] for d in sorted(rows)][-KEEP_ROWS:]
+        _write_whole(path, "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in keep))
+    if os.name == "posix":
+        with contextlib.suppress(OSError):
+            os.chmod(path.parent, 0o700)
+    return row
+
+
+def summary(home: Path, now: float, days: int) -> dict:
+    """The score of the last ``days`` UTC days, with a row per day (computed from the data; a past day's URLs waiting
+    come from its stored row, when there is one)."""
+    names = window_days(now, days)
+    a = datetime.strptime(names[0], "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
+    beats = read_beats(home, a, now)
+    record_at = record_times(home)
+    whole = measure(home, a, now, now, days=days, beats=beats, point_in_time=True, record_at=record_at)
+    old = stored(home)
+    rows = []
+    for d in names:
+        r = daily_row(home, d, now, beats, current=(d == names[-1]), record_at=record_at)
+        if r["waiting"] is None and d in old:
+            r["waiting"] = old[d].get("waiting")
+        rows.append(r)
+    whole["rows"] = rows
+    whole["day_names"] = names
+    return whole
+
+
+# -- the loss list ---------------------------------------------------------------------------------------------------------
+def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
+    """Causes ranked by cost (``COST_UNIT``), biggest first; ties by the cause's name, so the order is the same every time."""
+    s = summary(home, now, days) if s is None else s
+    causes: dict[tuple[str, str], dict] = {}
+
+    def entry(stream: str, cause: str) -> dict:
+        klass, where = _class_of(cause)
+        return causes.setdefault((stream, cause), {
+            "cause": cause, "stream": stream, "class": klass, "where": where, "requests_lost": 0, "requests": 0,
+            "share": None, "lo": None, "hi": None, "cycles_lost": 0, "cycles_lost_before_a_request": 0, "cycles": 0,
+            "urls_held": 0, "sites_held": 0, "urls_return": False, "cost": 0})
+
+    for x in s["losses"]:
+        e = entry(x["stream"], x["cause"])
+        e.update(requests_lost=x["k"], requests=x["n"], share=x["share"], lo=x["lo"], hi=x["hi"])
+    cycles_n = s["uptime"].get("explorer", {}).get("n", 0)
+    early = s.get("cycles_lost_before_a_request", s["cycles_lost"])
+    reasoned = 0
+    for code, k in s["cycles_lost"].items():
+        e = entry("explorer", code)
+        e.update(cycles_lost=k, cycles_lost_before_a_request=early.get(code, 0), cycles=cycles_n)
+        reasoned += k
+    silent = s["uptime"].get("explorer", {}).get("lost", 0) - reasoned
+    if silent > 0:  # a stretch with no beat (not a stop code): no run, so no request either
+        entry("explorer", "no_heartbeat").update(cycles_lost=silent, cycles_lost_before_a_request=silent, cycles=cycles_n)
+    for code, h in s["held"].items():
+        entry("explorer", code).update(urls_held=h["urls"], sites_held=h["sites"], urls_return=h.get("returns", False))
+    out = []
+    for e in causes.values():
+        # a run whose requests failed is already in requests_lost; URLs an environment stop gives back are delayed, not lost
+        e["cost"] = (e["requests_lost"] + e["cycles_lost_before_a_request"] * PAGES_PER_RUN
+                     + (0 if e["urls_return"] else e["urls_held"]))
+        if e["cycles_lost"] and e["cycles"]:
+            e["cycle_share"] = _interval(e["cycles_lost"], e["cycles"])
+        if e["cost"] > 0 or e["cycles_lost"] or e["urls_held"]:  # a cause that cost nothing new still shows, last
+            out.append(e)
+    out.sort(key=lambda e: (-e["cost"], e["cause"], e["stream"]))
+    return {"days": days, "from": s["day_names"][0], "to": s["day_names"][-1], "cost": COST_UNIT, "min_n": MIN_N, "causes": out,
+            "pages": s["pages"], "requests": {k: v["n"] for k, v in s["requests"].items()}}
+
+
+# -- text ------------------------------------------------------------------------------------------------------------------
+def pct(x: float | None) -> str:
+    return "n/a" if x is None else f"{x * 100:.1f}%"
+
+
+def share_text(i: dict) -> str:
+    if not i["n"]:
+        return "no requests (n=0)"
+    base = f"{i['k']:,} of {i['n']:,} ({pct(i['share'])}"
+    return base + (f", 95% interval {pct(i['lo'])} to {pct(i['hi'])})" if i["lo"] is not None else f"; n under {MIN_N}, no interval)")
+
+
+def age_text(s: float | None) -> str:
+    if s is None:
+        return "no URL waiting"
+    return f"{s / DAY:.1f} days" if s >= DAY else f"{s / 3600:.1f} hours"
+
+
+def lines(s: dict) -> list[str]:
+    days = s["days"]
+    out = [f"score, last {days} day{'s' if days != 1 else ''} ({s['day_names'][0]} to {s['day_names'][-1]}, UTC), counts with their n"]
+    out.append(f"  pages read        {s['pages']:,} in {days} days ({s['pages'] / days:.1f} a day; the timer's ceiling is "
+               f"{s['pages_budget'] // days} a day)")
+    out.append(f"  days worked       {s['days_worked']} of {days} (days with at least one page read)")
+    out.append(f"  bytes read        {s['bytes']:,} of {s['bytes_budget']:,} budgeted for the window")
+    for who in ("explorer", "daemon"):
+        r = s["requests"][who]
+        out.append(f"  requests lost     {who}: " + (share_text(r) if r["n"] else "no requests in this window (n=0)"))
+    for x in s["losses"]:
+        if x["k"]:
+            out.append(f"    {x['stream']}/{x['cause']}: {share_text(x)}")
+    w = s["waiting"] or {"urls": 0, "sites": 0, "oldest_age_s": None}
+    out.append(f"  URLs waiting      {w['urls']:,} on {w['sites']:,} sites; oldest {age_text(w['oldest_age_s'])}")
+    rp = s["records_per_100_pages"]
+    since = (f" since {s['records_from']} (older hand-off files are pruned after {RECORD_KEEP_DAYS} days)"
+             if s.get("records_from") and s["records_from"] != s["day_names"][0] else "")
+    out.append(f"  records           {s['records'] or 0:,} written{since}, "
+               + (f"{rp:.1f} per 100 pages (n={s['records_pages']:,} pages)" if rp is not None else "no pages, so no rate (n=0)"))
+    d = s["publication_to_stored"]
+    out.append("  publication to stored  " + (f"median {age_text(d['median_s'])} (n={d['n']:,}, {d['left_out']} left out: published after first seen)"
+                                              if d["n"] else f"not recorded: no explorer item with a publication time (n=0, {d['left_out']} left out)"))
+    for who in heartbeat.WHO:
+        u = s["uptime"].get(who)
+        out.append(f"  uptime {who:<9} " + (f"{u['share'] * 100:.1f}% worked {u['worked']} of {u['n']} due cycles (n={u['n']})"
+                                            + (f", counted from its first beat {_hm(u['since'])}" if u.get("since") else "")
+                                            if u and u["share"] is not None else "no due cycle counted (n=0)"))
+    return out
+
+
+def _hm(ts: float) -> str:
+    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def table(s: dict) -> list[str]:
+    """One line a day."""
+    out = ["  day         pages  requests lost (explorer)   records  waiting"]
+    for r in s["rows"]:
+        q = r["requests"]["explorer"]
+        w = r.get("waiting")
+        rec = f"{r['records']:7d}" if r["records"] is not None else f"{'pruned':>7}"
+        out.append(f"  {r['day']}  {r['pages']:5d}  {q['k']:>4} of {q['n']:<5} {pct(q['share']):>7}   {rec}  "
+                   + (f"{w['urls']:,}" if w else "n/a") + ("  (partial day)" if r["partial"] else ""))
+    return out
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n:,} {word}" + ("" if n == 1 else "s")
+
+
+def run_text(e: dict) -> str:
+    early = e.get("cycles_lost_before_a_request", e["cycles_lost"])
+    out = f"runs lost {e['cycles_lost']:,} of {e['cycles']:,}"
+    if early != e["cycles_lost"]:
+        out += f" ({e['cycles_lost'] - early:,} after requests, counted as requests)"
+    return out
+
+
+def held_text(e: dict) -> str:
+    out = f"{_plural(e['urls_held'], 'URL')} dropped on {_plural(e['sites_held'], 'site')}"
+    return out + (" (they return when the site reopens; not in the cost)" if e.get("urls_return") else "")
+
+
+def loss_lines(rep: dict) -> list[str]:
+    out = [f"losses, last {rep['days']} days ({rep['from']} to {rep['to']}, UTC), ranked by cost",
+           f"  cost = {rep['cost']}"]
+    if not rep["causes"]:
+        out.append(f"  nothing lost in this window (n={rep['requests']['explorer']} explorer requests, "
+                   f"{rep['requests']['daemon']} daemon requests)")
+        return out
+    for i, e in enumerate(rep["causes"], 1):
+        parts = []
+        if e["requests_lost"]:
+            parts.append(f"requests {e['requests_lost']:,} of {e['requests']:,} ({pct(e['share'])}"
+                         + (f", 95% {pct(e['lo'])} to {pct(e['hi'])})" if e["lo"] is not None else f"; n under {rep['min_n']}, no interval)"))
+        if e["cycles_lost"]:
+            parts.append(run_text(e))
+        if e["urls_held"]:
+            parts.append(held_text(e))
+        out.append(f"  {i}. {e['cause']} [{e['stream']}, {e['class']}] cost {e['cost']:,}: " + "; ".join(parts))
+    return out
+
+
+# -- the page's route --------------------------------------------------------------------------------------------------------
+PAGE_DAYS = (7, 14, 30)
+
+
+def route(site, request) -> tuple[int, dict]:
+    """``GET /api/score?days=7|14|30``: the summary with its daily rows, and the loss ranking. Counts and codes only, no URL;
+    only for the page itself (its token, no foreign Origin). It reads and stores nothing."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from .tryit import _guard_get
+    if (bad := _guard_get(request)) is not None:
+        return bad
+    raw = (parse_qs(urlsplit(request.path).query).get("days") or ["7"])[0]
+    if not raw.isdigit() or int(raw) not in PAGE_DAYS:
+        return 422, {"error": "days is 7, 14 or 30"}
+    now = site.now() if callable(getattr(site, "now", None)) else time.time()
+    s = summary(site.home, now, int(raw))
+    return 200, {"generated_at": now, "days": int(raw), "choices": list(PAGE_DAYS), "summary": s,
+                 "losses": losses(site.home, now, int(raw), s)}
+
+
+def register() -> None:
+    """Add the Performance tab's route and script to the page (called by web.py once its registries exist)."""
+    from .web import GET_ROUTES, JS, STATIC
+    GET_ROUTES.setdefault("/api/score", route)
+    STATIC.setdefault("/static/score.js", ("score.js", JS))

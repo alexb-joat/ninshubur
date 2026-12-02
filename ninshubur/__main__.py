@@ -164,6 +164,35 @@ def cmd_uptime(args, app) -> int:
     return 0
 
 
+def cmd_score(args, app) -> int:
+    """How the crawler performed over N days, each number with its n; stores today's row, one a day."""
+    from . import score
+    home, now = data_home(), time.time()
+    if args.losses:
+        rep = score.losses(home, now, args.days)
+        print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
+        return 0
+    if not args.no_store:
+        score.store_today(home, now)
+    s = score.summary(home, now, args.days)
+    if args.json:
+        print(json.dumps(s))
+    else:
+        print("\n".join(score.lines(s) + [""] + score.table(s)))
+    return 0
+
+
+def whole_days(text: str) -> int:
+    try:
+        days = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of days") from None
+    from .heartbeat import KEEP_DAYS
+    if not 1 <= days <= KEEP_DAYS:
+        raise argparse.ArgumentTypeError(f"days must be 1 to {KEEP_DAYS} (heartbeats are kept {KEEP_DAYS} days)")
+    return days
+
+
 def cmd_uptime_backfill(args, app) -> int:
     """Rebuild the explorer's hourly history before the first real heartbeat from the frontier's fetched_at. A preview
     unless --write; reads the explorer database and never writes `logs/beats/`."""
@@ -1249,6 +1278,16 @@ def build_parser() -> argparse.ArgumentParser:
     up.add_argument("--days", type=positive_days, default=7.0, help="how many days back (default 7)")
     up.add_argument("--json", action="store_true", help="the report as JSON")
     up.set_defaults(fn=cmd_uptime, bare=True)
+    sc = sub.add_parser("score", help="pages, days worked, requests lost by cause with intervals, URLs waiting; stores today's row",
+                        description="Counts read from this data folder, each with its n; a share of 20 or more requests or cycles "
+                                    "gets a Wilson 95% interval. Writes one row a day to score/daily.jsonl (running it again "
+                                    "replaces that day's row).")
+    sc.add_argument("--days", type=whole_days, default=7, help="how many days back, as whole UTC days ending today (default 7)")
+    sc.add_argument("--losses", action="store_true",
+                    help="rank the causes of loss by what they cost (pages lost); reads only, stores nothing")
+    sc.add_argument("--json", action="store_true", help="the score (or with --losses, the ranking) as JSON")
+    sc.add_argument("--no-store", action="store_true", help="print only; do not write today's row")
+    sc.set_defaults(fn=cmd_score, bare=True)
     ub = sub.add_parser("uptime-backfill", help="one-off: rebuild the explorer's hourly uptime before the first heartbeat "
                                                 "from the pages it read (preview; --write keeps it)",
                         description="Reads explorer_frontier.fetched_at (read only) and makes one reconstructed beat per whole "

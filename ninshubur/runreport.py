@@ -154,9 +154,58 @@ def _fetches(r: _Reader, since: float | None) -> dict:
         row = by_adapter.setdefault(name, {"fetches": 0, "2xx": 0, "non-2xx": 0, "no response": 0})
         row["fetches"] += n
         row["2xx" if cls == "2xx" else "no response" if cls == "no response" else "non-2xx"] += n
-    return {"fetches": total, "bytes": nbytes, "changed": changed, "with_an_error_recorded": errors,
-            "by_status_class": dict(sorted(by_class.items())), "by_adapter": dict(sorted(by_adapter.items())),
-            "adapters_known": bool(join)}
+    out = {"fetches": total, "bytes": nbytes, "changed": changed, "with_an_error_recorded": errors,
+           "by_status_class": dict(sorted(by_class.items())), "by_adapter": dict(sorted(by_adapter.items())),
+           "adapters_known": bool(join)}
+    timing = _timing(r, since, join, adapter_col, registered)
+    if timing:
+        out["timing"] = timing
+    return out
+
+
+RUN_GAP_S = 600  # fetches with no more than this between one and the next belong to one run
+
+
+def _percentile(sorted_values: list[int], pct: int) -> int:
+    """Nearest rank: the smallest value with at least ``pct`` percent of the values at or below it."""
+    n = len(sorted_values)
+    return sorted_values[max(0, min(n - 1, -(-pct * n // 100) - 1))]
+
+
+def _timing(r: _Reader, since: float | None, join: str, adapter_col: str, registered: set[str]) -> dict:
+    """How long fetches took (``fetches.duration_ms``, which is NULL for a request that never started) and how long runs lasted.
+
+    A run is a cluster of fetches with no gap over ``RUN_GAP_S`` between them, and its wall clock is the time from its first
+    fetch to its last (a run of one fetch is 0 s). Left out entirely (an empty dict) when no fetch has a duration, so a report of
+    a database without timing reads as it always did."""
+    w, p = _where("f.ts", since)
+    try:
+        timed = r.all(f"SELECT {adapter_col}, f.duration_ms FROM fetches f {join}{w}{' AND' if w else ' WHERE'} f.duration_ms IS NOT NULL", p)  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+        stamps = [x[0] for x in r.all(f"SELECT f.ts FROM fetches f{w} ORDER BY f.ts", p)]  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+    except sqlite3.OperationalError:
+        return {}
+    if not timed:
+        return {}
+    ms = sorted(int(x[1]) for x in timed)
+    by_adapter: dict[str, list[int]] = {}
+    for adapter, d in timed:
+        name = _closed(adapter, registered) if adapter is not None else \
+            ("source no longer in the database" if join else "not known (no sources table)")
+        by_adapter.setdefault(name, []).append(int(d))
+    walls: list[int] = []
+    start = prev = None
+    for ts in stamps:
+        if start is None or ts - prev > RUN_GAP_S:
+            if start is not None:
+                walls.append(round(prev - start))
+            start = ts
+        prev = ts
+    if start is not None:
+        walls.append(round(prev - start))
+    walls.sort()
+    return {"timed": len(ms), "duration_ms": {"median": _percentile(ms, 50), "p90": _percentile(ms, 90), "max": ms[-1]},
+            "by_adapter": {a: {"timed": len(v), "median_ms": _percentile(sorted(v), 50)} for a, v in sorted(by_adapter.items())},
+            "runs": {"runs": len(walls), "gap_s": RUN_GAP_S, "median_wall_s": _percentile(walls, 50), "max_wall_s": walls[-1]}}
 
 
 def _split_codes(text: str | None) -> list[str]:
@@ -362,6 +411,15 @@ def render_markdown(rep: dict) -> str:
                               [[a, *(f"{v[k]:,}" for k in ("fetches", "2xx", "non-2xx", "no response"))] for a, v in f["by_adapter"].items()]) + "\n")
         else:
             out.append("None.\n")
+        t = f.get("timing")
+        if t:
+            d, run = t["duration_ms"], t["runs"]
+            out.append(f"Timing: {t['timed']:,} fetches have a duration (the rest never started a request): median {d['median']:,} ms, "
+                       f"90th percentile {d['p90']:,} ms, longest {d['max']:,} ms (nearest rank). {run['runs']:,} runs "
+                       f"(fetches no more than {run['gap_s']} s apart): median wall clock {run['median_wall_s']:,} s, longest "
+                       f"{run['max_wall_s']:,} s, first fetch to last.\n")
+            out.append(_table(["adapter", "timed fetches", "median ms"],
+                              [[a, f"{v['timed']:,}", f"{v['median_ms']:,}"] for a, v in t["by_adapter"].items()]) + "\n")
 
     ref = s["refusals"]
     out.append("## Refusals and quarantines\n")

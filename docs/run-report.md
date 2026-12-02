@@ -26,6 +26,10 @@ The footer of the page says which tables were read and the command that rebuilds
   and so on) and never the source; *non-2xx* is any response that is not a 2xx. A fetch whose source is no longer in `sources` is counted under "source no longer in
   the database". *With an error recorded* counts rows whose `error` column is not empty; the text is never printed.
   *Changed* counts fetches that changed what was stored; *bytes* is the sum of bytes received.
+  *Timing* appears only when some fetch has a `duration_ms` (a fetch that never started a request has none): the median,
+  the 90th percentile (nearest rank) and the longest duration, the median per adapter, and the runs. A run is a
+  cluster of fetches with no more than 600 s between one and the next; its wall clock is the time from its first fetch
+  to its last, so a run of one fetch is 0 s and the time before the first request is not counted.
 - **Refusals and quarantines.** *Fetches the gate refused* are rows whose error is `refused:<code>`; the code is one
   of the gate's closed list (`robots_disallow`, `host_not_in_spec`, the `url_*` codes, and so on). *Findings recorded on
   fetched documents* are rows whose error is a list of detector codes. *Quarantine records* are rows of `quarantine`,
