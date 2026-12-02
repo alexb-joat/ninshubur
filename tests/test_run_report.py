@@ -309,3 +309,58 @@ def test_the_explorers_inbox_source_is_a_known_adapter():
 
 def test_status_classes():
     assert [RR.status_class(s) for s in (None, 200, 304, 404, 503, 599, 99, 700)] == ["no response", "2xx", "3xx", "4xx", "5xx", "5xx", "other", "other"]
+
+
+# -- timing: fetches.duration_ms and the wall clock of a run ----------------------------------------------------------------
+def _timed_db(home, rows):
+    """``rows``: (ts, source, duration_ms) for fetches that answered 200."""
+    conn = connect(home)
+    add_source(conn, "Zq Source Alpha", "greenhouse")
+    add_source(conn, "Zq Source Beta", "lever")
+    for ts, src, ms in rows:
+        add_fetch(conn, ts, src, 200)
+        conn.execute("UPDATE fetches SET duration_ms=? WHERE ts=? AND source=?", (ms, ts, src))
+    conn.close()
+
+
+def test_a_report_of_a_database_without_durations_has_no_timing(home):
+    build_db(home)
+    f = report(home)["sections"]["fetches"]
+    assert "timing" not in f
+    assert "Timing:" not in RR.render_markdown(report(home))
+
+
+def test_the_timing_is_the_hand_worked_one(home):
+    t0 = at(11, 9)
+    # run 1: three fetches 30 s apart (wall clock 60 s); run 2, two hours later: two fetches 5 s apart (5 s); run 3: one fetch (0 s)
+    _timed_db(home, [(t0, "Zq Source Alpha", 100), (t0 + 30, "Zq Source Alpha", 300), (t0 + 60, "Zq Source Beta", 900),
+                     (t0 + 7200, "Zq Source Alpha", 200), (t0 + 7205, "Zq Source Beta", 400),
+                     (t0 + 20000, "Zq Source Beta", 500)])
+    t = report(home)["sections"]["fetches"]["timing"]
+    # sorted: 100 200 300 400 500 900 -> nearest-rank median is the 3rd (300), the 90th percentile the 6th (900)
+    assert t["timed"] == 6 and t["duration_ms"] == {"median": 300, "p90": 900, "max": 900}
+    assert t["by_adapter"] == {"greenhouse": {"timed": 3, "median_ms": 200}, "lever": {"timed": 3, "median_ms": 500}}
+    assert t["runs"] == {"runs": 3, "gap_s": 600, "median_wall_s": 5, "max_wall_s": 60}
+    md = RR.render_markdown(report(home))
+    assert "median 300 ms, 90th percentile 900 ms, longest 900 ms" in md and "3 runs" in md
+
+
+def test_a_fetch_without_a_duration_is_not_timed_but_still_marks_its_run(home):
+    t0 = at(11, 9)
+    _timed_db(home, [(t0, "Zq Source Alpha", 100)])
+    conn = connect(home)
+    add_fetch(conn, t0 + 90, "Zq Source Alpha", None, "ConnectError-ZQ")
+    conn.close()
+    t = report(home)["sections"]["fetches"]["timing"]
+    assert t["timed"] == 1 and t["runs"]["runs"] == 1 and t["runs"]["max_wall_s"] == 90
+
+
+def test_the_timing_names_no_source(home):
+    _timed_db(home, [(at(11, 9), "Zq Source Alpha", 100)])
+    md = RR.render_markdown(report(home))
+    assert "Zq Source" not in md and "zq-host" not in md
+
+
+def test_the_percentile_is_nearest_rank():
+    assert RR._percentile([1], 90) == 1
+    assert RR._percentile(list(range(1, 11)), 50) == 5 and RR._percentile(list(range(1, 11)), 90) == 9
