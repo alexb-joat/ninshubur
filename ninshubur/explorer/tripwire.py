@@ -64,7 +64,7 @@ def _tail(path: Path) -> tuple[bytes, int] | str | None:
     """The log's last ``TAIL_BYTES`` and the offset they start at; None when there's no log; the error when it can't
     be read (a symlink in its place included)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
         return None
     except OSError as e:

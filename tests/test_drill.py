@@ -1,5 +1,6 @@
 """scripts/drill.py: the eight fault cases pass, each one on its own, and the script's exit code follows them."""
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -27,7 +28,9 @@ def test_each_case_ends_recovered_or_stopped_with_its_reason(name, fn, tmp_path,
 
 def test_the_script_prints_a_line_per_case_and_exits_0_when_all_pass(tmp_path):
     p = subprocess.run([sys.executable, str(ROOT / "scripts" / "drill.py")], capture_output=True, text=True, cwd=tmp_path,
-                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}, timeout=300)
+                       env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+                            # Windows needs SYSTEMROOT, or asyncio's socket layer fails to load (WinError 10106)
+                            **{k: os.environ[k] for k in ("SYSTEMROOT",) if k in os.environ}}, timeout=300)
     lines = [x for x in p.stdout.splitlines() if x.startswith("case ")]
     assert p.returncode == 0, p.stdout + p.stderr
     assert len(lines) == 8 and all(": passed" in x for x in lines)

@@ -95,7 +95,7 @@ class Writer:
             self.dir.mkdir(parents=True, exist_ok=True)
             os.chmod(self.dir, 0o700)
             path = self._path()
-            fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+            fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
             try:
                 size = os.fstat(fd).st_size
                 if size and os.pread(fd, 1, size - 1) != b"\n":  # a line torn by a kill: end it, so the next stands alone
@@ -258,7 +258,7 @@ class Inbox:
             if budget <= 0 or known <= lst.st_size and min(lst.st_size, MAX_FILE) <= known:
                 continue
             try:
-                fd = os.open(d / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                fd = os.open(d / name, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
             except OSError:
                 rep.skipped_files.append(f"{name}: can't open")
                 continue
