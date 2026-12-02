@@ -193,6 +193,40 @@ def whole_days(text: str) -> int:
     return days
 
 
+def cmd_uptime_backfill(args, app) -> int:
+    """Rebuild the explorer's hourly history before the first real heartbeat from the frontier's fetched_at. A preview
+    unless --write; reads the explorer database and never writes `logs/beats/`."""
+    from . import uptime_backfill as ub
+    home, now = data_home(), time.time()
+    try:
+        conn = ub.open_frontier(home)
+    except (FileNotFoundError, sqlite3.Error):
+        print("uptime-backfill: no explorer database to read, so there is nothing to rebuild", file=sys.stderr)
+        return 1
+    try:
+        stop = ub.cutoff(home, now)
+        beats = ub.reconstruct(conn, stop)
+    except sqlite3.Error as e:
+        print(f"uptime-backfill: could not read the frontier ({type(e).__name__})", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+    tz = ZoneInfo("UTC")
+    fmt = lambda t: datetime.fromtimestamp(t, tz).strftime("%Y-%m-%d %H:%M UTC")  # noqa: E731
+    if not beats:
+        print("uptime-backfill: no whole hour with a page read before the first real heartbeat; nothing to rebuild")
+        return 0
+    worked = sum(1 for b in beats if b["worked"])
+    lost = sum(1 for b in beats if b["due"] and not b["worked"])
+    print(f"uptime-backfill: {len(beats)} hours from {fmt(beats[0]['at'])} to {fmt(stop)}: {worked} with a page read, "
+          f"{lost} with URLs waiting and none read (lost), {len(beats) - worked - lost} with nothing waiting")
+    if args.write:
+        print(f"wrote {ub.write(home, beats)} (reconstructed, apart from logs/beats/); `ninshubur uptime` now shows it on its own line")
+    else:
+        print("preview only; nothing written. Add --write to keep it.")
+    return 0
+
+
 def positive_days(text: str) -> float:
     try:
         days = float(text)
@@ -1254,6 +1288,14 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--json", action="store_true", help="the score (or with --losses, the ranking) as JSON")
     sc.add_argument("--no-store", action="store_true", help="print only; do not write today's row")
     sc.set_defaults(fn=cmd_score, bare=True)
+    ub = sub.add_parser("uptime-backfill", help="one-off: rebuild the explorer's hourly uptime before the first heartbeat "
+                                                "from the pages it read (preview; --write keeps it)",
+                        description="Reads explorer_frontier.fetched_at (read only) and makes one reconstructed beat per whole "
+                                    "UTC hour before the first real explorer heartbeat. It is kept in logs/beats-reconstructed/, "
+                                    "never in logs/beats/, and `ninshubur uptime` prints it on its own line. Sleep and off time "
+                                    "cannot be known, so its lost count is an upper bound. Without --write it only previews.")
+    ub.add_argument("--write", action="store_true", help="write the reconstructed beats (a re-run replaces them)")
+    ub.set_defaults(fn=cmd_uptime_backfill, bare=True)
     sv = sub.add_parser("serve", help="Ninshubur's own web page on 127.0.0.1 (read-only database, nothing created)",
                         description="A local page that shows the crawler, the sources, the budgets, the explorer and the settings, "
                                     "and lets you stop all fetching, pause or resume a source, close the explorer's breaker and "

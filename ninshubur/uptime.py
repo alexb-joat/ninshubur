@@ -18,7 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import heartbeat
+from . import heartbeat, uptime_backfill
 
 
 @dataclass
@@ -46,12 +46,18 @@ class Report:
     excused_h: float = 0.0
     streams: dict[str, Stream] = field(default_factory=dict)
     why_lost: dict[str, int] = field(default_factory=dict)  # codes of the beats that were due and did not work
+    # The part of the window before the first real explorer heartbeat, rebuilt by ``uptime_backfill`` from the explorer's
+    # frontier. Counted on its own, never added to the real streams above. None when no reconstruction was made.
+    reconstructed: Report | None = None
 
     def as_json(self) -> dict:
-        return {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
-                "streams": {k: {"share": None if s.share is None else round(s.share, 4), "n": s.n, "worked": s.worked,
-                                "lost": s.lost, "idle": s.idle, "excused": s.excused} for k, s in self.streams.items()},
-                "why_lost": dict(self.why_lost)}
+        out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
+               "streams": {k: {"share": None if s.share is None else round(s.share, 4), "n": s.n, "worked": s.worked,
+                               "lost": s.lost, "idle": s.idle, "excused": s.excused} for k, s in self.streams.items()},
+               "why_lost": dict(self.why_lost)}
+        if self.reconstructed is not None:
+            out["reconstructed"] = {"source": uptime_backfill.SOURCE, "awake_known": False, **self.reconstructed.as_json()}
+        return out
 
 
 def compute(beats: list[dict], now: float, days: float) -> Report:
@@ -91,16 +97,54 @@ def _missing(excused: list[tuple[float, float]], a: float, b: float, period: flo
 
 
 def read(home: Path, now: float, days: float) -> Report:
-    return compute(heartbeat.read(home, now - days * 86400, now), now, days)
+    """The uptime from the real heartbeats, plus (when ``ninshubur uptime-backfill --write`` was run) the reconstructed
+    explorer hours before the first real explorer heartbeat, counted apart in ``Report.reconstructed``."""
+    start = now - days * 86400
+    beats = heartbeat.read(home, start, now)
+    rep = compute(beats, now, days)
+    rep.reconstructed = _reconstructed(home, beats, now, start)
+    return rep
+
+
+def _reconstructed(home: Path, beats: list[dict], now: float, start: float) -> Report | None:
+    first_real = next((b["at"] for b in beats if b["who"] == "explorer"), now)
+    before = heartbeat.read(home, now - heartbeat.KEEP_DAYS * 86400, start - 0.001)
+    if any(b["who"] == "explorer" for b in before):   # real explorer beats began before the window: nothing to rebuild
+        return None
+    pseudo = [b for b in uptime_backfill.load(home) if start <= b["at"] < first_real]
+    if not pseudo:
+        return None
+    end = min(first_real, pseudo[-1]["at"] + float(pseudo[-1]["period_s"]))
+    # 1e-6 of a day pads the window by under 0.1 s, so a beat on the very edge is not lost to rounding
+    return compute(pseudo, end, (end - start) / 86400 + 1e-6)
+
+
+def _reconstructed_lines(rep: Report, fmt) -> list[str]:
+    r = rep.reconstructed
+    if r is None:
+        return []
+    st = r.streams.get("explorer")
+    head = "  RECONSTRUCTED, not heartbeats: explorer hours before the first real beat, rebuilt from the pages it read"
+    if st is None or r.since is None:
+        return [head + "; no cycle to count"]
+    share = "no share" if st.share is None else f"{st.share * 100:.1f}%"
+    return [f"{head} (from {fmt(r.since)} to {fmt(r.until)})",
+            f"  reconstructed: {st.n} cycles, {st.lost} lost, {share} (worked {st.worked}; {st.idle} hours with nothing waiting). "
+            "Sleep and off time cannot be known, so lost is an upper bound."]
 
 
 def lines(rep: Report, local=None) -> list[str]:
-    """The report as printed: one line per stream, then the excused hours."""
+    """The report as printed: one line per stream, then the excused hours, then (if any) the reconstructed part."""
     fmt = local or (lambda t: f"{t:.0f}")
     days = f"{rep.days:g} day{'s' if rep.days != 1 else ''}"
     if rep.since is None:
-        return [f"uptime, last {days}: no heartbeat yet; the daemon and `explore run` write one each tick and run, "
+        none = [f"uptime, last {days}: no heartbeat yet; the daemon and `explore run` write one each tick and run, "
                 "so the count starts with the next one"]
+        return none + _reconstructed_lines(rep, fmt)
+    return _real_lines(rep, fmt, days) + _reconstructed_lines(rep, fmt)
+
+
+def _real_lines(rep: Report, fmt, days: str) -> list[str]:
     out = [f"uptime, last {days}, counted from the first heartbeat at {fmt(rep.since)}"]
     for who in heartbeat.WHO:
         st = rep.streams.get(who)

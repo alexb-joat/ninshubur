@@ -641,7 +641,8 @@ the outcome `cycle_error:<ExceptionType>`, so the next run doesn't take it first
 about it counts against its site: the bug is the explorer's. Its line in `explore run` ends with `failed in <step>`,
 and `explorer/logs/explorer.jsonl` gets one `cycle_error` line (URL, site, step, exception type). The exception's
 message is never written or printed, since it can quote the page. Three such pages in one cycle halt it, and the
-rest of the queue waits. `explore run` then ends with a line naming how many pages failed and the log to read, and
+rest of the queue waits; three halted cycles in a row write the STOP file (only a cycle that reads a page with no error of
+ours starts the count again; an offline, byte-budget or empty-queue cycle keeps it). `explore run` then ends with a line naming how many pages failed and the log to read, and
 exits 1 (2 stays for the explorer's own stops: STOP file, byte budget, no sandbox). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
 
@@ -913,7 +914,9 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 **`/healthz`** answers `{"ok": true, "name": "ninshubur", "version": …, "state": …, "since": <epoch seconds or null>, "why": [{"code", "text", "since"}]}`. `ok` is true while the page process answers; `why` is empty when `state` is `ok`, holds at most 5 rows, and carries no page text and no URL. A reader that knows only `ok`, `name` and `version` keeps working. If the health check itself fails, the answer is `degraded` with the code `health_unreadable`. The page shows a banner above its notices for `degraded` and `stopped`, with the reasons and since when.
 
-**`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count. Time the machine was suspended, offline or off is excused and printed beside the number. The count starts at the first heartbeat in the window; nothing earlier is reconstructed. `--json` prints the same numbers.
+**`ninshubur uptime --days N`** (default 7) prints, for the daemon and the explorer separately, the share of due cycles that worked, `n` (worked plus lost) and the hours excused. A beat that was due and did not work (a STOP file, a tripwire, a quota, an error) is a lost cycle; so is every cycle that should have run while the machine was awake and has no beat at all. A beat with nothing due, or one that found the machine offline, is in neither count. Time the machine was suspended, offline or off is excused and printed beside the number. The count starts at the first heartbeat in the window. `--json` prints the same numbers.
+
+**`ninshubur uptime-backfill`** (run once; preview by default, `--write` keeps it) fills in the explorer's days before its first heartbeat. It reads `explorer_frontier.fetched_at` (read only) and makes one reconstructed beat per whole UTC hour: an hour with a page read worked; an hour with none while a URL was waiting (not dropped) is a lost cycle; an hour with nothing waiting is not counted. The beats go to `logs/beats-reconstructed/explorer.jsonl`, never into `logs/beats/`, and a re-run replaces that file. `ninshubur uptime` then prints them on their own line, marked `RECONSTRUCTED, not heartbeats` (and under `reconstructed` in `--json`), never added to the real count. The frontier cannot say whether the machine slept or was off, so every reconstructed hour counts as awake and its lost count is an upper bound. There is no reconstructed daemon count.
 
 ## 8f. How well is it doing? The score
 

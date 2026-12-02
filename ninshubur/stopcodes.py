@@ -99,8 +99,10 @@ _ROWS = (
     _e("byte_budget", "explorer/cycle",
        "the 24-hour byte budget is spent; the queue waits and the window slides on by itself. The halt costs no request and the budget "
        "is the limit, so there is no cap on halts.", (HOUR,), None),
-    _s("cycle_errors", "explorer/cycle",
-       "three pages in one cycle failed with an exception of our own: a bug that would break the rest of the queue too; it stops until Alex."),
+    _e("cycle_errors", "explorer/cycle",
+       "three pages in one cycle failed with an exception of our own: a bug that would break the rest of the queue too, or a fault of this "
+       "machine that passes. The queue waits and the next timer run tries again; three cycles in a row that end this way stop the "
+       "explorer where its owner can see it, and only a cycle that reads a page with no error of ours starts the count again.", (HOUR,), 3),
     _s("cycle_error", "explorer/cycle", "one URL failed with an exception of our own: it leaves the queue and nothing retries it."),
     _s("disk_quota", "explorer/cli", "the explorer folder is over disk_quota_bytes; that limit is Alex's."),
     # -- locks and the hand-off ---------------------------------------------------------------------------------
@@ -158,7 +160,7 @@ def classify(reason_or_code: str | None) -> Row:
 def stop_code(note: dict | None) -> str:
     """The code of a STOP file's note, by who wrote it."""
     by = str((note or {}).get("by", "?"))
-    return {"alex": "stop_alex", "tripwire": "tripwire", "stopcodes": "stopcodes", "cycle": "cycle_errors"}.get(
+    return {"alex": "stop_alex", "tripwire": "tripwire", "stopcodes": "stopcodes", "cycle": "stopcodes"}.get(
         by, "stop_alex" if by == "the web page" else "stop_file")
 
 
