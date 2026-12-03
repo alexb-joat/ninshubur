@@ -10,7 +10,9 @@ For each URL the frontier releases (at most one per site, within the site's day 
 4. the frontier records the page (near-duplicates, parked, no yield), the ladder moves the site (``ladder.py``);
 5. links from an untainted page are offered to the frontier, ``links_per_page`` at most and ``max_hops`` from a
    candidate: text from a page can only *propose* a URL, the frontier decides;
-6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff).
+6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff). A URL queued for an
+   order the caller named (``run_cycle(orders=...)``) is asked of the parser with the order's ``how`` block instead, and its
+   mapped records go in place of events and jobs (``OrderRead``); a page with none is ``no_structured_data``.
 
 The cycle halts at once when the STOP file appears, the sandbox can't run (fail closed: an unparsed page is never
 used), the 24-hour byte budget is used up, or a request gets no answer while this machine is offline. Those are the
@@ -29,7 +31,7 @@ answer, a timeout) leaves its URL queued and costs the site one of its three tri
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from .. import stopcodes
@@ -56,6 +58,50 @@ class Line:
     stopped: str | None = None
     taint_codes: tuple[str, ...] = ()   # the detectors the page tripped, those of its worst severity first
     error_step: str = ""                # the step an unexpected exception came from (code is cycle_error:<Type>)
+
+
+NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
+HOW_TOO_LARGE = "how_too_large"       # the order's ``how`` block does not fit the request line: its URLs are read as plain pages
+
+
+@dataclass(frozen=True)
+class OrderRead:
+    """What the cycle needs of a running order to read its pages: the ``how`` block the sandbox is asked with, and the names of
+    the fields the order declares as links (type ``url``), whose values must pass the URL policy. ``of`` takes both from a loaded
+    order (anything with ``how`` and ``fields``), so the cycle imports nothing from ``orders.py``."""
+    how: dict
+    links: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, order) -> OrderRead:
+        return cls(order.how, frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"))
+
+
+def _order_read(orders: Mapping[str, OrderRead | dict] | None, row: dict) -> OrderRead | None:
+    """The order a queued URL is read for, when the caller gave one for its id (a bare ``how`` block is an order with no link
+    fields); None for every other URL, which is read as it always was."""
+    spec = (orders or {}).get(row.get("order_id") or "")
+    return OrderRead(spec) if isinstance(spec, dict) else spec
+
+
+def _parse(sandbox: Sandbox, out, url: str, spec: OrderRead | None) -> tuple[Page, bool]:
+    """The page, read once; with an order, asked for its mapped records too. The flag says the order's ``how`` block was too
+    large for the request, so the page was read without it: its links and events are as good as ever."""
+    final = out.final_url or url
+    if spec is None:
+        return read_page(sandbox.parse(out.body, final, out.content_type)), False
+    try:
+        return read_page(sandbox.parse(out.body, final, out.content_type, how=spec.how), spec.links), False
+    except SandboxError as e:
+        if e.code != HOW_TOO_LARGE:
+            raise
+    return read_page(sandbox.parse(out.body, final, out.content_type)), True
+
+
+def _order_fields(page: Page) -> list[dict]:
+    """The page's mapped records as the fields to hand off: a value that is empty (a refused link) is left out, and a record with
+    nothing left is not a record."""
+    return [f for f in ({k: v for k, v in m.items() if v} for m in page.mapped) if f]
 
 
 @dataclass
@@ -127,10 +173,16 @@ def _mark(fr, row: dict, status: str, reason: str) -> None:
 
 async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
                     on_records: Callable[[list[dict]], None] | None = None,
-                    online: Callable[[], bool] | None = None) -> CycleReport:
+                    online: Callable[[], bool] | None = None,
+                    orders: Mapping[str, OrderRead | dict] | None = None) -> CycleReport:
     """``online`` says whether this machine has a network. It is asked only when a request got no answer at all,
     before that is held against the site: a laptop's timer fires the moment it wakes, before Wi-Fi is back, and
     every probe of such a run would otherwise cost its site one of three tries.
+
+    ``orders`` maps an order's id to what reading its pages takes (an ``OrderRead``, or just its ``how`` block). A queued URL
+    that carries one of those ids is read with the order's ``how`` block, and what it hands off is the page's mapped records
+    (``{"order", "fields", "site", "page", "stage", "taint"}``) in place of the event and job records; a page read fine that
+    held none of them is the cause ``no_structured_data``. With no mapping (the default) every URL is read as it always was.
 
     Each URL's work runs under a guard: an exception the cycle doesn't expect, at any step, ends that URL only
     (``_cycle_error``), and ``MAX_URL_ERRORS`` of them end the cycle. ``KeyboardInterrupt`` and ``SystemExit`` are
@@ -146,7 +198,7 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
             break
         at = _At(t0=fr.now())
         try:
-            rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online)
+            rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online, orders)
         except Exception as e:  # noqa: BLE001 — the guard's whole point: one page's bug must not end the cycle
             _cycle_error(fr, rep, row, at, e)
             if rep.errors >= MAX_URL_ERRORS:
@@ -202,7 +254,8 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
 
 
 async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict, rep: CycleReport, at: _At,
-                 on_records: Callable[[list[dict]], None] | None, online: Callable[[], bool] | None) -> str | None:
+                 on_records: Callable[[list[dict]], None] | None, online: Callable[[], bool] | None,
+                 orders: Mapping[str, OrderRead | dict] | None = None) -> str | None:
     """One URL: probe, fetch, parse, record, ladder, follow, handoff. Returns why the cycle must halt, if it must."""
     fr, lim = gate.frontier, gate.frontier.limits
     url, site, host = row["url"], row["site"], row["host"]
@@ -256,11 +309,11 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         if gone:
             _mark(fr, row, "rejected", gone)
         return None
-    code, page = out.code, None
+    code, page, spec, how_refused = out.code, None, _order_read(orders, row), False
     if out.body:
         at.step = "parse"
         try:
-            page = read_page(sandbox.parse(out.body, out.final_url or url, out.content_type))
+            page, how_refused = _parse(sandbox, out, url, spec)
         except SandboxError as e:
             code = e.code
     if code == "sandbox_unavailable":  # ours, not the page's: nothing is recorded, so the page is read once it works
@@ -268,8 +321,16 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         return NO_SANDBOX
     at.step = "record"
     fp = traps.simhash(out.body) if out.body else None  # once: the frontier's near-duplicate window and the ladder share it
-    stop = fr.record(url, status=out.status, body=out.body, outcome=code, useful=bool(page and page.useful),
-                     fingerprint=fp)
+    # The line's and the frontier row's word for how the page went. For an order's page that is its records, not events or jobs:
+    # a page with some is useful to its site, and one read fine with none says so. The ladder is told ``code`` as before.
+    outcome, useful = code, bool(page and page.useful)
+    if spec is not None and page is not None:
+        useful = bool(_order_fields(page))
+        if how_refused:
+            outcome = HOW_TOO_LARGE
+        elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
+            outcome = NO_STRUCTURED
+    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp)
     clean = code == "ok" and page is not None and page.taint is None and not page.limited
     worst = page.taint_worst if page and page.taint else ()
     tainted = (*worst, *(c for c in page.taint_codes if c not in worst)) if worst else ()
@@ -279,7 +340,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     at.step = "ladder"
     step = ladder.after_fetch(site, url, code=code, clean=clean, taint=page.taint if page else None,
                               taint_codes=worst, fingerprint=fp, addrs=out.addrs)
-    line = Line(url, code if not page or not page.taint else f"{code},taint_{page.taint}", out.status, out.bytes,
+    line = Line(url, outcome if not page or not page.taint else f"{outcome},taint_{page.taint}", out.status, out.bytes,
                 stage=step.after, moved=f"{step.before} -> {step.after}" if step.before != step.after else "",
                 stopped=step.stopped or stop, hidden_links=page.hidden_links if page else 0, taint_codes=tainted)
     # after_fetch also reports a stop fr.record has just made, so "by the frontier" is the frontier's own answer,
@@ -289,10 +350,17 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     if page is not None and not line.stopped:
         at.step = "follow"
         _follow(fr, page, row, line, lim)
-        if step.after in ("trial", "admitted") and page.records:
+        if spec is not None and page.notes:  # what the sandbox left out of the order's records for size, counts only
+            fr.log.write({"event": "mapped_notes", "url": url[:300], "site": site, "order": row.get("order_id"), "notes": page.notes})
+        mapped = _order_fields(page) if spec is not None else []
+        if step.after in ("trial", "admitted") and (mapped or spec is None and page.records):
             at.step = "handoff"
-            recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
-                    for r in page.records]
+            if spec is not None:
+                recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
+                         "taint": list(page.taint_codes)} for f in mapped]
+            else:
+                recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
+                        for r in page.records]
             if on_records:
                 on_records(recs)
             line.records = len(recs)
@@ -307,7 +375,7 @@ def _follow(fr, page: Page, row: dict, line: Line, lim) -> None:
     if page.taint is not None or row["depth"] + 1 > lim.max_hops:
         return
     for link in page.links[: lim.links_per_page]:
-        o = fr.offer(link, depth=row["depth"] + 1, found_from=row["url"])
+        o = fr.offer(link, depth=row["depth"] + 1, found_from=row["url"], order_id=row.get("order_id"))
         line.links_offered += 1
         line.links_queued += int(o.queued)
         line.ssrf_links += int(o.code in SSRF_CODES)
