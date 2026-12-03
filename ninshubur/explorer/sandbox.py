@@ -373,6 +373,7 @@ class Page:
     useful: bool = False
     texts_scanned: int = 0
     notes: list[str] = field(default_factory=list)
+    mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
 
 
 def record_url(url: str) -> str:
@@ -383,15 +384,48 @@ def record_url(url: str) -> str:
     return "" if check_url(url) else url
 
 
-def read_page(o: dict) -> Page:
+def _mapped_texts(m: list[dict], links: frozenset[str]) -> list[str]:
+    """Every string of the mapped records for the taint scan, each of a list on its own. A value of a link field the URL policy
+    refuses is left out: it goes on as empty (``_clean_mapped``), the way a refused link of an event record does, and is not
+    text that is ever used. One the policy accepts is scanned like any other text."""
+    return [t for r in m for k, v in r.items() for t in (v if isinstance(v, list) else [v]) if k not in links or _mapped_link(t)]
+
+
+def _mapped_link(text: str) -> str:
+    s = sanitize_str(text, MAPPED_CHECK["value"]) or ""
+    return record_url(s) if s else ""
+
+
+def _clean_mapped(r: dict, links: frozenset[str]) -> dict:
+    """One mapped record after the parent's own clean: each text sanitised; a value of a field the order declares as a link goes
+    through ``record_url`` (empty when the URL policy refuses it; an item of a list is dropped instead). A text that is
+    empty once cleaned is left out."""
+    out: dict = {}
+    for k, v in r.items():
+        if isinstance(v, list):
+            items = [_mapped_link(x) if k in links else sanitize_str(x, MAPPED_CHECK["value"]) or "" for x in v]
+            if items := [x for x in items if x]:
+                out[k] = items
+        elif k in links:
+            out[k] = _mapped_link(v)
+        elif s := sanitize_str(v, MAPPED_CHECK["value"]):
+            out[k] = s
+    return out
+
+
+def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
-    record fields) for taint on the raw string, then sanitise what is kept. The visible text is not kept."""
-    texts = [o["title"], o["description"], o["text"], *o["attr_texts"]]
+    record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text is
+    not kept. ``link_fields`` names the mapped fields the order declares as links (its type ``url``): their values must
+    pass the URL policy."""
+    mapped_in = o.get("mapped", [])
+    texts = [o["title"], o["description"], o["text"], *o["attr_texts"], *_mapped_texts(mapped_in, link_fields)]
     for r in o["records"]:
         texts += [r["name"], r["place"], r["org"]]
     findings = [f for t in texts for f in detectors.scan_text(t)]
     taint = detectors.worst(findings)
     records = []
+    mapped = [] if taint == "high" else [c for c in (_clean_mapped(r, link_fields) for r in mapped_in) if c]
     if taint != "high":
         for r in o["records"]:
             clean = {k: (sanitize_str(v, RECORD_CAPS.get(k, 200)) or "") for k, v in r.items()}
@@ -403,4 +437,5 @@ def read_page(o: dict) -> Page:
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), limited=o["limited"],
-                useful=useful, texts_scanned=len(texts))
+                useful=useful, texts_scanned=len(texts), mapped=mapped,
+                notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n])

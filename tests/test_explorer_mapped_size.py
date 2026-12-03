@@ -19,12 +19,22 @@ def size(rec: dict) -> int:
 
 
 def rec_of(n_bytes: int, char: str = "x") -> dict:
-    """A record whose JSON is exactly ``n_bytes`` bytes: {"a": "<text>"} is 9 bytes and the text."""
+    """A record whose JSON is exactly ``n_bytes`` bytes, made of ``char`` in fields of at most 400 characters (the parent takes no
+    value over 500); an ascii letter makes up an odd byte."""
     width = len(char.encode("utf-8"))
-    pad = n_bytes - 9
-    r = {"a": char * (pad // width) + "x" * (pad % width)}  # an ascii letter makes up an odd byte
-    assert size(r) == n_bytes
-    return r
+    for k in range(1, 200):
+        empty = {f"f{i}": "" for i in range(k)}
+        pad = n_bytes - size(empty)
+        if pad < 0:
+            break
+        chars, extra = divmod(pad, width)
+        if chars + extra <= 400 * k:
+            fields = [char * min(400, max(0, chars - 400 * i)) for i in range(k)]
+            fields[-1] += "x" * extra
+            r = dict(zip(empty, fields, strict=True))
+            assert size(r) == n_bytes and all(len(v) <= 400 + 1 for v in r.values())
+            return r
+    raise AssertionError(n_bytes)
 
 
 EMPTY = {"v": 1, "links": [], "records": []}
@@ -63,19 +73,19 @@ def test_a_record_one_byte_under_the_cap_is_kept_and_one_byte_over_is_dropped_wi
 def test_a_record_is_dropped_whole_never_cut_and_the_others_stay_in_order():
     a, b, c = rec_of(100), rec_of(CAP + 50), rec_of(200)
     keep, notes = fit_mapped([a, b, c], EMPTY)
-    assert keep == [a, c] and keep[0] is a and notes and "1 mapped" in notes[0]
+    assert keep == [a, c] and notes and "1 mapped" in notes[0]
 
 
 def test_text_is_counted_in_utf8_bytes_not_characters():
     two = rec_of(CAP, "é")             # CAP bytes, about half as many characters: kept
     over = rec_of(CAP + 1, "x")        # only ascii: one over
-    wide = {"a": "é" * ((CAP - 9) // 2 + 1)}  # fewer characters than the cap, more bytes than it
-    assert len(wide["a"]) < CAP < size(wide)
+    wide = rec_of(CAP + 1, "é")                  # fewer characters than the cap, more bytes than it
+    assert sum(map(len, wide.values())) < CAP < size(wide)
     keep, notes = fit_mapped([two], EMPTY)
     assert keep == [two] and not notes
     keep, notes = fit_mapped([wide, over], EMPTY)
     assert keep == [] and "2 mapped" in notes[0]
-    four = {"a": "😀" * ((CAP - 9) // 4 + 1)}
+    four = rec_of(CAP + 1, "😀")
     assert fit_mapped([four], EMPTY)[0] == []
 
 

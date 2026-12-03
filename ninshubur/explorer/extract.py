@@ -428,6 +428,24 @@ def _json_bytes(v, *, ascii_only: bool) -> int:
     return len(json.dumps(v, ensure_ascii=ascii_only).encode("utf-8"))
 
 
+def _within_value_cap(rec: dict) -> tuple[dict, int]:
+    """The record without any value over ``MAPPED_CAPS["value"]`` characters, and how many were left out. Only a link can be
+    that long (it is kept whole up to ``MAX_URL``, never cut); the parent takes no value over the cap and would refuse the
+    whole answer for it, so such a link is left out here, as a link too long is left out of ``links``."""
+    cap, cut, out = MAPPED_CAPS["value"], 0, {}
+    for k, v in rec.items():
+        if isinstance(v, list):
+            kept = [x for x in v if len(x) <= cap]
+            cut += len(v) - len(kept)
+            if kept:
+                out[k] = kept
+        elif len(v) <= cap:
+            out[k] = v
+        else:
+            cut += 1
+    return out, cut
+
+
 def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
     """The mapped records that may go out, and notes saying what was dropped. A record whose JSON, as a hand-off line carries
     it, is over ``MAPPED_RECORD_BYTES`` is dropped whole (a cut value would be a wrong value). Then records are kept in order
@@ -435,8 +453,12 @@ def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
     ``answer`` is the answer so far, without ``mapped``: its links, events and texts are never given up for these."""
     room = ANSWER_FLOOR - ANSWER_RESERVE - _json_bytes(answer, ascii_only=True)
     keep: list[dict] = []
-    too_big = no_room = 0
+    too_big = no_room = long_links = 0
     for r in recs:
+        r, cut = _within_value_cap(r)
+        long_links += cut
+        if not r:
+            continue
         if _json_bytes(r, ascii_only=False) > MAPPED_RECORD_BYTES:
             too_big += 1
             continue
@@ -447,6 +469,8 @@ def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
         room -= cost
         keep.append(r)
     notes = []
+    if long_links:
+        notes.append(f"{long_links} mapped link(s) dropped: over {MAPPED_CAPS['value']} characters, more than the parent takes of a value")
     if too_big:
         notes.append(f"{too_big} mapped record(s) dropped: over {MAPPED_RECORD_BYTES} bytes, more than one hand-off line holds")
     if no_room:
