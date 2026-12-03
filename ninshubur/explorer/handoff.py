@@ -10,11 +10,18 @@ Caps (writer and reader both enforce them): a line is at most ``MAX_LINE`` bytes
 again, and stores what passes as a Tier 3 item of the source ``explorer``, always **held** and marked "found by
 explorer"; the explorer's own taint codes travel with it. A line that fails any check is counted and skipped, never
 stored. One flag stops reading: ``explorer: {read_inbox: false}`` in config.yaml.
+
+Line version 2 carries a record of an *order* (``orders.py``): ``{v, id, order, fields, site, page, stage, taint,
+found_at}``. The reader accepts it only for an order that is running now, only with the fields that order declares (every
+required one present, each of its declared type and inside its size: a wrong one refuses the whole line, nothing is
+coerced), and then runs the fields through the order's schema (``order.<id>.v1``) like any adapter's record. It is stored
+held, Tier 3, as the other lines are. Version 1 lines are read exactly as before.
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -25,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .. import detectors
+from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
 from ..db import one
@@ -32,10 +40,11 @@ from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
-from ..schemas import parse_when, sanitize_str
+from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str
 from .caps import RECORD_CAPS
 
 VERSION = 1
+ORDER_VERSION = 2
 MAX_LINE = 4096
 MAX_FILE = 2_000_000
 KEEP_DAYS = 14
@@ -44,6 +53,7 @@ FILE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
 MAX_TIME = 4_102_444_800  # 2100-01-01: no hand-off line is from later
 KEYS = frozenset({"v", "id", "type", "name", "url", "start", "end", "place", "org", "site", "page", "stage", "taint",
                   "found_at"})
+ORDER_KEYS = frozenset({"v", "id", "order", "fields", "site", "page", "stage", "taint", "found_at"})
 CAPS = {"id": 24, **RECORD_CAPS, "site": 253, "page": 2048}  # the explorer's record caps, so the two can't drift
 SOURCE = SourceConfig(name="explorer", adapter="explorer", trust={"tier": 3, "owner": "Ninshubur explorer",
                                                                   "legal_basis": "public_business_info"})
@@ -71,6 +81,14 @@ def record_id(r: dict) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
+def order_record_id(order: order_files.Order, fields: dict, site: str) -> str:
+    """The same record read again gets the same id: the order, the site and the values of its required fields (all of its
+    fields when none is required), so a changed price updates the record main holds instead of adding another."""
+    names = order.required or sorted(fields)
+    key = json.dumps([order.id, site, [[n, fields.get(n)] for n in names]], sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(key.encode()).hexdigest()[:24]
+
+
 # -- the explorer's side --------------------------------------------------------------------------------------------
 class Writer:
     """Appends records to today's file. Never raises into the explorer's cycle: a full disk or a capped file stops
@@ -82,12 +100,39 @@ class Writer:
         self.now = now
         self.written = 0
         self.refused = 0
+        self.reasons: dict[str, int] = {}  # why order records were refused before writing (the reader's reason codes)
         self.failed: str | None = None
 
     def _path(self) -> Path:
         return self.dir / (time.strftime("%Y-%m-%d", time.gmtime(self.now())) + ".jsonl")
 
     def write(self, records: list[dict]) -> None:
+        self._append([{"v": VERSION, "id": record_id(r), **{k: r[k] for k in KEYS - {"v", "id", "found_at"}},
+                       "found_at": round(self.now(), 3)} for r in records])
+
+    def order_record(self, order: order_files.Order, fields: dict, *, site: str, page: str, stage: str,
+                     taint: tuple[str, ...] | list[str] = ()) -> bool:
+        """Hand off one record of ``order`` (line version 2). The line is checked here with the reader's own check, for this
+        order only while it is running, so the explorer never writes a line main would refuse: a refused record is counted
+        in ``refused`` and ``reasons`` (the reader's reason codes) and not written. Returns whether the line was written."""
+        line = {"v": ORDER_VERSION, "id": order_record_id(order, fields, site), "order": order.id, "fields": fields, "site": site,
+                "page": page, "stage": stage, "taint": list(taint), "found_at": round(self.now(), 3)}
+        try:
+            raw = json.dumps(line, ensure_ascii=False).encode()
+        except (TypeError, ValueError):
+            self.refused += 1
+            self.reasons["not_json"] = self.reasons.get("not_json", 0) + 1
+            return False
+        _, why = check_line(raw, orders={order.id: order} if order.state == "running" else {})
+        if why:
+            self.refused += 1
+            self.reasons[why] = self.reasons.get(why, 0) + 1
+            return False
+        before = self.written
+        self._append([line])
+        return self.written > before
+
+    def _append(self, records: list[dict]) -> None:
         if self.failed or not records:
             self.refused += len(records) if self.failed else 0
             return
@@ -102,8 +147,7 @@ class Writer:
                     os.write(fd, b"\n")
                     size += 1
                 for r in records:
-                    line = (json.dumps({"v": VERSION, "id": record_id(r), **{k: r[k] for k in KEYS - {"v", "id", "found_at"}},
-                                        "found_at": round(self.now(), 3)}, ensure_ascii=False) + "\n").encode()
+                    line = (json.dumps(r, ensure_ascii=False) + "\n").encode()
                     if len(line) > MAX_LINE or size + len(line) > MAX_FILE:
                         self.refused += 1
                         continue
@@ -147,14 +191,89 @@ def _str(v, cap: int) -> bool:
     return isinstance(v, str) and len(v) <= cap
 
 
-def check_line(raw: bytes) -> tuple[dict | None, str]:
-    """A line from the explorer, or None and why not. Every key, type and size is checked; nothing is coerced."""
+def _order_field(value, spec: dict) -> str:
+    """Why a value is not what the order declared for the field ("" when it is). Strict: no number is read from a
+    string, no string cut, no list shortened."""
+    t = spec["type"]
+    lim = ORDER_LIMITS
+    if t in ("str", "date", "datetime", "host", "url", "enum"):
+        if not isinstance(value, str):
+            return "wrong_field_type"
+        if t == "enum":
+            return "" if value in spec["values"] else "wrong_field_type"
+        cap = {"str": int(spec.get("max", lim["str_default"])), "date": CAPS["start"], "datetime": CAPS["start"],
+               "host": CAPS["site"], "url": CAPS["url"]}[t]
+        if len(value) > cap:
+            return "field_too_large"
+        if t == "url" and check_url(value) or t == "host" and (not value or check_url("https://" + value + "/")):
+            return "bad_url"
+        return ""
+    if t == "bool":
+        return "" if type(value) is bool else "wrong_field_type"
+    if t in ("int", "float"):
+        if type(value) is not int and not (t == "float" and type(value) is float):
+            return "wrong_field_type"
+        if isinstance(value, float) and not math.isfinite(value):
+            return "wrong_field_type"
+        return "" if abs(value) <= (2 ** 53 if t == "int" else 1e18) else "field_too_large"
+    if t == "list_str":
+        if not isinstance(value, list) or not all(isinstance(x, str) for x in value):
+            return "wrong_field_type"
+        if len(value) > int(spec.get("max_items", lim["list_default"])) or any(
+                len(x) > int(spec.get("max", lim["item_default"])) for x in value):
+            return "field_too_large"
+        return ""
+    return "wrong_field_type"
+
+
+def _check_order_line(r: dict, orders) -> tuple[dict | None, str]:
+    """A version 2 line (see the module doc). ``orders`` answers ``.get(id)`` with the running order of that id."""
+    if set(r) != ORDER_KEYS:
+        return None, "wrong_keys"
+    if r["stage"] not in ("trial", "admitted"):
+        return None, "wrong_version_type_or_stage"
+    if not all(_str(r[k], cap) for k, cap in (("id", CAPS["id"]), ("order", 40), ("site", CAPS["site"]), ("page", CAPS["page"]))):
+        return None, "bad_field"
+    order = orders.get(r["order"]) if orders is not None else None
+    if order is None or order.state != "running":
+        return None, "unknown_or_not_running_order"
+    if not isinstance(r["fields"], dict):
+        return None, "bad_field"
+    if not isinstance(r["taint"], list) or len(r["taint"]) > 20 or not all(_str(c, 40) for c in r["taint"]):
+        return None, "bad_taint"
+    if type(r["found_at"]) not in (int, float) or not 0 <= r["found_at"] < MAX_TIME:
+        return None, "bad_time"
+    if any(k not in order.fields for k in r["fields"]):
+        return None, "undeclared_field"
+    for name in order.required:
+        v = r["fields"].get(name)
+        if v is None or isinstance(v, str) and not v.strip():
+            return None, "missing_required_field"
+    for name, v in r["fields"].items():
+        why = _order_field(v, order.fields[name])
+        if why:
+            return None, why
+    if check_url(r["page"]):
+        return None, "bad_url"
+    host = host_of(r["page"]) or ""
+    if not (host == r["site"] or host.endswith("." + r["site"])):
+        return None, "site_mismatch"
+    return r, ""
+
+
+def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
+    """A line from the explorer, or None and why not. Every key, type and size is checked; nothing is coerced.
+
+    ``orders`` is for version 2 lines: something with ``get(order_id)`` that answers the order if it is running now. Without
+    it every version 2 line is refused (``unknown_or_not_running_order``)."""
     if len(raw) > MAX_LINE:
         return None, "line_too_long"
     try:
         r = json.loads(raw)
     except (ValueError, RecursionError):
         return None, "not_json"
+    if isinstance(r, dict) and type(r.get("v")) is int and r["v"] == ORDER_VERSION:
+        return _check_order_line(r, orders)
     if not isinstance(r, dict) or set(r) != KEYS:
         return None, "wrong_keys"
     if r["v"] != VERSION or r["type"] not in ("event", "hiring") or r["stage"] not in ("trial", "admitted"):
@@ -187,6 +306,40 @@ def _item(r: dict, codes: tuple[str, ...]) -> Item:
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
                        "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or ""},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
+
+
+def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, ...]) -> Item:
+    """The stored form of a version 2 line: ``row`` is what the order's schema kept (``schemas.project``). The title is the
+    first text field the record has, and the link the first URL field, else the page it was read on."""
+    title = next((str(row[n]) for n, s in order.fields.items() if s["type"] == "str" and row.get(n)), "") or order.title
+    url = next((str(row[n]) for n, s in order.fields.items() if s["type"] == "url" and row.get(n)), "") or r["page"]
+    values = {n: row[n] for n in order.fields if n in row}
+    return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind="discovery", title=title[:CAPS["name"]], url=url, text="",
+                published_at=None, tier=3,
+                attrs={"found_by": "explorer", "order": order.id, "fields": values, "site": r["site"], "page": r["page"],
+                       "stage": r["stage"]},
+                tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
+
+
+class _Running:
+    """The running orders, read from the data folder the first time a version 2 line asks (a tick with only version 1
+    lines, or none, never opens the orders folder)."""
+
+    def __init__(self, home: Path):
+        self.home = home
+        self.by_id: dict[str, order_files.Order] | None = None
+        self.schemas: dict[str, dict] = {}
+
+    def get(self, order_id: str) -> order_files.Order | None:
+        if self.by_id is None:
+            self.by_id = {o.id: o for o in order_files.load_running(self.home)}
+        return self.by_id.get(order_id)
+
+    def schema(self, order: order_files.Order) -> dict:
+        """The order's schema (``order.<id>.v1``), registered on first use in this read."""
+        if order.id not in self.schemas:
+            self.schemas[order.id] = get_schema(register_order(order.id, order.fields))
+        return self.schemas[order.id]
 
 
 class Inbox:
@@ -242,6 +395,7 @@ class Inbox:
             self.offsets = {r["file"]: int(r["offset"]) for r in self.conn.execute("SELECT file, offset FROM explorer_inbox")}
         ing = self.ingestor
         source_ready = False
+        running = _Running(self.home)
         budget = READ_PER_CALL
         d = out_dir(self.home)
         for name, lst in files:
@@ -300,15 +454,30 @@ class Inbox:
                 if not raw.strip():
                     continue
                 rep.lines += 1
-                r, why = check_line(raw)
+                r, why = check_line(raw, running)
                 if r is None:
                     rep.refuse(why)
                     continue
-                findings = [f for k in ("name", "place", "org") for f in detectors.scan_text(r[k])]
-                if detectors.worst(findings) == "high":
-                    rep.dropped_taint += 1
-                    continue
-                codes = tuple(dict.fromkeys([*r["taint"], *detectors.codes(findings)]))
+                order = row = None
+                if r["v"] == ORDER_VERSION:  # an order's record: through the order's own schema, then the same taint rules
+                    order = running.get(r["order"])
+                    proj = project(r["fields"], running.schema(order), self.now())
+                    if not proj.rows or any(f.severity == "high" for f in proj.findings):
+                        rep.refuse("fields_rejected")
+                        continue
+                    row = proj.rows[0]
+                    findings = [f for n, s in order.fields.items() if s["type"] == "list_str" and isinstance(row.get(n), list)
+                                for f in detectors.scan_text(" ".join(row[n]))]
+                    if row["_severity"] == "high" or detectors.worst(findings) == "high":
+                        rep.dropped_taint += 1
+                        continue
+                    codes = tuple(dict.fromkeys([*r["taint"], *row["_taint"], *detectors.codes(findings)]))
+                else:
+                    findings = [f for k in ("name", "place", "org") for f in detectors.scan_text(r[k])]
+                    if detectors.worst(findings) == "high":
+                        rep.dropped_taint += 1
+                        continue
+                    codes = tuple(dict.fromkeys([*r["taint"], *detectors.codes(findings)]))
                 rep.tainted += int(bool(codes))
                 if dry_run:
                     n_stored += 1
@@ -317,7 +486,8 @@ class Inbox:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)
                     source_ready = True
-                created = ing._store_item(_item(r, codes), SOURCE, float(r["found_at"]), held=True)
+                item = _order_item(r, order, row, codes) if order is not None else _item(r, codes)
+                created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
                 rep.stored += int(created)
                 rep.updated += int(not created)
                 n_stored += 1

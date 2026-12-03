@@ -1,0 +1,613 @@
+"""Orders (ninshubur/orders.py): the file format of docs/design/orders/SPEC.md section 1, its checks (one test per rule,
+each showing the exact refusal), the write path with its backup, audit line and undo, and the schema an order registers.
+Fixtures are invented and sit on reserved example hosts."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+
+import pytest
+import yaml
+
+from ninshubur import orders, schemas
+from ninshubur.orders import OrderError, parse
+from tests.conftest import NOW
+
+COURSES = """\
+# written by `order apply`, never by hand-off or a run
+id: courses-ml
+title: Free machine-learning courses
+question: Which free online machine-learning courses start in the next three months?
+fields:
+  name:     {type: str, required: true}
+  provider: {type: str}
+  starts:   {type: date}
+  price:    {type: float}
+  language: {type: str}
+  url:      {type: url, required: true}
+where:
+  sites: [learn.alder.example, courses.birchwood.example]
+  search: ["free machine learning course"]
+  sources: []
+how:
+  structured:
+    types: [Course]
+    map: {name: name, provider: provider.name, starts: hasCourseInstance.startDate,
+          price: offers.price, language: inLanguage, url: url}
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 40
+  budget_share: 0.20
+  stop: {records: 200, days: 30}
+  look_again: 7d
+"""
+
+
+def dump(d: dict) -> str:
+    return yaml.safe_dump(d, sort_keys=False)
+
+
+def data() -> dict:
+    return yaml.safe_load(COURSES)
+
+
+def refusal(mutate, **kw) -> str:
+    """The refusal text for the example order after ``mutate`` changed its data."""
+    d = data()
+    mutate(d)
+    with pytest.raises(OrderError) as e:
+        parse(dump(d), **kw)
+    return str(e.value)
+
+
+# --- the example of the spec loads as written ---------------------------------------------------------------------
+def test_the_example_order_of_the_spec_loads():
+    o = parse(COURSES, file_id="courses-ml")
+    assert (o.id, o.state, o.title) == ("courses-ml", "draft", "Free machine-learning courses")
+    assert list(o.fields) == ["name", "provider", "starts", "price", "language", "url"]
+    assert o.required == ["name", "url"]
+    assert o.fields["price"] == {"type": "float"}
+    assert o.where == {"sites": ["learn.alder.example", "courses.birchwood.example"], "search": ["free machine learning course"],
+                       "sources": []}
+    assert o.how["structured"]["types"] == ["Course"] and o.how["structured"]["map"]["provider"] == "provider.name"
+    assert o.how["recipes"] == "off" and o.how["person_fields"] == "off"
+    assert o.much == {"pages_per_day": 40, "budget_share": 0.2, "stop": {"records": 200, "days": 30}, "look_again": "7d"}
+
+
+# --- one test per rule ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("bad", ["Courses", "co", "1courses", "courses_ml", "x" * 41, "courses ml", "", None, 7])
+def test_an_id_is_3_to_40_lower_case_characters_starting_with_a_letter(bad):
+    assert refusal(lambda d: d.update(id=bad)) == (
+        f"id {bad!r} must be 3 to 40 characters: a lower-case letter, then lower-case letters, digits or hyphens")
+
+
+def test_the_longest_and_the_shortest_id_pass():
+    for oid in ("abc", "a" + "b-1" * 13):
+        d = data()
+        d["id"] = oid
+        assert parse(dump(d)).id == oid
+    assert len("a" + "b-1" * 13) == 40
+
+
+def test_the_ids_of_the_two_bundled_orders_are_taken():
+    assert refusal(lambda d: d.update(id="hiring")) == "id 'hiring' is a bundled order made in code; choose another id"
+    assert refusal(lambda d: d.update(id="events")) == "id 'events' is a bundled order made in code; choose another id"
+
+
+def test_the_file_name_and_the_id_inside_must_agree():
+    assert refusal(lambda d: None, file_id="other-name") == "the file is named other-name.yaml but its id is 'courses-ml'"
+
+
+def test_a_field_count_of_zero_or_over_thirty_is_refused():
+    assert refusal(lambda d: d.update(fields={})) == "fields must list 1 to 30 fields, got 0"
+    assert refusal(lambda d: d.update(fields={f"f{i}": {"type": "str"} for i in range(31)})) == "fields must list 1 to 30 fields, got 31"
+    assert refusal(lambda d: d.update(fields=["name"])) == "fields must list 1 to 30 fields, got list"
+    d = data()
+    d["fields"] = {f"f{i}": {"type": "str"} for i in range(30)}
+    d["how"]["structured"]["map"] = {}
+    assert len(parse(dump(d)).fields) == 30
+
+
+def test_a_field_type_must_be_one_of_the_ten_the_schemas_know():
+    assert refusal(lambda d: d["fields"].update(price={"type": "money"})) == (
+        "field price: type 'money' is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+    assert refusal(lambda d: d["fields"].update(price={})) == (
+        "field price: type None is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+    d = data()
+    d["fields"] = {f"f{i}": {"type": t, **({"values": ["a"]} if t == "enum" else {})}
+                   for i, t in enumerate(["str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"])}
+    d["how"]["structured"]["map"] = {}
+    assert len(parse(dump(d)).fields) == 10
+
+
+def test_a_map_may_only_name_declared_fields():
+    # the required fields are marked on the fields themselves, so "required is inside the fields" holds by construction;
+    # what can still point outside the fields is the map, and a list of required names would be an unknown key
+    assert refusal(lambda d: d["how"]["structured"]["map"].update(salary="offers.price")) == (
+        "how.structured.map: 'salary' is not a declared field (fields: name, provider, starts, price, language, url)")
+    assert refusal(lambda d: d.update(required=["name"])) == (
+        "the order: unknown key 'required' (allowed: id, title, question, state, fields, where, how, much)")
+    assert refusal(lambda d: d["fields"]["name"].update(required="yes")) == "field name: required must be true or false, got 'yes'"
+
+
+@pytest.mark.parametrize("path", ["a.b.c.d.e.f.g", "", ".name", "a..b", "a b", 5])
+def test_a_map_path_is_a_dotted_name_of_at_most_six_parts(path):
+    assert refusal(lambda d: d["how"]["structured"]["map"].update(name=path)) == (
+        f"how.structured.map.name: {path!r} must be a dotted name of 1 to 6 parts such as offers.price")
+
+
+def test_a_map_path_of_six_parts_passes():
+    d = data()
+    d["how"]["structured"]["map"]["name"] = "a.b.c.d.e.f"
+    assert parse(dump(d)).how["structured"]["map"]["name"] == "a.b.c.d.e.f"
+
+
+def test_person_fields_on_is_refused_as_not_built_yet():
+    assert refusal(lambda d: d["how"].update(person_fields=True)) == "how.person_fields: on is not built yet; leave it off"
+    assert refusal(lambda d: d["how"].update(person_fields="on")) == "how.person_fields: on is not built yet; leave it off"
+    assert refusal(lambda d: d["how"].update(person_fields="maybe")) == (
+        "how.person_fields must be off (it is not built yet), got 'maybe'")
+
+
+def test_recipes_on_is_refused_as_not_built_yet():
+    assert refusal(lambda d: d["how"].update(recipes=True)) == "how.recipes: on is not built yet; leave it off"
+    assert "recipes: off" in COURSES and parse(COURSES).how["recipes"] == "off"  # YAML reads a bare off as false: still off
+
+
+@pytest.mark.parametrize("n", [0, -5, 241, 10_000, 40.5, True, "40", None])
+def test_pages_per_day_stays_inside_the_explorers_ceiling(n):
+    assert refusal(lambda d: d["much"].update(pages_per_day=n)) == (
+        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), "
+        f"got {n!r}")
+
+
+def test_pages_per_day_of_one_and_of_the_ceiling_pass_and_the_ceiling_is_the_explorers_own():
+    for n in (1, 240):
+        d = data()
+        d["much"]["pages_per_day"] = n
+        assert parse(dump(d)).much["pages_per_day"] == n
+    from ninshubur import score
+    assert orders.MAX_PAGES_PER_DAY == score.PAGES_PER_RUN * 24
+
+
+@pytest.mark.parametrize("share", [0, 0.0, -0.1, 1.01, 2, True, "0.2", None, float("nan"), float("inf")])
+def test_budget_share_is_above_zero_and_at_most_one(share):
+    assert refusal(lambda d: d["much"].update(budget_share=share)) == (
+        f"much.budget_share must be above 0 and at most 1 (a share of the daily byte budget), got {share!r}")
+
+
+def test_budget_share_of_one_and_of_a_sliver_pass():
+    for s in (1, 1.0, 0.001):
+        d = data()
+        d["much"]["budget_share"] = s
+        assert parse(dump(d)).much["budget_share"] == float(s)
+
+
+@pytest.mark.parametrize("state", ["Running", "stop", "", 3, None])
+def test_a_state_key_is_one_of_five(state):
+    assert refusal(lambda d: d.update(state=state)) == f"state {state!r} must be one of draft, running, paused, done, stopped"
+
+
+def test_all_five_states_pass_and_no_state_means_draft():
+    for s in orders.STATES:
+        d = data()
+        d["state"] = s
+        assert parse(dump(d)).state == s
+    assert parse(COURSES).state == "draft"
+
+
+# --- the rest of the shape ----------------------------------------------------------------------------------------
+def test_an_unknown_key_is_refused_wherever_it_is():
+    assert refusal(lambda d: d.update(colour="red")) == (
+        "the order: unknown key 'colour' (allowed: id, title, question, state, fields, where, how, much)")
+    assert refusal(lambda d: d["much"].update(burst=5)) == (
+        "much: unknown key 'burst' (allowed: pages_per_day, budget_share, stop, look_again)")
+    assert refusal(lambda d: d["where"].update(proxy="x")) == "where: unknown key 'proxy' (allowed: sites, search, sources)"
+    assert refusal(lambda d: d["how"].update(code="x")) == "how: unknown key 'code' (allowed: structured, recipes, person_fields)"
+    assert refusal(lambda d: d["fields"]["name"].update(path="x")) == (
+        "field name: unknown key 'path' (allowed: type, required, values, max, max_items)")
+
+
+def test_string_and_list_sizes_are_capped_by_what_the_order_may_ask():
+    assert refusal(lambda d: d["fields"].update(name={"type": "str", "max": 501})) == (
+        "field name: max must be a whole number from 1 to 500, got 501")
+    assert refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max_items": 21})) == (
+        "field tags: max_items must be a whole number from 1 to 20, got 21")
+    assert refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max": 201})) == (
+        "field tags: max must be a whole number from 1 to 200, got 201")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "max": 5})) == (
+        "field price: max belongs to types str and list_str only")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "max_items": 5})) == (
+        "field price: max_items belongs to type list_str only")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "values": ["a"]})) == (
+        "field price: values belongs to type enum only")
+    assert refusal(lambda d: d["fields"].update(kind={"type": "enum"})) == (
+        "field kind: an enum needs values: 1 to 20 different texts of 1 to 40 characters")
+
+
+def test_a_site_is_a_public_host_or_an_https_url():
+    assert parse(dump({**data(), "where": {"sites": ["https://learn.alder.example/courses"]}})).where["sites"] == [
+        "https://learn.alder.example/courses"]
+    for bad, code in [("127.0.0.1", "url_ip_literal"), ("http://learn.alder.example/", "not_a_host_or_https_url"),
+                      ("learn.alder.example/path", "not_a_host_or_https_url"), ("localhost", "url_single_label"),
+                      ("https://user@learn.alder.example/", "url_userinfo")]:
+        assert refusal(lambda d, bad=bad: d["where"].update(sites=[bad])) == (
+            f"where.sites: {bad!r} is not a public host name or https URL ({code})")
+    assert refusal(lambda d: d["where"].update(sites=[f"s{i}.alder.example" for i in range(31)])) == "where.sites lists 31; at most 30"
+
+
+def test_search_terms_and_sources_are_checked():
+    assert refusal(lambda d: d["where"].update(search=["x" * 101])) == "where.search must list texts of 1 to 100 characters on one line"
+    assert refusal(lambda d: d["where"].update(search=["a"] * 11)) == "where.search lists 11; at most 10"
+    assert refusal(lambda d: d["where"].update(sources=["bad id"])) == (
+        "where.sources must list source ids (letters, digits, dots, hyphens, underscores)")
+
+
+def test_the_stop_rule_and_look_again_are_checked():
+    assert refusal(lambda d: d["much"]["stop"].update(records=0)) == "much.stop.records must be a whole number from 1 to 1,000,000, got 0"
+    assert refusal(lambda d: d["much"]["stop"].update(days=4000)) == "much.stop.days must be a whole number from 1 to 3,650, got 4000"
+    assert refusal(lambda d: d["much"]["stop"].update(weeks=2)) == "much.stop: unknown key 'weeks' (allowed: records, days)"
+    for bad in ("0d", "7", "7w", "400d", "d", 7):
+        assert refusal(lambda d, bad=bad: d["much"].update(look_again=bad)) == (
+            f"much.look_again must be a number of hours or days such as 12h or 7d (at most 365d), got {bad!r}")
+    d = data()
+    del d["much"]["stop"], d["much"]["look_again"]
+    o = parse(dump(d))
+    assert o.much["stop"] is None and o.much["look_again"] == "7d"
+
+
+def test_structured_types_are_named_like_schema_org_types():
+    assert refusal(lambda d: d["how"]["structured"].update(types=[])) == (
+        "how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
+    assert refusal(lambda d: d["how"]["structured"].update(types=["bad type"])) == (
+        "how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
+
+
+def test_title_and_question_are_required_text():
+    assert refusal(lambda d: d.pop("title")) == "title must be text of 1 to 120 characters, got nothing"
+    assert refusal(lambda d: d.update(question="  ")) == "question must be text of 1 to 500 characters without control characters"
+    assert refusal(lambda d: d.update(question="x" * 501)) == "question must be text of 1 to 500 characters without control characters"
+    assert refusal(lambda d: d.update(title="a\x00b")) == "title must be text of 1 to 120 characters without control characters"
+
+
+def test_much_must_be_there():
+    assert refusal(lambda d: d.pop("much")) == (
+        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), got None")
+
+
+# --- the file itself ------------------------------------------------------------------------------------------------
+def test_a_yaml_alias_a_repeated_key_and_a_non_mapping_are_refused():
+    aliased = COURSES.replace("search: [\"free machine learning course\"]", "search: &s [\"free machine learning course\"]").replace(
+        "sources: []", "sources: *s")
+    with pytest.raises(OrderError, match=r"the file uses a YAML alias"):
+        parse(aliased)
+    with pytest.raises(OrderError, match=r"is written twice"):
+        parse(COURSES + "title: again\n")
+    with pytest.raises(OrderError, match=r"the file must be a mapping of keys, got list"):
+        parse("- a\n- b\n")
+    with pytest.raises(OrderError, match=r"the file is not valid YAML \(line 2\)"):
+        parse("id: [unclosed\n")
+    with pytest.raises(OrderError, match=r"the file must be a mapping of keys, got nothing"):
+        parse("")
+
+
+def test_a_python_object_tag_is_refused_not_run():
+    with pytest.raises(OrderError, match=r"not valid YAML"):
+        parse(COURSES.replace("title: Free machine-learning courses", "title: !!python/object/apply:os.getcwd []"))
+
+
+def test_a_file_over_64_kb_is_refused():
+    with pytest.raises(OrderError, match=r"the file is over 65,536 bytes"):
+        parse(COURSES + "# " + "x" * 70_000 + "\n")
+
+
+# --- the folder ----------------------------------------------------------------------------------------------------
+def put(home, oid: str, text: str) -> None:
+    (home / "orders").mkdir(parents=True, exist_ok=True)
+    (home / "orders" / f"{oid}.yaml").write_text(text, encoding="utf-8")
+
+
+def test_load_reads_the_file_named_for_the_id(tmp_path):
+    put(tmp_path, "courses-ml", COURSES)
+    assert orders.load(tmp_path, "courses-ml").title == "Free machine-learning courses"
+    with pytest.raises(OrderError, match=r"courses-nope.yaml cannot be opened"):
+        orders.load(tmp_path, "courses-nope")
+
+
+def test_an_id_that_escapes_the_folder_is_refused_before_any_path_is_made(tmp_path):
+    for bad in ("../x", "a/b", "..", "/etc/passwd"):
+        with pytest.raises(OrderError, match=r"must be 3 to 40 characters"):
+            orders.path_for(tmp_path, bad)
+
+
+def test_a_link_a_pipe_and_a_big_file_are_never_read(tmp_path):
+    (tmp_path / "orders").mkdir()
+    real = tmp_path / "real.yaml"
+    real.write_text(COURSES)
+    os.symlink(real, tmp_path / "orders" / "linked-one.yaml")
+    with pytest.raises(OrderError, match=r"linked-one.yaml cannot be opened"):
+        orders.load(tmp_path, "linked-one")
+    os.mkfifo(tmp_path / "orders" / "piped-one.yaml")
+    with pytest.raises(OrderError, match=r"piped-one.yaml is not a regular file"):
+        orders.load(tmp_path, "piped-one")
+    put(tmp_path, "big-one", COURSES + "# " + "x" * 70_000)
+    with pytest.raises(OrderError, match=r"big-one.yaml is over 65,536 bytes"):
+        orders.load(tmp_path, "big-one")
+
+
+def test_load_all_lists_the_good_and_names_the_refused_without_hiding_the_good(tmp_path):
+    put(tmp_path, "courses-ml", COURSES)
+    put(tmp_path, "broken-one", COURSES.replace("id: courses-ml", "id: broken-one").replace("40", "400"))
+    put(tmp_path, "wrong-name", COURSES)
+    good, bad = orders.load_all(tmp_path)
+    assert [o.id for o in good] == ["courses-ml"]
+    assert set(bad) == {"broken-one.yaml", "wrong-name.yaml"}
+    assert "pages_per_day" in bad["broken-one.yaml"] and "wrong-name.yaml but its id is 'courses-ml'" in bad["wrong-name.yaml"]
+    assert orders.load_all(tmp_path / "nowhere") == ([], {})
+
+
+def test_the_parsed_order_does_not_share_state_with_its_input():
+    d = data()
+    before = copy.deepcopy(d)
+    parse(dump(d))
+    assert d == before
+
+
+# --- the write path -------------------------------------------------------------------------------------------------
+def lines(home) -> list[dict]:
+    p = home / "logs" / "orders.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def edited(**much) -> orders.Order:
+    d = data()
+    d["much"].update(much)
+    return parse(dump(d))
+
+
+def test_render_reads_back_as_the_same_order_and_looks_like_the_spec():
+    o = parse(COURSES)
+    text = orders.render(o)
+    assert parse(text, file_id="courses-ml") == o
+    assert "  name: {type: str, required: true}" in text and "  price: {type: float}" in text
+    assert "  sites: [learn.alder.example, courses.birchwood.example]" in text
+    assert "  recipes: off\n  person_fields: off\n" in text
+    assert text.splitlines()[0].startswith("# An order for Ninshubur")
+
+
+def test_apply_writes_the_file_one_audit_line_and_nothing_else(tmp_path):
+    o = parse(COURSES)
+    out = orders.preview(o, home=tmp_path)
+    assert out.code == 2 and not out.refusals and out.before == "" and "+id: courses-ml" in out.diff
+    assert not (tmp_path / "orders").exists() and not (tmp_path / "logs").exists()  # a preview writes nothing
+    out = orders.apply(o, home=tmp_path, expect="", now=NOW, note="first try")
+    assert out.code == 0 and out.record["id"] == 1
+    assert orders.load(tmp_path, "courses-ml") == o
+    got = lines(tmp_path)
+    assert len(got) == 1
+    assert got[0] == {"id": 1, "ts": got[0]["ts"], "event": "apply", "order": "courses-ml", "file": "courses-ml.yaml",
+                      "state": "draft", "before": None, "after": out.after, "note": "first try"}
+    assert "Free machine-learning" not in json.dumps(got) and "alder" not in json.dumps(got)  # no order text in the log
+    assert sorted(p.name for p in (tmp_path / "orders").iterdir()) == ["courses-ml.yaml"]  # no temp file left
+    if os.name == "posix":
+        assert (tmp_path / "orders" / "courses-ml.yaml").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_change_keeps_a_backup_and_one_line_each_and_the_same_order_again_writes_nothing(tmp_path):
+    first = parse(COURSES)
+    orders.apply(first, home=tmp_path, now=NOW)
+    assert orders.apply(first, home=tmp_path, now=NOW).nothing is True
+    assert len(lines(tmp_path)) == 1
+    second = edited(pages_per_day=60)
+    out = orders.apply(second, home=tmp_path, now=NOW)
+    assert out.code == 0 and out.record["id"] == 2 and out.record["before"] == orders.preview(first, home=tmp_path).after
+    assert "-  pages_per_day: 40" in out.diff and "+  pages_per_day: 60" in out.diff
+    assert orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 60
+    assert (tmp_path / "backups" / "orders" / "2.yaml").read_bytes() == orders.render(first).encode()
+    assert [r["id"] for r in lines(tmp_path)] == [1, 2]
+
+
+def test_undo_puts_back_the_earlier_file_and_undoing_a_new_file_removes_it(tmp_path):
+    first = parse(COURSES)
+    orders.apply(first, home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 0 and out.target == 2 and out.record["event"] == "undo" and out.record["undoes"] == 2
+    assert orders.load(tmp_path, "courses-ml") == first
+    out = orders.undo(home=tmp_path, now=NOW)  # the latest apply that is not undone is now #1: the order was new
+    assert out.code == 0 and out.target == 1
+    assert not (tmp_path / "orders" / "courses-ml.yaml").exists()
+    assert [(r["id"], r["event"]) for r in lines(tmp_path)] == [(1, "apply"), (2, "apply"), (3, "undo"), (4, "undo")]
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 2 and out.refusals == ["nothing to undo: no order change is logged in logs/orders.jsonl"]
+    assert orders.load_running(tmp_path) == []
+    orders.apply(first, home=tmp_path, now=NOW)  # written again after being undone: a fresh line, a fresh id
+    assert lines(tmp_path)[-1]["id"] == 5 and orders.load(tmp_path, "courses-ml") == first
+
+
+def test_undo_by_audit_id_and_the_preview_of_an_undo_writes_nothing(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    other = parse(COURSES.replace("courses-ml", "tools-rust"))
+    orders.apply(other, home=tmp_path, now=NOW)
+    seen = orders.undo(1, home=tmp_path, write=False, now=NOW)
+    assert seen.code == 2 and not seen.refusals and seen.target == 1 and "-id: courses-ml" in seen.diff and len(lines(tmp_path)) == 2
+    out = orders.undo(1, home=tmp_path, now=NOW)
+    assert out.code == 0 and not (tmp_path / "orders" / "courses-ml.yaml").exists() and orders.load(tmp_path, "tools-rust") == other
+    assert orders.undo(1, home=tmp_path, now=NOW).refusals == [
+        "nothing to undo: change #1 is not logged in logs/orders.jsonl or is already undone"]
+    assert orders.undo(9, home=tmp_path, now=NOW).code == 2
+
+
+def test_undo_is_refused_when_the_file_was_changed_by_hand_since(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    p = tmp_path / "orders" / "courses-ml.yaml"
+    p.write_text(p.read_text() + "# hand edit\n")
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 2 and out.refusals == ["courses-ml.yaml changed since change #2 (by hand or by another tool), so it is not put "
+                                              "back; edit it by hand instead"]
+    assert len(lines(tmp_path)) == 2
+
+
+def test_undo_is_refused_when_the_backup_is_gone_or_altered(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    b = tmp_path / "backups" / "orders" / "2.yaml"
+    b.write_text("id: tampered\n")
+    assert orders.undo(home=tmp_path, now=NOW).refusals == ["the backup of change #2 does not match its logged hash; nothing is put back"]
+    b.unlink()
+    assert orders.undo(home=tmp_path, now=NOW).refusals == [
+        "the backup of change #2 is missing from backups/orders; nothing can be put back"]
+    assert orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 60 and len(lines(tmp_path)) == 2
+
+
+def test_apply_with_a_stale_preview_writes_nothing(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    seen = orders.preview(edited(pages_per_day=60), home=tmp_path).before
+    p = tmp_path / "orders" / "courses-ml.yaml"
+    p.write_text(p.read_text() + "# hand edit\n")
+    out = orders.apply(edited(pages_per_day=60), home=tmp_path, expect=seen, now=NOW)
+    assert out.code == 2 and out.refusals == ["courses-ml.yaml changed since you previewed it; preview again"]
+    assert len(lines(tmp_path)) == 1 and orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 40
+    assert orders.apply(parse(COURSES), home=tmp_path, expect="", now=NOW).refusals[0].startswith("courses-ml.yaml changed since")
+
+
+def test_a_failed_rename_is_withdrawn_by_a_failed_line_and_leaves_the_old_file(tmp_path, monkeypatch):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    before = (tmp_path / "orders" / "courses-ml.yaml").read_bytes()
+
+    def boom(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(orders.os, "replace", boom)
+    out = orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    assert out.code == 1 and "nothing was changed" in out.error and out.record is None
+    assert (tmp_path / "orders" / "courses-ml.yaml").read_bytes() == before
+    assert [p.name for p in (tmp_path / "orders").iterdir()] == ["courses-ml.yaml"]
+    assert lines(tmp_path)[-1] == {"id": 2, "ts": lines(tmp_path)[-1]["ts"], "event": "failed", "of": "apply"}
+    monkeypatch.undo()
+    assert orders.undo(home=tmp_path, now=NOW).target == 1  # the failed line is not a change: the first apply is the latest
+
+
+def test_a_write_holding_the_lock_makes_a_second_one_wait_with_a_plain_refusal(tmp_path):
+    with orders.exclusive(tmp_path):
+        out = orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+        assert out.code == 2 and out.refusals[0].startswith("another order write is running")
+        assert orders.undo(home=tmp_path, now=NOW).refusals[0].startswith("another order write is running")
+    assert not (tmp_path / "orders" / "courses-ml.yaml").exists()
+
+
+def test_load_running_returns_only_running_orders(tmp_path):
+    states = {"draft-one": "draft", "run-one": "running", "paused-one": "paused", "done-one": "done", "stopped-one": "stopped",
+              "run-two": "running"}
+    for oid, st in states.items():
+        d = data()
+        d["id"], d["state"] = oid, st
+        orders.apply(parse(dump(d)), home=tmp_path, now=NOW)
+    (tmp_path / "orders" / "junk-one.yaml").write_text("id: junk-one\nstate: running\n")  # refused, so never "running"
+    assert [o.id for o in orders.load_running(tmp_path)] == ["run-one", "run-two"]
+    assert len(lines(tmp_path)) == 6
+
+
+def test_an_order_write_changes_only_its_own_files(tmp_path):
+    for name in ("config.yaml", "policy.yaml", "profiles.yaml", "sources.yaml"):
+        (tmp_path / name).write_text(f"# {name}\nbudgets: {{daily_bytes: 50000000}}\n")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "fetch.jsonl").write_text('{"x": 1}\n')
+
+    def snapshot() -> dict[str, bytes]:
+        return {str(p.relative_to(tmp_path)): p.read_bytes() for p in sorted(tmp_path.rglob("*")) if p.is_file()}
+
+    before = snapshot()
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW)
+    after = snapshot()
+    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    assert changed == {"logs/orders.jsonl", "backups/orders/2.yaml"}  # the order's file was made and then unmade by the two undos
+    assert all(after[k] == before[k] for k in before)                  # config, policy, profiles, sources and the fetch log: byte for byte
+
+
+# --- the schema an order registers (G29 applies unchanged) -------------------------------------------------------------
+@pytest.fixture
+def registered():
+    o = parse(COURSES)
+    sid = orders.register(o)
+    yield sid
+    schemas.unregister_order(o.id)
+
+
+def test_an_order_registers_order_id_v1_and_the_registry_still_loads(registered):
+    assert registered == "order.courses-ml.v1"
+    assert registered in schemas.check_registry()
+    s = schemas.get_schema(registered)
+    assert s["required"] == ["name", "url"] and s["max_items"] == 1
+    assert s["fields"]["name"] == {"type": "str", "max": 200, "text": True}
+    assert s["fields"]["price"] == {"type": "float"} and s["fields"]["starts"] == {"type": "date"}
+    schemas.unregister_order("courses-ml")
+    assert registered not in schemas.SCHEMAS
+    schemas.unregister_order("courses-ml")  # twice is fine
+
+
+def test_an_undeclared_key_is_dropped_by_the_projection(registered):
+    rec = {"name": "Intro to ML", "url": "https://learn.alder.example/ml", "price": "0", "salary": "999", "email": "a@b.example",
+           "_taint": ["x"]}
+    p = schemas.project(rec, schemas.get_schema(registered), NOW)
+    assert len(p.rows) == 1
+    row = p.rows[0]
+    assert set(row) == {"name", "url", "price", "_taint", "_severity"}
+    assert row["price"] == 0.0 and row["_taint"] == ()   # a key the order does not declare, and a forged taint field, never get in
+
+
+def test_a_long_string_and_a_long_list_are_capped(registered):
+    rec = {"name": "n" * 5000, "url": "https://learn.alder.example/ml", "language": "l" * 900}
+    row = schemas.project(rec, schemas.get_schema(registered), NOW).rows[0]
+    assert len(row["name"]) == 200 and len(row["language"]) == 200
+    d = data()
+    d["fields"]["tags"] = {"type": "list_str"}
+    d["fields"]["notes"] = {"type": "str", "max": 500}
+    d["fields"]["short"] = {"type": "list_str", "max": 5, "max_items": 2}
+    o = parse(dump(d))
+    sid = orders.register(o)
+    try:
+        row = schemas.project({"name": "x", "url": "https://learn.alder.example/ml", "tags": [f"t{i}" * 40 for i in range(50)],
+                               "notes": "z" * 9000, "short": ["abcdefgh", "b", "c"]}, schemas.get_schema(sid), NOW).rows[0]
+    finally:
+        schemas.unregister_order(o.id)
+    assert len(row["tags"]) == 10 and all(len(t) <= 100 for t in row["tags"])
+    assert len(row["notes"]) == 500
+    assert row["short"] == ["abcde", "b"]
+
+
+def test_a_record_without_a_required_field_is_dropped_and_a_bad_value_is_not_coerced(registered):
+    s = schemas.get_schema(registered)
+    for rec in ({"url": "https://learn.alder.example/ml"}, {"name": "ok", "url": "http://127.0.0.1/x"}):
+        p = schemas.project(rec, s, NOW)
+        assert p.rows == [] and p.dropped_rows == 1
+    assert schemas.project([{"name": "a", "url": "https://learn.alder.example/a"}] * 2, s, NOW).findings[0].code == "too_many_items"
+    row = schemas.project({"name": "ok", "url": "https://learn.alder.example/ml", "price": "free", "starts": "someday"}, s, NOW).rows[0]
+    assert "price" not in row and "starts" not in row
+
+
+def test_an_order_cannot_register_over_an_adapters_schema_or_with_a_bad_id():
+    before = dict(schemas.SCHEMAS)
+    for bad in ("provider_model.v1", "../x", "Bad", "ab", "x" * 41, None):
+        with pytest.raises(schemas.SchemaError):
+            schemas.register_order(bad, {"name": {"type": "str"}})
+    assert schemas.SCHEMAS == before
+    schemas.unregister_order("provider_model.v1")
+    assert schemas.SCHEMAS == before
+
+
+def test_the_audit_file_has_exactly_one_line_per_write(tmp_path):
+    o = parse(COURSES)
+    orders.apply(o, home=tmp_path, now=NOW)
+    orders.apply(o, home=tmp_path, now=NOW)                      # nothing to change: no line
+    orders.preview(edited(pages_per_day=9), home=tmp_path)        # a preview: no line
+    orders.apply(edited(pages_per_day=9), home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW, write=False)              # a preview of undo: no line
+    orders.undo(home=tmp_path, now=NOW)
+    assert [(r["id"], r["event"]) for r in lines(tmp_path)] == [(1, "apply"), (2, "apply"), (3, "undo")]

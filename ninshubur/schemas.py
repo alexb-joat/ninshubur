@@ -255,6 +255,11 @@ def get_schema(schema_id: str) -> dict:
 
 _TYPES = {"str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"}
 
+# What an order (orders.py) may ask of one of its fields. A field that gives no size gets the default; one that asks for
+# more than the limit is refused when the order is loaded, so a long string or list can never get through by being declared.
+ORDER_LIMITS = {"str_default": 200, "str_max": 500, "list_default": 10, "list_max": 20, "item_default": 100, "item_max": 200,
+                "enum_values": 20, "enum_value_len": 40}
+
 
 def validate_schema(schema_id: str, s: dict) -> None:
     if not isinstance(s.get("fields"), dict) or not s["fields"]:
@@ -267,6 +272,52 @@ def validate_schema(schema_id: str, s: dict) -> None:
     for r in s.get("required", []):
         if r not in s["fields"]:
             raise SchemaError(f"{schema_id}: required field {r!r} not declared")
+
+
+ORDER_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
+
+
+def order_schema_id(order_id: str) -> str:
+    return f"order.{order_id}.v1"
+
+
+def order_schema(fields: dict[str, dict]) -> dict:
+    """The schema of an order's records, from the order's fields as ``orders.parse`` checked them. The projection then
+    keeps only these fields: a string is cut to its ``max`` (default 200, never above 500), a list to ``max_items`` items
+    (default 10, never above 20) of at most ``max`` characters (default 100), and a record without a required field is
+    dropped. One record at the root (``max_items`` 1)."""
+    lim = ORDER_LIMITS
+    out: dict[str, dict] = {}
+    for name, spec in fields.items():
+        t = spec["type"]
+        if t == "str":
+            out[name] = {"type": "str", "max": min(int(spec.get("max", lim["str_default"])), lim["str_max"]), "text": True}
+        elif t == "list_str":
+            out[name] = {"type": "list_str", "max": min(int(spec.get("max", lim["item_default"])), lim["item_max"]),
+                         "max_items": min(int(spec.get("max_items", lim["list_default"])), lim["list_max"])}
+        elif t == "enum":
+            out[name] = {"type": "enum", "values": list(spec.get("values") or [])}
+        else:
+            out[name] = {"type": t}
+    return {"max_items": 1, "required": [n for n, spec in fields.items() if spec.get("required")], "fields": out}
+
+
+def register_order(order_id: str, fields: dict[str, dict]) -> str:
+    """Register ``order.<id>.v1`` from an order's fields and return its id. Only a name of the form ``order.<id>.v1`` is
+    ever written, so an order can't replace the schema of an adapter. Raises SchemaError."""
+    if not isinstance(order_id, str) or not ORDER_ID.match(order_id):
+        raise SchemaError(f"order id {order_id!r} is not a valid order id")
+    sid = order_schema_id(order_id)
+    schema = order_schema(fields)
+    validate_schema(sid, schema)
+    SCHEMAS[sid] = schema
+    return sid
+
+
+def unregister_order(order_id: str) -> None:
+    """Take an order's schema out of the registry (nothing happens if it was not there)."""
+    if isinstance(order_id, str) and ORDER_ID.match(order_id):
+        SCHEMAS.pop(order_schema_id(order_id), None)
 
 
 def check_registry() -> list[str]:
