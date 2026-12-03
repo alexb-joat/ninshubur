@@ -109,21 +109,22 @@ def test_mapped_records_that_do_not_fit_the_answer_are_dropped_and_nothing_else_
 
 
 def test_a_page_built_to_overflow_the_answer_still_gives_its_links_and_events(tmp_path):
-    """150 links of 2,000 non-ascii characters each (six bytes a character once written) fill about 1.8 MB of the answer."""
-    links = "".join(f"<a href='/p{i}/{'é' * 1900}'>l</a>" for i in range(150))
+    """173 links of 1,900 non-ascii characters each (six bytes a character once written) fill all but about 20 KB of the answer;
+    50 mapped records of about 700 bytes each (each one fits a hand-off line) would not fit in what is left."""
+    links = "".join(f"<a href='/p{i}/{'é' * 1900}'>l</a>" for i in range(173))
     events = [{"@type": "Event", "name": f"E{i}", "startDate": "2027-01-01"} for i in range(3)]
-    sets = [{"@type": "Dataset", "name": "D" * 160 + str(i), "description": "d" * 480, "keywords": ["k" * 90] * 5} for i in range(60)]
+    sets = [{"@type": "Dataset", "name": "D" * 100 + str(i), "description": "d" * 300, "keywords": ["k" * 50] * 3} for i in range(60)]
     ld = "".join(f"<script type='application/ld+json'>{json.dumps(o)}</script>" for o in [*events, *sets])
     body = f"<html><head><title>T</title>{ld}</head><body>{links}</body></html>".encode()
     how = {"structured": {"types": ["Dataset"], "map": {"name": "name", "description": "description", "keywords": "keywords"}}}
     plain = extract(body, BASE, "text/html")
     asked = extract(body, BASE, "text/html", how)
-    assert len(plain["links"]) >= 100 and len(plain["records"]) == 3
-    raw = json.dumps(asked).encode()
-    assert len(plain["links"]) > 0 and len(json.dumps(plain).encode()) > 1_000_000   # the page is big on its own
-    got = check_output(raw, ex.ANSWER_FLOOR, mapped=True)                       # and the parent takes the answer whole
+    assert len(plain["links"]) == 173 and len(plain["records"]) == 3
+    base = len(json.dumps(plain).encode())
+    assert ex.ANSWER_FLOOR - 40_000 < base < ex.ANSWER_FLOOR - 10_000       # the page nearly fills the answer on its own
+    got = check_output(json.dumps(asked).encode(), ex.ANSWER_FLOOR, mapped=True)   # and the parent takes the answer whole
     assert got["links"] == plain["links"] and got["records"] == plain["records"]
-    assert len(got["mapped"]) < 50 and got["mapped_notes"]
+    assert 0 < len(got["mapped"]) < 50 and "no room" in got["mapped_notes"][0]
 
 
 def test_the_notes_are_counts_and_the_answer_without_a_how_has_no_notes():
