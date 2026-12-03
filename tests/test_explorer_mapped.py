@@ -1,0 +1,293 @@
+"""What an order's ``how`` block reads out of a page (``extract.mapped``): JSON-LD objects of the listed types, then
+microdata, through dotted paths; raw capped strings and string lists; a Person never entered; a bounded walk.
+
+The fixture pages are in ``tests/samples/structured/``: invented content on topics the code never names (open datasets
+in JSON-LD, used cars in microdata), one page with Person objects at every depth, one with no structured data."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from ninshubur.explorer import extract as ex
+from ninshubur.explorer.extract import MAPPED_CAPS, extract, mapped
+from ninshubur.parse.htmltree import parse_html
+
+SAMPLES = Path(__file__).parent / "samples" / "structured"
+BASE = "https://shelf.example/listing"
+FILES = ("dataset_jsonld.html", "car_microdata.html", "with_person.html", "plain.html")
+
+DATASET = {"structured": {"types": ["Dataset"], "map": {
+    "name": "name", "publisher": "publisher.name", "coverage": "temporalCoverage", "keywords": "keywords",
+    "download": "distribution.contentUrl", "page": "url", "format": "distribution.encodingFormat"}}}
+CAR = {"structured": {"types": ["Car"], "map": {
+    "name": "name", "maker": "brand.name", "price": "offers.price", "year": "vehicleModelDate", "link": "url"}}}
+
+
+def doc_of(name: str):
+    return parse_html((SAMPLES / name).read_bytes())
+
+
+def ld_doc(blob) -> object:
+    return parse_html("<script type='application/ld+json'>" + json.dumps(blob) + "</script>")
+
+
+def walk_strings(v):
+    """Every string in a nested value, to look for what must never be there."""
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield k
+            yield from walk_strings(x)
+    elif isinstance(v, list):
+        for x in v:
+            yield from walk_strings(x)
+
+
+# -- JSON-LD ------------------------------------------------------------------------------------------------------
+
+def test_json_ld_dotted_paths_and_list_takes_the_first_item_with_the_property():
+    recs = mapped(doc_of("dataset_jsonld.html"), BASE, DATASET)
+    assert recs[0] == {
+        "name": "Coastal sensor readings 2025", "publisher": "Harbour Survey Office", "coverage": "2025-01-01/2025-12-31",
+        "keywords": ["tides", "temperature", "coast"],
+        # the first distribution has no contentUrl: the list takes the first item that has the property
+        "download": "https://shelf.example/files/coastal-2025.json", "format": "text/csv",
+        "page": "https://shelf.example/datasets/coastal-2025"}
+
+
+def test_json_ld_records_come_in_page_order_and_a_missing_field_is_left_out():
+    recs = mapped(doc_of("dataset_jsonld.html"), BASE, DATASET)
+    assert [r["name"] for r in recs] == ["Coastal sensor readings 2025", "Glacier outlines 2020"]
+    assert recs[1] == {"name": "Glacier outlines 2020", "publisher": "Ice Atlas Group", "coverage": "2020",
+                       "page": "https://shelf.example/datasets/glaciers-2020"}
+
+
+def test_only_the_listed_types_are_read():
+    assert mapped(doc_of("dataset_jsonld.html"), BASE, {"structured": {"types": ["Book"], "map": {"name": "name"}}}) == []
+    sites = mapped(doc_of("dataset_jsonld.html"), BASE, {"structured": {"types": ["WebSite"], "map": {"n": "name"}}})
+    assert sites == [{"n": "Open Data Shelf"}]
+
+
+def test_a_type_written_as_an_iri_or_with_a_prefix_is_the_same_type():
+    d = ld_doc({"@type": "http://schema.org/Dataset", "name": "A"})
+    assert mapped(d, BASE, {"structured": {"types": ["schema:Dataset"], "map": {"n": "name"}}}) == [{"n": "A"}]
+    d = ld_doc({"@type": ["Thing", "schema:Dataset"], "name": "B"})
+    assert mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"n": "name"}}}) == [{"n": "B"}]
+
+
+def test_strings_and_lists_of_strings_only():
+    d = ld_doc({"@type": "Dataset", "name": "N", "n": 42, "f": 2.5, "b": True, "nul": None, "nan": float("nan"),
+                "obj": {"name": "Named", "x": {"deep": 1}}, "nameless": {"x": 1}, "val": {"@value": "wrapped"},
+                "mix": ["a", 1, None, {"name": "n"}, ["nested"], True, {"x": 1}]})
+    fields = {k: k for k in ("n", "f", "b", "nul", "nan", "obj", "nameless", "val", "mix")}
+    [rec] = mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": fields}})
+    assert rec == {"n": "42", "f": "2.5", "obj": "Named", "val": "wrapped", "mix": ["a", "1", "n"]}
+    assert all(isinstance(v, str) or (isinstance(v, list) and all(isinstance(x, str) for x in v)) for v in rec.values())
+
+
+def test_values_are_capped_and_whitespace_is_collapsed():
+    d = ld_doc({"@type": "Dataset", "name": "x" * 5000, "tags": [f"t{i}" for i in range(500)], "w": "a \n\t b",
+                "link": "https://far.example/" + "p" * 3000, "page": "javascript:alert(1)"})
+    fields = {"name": "name", "tags": "tags", "w": "w", "link": "link", "url": "url"}
+    [rec] = mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": fields}})
+    assert len(rec["name"]) == MAPPED_CAPS["value"]
+    assert len(rec["tags"]) == MAPPED_CAPS["items"] and all(len(t) <= MAPPED_CAPS["value"] for t in rec["tags"])
+    assert rec["w"] == "a b"
+    assert "link" in rec  # a path that doesn't name a URL stays text; the next two are URL properties
+    d = ld_doc({"@type": "Dataset", "name": "n", "url": "https://far.example/" + "p" * 3000, "sameAs": "javascript:alert(1)"})
+    [rec] = mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"u": "url", "s": "sameAs", "name": "name"}}})
+    assert rec == {"name": "n"}  # over-long and non-http(s) links are dropped, the record goes on
+
+
+def test_at_most_fifty_records_and_fields_forty():
+    d = ld_doc([{"@type": "Dataset", "name": f"n{i}"} for i in range(200)])
+    assert len(mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"n": "name"}}})) == ex.MAX_RECORDS
+    many = {f"f{i}": "name" for i in range(100)}
+    [rec] = mapped(ld_doc({"@type": "Dataset", "name": "n"}), BASE, {"structured": {"types": ["Dataset"], "map": many}})
+    assert len(rec) == MAPPED_CAPS["fields"]
+
+
+@pytest.mark.parametrize("how", [None, {}, [], "x", {"structured": None}, {"structured": {"types": [], "map": {"a": "b"}}},
+                                 {"structured": {"types": ["Dataset"], "map": {}}},
+                                 {"structured": {"types": ["Dataset"], "map": {"a": ""}}},
+                                 {"structured": {"types": ["Dataset"], "map": {"a": "x..y"}}},
+                                 {"structured": {"types": ["Dataset"], "map": {"a": 7, 3: "name"}}},
+                                 {"structured": {"types": [7, None], "map": {"a": "name"}}},
+                                 {"structured": {"types": "Dataset", "map": {"a": "name"}}},
+                                 {"structured": {"types": ["Dataset"], "map": {"a": ".".join(["p"] * 20)}}}])
+def test_a_how_block_that_asks_for_nothing_gives_nothing(how):
+    assert mapped(doc_of("dataset_jsonld.html"), BASE, how) == []
+
+
+# -- microdata ----------------------------------------------------------------------------------------------------
+
+def test_microdata_item_types_are_matched_by_their_ending_and_nested_items_are_reached_by_path():
+    recs = mapped(doc_of("car_microdata.html"), BASE, CAR)
+    assert recs == [
+        {"name": "Meadow 1.2 hatchback", "maker": "Meadow Motors", "price": "4200", "year": "2016",
+         "link": "https://shelf.example/cars/meadow-12"},
+        {"name": "Reedmoor estate", "maker": "Reedmoor", "price": "7900"}]  # http:// and https:// itemtypes both match
+
+
+def test_microdata_ignores_items_of_other_types():
+    recs = mapped(doc_of("car_microdata.html"), BASE, {"structured": {"types": ["Organization"], "map": {"n": "name"}}})
+    assert recs == [{"n": "Dealer side box"}]
+
+
+def test_microdata_repeated_property_is_a_list_and_the_first_wins_in_a_path():
+    html = ("<div itemscope itemtype='https://schema.org/Car'><b itemprop='name'>A</b><i itemprop='tag'>x</i>"
+            "<i itemprop='tag'>y</i><i itemprop='tag'>z</i></div>")
+    [rec] = mapped(parse_html(html), BASE, {"structured": {"types": ["Car"], "map": {"name": "name", "tags": "tag"}}})
+    assert rec == {"name": "A", "tags": ["x", "y", "z"]}
+
+
+def test_json_ld_comes_before_microdata():
+    html = ("<script type='application/ld+json'>{\"@type\":\"Car\",\"name\":\"from ld\"}</script>"
+            "<div itemscope itemtype='https://schema.org/Car'><b itemprop='name'>from md</b></div>")
+    recs = mapped(parse_html(html), BASE, {"structured": {"types": ["Car"], "map": {"n": "name"}}})
+    assert [r["n"] for r in recs] == ["from ld", "from md"]
+
+
+# -- Person -------------------------------------------------------------------------------------------------------
+
+PERSON_DATA = ("Quillon Ferrow", "quillon@guide.example", "+99 555 0100", "Mirabel Thorne", "mirabel@guide.example", "Osric Vane",
+               "Pell Ansgar", "+99 555 0111", "Tamsin Holt", "Ulla Brandt", "Wendeline Marsh", "wendeline@guide.example",
+               "Yorick Dane", "+99 555 0122")
+
+
+def test_the_person_fixture_data_never_appears_in_mapped_output():
+    doc = doc_of("with_person.html")
+    # every path an order could write to reach a person, on both formats, and the types that are Person
+    paths = {"creator": "creator.name", "email": "creator.email", "founder": "publisher.founder.name",
+             "contact": "publisher.contactPoint.telephone", "author": "author.name", "editor": "editor.name",
+             "name": "name", "publisher": "publisher.name", "coverage": "temporalCoverage"}
+    recs = mapped(doc, BASE, {"structured": {"types": ["Dataset", "Person"], "map": paths}})
+    # the author list holds a Person first and an organisation second: the path reaches the organisation
+    assert recs == [{"name": "Ridge trail counts", "publisher": "Ridge Club", "coverage": "2024", "author": "Ridge Club Volunteers"},
+                    {"name": "Ridge trail maps", "publisher": "Ridge Club"}]
+    seen = " ".join(walk_strings(recs))
+    for secret in PERSON_DATA:
+        assert secret not in seen
+    # asked for Person alone: nothing, on either format
+    assert mapped(doc, BASE, {"structured": {"types": ["Person"], "map": {"n": "name", "e": "email"}}}) == []
+
+
+def test_a_list_of_mixed_types_takes_the_first_item_that_is_not_a_person():
+    d = ld_doc({"@type": "Dataset", "name": "N", "author": [{"@type": "Person", "name": "Hidden Hana"},
+                                                              {"@type": "Organization", "name": "Org Ltd"}],
+                "people": [{"@type": ["Thing", "Person"], "name": "Hidden Ivo"}, "plain"]})
+    [rec] = mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"a": "author.name", "p": "people"}}})
+    assert rec == {"a": "Org Ltd", "p": ["plain"]}
+
+
+def test_an_object_that_is_a_person_among_other_types_is_not_read():
+    d = ld_doc({"@type": ["Dataset", "Person"], "name": "Hidden Jorun"})
+    assert mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"n": "name"}}}) == []
+
+
+def test_a_listed_type_inside_a_person_is_not_reached():
+    d = ld_doc({"@type": "Person", "name": "Hidden Kai", "knows": {"@type": "Dataset", "name": "Inside"}})
+    assert mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": {"n": "name"}}}) == []
+    html = ("<div itemscope itemtype='https://schema.org/Person'><span itemprop='name'>Hidden Lis</span>"
+            "<div itemprop='knows' itemscope itemtype='https://schema.org/Car'><span itemprop='name'>Inside</span></div></div>")
+    # a Car inside a Person item is also a top-level itemscope of the page: it is read as itself, the person is not
+    recs = mapped(parse_html(html), BASE, {"structured": {"types": ["Car"], "map": {"n": "name"}}})
+    assert all("Hidden" not in s for s in walk_strings(recs))
+
+
+def test_an_event_inside_a_person_at_the_document_root_is_not_read_as_a_record_either():
+    """``_walk`` is shared with today's event and job records: a Person at the root takes everything under it with it."""
+    blob = {"@type": "Person", "name": "Hidden Mats", "performerIn": {"@type": "Event", "name": "Inside", "startDate": "2026-01-01"}}
+    assert ex.records([blob], BASE) == []
+
+
+# -- no structured data -------------------------------------------------------------------------------------------
+
+def test_a_page_with_no_structured_data_gives_no_records():
+    assert mapped(doc_of("plain.html"), BASE, DATASET) == []
+    assert mapped(doc_of("plain.html"), BASE, CAR) == []
+
+
+# -- the walk is bounded and linear -------------------------------------------------------------------------------
+
+def test_a_deeply_nested_json_ld_block_is_not_read_and_does_not_crash():
+    n = 150_000
+    raw = '{"@type":"Dataset","name":"deep","x":' + "[" * n + "]" * n + "}"
+    doc = parse_html("<script type='application/ld+json'>" + raw + "</script>")
+    t0 = time.perf_counter()
+    assert mapped(doc, BASE, DATASET) == []
+    assert time.perf_counter() - t0 < 2
+
+
+def test_a_huge_flat_json_ld_document_finishes_within_the_walk_bound():
+    blob = [{"@type": "Dataset", "name": f"n{i}", "tags": ["a"] * 3} for i in range(2500)]  # under the parser's 200,000-character block
+    doc = ld_doc(blob)
+    t0 = time.perf_counter()
+    recs = mapped(doc, BASE, {"structured": {"types": ["Dataset"], "map": {"n": "name", "t": "tags"}}})
+    assert len(recs) == ex.MAX_RECORDS
+    assert time.perf_counter() - t0 < 2
+
+
+def test_json_ld_work_grows_in_step_with_the_page_not_faster():
+    """A wrapper object nested a few levels at each of N siblings: doubling N must not more than about double the time."""
+    def cost(n: int) -> float:
+        blob = {"@graph": [{"@type": "Thing", "a": {"b": {"c": [{"@type": "Other", "k": i}]}}} for i in range(n)]}
+        doc = ld_doc(blob)
+        best = 1e9
+        for _ in range(3):
+            t0 = time.perf_counter()
+            mapped(doc, BASE, DATASET)
+            best = min(best, time.perf_counter() - t0)
+        return best
+    small, large = cost(2000), cost(4000)
+    assert large < small * 3 + 0.01
+
+
+def test_the_walk_stops_at_its_node_budget():
+    seen = []
+    blob = {"@graph": [{}] * 30_000 + [{"@type": "Dataset", "name": "late"}]}
+    for obj in ex._walk(blob, ordered=True):
+        seen.append(obj)
+    assert len(seen) <= 20_000
+    assert mapped(ld_doc(blob), BASE, DATASET) == []  # the one Dataset sits past the budget: not reached, no hang
+
+
+def test_microdata_work_is_bounded_by_the_page_visit_budget():
+    items = "".join("<div itemscope itemtype='https://schema.org/Car'>" + "<div>" * 3 + "<b itemprop='name'>car</b>" + "</div>" * 3 + "</div>"
+                    for _ in range(3000))
+    doc = parse_html("<body>" + items + "</body>")
+    t0 = time.perf_counter()
+    recs = mapped(doc, BASE, CAR)
+    assert time.perf_counter() - t0 < 3
+    assert recs == [{"name": "car"}]  # equal records are one record
+
+
+def test_microdata_text_is_cut_and_a_chain_of_nested_items_is_followed_once():
+    deep = "<div itemscope itemtype='https://schema.org/Car'>" + "".join(
+        f"<div itemprop='p{i}' itemscope itemtype='https://schema.org/Thing'>" for i in range(150)) + "<i itemprop='name'>x</i>" + "</div>" * 151
+    recs = mapped(parse_html("<body>" + deep + "</body>"), BASE,
+                  {"structured": {"types": ["Car"], "map": {"n": "p0.p1.p2.p3.p4.p5.p6.p7"}}})
+    assert recs == []  # a path past 8 segments is not accepted; nothing is read from it
+    long_text = "<div itemscope itemtype='https://schema.org/Car'><p itemprop='name'>" + "word " * 5000 + "</p></div>"
+    [rec] = mapped(parse_html(long_text), BASE, {"structured": {"types": ["Car"], "map": {"n": "name"}}})
+    assert len(rec["n"]) == MAPPED_CAPS["value"]
+
+
+# -- the sandbox entry point --------------------------------------------------------------------------------------
+
+def test_extract_without_a_how_block_has_exactly_the_keys_it_always_had():
+    body = (SAMPLES / "dataset_jsonld.html").read_bytes()
+    assert "mapped" not in extract(body, BASE, "text/html")
+    assert "mapped" not in extract(body, BASE, "text/html", None)
+
+
+def test_extract_with_a_how_block_adds_mapped_and_keeps_every_other_key():
+    body = (SAMPLES / "dataset_jsonld.html").read_bytes()
+    plain, with_how = extract(body, BASE, "text/html"), extract(body, BASE, "text/html", DATASET)
+    assert with_how.pop("mapped")[0]["name"] == "Coastal sensor readings 2025"
+    assert with_how == plain
+    assert extract(b'{"a": 1}', BASE, "application/json", DATASET)["mapped"] == []
