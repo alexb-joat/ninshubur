@@ -511,6 +511,26 @@ def test_load_running_returns_only_running_orders(tmp_path):
     assert len(lines(tmp_path)) == 6
 
 
+def test_an_order_write_changes_only_its_own_files(tmp_path):
+    for name in ("config.yaml", "policy.yaml", "profiles.yaml", "sources.yaml"):
+        (tmp_path / name).write_text(f"# {name}\nbudgets: {{daily_bytes: 50000000}}\n")
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "fetch.jsonl").write_text('{"x": 1}\n')
+
+    def snapshot() -> dict[str, bytes]:
+        return {str(p.relative_to(tmp_path)): p.read_bytes() for p in sorted(tmp_path.rglob("*")) if p.is_file()}
+
+    before = snapshot()
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW)
+    after = snapshot()
+    changed = {k for k in set(before) | set(after) if before.get(k) != after.get(k)}
+    assert changed == {"logs/orders.jsonl", "backups/orders/2.yaml"}  # the order's file was made and then unmade by the two undos
+    assert all(after[k] == before[k] for k in before)                  # config, policy, profiles, sources and the fetch log: byte for byte
+
+
 # --- the schema an order registers (G29 applies unchanged) -------------------------------------------------------------
 @pytest.fixture
 def registered():
