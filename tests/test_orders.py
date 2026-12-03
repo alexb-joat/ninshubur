@@ -1,0 +1,353 @@
+"""Orders (ninshubur/orders.py): the file format of docs/design/orders/SPEC.md section 1, its checks (one test per rule,
+each showing the exact refusal), the write path with its backup, audit line and undo, and the schema an order registers.
+Fixtures are invented and sit on reserved example hosts."""
+from __future__ import annotations
+
+import copy
+import os
+
+import pytest
+import yaml
+
+from ninshubur import orders
+from ninshubur.orders import OrderError, parse
+
+COURSES = """\
+# written by `order apply`, never by hand-off or a run
+id: courses-ml
+title: Free machine-learning courses
+question: Which free online machine-learning courses start in the next three months?
+fields:
+  name:     {type: str, required: true}
+  provider: {type: str}
+  starts:   {type: date}
+  price:    {type: float}
+  language: {type: str}
+  url:      {type: url, required: true}
+where:
+  sites: [learn.alder.example, courses.birchwood.example]
+  search: ["free machine learning course"]
+  sources: []
+how:
+  structured:
+    types: [Course]
+    map: {name: name, provider: provider.name, starts: hasCourseInstance.startDate,
+          price: offers.price, language: inLanguage, url: url}
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 40
+  budget_share: 0.20
+  stop: {records: 200, days: 30}
+  look_again: 7d
+"""
+
+
+def dump(d: dict) -> str:
+    return yaml.safe_dump(d, sort_keys=False)
+
+
+def data() -> dict:
+    return yaml.safe_load(COURSES)
+
+
+def refusal(mutate, **kw) -> str:
+    """The refusal text for the example order after ``mutate`` changed its data."""
+    d = data()
+    mutate(d)
+    with pytest.raises(OrderError) as e:
+        parse(dump(d), **kw)
+    return str(e.value)
+
+
+# --- the example of the spec loads as written ---------------------------------------------------------------------
+def test_the_example_order_of_the_spec_loads():
+    o = parse(COURSES, file_id="courses-ml")
+    assert (o.id, o.state, o.title) == ("courses-ml", "draft", "Free machine-learning courses")
+    assert list(o.fields) == ["name", "provider", "starts", "price", "language", "url"]
+    assert o.required == ["name", "url"]
+    assert o.fields["price"] == {"type": "float"}
+    assert o.where == {"sites": ["learn.alder.example", "courses.birchwood.example"], "search": ["free machine learning course"],
+                       "sources": []}
+    assert o.how["structured"]["types"] == ["Course"] and o.how["structured"]["map"]["provider"] == "provider.name"
+    assert o.how["recipes"] == "off" and o.how["person_fields"] == "off"
+    assert o.much == {"pages_per_day": 40, "budget_share": 0.2, "stop": {"records": 200, "days": 30}, "look_again": "7d"}
+
+
+# --- one test per rule ----------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("bad", ["Courses", "co", "1courses", "courses_ml", "x" * 41, "courses ml", "", None, 7])
+def test_an_id_is_3_to_40_lower_case_characters_starting_with_a_letter(bad):
+    assert refusal(lambda d: d.update(id=bad)) == (
+        f"id {bad!r} must be 3 to 40 characters: a lower-case letter, then lower-case letters, digits or hyphens")
+
+
+def test_the_longest_and_the_shortest_id_pass():
+    for oid in ("abc", "a" + "b-1" * 13):
+        d = data()
+        d["id"] = oid
+        assert parse(dump(d)).id == oid
+    assert len("a" + "b-1" * 13) == 40
+
+
+def test_the_ids_of_the_two_bundled_orders_are_taken():
+    assert refusal(lambda d: d.update(id="hiring")) == "id 'hiring' is a bundled order made in code; choose another id"
+    assert refusal(lambda d: d.update(id="events")) == "id 'events' is a bundled order made in code; choose another id"
+
+
+def test_the_file_name_and_the_id_inside_must_agree():
+    assert refusal(lambda d: None, file_id="other-name") == "the file is named other-name.yaml but its id is 'courses-ml'"
+
+
+def test_a_field_count_of_zero_or_over_thirty_is_refused():
+    assert refusal(lambda d: d.update(fields={})) == "fields must list 1 to 30 fields, got 0"
+    assert refusal(lambda d: d.update(fields={f"f{i}": {"type": "str"} for i in range(31)})) == "fields must list 1 to 30 fields, got 31"
+    assert refusal(lambda d: d.update(fields=["name"])) == "fields must list 1 to 30 fields, got list"
+    d = data()
+    d["fields"] = {f"f{i}": {"type": "str"} for i in range(30)}
+    d["how"]["structured"]["map"] = {}
+    assert len(parse(dump(d)).fields) == 30
+
+
+def test_a_field_type_must_be_one_of_the_ten_the_schemas_know():
+    assert refusal(lambda d: d["fields"].update(price={"type": "money"})) == (
+        "field price: type 'money' is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+    assert refusal(lambda d: d["fields"].update(price={})) == (
+        "field price: type None is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+    d = data()
+    d["fields"] = {f"f{i}": {"type": t, **({"values": ["a"]} if t == "enum" else {})}
+                   for i, t in enumerate(["str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"])}
+    d["how"]["structured"]["map"] = {}
+    assert len(parse(dump(d)).fields) == 10
+
+
+def test_a_map_may_only_name_declared_fields():
+    # the required fields are marked on the fields themselves, so "required is inside the fields" holds by construction;
+    # what can still point outside the fields is the map, and a list of required names would be an unknown key
+    assert refusal(lambda d: d["how"]["structured"]["map"].update(salary="offers.price")) == (
+        "how.structured.map: 'salary' is not a declared field (fields: name, provider, starts, price, language, url)")
+    assert refusal(lambda d: d.update(required=["name"])) == (
+        "the order: unknown key 'required' (allowed: id, title, question, state, fields, where, how, much)")
+    assert refusal(lambda d: d["fields"]["name"].update(required="yes")) == "field name: required must be true or false, got 'yes'"
+
+
+@pytest.mark.parametrize("path", ["a.b.c.d.e.f.g", "", ".name", "a..b", "a b", 5])
+def test_a_map_path_is_a_dotted_name_of_at_most_six_parts(path):
+    assert refusal(lambda d: d["how"]["structured"]["map"].update(name=path)) == (
+        f"how.structured.map.name: {path!r} must be a dotted name of 1 to 6 parts such as offers.price")
+
+
+def test_a_map_path_of_six_parts_passes():
+    d = data()
+    d["how"]["structured"]["map"]["name"] = "a.b.c.d.e.f"
+    assert parse(dump(d)).how["structured"]["map"]["name"] == "a.b.c.d.e.f"
+
+
+def test_person_fields_on_is_refused_as_not_built_yet():
+    assert refusal(lambda d: d["how"].update(person_fields=True)) == "how.person_fields: on is not built yet; leave it off"
+    assert refusal(lambda d: d["how"].update(person_fields="on")) == "how.person_fields: on is not built yet; leave it off"
+    assert refusal(lambda d: d["how"].update(person_fields="maybe")) == (
+        "how.person_fields must be off (it is not built yet), got 'maybe'")
+
+
+def test_recipes_on_is_refused_as_not_built_yet():
+    assert refusal(lambda d: d["how"].update(recipes=True)) == "how.recipes: on is not built yet; leave it off"
+    assert "recipes: off" in COURSES and parse(COURSES).how["recipes"] == "off"  # YAML reads a bare off as false: still off
+
+
+@pytest.mark.parametrize("n", [0, -5, 241, 10_000, 40.5, True, "40", None])
+def test_pages_per_day_stays_inside_the_explorers_ceiling(n):
+    assert refusal(lambda d: d["much"].update(pages_per_day=n)) == (
+        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), "
+        f"got {n!r}")
+
+
+def test_pages_per_day_of_one_and_of_the_ceiling_pass_and_the_ceiling_is_the_explorers_own():
+    for n in (1, 240):
+        d = data()
+        d["much"]["pages_per_day"] = n
+        assert parse(dump(d)).much["pages_per_day"] == n
+    from ninshubur import score
+    assert orders.MAX_PAGES_PER_DAY == score.PAGES_PER_RUN * 24
+
+
+@pytest.mark.parametrize("share", [0, 0.0, -0.1, 1.01, 2, True, "0.2", None, float("nan"), float("inf")])
+def test_budget_share_is_above_zero_and_at_most_one(share):
+    assert refusal(lambda d: d["much"].update(budget_share=share)) == (
+        f"much.budget_share must be above 0 and at most 1 (a share of the daily byte budget), got {share!r}")
+
+
+def test_budget_share_of_one_and_of_a_sliver_pass():
+    for s in (1, 1.0, 0.001):
+        d = data()
+        d["much"]["budget_share"] = s
+        assert parse(dump(d)).much["budget_share"] == float(s)
+
+
+@pytest.mark.parametrize("state", ["Running", "stop", "", 3, None])
+def test_a_state_key_is_one_of_five(state):
+    assert refusal(lambda d: d.update(state=state)) == f"state {state!r} must be one of draft, running, paused, done, stopped"
+
+
+def test_all_five_states_pass_and_no_state_means_draft():
+    for s in orders.STATES:
+        d = data()
+        d["state"] = s
+        assert parse(dump(d)).state == s
+    assert parse(COURSES).state == "draft"
+
+
+# --- the rest of the shape ----------------------------------------------------------------------------------------
+def test_an_unknown_key_is_refused_wherever_it_is():
+    assert refusal(lambda d: d.update(colour="red")) == (
+        "the order: unknown key 'colour' (allowed: id, title, question, state, fields, where, how, much)")
+    assert refusal(lambda d: d["much"].update(burst=5)) == (
+        "much: unknown key 'burst' (allowed: pages_per_day, budget_share, stop, look_again)")
+    assert refusal(lambda d: d["where"].update(proxy="x")) == "where: unknown key 'proxy' (allowed: sites, search, sources)"
+    assert refusal(lambda d: d["how"].update(code="x")) == "how: unknown key 'code' (allowed: structured, recipes, person_fields)"
+    assert refusal(lambda d: d["fields"]["name"].update(path="x")) == (
+        "field name: unknown key 'path' (allowed: type, required, values, max, max_items)")
+
+
+def test_string_and_list_sizes_are_capped_by_what_the_order_may_ask():
+    assert refusal(lambda d: d["fields"].update(name={"type": "str", "max": 501})) == (
+        "field name: max must be a whole number from 1 to 500, got 501")
+    assert refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max_items": 21})) == (
+        "field tags: max_items must be a whole number from 1 to 20, got 21")
+    assert refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max": 201})) == (
+        "field tags: max must be a whole number from 1 to 200, got 201")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "max": 5})) == (
+        "field price: max belongs to types str and list_str only")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "max_items": 5})) == (
+        "field price: max_items belongs to type list_str only")
+    assert refusal(lambda d: d["fields"].update(price={"type": "float", "values": ["a"]})) == (
+        "field price: values belongs to type enum only")
+    assert refusal(lambda d: d["fields"].update(kind={"type": "enum"})) == (
+        "field kind: an enum needs values: 1 to 20 different texts of 1 to 40 characters")
+
+
+def test_a_site_is_a_public_host_or_an_https_url():
+    assert parse(dump({**data(), "where": {"sites": ["https://learn.alder.example/courses"]}})).where["sites"] == [
+        "https://learn.alder.example/courses"]
+    for bad, code in [("127.0.0.1", "url_ip_literal"), ("http://learn.alder.example/", "not_a_host_or_https_url"),
+                      ("learn.alder.example/path", "not_a_host_or_https_url"), ("localhost", "url_single_label"),
+                      ("https://user@learn.alder.example/", "url_userinfo")]:
+        assert refusal(lambda d, bad=bad: d["where"].update(sites=[bad])) == (
+            f"where.sites: {bad!r} is not a public host name or https URL ({code})")
+    assert refusal(lambda d: d["where"].update(sites=[f"s{i}.alder.example" for i in range(31)])) == "where.sites lists 31; at most 30"
+
+
+def test_search_terms_and_sources_are_checked():
+    assert refusal(lambda d: d["where"].update(search=["x" * 101])) == "where.search must list texts of 1 to 100 characters on one line"
+    assert refusal(lambda d: d["where"].update(search=["a"] * 11)) == "where.search lists 11; at most 10"
+    assert refusal(lambda d: d["where"].update(sources=["bad id"])) == (
+        "where.sources must list source ids (letters, digits, dots, hyphens, underscores)")
+
+
+def test_the_stop_rule_and_look_again_are_checked():
+    assert refusal(lambda d: d["much"]["stop"].update(records=0)) == "much.stop.records must be a whole number from 1 to 1,000,000, got 0"
+    assert refusal(lambda d: d["much"]["stop"].update(days=4000)) == "much.stop.days must be a whole number from 1 to 3,650, got 4000"
+    assert refusal(lambda d: d["much"]["stop"].update(weeks=2)) == "much.stop: unknown key 'weeks' (allowed: records, days)"
+    for bad in ("0d", "7", "7w", "400d", "d", 7):
+        assert refusal(lambda d, bad=bad: d["much"].update(look_again=bad)) == (
+            f"much.look_again must be a number of hours or days such as 12h or 7d (at most 365d), got {bad!r}")
+    d = data()
+    del d["much"]["stop"], d["much"]["look_again"]
+    o = parse(dump(d))
+    assert o.much["stop"] is None and o.much["look_again"] == "7d"
+
+
+def test_structured_types_are_named_like_schema_org_types():
+    assert refusal(lambda d: d["how"]["structured"].update(types=[])) == (
+        "how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
+    assert refusal(lambda d: d["how"]["structured"].update(types=["bad type"])) == (
+        "how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
+
+
+def test_title_and_question_are_required_text():
+    assert refusal(lambda d: d.pop("title")) == "title must be text of 1 to 120 characters, got nothing"
+    assert refusal(lambda d: d.update(question="  ")) == "question must be text of 1 to 500 characters without control characters"
+    assert refusal(lambda d: d.update(question="x" * 501)) == "question must be text of 1 to 500 characters without control characters"
+    assert refusal(lambda d: d.update(title="a\x00b")) == "title must be text of 1 to 120 characters without control characters"
+
+
+def test_much_must_be_there():
+    assert refusal(lambda d: d.pop("much")) == (
+        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), got None")
+
+
+# --- the file itself ------------------------------------------------------------------------------------------------
+def test_a_yaml_alias_a_repeated_key_and_a_non_mapping_are_refused():
+    aliased = COURSES.replace("search: [\"free machine learning course\"]", "search: &s [\"free machine learning course\"]").replace(
+        "sources: []", "sources: *s")
+    with pytest.raises(OrderError, match=r"the file uses a YAML alias"):
+        parse(aliased)
+    with pytest.raises(OrderError, match=r"is written twice"):
+        parse(COURSES + "title: again\n")
+    with pytest.raises(OrderError, match=r"the file must be a mapping of keys, got list"):
+        parse("- a\n- b\n")
+    with pytest.raises(OrderError, match=r"the file is not valid YAML \(line 2\)"):
+        parse("id: [unclosed\n")
+    with pytest.raises(OrderError, match=r"the file must be a mapping of keys, got nothing"):
+        parse("")
+
+
+def test_a_python_object_tag_is_refused_not_run():
+    with pytest.raises(OrderError, match=r"not valid YAML"):
+        parse(COURSES.replace("title: Free machine-learning courses", "title: !!python/object/apply:os.getcwd []"))
+
+
+def test_a_file_over_64_kb_is_refused():
+    with pytest.raises(OrderError, match=r"the file is over 65,536 bytes"):
+        parse(COURSES + "# " + "x" * 70_000 + "\n")
+
+
+# --- the folder ----------------------------------------------------------------------------------------------------
+def put(home, oid: str, text: str) -> None:
+    (home / "orders").mkdir(parents=True, exist_ok=True)
+    (home / "orders" / f"{oid}.yaml").write_text(text, encoding="utf-8")
+
+
+def test_load_reads_the_file_named_for_the_id(tmp_path):
+    put(tmp_path, "courses-ml", COURSES)
+    assert orders.load(tmp_path, "courses-ml").title == "Free machine-learning courses"
+    with pytest.raises(OrderError, match=r"courses-nope.yaml cannot be opened"):
+        orders.load(tmp_path, "courses-nope")
+
+
+def test_an_id_that_escapes_the_folder_is_refused_before_any_path_is_made(tmp_path):
+    for bad in ("../x", "a/b", "..", "/etc/passwd"):
+        with pytest.raises(OrderError, match=r"must be 3 to 40 characters"):
+            orders.path_for(tmp_path, bad)
+
+
+def test_a_link_a_pipe_and_a_big_file_are_never_read(tmp_path):
+    (tmp_path / "orders").mkdir()
+    real = tmp_path / "real.yaml"
+    real.write_text(COURSES)
+    os.symlink(real, tmp_path / "orders" / "linked-one.yaml")
+    with pytest.raises(OrderError, match=r"linked-one.yaml cannot be opened"):
+        orders.load(tmp_path, "linked-one")
+    os.mkfifo(tmp_path / "orders" / "piped-one.yaml")
+    with pytest.raises(OrderError, match=r"piped-one.yaml is not a regular file"):
+        orders.load(tmp_path, "piped-one")
+    put(tmp_path, "big-one", COURSES + "# " + "x" * 70_000)
+    with pytest.raises(OrderError, match=r"big-one.yaml is over 65,536 bytes"):
+        orders.load(tmp_path, "big-one")
+
+
+def test_load_all_lists_the_good_and_names_the_refused_without_hiding_the_good(tmp_path):
+    put(tmp_path, "courses-ml", COURSES)
+    put(tmp_path, "broken-one", COURSES.replace("id: courses-ml", "id: broken-one").replace("40", "400"))
+    put(tmp_path, "wrong-name", COURSES)
+    good, bad = orders.load_all(tmp_path)
+    assert [o.id for o in good] == ["courses-ml"]
+    assert set(bad) == {"broken-one.yaml", "wrong-name.yaml"}
+    assert "pages_per_day" in bad["broken-one.yaml"] and "wrong-name.yaml but its id is 'courses-ml'" in bad["wrong-name.yaml"]
+    assert orders.load_all(tmp_path / "nowhere") == ([], {})
+
+
+def test_the_parsed_order_does_not_share_state_with_its_input():
+    d = data()
+    before = copy.deepcopy(d)
+    parse(dump(d))
+    assert d == before

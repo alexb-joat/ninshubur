@@ -255,6 +255,11 @@ def get_schema(schema_id: str) -> dict:
 
 _TYPES = {"str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"}
 
+# What an order (orders.py) may ask of one of its fields. A field that gives no size gets the default; one that asks for
+# more than the limit is refused when the order is loaded, so a long string or list can never get through by being declared.
+ORDER_LIMITS = {"str_default": 200, "str_max": 500, "list_default": 10, "list_max": 20, "item_default": 100, "item_max": 200,
+                "enum_values": 20, "enum_value_len": 40}
+
 
 def validate_schema(schema_id: str, s: dict) -> None:
     if not isinstance(s.get("fields"), dict) or not s["fields"]:
