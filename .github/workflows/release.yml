@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # the grade check compares with the previous tag
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
@@ -34,6 +35,8 @@ jobs:
           package = re.search(r'^__version__ = "([^"]+)"', open("ninshubur/__init__.py").read(), re.M).group(1)
           assert tag == f"v{project}" == f"v{package}", f"tag {tag}, pyproject {project}, ninshubur.__version__ {package}"
           EOF
+      - name: The version number fits the changelog (RELEASING.md)
+        run: python scripts/release_grade.py --tag "$GITHUB_REF_NAME"
       - name: "Build sdist and wheel (no build isolation, so nothing is fetched unpinned)"
         run: python -m build --no-isolation
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

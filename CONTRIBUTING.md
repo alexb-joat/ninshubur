@@ -44,6 +44,10 @@ that proves no follow-up URL comes from content. `ninshubur sources test NAME` m
 - **Secrets** live in environment variables named by the config, never in files or tests.
 - **Security issues** go to the Security tab, not public issues.
 
+## Releasing (maintainer)
+
+When a release is made, which number it gets and the steps are in [RELEASING.md](RELEASING.md). `scripts/release_grade.py` checks the number against the changelog, and the release workflow runs it on every tag.
+
 ## Style
 
 Small functions, type hints, plain names. Match the code around you.

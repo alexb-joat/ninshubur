@@ -2,7 +2,7 @@
 
 Everything notable that changes for a person who uses or runs Ninshubur, written in plain words. The layout follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The release session turns `Unreleased` into the version
-heading and its date.
+heading and its date, and states the grade on its first line ([RELEASING.md](RELEASING.md)).
 
 ## Unreleased
 
