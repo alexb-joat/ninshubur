@@ -51,6 +51,10 @@ BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
 HARMLESS_ENV = frozenset({"PWD", "LC_CTYPE"})
 RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})
 TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
+# What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
+# are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
+MAPPED_CHECK = {"records": 50, "keys": 40, "name": 40, "value": 500, "items": 20}
+MAX_HEADER = 4096  # the bytes the sandbox reads for its request line (``extract.MAX_HEADER``, kept equal by a test)
 
 
 class SandboxError(Exception):
@@ -163,9 +167,20 @@ class Sandbox:
             raise SandboxError("sandbox_unavailable", tail[0][:200] + " (unprivileged user namespaces may be off)")
         raise SandboxError("parser_crashed", f"exit {rc}: {tail[0][:200]}")
 
-    def parse(self, body: bytes, url: str, content_type: str) -> dict:
-        header = json.dumps({"url": url, "content_type": content_type, "max_bytes": len(body)}).encode()
-        return check_output(self.run(BOOT, header + b"\n" + body), self.limits.max_output)
+    def parse(self, body: bytes, url: str, content_type: str, how: dict | None = None) -> dict:
+        """The page's answer, checked. ``how`` is an order's ``how`` block: only then does the answer carry ``mapped`` (and
+        only then does ``check_output`` accept it). The header is one line the sandbox reads up to ``MAX_HEADER`` bytes of,
+        so a ``how`` that would not fit is refused here, before anything starts."""
+        head = {"url": url, "content_type": content_type, "max_bytes": len(body)}
+        if how is not None:
+            head["how"] = how
+        try:
+            header = json.dumps(head).encode()
+        except (TypeError, ValueError):
+            raise SandboxError("how_too_large", "the order's how block is not plain JSON") from None
+        if len(header) + 1 > MAX_HEADER:  # the newline that ends it counts: the sandbox reads at most MAX_HEADER bytes
+            raise SandboxError("how_too_large", f"the request line is {len(header) + 1:,} bytes; the sandbox reads {MAX_HEADER:,}")
+        return check_output(self.run(BOOT, header + b"\n" + body), self.limits.max_output, mapped=how is not None)
 
     def self_test(self, paths: list[Path]) -> dict:
         """Prove the fences, with a control: the same probe runs inside the sandbox and as a plain child process.
@@ -275,8 +290,30 @@ def _str(v, cap: int, where: str) -> str:
     return v
 
 
-def check_output(raw: bytes, max_output: int) -> dict:
-    """The sandbox's answer, re-checked field by field: exact keys, types and caps. Anything else is refused."""
+def _check_mapped(m) -> None:
+    c = MAPPED_CHECK
+    if not isinstance(m, list) or len(m) > c["records"]:
+        raise SandboxError("parser_output_invalid", f"mapped is not a list of at most {c['records']}")
+    for r in m:
+        if not isinstance(r, dict) or len(r) > c["keys"]:
+            raise SandboxError("parser_output_invalid", f"a mapped record is not a mapping of at most {c['keys']} keys")
+        for k, v in r.items():
+            _str(k, c["name"], "a mapped key")
+            if not k:
+                raise SandboxError("parser_output_invalid", "a mapped key is empty")
+            if isinstance(v, list):
+                if len(v) > c["items"]:
+                    raise SandboxError("parser_output_invalid", f"a mapped list has more than {c['items']} items")
+                for x in v:
+                    _str(x, c["value"], "a mapped value")
+            else:
+                _str(v, c["value"], "a mapped value")
+
+
+def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
+    """The sandbox's answer, re-checked field by field: exact keys, types and caps. Anything else is refused. ``mapped``
+    says the call carried an order's ``how`` block: only then must the answer have a ``mapped`` key (and then it must be
+    well formed); otherwise that key is one more the answer may not have."""
     if len(raw) > max_output:
         raise SandboxError("parser_output_too_large", f"{len(raw):,} bytes")
     try:
@@ -284,6 +321,8 @@ def check_output(raw: bytes, max_output: int) -> dict:
     except (ValueError, RecursionError) as e:
         raise SandboxError("parser_output_invalid", f"not JSON: {type(e).__name__}") from None
     want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes"}
+    if mapped:
+        want.add("mapped")
     if not isinstance(o, dict) or set(o) != want or o["v"] != 1:
         raise SandboxError("parser_output_invalid", "unexpected keys or version")
     for k, cap in TEXT_CAPS.items():
@@ -303,6 +342,8 @@ def check_output(raw: bytes, max_output: int) -> dict:
             raise SandboxError("parser_output_invalid", "a record has unexpected keys or type")
         for k, cap in RECORD_CAPS.items():
             _str(r[k], cap, f"record {k}")
+    if mapped:
+        _check_mapped(o["mapped"])
     for k in ("hidden_links", "nodes"):
         if type(o[k]) is not int or o[k] < 0:
             raise SandboxError("parser_output_invalid", f"{k} is not a count")
