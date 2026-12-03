@@ -8,6 +8,7 @@ heading and its date.
 
 ### Added
 
+- The explorer can read the fields an order maps out of a page (JSON-LD and microdata, dotted paths, never a Person), and a queued URL or candidate can carry an order id; nothing uses either yet, and a database made before keeps every row.
 - `ninshubur score --days N` prints pages read, days worked, requests lost by cause with a Wilson 95% interval, URLs waiting, records per 100 pages and uptime, each with its n, and stores one row a day in `score/daily.jsonl`; `ninshubur score --losses [--json]` ranks the causes of loss by what they cost in pages.
 - `ninshubur uptime-backfill` (preview; `--write` keeps it) rebuilds the explorer's hourly history before its first heartbeat from the pages it read, in `logs/beats-reconstructed/`; `ninshubur uptime` prints it on its own line marked reconstructed, apart from the real count, with its lost cycles as an upper bound (sleep cannot be known).
 - `ninshubur health` says `ok`, `degraded` or `stopped` with a reason and since-when for each of five stand-still rules (a STOP file, no explorer page for 3 awake hours with URLs waiting, a source overdue by two intervals, hand-off files unread, a lock past its lease), and exits 0, 1 or 2. `/healthz` keeps `ok`, `name` and `version` and gains `state`, `since` and `why` (at most 5 rows, no page text, no URL), and the page shows a banner for `degraded` and `stopped`.
