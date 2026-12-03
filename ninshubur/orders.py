@@ -30,14 +30,14 @@ from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
 from .profilewrites import _next_id, _private_write, history, sha
-from .schemas import _TYPES, ORDER_LIMITS
+from .schemas import _TYPES, ORDER_ID, ORDER_LIMITS, register_order
 from .settings import _append_audit
 
 ORDERS_DIR = "orders"
 AUDIT = "logs/orders.jsonl"
 BACKUPS = "backups/orders"
 LOCK = "orders.lock"
-ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
+ID = ORDER_ID
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
 PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")
@@ -368,6 +368,12 @@ def load_running(home: Path) -> list[Order]:
     return [o for o in load_all(home)[0] if o.state == "running"]
 
 
+def register(order: Order) -> str:
+    """Register the schema ``order.<id>.v1`` of this order (schemas.register_order) and return its id, so a record of the
+    order goes through the same projection as any adapter's: only the declared fields stay, each capped and checked."""
+    return register_order(order.id, order.fields)
+
+
 # --- writing ----------------------------------------------------------------------------------------
 class Busy(Exception):
     """Another order write holds the lock file. The message is the lock file's path."""
@@ -568,7 +574,7 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
 
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "exclusive", "load", "load_all", "load_running", "parse", "path_for", "preview", "read_audit", "read_file", "render",
-           "undo"]
+           "exclusive", "load", "load_all", "load_running", "parse", "path_for", "preview", "read_audit", "read_file", "register",
+           "render", "undo"]
 
 

@@ -10,7 +10,7 @@ import os
 import pytest
 import yaml
 
-from ninshubur import orders
+from ninshubur import orders, schemas
 from ninshubur.orders import OrderError, parse
 from tests.conftest import NOW
 
@@ -509,6 +509,77 @@ def test_load_running_returns_only_running_orders(tmp_path):
     (tmp_path / "orders" / "junk-one.yaml").write_text("id: junk-one\nstate: running\n")  # refused, so never "running"
     assert [o.id for o in orders.load_running(tmp_path)] == ["run-one", "run-two"]
     assert len(lines(tmp_path)) == 6
+
+
+# --- the schema an order registers (G29 applies unchanged) -------------------------------------------------------------
+@pytest.fixture
+def registered():
+    o = parse(COURSES)
+    sid = orders.register(o)
+    yield sid
+    schemas.unregister_order(o.id)
+
+
+def test_an_order_registers_order_id_v1_and_the_registry_still_loads(registered):
+    assert registered == "order.courses-ml.v1"
+    assert registered in schemas.check_registry()
+    s = schemas.get_schema(registered)
+    assert s["required"] == ["name", "url"] and s["max_items"] == 1
+    assert s["fields"]["name"] == {"type": "str", "max": 200, "text": True}
+    assert s["fields"]["price"] == {"type": "float"} and s["fields"]["starts"] == {"type": "date"}
+    schemas.unregister_order("courses-ml")
+    assert registered not in schemas.SCHEMAS
+    schemas.unregister_order("courses-ml")  # twice is fine
+
+
+def test_an_undeclared_key_is_dropped_by_the_projection(registered):
+    rec = {"name": "Intro to ML", "url": "https://learn.alder.example/ml", "price": "0", "salary": "999", "email": "a@b.example",
+           "_taint": ["x"]}
+    p = schemas.project(rec, schemas.get_schema(registered), NOW)
+    assert len(p.rows) == 1
+    row = p.rows[0]
+    assert set(row) == {"name", "url", "price", "_taint", "_severity"}
+    assert row["price"] == 0.0 and row["_taint"] == ()   # a key the order does not declare, and a forged taint field, never get in
+
+
+def test_a_long_string_and_a_long_list_are_capped(registered):
+    rec = {"name": "n" * 5000, "url": "https://learn.alder.example/ml", "language": "l" * 900}
+    row = schemas.project(rec, schemas.get_schema(registered), NOW).rows[0]
+    assert len(row["name"]) == 200 and len(row["language"]) == 200
+    d = data()
+    d["fields"]["tags"] = {"type": "list_str"}
+    d["fields"]["notes"] = {"type": "str", "max": 500}
+    d["fields"]["short"] = {"type": "list_str", "max": 5, "max_items": 2}
+    o = parse(dump(d))
+    sid = orders.register(o)
+    try:
+        row = schemas.project({"name": "x", "url": "https://learn.alder.example/ml", "tags": [f"t{i}" * 40 for i in range(50)],
+                               "notes": "z" * 9000, "short": ["abcdefgh", "b", "c"]}, schemas.get_schema(sid), NOW).rows[0]
+    finally:
+        schemas.unregister_order(o.id)
+    assert len(row["tags"]) == 10 and all(len(t) <= 100 for t in row["tags"])
+    assert len(row["notes"]) == 500
+    assert row["short"] == ["abcde", "b"]
+
+
+def test_a_record_without_a_required_field_is_dropped_and_a_bad_value_is_not_coerced(registered):
+    s = schemas.get_schema(registered)
+    for rec in ({"url": "https://learn.alder.example/ml"}, {"name": "ok", "url": "http://127.0.0.1/x"}):
+        p = schemas.project(rec, s, NOW)
+        assert p.rows == [] and p.dropped_rows == 1
+    assert schemas.project([{"name": "a", "url": "https://learn.alder.example/a"}] * 2, s, NOW).findings[0].code == "too_many_items"
+    row = schemas.project({"name": "ok", "url": "https://learn.alder.example/ml", "price": "free", "starts": "someday"}, s, NOW).rows[0]
+    assert "price" not in row and "starts" not in row
+
+
+def test_an_order_cannot_register_over_an_adapters_schema_or_with_a_bad_id():
+    before = dict(schemas.SCHEMAS)
+    for bad in ("provider_model.v1", "../x", "Bad", "ab", "x" * 41, None):
+        with pytest.raises(schemas.SchemaError):
+            schemas.register_order(bad, {"name": {"type": "str"}})
+    assert schemas.SCHEMAS == before
+    schemas.unregister_order("provider_model.v1")
+    assert schemas.SCHEMAS == before
 
 
 def test_the_audit_file_has_exactly_one_line_per_write(tmp_path):
