@@ -53,7 +53,7 @@ RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})
 TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
 # What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
 # are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
-MAPPED_CHECK = {"records": 50, "keys": 40, "name": 40, "value": 500, "items": 20}
+MAPPED_CHECK = {"records": 50, "keys": 40, "name": 40, "value": 500, "items": 20, "notes": 4}
 MAX_HEADER = 4096  # the bytes the sandbox reads for its request line (``extract.MAX_HEADER``, kept equal by a test)
 
 
@@ -322,7 +322,7 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
         raise SandboxError("parser_output_invalid", f"not JSON: {type(e).__name__}") from None
     want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes"}
     if mapped:
-        want.add("mapped")
+        want |= {"mapped", "mapped_notes"}
     if not isinstance(o, dict) or set(o) != want or o["v"] != 1:
         raise SandboxError("parser_output_invalid", "unexpected keys or version")
     for k, cap in TEXT_CAPS.items():
@@ -344,6 +344,10 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
             _str(r[k], cap, f"record {k}")
     if mapped:
         _check_mapped(o["mapped"])
+        if not isinstance(o["mapped_notes"], list) or len(o["mapped_notes"]) > MAPPED_CHECK["notes"]:
+            raise SandboxError("parser_output_invalid", f"mapped_notes is not a list of at most {MAPPED_CHECK['notes']}")
+        for t in o["mapped_notes"]:
+            _str(t, 300, "a mapped note")
     for k in ("hidden_links", "nodes"):
         if type(o[k]) is not int or o[k] < 0:
             raise SandboxError("parser_output_invalid", f"{k} is not a count")

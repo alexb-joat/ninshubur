@@ -30,17 +30,18 @@ def _bwrap_works() -> bool:
 needs_bwrap = pytest.mark.skipif(not _bwrap_works(), reason="bubblewrap can't run here")
 
 
-def answer(mapped=None, *, with_key: bool = True) -> bytes:
+def answer(mapped=None, *, with_key: bool = True, notes=None) -> bytes:
     o = extract(b"<html><head><title>T</title></head><body><a href='/a'>a</a></body></html>", BASE, "text/html")
     if with_key:
         o["mapped"] = [] if mapped is None else mapped
+        o["mapped_notes"] = [] if notes is None else notes
     return json.dumps(o).encode()
 
 
 def test_the_numbers_here_are_the_sandbox_numbers():
     c = extract_mod.MAPPED_CAPS
-    assert MAPPED_CHECK == {"records": extract_mod.MAX_RECORDS, "keys": c["fields"], "name": c["name"],
-                            "value": c["value"], "items": c["items"]}
+    assert {k: v for k, v in MAPPED_CHECK.items() if k != "notes"} == {
+        "records": extract_mod.MAX_RECORDS, "keys": c["fields"], "name": c["name"], "value": c["value"], "items": c["items"]}
     assert MAX_HEADER == extract_mod.MAX_HEADER
 
 
@@ -63,6 +64,14 @@ def test_without_the_key_the_answer_is_today_s_byte_for_byte():
     raw = answer(with_key=False)
     assert check_output(raw, MAX) == json.loads(raw)
     assert "mapped" not in check_output(raw, MAX)
+
+
+@pytest.mark.parametrize("bad", ["a note", [1], ["x" * 301], ["a"] * (MAPPED_CHECK["notes"] + 1), {"a": "b"}])
+def test_the_notes_are_a_short_list_of_short_strings(bad):
+    with pytest.raises(SandboxError) as e:
+        check_output(answer([], notes=bad), MAX, mapped=True)
+    assert e.value.code == "parser_output_invalid"
+    assert check_output(answer([], notes=["2 mapped record(s) dropped"]), MAX, mapped=True)["mapped_notes"]
 
 
 def test_mapped_is_accepted_when_asked_for():
@@ -145,7 +154,7 @@ def test_the_real_sandbox_gives_mapped_records_when_asked_and_today_s_answer_whe
     plain = sb.parse(body, BASE, "text/html")
     asked = sb.parse(body, BASE, "text/html", how=HOW)
     assert "mapped" not in plain and plain == extract(body, BASE, "text/html")
-    assert {k: v for k, v in asked.items() if k != "mapped"} == plain
+    assert {k: v for k, v in asked.items() if k not in ("mapped", "mapped_notes")} == plain
     assert [m["name"] for m in asked["mapped"]] == ["Coastal sensor readings 2025", "Glacier outlines 2020"]
     assert asked["mapped"][0]["url"] == "https://shelf.example/datasets/coastal-2025"
 
