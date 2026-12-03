@@ -14,19 +14,29 @@ page quota can only be a share inside the explorer's own ceiling (``MAX_PAGES_PE
 """
 from __future__ import annotations
 
+import contextlib
+import difflib
 import os
 import re
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from . import lockfile
+from .home import data_home
+from .logs import now_iso, read_jsonl
 from .policy import check_url
+from .profilewrites import _next_id, _private_write, history, sha
 from .schemas import _TYPES, ORDER_LIMITS
+from .settings import _append_audit
 
 ORDERS_DIR = "orders"
+AUDIT = "logs/orders.jsonl"
+BACKUPS = "backups/orders"
+LOCK = "orders.lock"
 ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
@@ -358,5 +368,207 @@ def load_running(home: Path) -> list[Order]:
     return [o for o in load_all(home)[0] if o.state == "running"]
 
 
-__all__ = ["MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Order", "OrderError", "load", "load_all", "load_running", "parse",
-           "path_for", "read_file"]
+# --- writing ----------------------------------------------------------------------------------------
+class Busy(Exception):
+    """Another order write holds the lock file. The message is the lock file's path."""
+
+
+class _Bare(str):
+    """``off`` or ``on`` written bare, as the spec shows it (a plain string would be quoted; YAML reads it back as false)."""
+
+
+class _Dumper(yaml.SafeDumper):
+    def ignore_aliases(self, data: Any) -> bool:
+        return True
+
+
+_Dumper.add_representer(_Bare, lambda d, v: d.represent_scalar("tag:yaml.org,2002:bool", str(v)))
+HEADER = "# An order for Ninshubur: written by `ninshubur order apply`. See docs/design/orders/SPEC.md for the format.\n"
+
+
+def render(order: Order) -> str:
+    """The order as file text, laid out as section 1 of the spec shows it (fields and lists on one line each)."""
+    d = order.to_data()
+    d["how"] = {**d["how"], "recipes": _Bare("off"), "person_fields": _Bare("off")}
+    body = yaml.dump(d, Dumper=_Dumper, sort_keys=False, default_flow_style=None, allow_unicode=True, width=110)
+    return HEADER + body
+
+
+@dataclass
+class Outcome:
+    """What ``preview``, ``apply`` or ``undo`` found or did."""
+    code: int = 0                                      # 0 done or nothing to do, 1 the write failed, 2 refused or only previewed
+    refusals: list[str] = field(default_factory=list)  # one plain line each; nothing is written while there is one
+    path: Path | None = None                           # the order's file
+    diff: str = ""                                     # unified diff of the whole file, old -> new
+    before: str = ""                                   # SHA-256 of the file now ("" when there is none)
+    after: str = ""                                    # SHA-256 of the file after the change ("" when it will be gone)
+    nothing: bool = False                              # the file already holds exactly this
+    record: dict | None = None                         # the audit line written (None: nothing was written)
+    error: str = ""                                    # the write failed, and nothing was changed
+    target: int | None = None                          # undo: the apply that is (or would be) undone
+    order: Order | None = None
+    new_text: str = field(default="", repr=False)
+
+
+def exclusive(home: Path) -> contextlib.AbstractContextManager[None]:
+    """Hold ``orders.lock`` while a write reads the log, numbers its line and writes (lockfile.py). Raises Busy."""
+    return lockfile.held(home / LOCK, Busy)
+
+
+def read_audit(home: Path) -> list[dict]:
+    return [r for r in read_jsonl(home / AUDIT) if isinstance(r, dict)]
+
+
+def _current(p: Path) -> bytes | None:
+    return read_file(p) if os.path.lexists(p) else None
+
+
+def _diff(old: bytes | None, new: bytes | None, name: str, *, new_label: str = "after") -> str:
+    a = (old or b"").decode("utf-8", "replace").splitlines(keepends=True)
+    b = (new or b"").decode("utf-8", "replace").splitlines(keepends=True)
+    return "".join(difflib.unified_diff(a, b, fromfile=f"{name} (now)", tofile=f"{name} ({new_label})"))
+
+
+def _commit(home: Path, p: Path, new: bytes | None, keep: bytes | None, rec: dict) -> None:
+    """Write ``new`` beside ``p`` (None: the file is to go), keep ``keep`` as the backup of this apply, log ``rec``, then
+    rename into place. The line goes down before the rename, so a change never happens without its line; a rename that
+    fails is withdrawn by a ``failed`` line. Raises OSError."""
+    tmp = p.with_name(p.name + ".tmp")
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        if new is not None:
+            _private_write(tmp, new)
+        if keep is not None:
+            _private_write(home / BACKUPS / f"{rec['id']}.yaml", keep)
+        _append_audit(home / AUDIT, rec)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
+        if new is not None:
+            os.replace(tmp, p)
+        else:
+            p.unlink(missing_ok=True)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            _append_audit(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
+        raise
+
+
+def _preview(order: Order, home: Path, expect: str | None) -> tuple[Outcome, bytes | None]:
+    out = Outcome(code=2, order=order)
+    try:
+        out.path = p = path_for(home, order.id)
+        out.new_text = text = render(order)
+        if parse(text, file_id=order.id) != order:
+            out.refusals.append("the order does not read back the same as it is written; nothing is written")
+            return out, None
+        raw = _current(p)
+    except OrderError as e:
+        out.refusals.append(str(e))
+        return out, None
+    new = text.encode("utf-8")
+    out.before, out.after = (sha(raw) if raw is not None else ""), sha(new)
+    if expect is not None and expect != out.before:
+        out.refusals.append(f"{p.name} changed since you previewed it; preview again")
+    out.nothing = raw == new
+    out.diff = _diff(raw, new, p.name)
+    if out.nothing and not out.refusals:
+        out.code = 0
+    return out, raw
+
+
+def preview(order: Order, *, home: Path | None = None, expect: str | None = None) -> Outcome:
+    """What ``apply`` would do, and the diff of the file. Writes nothing."""
+    return _preview(order, home or data_home(), expect)[0]
+
+
+def apply(order: Order, *, home: Path | None = None, expect: str | None = None, now: float, note: str | None = None) -> Outcome:
+    """Write the order's file. ``expect`` is the SHA-256 the preview showed ("" for no file yet): if the file changed since,
+    nothing is written. The file it replaces is kept in ``backups/orders/<audit id>.yaml``, and one line goes to
+    ``logs/orders.jsonl``: id, time, event, order id, file name, the SHA-256 before and after, and the order's state. No
+    title, question or site is logged."""
+    home = home or data_home()
+    try:
+        with exclusive(home):
+            out, raw = _preview(order, home, expect)
+            if out.refusals or out.nothing or out.path is None:
+                return out
+            rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "apply", "order": order.id, "file": out.path.name,
+                   "state": order.state, "before": out.before or None, "after": out.after}
+            if note:
+                rec["note"] = "".join(c for c in note if c >= " " and c != "\x7f")[:200]
+            try:
+                _commit(home, out.path, out.new_text.encode("utf-8"), raw, rec)
+            except OSError as e:
+                out.code, out.error = 1, (f"could not write {out.path.name}, its backup or {AUDIT} "
+                                          f"({e.strerror or type(e).__name__}); nothing was changed")
+                return out
+            out.code, out.record = 0, rec
+            return out
+    except Busy as e:
+        return Outcome(code=2, order=order, refusals=[f"another order write is running ({e}); try again in a moment"])
+
+
+def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool = True, now: float) -> Outcome:
+    """Put back what the apply ``audit_id`` replaced (default: the latest apply not undone yet): the earlier bytes, or no
+    file if that apply made it. Refused if the file changed since that apply, or its backup is missing or altered."""
+    home = home or data_home()
+    out = Outcome(code=2)
+    try:
+        with exclusive(home):
+            acts, undone = history(read_audit(home))
+            pending = [r for r in acts if r["event"] == "apply" and r["id"] not in undone]
+            target = (next((r for r in pending if r["id"] == audit_id), None) if audit_id is not None
+                      else (pending[-1] if pending else None))
+            if target is None:
+                out.refusals.append(f"nothing to undo: change #{audit_id} is not logged in {AUDIT} or is already undone"
+                                    if audit_id is not None else f"nothing to undo: no order change is logged in {AUDIT}")
+                return out
+            out.target = target["id"]
+            try:
+                p = path_for(home, str(target.get("order")))
+                raw = _current(p)
+            except OrderError as e:
+                out.refusals.append(str(e))
+                return out
+            out.path, out.before = p, (sha(raw) if raw is not None else "")
+            if out.before != (target.get("after") or ""):
+                out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put "
+                                    "back; edit it by hand instead")
+                return out
+            keep: bytes | None = None
+            if target.get("before"):
+                try:
+                    keep = (home / BACKUPS / f"{target['id']}.yaml").read_bytes()
+                except OSError:
+                    out.refusals.append(f"the backup of change #{target['id']} is missing from {BACKUPS}; nothing can be put back")
+                    return out
+                if sha(keep) != target["before"]:
+                    out.refusals.append(f"the backup of change #{target['id']} does not match its logged hash; nothing is put back")
+                    return out
+            out.after = target.get("before") or ""
+            out.diff = _diff(raw, keep, p.name, new_label="after undo")
+            if not write:
+                return out
+            rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "undo", "undoes": target["id"],
+                   "order": target.get("order"), "file": p.name, "before": out.before or None, "after": out.after or None}
+            try:
+                _commit(home, p, keep, None, rec)
+            except OSError as e:
+                out.code, out.error = 1, f"could not write {p.name} or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed"
+                return out
+            out.code, out.record = 0, rec
+            return out
+    except Busy as e:
+        out.refusals.append(f"another order write is running ({e}); try again in a moment")
+        return out
+
+
+__all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
+           "exclusive", "load", "load_all", "load_running", "parse", "path_for", "preview", "read_audit", "read_file", "render",
+           "undo"]
+
+

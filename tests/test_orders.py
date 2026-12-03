@@ -4,6 +4,7 @@ Fixtures are invented and sit on reserved example hosts."""
 from __future__ import annotations
 
 import copy
+import json
 import os
 
 import pytest
@@ -11,6 +12,7 @@ import yaml
 
 from ninshubur import orders
 from ninshubur.orders import OrderError, parse
+from tests.conftest import NOW
 
 COURSES = """\
 # written by `order apply`, never by hand-off or a run
@@ -351,3 +353,170 @@ def test_the_parsed_order_does_not_share_state_with_its_input():
     before = copy.deepcopy(d)
     parse(dump(d))
     assert d == before
+
+
+# --- the write path -------------------------------------------------------------------------------------------------
+def lines(home) -> list[dict]:
+    p = home / "logs" / "orders.jsonl"
+    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
+
+
+def edited(**much) -> orders.Order:
+    d = data()
+    d["much"].update(much)
+    return parse(dump(d))
+
+
+def test_render_reads_back_as_the_same_order_and_looks_like_the_spec():
+    o = parse(COURSES)
+    text = orders.render(o)
+    assert parse(text, file_id="courses-ml") == o
+    assert "  name: {type: str, required: true}" in text and "  price: {type: float}" in text
+    assert "  sites: [learn.alder.example, courses.birchwood.example]" in text
+    assert "  recipes: off\n  person_fields: off\n" in text
+    assert text.splitlines()[0].startswith("# An order for Ninshubur")
+
+
+def test_apply_writes_the_file_one_audit_line_and_nothing_else(tmp_path):
+    o = parse(COURSES)
+    out = orders.preview(o, home=tmp_path)
+    assert out.code == 2 and not out.refusals and out.before == "" and "+id: courses-ml" in out.diff
+    assert not (tmp_path / "orders").exists() and not (tmp_path / "logs").exists()  # a preview writes nothing
+    out = orders.apply(o, home=tmp_path, expect="", now=NOW, note="first try")
+    assert out.code == 0 and out.record["id"] == 1
+    assert orders.load(tmp_path, "courses-ml") == o
+    got = lines(tmp_path)
+    assert len(got) == 1
+    assert got[0] == {"id": 1, "ts": got[0]["ts"], "event": "apply", "order": "courses-ml", "file": "courses-ml.yaml",
+                      "state": "draft", "before": None, "after": out.after, "note": "first try"}
+    assert "Free machine-learning" not in json.dumps(got) and "alder" not in json.dumps(got)  # no order text in the log
+    assert sorted(p.name for p in (tmp_path / "orders").iterdir()) == ["courses-ml.yaml"]  # no temp file left
+    if os.name == "posix":
+        assert (tmp_path / "orders" / "courses-ml.yaml").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_change_keeps_a_backup_and_one_line_each_and_the_same_order_again_writes_nothing(tmp_path):
+    first = parse(COURSES)
+    orders.apply(first, home=tmp_path, now=NOW)
+    assert orders.apply(first, home=tmp_path, now=NOW).nothing is True
+    assert len(lines(tmp_path)) == 1
+    second = edited(pages_per_day=60)
+    out = orders.apply(second, home=tmp_path, now=NOW)
+    assert out.code == 0 and out.record["id"] == 2 and out.record["before"] == orders.preview(first, home=tmp_path).after
+    assert "-  pages_per_day: 40" in out.diff and "+  pages_per_day: 60" in out.diff
+    assert orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 60
+    assert (tmp_path / "backups" / "orders" / "2.yaml").read_bytes() == orders.render(first).encode()
+    assert [r["id"] for r in lines(tmp_path)] == [1, 2]
+
+
+def test_undo_puts_back_the_earlier_file_and_undoing_a_new_file_removes_it(tmp_path):
+    first = parse(COURSES)
+    orders.apply(first, home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 0 and out.target == 2 and out.record["event"] == "undo" and out.record["undoes"] == 2
+    assert orders.load(tmp_path, "courses-ml") == first
+    out = orders.undo(home=tmp_path, now=NOW)  # the latest apply that is not undone is now #1: the order was new
+    assert out.code == 0 and out.target == 1
+    assert not (tmp_path / "orders" / "courses-ml.yaml").exists()
+    assert [(r["id"], r["event"]) for r in lines(tmp_path)] == [(1, "apply"), (2, "apply"), (3, "undo"), (4, "undo")]
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 2 and out.refusals == ["nothing to undo: no order change is logged in logs/orders.jsonl"]
+    assert orders.load_running(tmp_path) == []
+    orders.apply(first, home=tmp_path, now=NOW)  # written again after being undone: a fresh line, a fresh id
+    assert lines(tmp_path)[-1]["id"] == 5 and orders.load(tmp_path, "courses-ml") == first
+
+
+def test_undo_by_audit_id_and_the_preview_of_an_undo_writes_nothing(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    other = parse(COURSES.replace("courses-ml", "tools-rust"))
+    orders.apply(other, home=tmp_path, now=NOW)
+    seen = orders.undo(1, home=tmp_path, write=False, now=NOW)
+    assert seen.code == 2 and not seen.refusals and seen.target == 1 and "-id: courses-ml" in seen.diff and len(lines(tmp_path)) == 2
+    out = orders.undo(1, home=tmp_path, now=NOW)
+    assert out.code == 0 and not (tmp_path / "orders" / "courses-ml.yaml").exists() and orders.load(tmp_path, "tools-rust") == other
+    assert orders.undo(1, home=tmp_path, now=NOW).refusals == [
+        "nothing to undo: change #1 is not logged in logs/orders.jsonl or is already undone"]
+    assert orders.undo(9, home=tmp_path, now=NOW).code == 2
+
+
+def test_undo_is_refused_when_the_file_was_changed_by_hand_since(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    p = tmp_path / "orders" / "courses-ml.yaml"
+    p.write_text(p.read_text() + "# hand edit\n")
+    out = orders.undo(home=tmp_path, now=NOW)
+    assert out.code == 2 and out.refusals == ["courses-ml.yaml changed since change #2 (by hand or by another tool), so it is not put "
+                                              "back; edit it by hand instead"]
+    assert len(lines(tmp_path)) == 2
+
+
+def test_undo_is_refused_when_the_backup_is_gone_or_altered(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    b = tmp_path / "backups" / "orders" / "2.yaml"
+    b.write_text("id: tampered\n")
+    assert orders.undo(home=tmp_path, now=NOW).refusals == ["the backup of change #2 does not match its logged hash; nothing is put back"]
+    b.unlink()
+    assert orders.undo(home=tmp_path, now=NOW).refusals == [
+        "the backup of change #2 is missing from backups/orders; nothing can be put back"]
+    assert orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 60 and len(lines(tmp_path)) == 2
+
+
+def test_apply_with_a_stale_preview_writes_nothing(tmp_path):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    seen = orders.preview(edited(pages_per_day=60), home=tmp_path).before
+    p = tmp_path / "orders" / "courses-ml.yaml"
+    p.write_text(p.read_text() + "# hand edit\n")
+    out = orders.apply(edited(pages_per_day=60), home=tmp_path, expect=seen, now=NOW)
+    assert out.code == 2 and out.refusals == ["courses-ml.yaml changed since you previewed it; preview again"]
+    assert len(lines(tmp_path)) == 1 and orders.load(tmp_path, "courses-ml").much["pages_per_day"] == 40
+    assert orders.apply(parse(COURSES), home=tmp_path, expect="", now=NOW).refusals[0].startswith("courses-ml.yaml changed since")
+
+
+def test_a_failed_rename_is_withdrawn_by_a_failed_line_and_leaves_the_old_file(tmp_path, monkeypatch):
+    orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+    before = (tmp_path / "orders" / "courses-ml.yaml").read_bytes()
+
+    def boom(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(orders.os, "replace", boom)
+    out = orders.apply(edited(pages_per_day=60), home=tmp_path, now=NOW)
+    assert out.code == 1 and "nothing was changed" in out.error and out.record is None
+    assert (tmp_path / "orders" / "courses-ml.yaml").read_bytes() == before
+    assert [p.name for p in (tmp_path / "orders").iterdir()] == ["courses-ml.yaml"]
+    assert lines(tmp_path)[-1] == {"id": 2, "ts": lines(tmp_path)[-1]["ts"], "event": "failed", "of": "apply"}
+    monkeypatch.undo()
+    assert orders.undo(home=tmp_path, now=NOW).target == 1  # the failed line is not a change: the first apply is the latest
+
+
+def test_a_write_holding_the_lock_makes_a_second_one_wait_with_a_plain_refusal(tmp_path):
+    with orders.exclusive(tmp_path):
+        out = orders.apply(parse(COURSES), home=tmp_path, now=NOW)
+        assert out.code == 2 and out.refusals[0].startswith("another order write is running")
+        assert orders.undo(home=tmp_path, now=NOW).refusals[0].startswith("another order write is running")
+    assert not (tmp_path / "orders" / "courses-ml.yaml").exists()
+
+
+def test_load_running_returns_only_running_orders(tmp_path):
+    states = {"draft-one": "draft", "run-one": "running", "paused-one": "paused", "done-one": "done", "stopped-one": "stopped",
+              "run-two": "running"}
+    for oid, st in states.items():
+        d = data()
+        d["id"], d["state"] = oid, st
+        orders.apply(parse(dump(d)), home=tmp_path, now=NOW)
+    (tmp_path / "orders" / "junk-one.yaml").write_text("id: junk-one\nstate: running\n")  # refused, so never "running"
+    assert [o.id for o in orders.load_running(tmp_path)] == ["run-one", "run-two"]
+    assert len(lines(tmp_path)) == 6
+
+
+def test_the_audit_file_has_exactly_one_line_per_write(tmp_path):
+    o = parse(COURSES)
+    orders.apply(o, home=tmp_path, now=NOW)
+    orders.apply(o, home=tmp_path, now=NOW)                      # nothing to change: no line
+    orders.preview(edited(pages_per_day=9), home=tmp_path)        # a preview: no line
+    orders.apply(edited(pages_per_day=9), home=tmp_path, now=NOW)
+    orders.undo(home=tmp_path, now=NOW, write=False)              # a preview of undo: no line
+    orders.undo(home=tmp_path, now=NOW)
+    assert [(r["id"], r["event"]) for r in lines(tmp_path)] == [(1, "apply"), (2, "apply"), (3, "undo")]
