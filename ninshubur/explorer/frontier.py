@@ -27,7 +27,7 @@ from ..db import one, rows
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from . import psl, traps
-from .store import explorer_home
+from .store import MAX_ORDER_ID, explorer_home
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS explorer_sites (
@@ -41,7 +41,7 @@ SCHEMA = [
     """CREATE TABLE IF NOT EXISTS explorer_frontier (
         url TEXT PRIMARY KEY, site TEXT NOT NULL, host TEXT NOT NULL, shape TEXT NOT NULL, depth INTEGER NOT NULL,
         found_from TEXT, candidate_id INTEGER, added_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
-        fetched_at REAL, outcome TEXT)""",
+        fetched_at REAL, outcome TEXT, order_id TEXT)""",
     "CREATE INDEX IF NOT EXISTS explorer_frontier_queue ON explorer_frontier(status, site, added_at)",
     """CREATE TABLE IF NOT EXISTS explorer_shapes (site TEXT NOT NULL, shape TEXT NOT NULL, n INTEGER NOT NULL,
         PRIMARY KEY(site, shape))""",
@@ -52,6 +52,10 @@ SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL"
                 "clean_fetches": "INTEGER NOT NULL DEFAULT 0", "last_clean": "REAL", "fingerprint": "TEXT",
                 "nets": "TEXT NOT NULL DEFAULT '[]'", "probe_misses": "INTEGER NOT NULL DEFAULT 0",
                 "resumes": "INTEGER NOT NULL DEFAULT 0"}  # resumes: how often stopcodes.resume_sites reopened the site
+# The order a queued URL was offered for (null: none, as every row made before orders existed). The frontier holds the id
+# only; what an order is lives in orders.py, which this module does not import.
+FRONTIER_COLUMNS = {"order_id": "TEXT"}
+
 
 # Refusal codes that name an attempt to reach this machine or its network rather than a public page.
 SSRF_CODES = frozenset({"url_ip_literal", "url_port", "url_numeric_host", "url_userinfo", "url_single_label",
@@ -119,6 +123,10 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         for col, decl in SITE_COLUMNS.items():
             if col not in have:
                 conn.execute(f"ALTER TABLE explorer_sites ADD COLUMN {col} {decl}")
+        have = {r["name"] for r in rows(conn, "PRAGMA table_info(explorer_frontier)")}
+        for col, decl in FRONTIER_COLUMNS.items():
+            if col not in have:
+                conn.execute(f"ALTER TABLE explorer_frontier ADD COLUMN {col} {decl}")
 
 
 def to_https(url: str) -> str:
@@ -148,8 +156,12 @@ class Frontier:
 
     # -- in -------------------------------------------------------------------------------------------------------
     def offer(self, url: str, *, depth: int = 0, found_from: str | None = None, candidate_id: int | None = None,
-              via: str | None = None, dry_run: bool = False) -> Offer:
-        """Queue ``url`` or say why not. With ``dry_run`` the verdict is the same but nothing is written or logged."""
+              via: str | None = None, dry_run: bool = False, order_id: str | None = None) -> Offer:
+        """Queue ``url`` or say why not. With ``dry_run`` the verdict is the same but nothing is written or logged.
+        ``order_id`` names the order the URL is read for (stored with the row, nothing else changes); a link found on a
+        page of an order's row carries its order on, a candidate or a search result starts it."""
+        if order_id is not None and not (isinstance(order_id, str) and 0 < len(order_id) <= MAX_ORDER_ID):
+            raise ValueError(f"an order id is a string of 1 to {MAX_ORDER_ID} characters")
         refuse = (lambda u, site, code, detail="": Offer(False, code, str(u), site)) if dry_run else (  # noqa: E731
             lambda u, site, code, detail="": self._refuse(u, site, code, found_from, detail, via))
         url = to_https(url.strip()) if isinstance(url, str) else url
@@ -186,8 +198,9 @@ class Frontier:
         now = self.now()
         with self.conn:
             self.conn.execute("INSERT OR IGNORE INTO explorer_sites(site, first_seen) VALUES (?,?)", (site, now))
-            self.conn.execute("""INSERT INTO explorer_frontier(url, site, host, shape, depth, found_from, candidate_id, added_at)
-                                 VALUES (?,?,?,?,?,?,?,?)""", (url, site, host, shp, depth, found_from, candidate_id, now))
+            self.conn.execute("""INSERT INTO explorer_frontier(url, site, host, shape, depth, found_from, candidate_id, added_at,
+                                                               order_id) VALUES (?,?,?,?,?,?,?,?,?)""",
+                              (url, site, host, shp, depth, found_from, candidate_id, now, order_id))
             self.conn.execute("""INSERT INTO explorer_shapes(site, shape, n) VALUES (?,?,1)
                                  ON CONFLICT(site, shape) DO UPDATE SET n=n+1""", (site, shp))
             if host not in hosts:

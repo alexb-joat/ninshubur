@@ -23,10 +23,22 @@ SCHEMA: list[str] = [
         id INTEGER PRIMARY KEY, url TEXT NOT NULL UNIQUE, host TEXT NOT NULL, kind TEXT NOT NULL, via TEXT NOT NULL,
         profile TEXT, query TEXT, reason TEXT NOT NULL DEFAULT '', count INTEGER NOT NULL DEFAULT 1,
         first_seen REAL NOT NULL, last_seen REAL NOT NULL, status TEXT NOT NULL DEFAULT 'candidate',
-        status_reason TEXT, status_at REAL)""",
+        status_reason TEXT, status_at REAL, order_id TEXT)""",
     "CREATE INDEX IF NOT EXISTS explorer_candidates_host ON explorer_candidates(host)",
     "CREATE INDEX IF NOT EXISTS explorer_candidates_status ON explorer_candidates(status)",
 ]
+
+# Columns added after the first version of the table; a database made before them gets them when it is opened. Every
+# existing row keeps its values and has null in the new column. ``order_id``: the order a candidate was found for (null: none).
+COLUMNS = {"order_id": "TEXT"}
+MAX_ORDER_ID = 40   # characters in an order id (the frontier checks the same number)
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(explorer_candidates)")}
+    for col, decl in COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE explorer_candidates ADD COLUMN {col} {decl}")
 
 
 def explorer_home(home: Path) -> Path:
@@ -61,6 +73,7 @@ def connect(home: Path) -> sqlite3.Connection:
     with conn:
         for stmt in SCHEMA:
             conn.execute(stmt)
+        migrate(conn)
     return conn
 
 
@@ -74,6 +87,7 @@ class Candidate:
     profile: str | None = None
     query: str | None = None
     reason: str = ""
+    order_id: str | None = None   # the order this URL was found for; a URL seen again keeps the order it first came with
 
 
 @dataclass
@@ -91,15 +105,17 @@ def add_candidates(conn: sqlite3.Connection, cands: Iterable[Candidate], now: fl
         for c in cands:
             if c.kind not in KINDS:
                 raise ValueError(f"unknown candidate kind {c.kind!r}; one of {', '.join(KINDS)}")
+            if c.order_id is not None and not (isinstance(c.order_id, str) and 0 < len(c.order_id) <= MAX_ORDER_ID):
+                raise ValueError(f"an order id is a string of 1 to {MAX_ORDER_ID} characters")
             if check_url(c.url):
                 out.refused += 1
                 continue
             cur = conn.execute(
-                """INSERT INTO explorer_candidates(url, host, kind, via, profile, query, reason, first_seen, last_seen)
-                   VALUES (?,?,?,?,?,?,?,?,?)
+                """INSERT INTO explorer_candidates(url, host, kind, via, profile, query, reason, first_seen, last_seen, order_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(url) DO UPDATE SET count=count+1, last_seen=excluded.last_seen
                    RETURNING count""",
-                (c.url, host_of(c.url), c.kind, c.via, c.profile, c.query, c.reason[:200], now, now))
+                (c.url, host_of(c.url), c.kind, c.via, c.profile, c.query, c.reason[:200], now, now, c.order_id))
             if cur.fetchone()["count"] == 1:
                 out.new += 1
             else:
