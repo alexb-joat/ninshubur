@@ -243,21 +243,34 @@ def _switch(how: dict, key: str) -> None:
 
 
 # --- what has to fit: one hand-off line, and the sandbox's request line --------------------------------------------------
-# OFF until Alex decides (REVIEW.md, Questions): the bound below, as written, refuses the order of SPEC section 1 (4,664 bytes against
-# the 1,086 that fit) and every order with a ``url`` field (that field alone is 2,009). ``line_fit`` is built and tested, preview and
-# list show what it says; this switch makes ``parse`` refuse on it.
-ENFORCE_LINE_FIT = False
+# ON (Alex, 4 Dec): an order whose declared fields could not go out on one hand-off line is refused at load. The bound counts each value
+# at 1 byte a character and sizes the line's envelope from the frontier's ``max_url_len`` (a queued page's URL is never longer), so
+# SPEC section 1's order passes (1,244 bytes against the room of 2,622). A value of more bytes than characters, or a page URL that
+# somehow is longer, is caught later by the second layer: ``handoff.py`` refuses a line over ``MAX_LINE``, and the cycle drops a record
+# over ``extract.MAPPED_RECORD_BYTES``.
+ENFORCE_LINE_FIT = True
 CONTENT_TYPE_WORST = 100   # characters: the fetcher passes a page's Content-Type header on as it came (it does not cut it); a longer
 #                            one reaches the cycle's run-time fallback (``how_too_large``: the page is read without the order's ``how``)
 
 
+def line_room() -> int:
+    """The bytes of one hand-off line that a record's fields may take: ``handoff.MAX_LINE`` less the envelope (the line's keys and the
+    values that are not fields), counted as ``extract.LINE_ENVELOPE`` counts it but with the page's URL at the frontier's
+    ``max_url_len`` (512 characters) and not at 2,048: a URL longer than that is never queued."""
+    from .explorer.caps import RECORD_CAPS
+    from .explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE
+    from .explorer.frontier import Limits
+    return HANDOFF_MAX_LINE - (LINE_ENVELOPE - RECORD_CAPS["url"] + Limits().max_url_len)
+
+
 def _value_bytes(spec: dict) -> int:
-    """The most one field's value can take in a hand-off line: its characters at 4 bytes each (UTF-8; an escaped quote or backslash
-    takes 2, which is less), plus its quotes; a list takes its items and the ", " between them."""
+    """The most one field's value can take in a hand-off line: its characters at 1 byte each (a mapped value is read from a page's
+    markup, mostly ASCII; one with wider characters is caught by the second layer, see ``ENFORCE_LINE_FIT``), plus its quotes; a
+    list takes its items and the ", " between them."""
     from .explorer.caps import RECORD_CAPS
     from .explorer.extract import MAPPED_CAPS
     lim, t = ORDER_LIMITS, spec["type"]
-    text = lambda n: 2 + 4 * n  # noqa: E731
+    text = lambda n: 2 + n  # noqa: E731
     if t == "str":
         return text(spec.get("max", lim["str_default"]))
     if t in ("date", "datetime"):
@@ -283,21 +296,21 @@ def line_bound(fields: dict[str, dict]) -> tuple[int, dict[str, int]]:
 
 def line_fit(fields: dict[str, dict]) -> str | None:
     """None when the worst case of a record's fields fits one hand-off line, else one plain line: how many bytes over, and which
-    fields to shrink. A line is at most ``handoff.MAX_LINE`` bytes; the envelope (its keys and the values that are not fields) takes
-    what ``extract.LINE_ENVELOPE`` counts for its worst case, the cycle's own limit for a mapped record (``MAPPED_RECORD_BYTES``)."""
-    from .explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE, MAPPED_RECORD_BYTES
+    fields to shrink. A line is at most ``handoff.MAX_LINE`` bytes; what its envelope takes is ``line_room``'s."""
+    from .explorer.extract import HANDOFF_MAX_LINE
     worst, each = line_bound(fields)
-    if worst <= MAPPED_RECORD_BYTES:
+    room = line_room()
+    if worst <= room:
         return None
     big = sorted(each.items(), key=lambda kv: (-kv[1], kv[0]))
-    over, shown, covered = worst - MAPPED_RECORD_BYTES, [], 0
+    over, shown, covered = worst - room, [], 0
     for n, b in big:
         shown.append(f"{n} ({b:,} bytes)")
         covered += b
         if covered >= over or len(shown) == 5:
             break
-    return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {MAPPED_RECORD_BYTES:,} that fit "
-            f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {LINE_ENVELOPE:,}, counting 4 bytes a character); "
+    return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {room:,} that fit "
+            f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {HANDOFF_MAX_LINE - room:,}, counting 1 byte a character); "
             f"shrink {', '.join(shown)}: a smaller max or max_items, or fewer fields")
 
 

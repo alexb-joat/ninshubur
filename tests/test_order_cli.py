@@ -81,14 +81,15 @@ def test_preview_prints_the_exact_writes_and_writes_nothing(home, run):
     assert tree(home) == before and not (home / "explorer").exists() and not (home / "logs" / "orders.jsonl").exists()
 
 
-def test_preview_warns_when_the_worst_case_of_the_fields_does_not_fit_one_hand_off_line(home, run):
+def test_the_spec_example_previews_and_an_edit_that_would_not_fit_one_hand_off_line_is_refused_in_one_line(home, run):
     put(home)
     code, out, _ = run("preview", "courses-ml")
-    assert code == 0 and "warning: the declared fields can take up to 4,664 bytes in one hand-off line" in out
-    assert json.loads(run("preview", "courses-ml", "--json")[1])["hand_off_fit"].startswith("the declared fields can take up to 4,664")
-    assert run("edit", "courses-ml", "fields.url=", "how.structured.map.url=", "fields.name.max=20", "fields.provider.max=20",
-               "fields.language.max=10")[0] == 0
-    assert "warning" not in run("preview", "courses-ml")[1]
+    assert code == 0 and "warning" not in out and "refused" not in out
+    before = tree(home)
+    code, out, err = run("edit", "courses-ml", "fields.tags={type: list_str, max_items: 20, max: 200}")
+    assert code != 0 and tree(home) == before
+    text = out + err
+    assert "the declared fields can take up to" in text and "that fit" in text and "shrink" in text
 
 
 def test_preview_counts_a_url_the_frontier_already_holds_as_not_queued(home, run, policy):

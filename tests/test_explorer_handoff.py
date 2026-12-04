@@ -628,9 +628,10 @@ def test_the_writer_refuses_what_main_would_refuse_and_counts_it(env, home, runn
     assert not (out_dir(home) / TODAY).exists() and read().lines == 0
 
 
-def test_a_line_over_the_line_cap_is_not_written(env, home, running):
+def test_a_line_over_the_line_cap_is_not_written(env, home, running, monkeypatch):
     writer, _, _ = env
     from ninshubur import orders
+    monkeypatch.setattr(orders, "ENFORCE_LINE_FIT", False)   # the load check refuses this order now; the writer's check is the second layer
     o = orders.parse(ORDER_YAML.replace("tags: {type: list_str, max_items: 3}", "tags: {type: list_str, max_items: 20, max: 200}")
                      .replace("state: running", "state: running"))
     big = {"name": "n" * 200, "url": "https://learn.alder.example/x", "tags": ["t" * 200] * 20}  # each inside its caps: 4 KB+ together

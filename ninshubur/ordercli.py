@@ -144,8 +144,7 @@ def _facts(order: Order, home: Path, now: float) -> dict:
     return {"order": order.id, "state": order.state, "writes": writes,
             "counts": {"files": files, "schemas": 1 if schema["ok"] else 0, "urls": len(plan.queued), "sites": len(plan.sites)},
             "file": str(shown.path.name) if shown.path else None, "diff": shown.diff, "refusals": shown.refusals,
-            "schema": schema, "hand_off_fit": orders.line_fit(order.fields),
-            "urls":[{"url": o.url, "site": o.site, "queued": o.queued, "code": o.code} for o in plan.offers],
+            "schema": schema, "urls": [{"url": o.url, "site": o.site, "queued": o.queued, "code": o.code} for o in plan.offers],
             "search": list(order.where["search"]), "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc),
             "cannot": list(CANNOT)}
 
@@ -164,8 +163,6 @@ def cmd_preview(args, _app) -> int:
         text.append(f"  url: {u['url']}  " + ("queued" if u["queued"] else f"not queued ({u['code']})"))
     if order.where["search"]:
         text.append(f"  search terms: {len(order.where['search'])}, asked by `explore reach` inside its per-run limit (no URL queued now)")
-    if facts["hand_off_fit"]:   # not a refusal yet (orders.ENFORCE_LINE_FIT): the worst case, when every value is as long as it may be
-        text += ["", f"warning: {facts['hand_off_fit']}"]
     text += ["", *facts["forecast_lines"], "", "what an order cannot do:", *[f"  - {x}" for x in CANNOT]]
     if facts["refusals"]:
         text += ["", *[f"refused: {x}" for x in facts["refusals"]]]
