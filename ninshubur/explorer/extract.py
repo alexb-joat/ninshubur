@@ -13,7 +13,8 @@ It returns links and a few declared fields, nothing else:
   fields;
 - ``mapped`` (only when an order's ``how`` block is passed in): the fields an order maps from its listed JSON-LD types
   and microdata items, as raw capped strings and string lists (``mapped()`` below). Person objects are not entered there
-  either. Nothing asks for it yet, so the answer has the keys it has always had;
+  either, and ``mapped_notes``, what was dropped for size (``fit_mapped``). Without a ``how`` block the answer has the
+  keys it has always had;
 - ``title``, ``description``, ``lang``, the visible ``text`` (first 20,000 characters) and ``attr_texts`` (alt,
   title, aria-label and meta text), so the parent can scan the page and its hidden channels for injection. The text
   is scanned and then dropped: it is never stored.
@@ -403,6 +404,80 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     return out
 
 
+# What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
+# ``json.dumps(line, ensure_ascii=False)``): the line is the record's ``fields`` plus an envelope of keys and the values that are
+# not fields, so the record gets what the envelope's worst case leaves. Bytes are counted encoded as UTF-8, not characters.
+HANDOFF_MAX_LINE = 4096      # handoff.MAX_LINE (a test keeps the two equal)
+LINE_ENVELOPE = (
+    107    # the line's keys, quotes, colons and commas with every value empty: {"v": 2, "id": "", "order": "", "fields": , ...}
+    + 24   # id: a hash cut to 24 characters (handoff.CAPS["id"])
+    + 40   # order: an order id, at most 40 characters (store.MAX_ORDER_ID)
+    + 253  # site: a host name, at most 253 characters
+    + 2048  # page: the page's URL, at most 2048 characters (RECORD_CAPS["url"])
+    + 8    # stage: "admitted", the longest of "trial" and "admitted"
+    + 18   # found_at: a time as a float, with room for more digits than today's 14
+    + 512)  # taint: the codes of the detectors a page tripped, at 15 or so names of up to 25 characters
+MAPPED_RECORD_BYTES = HANDOFF_MAX_LINE - LINE_ENVELOPE   # the most a mapped record's JSON may be: one over is dropped, never cut
+# The whole answer is checked against ``max_output``, which is never under this (sandbox.limits_from, SandboxLimits). The mapped
+# list may use only what the rest of the answer leaves of it, so it can't make the parent refuse a page's links and events.
+ANSWER_FLOOR = 2_000_000
+ANSWER_RESERVE = 2_048       # for the ``mapped`` and ``mapped_notes`` keys and their punctuation
+
+
+def _json_bytes(v, *, ascii_only: bool) -> int:
+    return len(json.dumps(v, ensure_ascii=ascii_only).encode("utf-8"))
+
+
+def _within_value_cap(rec: dict) -> tuple[dict, int]:
+    """The record without any value over ``MAPPED_CAPS["value"]`` characters, and how many were left out. Only a link can be
+    that long (it is kept whole up to ``MAX_URL``, never cut); the parent takes no value over the cap and would refuse the
+    whole answer for it, so such a link is left out here, as a link too long is left out of ``links``."""
+    cap, cut, out = MAPPED_CAPS["value"], 0, {}
+    for k, v in rec.items():
+        if isinstance(v, list):
+            kept = [x for x in v if len(x) <= cap]
+            cut += len(v) - len(kept)
+            if kept:
+                out[k] = kept
+        elif len(v) <= cap:
+            out[k] = v
+        else:
+            cut += 1
+    return out, cut
+
+
+def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
+    """The mapped records that may go out, and notes saying what was dropped. A record whose JSON, as a hand-off line carries
+    it, is over ``MAPPED_RECORD_BYTES`` is dropped whole (a cut value would be a wrong value). Then records are kept in order
+    for as long as the whole answer (written as ``sandbox_main`` writes it) stays under ``ANSWER_FLOOR``; the rest are dropped.
+    ``answer`` is the answer so far, without ``mapped``: its links, events and texts are never given up for these."""
+    room = ANSWER_FLOOR - ANSWER_RESERVE - _json_bytes(answer, ascii_only=True)
+    keep: list[dict] = []
+    too_big = no_room = long_links = 0
+    for r in recs:
+        r, cut = _within_value_cap(r)
+        long_links += cut
+        if not r:
+            continue
+        if _json_bytes(r, ascii_only=False) > MAPPED_RECORD_BYTES:
+            too_big += 1
+            continue
+        cost = _json_bytes(r, ascii_only=True) + 2
+        if cost > room:
+            no_room += 1
+            continue
+        room -= cost
+        keep.append(r)
+    notes = []
+    if long_links:
+        notes.append(f"{long_links} mapped link(s) dropped: over {MAPPED_CAPS['value']} characters, more than the parent takes of a value")
+    if too_big:
+        notes.append(f"{too_big} mapped record(s) dropped: over {MAPPED_RECORD_BYTES} bytes, more than one hand-off line holds")
+    if no_room:
+        notes.append(f"{no_room} mapped record(s) dropped: the page's answer had no room for them")
+    return keep, notes
+
+
 def attr_texts(doc: Doc) -> list[str]:
     out: list[str] = []
     for n in doc.find_all():
@@ -431,7 +506,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
     out = {"v": VERSION, "title": "", "description": "", "lang": "", "links": [], "hidden_links": 0, "records": [],
            "attr_texts": [], "text": "", "limited": False, "nodes": 0}
     if how is not None:
-        out["mapped"] = []
+        out["mapped"], out["mapped_notes"] = [], []
     if "json" in content_type.lower():
         data = _load(body.decode("utf-8", errors="replace"))
         out["records"] = records([data], url) if data is not None else []
@@ -448,7 +523,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
     if how is not None:
-        out["mapped"] = mapped(doc, url, how)
+        out["mapped"], out["mapped_notes"] = fit_mapped(mapped(doc, url, how), out)
     return out
 
 

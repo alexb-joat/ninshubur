@@ -289,5 +289,6 @@ def test_extract_with_a_how_block_adds_mapped_and_keeps_every_other_key():
     body = (SAMPLES / "dataset_jsonld.html").read_bytes()
     plain, with_how = extract(body, BASE, "text/html"), extract(body, BASE, "text/html", DATASET)
     assert with_how.pop("mapped")[0]["name"] == "Coastal sensor readings 2025"
+    assert with_how.pop("mapped_notes") == []
     assert with_how == plain
     assert extract(b'{"a": 1}', BASE, "application/json", DATASET)["mapped"] == []
