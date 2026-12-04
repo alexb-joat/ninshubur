@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -226,19 +226,22 @@ class Frontier:
         lim = self.limits
         return lim.pages_per_site_day if stage == "admitted" else lim.trial_pages_per_day if stage == "trial" else 1
 
-    def next_batch(self, n: int) -> list[dict]:
+    def next_batch(self, n: int, *, skip_orders: Collection[str] = ()) -> list[dict]:
         """Up to ``n`` queued URLs, at most one per site, oldest first, from open sites with day budget left (the
-        budget depends on the site's rung, ``day_cap``)."""
+        budget depends on the site's rung, ``day_cap``). URLs queued for an order in ``skip_orders`` are left out before the
+        one-per-site choice, so a paused order's URL never holds up the others of its site."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
-        return rows(self.conn, """
+        skip = sorted(skip_orders)
+        left_out = f"AND (f.order_id IS NULL OR f.order_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""
+        return rows(self.conn, f"""
             SELECT * FROM (
               SELECT f.*, s.stage, ROW_NUMBER() OVER (PARTITION BY f.site ORDER BY f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
-              WHERE f.status='queued' AND s.status='open'
+              WHERE f.status='queued' AND s.status='open' {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
-            WHERE k = 1 ORDER BY added_at, url LIMIT ?""",
-                    (today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
+            WHERE k = 1 ORDER BY added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
+                    (*skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
 
     def depth(self, url: str) -> int:
         """How many hops from a candidate ``url`` was found at (0 for a URL the frontier doesn't hold)."""

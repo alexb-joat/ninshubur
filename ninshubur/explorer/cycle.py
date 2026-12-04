@@ -174,7 +174,9 @@ def _mark(fr, row: dict, status: str, reason: str) -> None:
 async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
                     on_records: Callable[[list[dict]], None] | None = None,
                     online: Callable[[], bool] | None = None,
-                    orders: Mapping[str, OrderRead | dict] | None = None) -> CycleReport:
+                    orders: Mapping[str, OrderRead | dict] | None = None,
+                    only_listed_orders: bool = False,
+                    order_pages_left: Mapping[str, int] | None = None) -> CycleReport:
     """``online`` says whether this machine has a network. It is asked only when a request got no answer at all,
     before that is held against the site: a laptop's timer fires the moment it wakes, before Wi-Fi is back, and
     every probe of such a run would otherwise cost its site one of three tries.
@@ -184,6 +186,11 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     (``{"order", "fields", "site", "page", "stage", "taint"}``) in place of the event and job records; a page read fine that
     held none of them is the cause ``no_structured_data``. With no mapping (the default) every URL is read as it always was.
 
+    ``only_listed_orders`` is for a caller that passes the running orders: a queued URL of any order that is not in ``orders``
+    (paused, finished, a draft, or an order whose file is gone) is skipped, and stays queued. ``order_pages_left`` is how many more
+    pages each order may read today (its ``pages_per_day`` less what it read); an order with none left is skipped the same way, and
+    one with some is stopped after that many in this cycle. Neither changes how a URL of no order is read.
+
     Each URL's work runs under a guard: an exception the cycle doesn't expect, at any step, ends that URL only
     (``_cycle_error``), and ``MAX_URL_ERRORS`` of them end the cycle. ``KeyboardInterrupt`` and ``SystemExit`` are
     no ``Exception`` and pass through, as do the explorer's own halts, which are answers rather than exceptions."""
@@ -192,10 +199,20 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     rep = CycleReport()
     if not gate.stopped:
         stopcodes.resume_sites(fr)  # the sites whose stop was the network's and whose wait is over (stopcodes.py)
-    for row in fr.next_batch(limit):
+    left = dict(order_pages_left or {})
+    skip = {i for i, k in left.items() if k <= 0}
+    if only_listed_orders:
+        queued = fr.conn.execute("SELECT DISTINCT order_id FROM explorer_frontier WHERE order_id IS NOT NULL AND status='queued'")
+        skip |= {r[0] for r in queued} - set(orders or {})
+    for row in fr.next_batch(limit, skip_orders=skip):
         if gate.stopped:
             rep.halted = f"the STOP file exists ({gate.stop_path})"
             break
+        oid = row.get("order_id")
+        if oid in left:
+            if left[oid] <= 0:  # its pages for today were used up by an earlier URL of this batch
+                continue
+            left[oid] -= 1
         at = _At(t0=fr.now())
         try:
             rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online, orders)

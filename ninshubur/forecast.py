@@ -222,7 +222,7 @@ def usage(order: Order, home: Path, now: float) -> Usage:
     day = now - now % DAY
     conn = _open(home)
     try:
-        pages = (_rows(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND status='fetched' AND fetched_at>=?",
+        pages = (_rows(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?",   # as the quota counts them
                        (order.id, day)) or [(0,)])[0][0]
     finally:
         if conn is not None:

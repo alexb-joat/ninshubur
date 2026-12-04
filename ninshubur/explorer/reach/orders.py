@@ -109,3 +109,63 @@ def queue(order: Order, conn: sqlite3.Connection, fr: Frontier, now: float) -> P
             seen.add(o.url)
             out.offers.append(o)
     return out
+
+
+# -- the explorer's run --------------------------------------------------------------------------------------------
+def day_start(now: float) -> float:
+    return now - now % 86400.0
+
+
+def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
+    """Pages the order may still read today: its ``pages_per_day`` less the URLs the explorer asked for since 00:00 UTC (any outcome
+    counts, a request that failed was a request)."""
+    used = conn.execute("SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?", (order.id, day_start(now))).fetchone()[0]
+    return max(0, order.much["pages_per_day"] - used)
+
+
+@dataclass
+class Running:
+    """The running orders for one explorer cycle: what the cycle needs to read their pages, how many pages each may still read
+    today, and the order of each id (to check its records at hand-off)."""
+    by_id: dict[str, Order] = field(default_factory=dict)
+    reads: dict = field(default_factory=dict)       # order id -> cycle.OrderRead
+    left: dict[str, int] = field(default_factory=dict)
+
+    def on_records(self, writer):
+        """The cycle's ``on_records``: records of an order go to ``writer.order_record`` (checked there against the order, and
+        against the line cap), every other record to ``writer.write`` as before."""
+        def hand_off(recs: list[dict]) -> None:
+            plain = [r for r in recs if "order" not in r]
+            if plain:
+                writer.write(plain)
+            for r in recs:
+                if "order" not in r:
+                    continue
+                o = self.by_id.get(r["order"])
+                if o is None:
+                    writer.refused += 1
+                    writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + 1
+                    continue
+                writer.order_record(o, r["fields"], site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
+        return hand_off
+
+
+def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
+    """The orders the explorer may read pages for now: running, with the stop rule not met. Their ``how`` blocks, pages left today."""
+    from ... import orders as order_files
+    from ..cycle import OrderRead
+    live = order_files.running_unmet(home, now)
+    return Running({o.id: o for o in live}, {o.id: OrderRead.of(o) for o in live}, {o.id: pages_left(conn, o, now) for o in live})
+
+
+def settle(home: Path, now: float, log) -> list[str]:
+    """After a cycle: set ``done`` on the orders whose stop rule is now met (``orders.finish_met``), and log each in the explorer's log.
+    The explorer's own service may write only its own folder, so the write can fail there: the log then says so, the order stays
+    running in its file, the next cycle leaves it out all the same, and the next ``ninshubur order`` command writes it."""
+    from ... import orders as order_files
+    said: list[str] = []
+    for o, why, out in order_files.finish_met(home, now):
+        log.write({"event": "order_done", "order": o.id, "why": why, "written": out.code == 0})
+        said.append(f"order {o.id} reached its stop rule ({why})"
+                    + ("" if out.code == 0 else "; the file is set done by the next `ninshubur order` command"))
+    return said

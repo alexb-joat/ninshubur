@@ -711,7 +711,11 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
     for o in load_running(home):
         why = stop_met(o, home, now)
         if why:
-            out.append((o, why, apply(with_state(o, "done"), home=home, now=now, note=f"stop rule met, {why}")))
+            try:
+                res = apply(with_state(o, "done"), home=home, now=now, note=f"stop rule met, {why}")
+            except OSError as e:  # the lock file or the folder cannot be written from here
+                res = Outcome(code=1, order=o, error=f"could not write {o.id}.yaml ({e.strerror or type(e).__name__}); nothing was changed")
+            out.append((o, why, res))
     return out
 
 
