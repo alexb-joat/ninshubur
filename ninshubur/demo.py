@@ -353,7 +353,7 @@ class Daemon:
         app = None
         try:
             app = App(quiet_overlay=True)
-            use_replay(app, *slow_replay(self.work / "fixtures-look"))
+            use_replay(app, *slow_replay(self.work / "fixtures-look"), pace=True)
             prepare_daemon(app)
 
             async def main() -> None:

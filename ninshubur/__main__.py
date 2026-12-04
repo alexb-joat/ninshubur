@@ -299,10 +299,18 @@ def cmd_check(args, app: App) -> int:
     return 0 if bad == 0 else 1
 
 
-def use_replay(app: App, transport, resolve) -> None:
+async def _no_pause(_seconds: float) -> None:
+    """A replay reads local files, so there is no server to be polite to: the per-host pause is skipped."""
+
+
+def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
-    real host names, and a replay needs no network."""
-    app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve)
+    real host names, and a replay needs no network. ``pace``: keep the per-host pause and book the shared clock, as the
+    demo does so its Crawler screen shows the pause; otherwise a replay neither waits nor books."""
+    app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve,
+                          **({} if pace else {"sleep": _no_pause}))
+    if not pace:
+        app.fetcher.gate.shared = None  # no request leaves this fetcher, so it takes no turn on the real hosts' clock
     app.fetcher.offline = True  # no connection can leave this fetcher, so the admission gate lets its runs through
     app.scheduler.fetcher = app.fetcher
     app.scheduler.reachable = lambda host: True
