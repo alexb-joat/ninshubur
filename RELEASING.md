@@ -34,8 +34,9 @@ The strongest heading sets the grade, and the number must match it exactly: a pa
 1. `python scripts/release_grade.py --next` prints the number `## Unreleased` needs, and why.
 2. Set the version in both `pyproject.toml` and `ninshubur/__init__.py`. Rename `## Unreleased` to `## X.Y.Z - YYYY-MM-DD` and write the grade line.
 3. `python scripts/release_grade.py --tag vX.Y.Z` must print `OK`.
-4. Merge with CI green. Then `git tag -a vX.Y.Z -m "Ninshubur X.Y.Z: …" && git push origin vX.Y.Z`.
-5. `.github/workflows/release.yml` checks that the tag and both version fields agree, and runs the same grade check. It builds the sdist and wheel, installs the wheel in a clean venv and checks it, then attaches both files to a draft GitHub release, which a person publishes. It publishes to PyPI only when the repository variable `PYPI_PUBLISH` is `true` and someone approves the `pypi` environment.
+4. **Soak.** The release commit has run in the maintainer's daily use for at least three days, with no new crash, policy failure or wrong result, and no such bug open ([TESTING.md](TESTING.md)). A security fix may skip the wait.
+5. Merge with CI green. Then `git tag -a vX.Y.Z -m "Ninshubur X.Y.Z: …" && git push origin vX.Y.Z`.
+6. `.github/workflows/release.yml` checks that the tag and both version fields agree, and runs the same grade check. It builds the sdist and wheel, installs the wheel in a clean venv and checks it, then attaches both files to a draft GitHub release, which a person publishes. It publishes to PyPI only when the repository variable `PYPI_PUBLISH` is `true` and someone approves the `pypi` environment.
 
 ## Releases before this policy
 

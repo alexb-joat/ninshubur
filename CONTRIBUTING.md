@@ -26,6 +26,7 @@ policy".
    NINSHUBUR_CONFIG=config.example.yaml python -m ninshubur check
    ruff check .
    ```
+   [TESTING.md](TESTING.md) has how bugs are hunted between releases.
 4. **Open a pull request.** CI, CodeQL and dependency review run automatically.
 
 ## Adding a source
