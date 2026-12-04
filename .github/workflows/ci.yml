@@ -41,7 +41,14 @@ jobs:
         run: python -m ninshubur check
       - name: Dependency vulnerability audit
         if: runner.os == 'Linux' && matrix.python == '3.13'
-        run: pipx run pip-audit --strict
+        # Audits the packages installed above (pinned with pip freeze), using pip-audit from its own hash-pinned
+        # lockfile in a separate environment. `pipx run pip-audit` took whatever version was newest that day, and
+        # with no arguments it audited only its own environment, never Ninshubur's dependencies.
+        run: |
+          pip freeze --exclude-editable > /tmp/installed.txt
+          python -m venv /tmp/audit
+          /tmp/audit/bin/pip install --require-hashes --no-deps -r requirements-audit.txt
+          /tmp/audit/bin/pip-audit -r /tmp/installed.txt --no-deps --strict
 
   lint:
     runs-on: ubuntu-latest
