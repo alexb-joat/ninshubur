@@ -229,7 +229,7 @@ def _streak_path(home: Path) -> Path:
 
 def _load(home: Path) -> dict:
     try:
-        data = json.loads(_streak_path(home).read_text())
+        data = json.loads((Path(home) / "explorer" / STREAK).read_text())  # a read makes no folder
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}

@@ -38,6 +38,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- Opening the page or running `ninshubur health` no longer creates an empty `explorer` folder in the data folder: reading whether the explorer is stopped made the folder first. Serving the page now changes nothing in the data folder, as its test says.
 - A post dropped for high taint (hidden characters, prompt injection, active HTML) now counts toward its source's taint events and costs reputation once, as medium items already did, not on every fetch of the thread it sits in. One hiring post with a bidi control before its phone number was counted on three fetches and quarantined the whole HN source. It is still dropped every time; an edited post or one with a new code counts again; three different hostile posts in 24 hours still quarantine.
 - The explorer's tripwire no longer counts a host name that doesn't resolve as an attempt to reach a denied address. A failed DNS lookup (flaky Wi-Fi, a wake before the network is back) was reported as `AddressRefused`, so three of them in 24 hours stopped the explorer as if it had been steered at private addresses. It is now `NameNotResolved`: nothing is counted, the site is not stopped, and the cycle asks whether the machine is online, as it does for any request that gets no answer.
 - `ninshubur status` says when the explorer is stopped (by whom, when, why, and `ninshubur explore resume`), and when all fetching is stopped. Before, it showed the explorer's row as `ok` while its STOP file held every run.

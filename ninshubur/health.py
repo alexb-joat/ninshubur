@@ -113,7 +113,7 @@ def lines(h: Health, local=None) -> list[str]:
 def _stop_rule(home: Path, now: float) -> Reason | None:
     from .explorer import killswitch
     for note, path, what in ((control.read_stop(home), control.stop_path(home), "All fetching is stopped"),
-                             (killswitch.read_stop(home), killswitch.stop_path(home), "The explorer is stopped")):
+                             (killswitch.read_stop(home), Path(home) / "explorer" / "STOP", "The explorer is stopped")):
         if note is None:
             continue
         at = note.get("at")
@@ -130,9 +130,9 @@ def _stop_rule(home: Path, now: float) -> Reason | None:
 
 # -- rules 2 to 5 ----------------------------------------------------------------------------------------------------
 def _explorer_conn(home: Path) -> sqlite3.Connection | None:
-    from .explorer.store import DB_NAME, explorer_home
-    try:
-        return connect_readonly(path=explorer_home(home) / DB_NAME)
+    from .explorer.store import DB_NAME
+    try:  # not explorer_home(), which makes the folder: a health check only reads
+        return connect_readonly(path=Path(home) / "explorer" / DB_NAME)
     except (FileNotFoundError, sqlite3.Error):
         return None
 

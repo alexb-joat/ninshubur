@@ -30,7 +30,7 @@ def _log(home: Path) -> JsonlLog:
 
 def read_stop(home: Path) -> dict | None:
     """What the STOP file says, or None when the explorer isn't stopped."""
-    p = stop_path(home)
+    p = Path(home) / "explorer" / "STOP"  # not stop_path(), which makes the folder: the page and health only read
     if not p.exists():
         return None
     try:
