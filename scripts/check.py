@@ -5,7 +5,9 @@
     python scripts/check.py --dry-run  # list the steps and their commands, run nothing
 
 One line per step: ok or FAIL with its duration. A failed step prints the end of
-its output. The exit code is the number of failed steps, so 0 means all passed.
+its output. The exit code is the number of failed steps, so 0 means all passed. A default
+step that cannot run (its program or module is missing) counts as failed; a --full or
+--online step that cannot run is skipped.
 
 The steps mirror .github/workflows/ci.yml. tests/test_check_matches_ci.py fails when
 CI gains a step that is neither here nor listed in CI_ONLY with a reason.
@@ -125,6 +127,8 @@ def main(argv: list[str] | None = None, steps: list[Step] | None = None) -> int:
     failed = 0
     for s in todo:
         status, took, tail = run_step(s)
+        if status == "skip" and s.when == "always":
+            status = "FAIL"  # a default step that cannot run would let a push through untested
         print(f"{status:<5} {s.name:<8} {took:6.1f} s" + (f"  ({tail})" if status == "skip" else ""), flush=True)
         if status == "FAIL":
             failed += 1
