@@ -56,6 +56,12 @@ class StopTransport(httpx.AsyncBaseTransport):
         await self.inner.aclose()
 
 
+def network_transport() -> httpx.AsyncBaseTransport:
+    """The transport under the explorer's fetcher when none is given: TLS verified, no proxy from the environment, no retries and no
+    kept-alive connection. One place for it, so a try (``ordertry.py``) asks the network the way the explorer does."""
+    return httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0, limits=httpx.Limits(max_keepalive_connections=0))
+
+
 @dataclass
 class Outcome:
     url: str
@@ -111,8 +117,7 @@ class ExplorerGate:
         lim = self.frontier.limits
         self._resolve = resolve or resolve_host
         self.resolved: dict[str, tuple[str, ...]] = {}
-        inner = transport or httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0,
-                                                      limits=httpx.Limits(max_keepalive_connections=0))
+        inner = transport or network_transport()
         # Logs go to explorer/logs/, the ledger and robots cache to explorer.db: nothing here touches the main crawler's.
         self.fetcher = Fetcher(conn, policy, cfg, self.home, transport=StopTransport(inner, self.stop_path),
                                sleep=sleep, now=now, resolve=self._remember, stop_file=home / "STOP")

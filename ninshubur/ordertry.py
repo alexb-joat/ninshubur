@@ -300,13 +300,11 @@ def _field_reads(order, rec: dict) -> RecordRead:
 async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, transport=None, resolve=None, sleep=asyncio.sleep,
                    sandbox=None) -> TryResult:
     """One try. Never raises for a page's sake: a refusal, a failed fetch and a page that could not be read are each a result."""
-    import httpx
-
     from .adapters.base import AdapterSpec, FetchPlan
     from .explorer.cycle import OrderRead, _parse
     from .explorer.extract import _bare
     from .explorer.frontier import Limits
-    from .explorer.gate import SOURCE, Outcome, StopTransport, _error_code
+    from .explorer.gate import SOURCE, Outcome, StopTransport, _error_code, network_transport
     from .explorer.sandbox import Sandbox, SandboxError, limits_from
     from .fetch import Fetcher
     from .policy import host_of
@@ -318,8 +316,7 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
         return refusal
     host = host_of(url)
     explorer = Path(home) / "explorer"
-    inner = transport or httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0,
-                                                  limits=httpx.Limits(max_keepalive_connections=0))
+    inner = transport or network_transport()
     resolved: list[str] = []
     real_resolve = resolve
 
