@@ -43,6 +43,7 @@ from .live import HUB
 from .llm import LLMClient, LLMError
 from .logs import write_private
 from .look import add_command as add_look_command
+from .ordertry import add_commands as add_order_commands
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .runreport import run as run_report
@@ -1428,6 +1429,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_explore_commands(sub)
     add_settings_commands(sub)
     add_look_command(sub)
+    add_order_commands(sub)
     evp = sub.add_parser("evaluate", help="score stored qualify answers (and filled sheet copies) against a labelled sheet")
     evp.add_argument("--sheet", required=True, help="the labelled sheet (its meta file beside it, or --meta)")
     evp.add_argument("--meta", metavar="FILE", help="the sheet's meta file, when it is not beside the sheet as <sheet>.meta.json")
