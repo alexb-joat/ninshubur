@@ -19,6 +19,13 @@ policy".
    python scripts/check.py     # CI's steps on your machine: tests, smoke, example config, ruff (--online adds the audit)
    git config core.hooksPath .githooks   # once per clone: runs the check before every push
    ```
+   The same steps one at a time, to rerun only the one that failed:
+   ```bash
+   python -m pytest -q
+   python scripts/smoke.py
+   NINSHUBUR_CONFIG=config.example.yaml python -m ninshubur check
+   ruff check .
+   ```
 4. **Open a pull request.** CI, CodeQL and dependency review run automatically.
 
 ## Adding a source
