@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import json
 import os
 import re
 import stat
@@ -241,6 +242,85 @@ def _switch(how: dict, key: str) -> None:
         raise OrderError(f"how.{key} must be off (it is not built yet), got {v!r}")
 
 
+# --- what has to fit: one hand-off line, and the sandbox's request line --------------------------------------------------
+# OFF until Alex decides (REVIEW.md, Questions): the bound below, as written, refuses the order of SPEC section 1 (4,664 bytes against
+# the 1,086 that fit) and every order with a ``url`` field (that field alone is 2,009). ``line_fit`` is built and tested, preview and
+# list show what it says; this switch makes ``parse`` refuse on it.
+ENFORCE_LINE_FIT = False
+CONTENT_TYPE_WORST = 100   # characters: the fetcher passes a page's Content-Type header on as it came (it does not cut it); a longer
+#                            one reaches the cycle's run-time fallback (``how_too_large``: the page is read without the order's ``how``)
+
+
+def _value_bytes(spec: dict) -> int:
+    """The most one field's value can take in a hand-off line: its characters at 4 bytes each (UTF-8; an escaped quote or backslash
+    takes 2, which is less), plus its quotes; a list takes its items and the ", " between them."""
+    from .explorer.caps import RECORD_CAPS
+    from .explorer.extract import MAPPED_CAPS
+    lim, t = ORDER_LIMITS, spec["type"]
+    text = lambda n: 2 + 4 * n  # noqa: E731
+    if t == "str":
+        return text(spec.get("max", lim["str_default"]))
+    if t in ("date", "datetime"):
+        return text(RECORD_CAPS["start"])
+    if t == "host":
+        return text(253)
+    if t == "url":   # a link longer than the sandbox's value cap is left out of the record, so that cap is the longest that arrives
+        return text(min(RECORD_CAPS["url"], MAPPED_CAPS["value"]))
+    if t == "enum":
+        return text(max(len(v) for v in spec["values"]))
+    if t == "list_str":
+        n = spec.get("max_items", lim["list_default"])
+        return 2 + n * text(spec.get("max", lim["item_default"])) + 2 * (n - 1)
+    return {"bool": 5, "int": 17, "float": 24}[t]   # false; -2**53; -1.2345678901234567e+17
+
+
+def line_bound(fields: dict[str, dict]) -> tuple[int, dict[str, int]]:
+    """The most bytes the ``fields`` of one record take in a hand-off line, written as ``json.dumps(..., ensure_ascii=False)`` writes
+    them (``{"key": value, "key": value}``), and what each field takes of it (key, colon and value; the commas are not shared out)."""
+    each = {n: len(json.dumps(n)) + 2 + _value_bytes(s) for n, s in fields.items()}
+    return 2 + sum(each.values()) + 2 * (len(each) - 1), each
+
+
+def line_fit(fields: dict[str, dict]) -> str | None:
+    """None when the worst case of a record's fields fits one hand-off line, else one plain line: how many bytes over, and which
+    fields to shrink. A line is at most ``handoff.MAX_LINE`` bytes; the envelope (its keys and the values that are not fields) takes
+    what ``extract.LINE_ENVELOPE`` counts for its worst case, the cycle's own limit for a mapped record (``MAPPED_RECORD_BYTES``)."""
+    from .explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE, MAPPED_RECORD_BYTES
+    worst, each = line_bound(fields)
+    if worst <= MAPPED_RECORD_BYTES:
+        return None
+    big = sorted(each.items(), key=lambda kv: (-kv[1], kv[0]))
+    over, shown, covered = worst - MAPPED_RECORD_BYTES, [], 0
+    for n, b in big:
+        shown.append(f"{n} ({b:,} bytes)")
+        covered += b
+        if covered >= over or len(shown) == 5:
+            break
+    return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {MAPPED_RECORD_BYTES:,} that fit "
+            f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {LINE_ENVELOPE:,}, counting 4 bytes a character); "
+            f"shrink {', '.join(shown)}: a smaller max or max_items, or fewer fields")
+
+
+def request_bytes(how: dict) -> int:
+    """The most bytes the sandbox's request line takes for this ``how`` block: the line ``Sandbox.parse`` writes
+    (``json.dumps`` of url, content_type, max_bytes and how, then a newline), with a URL of 2048 characters, a content type of
+    ``CONTENT_TYPE_WORST`` characters and a ``max_bytes`` of the digits of the fetcher's cap."""
+    from .fetch import HARD_CAP
+    head = {"url": "u" * 2048, "content_type": "c" * CONTENT_TYPE_WORST, "max_bytes": HARD_CAP, "how": how}
+    return len(json.dumps(head).encode()) + 1
+
+
+def request_fit(how: dict) -> str | None:
+    """None when the request line for this ``how`` fits the sandbox's ``MAX_HEADER``, else one plain line: how many bytes over, and
+    that ``how`` must shrink."""
+    from .explorer.sandbox import MAX_HEADER
+    n = request_bytes(how)
+    if n <= MAX_HEADER:
+        return None
+    return (f"how.structured makes the sandbox's request line up to {n:,} bytes, {n - MAX_HEADER:,} over the {MAX_HEADER:,} it reads "
+            f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
+
+
 def parse(text: str, *, file_id: str | None = None) -> Order:
     """The order in ``text``, checked. ``file_id`` is the id the file is named for; the file must say the same. Raises OrderError."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
@@ -282,6 +362,10 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     structured = _structured(how.get("structured"), fields)
     _switch(how, "recipes")
     _switch(how, "person_fields")
+    # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(structured) if structured else None):
+        if refusal:
+            raise OrderError(refusal)
 
     much = _map(data.get("much"), "much") if data.get("much") is not None else {}
     _only(much, ("pages_per_day", "budget_share", "stop", "look_again"), "much")

@@ -81,6 +81,16 @@ def test_preview_prints_the_exact_writes_and_writes_nothing(home, run):
     assert tree(home) == before and not (home / "explorer").exists() and not (home / "logs" / "orders.jsonl").exists()
 
 
+def test_preview_warns_when_the_worst_case_of_the_fields_does_not_fit_one_hand_off_line(home, run):
+    put(home)
+    code, out, _ = run("preview", "courses-ml")
+    assert code == 0 and "warning: the declared fields can take up to 4,664 bytes in one hand-off line" in out
+    assert json.loads(run("preview", "courses-ml", "--json")[1])["hand_off_fit"].startswith("the declared fields can take up to 4,664")
+    assert run("edit", "courses-ml", "fields.url=", "how.structured.map.url=", "fields.name.max=20", "fields.provider.max=20",
+               "fields.language.max=10")[0] == 0
+    assert "warning" not in run("preview", "courses-ml")[1]
+
+
 def test_preview_counts_a_url_the_frontier_already_holds_as_not_queued(home, run, policy):
     put(home)
     conn = store.connect(home)
