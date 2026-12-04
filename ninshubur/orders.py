@@ -20,6 +20,7 @@ import os
 import re
 import stat
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -374,6 +375,134 @@ def register(order: Order) -> str:
     return register_order(order.id, order.fields)
 
 
+# --- making and changing an order (the verbs of ``ninshubur order``; the write itself is ``apply`` below) ------------
+SKELETON = {"fields": {"name": {"type": "str", "required": True}, "url": {"type": "url", "required": True}},
+            "where": {"sites": [], "search": [], "sources": []},
+            "much": {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"}}
+LIST_KEYS = frozenset({"where.sites", "where.search", "where.sources"})
+LOCKED_KEYS = frozenset({"id", "state"})   # the id names the file, and the state moves only by apply, pause, resume (never by edit)
+
+
+def skeleton(order_id: str, *, title: str | None = None, question: str | None = None) -> Order:
+    """A new draft with two fields (``name`` and ``url``), no site and the smallest quotas. Nothing about a topic: the person
+    fills in the rest with ``edit``. Raises OrderError for an id that is not valid."""
+    data = {"id": order_id, "title": title or order_id, "question": question or "What should this order collect?",
+            "state": "draft", **{k: dict(v) if isinstance(v, dict) else v for k, v in SKELETON.items()}}
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order_id)
+
+
+def copy_of(source: Order, order_id: str) -> Order:
+    """``source`` as a new draft with another id (what ``new ID --from OTHER`` writes)."""
+    data = {**source.to_data(), "id": order_id, "state": "draft"}
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order_id)
+
+
+def with_state(order: Order, state: str) -> Order:
+    if state not in STATES:
+        raise OrderError(f"state {state!r} must be one of {', '.join(STATES)}")
+    return Order(order.id, order.title, order.question, state, order.fields, order.where, order.how, order.much)
+
+
+def _value(text: str) -> Any:
+    try:
+        return _yaml(text) if text.strip() else None
+    except OrderError:
+        raise
+    except Exception:  # noqa: BLE001 — anything else YAML throws is a value that is not readable
+        raise OrderError(f"{text!r} is not a value that can be read") from None
+
+
+def edited(order: Order, assignments: list[str]) -> Order:
+    """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
+    ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
+    three lists in ``where`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
+    state are not editable. Raises OrderError, and nothing is changed in that case."""
+    if not assignments:
+        raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
+    data = {**order.to_data()}
+    for a in assignments:
+        key, eq, raw = a.partition("=")
+        key = key.strip()
+        if not eq or not key:
+            raise OrderError(f"{a!r} is not KEY=VALUE")
+        if key in LOCKED_KEYS:
+            raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
+        val = _value(raw)
+        if key in LIST_KEYS and isinstance(val, str):
+            val = [x.strip() for x in val.split(",") if x.strip()]
+        parts = key.split(".")
+        node: Any = data
+        for p in parts[:-1]:
+            if not isinstance(node, dict) or p not in node:
+                if isinstance(node, dict) and p in ("structured", "stop") and val is not None:
+                    node[p] = {}
+                else:
+                    raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")
+            node = node[p]
+        if not isinstance(node, dict):
+            raise OrderError(f"{key}: {parts[-2]!r} is not a mapping")
+        if val is None:
+            node.pop(parts[-1], None)
+        else:
+            node[parts[-1]] = val
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order.id)
+
+
+def record_lines(home: Path, order_id: str) -> list[dict]:
+    """The version 2 lines of this order in the hand-off files the explorer still keeps (14 days)."""
+    folder = home / "explorer" / "out"
+    out: list[dict] = []
+    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() and not folder.is_symlink() else []:
+        out += [r for r in read_jsonl(f) if isinstance(r, dict) and r.get("order") == order_id]
+    return out
+
+
+def _ts(text: Any) -> float | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return None
+
+
+def running_since(home: Path, order: Order) -> float | None:
+    """When the order's current stretch of running began: the latest audit line that set it running after a line that did not (an
+    undo counts as not known, so an undo that leaves it running starts the stretch again). The file's own time when the log has no
+    such line (a file written by hand). None when the order is not running."""
+    if order.state != "running":
+        return None
+    since: float | None = None
+    prev = None
+    for r in read_audit(home):
+        if r.get("order") != order.id or r.get("event") not in ("apply", "undo"):
+            continue
+        state = r.get("state") if r["event"] == "apply" else None
+        if state == "running" and prev != "running":
+            since = _ts(r.get("ts"))
+        prev = state
+    if since is None:
+        try:
+            since = path_for(home, order.id).stat().st_mtime
+        except OSError:
+            return None
+    return since
+
+
+def stop_met(order: Order, home: Path, now: float) -> str | None:
+    """Which of the order's stop rules is met now (a plain line), or None. Records are counted from the hand-off files the explorer
+    still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too."""
+    stop = order.much.get("stop")
+    since = running_since(home, order)
+    if not stop or since is None:
+        return None
+    if "days" in stop and now - since >= stop["days"] * 86400.0:
+        return f"days: it has run {stop['days']} days"
+    if "records" in stop:
+        n = sum(1 for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        if n >= stop["records"]:
+            return f"records: {n} of {stop['records']}"
+    return None
+
+
 # --- writing ----------------------------------------------------------------------------------------
 class Busy(Exception):
     """Another order write holds the lock file. The message is the lock file's path."""
@@ -573,8 +702,27 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
         return out
 
 
+def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
+    """Set ``done`` on every running order whose stop rule is met (``stop_met``), one write and one audit line each (note: the rule).
+    Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
+    service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
+    (``running_unmet``), and the next command a person runs writes it."""
+    out: list[tuple[Order, str, Outcome]] = []
+    for o in load_running(home):
+        why = stop_met(o, home, now)
+        if why:
+            out.append((o, why, apply(with_state(o, "done"), home=home, now=now, note=f"stop rule met, {why}")))
+    return out
+
+
+def running_unmet(home: Path, now: float) -> list[Order]:
+    """The running orders whose stop rule is not met: the ones the explorer may read pages for."""
+    return [o for o in load_running(home) if not stop_met(o, home, now)]
+
+
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "exclusive", "load", "load_all", "load_running", "parse", "path_for", "preview", "read_audit", "read_file", "register",
-           "render", "undo"]
+           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "parse", "path_for", "preview",
+           "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
+           "undo", "with_state"]
 
 

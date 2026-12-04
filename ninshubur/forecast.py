@@ -17,12 +17,11 @@ import statistics
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import heartbeat
+from . import heartbeat, orders
 from .db import connect_readonly
 from .explorer import psl
 from .explorer.handoff import KEEP_DAYS
 from .explorer.store import DB_NAME
-from .logs import read_jsonl
 from .orders import Order
 from .policy import Policy, host_of
 from .score import DEFAULT_DAILY_BYTES, MIN_N, PAGES_PER_RUN
@@ -134,13 +133,7 @@ def _order_pages(conn, order_id: str, since: float) -> set[str]:
 
 def _record_pages(home: Path, order_id: str) -> list[str]:
     """The ``page`` of every record line of this order in the hand-off files still kept (one entry per record)."""
-    folder = home / "explorer" / "out"
-    out: list[str] = []
-    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
-        for rec in read_jsonl(f):
-            if isinstance(rec, dict) and rec.get("order") == order_id and isinstance(rec.get("page"), str):
-                out.append(rec["page"])
-    return out
+    return [r["page"] for r in orders.record_lines(home, order_id) if isinstance(r.get("page"), str)]
 
 
 def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None = None) -> Forecast:
@@ -211,4 +204,32 @@ def lines(f: Forecast) -> list[str]:
     return out
 
 
-__all__ = ["Forecast", "Limit", "MIN_PAGES", "forecast", "lines", "page_sizes", "runs_per_awake_day", "sites_of"]
+@dataclass
+class Usage:
+    """What an order has used and found so far, from stored data."""
+    pages_today: int
+    records: int                  # record lines in the hand-off files the explorer still keeps
+    records_today: int
+    last_record: float | None
+
+    def as_json(self) -> dict:
+        return {"pages_today": self.pages_today, "records": self.records, "records_today": self.records_today,
+                "last_record": self.last_record}
+
+
+def usage(order: Order, home: Path, now: float) -> Usage:
+    """Pages the explorer read for the order since 00:00 UTC, and its records (total kept, today, the latest ``found_at``)."""
+    day = now - now % DAY
+    conn = _open(home)
+    try:
+        pages = (_rows(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND status='fetched' AND fetched_at>=?",
+                       (order.id, day)) or [(0,)])[0][0]
+    finally:
+        if conn is not None:
+            conn.close()
+    recs = orders.record_lines(home, order.id)
+    times = [float(r["found_at"]) for r in recs if isinstance(r.get("found_at"), (int, float))]
+    return Usage(pages, len(recs), sum(1 for t in times if t >= day), max(times) if times else None)
+
+
+__all__ = ["Forecast", "Limit", "MIN_PAGES", "Usage", "forecast", "lines", "page_sizes", "runs_per_awake_day", "sites_of", "usage"]
