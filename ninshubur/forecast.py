@@ -1,0 +1,214 @@
+"""The forecast of an order (docs/design/orders/SPEC.md section 6): what it would read and find in a day, from stored data.
+
+* **Pages a day** is the smallest of three limits: the order's own quota; its share of the byte budget divided by the median size of
+  the pages the explorer read on the order's sites (on all its pages where those sites have none); and the explorer's capacity left
+  after the other running orders (10 pages a run times the runs a day it made while the machine was awake, from the heartbeat).
+  A limit with no data behind it is left out of the minimum and says so.
+* **Records a day** is pages a day times the order's measured yield, with a Wilson 95% interval from ``stats.wilson``. The yield is
+  counted over the pages the explorer read for this order in the window the hand-off keeps: how many of them gave at least one record
+  (the interval is on that share), and how many records a page that gave any gave. Under ``MIN_PAGES`` pages it is "no history"
+  and the line says that the first 20 pages measure it.
+
+Reads only: the explorer's database and the hand-off files are opened read-only, and nothing is created.
+"""
+from __future__ import annotations
+
+import statistics
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import heartbeat
+from .db import connect_readonly
+from .explorer import psl
+from .explorer.handoff import KEEP_DAYS
+from .explorer.store import DB_NAME
+from .logs import read_jsonl
+from .orders import Order
+from .policy import Policy, host_of
+from .score import DEFAULT_DAILY_BYTES, MIN_N, PAGES_PER_RUN
+from .stats import wilson
+
+MIN_PAGES = MIN_N                       # fewer pages than this measure nothing (the same 20 as the scoreboard's intervals)
+DAY = 86400.0
+RUNS_PER_DAY_MAX = DAY / heartbeat.EXPLORER_PERIOD_S
+WINDOW_DAYS = 7                         # how far back the runs a day are counted
+MIN_AWAKE_S = 3 * 3600.0                # less awake time than this says nothing about runs a day
+
+
+@dataclass
+class Limit:
+    """One of the three limits on pages a day. ``pages`` is None when there is no data to compute it."""
+    name: str                           # quota | budget | capacity
+    pages: int | None
+    basis: str                          # one plain line: where the number comes from, or that there is none
+
+
+@dataclass
+class Forecast:
+    order: str
+    limits: list[Limit]
+    pages_per_day: int                  # the smallest limit that has a number
+    limited_by: str                     # the name of that limit
+    pages_read: int                     # pages the explorer read for this order in the window
+    pages_with_records: int
+    records: int                        # record lines for this order in the hand-off files the explorer keeps
+    yield_share: dict | None            # {"share", "lo", "hi"} of pages that gave records; None under MIN_PAGES
+    per_productive_page: float | None   # records on a page that gave any
+    records_per_day: dict | None        # {"value", "lo", "hi"}; None: no history
+    notes: list[str] = field(default_factory=list)
+
+    def as_json(self) -> dict:
+        return {"order": self.order, "pages_per_day": self.pages_per_day, "limited_by": self.limited_by,
+                "limits": [{"name": x.name, "pages": x.pages, "basis": x.basis} for x in self.limits],
+                "history": {"pages": self.pages_read, "pages_with_records": self.pages_with_records, "records": self.records,
+                            "min_pages": MIN_PAGES},
+                "yield_share": self.yield_share, "records_per_productive_page": self.per_productive_page,
+                "records_per_day": self.records_per_day, "notes": list(self.notes)}
+
+
+def sites_of(order: Order) -> list[str]:
+    """The explorer's site (registrable domain) of each host or URL the order names, without repeats."""
+    out: list[str] = []
+    for s in order.where["sites"]:
+        host = host_of(s if "://" in s else f"https://{s}/")
+        site = psl.registrable(host) if host else ""
+        if site and site not in out:
+            out.append(site)
+    return out
+
+
+def _open(home: Path):
+    try:
+        return connect_readonly(path=home / "explorer" / DB_NAME)
+    except Exception:  # noqa: BLE001 — no database, or one this build cannot read: no history
+        return None
+
+
+def _rows(conn, sql: str, params: tuple = ()) -> list[tuple]:
+    if conn is None:
+        return []
+    try:
+        return [tuple(r) for r in conn.execute(sql, params).fetchall()]
+    except Exception:  # noqa: BLE001 — a table that is not there yet is no history
+        return []
+
+
+def _daily_bytes(home: Path) -> int:
+    try:
+        return int(Policy.load(home).get("explorer", "daily_bytes", default=DEFAULT_DAILY_BYTES))
+    except Exception:  # noqa: BLE001 — a policy this build cannot read must not stop a forecast; the shipped default stands
+        return DEFAULT_DAILY_BYTES
+
+
+def page_sizes(conn, sites: list[str]) -> tuple[list[int], str]:
+    """The sizes of the explorer's fetched pages: those of ``sites`` when they have any, else every page. The words say which."""
+    if sites:
+        marks = ",".join("?" * len(sites))
+        got = [r[0] for r in _rows(conn, f"SELECT f.bytes FROM fetches f JOIN explorer_frontier q ON q.url = f.url "  # noqa: S608 — '?' lists only
+                                         f"WHERE q.status='fetched' AND q.site IN ({marks}) AND f.bytes > 0", tuple(sites))]
+        if got:
+            return got, "this order's sites"
+    got = [r[0] for r in _rows(conn, "SELECT f.bytes FROM fetches f JOIN explorer_frontier q ON q.url = f.url "
+                                     "WHERE q.status='fetched' AND f.bytes > 0")]
+    return got, "all explorer pages (the order's sites have none yet)"
+
+
+def runs_per_awake_day(home: Path, now: float) -> tuple[float | None, int]:
+    """Explorer runs a day while the machine was awake, over the last ``WINDOW_DAYS`` days, and how many beats it rests on. None
+    with less than three hours of awake time in the window. Counted from the first beat, so days before the heartbeat are not lost."""
+    beats = heartbeat.read(home, now - (WINDOW_DAYS + heartbeat.KEEP_DAYS) * DAY, now)
+    mine = [b for b in beats if b["who"] == "explorer" and b["at"] >= now - WINDOW_DAYS * DAY]
+    if not mine:
+        return None, 0
+    a = min(b["at"] for b in mine) - heartbeat.EXPLORER_PERIOD_S
+    awake = heartbeat.awake_s(heartbeat.excused([b for b in beats if b["at"] >= a - DAY], now), a, now)
+    if awake < MIN_AWAKE_S:
+        return None, len(mine)
+    return min(RUNS_PER_DAY_MAX, len(mine) * DAY / awake), len(mine)
+
+
+def _order_pages(conn, order_id: str, since: float) -> set[str]:
+    return {r[0] for r in _rows(conn, "SELECT url FROM explorer_frontier WHERE order_id=? AND status='fetched' AND fetched_at>=?",
+                                (order_id, since))}
+
+
+def _record_pages(home: Path, order_id: str) -> list[str]:
+    """The ``page`` of every record line of this order in the hand-off files still kept (one entry per record)."""
+    folder = home / "explorer" / "out"
+    out: list[str] = []
+    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
+        for rec in read_jsonl(f):
+            if isinstance(rec, dict) and rec.get("order") == order_id and isinstance(rec.get("page"), str):
+                out.append(rec["page"])
+    return out
+
+
+def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None = None) -> Forecast:
+    """The forecast of ``order``. ``others`` are the orders already running besides it (default: none); each takes its quota of
+    the explorer's capacity first."""
+    conn = _open(home)
+    try:
+        sizes, from_where = page_sizes(conn, sites_of(order))
+        since = now - KEEP_DAYS * DAY
+        read = _order_pages(conn, order.id, since)
+    finally:
+        if conn is not None:
+            conn.close()
+    notes: list[str] = []
+    quota = order.much["pages_per_day"]
+    limits = [Limit("quota", quota, f"the order's own pages_per_day: {quota}")]
+
+    budget = int(_daily_bytes(home) * order.much["budget_share"])
+    if sizes:
+        med = statistics.median(sizes)
+        limits.append(Limit("budget", int(budget // med), f"{budget:,} bytes ({order.much['budget_share']:g} of the daily budget) "
+                                                         f"÷ {med:,.0f} bytes, the median of {len(sizes)} pages on {from_where}"))
+    else:
+        limits.append(Limit("budget", None, "no history: the explorer has read no page yet, so there is no page size to divide by"))
+
+    runs, nbeats = runs_per_awake_day(home, now)
+    taken = sum(o.much["pages_per_day"] for o in (others or []) if o.id != order.id)
+    if runs is None:
+        limits.append(Limit("capacity", None, "no history: under three hours of awake time in the heartbeats, so no runs a day to count"))
+    else:
+        cap = int(PAGES_PER_RUN * runs)
+        limits.append(Limit("capacity", max(0, cap - taken),
+                            f"{PAGES_PER_RUN} pages a run × {runs:.1f} runs per awake day (from {nbeats} explorer beats in "
+                            f"{WINDOW_DAYS} days) = {cap}, less {taken} for the other running orders"))
+    known = [x for x in limits if x.pages is not None]
+    low = min(known, key=lambda x: x.pages)
+
+    record_pages = _record_pages(home, order.id)
+    n = len(read)
+    with_records = len(read & set(record_pages))
+    kept_records = sum(1 for p in record_pages if p in read)
+    share = per_page = per_day = None
+    if n >= MIN_PAGES:
+        lo, hi = wilson(with_records, n)
+        share = {"share": with_records / n, "lo": lo, "hi": hi}
+        per_page = (kept_records / with_records) if with_records else None
+        each = per_page if per_page is not None else 1.0   # no page gave a record yet: the interval counts one a page, the least a hit gives
+        per_day = {"value": low.pages * share["share"] * each, "lo": low.pages * lo * each, "hi": low.pages * hi * each}
+        if per_page is None:
+            notes.append("no page gave a record yet, so the upper end counts one record on each page that does")
+    else:
+        notes.append(f"no history: {n} pages read for this order, the first {MIN_PAGES} pages measure it")
+    return Forecast(order.id, limits, low.pages, low.name, n, with_records, len(record_pages), share, per_page, per_day, notes)
+
+
+def lines(f: Forecast) -> list[str]:
+    """The forecast as plain lines, for ``order preview`` and the apply sheet."""
+    out = [f"pages a day: {f.pages_per_day} (limited by {f.limited_by})"]
+    out += [f"  {x.name:<8} {'-' if x.pages is None else x.pages:>6}  {x.basis}" for x in f.limits]
+    if f.records_per_day is None:
+        out.append(f"records a day: no history ({f.pages_read} pages read for this order; the first {MIN_PAGES} pages measure it)")
+    else:
+        r = f.records_per_day
+        each = f"{f.per_productive_page:.1f} records on each" if f.per_productive_page is not None else "none gave one yet"
+        out.append(f"records a day: {r['value']:.1f} (95% interval {r['lo']:.1f} to {r['hi']:.1f}) from {f.pages_with_records} of "
+                   f"{f.pages_read} pages that gave records, {each}")
+        out += [f"  note: {x}" for x in f.notes]
+    return out
+
+
+__all__ = ["Forecast", "Limit", "MIN_PAGES", "forecast", "lines", "page_sizes", "runs_per_awake_day", "sites_of"]
