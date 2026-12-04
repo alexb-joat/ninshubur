@@ -1,0 +1,501 @@
+"""``ninshubur order try ID URL``: what an order would read from one page, shown and never stored.
+
+One page is fetched in memory through the explorer's own fetcher (``fetch.Fetcher``, the one ``explorer/gate.py`` wraps) in its
+*look* mode, with the explorer's caps: the STOP files, the URL policy and trap rules of the frontier, robots.txt, the pinned
+public address, the byte caps, the transport detectors and the daily byte budget. The body goes to the parser sandbox with the
+order's ``how`` block, the way the cycle asks for it (``cycle._parse``), and the answer is checked and taint-scanned like any
+page's (``sandbox.read_page``). What comes out is each field of the order with the value the page gives, or "not on this page"; the
+other schema.org types the page carries; the bytes; and what each gate said.
+
+Limits (``docs/guardrails.md``, G59):
+
+* one page per host per ``TRY_EVERY_S`` (10 minutes): the fetch log's own lines say when the host was last tried, so the limit
+  survives a restart and is the same for the command and, later, the page that calls this;
+* the page's bytes count in the explorer's 24-hour byte budget, through one line in ``explorer/logs/fetch.jsonl`` marked
+  ``"look": true`` whose source is ``order-try:<host>`` (that is how a look has always been counted, ``Fetcher.looks``); a try is
+  refused when the budget is spent;
+* nothing else is written: the explorer's database is opened read-only (an in-memory one stands in when there is none), robots.txt
+  answers stay in memory, no frontier row, candidate, site count or ladder step is made, and the body is never written. What
+  every fetch also does stays: the booking of its start in the shared clock (``explorer/pace.db``) and, for a refusal, the
+  fetcher's line in ``explorer/logs/policy.jsonl``;
+* nothing is followed: a redirect to another site is reported and not asked for;
+* a request that would reach a denied address is refused and *not* counted toward the tripwire (that counts the explorer's own
+  attempts; a try is a person's instruction and writes nothing but the log line);
+* a try is refused, before any request, when the parser sandbox can't run (a page that can't be read is not fetched), when the
+  order's state is ``stopped``, and when the site is not open in the explorer's own table.
+
+This module is also imported *inside* the parser sandbox (``sandbox_main``, for the page's types), which has the standard library
+and this package only: so everything outside that function imports its heavier parts when it runs.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import sqlite3
+import sys
+import time
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+
+TRY_EVERY_S = 600
+LOG_SOURCE = "order-try"      # the fetch-log source of a try is "order-try:<host>"
+MAX_TYPES = 20                # distinct types a page is asked to list
+MAX_COUNT = 10_000
+MAX_SHOWN = 3                 # records of the page shown in full
+TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
+INSIDE = "/opt/ninshubur"     # where the sandbox mounts the package (``sandbox.INSIDE``)
+BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
+        "from ninshubur.ordertry import sandbox_main; sandbox_main()")
+NOT_ON_PAGE = "not on this page"
+
+
+# -- the part that runs inside the sandbox -------------------------------------------------------------------------------
+def seen_types(body: bytes, content_type: str) -> dict[str, int]:
+    """The schema.org types the page declares in JSON-LD and microdata, by bare name, with how many objects of each (at most
+    ``MAX_TYPES`` types). Nothing inside a Person is entered, and Person is never named. HTML only: a JSON body has none.
+    Runs in the sandbox, on the bounded tree the parser has built."""
+    from .explorer import extract as x
+    if "json" in content_type.lower():
+        return {}
+    doc = x.parse_html(body, keep_attrs=x.KEEP)
+    out: dict[str, int] = {}
+
+    def add(names) -> None:
+        for n in names:
+            if n and n != "Person" and (n in out or len(out) < MAX_TYPES):
+                out[n] = min(out.get(n, 0) + 1, MAX_COUNT)
+
+    for raw in doc.ld_blocks:
+        blob = None if x._too_deep(raw) else x._load(raw)
+        for obj in x._walk(blob) if blob is not None else ():
+            add(x._types(obj) - {"Person"})
+    for item in doc.find_all(pred=lambda n: "itemscope" in n.attrs):
+        names = {x._bare(t) for t in x._md_tokens(item)}
+        inside, up = False, item.parent
+        while up is not None and not inside:  # an item inside a Person's own scope is part of the Person
+            inside = "itemscope" in up.attrs and "Person" in {x._bare(t) for t in x._md_tokens(up)}
+            up = up.parent
+        if not inside and "Person" not in names:
+            add(names)
+    return out
+
+
+def sandbox_main() -> None:
+    """Entry point inside the sandbox: one JSON header line (``content_type``, ``max_bytes``), then the body; one JSON object out."""
+    raw = sys.stdin.buffer
+    header = json.loads(raw.readline(4096))
+    body = raw.read(int(header["max_bytes"]) + 1)
+    if len(body) > int(header["max_bytes"]):
+        raise SystemExit("body over max_bytes")
+    sys.stdout.buffer.write(json.dumps({"types": seen_types(body, str(header["content_type"]))}).encode())
+
+
+def read_types(sandbox, body: bytes, content_type: str) -> dict[str, int]:
+    """The page's types, asked of the sandbox and checked again here: a short mapping of plain type names to counts. A name
+    that is not a plain identifier, or that a text detector flags, is left out (the page chose it)."""
+    from . import detectors
+    from .explorer.sandbox import SandboxError
+    head = json.dumps({"content_type": content_type[:200], "max_bytes": len(body)}).encode()
+    try:
+        o = json.loads(sandbox.run(BOOT, head + b"\n" + body))
+    except (ValueError, RecursionError):
+        raise SandboxError("parser_output_invalid", "the types answer is not JSON") from None
+    t = o.get("types") if isinstance(o, dict) and set(o) == {"types"} else None
+    if not isinstance(t, dict) or len(t) > MAX_TYPES:
+        raise SandboxError("parser_output_invalid", "the types answer has the wrong shape")
+    out: dict[str, int] = {}
+    for name, n in t.items():
+        if not isinstance(name, str) or type(n) is not int or not 0 < n <= MAX_COUNT:
+            raise SandboxError("parser_output_invalid", "the types answer has a name or count of the wrong kind")
+        if TYPE_NAME.match(name) and name != "Person" and not detectors.scan_text(name):
+            out[name] = n
+    return out
+
+
+# -- what a try says -----------------------------------------------------------------------------------------------------
+@dataclass
+class Gate:
+    name: str
+    verdict: str            # ok, refused, failed or not reached
+    detail: str = ""
+
+
+@dataclass
+class FieldRead:
+    name: str
+    type: str
+    required: bool
+    value: str | list[str] | None   # None: not on this page
+    problem: str = ""               # why the hand-off would refuse this value (its reason code), "" when it would take it
+
+
+@dataclass
+class RecordRead:
+    fields: list[FieldRead]
+    handed_off: bool                # every required field is there and every value is what the field declares
+
+
+@dataclass
+class TryResult:
+    order: str
+    url: str
+    verdict: str                    # read, refused (nothing was asked of the host) or failed (asked; no page to read)
+    code: str = ""
+    reason: str = ""
+    status: int | None = None
+    bytes: int = 0
+    content_type: str = ""
+    final_url: str = ""
+    record_count: int = 0
+    records: list[RecordRead] = field(default_factory=list)   # the first MAX_SHOWN
+    types_listed: dict[str, int] = field(default_factory=dict)   # in the order's own list, with how many objects
+    types_other: dict[str, int] = field(default_factory=dict)
+    gates: list[Gate] = field(default_factory=list)
+    taint: str | None = None
+    taint_codes: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    budget_used: int | None = None
+    budget_limit: int | None = None
+    next_try_at: float | None = None
+    asked: bool = True              # False: refused by a check that costs no request
+
+    def as_json(self) -> dict:
+        return asdict(self)
+
+
+def _refused(order_id: str, url: str, code: str, reason: str, **kw) -> TryResult:
+    return TryResult(order=order_id, url=url, verdict="refused", code=code, reason=reason, asked=False,
+                     gates=[Gate("before any request", "refused", reason)], **kw)
+
+
+# -- the checks that cost no request -------------------------------------------------------------------------------------
+def _minutes(s: float) -> str:
+    m = max(1, int(s // 60 + (1 if s % 60 else 0)))
+    return f"{m} min"
+
+
+def _open_explorer_db(path: Path):
+    """The explorer's database to read, or an in-memory one with the same tables when there is none yet."""
+    from .db import connect_readonly, migrate
+    try:
+        return connect_readonly(path=path)
+    except FileNotFoundError:
+        conn = sqlite3.connect(":memory:", isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        migrate(conn)
+        return conn
+
+
+def _url_refusal(url: str, policy, lim, now: float) -> tuple[str, str, str]:
+    """(canonical url, code, why) with the code empty when the explorer's frontier would take the URL: the same functions it
+    asks (``Frontier.offer``), without its writes."""
+    from .explorer import traps
+    from .explorer.frontier import to_https
+    from .policy import check_url, host_of
+    url = to_https(url.strip())
+    code = check_url(url)
+    if code:
+        return url, code, f"the URL policy refuses it ({code})"
+    url = traps.canonical(url)
+    if policy.host_denied(host_of(url)):
+        return url, "host_denied", "the host is on the policy's denied list"
+    code = traps.url_trap(url, max_len=lim.max_url_len, max_depth=lim.max_depth, max_query_params=lim.max_query_params,
+                          year_min=lim.year_min, year_max=time.gmtime(now).tm_year + lim.years_ahead)
+    if code:
+        return url, code, f"the explorer would never queue this URL ({code})"
+    return url, "", ""
+
+
+def preflight(home: Path, policy, order, url: str, *, now: float, sandbox, looks=None) -> tuple[str, TryResult | None]:
+    """The URL as the explorer would queue it, and a refusal when one of the checks that need no request says no."""
+    from . import control
+    from .explorer import psl
+    from .explorer.frontier import Limits
+    from .fetch import LookLedger
+    from .policy import host_of
+    lim = Limits.from_policy(policy)
+    if order.state == "stopped":
+        return url, _refused(order.id, url, "order_stopped", f"order {order.id} is stopped for a safety code and waits for Alex")
+    if control.stop_path(home).exists():
+        return url, _refused(order.id, url, "stopped", "all fetching is stopped (`ninshubur resume` starts it again)")
+    explorer = Path(home) / "explorer"
+    if (explorer / "STOP").exists():
+        return url, _refused(order.id, url, "explorer_stopped", "the explorer is stopped (`ninshubur explore resume` starts it again)")
+    url, code, why = _url_refusal(url, policy, lim, now)
+    if code:
+        return url, _refused(order.id, url, code, why)
+    host = host_of(url)
+    conn = _open_explorer_db(explorer / "explorer.db")
+    try:
+        row = conn.execute("SELECT status, status_reason FROM explorer_sites WHERE site=?", (psl.registrable(host),)).fetchone()
+    except sqlite3.OperationalError:  # no frontier tables yet: the explorer has not met any site
+        row = None
+    finally:
+        conn.close()
+    if row is not None and row["status"] != "open":
+        return url, _refused(order.id, url, f"site_{row['status']}",
+                             f"the explorer has stopped {psl.registrable(host)} ({row['status_reason'] or row['status']})")
+    looks = looks or LookLedger(explorer / "logs" / "fetch.jsonl")
+    last = looks.last(f"{LOG_SOURCE}:{host}", now)
+    if last is not None and last + TRY_EVERY_S > now:
+        ago = "under a minute" if now - last < 60 else f"{int((now - last) // 60)} min"
+        return url, _refused(order.id, url, "rate_limit",
+                             f"{host} was tried {ago} ago; one page per host per {TRY_EVERY_S // 60} min, the next in "
+                             f"{_minutes(last + TRY_EVERY_S - now)}", next_try_at=last + TRY_EVERY_S)
+    why = sandbox.unavailable()
+    if why:
+        return url, _refused(order.id, url, "sandbox_unavailable", f"{why}; a page that can't be read is not fetched")
+    return url, None
+
+
+# -- the try -------------------------------------------------------------------------------------------------------------
+STAGES = ("budget", "address", "robots.txt", "transfer", "page text")
+
+
+def _stage_of(code: str) -> str:
+    """The gate a refusal or failure belongs to, in the order the fetcher asks them."""
+    if code == "byte_budget":
+        return "budget"
+    if code in ("private_address", "address_refused", "NameNotResolved"):
+        return "address"
+    if code.startswith("robots"):
+        return "robots.txt"
+    return "transfer"
+
+
+def _gates(stage: str | None, verdict: str, code: str, detail: dict[str, str]) -> list[Gate]:
+    """One line per gate: ``ok`` before the gate that stopped the try, that gate with its verdict and code, ``not reached`` after."""
+    out, hit = [], False
+    for name in STAGES:
+        if hit:
+            out.append(Gate(name, "not reached"))
+        elif name == stage:
+            out.append(Gate(name, verdict, code))
+            hit = True
+        else:
+            out.append(Gate(name, "ok", detail.get(name, "")))
+    return out
+
+
+def _structured(order) -> dict:
+    s = order.how.get("structured") if isinstance(order.how, dict) else None
+    return s if isinstance(s, dict) else {}
+
+
+def _field_reads(order, rec: dict) -> RecordRead:
+    from .explorer.handoff import _order_field  # the hand-off's own check of a value against its field, so the verdict is its
+    reads, keep = [], True
+    for name, spec in order.fields.items():
+        v = rec.get(name)
+        blank = v is None or (isinstance(v, str) and not v.strip())
+        problem = "" if blank else _order_field(v, spec)
+        req = bool(spec.get("required"))
+        if (req and blank) or problem:
+            keep = False
+        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem))
+    return RecordRead(reads, keep)
+
+
+async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, transport=None, resolve=None, sleep=asyncio.sleep,
+                   sandbox=None) -> TryResult:
+    """One try. Never raises for a page's sake: a refusal, a failed fetch and a page that could not be read are each a result."""
+    import httpx
+
+    from .adapters.base import AdapterSpec, FetchPlan
+    from .explorer.cycle import OrderRead, _parse
+    from .explorer.extract import _bare
+    from .explorer.frontier import Limits
+    from .explorer.gate import SOURCE, Outcome, StopTransport, _error_code
+    from .explorer.sandbox import Sandbox, SandboxError, limits_from
+    from .fetch import Fetcher
+    from .policy import host_of
+    t = now()
+    lim = Limits.from_policy(policy)
+    sandbox = sandbox or Sandbox(limits_from(lim))
+    url, refusal = preflight(home, policy, order, url, now=t, sandbox=sandbox)
+    if refusal:
+        return refusal
+    host = host_of(url)
+    explorer = Path(home) / "explorer"
+    inner = transport or httpx.AsyncHTTPTransport(verify=True, trust_env=False, retries=0,
+                                                  limits=httpx.Limits(max_keepalive_connections=0))
+    resolved: list[str] = []
+    real_resolve = resolve
+
+    def remember(h: str) -> list[str]:
+        from .fetch import resolve_host
+        addrs = list((real_resolve or resolve_host)(h))
+        resolved[:] = addrs
+        return addrs
+
+    conn = _open_explorer_db(explorer / "explorer.db")
+    fetcher = Fetcher(conn, policy, cfg, explorer, transport=StopTransport(inner, explorer / "STOP"), sleep=sleep, now=now,
+                      resolve=remember, stop_file=Path(home) / "STOP", look=True)
+    fetcher.daily_bytes = min(fetcher.daily_bytes or lim.daily_bytes, lim.daily_bytes)
+    max_bytes = min(lim.max_body_bytes, fetcher.hard_cap)
+    expected = "|".join(lim.content_types)
+    spec = AdapterSpec(name="explorer", kind="discovery", hosts=frozenset(), schema="", expected_content_type=expected,
+                       base_interval_s=86400, max_interval_s=86400 * 7, default_tier=3, legal_basis="public_business_info",
+                       min_delay_s=lim.min_delay_s, dynamic_hosts=True)
+    src = replace(SOURCE, name=f"{LOG_SOURCE}:{host}")
+    plan = FetchPlan(url=url, key=f"order-try:{url}", max_bytes=max_bytes, expected_content_type=expected, purpose="order try")
+    error, detail, f = "error", None, None
+    try:
+        f = await fetcher.fetch(plan, src, spec, extra_hosts=(host,))
+        error = f.error or "error"
+    except BaseException as e:
+        cancelled = isinstance(e, (asyncio.CancelledError, KeyboardInterrupt))
+        error = "cancelled" if cancelled else "error"
+        detail = "stopped before it finished (a time limit or Ctrl-C)" if cancelled else type(e).__name__
+        raise
+    finally:
+        fetcher.log_look(src.name, url, t, error, detail)   # exactly one line, however the try ends
+        used, limit = int(fetcher.bytes_today()), int(fetcher.daily_bytes or 0)
+        await fetcher.aclose()
+        conn.close()
+    res = TryResult(order=order.id, url=url, verdict="read", status=f.status, bytes=len(f.body), final_url=f.final_url or url,
+                    content_type=f.headers.get("content-type", ""), budget_used=used, budget_limit=limit,
+                    next_try_at=t + TRY_EVERY_S)
+    out = Outcome(url=url, status=f.status, code="ok", body=b"", bytes=len(f.body), content_type=res.content_type,
+                  final_url=res.final_url)
+    if f.error:
+        out.code = _error_code(f)
+        if f.error in ("Stopped", "stopped") or fetcher.stopped:
+            out.code = "stopped"
+    elif f.findings:
+        out.code = ",".join(x.code for x in f.findings)
+        if any(x.code == "off_host_redirect" for x in f.findings) and f.headers.get("location"):
+            res.notes.append("the page redirects to another site; a try does not follow it")
+    elif f.status == 200:
+        out.body = f.body
+    else:
+        out.code = f"http_{f.status}"
+    details = {"address": ", ".join(resolved), "transfer": f"{res.content_type or 'no content type'}, {res.bytes:,} B of "
+                                                          f"{max_bytes:,} B allowed"}
+    if out.code != "ok":
+        res.verdict = "refused" if f.error and f.error.startswith("refused:") or out.code == "stopped" else "failed"
+        res.code, res.reason = out.code, f.error_detail or f.error or out.code
+        res.gates = _gates(_stage_of(out.code), res.verdict, out.code, details)
+        return res
+    try:
+        page, how_refused = _parse(sandbox, out, url, OrderRead.of(order))
+        types = read_types(sandbox, out.body, out.content_type)
+    except SandboxError as e:
+        res.verdict, res.code, res.reason = "failed", e.code, f"the parser sandbox said {e.code}"
+        res.gates = _gates("page text", "failed", e.code, details)
+        return res
+    res.gates = _gates(None, "", "", {**details, "page text": ("no finding" if page.taint is None else
+                                                              f"{page.taint}: {', '.join(page.taint_worst)}")})
+    if page.taint:
+        res.taint, res.taint_codes = page.taint, list(page.taint_codes)
+    if how_refused:
+        res.notes.append("the order's how block is too large for the parser's request line: the page was read without it")
+    elif not _structured(order):
+        res.notes.append("the order has no structured types and map yet: nothing is read from this page by it")
+    elif "json" in res.content_type.lower():
+        res.notes.append("mapped fields are read from HTML (JSON-LD and microdata); this page is JSON")
+    if page.taint == "high":
+        res.notes.append("high taint: the page's records would not be used, so no field is shown")
+    wanted = {_bare(x) for x in _structured(order).get("types", [])}
+    res.types_listed = {k: v for k, v in types.items() if k in wanted}
+    res.types_other = {k: v for k, v in types.items() if k not in wanted}
+    res.record_count = len(page.mapped)
+    res.records = [_field_reads(order, r) for r in page.mapped[:MAX_SHOWN]]
+    if not page.mapped:
+        res.records = [_field_reads(order, {})] if page.taint != "high" else []
+    return res
+
+
+# -- what a person reads -------------------------------------------------------------------------------------------------
+def _value(v) -> str:
+    return " | ".join(v) if isinstance(v, list) else str(v)
+
+
+def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime(t))) -> list[str]:
+    out = [f"order try {r.order} {r.url}"]
+    if not r.asked:
+        out.append(f"refused ({r.code}): {r.reason}")
+        out.append("nothing was asked of the host")
+        return out
+    head = f"{r.status or '-'}  {r.bytes:,} B  {r.content_type or 'no content type'}"
+    if r.verdict != "read":
+        out += [f"{'refused' if r.verdict == 'refused' else 'failed'} ({r.code}): {r.reason}", head]
+    else:
+        out.append(head)
+        shown = len(r.records) if r.record_count else 0
+        if r.record_count:
+            out.append(f"{r.record_count} record{'s' if r.record_count != 1 else ''} on this page"
+                       + (f", the first {shown} shown" if r.record_count > shown else ""))
+        else:
+            out.append("no record on this page for this order's types: every field is " + NOT_ON_PAGE)
+        width = max((len(f.name) for rec in r.records for f in rec.fields), default=0)
+        for i, rec in enumerate(r.records, 1):
+            if r.record_count:
+                out.append(f"record {i}: " + ("would be handed off" if rec.handed_off else "would not be handed off"))
+            for f in rec.fields:
+                if f.value is None:
+                    word = NOT_ON_PAGE + (" (required)" if f.required else "")
+                else:
+                    word = _value(f.value) + (f"   (the hand-off would refuse it: {f.problem})" if f.problem else "")
+                out.append(f"  {f.name:<{width}}  {word}")
+        if r.types_other:
+            out.append("other structured types on this page: " + ", ".join(f"{k} x{v}" for k, v in sorted(r.types_other.items()))
+                       + " (list one in the order's types to read it)")
+        elif r.types_listed:
+            out.append("no other structured type on this page")
+        else:
+            out.append("no structured type on this page")
+    out += [f"note: {n}" for n in r.notes]
+    out.append("gates")
+    out += [f"  {g.name:<11} {g.verdict:<11} {g.detail}".rstrip() for g in r.gates]
+    if r.budget_limit:
+        out.append(f"byte budget: {r.budget_used:,} of {r.budget_limit:,} B used in 24 h (this try is counted)")
+    out.append("nothing from this page was stored; one fetch-log line counts its bytes")
+    if r.next_try_at:
+        out.append(f"next try on this host: after {local(r.next_try_at)}")
+    return out
+
+
+# -- the commands --------------------------------------------------------------------------------------------------------
+def cmd_try(args, app) -> int:
+    """0 a page was read, 1 the fetch failed or the page could not be read, 2 refused."""
+    from .orders import OrderError, load
+    try:
+        order = load(app.home, args.id)
+    except OrderError as e:
+        print(f"order try: {e}", file=sys.stderr)
+        return 2
+    res = asyncio.run(try_page(app.home, app.policy, app.cfg, order, args.url, now=app.now,
+                               transport=getattr(app, "_transport", None)))
+    if args.json:
+        print(json.dumps(res.as_json(), ensure_ascii=True))
+    else:
+        print("\n".join(lines(res, local=app.local)))
+    return 0 if res.verdict == "read" else 2 if res.verdict == "refused" else 1
+
+
+def cmd_results(args, app) -> int:
+    from . import results
+    return results.cmd_order_results(args, app)
+
+
+def add_commands(sub) -> None:
+    """``order try`` and ``order results`` under one ``order`` group. Neither opens ninshubur.db for writing."""
+    o = sub.add_parser("order", help="what an order would read from a page, and what it found")
+    osub = o.add_subparsers(dest="order_cmd", required=True)
+    t = osub.add_parser("try", help="show what an order reads from one page (one page per host per 10 minutes; nothing stored)",
+                        description="Fetches one page in memory through the explorer's fetcher (robots.txt, pinned public "
+                                    "addresses, byte caps, every detector), counted in the explorer's byte budget by one log line "
+                                    "marked as a try, and shows each field with the value the page gives or 'not on this page'. "
+                                    "Writes nothing else.")
+    t.add_argument("id", help="an order id (`ninshubur order list`)")
+    t.add_argument("url", help="the page to read (https)")
+    t.add_argument("--json", action="store_true", help="the result as one JSON document")
+    t.set_defaults(fn=cmd_try, main_db=False)
+    r = osub.add_parser("results", help="what an order found: one row per record (--csv or --json for export)")
+    r.add_argument("id", help="an order id")
+    fmt = r.add_mutually_exclusive_group()
+    fmt.add_argument("--csv", action="store_true", help="CSV, through the export formula guard")
+    fmt.add_argument("--json", action="store_true", help="the rows as one JSON document")
+    r.set_defaults(fn=cmd_results, main_db=False)
