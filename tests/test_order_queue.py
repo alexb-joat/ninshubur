@@ -113,6 +113,34 @@ def test_a_candidate_found_for_an_order_is_queued_for_that_order_by_explore_queu
     assert rows == {"https://found.alder.example/x": "courses-ml", "https://plain.birchwood.example/y": None}
 
 
+def test_order_commands_open_no_connection_and_look_up_no_name(home, run, monkeypatch):
+    """G42: applying an order is a person's instruction to read its sites on the explorer's next run; the command itself fetches nothing."""
+    import socket
+
+    def no_network(*a, **k):
+        raise AssertionError("an order command tried to reach the network")
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr("ninshubur.explorer.gate.ExplorerGate.fetch", no_network)
+    monkeypatch.setattr("ninshubur.explorer.gate.ExplorerGate.probe_soft404", no_network)
+    put(home)
+    for argv in (["preview", "courses-ml"], ["apply", "courses-ml", "--yes"], ["pause", "courses-ml"], ["resume", "courses-ml"],
+                 ["list"], ["log"], ["undo"]):
+        assert run(*argv)[0] == 0, argv
+
+
+def test_an_order_not_applied_by_a_person_is_never_read(home, run):
+    """G42: a draft's URLs are not in the frontier, so no timer run can read them, and a paused order's rows are skipped (test_order_run)."""
+    put(home)
+    assert run("preview", "courses-ml")[0] == 0
+    assert not (home / "explorer").exists()
+    assert run("apply", "courses-ml", "--yes")[0] == 0
+    assert run("pause", "courses-ml")[0] == 0
+    conn = explorer(home)
+    fr = Frontier(conn, Policy.load(home), home, now=lambda: NOW)
+    assert len(fr.next_batch(10)) == 2 and fr.next_batch(10, skip_orders={"courses-ml"}) == []
+
+
 def test_the_order_kind_is_in_the_candidate_kinds_and_a_reach_candidate_is_still_refused_when_unknown(home):
     conn = explorer(home)
     assert "order" in store.KINDS
