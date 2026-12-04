@@ -14,7 +14,7 @@ from ..policy import check_url, host_of
 
 DB_NAME = "explorer.db"
 
-KINDS = ("logged_link", "hn", "github", "mastodon", "board")
+KINDS = ("logged_link", "hn", "github", "mastodon", "board", "order")  # order: a site an order names (explorer/reach/orders.py)
 # candidate -> probed -> trial -> admitted; rejected and quarantined are terminal until Alex (or a re-trial) moves them
 STATUSES = ("candidate", "probed", "trial", "admitted", "rejected", "quarantined")
 

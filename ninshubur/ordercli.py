@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
 from . import forecast, orders
+from .explorer import store
+from .explorer.frontier import Frontier
 from .explorer.reach import orders as reach_orders
 from .home import data_home
 from .orders import Order, OrderError, Outcome
@@ -186,7 +189,28 @@ def cmd_apply(args, _app) -> int:
                        note=args.note or "apply")
     if out.refusals or out.error:
         return _write_failed(args, out)
-    return _written(args, out, "apply", running)
+    try:
+        q = _queue(running, home, now)
+    except (PolicyError, OSError, sqlite3.Error) as e:
+        return _fail(args, f"{order.id} is running and its file is written, but its sites could not be queued ({type(e).__name__}); "
+                           f"`ninshubur order apply {order.id} --yes` tries again", code=1)
+    tally: dict[str, int] = {}
+    for o in q.not_queued:
+        tally[o.code or "?"] = tally.get(o.code or "?", 0) + 1
+    shown = [f"  queued {_plural(len(q.queued), 'URL')} on {_plural(len(q.sites), 'site')}"
+             + (f"; not queued: {', '.join(f'{k} {v}' for k, v in sorted(tally.items()))}" if tally else "")]
+    shown += ["  the first run is the explorer's next timer run; a site it has not seen starts on the trial ladder's first rung"]
+    return _written(args, out, "apply", running, lines=shown,
+                    extra={"queued": {"urls": len(q.queued), "sites": len(q.sites), "not_queued": tally}})
+
+
+def _queue(order: Order, home: Path, now: float) -> reach_orders.Plan:
+    """Offer the order's sites to the frontier (``reach_orders.queue``): the gate and the ladder decide, as for any URL."""
+    conn = store.connect(home)
+    try:
+        return reach_orders.queue(order, conn, Frontier(conn, _policy(home), home, now=lambda: now), now)
+    finally:
+        conn.close()
 
 
 # -- pause, resume ---------------------------------------------------------------------------------------------------

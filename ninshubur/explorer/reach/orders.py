@@ -87,3 +87,25 @@ def plan(order: Order, home: Path, policy: Policy, now: float) -> Plan:
             return out
     finally:
         mem.close()
+
+
+def queue(order: Order, conn: sqlite3.Connection, fr: Frontier, now: float) -> Plan:
+    """Put the order's URLs in the frontier: each is recorded as a candidate of kind ``order`` (with the order's id) and offered to
+    the frontier with that candidate's id, the way ``explore queue`` offers a reach candidate. The frontier's checks decide each
+    one; a URL it already holds, or on a site it has stopped, is not queued again and says why. Returns the verdict of each."""
+    urls = urls_of(order)
+    if not urls:
+        return Plan()
+    store.add_candidates(conn, [store.Candidate(url=u, kind=KIND, via=f"order:{order.id}", reason=f"named by order {order.id}"[:MAX_REASON],
+                                                order_id=order.id) for u in urls], now)
+    marks = ",".join("?" * len(urls))
+    ids = {r["url"]: r["id"] for r in conn.execute(f"SELECT id, url FROM explorer_candidates WHERE url IN ({marks})", urls)}  # noqa: S608 — '?' list only
+    out = Plan()
+    seen: set[str] = set()
+    for u in urls:
+        cid = ids.get(u)
+        o = fr.offer(u, candidate_id=cid, found_from=f"candidate #{cid}" if cid else f"order {order.id}", order_id=order.id)
+        if o.url not in seen:
+            seen.add(o.url)
+            out.offers.append(o)
+    return out

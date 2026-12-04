@@ -59,13 +59,14 @@ def cmd_queue(args, app) -> int:
     """Offer reach candidates (not boards: those are probed as sources) that the frontier hasn't seen."""
     conn, fr = _frontier(app)
     try:
-        todo = rows(conn, """SELECT c.id, c.url FROM explorer_candidates c
+        todo = rows(conn, """SELECT c.id, c.url, c.order_id FROM explorer_candidates c
                              WHERE c.status='candidate' AND c.kind != 'board'
                                AND NOT EXISTS (SELECT 1 FROM explorer_frontier f WHERE f.candidate_id = c.id)
                              ORDER BY c.count DESC, c.id LIMIT ?""", (args.limit,))
         tally: dict[str, int] = {}
         for c in todo:
-            o = fr.offer(c["url"], candidate_id=c["id"], found_from=f"candidate #{c['id']}", dry_run=args.dry_run)
+            o = fr.offer(c["url"], candidate_id=c["id"], found_from=f"candidate #{c['id']}", dry_run=args.dry_run,
+                         order_id=c["order_id"])  # a candidate found for an order is read for it (null for every other)
             key = "queued" if o.queued else o.code or "?"
             tally[key] = tally.get(key, 0) + 1
         verb = "would be" if args.dry_run else "were"
