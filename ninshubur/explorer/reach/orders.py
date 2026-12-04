@@ -10,6 +10,7 @@ created or changed.
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 import tempfile
 from dataclasses import dataclass, field
@@ -123,6 +124,43 @@ def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
     return max(0, order.much["pages_per_day"] - used)
 
 
+_INT = re.compile(r"-?(?:0|[1-9][0-9]*)")
+_FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+_BOOLS = {"true": True, "false": False}
+_NOT_TYPED = object()
+
+
+def _typed(kind: str, value):
+    """``value`` (a string a page gave) read as an ``int``, ``float`` or ``bool``, or ``_NOT_TYPED``. Strict, nothing guessed: digits
+    with an optional minus sign and, for a float, one decimal point with digits after it (no plus sign, leading zero, thousands
+    separator, exponent, space, currency sign, ``nan`` or ``inf``); ``true`` or ``false`` in lower case; and a number no larger
+    than the hand-off line takes (2**53 for an int, 1e18 for a float)."""
+    if not isinstance(value, str):
+        return _NOT_TYPED
+    if kind == "bool":
+        return _BOOLS.get(value, _NOT_TYPED)
+    if not (_INT if kind == "int" else _FLOAT).fullmatch(value) or len(value) > 25:
+        return _NOT_TYPED
+    n = int(value) if kind == "int" else float(value)
+    return n if abs(n) <= (2 ** 53 if kind == "int" else 1e18) else _NOT_TYPED
+
+
+def typed_fields(order: Order, fields: dict) -> dict:
+    """The record's fields with each value of a declared ``int``, ``float`` or ``bool`` field read strictly from its string
+    (``"49.90"`` is 49.9, ``"true"`` is True); a value that does not read cleanly is left out of the record, never guessed or
+    rounded, so a required field it was fails the writer's check and the record is refused with its reason. Fields of any other
+    type are as they came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
+    out = {}
+    for name, value in fields.items():
+        kind = order.fields.get(name, {}).get("type")
+        if kind in ("int", "float", "bool"):
+            value = _typed(kind, value)
+            if value is _NOT_TYPED:
+                continue
+        out[name] = value
+    return out
+
+
 @dataclass
 class Running:
     """The running orders for one explorer cycle: what the cycle needs to read their pages, how many pages each may still read
@@ -146,7 +184,7 @@ class Running:
                     writer.refused += 1
                     writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + 1
                     continue
-                writer.order_record(o, r["fields"], site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
+                writer.order_record(o, typed_fields(o, r["fields"]), site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
         return hand_off
 
 
