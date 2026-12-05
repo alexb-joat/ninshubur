@@ -171,6 +171,19 @@ def test_a_full_disk_stops_the_writer_quietly(env, home, monkeypatch):
     assert read_jsonl(home / "explorer" / "logs" / "explorer.jsonl")[-1]["event"] == "handoff_write_failed"
 
 
+def test_a_line_the_writer_refuses_for_its_size_is_counted_with_a_reason(env, home, monkeypatch):
+    """Review finding 6: a line over MAX_LINE or past MAX_FILE was counted in ``refused`` with no reason, so the run's log could
+    not say why a record that passed every other check never reached main."""
+    writer, read, conn = env
+    monkeypatch.setattr(handoff, "MAX_LINE", 50)
+    writer.write([rec("Too long for the line")])
+    assert (writer.written, writer.refused, writer.reasons) == (0, 1, {"line_too_long": 1})
+    monkeypatch.setattr(handoff, "MAX_LINE", 4096)
+    monkeypatch.setattr(handoff, "MAX_FILE", 10)
+    writer.write([rec("No room in the file")])
+    assert (writer.written, writer.refused, writer.reasons) == (0, 2, {"line_too_long": 1, "file_full": 1})
+
+
 def test_caps_hold_on_both_sides(env, home, monkeypatch):
     writer, read, conn = env
     monkeypatch.setattr(handoff, "MAX_FILE", 1000)

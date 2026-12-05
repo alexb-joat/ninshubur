@@ -245,7 +245,7 @@ def _switch(how: dict, key: str) -> None:
 # --- what has to fit: one hand-off line, and the sandbox's request line --------------------------------------------------
 # ON (Alex, 4 Dec): an order whose declared fields could not go out on one hand-off line is refused at load. The bound counts each value
 # at 1 byte a character and sizes the line's envelope from the frontier's ``max_url_len`` (a queued page's URL is never longer), so
-# SPEC section 1's order passes (1,244 bytes against the room of 2,622). A value of more bytes than characters, or a page URL that
+# SPEC section 1's order passes (1,244 bytes against the room of 2,621). A value of more bytes than characters, or a page URL that
 # somehow is longer, is caught later by the second layer: ``handoff.py`` refuses a line over ``MAX_LINE``, and the cycle drops a record
 # over ``extract.MAPPED_RECORD_BYTES``.
 ENFORCE_LINE_FIT = True

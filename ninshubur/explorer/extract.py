@@ -416,7 +416,8 @@ LINE_ENVELOPE = (
     + 2048  # page: the page's URL, at most 2048 characters (RECORD_CAPS["url"])
     + 8    # stage: "admitted", the longest of "trial" and "admitted"
     + 18   # found_at: a time as a float, with room for more digits than today's 14
-    + 512)  # taint: the codes of the detectors a page tripped, at 15 or so names of up to 25 characters
+    + 512  # taint: the codes of the detectors a page tripped (all of today's codes as one list take 332 bytes)
+    + 1)   # the newline that ends the line: the writer appends json + "\n" and MAX_LINE counts it
 MAPPED_RECORD_BYTES = HANDOFF_MAX_LINE - LINE_ENVELOPE   # the most a mapped record's JSON may be: one over is dropped, never cut
 # The whole answer is checked against ``max_output``, which is never under this (sandbox.limits_from, SandboxLimits). The mapped
 # list may use only what the rest of the answer leaves of it, so it can't make the parent refuse a page's links and events.

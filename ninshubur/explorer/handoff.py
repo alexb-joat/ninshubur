@@ -100,7 +100,7 @@ class Writer:
         self.now = now
         self.written = 0
         self.refused = 0
-        self.reasons: dict[str, int] = {}  # why order records were refused before writing (the reader's reason codes)
+        self.reasons: dict[str, int] = {}  # why records were refused: the reader's reason codes, line_too_long, file_full
         self.failed: str | None = None
 
     def _path(self) -> Path:
@@ -150,6 +150,8 @@ class Writer:
                     line = (json.dumps(r, ensure_ascii=False) + "\n").encode()
                     if len(line) > MAX_LINE or size + len(line) > MAX_FILE:
                         self.refused += 1
+                        why = "line_too_long" if len(line) > MAX_LINE else "file_full"
+                        self.reasons[why] = self.reasons.get(why, 0) + 1
                         continue
                     os.write(fd, line)
                     size += len(line)

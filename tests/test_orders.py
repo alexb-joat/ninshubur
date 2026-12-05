@@ -678,7 +678,7 @@ def test_the_room_is_the_line_less_an_envelope_sized_from_the_frontiers_url_limi
     from ninshubur.explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE
     from ninshubur.explorer.frontier import Limits
     assert Limits().max_url_len == 512
-    assert orders.line_room() == HANDOFF_MAX_LINE - (LINE_ENVELOPE - 2048 + 512) == 2622    # the cycle's own drop still uses 2,048 (1,086)
+    assert orders.line_room() == HANDOFF_MAX_LINE - (LINE_ENVELOPE - 2048 + 512) == 2621    # the cycle's own drop still uses 2,048 (1,085)
 
 
 def test_the_bound_counts_one_byte_a_character_quotes_keys_commas_and_braces():
@@ -713,22 +713,22 @@ def test_one_byte_under_the_line_loads_and_one_byte_over_is_refused_with_the_lin
     room = orders.line_room()
     d = data()
     d["how"] = {"recipes": "off", "person_fields": "off"}
-    d["fields"] = str_fields(500, 500, 500, 500, 500, 68, names="abcdef")        # 6 one-letter keys: 9 * 6 + 2,568
-    assert orders.line_bound(d["fields"])[0] == room == 2622
+    d["fields"] = str_fields(500, 500, 500, 500, 500, 67, names="abcdef")        # 6 one-letter keys: 9 * 6 + 2,567
+    assert orders.line_bound(d["fields"])[0] == room == 2621
     assert parse(dump(d)).id == "courses-ml"                                     # at the line: loads
-    d["fields"] = {**str_fields(500, 500, 500, 500, 500, names="abcde"), "fg": {"type": "str", "max": 68}}   # one byte more: a longer key
+    d["fields"] = {**str_fields(500, 500, 500, 500, 500, names="abcde"), "fg": {"type": "str", "max": 67}}   # one byte more: a longer key
     assert orders.line_bound(d["fields"])[0] == room + 1
     with pytest.raises(OrderError) as e:
         parse(dump(d))
     msg = str(e.value)
-    assert "1 over the 2,622 that fit" in msg and "shrink a (507 bytes)" in msg and "\n" not in msg
-    d["fields"]["fg"]["max"] = 67
+    assert "1 over the 2,621 that fit" in msg and "shrink a (507 bytes)" in msg and "\n" not in msg
+    d["fields"]["fg"]["max"] = 66
     assert parse(dump(d))
 
 
 def test_the_refusal_names_the_fields_to_shrink_largest_first():
     msg = refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max_items": 20, "max": 200}))
-    assert "the declared fields can take up to 5,334 bytes" in msg and "2,712 over the 2,622 that fit" in msg
+    assert "the declared fields can take up to 5,334 bytes" in msg and "2,713 over the 2,621 that fit" in msg
     assert "shrink tags (4,088 bytes)" in msg and "counting 1 byte a character" in msg
 
 
