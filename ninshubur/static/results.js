@@ -43,8 +43,8 @@
   function drawOrder(picker, refresh) {
     const t = S.otable;
     const csv = h('button', { class: 'btn sm', type: 'button' }, 'CSV'), json = h('button', { class: 'btn sm', type: 'button' }, 'JSON');
-    csv.addEventListener('click', () => X.saveOrderFile(S.order, 'csv'));
-    json.addEventListener('click', () => X.saveOrderFile(S.order, 'json'));
+    csv.addEventListener('click', () => X.showOrderFile(S.order, 'csv'));
+    json.addEventListener('click', () => X.showOrderFile(S.order, 'json'));
     put(root,
       h('div', { class: 'head' }, h('h1', { class: 'title' }, 'Results'), picker,
         h('span', { class: 'dim small' }, 'the same table as the order\'s own page and `ninshubur order results`'), h('span', { class: 'sp' }), refresh),

@@ -78,6 +78,14 @@ def test_static_every_write_goes_through_the_ask_sheet_and_none_posts_a_confirm_
     assert js.count("X.ask(") >= 4
 
 
+def test_static_csv_and_json_are_shown_as_text_to_copy_and_no_script_makes_a_url():
+    panels = src("panels.js")
+    assert "showOrderFile" in panels and "createObjectURL" not in panels and "download" not in panels.replace("no download", "")
+    assert panels.count("navigator.clipboard.writeText") == 1
+    for name in ("orders.js", "results.js"):
+        assert "X.showOrderFile(" in src(name) and "saveOrderFile" not in src(name)
+
+
 def test_static_menu_button_closes_on_a_second_press_and_is_a_menu_not_a_select():
     js = src("panels.js")
     assert "btn.addEventListener('click', () => (list ? close(true) : open()))" in js

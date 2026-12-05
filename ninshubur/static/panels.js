@@ -169,19 +169,28 @@
       h('td', { 'data-label': 'found' }, r.found_at || '—')));
     return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
   }
-  /* A file made in the browser from text the server sent, saved with the browser's own download. Nothing leaves this machine. */
-  function download(filename, text, mime) {
-    const url = URL.createObjectURL(new Blob([text], { type: mime || 'text/plain' }));
-    const a = h('a', { download: filename });
-    a.href = url;
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 4000);
-  }
-  async function saveOrderFile(id, format) {
+  /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
+     shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
+  async function showOrderFile(id, format) {
+    const dlg = $('dlg');
+    $('dlg-h').textContent = id + ' · ' + format.toUpperCase();
+    put($('dlg-body'), h('p', { class: 'dim' }, 'Reading the records…'));
+    const shut = h('button', { class: 'btn', type: 'button' }, 'Close');
+    shut.addEventListener('click', () => dlg.close());
+    put($('dlg-acts'), shut);
+    if (!dlg.open) dlg.showModal();
     const res = await get('/api/order/results?id=' + encodeURIComponent(id) + '&format=' + format);
-    if (res.ok) download(res.body.filename, res.body.text, format === 'csv' ? 'text/csv' : 'application/json');
+    if (!dlg.open) return res;
+    if (!res.ok) { put($('dlg-body'), h('p', null, st('stop', 'Not read'), ' ', res.body.error || 'The records could not be read.')); return res; }
+    const box = h('textarea', { class: 'inp mono or-file', readonly: true, rows: 12, 'aria-label': id + ' as ' + format.toUpperCase() });
+    box.value = res.body.text;
+    box.addEventListener('focus', () => box.select());
+    const copy = h('button', { class: 'btn pri', type: 'button' }, 'Copy');
+    copy.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(res.body.text); copy.textContent = 'Copied'; } catch (e) { box.focus(); box.select(); copy.textContent = 'Press Ctrl+C'; }
+    });
+    put($('dlg-body'), h('p', { class: 'dim' }, 'The same text as `ninshubur order results` ' + (format === 'csv' ? '--csv' : '--json') + '. Copy it, or save it with the command.'), box);
+    put($('dlg-acts'), shut, copy);
     return res;
   }
 
@@ -224,7 +233,7 @@
     return wrap;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, download, saveOrderFile, menu };
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, showOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

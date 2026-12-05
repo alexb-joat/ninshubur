@@ -623,8 +623,8 @@
     const more = h('button', { class: 'btn sm or-more', type: 'button', 'aria-expanded': String(S.recAll) }, S.recAll ? 'Show fewer' : 'Show all ' + n0(d.table.rows.length));
     more.addEventListener('click', () => { S.recAll = !S.recAll; drawOrder(); const b = root.querySelector('.or-more'); if (b) b.focus(); });
     const csv = h('button', { class: 'btn sm', type: 'button' }, 'CSV'), json = h('button', { class: 'btn sm', type: 'button' }, 'JSON');
-    csv.addEventListener('click', () => X.saveOrderFile(o.id, 'csv'));
-    json.addEventListener('click', () => X.saveOrderFile(o.id, 'json'));
+    csv.addEventListener('click', () => X.showOrderFile(o.id, 'csv'));
+    json.addEventListener('click', () => X.showOrderFile(o.id, 'json'));
     const t = d.table, types = Object.fromEntries(Object.entries(o.fields).map(([n, s]) => [n, s.type]));
     const audit = d.audit.slice().reverse().map((a) => h('tr', null, h('td', { class: 'n', 'data-label': '#' }, String(a.id)), h('td', { 'data-label': 'When' }, day(a.ts)),
       h('td', { 'data-label': 'What' }, a.event + (a.undoes ? ' of #' + a.undoes : '')), h('td', { 'data-label': 'State' }, a.state || '—'), h('td', { class: 'w', 'data-label': 'Note' }, a.note || '—')));

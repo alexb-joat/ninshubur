@@ -219,3 +219,4 @@ dialog .pp-diff .del{background:var(--stopbg)}dialog .pp-diff .add{background:va
   .or-tryrow{flex-direction:column}
   .or-toast{left:12px;right:12px;transform:none;bottom:12px}
 }
+.or-file{min-height:12em;resize:vertical;white-space:pre;overflow:auto}dialog:has(.or-file){width:min(720px,92vw);max-width:none}
