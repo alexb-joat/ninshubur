@@ -126,8 +126,9 @@ class FieldRead:
     name: str
     type: str
     required: bool
-    value: str | list[str] | None   # None: not on this page
+    value: str | int | float | bool | list[str] | None   # None: not on this page; an int, float or bool field as the explorer reads it
     problem: str = ""               # why the hand-off would refuse this value (its reason code), "" when it would take it
+    left_out: bool = False          # an int, float or bool field whose text does not read strictly: the explorer leaves it out
 
 
 @dataclass
@@ -284,16 +285,23 @@ def _structured(order) -> dict:
 
 
 def _field_reads(order, rec: dict) -> RecordRead:
-    from .explorer.handoff import _order_field  # the hand-off's own check of a value against its field, so the verdict is its
+    """Each field as the explorer would hand it off: an int, float or bool field read strictly first (``typed_fields``, as the
+    cycle does before its writer), then the hand-off's own check of the value against its field, so the verdict is the run's."""
+    from .explorer.handoff import _order_field
+    from .explorer.reach.orders import typed_fields
+    typed = typed_fields(order, rec)
     reads, keep = [], True
     for name, spec in order.fields.items():
         v = rec.get(name)
         blank = v is None or (isinstance(v, str) and not v.strip())
-        problem = "" if blank else _order_field(v, spec)
         req = bool(spec.get("required"))
-        if (req and blank) or problem:
+        left_out = not blank and name not in typed
+        if not blank and not left_out:
+            v = typed[name]
+        problem = "" if blank or left_out else _order_field(v, spec)
+        if (req and (blank or left_out)) or problem:
             keep = False
-        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem))
+        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem, left_out))
     return RecordRead(reads, keep)
 
 
@@ -406,6 +414,8 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
 
 # -- what a person reads -------------------------------------------------------------------------------------------------
 def _value(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
     return " | ".join(v) if isinstance(v, list) else str(v)
 
 
@@ -435,6 +445,8 @@ def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime
                     word = NOT_ON_PAGE + (" (required)" if f.required else "")
                 else:
                     word = _value(f.value) + (f"   (the hand-off would refuse it: {f.problem})" if f.problem else "")
+                    if f.left_out:
+                        word += f"   (left out: not a plain {f.type}" + (", required)" if f.required else ")")
                 out.append(f"  {f.name:<{width}}  {word}")
         if r.types_other:
             out.append("other structured types on this page: " + ", ".join(f"{k} x{v}" for k, v in sorted(r.types_other.items()))

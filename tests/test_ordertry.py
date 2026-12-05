@@ -311,13 +311,34 @@ def test_the_bytes_and_each_gates_word_are_shown(rig):
     assert "93.184.216.34" in text and "byte budget:" in text and "next try on this host: after 12:00" in text
 
 
-def test_a_value_the_hand_off_would_refuse_is_shown_with_its_reason(home, policy):
-    body = ("<html><script type='application/ld+json'>"
-            + json.dumps({"@type": "Dataset", "name": "Tides", "url": "/d", "offers": {"price": "0"}}) + "</script></html>")
-    res = Rig(home, policy, body=body).go()
+def _dataset(**extra) -> str:
+    return ("<html><script type='application/ld+json'>"
+            + json.dumps({"@type": "Dataset", "name": "Tides", "url": "/d", **extra}) + "</script></html>")
+
+
+def test_a_number_field_shows_the_value_the_explorer_reads_and_the_record_would_be_handed_off(home, policy):
+    # The cycle reads an int, float or bool field strictly before its writer (typed_fields), so a try must judge the same value:
+    # "49.90" goes to the hand-off as 49.9 and is taken; the hand-off check alone would refuse the string.
+    res = Rig(home, policy, body=_dataset(offers={"price": "49.90"})).go()
     price = next(f for f in res.records[0].fields if f.name == "price")
-    assert price.value == "0" and price.problem == "wrong_field_type" and not res.records[0].handed_off
-    assert "(the hand-off would refuse it: wrong_field_type)" in "\n".join(ordertry.lines(res))
+    assert price.value == 49.9 and price.problem == "" and not price.left_out and res.records[0].handed_off
+    text = "\n".join(ordertry.lines(res))
+    assert "49.9" in text and "would refuse" not in text and "left out" not in text
+    assert json.loads(json.dumps(res.as_json()))["records"][0]["fields"][3]["value"] == 49.9
+
+
+def test_a_number_that_does_not_read_strictly_is_shown_as_left_out_and_an_optional_one_keeps_the_record(home, policy):
+    res = Rig(home, policy, body=_dataset(offers={"price": "49,90"})).go()
+    price = next(f for f in res.records[0].fields if f.name == "price")
+    assert price.value == "49,90" and price.left_out and price.problem == "" and res.records[0].handed_off
+    assert "49,90   (left out: not a plain float)" in "\n".join(ordertry.lines(res))
+
+
+def test_a_value_the_hand_off_would_refuse_is_shown_with_its_reason(home, policy):
+    res = Rig(home, policy, body=_dataset(publisher={"name": "P" * 501})).go()
+    pub = next(f for f in res.records[0].fields if f.name == "publisher")
+    assert pub.problem == "field_too_large" and not res.records[0].handed_off
+    assert "(the hand-off would refuse it: field_too_large)" in "\n".join(ordertry.lines(res))
 
 
 def test_a_record_without_a_required_field_would_not_be_handed_off(home, policy):
