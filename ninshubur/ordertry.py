@@ -18,7 +18,8 @@ Limits (``docs/guardrails.md``, G59):
   answers stay in memory, no frontier row, candidate, site count or ladder step is made, and the body is never written. What
   every fetch also does stays: the booking of its start in the shared clock (``explorer/pace.db``) and, for a refusal, the
   fetcher's line in ``explorer/logs/policy.jsonl``;
-* nothing is followed: a redirect to another site is reported and not asked for;
+* nothing is followed: a redirect, even to the same host or its www twin, is reported and not asked for (each try asks the one
+  host it names, so the 10-minute limit can't be passed by a redirect);
 * a request that would reach a denied address is refused and *not* counted toward the tripwire (that counts the explorer's own
   attempts; a try is a person's instruction and writes nothing but the log line);
 * a try is refused, before any request, when the parser sandbox can't run (a page that can't be read is not fetched), when the
@@ -37,6 +38,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from urllib.parse import urljoin
 
 TRY_EVERY_S = 600
 LOG_SOURCE = "order-try"      # the fetch-log source of a try is "order-try:<host>"
@@ -338,6 +340,7 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
     fetcher = Fetcher(conn, policy, cfg, explorer, transport=StopTransport(inner, explorer / "STOP"), sleep=sleep, now=now,
                       resolve=remember, stop_file=Path(home) / "STOP", look=True)
     fetcher.daily_bytes = min(fetcher.daily_bytes or lim.daily_bytes, lim.daily_bytes)
+    fetcher.max_hops = 0  # G59: a try follows no redirect, not even to its own host or the www twin the explorer would follow
     max_bytes = min(lim.max_body_bytes, fetcher.hard_cap)
     expected = "|".join(lim.content_types)
     spec = AdapterSpec(name="explorer", kind="discovery", hosts=frozenset(), schema="", expected_content_type=expected,
@@ -371,7 +374,8 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
     elif f.findings:
         out.code = ",".join(x.code for x in f.findings)
         if any(x.code == "off_host_redirect" for x in f.findings) and f.headers.get("location"):
-            res.notes.append("the page redirects to another site; a try does not follow it")
+            to = host_of(urljoin(url, f.headers["location"])) or "an address the URL rules refuse"
+            res.notes.append(f"the page redirects (to {to}); a try follows no redirect, so try the address it points to")
     elif f.status == 200:
         out.body = f.body
     else:
@@ -434,6 +438,8 @@ def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime
         if r.record_count:
             out.append(f"{r.record_count} record{'s' if r.record_count != 1 else ''} on this page"
                        + (f", the first {shown} shown" if r.record_count > shown else ""))
+        elif r.taint == "high":
+            out.append("records withheld: a detector flagged this page high, so the cycle would use none of its records")
         else:
             out.append("no record on this page for this order's types: every field is " + NOT_ON_PAGE)
         width = max((len(f.name) for rec in r.records for f in rec.fields), default=0)

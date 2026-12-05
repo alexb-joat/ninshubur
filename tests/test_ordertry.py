@@ -279,6 +279,22 @@ def test_a_redirect_to_another_site_is_reported_and_not_followed(home, policy):
     assert "elsewhere.example" not in {c[0] for c in r.seen.calls}
 
 
+@pytest.mark.parametrize("location", ["https://www.shelf.example/datasets", "/datasets/elsewhere"])
+def test_a_redirect_on_the_same_site_is_reported_and_not_followed(home, policy, location):
+    # The explorer follows a www twin or same-host redirect; a try must not, or one try asks two hosts (or two pages) and a
+    # second try on the twin passes the 10-minute limit, which is kept per host.
+    r = Rig(home, policy)
+    r.routes[(HOST, "*")] = lambda req: (httpx.Response(200, text="", headers={"Content-Type": "text/plain"}) if req.url.path == "/robots.txt"
+                                         else httpx.Response(301, headers={"Location": location}))
+    r.routes[("www." + HOST, "*")] = r.routes[(HOST, "*")]
+    r.transport = make_transport(r.routes, r.seen)
+    res = r.go()
+    assert res.verdict == "failed" and "off_host_redirect" in res.code
+    pages = [c for c in r.seen.calls if c[1] != "/robots.txt"]
+    assert len(pages) == 1 and "www." + HOST not in {c[0] for c in r.seen.calls}
+    assert any("a try follows no redirect" in n for n in res.notes)
+
+
 # -- what comes out ------------------------------------------------------------------------------------------------------
 def test_a_present_field_shows_its_value_and_an_absent_one_says_so(rig):
     res = rig.go()
@@ -375,6 +391,8 @@ def test_a_page_a_detector_flags_is_reported_and_its_records_withheld(home, poli
     page_gate = next(g for g in res.gates if g.name == "page text")
     assert page_gate.detail.startswith("high")
     assert any("high taint" in n for n in res.notes)
+    text = "\n".join(ordertry.lines(res))
+    assert "records withheld: a detector flagged this page high" in text and "every field is not on this page" not in text
 
 
 def test_an_order_with_no_structured_block_says_so(home, policy):
