@@ -133,3 +133,16 @@ def test_a_record_whose_every_value_does_not_read_is_not_written_empty(home):
           "stage": "trial", "taint": []}])
     assert (writer.written, writer.refused, writer.reasons) == (0, 1, {"no_field_read": 1})
     assert not (home / "explorer" / "out").exists() or not any((home / "explorer" / "out").glob("*.jsonl"))
+
+
+@pytest.mark.parametrize("flag, value", [(True, True), (False, False)])
+def test_a_json_ld_boolean_fills_a_bool_field_through_the_mapped_read(flag, value):
+    """Review finding 8: the mapped read turned a JSON true into an empty string, so a declared bool field could be filled
+    only by a page that wrote the text "true"; schema.org pages write the JSON value."""
+    from ninshubur.explorer.extract import mapped
+    from ninshubur.parse.htmltree import parse_html
+    page = parse_html("<script type='application/ld+json'>" + json.dumps(
+        {"@type": "Event", "name": "Tide talk", "isAccessibleForFree": flag, "offers": {"total": 10}}) + "</script>")
+    [rec] = mapped(page, "https://shelf.example/e", make().how)
+    got = typed_fields(make(), rec)
+    assert got["free"] is value and got["total"] == 10.0

@@ -85,7 +85,7 @@ def test_strings_and_lists_of_strings_only():
                 "mix": ["a", 1, None, {"name": "n"}, ["nested"], True, {"x": 1}]})
     fields = {k: k for k in ("n", "f", "b", "nul", "nan", "obj", "nameless", "val", "mix")}
     [rec] = mapped(d, BASE, {"structured": {"types": ["Dataset"], "map": fields}})
-    assert rec == {"n": "42", "f": "2.5", "obj": "Named", "val": "wrapped", "mix": ["a", "1", "n"]}
+    assert rec == {"n": "42", "f": "2.5", "b": "true", "obj": "Named", "val": "wrapped", "mix": ["a", "1", "n", "true"]}
     assert all(isinstance(v, str) or (isinstance(v, list) and all(isinstance(x, str) for x in v)) for v in rec.values())
 
 

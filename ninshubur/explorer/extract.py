@@ -263,12 +263,12 @@ def _step(cur, seg: str):
 
 
 def _scalar(v, cap: int = MAPPED_CAPS["value"]) -> str:
-    """A number or text as a string of at most ``cap`` characters; a value object (``@value``) or an object with a name
-    as that value; else empty."""
+    """A number, a boolean or text as a string of at most ``cap`` characters (a JSON ``true`` is ``"true"``, so an order's
+    ``bool`` field can read it strictly); a value object (``@value``) or an object with a name as that value; else empty."""
     if isinstance(v, dict) and not _is_person(v):
         v = v["@value"] if "@value" in v else v.get("name")
     if isinstance(v, bool):
-        return ""
+        return "true" if v else "false"
     if isinstance(v, (int, float)):
         return _clip(repr(v), cap) if math.isfinite(v) else ""
     return _clip(v, cap)
