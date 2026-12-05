@@ -334,6 +334,11 @@ from . import score as _score  # noqa: E402
 
 _score.register()
 
+# The Orders tab's read routes and script (the writes are in webwrites.py, which a Site imports).
+from . import webstate as _webstate  # noqa: E402
+
+_webstate.register_orders()
+
 
 # --- the command --------------------------------------------------------------------------------
 def run(port: int | None = None) -> int:

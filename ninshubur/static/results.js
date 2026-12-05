@@ -10,10 +10,12 @@
   const plural = (n, one, many) => n.toLocaleString('en') + ' ' + (n === 1 ? one : many);
   const n0 = (n) => (typeof n === 'number' ? n.toLocaleString('en') : '—');
 
-  const S = { loaded: false, loading: false, error: '', data: null, profile: '', window: '30', show: 'suggested', open: new Set(), sort: null, method: null, readAt: 0 };
+  const S = { loaded: false, loading: false, error: '', data: null, profile: '', window: '30', show: 'suggested', open: new Set(), sort: null, method: null, readAt: 0,
+    orders: [], order: '', otable: null, oError: '' };
 
   async function load() {
     S.loading = true;
+    loadOrders();
     const q = '?window=' + encodeURIComponent(S.window) + (S.profile ? '&profile=' + encodeURIComponent(S.profile) : '');
     const res = await X.get('/api/results' + q);
     S.loading = false;
@@ -21,6 +23,37 @@
     if (!res.ok) { S.error = res.body.error || 'The results could not be read.'; S.data = res.body.profiles ? { profiles: res.body.profiles, rows: [] } : null; }
     else { S.error = ''; S.data = res.body; S.profile = res.body.profile; S.readAt = Date.now(); }
     draw();
+  }
+
+  /* ---- an order's records (D3: here under the order picker, and on the order's own page) ---- */
+  async function loadOrders() {
+    const res = await X.get('/api/orders?brief=1');
+    if (res.ok) { S.orders = res.body.orders || []; if (S.orders.length && S.loaded && !S.order) draw(); }
+  }
+  async function loadOrder() {
+    S.oError = '';
+    S.otable = null;
+    draw();
+    const id = S.order;
+    const res = await X.get('/api/order/results?id=' + encodeURIComponent(id));
+    if (id !== S.order) return;
+    if (!res.ok) S.oError = res.body.error || 'The order\'s records could not be read.'; else S.otable = res.body;
+    draw();
+  }
+  function drawOrder(picker, refresh) {
+    const t = S.otable;
+    const csv = h('button', { class: 'btn sm', type: 'button' }, 'CSV'), json = h('button', { class: 'btn sm', type: 'button' }, 'JSON');
+    csv.addEventListener('click', () => X.showOrderFile(S.order, 'csv'));
+    json.addEventListener('click', () => X.showOrderFile(S.order, 'json'));
+    put(root,
+      h('div', { class: 'head' }, h('h1', { class: 'title' }, 'Results'), picker,
+        h('span', { class: 'dim small' }, 'the same table as the order\'s own page and `ninshubur order results`'), h('span', { class: 'sp' }), refresh),
+      S.oError ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.oError)) : null,
+      h('section', { class: 'panel full', 'aria-labelledby': 'ro-h' },
+        h('h2', { id: 'ro-h' }, h('span', { class: 'code' }, 'R3'), t ? (t.order.title + ' · ' + n0(t.table.total) + ' records · held, Tier 3') : 'Reading the records…', h('span', { class: 'sp' }), csv, json),
+        t ? (t.table.rows.length ? X.orderTable(t.table, t.types) : h('p', { class: 'empty' }, 'No record yet for this order.')) : null,
+        t && t.table.total > t.table.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.table.rows.length) + ' of ' + n0(t.table.total) + ' are shown; CSV and JSON hold them all.') : null,
+        t && t.table.left_out ? h('p', { class: 'dim small' }, n0(t.table.left_out) + ' records are left out because a detector flagged them.') : null));
   }
 
   /* ---- which rows show ---- */
@@ -44,10 +77,15 @@
     els.r1h = h('span');
     els.r2h = h('span');
     const refresh = h('button', { class: 'btn sm', type: 'button' }, 'Read again');
-    refresh.addEventListener('click', load);
+    refresh.addEventListener('click', () => (S.order ? loadOrder() : load()));
+    /* the order picker: companies (the page as it was) or the records of one order, as the table its own page shows */
+    const picker = S.orders.length ? h('span', { class: 'pick' }, h('span', { class: 'dim small' }, 'Records of '),
+      X.seg('Records of', [['', 'Companies'], ...S.orders.map((o) => [o.id, o.id])], S.order, (v) => { S.order = v; if (v) loadOrder(); else draw(); })) : null;
+    if (S.order) { drawOrder(picker, refresh); return; }
     put(root,
       h('div', { class: 'head' },
         h('h1', { class: 'title' }, 'Results'),
+        picker,
         (d.profiles || []).length ? X.profileSelect(d.profiles, S.profile, (v) => { S.profile = v; S.open.clear(); load(); }) : null,
         h('span', { class: 'nw' }, h('span', { class: 'dim small' }, 'Window '), X.seg('Window', WINDOWS, S.window, (v) => { S.window = v; load(); })),
         h('span', { class: 'nw' }, h('span', { class: 'dim small' }, 'Show '), X.seg('Show', SHOW, S.show, (v) => { S.show = v; drawCompanies(); })),

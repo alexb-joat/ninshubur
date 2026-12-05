@@ -344,3 +344,321 @@ def build_state(home: Path, policy: Policy, cfg: Config, conn: sqlite3.Connectio
         "warnings": [clean(w, 200) for w in cfg.warnings],
         "gaps": gaps,
     }
+
+
+# --- the Orders tab (reads only) ----------------------------------------------------------------------------------
+# The list, one order, its trace, its losses and its records, from the code the command line runs (``ordercli``, ``forecast``,
+# ``results.order_table``, ``score``'s intervals). An order's title, question and sites are what its person typed; a record's values
+# and a page's host are crawled, so they pass through ``clean`` here and are drawn as text on the page. No URL of a page is sent.
+ORDER_LOSS_DAYS = 7
+FIELD_TYPES = ("str", "int", "float", "bool", "date", "datetime", "url", "host", "enum", "list_str")  # the ten types of schemas._TYPES, in menu order
+TRACE_STEPS = 50
+TABLE_ROWS = 200
+# The two bundled orders (SPEC D4): made in code, shown read-only so every topic lives in one list. ``kinds`` are the stored item kinds
+# their adapters write; nothing here reads or writes them except to count.
+BUNDLED = (("hiring", "Hiring", "job posts → companies (hiring builders)", ("hiring", "job")),
+           ("events", "Events", "conferences → sponsors and speakers", ("events", "event")))
+# SPEC section 1's order, on invented ``.example`` hosts: what "Start from an example" fills in (nothing is written until it is saved).
+EXAMPLE_ORDER: dict[str, Any] = {
+    "id": "courses-ml", "title": "Free machine-learning courses",
+    "question": "Which free online machine-learning courses start in the next three months?",
+    "fields": {"name": {"type": "str", "required": True}, "provider": {"type": "str"}, "starts": {"type": "date"},
+               "price": {"type": "float"}, "language": {"type": "str"}, "url": {"type": "url", "required": True}},
+    "where": {"sites": ["learn.alder.example", "courses.birchwood.example"], "search": ["free machine learning course"], "sources": []},
+    "how": {"structured": {"types": ["Course"], "map": {"name": "name", "provider": "provider.name", "starts": "hasCourseInstance.startDate",
+                                                        "price": "offers.price", "language": "inLanguage", "url": "url"}},
+            "recipes": "off", "person_fields": "off"},
+    "much": {"pages_per_day": 40, "budget_share": 0.2, "stop": {"records": 200, "days": 30}, "look_again": "7d"},
+}
+
+
+def _explorer_ro(home: Path):
+    from . import forecast
+    return forecast._open(home)
+
+
+def _rows_of(conn, sql: str, params: tuple = ()) -> list[tuple]:
+    from . import forecast
+    return forecast._rows(conn, sql, params)
+
+
+def next_run(home: Path, now: float) -> dict | None:
+    """When the explorer's timer is due next: its last beat plus its hourly period (an estimate: it does not run while the machine
+    sleeps or fetching is stopped). None when no explorer beat is kept."""
+    from . import heartbeat
+    try:
+        beats = [b for b in heartbeat.read(home, now - 2 * 86400, now) if b["who"] == "explorer"]
+    except OSError:
+        return None
+    if not beats:
+        return None
+    last = float(beats[-1]["at"])
+    return {"at": max(last + heartbeat.EXPLORER_PERIOD_S, now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
+
+
+def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_DAYS) -> dict:
+    """The causes the explorer's pages for this order did not give records, by the frontier row's outcome: each with its pages, its
+    share of the pages read in the window and (from ``score.MIN_N`` pages) its 95% Wilson interval."""
+    from . import score
+    conn = _explorer_ro(home)
+    try:
+        rows_ = _rows_of(conn, "SELECT outcome, COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=? GROUP BY outcome",
+                         (order_id, now - days * 86400))
+    finally:
+        if conn is not None:
+            conn.close()
+    n = sum(k for _, k in rows_)
+    causes = []
+    for outcome, k in sorted(rows_, key=lambda r: (-r[1], str(r[0]))):
+        if outcome == "ok":
+            continue
+        iv = score._interval(k, n)
+        code = str(outcome or "unknown")
+        causes.append({"cause": clean(code, 60), "pages": k, "share": iv["share"], "lo": iv["lo"], "hi": iv["hi"],
+                       "class": score._class_of(code)[0]})
+    return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
+
+
+def order_trace(home: Path, order_id: str, now: float) -> dict:
+    """The order's last ``TRACE_STEPS`` pages, newest first: when, which host, how far the page got (queued, fetched, read, handed off)
+    and, for a page that gave nothing, the cause. A page's URL is not sent, only its host."""
+    from . import orders
+    conn = _explorer_ro(home)
+    try:
+        rows_ = _rows_of(conn, """SELECT url, host, status, added_at, fetched_at, outcome FROM explorer_frontier WHERE order_id=?
+                                  ORDER BY COALESCE(fetched_at, added_at) DESC LIMIT ?""", (order_id, TRACE_STEPS))
+        last_read = _rows_of(conn, "SELECT MAX(fetched_at) FROM explorer_frontier WHERE order_id=?", (order_id,))
+    finally:
+        if conn is not None:
+            conn.close()
+    per_page: dict[str, int] = {}
+    for r in orders.record_lines(home, order_id):
+        if isinstance(r.get("page"), str):
+            per_page[r["page"]] = per_page.get(r["page"], 0) + 1
+    out = []
+    for url, host, status, added, fetched, outcome in rows_:
+        if fetched is None:
+            step, result, loss, at = "queued", "waiting for the explorer", None, added
+        elif outcome == "ok":
+            n = per_page.get(url, 0)
+            step, result, loss, at = "read", "no record from this page", None, fetched
+            if n:
+                step, result = "handed off", f"{n} record" + ("" if n == 1 else "s")
+        else:
+            step, result, loss, at = "fetched", "", clean(str(outcome or status or "unknown"), 60), fetched
+        out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss})
+    return {"steps": out, "last_read_at": last_read[0][0] if last_read and last_read[0][0] else None, "shown": TRACE_STEPS}
+
+
+def _order_progress(order, home: Path, now: float) -> dict | None:
+    """How far a running order is along its stop rule: records since its current stretch began, and the day of the stretch."""
+    from . import orders
+    stop = order.much.get("stop")
+    since = orders.running_since(home, order)
+    if not stop or since is None:
+        return None
+    out: dict[str, Any] = {"since": since}
+    if "records" in stop:
+        out["records"] = sum(1 for r in orders.record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        out["records_of"] = stop["records"]
+    if "days" in stop:
+        out["day"] = int((now - since) // 86400) + 1
+        out["days_of"] = stop["days"]
+    return out
+
+
+def _order_row(order, home: Path, now: float) -> dict:
+    from . import ordercli
+    r = ordercli._row(order, home, now)
+    r["question"] = order.question
+    r["sites"] = len(order.where["sites"])
+    r["progress"] = _order_progress(order, home, now)
+    loss = order_losses(home, order.id, now)
+    top = loss["causes"][0] if loss["causes"] else None
+    r["top_loss"] = ({"cause": top["cause"], "pages": top["pages"], "n": loss["pages"]}
+                     if top and loss["pages"] >= loss["min_n"] and top["share"] is not None and top["share"] >= 0.5 else None)
+    return r
+
+
+def _bundled(home: Path, now: float) -> list[dict]:
+    try:
+        conn = connect_readonly(home)
+    except (FileNotFoundError, sqlite3.Error):
+        conn = None
+    out = []
+    day = now - now % 86400
+    for oid, title, what, kinds in BUNDLED:
+        total = today = 0
+        last = None
+        if conn is not None:
+            marks = ",".join("?" * len(kinds))
+            try:
+                row = conn.execute(f"SELECT COUNT(*), MAX(first_seen_at), SUM(first_seen_at>=?) FROM items WHERE kind IN ({marks})", (day, *kinds)).fetchone()  # noqa: S608 — '?' list only
+                total, last, today = int(row[0] or 0), row[1], int(row[2] or 0)
+            except sqlite3.Error:
+                pass
+        out.append({"id": oid, "title": title, "what": what, "records": total, "records_today": today, "last_record": last})
+    if conn is not None:
+        conn.close()
+    return out
+
+
+def orders_list(home: Path, now: float) -> dict:
+    """``GET /api/orders``: every order with its state and numbers, the files that were refused, the two bundled orders, the explorer's
+    pages and bytes today, and when its timer is due next."""
+    from . import forecast, orders
+    good, bad = orders.load_all(home)
+    rows_ = [_order_row(o, home, now) for o in sorted(good, key=lambda o: o.id)]
+    counts: dict[str, int] = {}
+    for r in rows_:
+        counts[r["state"]] = counts.get(r["state"], 0) + 1
+    conn = _explorer_ro(home)
+    pages = bytes_ = None
+    try:
+        got = _rows_of(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE fetched_at>=?", (now - now % 86400,))
+        pages = int(got[0][0]) if got else None
+        if conn is not None:
+            from .db import ledger_sum
+            bytes_ = int(ledger_sum(conn, "bytes", now - 86400))
+    except sqlite3.Error:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+    try:
+        from .explorer.frontier import Limits
+        cap = Limits.from_policy(Policy.load(home)).daily_bytes
+    except Exception:  # noqa: BLE001 — a policy this build cannot read: the page shows no byte cap
+        cap = None
+    return {"generated_at": now, "orders": rows_, "counts": counts, "refused": {k: clean(v, 300) for k, v in bad.items()},
+            "bundled": _bundled(home, now), "example": EXAMPLE_ORDER, "next_run": next_run(home, now), "types": list(FIELD_TYPES),
+            "min_pages": forecast.MIN_PAGES,
+            "explorer": {"pages_today": pages, "pages_cap": orders.MAX_PAGES_PER_DAY, "bytes_24h": bytes_, "bytes_cap": cap}}
+
+
+def _audit_rows(home: Path, order_id: str, last: int = 8) -> list[dict]:
+    from . import orders
+    rows_ = [r for r in orders.read_audit(home) if r.get("order") == order_id]
+    return [{"id": r.get("id"), "ts": r.get("ts"), "event": r.get("event"), "state": r.get("state"),
+             "note": clean(r.get("note"), 200) if r.get("note") else None, "undoes": r.get("undoes")} for r in rows_[-last:]]
+
+
+def order_table_raw(home: Path, order, now: float) -> dict:
+    """The order's records exactly as ``results.order_table`` makes them, which is what ``ninshubur order results`` prints (no
+    database yet: no rows). The CSV and JSON downloads are this table."""
+    from . import results
+    try:
+        conn = connect_readonly(home)
+    except (FileNotFoundError, sqlite3.Error):
+        return {"order": order.id, "columns": list(order.fields), "rows": [], "left_out": 0}
+    try:
+        return results.order_table(conn, order, now)
+    finally:
+        conn.close()
+
+
+def _link_text(v: str) -> str:
+    """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``."""
+    sp = urlsplit(v)
+    return clean((sp.hostname or "") + sp.path, 80) if sp.scheme in ("http", "https") and sp.hostname else clean(v, 80)
+
+
+def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROWS) -> dict:
+    """The table for the page: at most ``limit`` rows (``total`` says how many there are). Cells are crawled text, so each goes through
+    ``clean`` (a ``url`` field shows as host and path); the page draws them as text."""
+    table = order_table_raw(home, order, now)
+    total = len(table["rows"])
+    rows_ = table["rows"] if limit is None else table["rows"][:limit]
+    kinds = {n: s["type"] for n, s in order.fields.items()}
+
+    def cell(name: str, v: Any) -> Any:
+        if v is None or isinstance(v, (bool, int, float)):
+            return v
+        one = _link_text if kinds.get(name) == "url" else (lambda x: clean(x, 200))
+        return [one(x) for x in v] if isinstance(v, list) else one(v)
+    for r in rows_:
+        r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}
+        r["source"], r["stage"] = clean(r["source"], 80), clean(r["stage"], 40)
+    return {**table, "rows": rows_, "total": total}
+
+
+def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
+    """``GET /api/order?id=``: one order as its file holds it, with its numbers, trace, losses, records and the last audit lines."""
+    from . import forecast, orders
+    try:
+        order, digest = orders.load_with_sha(home, order_id)
+    except orders.OrderError as e:
+        return 404, {"error": clean(e, 300)}
+    fc = forecast.forecast(order, home, now)
+    return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
+                 "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
+                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now), "audit": _audit_rows(home, order.id),
+                 "next_run": next_run(home, now), "required": order.required}
+
+
+# The routes. Each answers only the page itself (its token, no foreign Origin: ``tryit._guard_get``) and only reads.
+RESULTS_ROWS = 500
+
+
+def _now_of(site) -> float:
+    import time
+    return site.now() if callable(getattr(site, "now", None)) else time.time()
+
+
+def _order_arg(request, key: str = "id") -> str:
+    from urllib.parse import parse_qs
+    return (parse_qs(urlsplit(request.path).query).get(key) or [""])[0]
+
+
+def orders_route(site, request) -> tuple[int, dict]:
+    """``GET /api/orders``."""
+    from .tryit import _guard_get
+    if (bad := _guard_get(request)) is not None:
+        return bad
+    if _order_arg(request, "brief") == "1":     # the Results page's order picker: ids, titles and states, none of the numbers
+        from . import orders
+        good, _bad = orders.load_all(site.home)
+        return 200, {"orders": [{"id": o.id, "title": o.title, "state": o.state} for o in sorted(good, key=lambda o: o.id)]}
+    return 200, orders_list(site.home, _now_of(site))
+
+
+def order_route(site, request) -> tuple[int, dict]:
+    """``GET /api/order?id=ID``."""
+    from .tryit import _guard_get
+    if (bad := _guard_get(request)) is not None:
+        return bad
+    return order_detail(site.home, _order_arg(request), _now_of(site))
+
+
+def order_results_route(site, request) -> tuple[int, dict]:
+    """``GET /api/order/results?id=ID[&format=csv|json]``: the records table for the Results page's order picker and the order's own
+    page. ``format=csv`` and ``format=json`` answer the text of the file ``ninshubur order results`` prints (the CSV through the
+    export's formula guard); the page saves it as a download. Nothing is stored."""
+    from . import orders, results
+    from .tryit import _guard_get
+    if (bad := _guard_get(request)) is not None:
+        return bad
+    fmt = _order_arg(request, "format")
+    if fmt not in ("", "csv", "json"):
+        return 422, {"error": "format is csv or json"}
+    try:
+        order = orders.load(site.home, _order_arg(request))
+    except orders.OrderError as e:
+        return 404, {"error": clean(e, 300)}
+    now = _now_of(site)
+    if fmt == "csv":
+        return 200, {"filename": f"{order.id}.csv", "text": results.order_csv(order_table_raw(site.home, order, now))}
+    if fmt == "json":
+        import json
+        return 200, {"filename": f"{order.id}.json", "text": json.dumps(order_table_raw(site.home, order, now), ensure_ascii=True)}
+    return 200, {"generated_at": now, "order": {"id": order.id, "title": order.title, "state": order.state},
+                 "types": {n: s["type"] for n, s in order.fields.items()}, "table": order_table_for(site.home, order, now, RESULTS_ROWS)}
+
+
+def register_orders() -> None:
+    """Add the Orders tab's read routes and script to the page (called by web.py once its registries exist)."""
+    from .web import GET_ROUTES, JS, STATIC
+    GET_ROUTES.setdefault("/api/orders", orders_route)
+    GET_ROUTES.setdefault("/api/order", order_route)
+    GET_ROUTES.setdefault("/api/order/results", order_results_route)
+    STATIC.setdefault("/static/orders.js", ("orders.js", JS))
