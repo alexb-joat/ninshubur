@@ -206,7 +206,7 @@ dialog .pp-diff .del{background:var(--stopbg)}dialog .pp-diff .add{background:va
 .or-od{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:14px;padding:0 20px 14px;align-items:start}
 .or-scroll{max-height:380px;overflow:auto}
 .or-loss{color:var(--stop);font-weight:600}
-.or-rec td{font-size:13px;white-space:normal;overflow-wrap:anywhere}.or-rec td.mono{font-size:12px;overflow-wrap:normal;white-space:nowrap}.or-rec td[data-label=found]{white-space:nowrap}.or-rec th{white-space:normal}
+.or-rec td{font-size:13px;white-space:normal;overflow-wrap:anywhere}.or-rec td.mono{font-size:12px;overflow-wrap:normal;white-space:nowrap}.or-rec td[data-label=found],.or-rec td.nw{white-space:nowrap}.or-rec th{white-space:normal}
 .pg .panel.full{margin:0 20px 14px}
 @media (max-width:900px){.or-lay,.or-od{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:720px){

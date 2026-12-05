@@ -159,11 +159,11 @@
      prints). `types` says which fields are numbers (right-aligned). Values are crawled text: text nodes only. ---- */
   const cellText = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? v.join(' | ') : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
   function orderTable(table, types) {
-    const cols = table.columns || [], numeric = (c) => ['int', 'float'].includes((types || {})[c]);
+    const cols = table.columns || [], numeric = (c) => ['int', 'float'].includes((types || {})[c]), dated = (c) => ['date', 'datetime'].includes((types || {})[c]);
     const head = h('tr', null, cols.map((c) => h('th', { class: numeric(c) ? 'n' : '' }, c)),
       h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'));
     const body = (table.rows || []).map((r) => h('tr', null,
-      cols.map((c) => { const t = cellText(r.fields[c]); return h('td', { class: numeric(c) ? 'n' : '', 'data-label': c }, t === null ? h('span', { class: 'dim', title: 'not on the page' }, '—') : t); }),
+      cols.map((c) => { const t = cellText(r.fields[c]); return h('td', { class: numeric(c) ? 'n' : dated(c) ? 'nw' : '', 'data-label': c }, t === null ? h('span', { class: 'dim', title: 'not on the page' }, '—') : t); }),
       h('td', { 'data-label': 'source', class: 'mono' }, r.source || '—'),
       h('td', { 'data-label': 'stage · grade' }, (r.stage || '—') + ' · ', h('span', { class: 'grade' + (/^F/.test(r.grade) ? ' f' : '') }, r.grade || '—')),
       h('td', { 'data-label': 'found' }, r.found_at || '—')));
