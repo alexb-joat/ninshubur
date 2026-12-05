@@ -104,7 +104,7 @@ def cmd_step(args, app) -> int:
             print(_stopped_line(app), file=sys.stderr)
             return 2
         if args.dry_run:
-            batch = gate.frontier.next_batch(args.limit)
+            batch = gate.frontier.next_batch(args.limit, skip_orders=gate.frontier.queued_orders())  # as step(): no order's URLs
             for r in batch:
                 print(f"would fetch {r['url'][:110]}")
             print(f"{len(batch)} requests planned; nothing was sent")
@@ -252,7 +252,7 @@ def cmd_check(args, app) -> int:
 def cmd_run(args, app) -> int:
     """One cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder."""
     from .. import heartbeat, stopcodes
-    from .cycle import run_cycle
+    from .cycle import order_batch, run_cycle
     from .gate import ExplorerGate
     conn = store.connect(app.home)
     gate = ExplorerGate(conn, app.policy, app.cfg, app.home, now=app.now)
@@ -286,15 +286,16 @@ def cmd_run(args, app) -> int:
             if not args.dry_run:  # the run counts toward the cap of runs in a row (stopcodes); a dry run counts nothing
                 _say_stopped(stopcodes.note_halt(app.home, "sandbox_unavailable", app.now()))
             return beat(2, "sandbox")
+        from .reach import orders as reach_orders
         if args.dry_run:
-            batch = gate.frontier.next_batch(args.limit)
+            live = reach_orders.running(app.home, conn, app.now())  # planned as the run reads: running orders, their pages left
+            batch = list(order_batch(gate.frontier, args.limit, live.reads, dict(live.left)))
             for r in batch:
                 probe = " (+ soft-404 probe)" if r["stage"] == "candidate" else ""
                 print(f"would fetch {r['url'][:100]}{probe}")
             print(f"{len(batch)} pages planned; nothing was sent")
             return 0
         from .handoff import Writer, out_dir
-        from .reach import orders as reach_orders
         writer = Writer(app.home, gate.frontier.log, now=app.now)
         live = reach_orders.running(app.home, conn, app.now())  # the running orders whose stop rule is not met; their rows only
         rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=_online(app), orders=live.reads,

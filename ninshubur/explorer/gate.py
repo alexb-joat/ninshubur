@@ -210,9 +210,10 @@ class ExplorerGate:
         return self.frontier.note_soft404(psl.registrable(host), f.status, f.headers.get("location", ""))
 
     async def step(self, n: int) -> list[Outcome]:
-        """Fetch up to ``n`` queued URLs, one per site, in order. Stops early when the STOP file appears."""
+        """Fetch up to ``n`` queued URLs, one per site, in order. Stops early when the STOP file appears. An order's URLs are left
+        out: only ``explore run`` reads them, within the order's pages a day, and hands its records off (G42)."""
         out: list[Outcome] = []
-        for row in self.frontier.next_batch(n):
+        for row in self.frontier.next_batch(n, skip_orders=self.frontier.queued_orders()):
             if self.stopped:
                 break
             out.append(await self.fetch(row["url"]))

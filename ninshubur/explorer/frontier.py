@@ -243,6 +243,11 @@ class Frontier:
             WHERE k = 1 ORDER BY added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
                     (*skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
 
+    def queued_orders(self) -> set[str]:
+        """The ids of the orders that have URLs queued."""
+        return {r[0] for r in self.conn.execute(
+            "SELECT DISTINCT order_id FROM explorer_frontier WHERE order_id IS NOT NULL AND status='queued'")}
+
     def depth(self, url: str) -> int:
         """How many hops from a candidate ``url`` was found at (0 for a URL the frontier doesn't hold)."""
         r = one(self.conn, "SELECT depth FROM explorer_frontier WHERE url=?", (url,))

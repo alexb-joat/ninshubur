@@ -200,19 +200,10 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     if not gate.stopped:
         stopcodes.resume_sites(fr)  # the sites whose stop was the network's and whose wait is over (stopcodes.py)
     left = dict(order_pages_left or {})
-    skip = {i for i, k in left.items() if k <= 0}
-    if only_listed_orders:
-        queued = fr.conn.execute("SELECT DISTINCT order_id FROM explorer_frontier WHERE order_id IS NOT NULL AND status='queued'")
-        skip |= {r[0] for r in queued} - set(orders or {})
-    for row in fr.next_batch(limit, skip_orders=skip):
+    for row in order_batch(fr, limit, orders if only_listed_orders else None, left):
         if gate.stopped:
             rep.halted = f"the STOP file exists ({gate.stop_path})"
             break
-        oid = row.get("order_id")
-        if oid in left:
-            if left[oid] <= 0:  # its pages for today were used up by an earlier URL of this batch
-                continue
-            left[oid] -= 1
         at = _At(t0=fr.now())
         try:
             rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online, orders)
@@ -224,6 +215,23 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
             break
     _settle(gate, rep)
     return rep
+
+
+def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
+    """The queued URLs a cycle reads, in order: ``fr.next_batch`` without the URLs of an order not in ``orders`` (when ``orders`` is
+    given: paused, finished, a draft, or gone) or with no pages left today in ``left``, and without a URL whose order used its last
+    page on an earlier URL of this batch. ``left`` is counted down as URLs are given out. ``explore run --dry-run`` plans with it
+    too, so what it lists is what the run would read."""
+    skip = {i for i, k in left.items() if k <= 0}
+    if orders is not None:
+        skip |= fr.queued_orders() - set(orders)
+    for row in fr.next_batch(limit, skip_orders=skip):
+        oid = row.get("order_id")
+        if oid in left:
+            if left[oid] <= 0:  # its pages for today were used up by an earlier URL of this batch
+                continue
+            left[oid] -= 1
+        yield row
 
 
 def _settle(gate: ExplorerGate, rep: CycleReport) -> None:

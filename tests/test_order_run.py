@@ -89,6 +89,48 @@ def test_an_order_reads_no_more_pages_in_a_day_than_its_pages_left(home, policy)
     assert e.fr.conn.execute("SELECT COUNT(*) FROM explorer_frontier WHERE fetched_at IS NOT NULL").fetchone()[0] == 2
 
 
+def test_explore_step_fetches_no_order_s_url_running_or_not(home, policy):
+    # step hands nothing off and counts no order's pages, so an order's URL read there (even a paused one's) was a page spent
+    # outside the order's quota and state (G42): step leaves every order's URL queued for explore run.
+    e = shelf(home, policy, hosts=("a.example", "b.example"))
+    e.fr.offer("https://a.example/", order_id="tides")
+    e.fr.offer("https://b.example/")
+    outs = asyncio.run(e.gate.step(10))
+    assert [o.url for o in outs] == ["https://b.example/"]
+    assert e.fr.conn.execute("SELECT status FROM explorer_frontier WHERE order_id='tides'").fetchone()[0] == "queued"
+
+
+def test_the_batch_a_cycle_reads_leaves_out_orders_not_running_and_counts_down_pages_left(home, policy):
+    from ninshubur.explorer.cycle import order_batch
+    e = shelf(home, policy, hosts=("a.example", "b.example", "c.example", "d.example"))
+    for h in ("a", "b", "c"):
+        e.fr.offer(f"https://{h}.example/", order_id="tides")
+    e.fr.offer("https://d.example/", order_id="paused-one")
+    left = {"tides": 2}
+    got = [r["url"] for r in order_batch(e.fr, 10, {"tides": OrderRead(HOW)}, left)]
+    assert got == ["https://a.example/", "https://b.example/"] and left == {"tides": 0}
+
+
+def test_explore_run_dry_run_plans_with_the_running_orders_and_their_pages_left(home, capsys, monkeypatch):
+    from ninshubur.__main__ import main
+    from tests.conftest import write_config, write_profiles
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home, admit=False)
+    write_profiles(home)
+    write_order(home, make())
+    write_order(home, make(id="paused-one", state="paused"))
+    seen: dict = {}
+
+    def fake(fr, limit, orders, left):
+        seen.update(orders=list(orders), left=dict(left))
+        return iter(())
+    monkeypatch.setattr("ninshubur.explorer.cycle.order_batch", fake)
+    monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
+    assert main(["explore", "run", "--dry-run"]) == 0
+    assert "0 pages planned" in capsys.readouterr().out
+    assert seen == {"orders": ["tides"], "left": {"tides": 5}}
+
+
 def test_pages_left_is_the_quota_less_the_urls_asked_for_today(home, policy):
     conn = store.connect(home)
     e = shelf(home, policy)
