@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import json
 import os
 import re
 import stat
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -240,6 +242,98 @@ def _switch(how: dict, key: str) -> None:
         raise OrderError(f"how.{key} must be off (it is not built yet), got {v!r}")
 
 
+# --- what has to fit: one hand-off line, and the sandbox's request line --------------------------------------------------
+# ON (Alex, 4 Dec): an order whose declared fields could not go out on one hand-off line is refused at load. The bound counts each value
+# at 1 byte a character and sizes the line's envelope from the frontier's ``max_url_len`` (a queued page's URL is never longer), so
+# SPEC section 1's order passes (1,244 bytes against the room of 2,622). A value of more bytes than characters, or a page URL that
+# somehow is longer, is caught later by the second layer: ``handoff.py`` refuses a line over ``MAX_LINE``, and the cycle drops a record
+# over ``extract.MAPPED_RECORD_BYTES``.
+ENFORCE_LINE_FIT = True
+CONTENT_TYPE_WORST = 100   # characters: the fetcher passes a page's Content-Type header on as it came (it does not cut it); a longer
+#                            one reaches the cycle's run-time fallback (``how_too_large``: the page is read without the order's ``how``)
+
+
+def line_room() -> int:
+    """The bytes of one hand-off line that a record's fields may take: ``handoff.MAX_LINE`` less the envelope (the line's keys and the
+    values that are not fields), counted as ``extract.LINE_ENVELOPE`` counts it but with the page's URL at the frontier's
+    ``max_url_len`` (512 characters) and not at 2,048: a URL longer than that is never queued."""
+    from .explorer.caps import RECORD_CAPS
+    from .explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE
+    from .explorer.frontier import Limits
+    return HANDOFF_MAX_LINE - (LINE_ENVELOPE - RECORD_CAPS["url"] + Limits().max_url_len)
+
+
+def _value_bytes(spec: dict) -> int:
+    """The most one field's value can take in a hand-off line: its characters at 1 byte each (a mapped value is read from a page's
+    markup, mostly ASCII; one with wider characters is caught by the second layer, see ``ENFORCE_LINE_FIT``), plus its quotes; a
+    list takes its items and the ", " between them."""
+    from .explorer.caps import RECORD_CAPS
+    from .explorer.extract import MAPPED_CAPS
+    lim, t = ORDER_LIMITS, spec["type"]
+    text = lambda n: 2 + n  # noqa: E731
+    if t == "str":
+        return text(spec.get("max", lim["str_default"]))
+    if t in ("date", "datetime"):
+        return text(RECORD_CAPS["start"])
+    if t == "host":
+        return text(253)
+    if t == "url":   # a link longer than the sandbox's value cap is left out of the record, so that cap is the longest that arrives
+        return text(min(RECORD_CAPS["url"], MAPPED_CAPS["value"]))
+    if t == "enum":
+        return text(max(len(v) for v in spec["values"]))
+    if t == "list_str":
+        n = spec.get("max_items", lim["list_default"])
+        return 2 + n * text(spec.get("max", lim["item_default"])) + 2 * (n - 1)
+    return {"bool": 5, "int": 17, "float": 24}[t]   # false; -2**53; -1.2345678901234567e+17
+
+
+def line_bound(fields: dict[str, dict]) -> tuple[int, dict[str, int]]:
+    """The most bytes the ``fields`` of one record take in a hand-off line, written as ``json.dumps(..., ensure_ascii=False)`` writes
+    them (``{"key": value, "key": value}``), and what each field takes of it (key, colon and value; the commas are not shared out)."""
+    each = {n: len(json.dumps(n)) + 2 + _value_bytes(s) for n, s in fields.items()}
+    return 2 + sum(each.values()) + 2 * (len(each) - 1), each
+
+
+def line_fit(fields: dict[str, dict]) -> str | None:
+    """None when the worst case of a record's fields fits one hand-off line, else one plain line: how many bytes over, and which
+    fields to shrink. A line is at most ``handoff.MAX_LINE`` bytes; what its envelope takes is ``line_room``'s."""
+    from .explorer.extract import HANDOFF_MAX_LINE
+    worst, each = line_bound(fields)
+    room = line_room()
+    if worst <= room:
+        return None
+    big = sorted(each.items(), key=lambda kv: (-kv[1], kv[0]))
+    over, shown, covered = worst - room, [], 0
+    for n, b in big:
+        shown.append(f"{n} ({b:,} bytes)")
+        covered += b
+        if covered >= over or len(shown) == 5:
+            break
+    return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {room:,} that fit "
+            f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {HANDOFF_MAX_LINE - room:,}, counting 1 byte a character); "
+            f"shrink {', '.join(shown)}: a smaller max or max_items, or fewer fields")
+
+
+def request_bytes(how: dict) -> int:
+    """The most bytes the sandbox's request line takes for this ``how`` block: the line ``Sandbox.parse`` writes
+    (``json.dumps`` of url, content_type, max_bytes and how, then a newline), with a URL of 2048 characters, a content type of
+    ``CONTENT_TYPE_WORST`` characters and a ``max_bytes`` of the digits of the fetcher's cap."""
+    from .fetch import HARD_CAP
+    head = {"url": "u" * 2048, "content_type": "c" * CONTENT_TYPE_WORST, "max_bytes": HARD_CAP, "how": how}
+    return len(json.dumps(head).encode()) + 1
+
+
+def request_fit(how: dict) -> str | None:
+    """None when the request line for this ``how`` fits the sandbox's ``MAX_HEADER``, else one plain line: how many bytes over, and
+    that ``how`` must shrink."""
+    from .explorer.sandbox import MAX_HEADER
+    n = request_bytes(how)
+    if n <= MAX_HEADER:
+        return None
+    return (f"how.structured makes the sandbox's request line up to {n:,} bytes, {n - MAX_HEADER:,} over the {MAX_HEADER:,} it reads "
+            f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
+
+
 def parse(text: str, *, file_id: str | None = None) -> Order:
     """The order in ``text``, checked. ``file_id`` is the id the file is named for; the file must say the same. Raises OrderError."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
@@ -281,6 +375,10 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     structured = _structured(how.get("structured"), fields)
     _switch(how, "recipes")
     _switch(how, "person_fields")
+    # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(structured) if structured else None):
+        if refusal:
+            raise OrderError(refusal)
 
     much = _map(data.get("much"), "much") if data.get("much") is not None else {}
     _only(much, ("pages_per_day", "budget_share", "stop", "look_again"), "much")
@@ -372,6 +470,134 @@ def register(order: Order) -> str:
     """Register the schema ``order.<id>.v1`` of this order (schemas.register_order) and return its id, so a record of the
     order goes through the same projection as any adapter's: only the declared fields stay, each capped and checked."""
     return register_order(order.id, order.fields)
+
+
+# --- making and changing an order (the verbs of ``ninshubur order``; the write itself is ``apply`` below) ------------
+SKELETON = {"fields": {"name": {"type": "str", "required": True}, "url": {"type": "url", "required": True}},
+            "where": {"sites": [], "search": [], "sources": []},
+            "much": {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"}}
+LIST_KEYS = frozenset({"where.sites", "where.search", "where.sources"})
+LOCKED_KEYS = frozenset({"id", "state"})   # the id names the file, and the state moves only by apply, pause, resume (never by edit)
+
+
+def skeleton(order_id: str, *, title: str | None = None, question: str | None = None) -> Order:
+    """A new draft with two fields (``name`` and ``url``), no site and the smallest quotas. Nothing about a topic: the person
+    fills in the rest with ``edit``. Raises OrderError for an id that is not valid."""
+    data = {"id": order_id, "title": title or order_id, "question": question or "What should this order collect?",
+            "state": "draft", **{k: dict(v) if isinstance(v, dict) else v for k, v in SKELETON.items()}}
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order_id)
+
+
+def copy_of(source: Order, order_id: str) -> Order:
+    """``source`` as a new draft with another id (what ``new ID --from OTHER`` writes)."""
+    data = {**source.to_data(), "id": order_id, "state": "draft"}
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order_id)
+
+
+def with_state(order: Order, state: str) -> Order:
+    if state not in STATES:
+        raise OrderError(f"state {state!r} must be one of {', '.join(STATES)}")
+    return Order(order.id, order.title, order.question, state, order.fields, order.where, order.how, order.much)
+
+
+def _value(text: str) -> Any:
+    try:
+        return _yaml(text) if text.strip() else None
+    except OrderError:
+        raise
+    except Exception:  # noqa: BLE001 — anything else YAML throws is a value that is not readable
+        raise OrderError(f"{text!r} is not a value that can be read") from None
+
+
+def edited(order: Order, assignments: list[str]) -> Order:
+    """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
+    ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
+    three lists in ``where`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
+    state are not editable. Raises OrderError, and nothing is changed in that case."""
+    if not assignments:
+        raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
+    data = {**order.to_data()}
+    for a in assignments:
+        key, eq, raw = a.partition("=")
+        key = key.strip()
+        if not eq or not key:
+            raise OrderError(f"{a!r} is not KEY=VALUE")
+        if key in LOCKED_KEYS:
+            raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
+        val = _value(raw)
+        if key in LIST_KEYS and isinstance(val, str):
+            val = [x.strip() for x in val.split(",") if x.strip()]
+        parts = key.split(".")
+        node: Any = data
+        for p in parts[:-1]:
+            if not isinstance(node, dict) or p not in node:
+                if isinstance(node, dict) and p in ("structured", "stop") and val is not None:
+                    node[p] = {}
+                else:
+                    raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")
+            node = node[p]
+        if not isinstance(node, dict):
+            raise OrderError(f"{key}: {parts[-2]!r} is not a mapping")
+        if val is None:
+            node.pop(parts[-1], None)
+        else:
+            node[parts[-1]] = val
+    return parse(yaml.safe_dump(data, sort_keys=False), file_id=order.id)
+
+
+def record_lines(home: Path, order_id: str) -> list[dict]:
+    """The version 2 lines of this order in the hand-off files the explorer still keeps (14 days)."""
+    folder = home / "explorer" / "out"
+    out: list[dict] = []
+    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() and not folder.is_symlink() else []:
+        out += [r for r in read_jsonl(f) if isinstance(r, dict) and r.get("order") == order_id]
+    return out
+
+
+def _ts(text: Any) -> float | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+    except ValueError:
+        return None
+
+
+def running_since(home: Path, order: Order) -> float | None:
+    """When the order's current stretch of running began: the latest audit line that set it running after a line that did not (an
+    undo counts as not known, so an undo that leaves it running starts the stretch again). The file's own time when the log has no
+    such line (a file written by hand). None when the order is not running."""
+    if order.state != "running":
+        return None
+    since: float | None = None
+    prev = None
+    for r in read_audit(home):
+        if r.get("order") != order.id or r.get("event") not in ("apply", "undo"):
+            continue
+        state = r.get("state") if r["event"] == "apply" else None
+        if state == "running" and prev != "running":
+            since = _ts(r.get("ts"))
+        prev = state
+    if since is None:
+        try:
+            since = path_for(home, order.id).stat().st_mtime
+        except OSError:
+            return None
+    return since
+
+
+def stop_met(order: Order, home: Path, now: float) -> str | None:
+    """Which of the order's stop rules is met now (a plain line), or None. Records are counted from the hand-off files the explorer
+    still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too."""
+    stop = order.much.get("stop")
+    since = running_since(home, order)
+    if not stop or since is None:
+        return None
+    if "days" in stop and now - since >= stop["days"] * 86400.0:
+        return f"days: it has run {stop['days']} days"
+    if "records" in stop:
+        n = sum(1 for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        if n >= stop["records"]:
+            return f"records: {n} of {stop['records']}"
+    return None
 
 
 # --- writing ----------------------------------------------------------------------------------------
@@ -573,8 +799,31 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
         return out
 
 
+def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
+    """Set ``done`` on every running order whose stop rule is met (``stop_met``), one write and one audit line each (note: the rule).
+    Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
+    service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
+    (``running_unmet``), and the next command a person runs writes it."""
+    out: list[tuple[Order, str, Outcome]] = []
+    for o in load_running(home):
+        why = stop_met(o, home, now)
+        if why:
+            try:
+                res = apply(with_state(o, "done"), home=home, now=now, note=f"stop rule met, {why}")
+            except OSError as e:  # the lock file or the folder cannot be written from here
+                res = Outcome(code=1, order=o, error=f"could not write {o.id}.yaml ({e.strerror or type(e).__name__}); nothing was changed")
+            out.append((o, why, res))
+    return out
+
+
+def running_unmet(home: Path, now: float) -> list[Order]:
+    """The running orders whose stop rule is not met: the ones the explorer may read pages for."""
+    return [o for o in load_running(home) if not stop_met(o, home, now)]
+
+
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "exclusive", "load", "load_all", "load_running", "parse", "path_for", "preview", "read_audit", "read_file", "register",
-           "render", "undo"]
+           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "parse", "path_for", "preview",
+           "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
+           "undo", "with_state"]
 
 

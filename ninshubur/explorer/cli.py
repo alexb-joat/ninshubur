@@ -59,13 +59,14 @@ def cmd_queue(args, app) -> int:
     """Offer reach candidates (not boards: those are probed as sources) that the frontier hasn't seen."""
     conn, fr = _frontier(app)
     try:
-        todo = rows(conn, """SELECT c.id, c.url FROM explorer_candidates c
+        todo = rows(conn, """SELECT c.id, c.url, c.order_id FROM explorer_candidates c
                              WHERE c.status='candidate' AND c.kind != 'board'
                                AND NOT EXISTS (SELECT 1 FROM explorer_frontier f WHERE f.candidate_id = c.id)
                              ORDER BY c.count DESC, c.id LIMIT ?""", (args.limit,))
         tally: dict[str, int] = {}
         for c in todo:
-            o = fr.offer(c["url"], candidate_id=c["id"], found_from=f"candidate #{c['id']}", dry_run=args.dry_run)
+            o = fr.offer(c["url"], candidate_id=c["id"], found_from=f"candidate #{c['id']}", dry_run=args.dry_run,
+                         order_id=c["order_id"])  # a candidate found for an order is read for it (null for every other)
             key = "queued" if o.queued else o.code or "?"
             tally[key] = tally.get(key, 0) + 1
         verb = "would be" if args.dry_run else "were"
@@ -128,8 +129,10 @@ def cmd_reach(args, app) -> int:
                   file=sys.stderr)
             return 2
         profiles = {args.profile: profiles[args.profile]}
+    from .. import orders as order_files
     ctx = Ctx(home=app.home, policy=app.policy, cfg=app.cfg, profiles=profiles, now=app.now, dry_run=args.dry_run,
-              max_queries=args.max_queries, max_probes=args.max_probes)
+              max_queries=args.max_queries, max_probes=args.max_probes,
+              orders=tuple(order_files.running_unmet(app.home, app.now())))
     try:
         rep = reach(ctx, only=args.only)
     except FileNotFoundError as e:
@@ -291,10 +294,15 @@ def cmd_run(args, app) -> int:
             print(f"{len(batch)} pages planned; nothing was sent")
             return 0
         from .handoff import Writer, out_dir
+        from .reach import orders as reach_orders
         writer = Writer(app.home, gate.frontier.log, now=app.now)
-        rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=writer.write, online=_online(app)))
+        live = reach_orders.running(app.home, conn, app.now())  # the running orders whose stop rule is not met; their rows only
+        rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=_online(app), orders=live.reads,
+                                    only_listed_orders=True, order_pages_left=live.left))
         for x in rep.lines:
             print(run_line(x))
+        for said in reach_orders.settle(app.home, app.now(), gate.frontier.log):
+            print(said)
         print(f"{len(rep.lines)} pages, {rep.probes} probes, {len(rep.records)} records"
               + (f"; halted: {rep.halted}" if rep.halted else ""))
         _say_stopped(rep.stopped_for_alex)

@@ -43,6 +43,7 @@ class Ctx:
     dry_run: bool
     max_queries: int = DEFAULT_MAX_QUERIES
     max_probes: int = DEFAULT_MAX_PROBES
+    orders: tuple = ()   # the running orders (orders.Order): their search terms are asked with the profiles', inside the same per-run cap
     transport: Any = None
     resolve: Any = None
     sleep: Any = None
@@ -115,9 +116,10 @@ async def run_boards(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
 
 
 async def run_search(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachReport, api: str) -> None:
-    queries = search.plan_queries(ctx.profiles, api, cap=ctx.max_queries, conn=conn)
+    queries = search.plan_queries(ctx.profiles, api, cap=ctx.max_queries, conn=conn,
+                                  order_terms_by_id=[(o.id, o.where["search"]) for o in ctx.orders])
     if not queries:
-        report.notes.append(f"{api}: no usable topic or keyword in the profiles (profiles.yaml: topics, keywords)")
+        report.notes.append(f"{api}: no usable topic or keyword in the profiles (profiles.yaml: topics, keywords) or the running orders")
         return
     if ctx.dry_run:
         report.planned += [(api, f"GET {q.plan.url}  [{q.profile}]") for q in queries]

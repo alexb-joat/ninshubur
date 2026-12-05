@@ -105,7 +105,7 @@ def test_a_field_count_of_zero_or_over_thirty_is_refused():
     assert refusal(lambda d: d.update(fields={f"f{i}": {"type": "str"} for i in range(31)})) == "fields must list 1 to 30 fields, got 31"
     assert refusal(lambda d: d.update(fields=["name"])) == "fields must list 1 to 30 fields, got list"
     d = data()
-    d["fields"] = {f"f{i}": {"type": "str"} for i in range(30)}
+    d["fields"] = {f"f{i}": {"type": "str", "max": 20} for i in range(30)}
     d["how"]["structured"]["map"] = {}
     assert len(parse(dump(d)).fields) == 30
 
@@ -562,7 +562,8 @@ def test_an_undeclared_key_is_dropped_by_the_projection(registered):
     assert row["price"] == 0.0 and row["_taint"] == ()   # a key the order does not declare, and a forged taint field, never get in
 
 
-def test_a_long_string_and_a_long_list_are_capped(registered):
+def test_a_long_string_and_a_long_list_are_capped(registered, monkeypatch):
+    monkeypatch.setattr(orders, "ENFORCE_LINE_FIT", False)   # the storage cap holds on its own, whatever the line check let through
     rec = {"name": "n" * 5000, "url": "https://learn.alder.example/ml", "language": "l" * 900}
     row = schemas.project(rec, schemas.get_schema(registered), NOW).rows[0]
     assert len(row["name"]) == 200 and len(row["language"]) == 200
@@ -611,3 +612,119 @@ def test_the_audit_file_has_exactly_one_line_per_write(tmp_path):
     orders.undo(home=tmp_path, now=NOW, write=False)              # a preview of undo: no line
     orders.undo(home=tmp_path, now=NOW)
     assert [(r["id"], r["event"]) for r in lines(tmp_path)] == [(1, "apply"), (2, "apply"), (3, "undo")]
+
+
+# --- what has to fit: one hand-off line, and the sandbox's request line (REVIEW.md, Questions, for the switch) -----------------------
+def str_fields(*sizes: int, names: str = "abcdefgh") -> dict:
+    return {names[i]: {"type": "str", "max": m} for i, m in enumerate(sizes)}
+
+
+def test_the_room_is_the_line_less_an_envelope_sized_from_the_frontiers_url_limit():
+    from ninshubur.explorer.extract import HANDOFF_MAX_LINE, LINE_ENVELOPE
+    from ninshubur.explorer.frontier import Limits
+    assert Limits().max_url_len == 512
+    assert orders.line_room() == HANDOFF_MAX_LINE - (LINE_ENVELOPE - 2048 + 512) == 2622    # the cycle's own drop still uses 2,048 (1,086)
+
+
+def test_the_bound_counts_one_byte_a_character_quotes_keys_commas_and_braces():
+    # {"a": "<100>", "b": "<167>"} written as json.dumps writes it: 2 braces, 2 keys of 3 bytes, 2 colons+spaces, 1 comma+space,
+    # 2 values of 2 quotes + 1 byte a character
+    worst, each = orders.line_bound(str_fields(100, 167))
+    assert each == {"a": 3 + 2 + 2 + 100, "b": 3 + 2 + 2 + 167}
+    assert worst == 2 + sum(each.values()) + 2 == 285
+    assert len(json.dumps({"a": "x" * 100, "b": "x" * 167}, ensure_ascii=False).encode()) == 285       # the bound is reached for ASCII
+
+
+def test_the_other_types_have_their_own_worst_cases():
+    f = {"d": {"type": "date"}, "h": {"type": "host"}, "u": {"type": "url"}, "e": {"type": "enum", "values": ["x", "long-one"]},
+         "l": {"type": "list_str", "max_items": 3, "max": 10}, "b": {"type": "bool"}, "i": {"type": "int"}, "n": {"type": "float"}}
+    _, each = orders.line_bound(f)
+    assert each == {"d": 3 + 2 + 42, "h": 3 + 2 + 255, "u": 3 + 2 + 502, "e": 3 + 2 + 10, "l": 3 + 2 + (2 + 3 * 12 + 4), "b": 3 + 2 + 5,
+                    "i": 3 + 2 + 17, "n": 3 + 2 + 24}
+
+
+def test_the_example_of_the_spec_fits_and_its_bound_is_a_real_worst_record():
+    d = data()
+    worst, each = orders.line_bound(d["fields"])
+    assert worst == 1244 <= orders.line_room() and orders.line_fit(d["fields"]) is None
+    assert parse(COURSES).id == "courses-ml"
+    record = {"name": "n" * 200, "provider": "p" * 200, "starts": "s" * 40, "price": -1.2345678901234567e+17, "language": "l" * 200,
+              "url": "u" * 500}
+    assert len(json.dumps(record, ensure_ascii=False).encode()) == worst - 1     # the float is counted at 24 characters, its longest is 23
+    assert each == {"name": 210, "provider": 214, "starts": 52, "price": 33, "language": 214, "url": 509}
+
+
+def test_one_byte_under_the_line_loads_and_one_byte_over_is_refused_with_the_line():
+    room = orders.line_room()
+    d = data()
+    d["how"] = {"recipes": "off", "person_fields": "off"}
+    d["fields"] = str_fields(500, 500, 500, 500, 500, 68, names="abcdef")        # 6 one-letter keys: 9 * 6 + 2,568
+    assert orders.line_bound(d["fields"])[0] == room == 2622
+    assert parse(dump(d)).id == "courses-ml"                                     # at the line: loads
+    d["fields"] = {**str_fields(500, 500, 500, 500, 500, names="abcde"), "fg": {"type": "str", "max": 68}}   # one byte more: a longer key
+    assert orders.line_bound(d["fields"])[0] == room + 1
+    with pytest.raises(OrderError) as e:
+        parse(dump(d))
+    msg = str(e.value)
+    assert "1 over the 2,622 that fit" in msg and "shrink a (507 bytes)" in msg and "\n" not in msg
+    d["fields"]["fg"]["max"] = 67
+    assert parse(dump(d))
+
+
+def test_the_refusal_names_the_fields_to_shrink_largest_first():
+    msg = refusal(lambda d: d["fields"].update(tags={"type": "list_str", "max_items": 20, "max": 200}))
+    assert "the declared fields can take up to 5,334 bytes" in msg and "2,712 over the 2,622 that fit" in msg
+    assert "shrink tags (4,088 bytes)" in msg and "counting 1 byte a character" in msg
+
+
+def test_the_switch_is_on():
+    assert orders.ENFORCE_LINE_FIT is True
+
+
+def how_of(nbytes: int) -> dict:
+    """An order's ``how`` block whose request line is exactly ``nbytes`` long: n map paths of four 59-character parts and a last part of
+    1 to 60 characters (60 is the most a part may have); the last parts make up the difference (seven fields are declared for them)."""
+    seg = "a" * 59
+
+    def made(ks: list[int]) -> dict:
+        return {"types": ["Course"], "map": {f"f{i}": ".".join([seg] * 4 + ["a" * k]) for i, k in enumerate(ks)}}
+    for n in range(1, 8):
+        if orders.request_bytes(made([1] * n)) <= nbytes <= orders.request_bytes(made([60] * n)):
+            ks, left = [1] * n, nbytes - orders.request_bytes(made([1] * n))
+            for i in range(n):
+                step = min(59, left)
+                ks[i] += step
+                left -= step
+            return made(ks)
+    raise AssertionError("no how of that size can be made")
+
+
+def with_how(how: dict) -> str:
+    d = data()
+    d["fields"] = {f"f{i}": {"type": "str", "max": 10} for i in range(7)}
+    d["how"] = {"structured": how, "recipes": "off", "person_fields": "off"}
+    return dump(d)
+
+
+def test_the_request_line_one_byte_under_the_sandbox_header_loads_and_one_over_is_refused():
+    from ninshubur.explorer.sandbox import MAX_HEADER
+    under = how_of(MAX_HEADER - 1)
+    assert orders.request_bytes(under) == MAX_HEADER - 1 and parse(with_how(under))      # one byte under: loads
+    at = how_of(MAX_HEADER)
+    assert orders.request_bytes(at) == MAX_HEADER and parse(with_how(at))                # exactly the header: loads
+    over = how_of(MAX_HEADER + 1)
+    with pytest.raises(OrderError) as e:
+        parse(with_how(over))
+    assert str(e.value) == (f"how.structured makes the sandbox's request line up to {MAX_HEADER + 1:,} bytes, 1 over the {MAX_HEADER:,} it reads "
+                            "(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
+
+
+def test_the_request_line_bound_is_the_line_the_sandbox_writes():
+    from ninshubur.fetch import HARD_CAP
+    how = how_of(3000)
+    line = json.dumps({"url": "u" * 2048, "content_type": "c" * orders.CONTENT_TYPE_WORST, "max_bytes": HARD_CAP, "how": how}).encode() + b"\n"
+    assert orders.request_bytes(how) == len(line)
+
+
+def test_the_order_of_the_spec_fits_the_request_line():
+    assert orders.request_bytes(data()["how"]["structured"]) < 4096

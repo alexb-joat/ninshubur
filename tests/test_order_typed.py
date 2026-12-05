@@ -1,0 +1,121 @@
+"""The strict typed read of an order's mapped values (explorer/reach/orders.py::typed_fields): a page gives text, so an int, float or
+bool field is filled only from a string that reads cleanly; anything else is left out, never guessed. The hand-off reader (G57) still
+coerces nothing."""
+from __future__ import annotations
+
+import json
+
+import pytest
+import yaml
+
+from ninshubur import orders
+from ninshubur.explorer.handoff import Writer
+from ninshubur.explorer.reach import orders as reach_orders
+from ninshubur.explorer.reach.orders import typed_fields
+from tests.conftest import NOW
+
+ORDER = {"id": "seats", "title": "Seats", "question": "How many seats and at what price?", "state": "running",
+         "fields": {"name": {"type": "str", "required": True}, "price": {"type": "float"}, "seats": {"type": "int"},
+                    "free": {"type": "bool"}, "total": {"type": "float", "required": True}},
+         "where": {"sites": ["shelf.example"]},
+         "how": {"structured": {"types": ["Event"], "map": {"name": "name", "price": "offers.price", "seats": "capacity",
+                                                            "free": "isAccessibleForFree", "total": "offers.total"}}},
+         "much": {"pages_per_day": 5, "budget_share": 0.1}}
+
+
+def make() -> orders.Order:
+    return orders.parse(yaml.safe_dump(ORDER, sort_keys=False))
+
+
+def one(**fields) -> dict:
+    return typed_fields(make(), fields)
+
+
+@pytest.mark.parametrize("text, value", [("49.90", 49.9), ("49", 49.0), ("0", 0.0), ("-3.5", -3.5), ("0.05", 0.05)])
+def test_a_float_field_reads_a_plain_decimal(text, value):
+    got = one(price=text)["price"]
+    assert got == value and type(got) is float
+
+
+@pytest.mark.parametrize("text", ["", " 49.90", "49.90 ", "49,90", "1,049.90", "+49.90", "049.90", "$49.90", "49.90 EUR", "4.9e1", "5e-05", ".5",
+                                  "5.", "nan", "inf", "-inf", "0x10", "٤٩", "49.90\n", "free", "1e999", "1" + "0" * 30, "1000000000000000000000"])
+def test_a_float_field_drops_what_is_not_a_plain_decimal(text):
+    assert "price" not in one(price=text, name="x")
+
+
+@pytest.mark.parametrize("text, value", [("12", 12), ("0", 0), ("-7", -7), ("9007199254740992", 2 ** 53)])
+def test_an_int_field_reads_whole_digits(text, value):
+    got = one(seats=text)["seats"]
+    assert got == value and type(got) is int
+
+
+@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "1,200", "+12", "012", " 12", "12 seats", "1e3", "twelve", "9007199254740993",
+                                  "-9007199254740993"])
+def test_an_int_field_drops_what_is_not_whole_digits(text):
+    assert "seats" not in one(seats=text, name="x")
+
+
+def test_a_bool_field_reads_true_or_false_in_lower_case_only():
+    assert one(free="true")["free"] is True and one(free="false")["free"] is False
+    for text in ("True", "FALSE", "yes", "no", "1", "0", "", " true", "true ", "on"):
+        assert "free" not in one(free=text, name="x")
+
+
+def test_a_value_that_is_not_a_string_is_dropped_from_a_typed_field_and_does_not_raise():
+    got = one(price=["1.5"], seats=["3"], free=["true"], total=1.5, name="x")
+    assert got == {"name": "x"}
+
+
+def test_fields_of_other_types_and_undeclared_names_are_left_as_they_came():
+    got = one(name="Tide 12", other="49.90", price="1.5")
+    assert got == {"name": "Tide 12", "other": "49.90", "price": 1.5}
+
+
+def test_an_order_that_declares_no_typed_field_is_untouched():
+    o = orders.parse(yaml.safe_dump({**ORDER, "fields": {"name": {"type": "str", "required": True}}, "how": {"structured": {
+        "types": ["Event"], "map": {"name": "name"}}}}, sort_keys=False))
+    f = {"name": "x", "price": "1.5"}
+    assert typed_fields(o, f) == f
+
+
+# -- through the explorer's hand-off ---------------------------------------------------------------------------------
+def hand_off(home, log, fields: dict):
+    o = make()
+    writer = Writer(home, log, now=lambda: NOW)
+    live = reach_orders.Running({o.id: o}, {}, {o.id: 5})
+    live.on_records(writer)([{"order": "seats", "fields": fields, "site": "shelf.example", "page": "https://shelf.example/e", "stage": "trial",
+                              "taint": []}])
+    lines = [json.loads(x) for f in (home / "explorer" / "out").glob("*.jsonl") for x in f.read_text().splitlines()] \
+        if (home / "explorer" / "out").exists() else []
+    return writer, lines
+
+
+class Log:
+    def write(self, _record) -> None:
+        pass
+
+
+def test_a_record_with_typed_strings_is_written_with_typed_values(home):
+    writer, [line] = hand_off(home, Log(), {"name": "Tide talk", "price": "49.90", "seats": "120", "free": "false", "total": "49.90"})
+    assert writer.written == 1 and writer.refused == 0
+    assert line["fields"] == {"name": "Tide talk", "price": 49.9, "seats": 120, "free": False, "total": 49.9}
+    assert type(line["fields"]["seats"]) is int and type(line["fields"]["free"]) is bool
+
+
+def test_a_value_that_does_not_read_is_left_out_and_the_rest_of_the_record_is_written(home):
+    writer, [line] = hand_off(home, Log(), {"name": "Tide talk", "price": "free of charge", "seats": "12.5", "free": "maybe", "total": "10"})
+    assert writer.written == 1 and writer.refused == 0
+    assert line["fields"] == {"name": "Tide talk", "total": 10.0}
+
+
+def test_a_required_typed_field_that_does_not_read_refuses_the_record_with_its_reason(home):
+    writer, lines = hand_off(home, Log(), {"name": "Tide talk", "total": "EUR 10"})
+    assert (writer.written, writer.refused, lines) == (0, 1, [])
+    assert writer.reasons == {"missing_required_field": 1}
+
+
+def test_the_writer_still_coerces_nothing_so_a_string_for_a_float_is_refused(home):
+    o = make()
+    writer = Writer(home, Log(), now=lambda: NOW)
+    assert writer.order_record(o, {"name": "x", "total": "49.90"}, site="shelf.example", page="https://shelf.example/e", stage="trial") is False
+    assert writer.reasons == {"wrong_field_type": 1}

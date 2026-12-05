@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import quote
 
@@ -46,6 +47,7 @@ class Query:
     profile: str
     term: str
     plan: FetchPlan
+    order_id: str | None = None   # the running order whose search term this is (``profile`` then reads ``order:<id>``)
 
 
 def terms_of(profile: Profile) -> list[str]:
@@ -81,15 +83,35 @@ def plan_for(api: str, term: str) -> FetchPlan | None:
     raise ValueError(f"unknown search API {api!r}; one of {', '.join(SPECS)}")
 
 
-def plan_queries(profiles: dict[str, Profile], api: str, *, cap: int, conn: sqlite3.Connection | None = None) -> list[Query]:
-    """At most ``cap`` queries for ``api``, across profiles, least recently asked first (one term asked by two
-    profiles is one request, credited to the first)."""
+def order_terms(terms) -> list[str]:
+    """An order's search terms as the readers may ask them: the same shape as a profile's (``TERM_RE``), no repeats."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for t in terms:
+        t = str(t).strip()
+        if t.lower() in seen or t.lower() in SKIP_TERMS or not TERM_RE.match(t):
+            continue
+        seen.add(t.lower())
+        out.append(t)
+    return out
+
+
+def plan_queries(profiles: dict[str, Profile], api: str, *, cap: int, conn: sqlite3.Connection | None = None,
+                 order_terms_by_id: Sequence[tuple[str, Sequence[str]]] = ()) -> list[Query]:
+    """At most ``cap`` queries for ``api``, across profiles and the running orders (``order_terms_by_id``: an order's id and its
+    search terms), least recently asked first. The cap is for all of them together: an order's terms share the run's queries,
+    they add none. One term asked twice is one request, credited to the first asker, profiles before orders."""
     cands: dict[str, Query] = {}
     for name in sorted(profiles):
         for term in terms_of(profiles[name]):
             p = plan_for(api, term)
             if p is not None and p.key not in cands:
                 cands[p.key] = Query(api, name, term, p)
+    for oid, terms in order_terms_by_id:
+        for term in order_terms(terms):
+            p = plan_for(api, term)
+            if p is not None and p.key not in cands:
+                cands[p.key] = Query(api, f"order:{oid}", term, p, order_id=oid)
     last: dict[str, float] = {}
     if conn is not None and cands:
         marks = ",".join("?" * len(cands))
@@ -119,5 +141,6 @@ def parse(api: str, q: Query, fetched: Fetched, now: float) -> tuple[list[Candid
             url, reason = row.get("card_url"), f"link card in a Mastodon post tagged {q.term!r}"
         if not url or host_of(url) in OWN_HOSTS[api]:
             continue
-        out.append(Candidate(url=url, kind=api, via=spec.name, profile=q.profile, query=q.plan.url, reason=reason))
+        out.append(Candidate(url=url, kind=api, via=spec.name, profile=q.profile, query=q.plan.url, reason=reason,
+                             order_id=q.order_id))
     return out, tainted
