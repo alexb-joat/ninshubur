@@ -351,6 +351,7 @@ def build_state(home: Path, policy: Policy, cfg: Config, conn: sqlite3.Connectio
 # ``results.order_table``, ``score``'s intervals). An order's title, question and sites are what its person typed; a record's values
 # and a page's host are crawled, so they pass through ``clean`` here and are drawn as text on the page. No URL of a page is sent.
 ORDER_LOSS_DAYS = 7
+FIELD_TYPES = ("str", "int", "float", "bool", "date", "datetime", "url", "host", "enum", "list_str")  # the ten types of schemas._TYPES, in menu order
 TRACE_STEPS = 50
 TABLE_ROWS = 200
 # The two bundled orders (SPEC D4): made in code, shown read-only so every topic lives in one list. ``kinds`` are the stored item kinds
@@ -505,7 +506,7 @@ def _bundled(home: Path, now: float) -> list[dict]:
 def orders_list(home: Path, now: float) -> dict:
     """``GET /api/orders``: every order with its state and numbers, the files that were refused, the two bundled orders, the explorer's
     pages and bytes today, and when its timer is due next."""
-    from . import orders
+    from . import forecast, orders
     good, bad = orders.load_all(home)
     rows_ = [_order_row(o, home, now) for o in sorted(good, key=lambda o: o.id)]
     counts: dict[str, int] = {}
@@ -530,7 +531,8 @@ def orders_list(home: Path, now: float) -> dict:
     except Exception:  # noqa: BLE001 — a policy this build cannot read: the page shows no byte cap
         cap = None
     return {"generated_at": now, "orders": rows_, "counts": counts, "refused": {k: clean(v, 300) for k, v in bad.items()},
-            "bundled": _bundled(home, now), "example": EXAMPLE_ORDER, "next_run": next_run(home, now),
+            "bundled": _bundled(home, now), "example": EXAMPLE_ORDER, "next_run": next_run(home, now), "types": list(FIELD_TYPES),
+            "min_pages": forecast.MIN_PAGES,
             "explorer": {"pages_today": pages, "pages_cap": orders.MAX_PAGES_PER_DAY, "bytes_24h": bytes_, "bytes_cap": cap}}
 
 
@@ -613,6 +615,10 @@ def orders_route(site, request) -> tuple[int, dict]:
     from .tryit import _guard_get
     if (bad := _guard_get(request)) is not None:
         return bad
+    if _order_arg(request, "brief") == "1":     # the Results page's order picker: ids, titles and states, none of the numbers
+        from . import orders
+        good, _bad = orders.load_all(site.home)
+        return 200, {"orders": [{"id": o.id, "title": o.title, "state": o.state} for o in sorted(good, key=lambda o: o.id)]}
     return 200, orders_list(site.home, _now_of(site))
 
 
@@ -646,7 +652,7 @@ def order_results_route(site, request) -> tuple[int, dict]:
         import json
         return 200, {"filename": f"{order.id}.json", "text": json.dumps(order_table_raw(site.home, order, now), ensure_ascii=True)}
     return 200, {"generated_at": now, "order": {"id": order.id, "title": order.title, "state": order.state},
-                 "table": order_table_for(site.home, order, now, RESULTS_ROWS)}
+                 "types": {n: s["type"] for n, s in order.fields.items()}, "table": order_table_for(site.home, order, now, RESULTS_ROWS)}
 
 
 def register_orders() -> None:

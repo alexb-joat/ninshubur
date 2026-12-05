@@ -73,14 +73,15 @@
     const mine = () => me === owner && dlg.open;
     const lines = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
-    const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel');
+    const cancel = h('button', { class: 'btn', type: 'button' }, o.cancelText || 'Cancel');
     cancel.addEventListener('click', close);
     const go = h('button', { class: 'btn ' + (o.danger ? 'kill' : 'pri'), type: 'button', disabled: true }, typeof o.confirmText === 'string' ? o.confirmText : '…');
     let preview = null, busy = false;
     const draw = (res, extra) => {
       const b = res.body || {};
       title.textContent = b.title || o.title;
-      put(lines, b.error ? h('p', null, st('stop', 'Not done'), ' ', b.error) : null, (b.lines || []).map((l) => h('p', null, l)), extra || null);
+      put(lines, b.error ? h('p', null, st('stop', 'Not done'), ' ', b.error) : null,
+        o.lines && !b.error && b.written === false ? o.lines(b) : (b.lines || []).map((l) => h('p', null, l)), extra || null);
     };
     go.addEventListener('click', async () => {
       if (busy || !preview) return;
@@ -154,7 +155,76 @@
     return table;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack };
+  /* ---- an order's records: one column per field, then source, stage · grade and when found (the table `ninshubur order results`
+     prints). `types` says which fields are numbers (right-aligned). Values are crawled text: text nodes only. ---- */
+  const cellText = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? v.join(' | ') : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
+  function orderTable(table, types) {
+    const cols = table.columns || [], numeric = (c) => ['int', 'float'].includes((types || {})[c]);
+    const head = h('tr', null, cols.map((c) => h('th', { class: numeric(c) ? 'n' : '' }, c)),
+      h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'));
+    const body = (table.rows || []).map((r) => h('tr', null,
+      cols.map((c) => { const t = cellText(r.fields[c]); return h('td', { class: numeric(c) ? 'n' : '', 'data-label': c }, t === null ? h('span', { class: 'dim', title: 'not on the page' }, '—') : t); }),
+      h('td', { 'data-label': 'source', class: 'mono' }, r.source || '—'),
+      h('td', { 'data-label': 'stage · grade' }, (r.stage || '—') + ' · ', h('span', { class: 'grade' + (/^F/.test(r.grade) ? ' f' : '') }, r.grade || '—')),
+      h('td', { 'data-label': 'found' }, r.found_at || '—')));
+    return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
+  }
+  /* A file made in the browser from text the server sent, saved with the browser's own download. Nothing leaves this machine. */
+  function download(filename, text, mime) {
+    const url = URL.createObjectURL(new Blob([text], { type: mime || 'text/plain' }));
+    const a = h('a', { download: filename });
+    a.href = url;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+  async function saveOrderFile(id, format) {
+    const res = await get('/api/order/results?id=' + encodeURIComponent(id) + '&format=' + format);
+    if (res.ok) download(res.body.filename, res.body.text, format === 'csv' ? 'text/csv' : 'application/json');
+    return res;
+  }
+
+  /* A menu button: shows the chosen value, opens a list, closes on a second press, Esc, a pick or a press elsewhere (never on the
+     press that opens it). Arrow keys move; the page uses it where a <select> would log a CSP refusal in WebKit. */
+  let openMenu = null;
+  function menu(label, options, value, onPick) {
+    const btn = h('button', { class: 'btn sm or-menu', type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': label + ': ' + value }, value, ' ▾');
+    const wrap = h('span', { class: 'or-menuwrap' }, btn);
+    let list = null;
+    const close = (back) => {
+      if (!list) return;
+      list.remove(); list = null; btn.setAttribute('aria-expanded', 'false'); openMenu = null;
+      document.removeEventListener('pointerdown', outside, true);
+      if (back) btn.focus();
+    };
+    const outside = (e) => { if (!wrap.contains(e.target)) close(false); };
+    const open = () => {
+      if (openMenu && openMenu !== close) openMenu(false);
+      list = h('div', { class: 'or-pop', role: 'listbox', 'aria-label': label });
+      for (const o of options) {
+        const b = h('button', { type: 'button', role: 'option', 'aria-selected': o === value ? 'true' : 'false' }, o);
+        b.addEventListener('click', () => { close(true); if (o !== value) onPick(o); });
+        list.append(b);
+      }
+      list.addEventListener('keydown', (e) => {
+        const items = [...list.children], i = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown') { items[Math.min(i + 1, items.length - 1)].focus(); e.preventDefault(); }
+        else if (e.key === 'ArrowUp') { items[Math.max(i - 1, 0)].focus(); e.preventDefault(); }
+        else if (e.key === 'Escape') { close(true); e.preventDefault(); e.stopPropagation(); }
+        else if (e.key === 'Tab') close(false);
+      });
+      wrap.append(list);
+      btn.setAttribute('aria-expanded', 'true');
+      openMenu = close;
+      document.addEventListener('pointerdown', outside, true);
+      (list.querySelector('[aria-selected=true]') || list.firstChild).focus();
+    };
+    btn.addEventListener('click', () => (list ? close(true) : open()));
+    return wrap;
+  }
+
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, download, saveOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

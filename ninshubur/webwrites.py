@@ -348,7 +348,20 @@ def order_preview_route(site: Site, body: dict) -> tuple[int, dict]:
         if conn is not None:
             conn.close()
     return 200, {"ok": bool(facts["schema"]["ok"]), "written": False, "hash": digest, "state": cur.state if cur else None,
-                 "rungs": rungs, "first_run": _first_run(site), **{k: v for k, v in facts.items() if k not in ("diff", "refusals")}}
+                 "rungs": rungs, "chips": _site_chips(order, rungs), "first_run": _first_run(site),
+                 **{k: v for k, v in facts.items() if k not in ("diff", "refusals")}}
+
+
+def _site_chips(order: orders.Order, rungs: dict[str, str]) -> list[dict]:
+    """Each site the order names, as typed, with its rung on the trial ladder: ``candidate`` is a site the explorer has not seen."""
+    from .explorer import psl
+    from .policy import host_of
+    out = []
+    for typed in order.where["sites"]:
+        host = host_of(typed if "://" in typed else f"https://{typed}/")
+        reg = psl.registrable(host) if host else ""
+        out.append({"typed": typed, "site": reg, "rung": rungs.get(reg, "candidate")})
+    return out
 
 
 def order_save_route(site: Site, body: dict) -> tuple[int, dict]:
