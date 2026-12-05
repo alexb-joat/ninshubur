@@ -428,6 +428,28 @@ def test_undoing_a_met_stop_rule_runs_the_order_again_from_the_undo_and_it_is_no
     assert orders.stop_met(back, tmp_path, t0 + 3 * 86400 + 60) is not None   # a day after the undo the rule is met again
 
 
+def test_a_change_that_lands_while_a_stop_rule_is_judged_is_kept_and_the_done_write_is_refused(tmp_path, monkeypatch):
+    # finish_met loaded the order, judged its rule (reading every hand-off file kept), then wrote "done" with no expect: an edit
+    # made in between was replaced by the stale content plus done.
+    t0 = 1_796_000_000.0
+    d = orders.skeleton("abc-order").to_data()
+    d["much"]["stop"] = {"days": 1}
+    o = orders.parse(yaml.safe_dump(d), file_id="abc-order")
+    orders.apply(o, home=tmp_path, now=t0, expect="")
+    orders.apply(orders.with_state(o, "running"), home=tmp_path, now=t0)
+    edited = orders.edited(orders.load(tmp_path, "abc-order"), ["much.pages_per_day=7"])
+    real = orders.stop_met
+
+    def judged_while_edited(order, home, now):
+        orders.apply(edited, home=home, now=now)          # a person's `order edit … --yes` lands here
+        return real(order, home, now)
+    monkeypatch.setattr(orders, "stop_met", judged_while_edited)
+    [(_, why, res)] = orders.finish_met(tmp_path, t0 + 2 * 86400)
+    assert why and res.code != 0 and res.refusals
+    kept = orders.load(tmp_path, "abc-order")
+    assert kept.state == "running" and kept.much["pages_per_day"] == 7
+
+
 def test_an_undo_logged_without_a_state_starts_the_stretch_again(tmp_path):
     t0 = 1_796_000_000.0
     o = orders.skeleton("abc-order")
@@ -720,7 +742,8 @@ def sent(structured: dict) -> dict:
 
 
 def how_of(nbytes: int) -> dict:
-    """An order's ``how.structured`` block whose request line, with the whole how block the cycle sends, is exactly ``nbytes`` long: n map paths of four 59-character parts and a last part of
+    """An order's ``how.structured`` block whose request line, with the whole how block the cycle sends, is exactly ``nbytes``
+    long: n map paths of four 59-character parts and a last part of
     1 to 60 characters (60 is the most a part may have); the last parts make up the difference (seven fields are declared for them)."""
     seg = "a" * 59
 

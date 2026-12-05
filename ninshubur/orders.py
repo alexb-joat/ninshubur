@@ -438,12 +438,19 @@ def read_file(path: Path) -> bytes:
 
 def load(home: Path, order_id: str) -> Order:
     """The order ``<home>/orders/<id>.yaml``, checked. Raises OrderError (also when the file is missing or unreadable)."""
+    return load_with_sha(home, order_id)[0]
+
+
+def load_with_sha(home: Path, order_id: str) -> tuple[Order, str]:
+    """The order and the SHA-256 of the very bytes it was read from: the ``expect`` for a write made from it, so a change that
+    lands between the read and the write is refused, not overwritten. Raises OrderError like ``load``."""
     p = path_for(home, order_id)
+    raw = read_file(p)
     try:
-        text = read_file(p).decode("utf-8")
+        text = raw.decode("utf-8")
     except UnicodeDecodeError:
         raise OrderError(f"{p.name} is not UTF-8 text") from None
-    return parse(text, file_id=order_id)
+    return parse(text, file_id=order_id), sha(raw)
 
 
 def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
@@ -822,11 +829,15 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
     service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
     (``running_unmet``), and the next command a person runs writes it."""
     out: list[tuple[Order, str, Outcome]] = []
-    for o in load_running(home):
-        why = stop_met(o, home, now)
+    for listed in load_running(home):
+        try:
+            o, seen = load_with_sha(home, listed.id)  # the bytes the rule is judged on are the bytes the write may replace
+        except OrderError:
+            continue
+        why = stop_met(o, home, now) if o.state == "running" else None
         if why:
             try:
-                res = apply(with_state(o, "done"), home=home, now=now, note=f"stop rule met, {why}")
+                res = apply(with_state(o, "done"), home=home, expect=seen, now=now, note=f"stop rule met, {why}")
             except OSError as e:  # the lock file or the folder cannot be written from here
                 res = Outcome(code=1, order=o, error=f"could not write {o.id}.yaml ({e.strerror or type(e).__name__}); nothing was changed")
             out.append((o, why, res))
@@ -839,7 +850,7 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
-           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "parse", "path_for", "preview",
+           "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
            "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "with_state"]
 

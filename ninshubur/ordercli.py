@@ -24,7 +24,6 @@ from .explorer.reach import orders as reach_orders
 from .home import data_home
 from .orders import Order, OrderError, Outcome
 from .policy import Policy, PolicyError
-from .profilewrites import sha
 from .schemas import SchemaError, order_schema, validate_schema
 
 CANNOT = (
@@ -100,9 +99,8 @@ def cmd_new(args, _app) -> int:
 def cmd_edit(args, _app) -> int:
     home = data_home()
     try:
-        order = _load(home, args.id)
+        order, before = orders.load_with_sha(home, args.id)
         new = orders.edited(order, args.assign)
-        before = sha(orders.read_file(orders.path_for(home, args.id)))
     except OrderError as e:
         return _fail(args, str(e))
     if order.state == "running" and not args.yes:
@@ -173,7 +171,7 @@ def cmd_preview(args, _app) -> int:
 def cmd_apply(args, _app) -> int:
     home, now = data_home(), _now()
     try:
-        order = _load(home, args.id)
+        order, before = orders.load_with_sha(home, args.id)
     except OrderError as e:
         return _fail(args, str(e))
     if order.state == "stopped":
@@ -184,8 +182,7 @@ def cmd_apply(args, _app) -> int:
     if not check["ok"]:
         return _fail(args, f"the order's schema is refused: {check['error']}")
     running = orders.with_state(order, "running")
-    out = orders.apply(running, home=home, expect=sha(orders.read_file(orders.path_for(home, order.id))), now=now,
-                       note=args.note or "apply")
+    out = orders.apply(running, home=home, expect=before, now=now, note=args.note or "apply")
     if out.refusals or out.error:
         return _write_failed(args, out)
     try:
@@ -216,13 +213,13 @@ def _queue(order: Order, home: Path, now: float) -> reach_orders.Plan:
 def _move(args, *, to: str, verb: str, allowed: tuple[str, ...]) -> int:
     home = data_home()
     try:
-        order = _load(home, args.id)
+        order, before = orders.load_with_sha(home, args.id)
     except OrderError as e:
         return _fail(args, str(e))
     if order.state not in allowed:
         return _fail(args, f"{order.id} is {order.state}; {verb} works on a {' or '.join(allowed)} order")
     new = orders.with_state(order, to)
-    out = orders.apply(new, home=home, expect=sha(orders.read_file(orders.path_for(home, order.id))), now=_now(), note=verb)
+    out = orders.apply(new, home=home, expect=before, now=_now(), note=verb)
     if out.refusals or out.error:
         return _write_failed(args, out)
     return _written(args, out, verb, new)
