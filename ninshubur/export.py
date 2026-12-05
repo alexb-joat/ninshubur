@@ -110,6 +110,17 @@ def _writer(buf: io.StringIO, header: list[str] | tuple[str, ...]):
     return csv.writer(buf, lineterminator="\n", quoting=csv.QUOTE_ALL)
 
 
+def render_csv_table(header: list[str] | tuple[str, ...], rows_: list[list]) -> str:
+    """Any table of crawled values as CSV with the same guard as every export here: every data cell quoted and through ``_cell``
+    (a leading ``= + - @``, tab or carriage return gets an apostrophe), the header bare, so it must be our own text or names the
+    caller has checked (an order's field names are lower-case identifiers). A list value is written as its items joined by `` | ``."""
+    buf = io.StringIO()
+    w = _writer(buf, header)
+    for r in rows_:
+        w.writerow([_cell(" | ".join(map(str, v)) if isinstance(v, list) else v) for v in r])
+    return "﻿" + buf.getvalue()
+
+
 def render_csv_prospects(rows_: list[dict]) -> str:
     buf = io.StringIO()
     w = _writer(buf, PROSPECT_COLUMNS)

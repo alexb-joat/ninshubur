@@ -306,8 +306,8 @@ def cmd_undo(args, _app) -> int:
 
 
 # -- the parser ------------------------------------------------------------------------------------------------------
-def add_commands(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
-    """Add the ``order`` group; returns it so another verb can be added beside these."""
+def add_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
+    """Add the ``order`` group; returns its verbs so another module can add a verb beside these (``ordertry.add_verbs``)."""
     o = sub.add_parser("order", help="orders: what to collect, where to look, how to read it, how much to spend",
                        description="An order is one file (docs/design/orders/SPEC.md). new, edit, apply, pause, resume and undo "
                                    "change it, each with a backup and one audit line; preview, list and log only read. "
@@ -341,4 +341,4 @@ def add_commands(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:
     p = verb("undo", cmd_undo, "put back the file the latest change replaced (or the change AUDIT_ID)", id_=False)
     p.add_argument("id", nargs="?", type=int, metavar="AUDIT_ID")
     p.add_argument("--dry-run", action="store_true", help="show what would be put back; write nothing")
-    return o
+    return v

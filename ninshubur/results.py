@@ -586,6 +586,106 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
                written=True, id=sid, status=DECISIONS[decision])
 
 
+# --- an order's records: one generic table ----------------------------------------------------------------------------------
+# The table of ``ninshubur order results ID`` (and, later, the Orders tab and the Results tab's order picker): one column per
+# field the order declares, then ``source`` (the site the record was read on), ``stage`` (its rung on the explorer's ladder when it
+# was handed off), ``grade`` (letter and number as for a company, ``GRADE_METHOD``: the letter is the explorer source's, the number
+# counts the independent sites that gave the same record) and ``found_at`` (when it was first stored, UTC). Records a taint detector
+# flagged are not listed; their number is. Reads only.
+ORDER_FIXED = ("source", "stage", "grade", "found_at")
+ORDER_CELL_CHARS = 40
+
+
+def _found(ts: Any) -> str | None:
+    return datetime.fromtimestamp(float(ts), UTC).strftime("%Y-%m-%d %H:%M") if isinstance(ts, (int, float)) and ts > 0 else None
+
+
+def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
+    """``{"order", "columns", "rows", "left_out"}``: ``columns`` are the order's field names, each row has ``fields`` (name -> text,
+    list of texts or None), the ``ORDER_FIXED`` keys and the item's ``id``; ``left_out`` counts the tainted records not listed. Newest
+    first. ``order`` is anything with ``id`` and ``fields`` (an ``orders.Order``)."""
+    found = db_rows(conn, """SELECT id, attrs, first_seen_at, tainted FROM items
+                             WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?
+                             ORDER BY first_seen_at DESC, id DESC""", (order.id,))
+    names = list(order.fields)
+    mine, left_out = [], 0
+    for it in found:
+        if it["tainted"]:
+            left_out += 1
+            continue
+        a = uj(it["attrs"]) if isinstance(it["attrs"], str) else (it["attrs"] or {})
+        values = a.get("fields") if isinstance(a, dict) and isinstance(a.get("fields"), dict) else {}
+        mine.append((it, a, {n: values.get(n) for n in names}))
+
+    def key(fields: dict) -> str:  # the same record seen again is the same required values (the hand-off's own idea of one record)
+        req = [n for n, s in order.fields.items() if s.get("required")] or names
+        return repr([fields.get(n) for n in req])
+
+    sites: dict[str, set[str]] = {}
+    for _, a, fields in mine:
+        sites.setdefault(key(fields), set()).add(str(a.get("site") or ""))
+    letters = {c["source"]: c["grade"]["value"] for c in scorecards(conn, now)["sources"]}
+    out = []
+    for it, a, fields in mine:
+        g = company_grade(["explorer"], len(sites[key(fields)]), letters)
+        out.append({"id": int(it["id"]), "fields": fields, "source": str(a.get("site") or ""), "stage": str(a.get("stage") or ""),
+                    "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"])})
+    return {"order": order.id, "columns": names, "rows": out, "left_out": left_out}
+
+
+def order_csv(table: dict) -> str:
+    """The table as CSV through ``export``'s formula guard. A field called like one of the fixed columns is headed ``field_<name>``."""
+    from .export import render_csv_table
+    head = [f"field_{n}" if n in ORDER_FIXED else n for n in table["columns"]] + list(ORDER_FIXED)
+    return render_csv_table(head, [[r["fields"].get(n) for n in table["columns"]] + [r[k] for k in ORDER_FIXED] for r in table["rows"]])
+
+
+def order_lines(table: dict) -> list[str]:
+    """The table as plain lines for a terminal: a cell is cut to ``ORDER_CELL_CHARS``, a list shown with `` | `` between items."""
+    def cell(v: Any) -> str:
+        s = "-" if v is None else " | ".join(map(str, v)) if isinstance(v, list) else str(v)
+        s = " ".join(s.split())
+        return s if len(s) <= ORDER_CELL_CHARS else s[:ORDER_CELL_CHARS - 1] + "…"
+    head = [*table["columns"], *ORDER_FIXED]
+    body = [[cell(r["fields"].get(n)) for n in table["columns"]] + [cell(r[k]) for k in ORDER_FIXED] for r in table["rows"]]
+    width = [max([len(h), *(len(r[i]) for r in body)]) for i, h in enumerate(head)]
+    out = ["  ".join(h.ljust(w) for h, w in zip(head, width, strict=True)).rstrip()]
+    out += ["  ".join(c.ljust(w) for c, w in zip(r, width, strict=True)).rstrip() for r in body]
+    n = len(body)
+    out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}"
+               + (f"; {table['left_out']} left out because a detector flagged them" if table["left_out"] else ""))
+    return out
+
+
+def cmd_order_results(args, app) -> int:
+    """``ninshubur order results ID [--csv|--json]``: the order's records, from a read-only open of the database."""
+    import json as _json
+    import sys
+
+    from .orders import OrderError, load
+    try:
+        order = load(app.home, args.id)
+    except OrderError as e:
+        print(f"order results: {e}", file=sys.stderr)
+        return 2
+    try:
+        conn = connect_readonly(app.home)
+    except (FileNotFoundError, sqlite3.Error):
+        table = {"order": order.id, "columns": list(order.fields), "rows": [], "left_out": 0}
+    else:
+        try:
+            table = order_table(conn, order, app.now())
+        finally:
+            conn.close()
+    if args.json:
+        print(_json.dumps(table, ensure_ascii=True))
+    elif args.csv:
+        sys.stdout.write(order_csv(table))
+    else:
+        print("\n".join(order_lines(table)))
+    return 0
+
+
 def _register() -> None:
     from .web import GET_ROUTES, JS, POST_ROUTES, STATIC
     from .webwrites import WRITE_LOCK
