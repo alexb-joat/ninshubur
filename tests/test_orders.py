@@ -681,16 +681,21 @@ def test_the_switch_is_on():
     assert orders.ENFORCE_LINE_FIT is True
 
 
+def sent(structured: dict) -> dict:
+    """The whole how block the cycle sends for an order with this structured part (``OrderRead.of(order).how``)."""
+    return {"structured": structured, "recipes": "off", "person_fields": "off"}
+
+
 def how_of(nbytes: int) -> dict:
-    """An order's ``how`` block whose request line is exactly ``nbytes`` long: n map paths of four 59-character parts and a last part of
+    """An order's ``how.structured`` block whose request line, with the whole how block the cycle sends, is exactly ``nbytes`` long: n map paths of four 59-character parts and a last part of
     1 to 60 characters (60 is the most a part may have); the last parts make up the difference (seven fields are declared for them)."""
     seg = "a" * 59
 
     def made(ks: list[int]) -> dict:
         return {"types": ["Course"], "map": {f"f{i}": ".".join([seg] * 4 + ["a" * k]) for i, k in enumerate(ks)}}
     for n in range(1, 8):
-        if orders.request_bytes(made([1] * n)) <= nbytes <= orders.request_bytes(made([60] * n)):
-            ks, left = [1] * n, nbytes - orders.request_bytes(made([1] * n))
+        if orders.request_bytes(sent(made([1] * n))) <= nbytes <= orders.request_bytes(sent(made([60] * n))):
+            ks, left = [1] * n, nbytes - orders.request_bytes(sent(made([1] * n)))
             for i in range(n):
                 step = min(59, left)
                 ks[i] += step
@@ -709,9 +714,9 @@ def with_how(how: dict) -> str:
 def test_the_request_line_one_byte_under_the_sandbox_header_loads_and_one_over_is_refused():
     from ninshubur.explorer.sandbox import MAX_HEADER
     under = how_of(MAX_HEADER - 1)
-    assert orders.request_bytes(under) == MAX_HEADER - 1 and parse(with_how(under))      # one byte under: loads
+    assert orders.request_bytes(sent(under)) == MAX_HEADER - 1 and parse(with_how(under))      # one byte under: loads
     at = how_of(MAX_HEADER)
-    assert orders.request_bytes(at) == MAX_HEADER and parse(with_how(at))                # exactly the header: loads
+    assert orders.request_bytes(sent(at)) == MAX_HEADER and parse(with_how(at))                # exactly the header: loads
     over = how_of(MAX_HEADER + 1)
     with pytest.raises(OrderError) as e:
         parse(with_how(over))
@@ -720,11 +725,16 @@ def test_the_request_line_one_byte_under_the_sandbox_header_loads_and_one_over_i
 
 
 def test_the_request_line_bound_is_the_line_the_sandbox_writes():
+    # measured on the how block the cycle really sends for a loaded order, not on its structured part (that was 58 bytes short,
+    # so an order up to 58 bytes over the sandbox's header loaded and then read every page without its how)
+    from ninshubur.explorer.cycle import OrderRead
+    from ninshubur.explorer.sandbox import MAX_HEADER
     from ninshubur.fetch import HARD_CAP
-    how = how_of(3000)
-    line = json.dumps({"url": "u" * 2048, "content_type": "c" * orders.CONTENT_TYPE_WORST, "max_bytes": HARD_CAP, "how": how}).encode() + b"\n"
-    assert orders.request_bytes(how) == len(line)
+    for nbytes in (MAX_HEADER - 1, MAX_HEADER):
+        how = OrderRead.of(parse(with_how(how_of(nbytes)))).how
+        line = json.dumps({"url": "u" * 2048, "content_type": "c" * orders.CONTENT_TYPE_WORST, "max_bytes": HARD_CAP, "how": how}).encode() + b"\n"
+        assert orders.request_bytes(how) == len(line) == nbytes
 
 
 def test_the_order_of_the_spec_fits_the_request_line():
-    assert orders.request_bytes(data()["how"]["structured"]) < 4096
+    assert orders.request_bytes(parse(dump(data())).how) < 4096

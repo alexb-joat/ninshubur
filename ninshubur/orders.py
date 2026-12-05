@@ -375,8 +375,10 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     structured = _structured(how.get("structured"), fields)
     _switch(how, "recipes")
     _switch(how, "person_fields")
-    # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(structured) if structured else None):
+    # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
+    # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
+    sent_how = {"structured": structured, "recipes": "off", "person_fields": "off"}
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(sent_how) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -405,7 +407,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"much.look_again must be a number of hours or days such as 12h or 7d (at most 365d), got {look!r}")
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
-                 how={"structured": structured, "recipes": "off", "person_fields": "off"},
+                 how=sent_how,
                  much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
 
 
