@@ -98,11 +98,13 @@ def tree(root):
 def test_real_beat_files_are_byte_identical_before_and_after(tmp_path):
     for h in range(6, 9):
         heartbeat.explorer_beat(tmp_path, now=T0 + h * H, due=True, worked=h != 7, why="" if h != 7 else "tripwire")
-    before = tree(tmp_path / heartbeat.DIR)
+    before = tree(heartbeat.beat_dir(tmp_path, "explorer"))
     rows = [(T0 + h * H, "fetched", T0 + h * H + 60) for h in range(4)]
     path = ub.write(tmp_path, ub.reconstruct(frontier(rows), ub.cutoff(tmp_path, T0 + 10 * H)))
-    assert tree(tmp_path / heartbeat.DIR) == before
-    assert path.parent == tmp_path / ub.DIR and path.parent != tmp_path / heartbeat.DIR
+    assert tree(heartbeat.beat_dir(tmp_path, "explorer")) == before
+    assert before  # the explorer's real beats are there to compare
+    assert path.parent == tmp_path / ub.DIR
+    assert path.parent not in (tmp_path / heartbeat.DIR, heartbeat.beat_dir(tmp_path, "explorer"))
     assert not list((tmp_path / ub.DIR).glob("*.tmp"))
     if os.name == "posix":
         assert path.stat().st_mode & 0o777 == 0o600
@@ -112,12 +114,12 @@ def test_real_beat_files_are_byte_identical_before_and_after(tmp_path):
 def test_a_planted_tmp_symlink_is_removed_not_written_through(tmp_path):
     """A .tmp link pointing at a real beat file must not overwrite it (review, 2 Dec)."""
     heartbeat.explorer_beat(tmp_path, now=T0 + 6 * H, due=True, worked=True, why="")
-    before = tree(tmp_path / heartbeat.DIR)
-    real = next(p for p in (tmp_path / heartbeat.DIR).rglob("*") if p.is_file())
+    before = tree(heartbeat.beat_dir(tmp_path, "explorer"))
+    real = next(p for p in heartbeat.beat_dir(tmp_path, "explorer").rglob("*") if p.is_file())
     (tmp_path / ub.DIR).mkdir(parents=True, exist_ok=True)
     os.symlink(real, ub.path(tmp_path).with_name(ub.path(tmp_path).name + ".tmp"))
     ub.write(tmp_path, ub.reconstruct(frontier([(T0, "fetched", T0 + 60)]), T0 + 2 * H))
-    assert tree(tmp_path / heartbeat.DIR) == before
+    assert tree(heartbeat.beat_dir(tmp_path, "explorer")) == before
     assert ub.load(tmp_path)
 
 
