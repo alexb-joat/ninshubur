@@ -1,8 +1,9 @@
 """The forecast of an order (docs/design/orders/SPEC.md section 6): what it would read and find in a day, from stored data.
 
-* **Pages a day** is the smallest of three limits: the order's own quota; its share of the byte budget divided by the median size of
-  the pages the explorer read on the order's sites (on all its pages where those sites have none); and the explorer's capacity left
-  after the other running orders (10 pages a run times the runs a day it made while the machine was awake, from the heartbeat).
+* **Pages a day** is the smallest of four limits: the order's own quota; its share of the byte budget divided by the median size of
+  the pages the explorer read on the order's sites (on all its pages where those sites have none); the explorer's capacity left
+  after the other running orders (10 pages a run times the runs it made a calendar day, from the heartbeat, sleep included); and
+  what the order's sites give on their rungs of the trial ladder (``frontier.stage_day_cap``: a new site starts at one a day).
   A limit with no data behind it is left out of the minimum and says so.
 * **Records a day** is pages a day times the order's measured yield, with a Wilson 95% interval from ``stats.wilson``. The yield is
   counted over the pages the explorer read for this order in the window the hand-off keeps: how many of them gave at least one record
@@ -20,6 +21,7 @@ from pathlib import Path
 from . import heartbeat, orders
 from .db import connect_readonly
 from .explorer import psl
+from .explorer.frontier import Limits, stage_day_cap
 from .explorer.handoff import KEEP_DAYS
 from .explorer.store import DB_NAME
 from .orders import Order
@@ -37,7 +39,7 @@ MIN_AWAKE_S = 3 * 3600.0                # less awake time than this says nothing
 @dataclass
 class Limit:
     """One of the three limits on pages a day. ``pages`` is None when there is no data to compute it."""
-    name: str                           # quota | budget | capacity
+    name: str                           # quota | budget | capacity | sites
     pages: int | None
     basis: str                          # one plain line: where the number comes from, or that there is none
 
@@ -112,9 +114,10 @@ def page_sizes(conn, sites: list[str]) -> tuple[list[int], str]:
     return got, "all explorer pages (the order's sites have none yet)"
 
 
-def runs_per_awake_day(home: Path, now: float) -> tuple[float | None, int]:
-    """Explorer runs a day while the machine was awake, over the last ``WINDOW_DAYS`` days, and how many beats it rests on. None
-    with less than three hours of awake time in the window. Counted from the first beat, so days before the heartbeat are not lost."""
+def runs_per_day(home: Path, now: float) -> tuple[float | None, int]:
+    """Explorer runs a calendar day over the last ``WINDOW_DAYS`` days (the hours the machine slept count, as the order's
+    ``pages_per_day`` is per calendar day), and how many beats it rests on. None with less than three hours of awake time in the
+    window. Counted from the first beat, so days before the heartbeat are not lost."""
     beats = heartbeat.read(home, now - (WINDOW_DAYS + heartbeat.KEEP_DAYS) * DAY, now)
     mine = [b for b in beats if b["who"] == "explorer" and b["at"] >= now - WINDOW_DAYS * DAY]
     if not mine:
@@ -123,7 +126,28 @@ def runs_per_awake_day(home: Path, now: float) -> tuple[float | None, int]:
     awake = heartbeat.awake_s(heartbeat.excused([b for b in beats if b["at"] >= a - DAY], now), a, now)
     if awake < MIN_AWAKE_S:
         return None, len(mine)
-    return min(RUNS_PER_DAY_MAX, len(mine) * DAY / awake), len(mine)
+    return min(RUNS_PER_DAY_MAX, len(mine) * DAY / max(now - a, awake)), len(mine)
+
+
+def site_rungs(conn, sites: list[str]) -> dict[str, str]:
+    """Each of the order's sites with its rung on the explorer's trial ladder: ``stopped`` for a site that is not open, else its
+    stage (``candidate`` for one the explorer has not seen yet, as it starts there). Empty with no explorer database."""
+    if conn is None:
+        return {}
+    seen = {r[0]: (r[1], r[2]) for s in sites for r in _rows(conn, "SELECT site, stage, status FROM explorer_sites WHERE site=?", (s,))}
+    return {s: ("stopped" if seen[s][1] != "open" else seen[s][0]) if s in seen else "candidate" for s in sites}
+
+
+def sites_limit(rungs: dict[str, str]) -> tuple[int, str]:
+    """Pages a day the order's sites can give on their rungs (``frontier.stage_day_cap``; a stopped site gives none), and the
+    words that say how."""
+    lim = Limits()
+    caps = {s: 0 if r == "stopped" else stage_day_cap(r, lim) for s, r in rungs.items()}
+    by: dict[tuple[str, int], int] = {}
+    for s, r in rungs.items():
+        by[(r, caps[s])] = by.get((r, caps[s]), 0) + 1
+    words = ", ".join(f"{n} {r} at {c} a day" for (r, c), n in sorted(by.items(), key=lambda kv: -kv[0][1]))
+    return sum(caps.values()), words
 
 
 def _order_pages(conn, order_id: str, since: float) -> set[str]:
@@ -144,6 +168,7 @@ def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None
         sizes, from_where = page_sizes(conn, sites_of(order))
         since = now - KEEP_DAYS * DAY
         read = _order_pages(conn, order.id, since)
+        rungs = site_rungs(conn, sites_of(order))
     finally:
         if conn is not None:
             conn.close()
@@ -159,15 +184,18 @@ def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None
     else:
         limits.append(Limit("budget", None, "no history: the explorer has read no page yet, so there is no page size to divide by"))
 
-    runs, nbeats = runs_per_awake_day(home, now)
+    runs, nbeats = runs_per_day(home, now)
     taken = sum(o.much["pages_per_day"] for o in (others or []) if o.id != order.id)
     if runs is None:
         limits.append(Limit("capacity", None, "no history: under three hours of awake time in the heartbeats, so no runs a day to count"))
     else:
         cap = int(PAGES_PER_RUN * runs)
         limits.append(Limit("capacity", max(0, cap - taken),
-                            f"{PAGES_PER_RUN} pages a run × {runs:.1f} runs per awake day (from {nbeats} explorer beats in "
+                            f"{PAGES_PER_RUN} pages a run × {runs:.1f} runs a day (from {nbeats} explorer beats in "
                             f"{WINDOW_DAYS} days) = {cap}, less {taken} for the other running orders"))
+    if rungs:
+        pages, words = sites_limit(rungs)
+        limits.append(Limit("sites", pages, f"the trial ladder: {words}"))
     known = [x for x in limits if x.pages is not None]
     low = min(known, key=lambda x: x.pages)
 
@@ -232,4 +260,4 @@ def usage(order: Order, home: Path, now: float) -> Usage:
     return Usage(pages, len(recs), sum(1 for t in times if t >= day), max(times) if times else None)
 
 
-__all__ = ["Forecast", "Limit", "MIN_PAGES", "Usage", "forecast", "lines", "page_sizes", "runs_per_awake_day", "sites_of", "usage"]
+__all__ = ["Forecast", "Limit", "MIN_PAGES", "Usage", "forecast", "lines", "page_sizes", "runs_per_day", "site_rungs", "sites_of", "usage"]

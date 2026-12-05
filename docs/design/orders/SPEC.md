@@ -133,7 +133,8 @@ Shown in the preview and on apply. Every number comes from stored data or says i
 
 - **Pages a day** = the smallest of: the order's quota; its budget share ÷ the median page size measured on its sites
   (all explorer pages where a site has no history); the explorer's run capacity left after other running orders
-  (10 pages a run, runs per awake day measured from the heartbeat).
+  (10 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included); the pages a
+  day its sites give on their rungs of the trial ladder (a new site 1, on trial 5, admitted 20, stopped 0).
 - **Records a day** = pages a day × records per page measured on those sites for this map, with its Wilson interval;
   "no history" for new sites, with the line "the first 20 pages measure it".
 - **Structured data found** (only after "Try on a page"): which tried pages carry the listed types. If none do, the

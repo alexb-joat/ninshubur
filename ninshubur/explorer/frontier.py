@@ -143,6 +143,12 @@ def to_https(url: str) -> str:
     return url
 
 
+def stage_day_cap(stage: str, lim: Limits) -> int:
+    """Pages a day for a site on this rung of the trial ladder: one until its first clean page, then the trial cap, then the
+    admitted cap. The forecast reads the same numbers."""
+    return lim.pages_per_site_day if stage == "admitted" else lim.trial_pages_per_day if stage == "trial" else 1
+
+
 class Frontier:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, home: Path, *, now: Callable[[], float] = time.time,
                  limits: Limits | None = None):
@@ -221,10 +227,8 @@ class Frontier:
 
     # -- out ------------------------------------------------------------------------------------------------------
     def day_cap(self, stage: str) -> int:
-        """Pages a day for a site on this rung of the trial ladder: one until its first clean page, then the trial
-        cap, then the admitted cap."""
-        lim = self.limits
-        return lim.pages_per_site_day if stage == "admitted" else lim.trial_pages_per_day if stage == "trial" else 1
+        """Pages a day for a site on this rung of the trial ladder (``stage_day_cap``)."""
+        return stage_day_cap(stage, self.limits)
 
     def next_batch(self, n: int, *, skip_orders: Collection[str] = ()) -> list[dict]:
         """Up to ``n`` queued URLs, at most one per site, oldest first, from open sites with day budget left (the
