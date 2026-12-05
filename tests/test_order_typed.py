@@ -119,3 +119,17 @@ def test_the_writer_still_coerces_nothing_so_a_string_for_a_float_is_refused(hom
     writer = Writer(home, Log(), now=lambda: NOW)
     assert writer.order_record(o, {"name": "x", "total": "49.90"}, site="shelf.example", page="https://shelf.example/e", stage="trial") is False
     assert writer.reasons == {"wrong_field_type": 1}
+
+
+def test_a_record_whose_every_value_does_not_read_is_not_written_empty(home):
+    # an order with no required field: "1,200" for its one float left the record with no field, and an empty record was
+    # written held (every such record of a site with the same id) and counted toward the order's stop rule and yield
+    d = {**ORDER, "id": "loose", "fields": {"price": {"type": "float"}, "free": {"type": "bool"}},
+         "how": {"structured": {"types": ["Event"], "map": {"price": "offers.price", "free": "isAccessibleForFree"}}}}
+    o = orders.parse(yaml.safe_dump(d, sort_keys=False))
+    writer = Writer(home, Log(), now=lambda: NOW)
+    reach_orders.Running({o.id: o}, {}, {o.id: 5}).on_records(writer)(
+        [{"order": "loose", "fields": {"price": "1,200", "free": "True"}, "site": "shelf.example", "page": "https://shelf.example/e",
+          "stage": "trial", "taint": []}])
+    assert (writer.written, writer.refused, writer.reasons) == (0, 1, {"no_field_read": 1})
+    assert not (home / "explorer" / "out").exists() or not any((home / "explorer" / "out").glob("*.jsonl"))

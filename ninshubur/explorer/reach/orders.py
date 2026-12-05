@@ -184,7 +184,12 @@ class Running:
                     writer.refused += 1
                     writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + 1
                     continue
-                writer.order_record(o, typed_fields(o, r["fields"]), site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
+                fields = typed_fields(o, r["fields"])
+                if not fields:  # every value was a number or bool that did not read: an empty record says nothing, so none is written
+                    writer.refused += 1
+                    writer.reasons["no_field_read"] = writer.reasons.get("no_field_read", 0) + 1
+                    continue
+                writer.order_record(o, fields, site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
         return hand_off
 
 
