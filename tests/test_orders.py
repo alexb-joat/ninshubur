@@ -409,6 +409,39 @@ def test_a_change_keeps_a_backup_and_one_line_each_and_the_same_order_again_writ
     assert [r["id"] for r in lines(tmp_path)] == [1, 2]
 
 
+def test_undoing_a_met_stop_rule_runs_the_order_again_from_the_undo_and_it_is_not_set_done_at_once(tmp_path):
+    # An undo line used to log no state, so the stretch kept its first start, the stop rule stayed met and the next
+    # `order list` or explorer run set the order done again: the undo silently did nothing.
+    t0 = 1_796_000_000.0
+    d = orders.skeleton("abc-order").to_data()
+    d["much"]["stop"] = {"days": 1}
+    o = orders.parse(yaml.safe_dump(d), file_id="abc-order")
+    orders.apply(o, home=tmp_path, now=t0, expect="")
+    orders.apply(orders.with_state(o, "running"), home=tmp_path, now=t0)
+    assert [x.id for x, _, _ in orders.finish_met(tmp_path, t0 + 2 * 86400)] == ["abc-order"]
+    assert orders.load(tmp_path, "abc-order").state == "done"
+    u = orders.undo(home=tmp_path, now=t0 + 2 * 86400 + 60)
+    assert u.code == 0 and u.record["state"] == "running"
+    back = orders.load(tmp_path, "abc-order")
+    assert back.state == "running" and orders.running_since(tmp_path, back) == t0 + 2 * 86400 + 60
+    assert orders.stop_met(back, tmp_path, t0 + 2 * 86400 + 61) is None and orders.finish_met(tmp_path, t0 + 2 * 86400 + 61) == []
+    assert orders.stop_met(back, tmp_path, t0 + 3 * 86400 + 60) is not None   # a day after the undo the rule is met again
+
+
+def test_an_undo_logged_without_a_state_starts_the_stretch_again(tmp_path):
+    t0 = 1_796_000_000.0
+    o = orders.skeleton("abc-order")
+    orders.apply(o, home=tmp_path, now=t0, expect="")
+    orders.apply(orders.with_state(o, "running"), home=tmp_path, now=t0)
+    orders.apply(orders.with_state(o, "paused"), home=tmp_path, now=t0 + 10)
+    orders.undo(home=tmp_path, now=t0 + 20)
+    log = tmp_path / orders.AUDIT
+    lines = [json.loads(x) for x in log.read_text().splitlines()]
+    lines[-1].pop("state")
+    log.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    assert orders.running_since(tmp_path, orders.load(tmp_path, "abc-order")) == t0 + 20
+
+
 def test_undo_puts_back_the_earlier_file_and_undoing_a_new_file_removes_it(tmp_path):
     first = parse(COURSES)
     orders.apply(first, home=tmp_path, now=NOW)

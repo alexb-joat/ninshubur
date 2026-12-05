@@ -564,9 +564,10 @@ def _ts(text: Any) -> float | None:
 
 
 def running_since(home: Path, order: Order) -> float | None:
-    """When the order's current stretch of running began: the latest audit line that set it running after a line that did not (an
-    undo counts as not known, so an undo that leaves it running starts the stretch again). The file's own time when the log has no
-    such line (a file written by hand). None when the order is not running."""
+    """When the order's current stretch of running began: the latest audit line (an apply, or an undo, which logs the state it put
+    back) that set it running after a line that did not, so an undo that turns a finished order back to running starts the stretch
+    again, as resume does. An undo logged without a state (older logs) starts it again too. The file's own time when the log has
+    no such line (a file written by hand). None when the order is not running."""
     if order.state != "running":
         return None
     since: float | None = None
@@ -574,7 +575,10 @@ def running_since(home: Path, order: Order) -> float | None:
     for r in read_audit(home):
         if r.get("order") != order.id or r.get("event") not in ("apply", "undo"):
             continue
-        state = r.get("state") if r["event"] == "apply" else None
+        if r["event"] == "undo" and "state" not in r:
+            since, prev = _ts(r.get("ts")), None
+            continue
+        state = r.get("state")
         if state == "running" and prev != "running":
             since = _ts(r.get("ts"))
         prev = state
@@ -746,6 +750,16 @@ def apply(order: Order, *, home: Path | None = None, expect: str | None = None, 
         return Outcome(code=2, order=order, refusals=[f"another order write is running ({e}); try again in a moment"])
 
 
+def _state_of(raw: bytes | None, oid: str) -> str | None:
+    """The state of the order in ``raw`` (the bytes an undo puts back), or None when it removes the file or the bytes don't load."""
+    if raw is None:
+        return None
+    try:
+        return parse(raw.decode("utf-8"), file_id=oid).state
+    except (OrderError, UnicodeDecodeError):
+        return None
+
+
 def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool = True, now: float) -> Outcome:
     """Put back what the apply ``audit_id`` replaced (default: the latest apply not undone yet): the earlier bytes, or no
     file if that apply made it. Refused if the file changed since that apply, or its backup is missing or altered."""
@@ -788,7 +802,8 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
             if not write:
                 return out
             rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "undo", "undoes": target["id"],
-                   "order": target.get("order"), "file": p.name, "before": out.before or None, "after": out.after or None}
+                   "order": target.get("order"), "file": p.name, "state": _state_of(keep, str(target.get("order"))),
+                   "before": out.before or None, "after": out.after or None}
             try:
                 _commit(home, p, keep, None, rec)
             except OSError as e:
