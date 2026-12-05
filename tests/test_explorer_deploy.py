@@ -37,6 +37,15 @@ def test_print_shows_a_fenced_oneshot_that_writes_only_its_folder(tmp_path):
     assert "explore run --limit 10" in out and "OnCalendar=hourly" in out
 
 
+def test_the_explorer_heartbeat_folder_is_inside_what_the_unit_may_write(tmp_path):
+    from ninshubur import heartbeat
+    nh = tmp_path / "nh"
+    writable = [Path(x.split("=", 1)[1]) for x in printed(tmp_path).splitlines() if x.startswith("ReadWritePaths=")]
+    folder = heartbeat.beat_dir(nh, "explorer")
+    assert any(folder.is_relative_to(w) for w in writable), (folder, writable)
+    assert not any(heartbeat.beat_dir(nh, "daemon").is_relative_to(w) for w in writable)  # why the folders differ
+
+
 def test_a_run_missed_in_a_sleep_fires_once_after_the_wake_behind_the_same_checks(tmp_path):
     out = printed(tmp_path)
     timer = out.split("ninshubur-explorer.timer", 1)[1]

@@ -224,3 +224,24 @@ def test_boot_time_is_now_minus_the_seconds_up(tmp_path):
     assert heartbeat.boot_time(T0, uptime_file=str(tmp_path / "none")) is None
     f.write_text("garbage")
     assert heartbeat.boot_time(T0, uptime_file=str(f)) is None
+
+
+def test_the_explorer_beats_in_its_own_folder_even_when_the_main_one_is_read_only(tmp_path):
+    # its systemd unit may write only explorer/ (deploy/linux/install-explorer.sh); stand in for that with a file
+    # where the daemon's beat folder would be
+    (tmp_path / "logs").write_text("not writable from inside the explorer's unit")
+    heartbeat.explorer_beat(tmp_path, now=T0, due=True, worked=True)
+    assert heartbeat.day_file(tmp_path, T0, "explorer").is_relative_to(tmp_path / "explorer")
+    assert [(b["who"], b["worked"]) for b in heartbeat.read(tmp_path, T0 - 1, T0 + 1)] == [("explorer", True)]
+
+
+def test_each_process_is_read_only_from_its_own_folder(tmp_path):
+    # the explorer reads untrusted pages, so a daemon beat in its folder is not believed (nor the other way round)
+    for who, other in (("explorer", "daemon"), ("daemon", "explorer")):
+        path = heartbeat.day_file(tmp_path, T0, who)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'{{"at": {T0}, "who": "{other}", "period_s": 30}}\n')
+    assert heartbeat.read(tmp_path, T0 - 1, T0 + 1) == []
+    heartbeat.beat(tmp_path, "daemon", now=T0 + 1, due=True, worked=True, period_s=30)
+    heartbeat.explorer_beat(tmp_path, now=T0 + 2, due=True, worked=False)
+    assert [b["who"] for b in heartbeat.read(tmp_path, T0 - 1, T0 + 3)] == ["daemon", "explorer"]

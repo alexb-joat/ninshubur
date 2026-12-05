@@ -1,7 +1,8 @@
 """A small record per daemon tick and per explorer run: was the machine awake and online, was something due, did the
 work happen, and if not, why not. ``ninshubur uptime`` counts these; ``ninshubur health`` reads the same folder.
 
-One file per UTC day in ``logs/beats/``, one JSON line per beat, mode 0600, appended and never rewritten; a file
+One file per UTC day in ``logs/beats/`` (the daemon) and in ``explorer/logs/beats/`` (the explorer, whose systemd unit
+may write only its own folder), one JSON line per beat, mode 0600, appended and never rewritten; a file
 older than ``KEEP_DAYS`` is removed when a new day's file is made. The clock is a parameter (``now``), so a test
 passes its own. Writing is best effort: a beat that cannot be written never stops a tick or a run.
 
@@ -21,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 DIR = "logs/beats"
+EXPLORER_DIR = "explorer/logs/beats"  # inside ReadWritePaths= of deploy/linux/install-explorer.sh; DIR is read-only there
 KEEP_DAYS = 35
 WHO = ("daemon", "explorer")
 WHY_MAX = 40
@@ -29,8 +31,13 @@ MIN_SLEEP_S = 60.0  # less than this between the wall and the monotonic clock is
 _WHY_BAD = re.compile(r"[^a-z0-9_:\-]+")
 
 
-def day_file(home: Path, at: float) -> Path:
-    return Path(home) / DIR / (time.strftime("%Y-%m-%d", time.gmtime(at)) + ".jsonl")
+def beat_dir(home: Path, who: str = "daemon") -> Path:
+    """Where ``who`` writes its beats: the explorer in its own folder, which is all its sandbox lets it write."""
+    return Path(home) / (EXPLORER_DIR if who == "explorer" else DIR)
+
+
+def day_file(home: Path, at: float, who: str = "daemon") -> Path:
+    return beat_dir(home, who) / (time.strftime("%Y-%m-%d", time.gmtime(at)) + ".jsonl")
 
 
 def clean_why(why: str) -> str:
@@ -48,7 +55,7 @@ def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s:
            "worked": bool(worked), "why": clean_why(why), "period_s": float(period_s), "slept_s": round(float(slept_s), 1),
            "boot": None if boot is None else round(float(boot))}
     try:
-        path = day_file(home, now)
+        path = day_file(home, now, who)
         new_day = not path.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -146,20 +153,21 @@ def read(home: Path, since: float, until: float | None = None) -> list[dict]:
     """The beats with ``since <= at <= until``, oldest first. Lines that are not whole, or not beats, are skipped."""
     until = time.time() if until is None else until
     out: list[dict] = []
-    day = int(since // 86400) * 86400
-    while day <= until:
-        try:
-            with open(day_file(home, day), encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if _valid(rec) and since <= rec["at"] <= until:
-                        out.append(rec)
-        except OSError:
-            pass
-        day += 86400
+    for who in WHO:
+        day = int(since // 86400) * 86400
+        while day <= until:
+            try:
+                with open(day_file(home, day, who), encoding="utf-8") as f:
+                    for line in f:
+                        try:
+                            rec = json.loads(line)
+                        except ValueError:
+                            continue
+                        if _valid(rec) and rec["who"] == who and since <= rec["at"] <= until:
+                            out.append(rec)
+            except OSError:
+                pass
+            day += 86400
     return sorted(out, key=lambda r: r["at"])
 
 
