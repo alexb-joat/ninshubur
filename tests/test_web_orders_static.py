@@ -84,6 +84,12 @@ def test_static_menu_button_closes_on_a_second_press_and_is_a_menu_not_a_select(
     assert "pointerdown" in js and "'Escape'" in js and "aria-expanded" in js
 
 
+def test_static_the_tab_bar_wraps_and_the_two_column_pages_stay_two_columns_at_1000px():
+    css = src("panels.css")
+    assert re.search(r"\.pages\{display:flex;flex-wrap:wrap;max-width:100%", css)        # six tabs scrolled the page sideways at 390 px
+    assert "@media (max-width:900px){.or-lay,.or-od{grid-template-columns:minmax(0,1fr)}}" in css     # the design width is 1000 px
+
+
 def test_static_field_types_in_the_menu_are_the_ten_of_the_schema():
     from ninshubur.schemas import _TYPES
     assert set(webstate.FIELD_TYPES) == _TYPES and len(webstate.FIELD_TYPES) == 10

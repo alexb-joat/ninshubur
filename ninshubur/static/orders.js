@@ -18,7 +18,9 @@
   const slug = (t) => { const s = String(t).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+/, '').replace(/-+$/, '').slice(0, 40).replace(/-+$/, ''); return s; };
   const day = (s) => String(s || '').slice(0, 16).replace('T', ' ');
 
+  const REC_SHOWN = 25;
   const S = {
+    recAll: false,
     loaded: false, loading: false, error: '', list: null, readAt: 0,
     view: 'list', id: '', detail: null, detailError: '', loadingOne: false,
     form: null, isNew: false, hash: '', savedBody: '', idTouched: false, open: { what: true, where: true, how: false, much: false },
@@ -263,7 +265,8 @@
     undo.addEventListener('click', () => undoFlow());
     const reread = h('button', { class: 'btn sm', type: 'button' }, 'Read again');
     reread.addEventListener('click', loadList);
-    const rows = (l.orders || []).map((r) => orderRow(r, l));
+    const RANK = { running: 0, paused: 1, done: 2, stopped: 3, draft: 4 };   // what is working first, drafts last, then by title
+    const rows = (l.orders || []).slice().sort((a, b) => (RANK[a.state] - RANK[b.state]) || a.title.localeCompare(b.title)).map((r) => orderRow(r, l));
     const code = (l.bundled || []).map((b) => bundledRow(b, l));
     const table = h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack or-tbl', 'aria-label': 'Orders' },
       h('thead', null, h('tr', null, h('th', null, 'State'), h('th', null, 'Order'), h('th', { class: 'n' }, 'Records, total · today'), h('th', null, 'Pages today, of quota'),
@@ -278,10 +281,10 @@
       h('div', { class: 'head' },
         h('h1', { class: 'title' }, 'Orders'),
         h('span', { class: 'dim small' }, words || 'no orders yet'),
-        h('span', { class: 'dim small' }, 'explorer pages today ' + n0(e.pages_today) + ' of ' + n0(e.pages_cap) + (e.bytes_cap ? ' · bytes, last 24 h ' + P.mb(e.bytes_24h || 0) + ' of ' + P.mb(e.bytes_cap) : '')),
-        h('span', { class: 'sp' }), undo, reread, fresh),
+        h('span', { class: 'dim small' }, 'explorer pages today ' + n0(e.pages_today) + ' of ' + n0(e.pages_cap) + (e.bytes_cap ? ' · bytes, 24 h ' + P.mb(e.bytes_24h || 0) + ' of ' + P.mb(e.bytes_cap) : '')),
+        h('span', { class: 'sp' }), h('span', { class: 'or-hacts' }, undo, reread, fresh)),
       S.error ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.error)) : null,
-      refused.length ? h('div', { class: 'notice warn' }, refused.map(([f, why]) => h('p', { class: 'or-refused' }, st('warn', 'Refused'), ' ', h('span', { class: 'mono' }, 'orders/' + f), ': ' + why + ' It is left out of the list until the file is fixed.'))) : null,
+      refused.length ? h('div', { class: 'notice warn' }, refused.map(([f, why]) => h('p', { class: 'or-refused' }, st('warn', 'Refused'), ' ', h('span', { class: 'mono' }, 'orders/' + f), ': ' + why.replace(/[.\s]+$/, '') + '. It is left out of the list until the file is fixed.'))) : null,
       h('section', { class: 'panel full', 'aria-label': 'Orders' },
         (l.orders || []).length ? null : h('div', { class: 'or-empty' }, h('p', null, h('b', null, 'No orders yet.')),
           h('p', { class: 'dim' }, 'An order says what to collect, where to look and how much to spend. Ninshubur does the rest on its timer.'), h('div', { class: 'acts' }, sample, blank)),
@@ -392,8 +395,8 @@
         x.addEventListener('click', () => { f.fields.splice(i, 1); fill(-1); edited(); });
         const extra = [];
         if (r.type === 'enum') extra.push(h('label', { class: 'or-x' }, 'values ', bind(r, 'values', { maxlength: 300, placeholder: 'a, b, c', 'aria-label': r.name + ' values' })));
-        if (r.type === 'str' || r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, 'max ', bind(r, 'max', { maxlength: 4, inputmode: 'numeric', 'aria-label': r.name + ' longest text' })));
-        if (r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, 'max items ', bind(r, 'max_items', { maxlength: 3, inputmode: 'numeric', 'aria-label': r.name + ' most items' })));
+        if (r.type === 'str' || r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max', { maxlength: 4, inputmode: 'numeric', placeholder: 'max 200', 'aria-label': r.name + ' longest text, default 200' })));
+        if (r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max_items', { maxlength: 3, inputmode: 'numeric', placeholder: 'max items 10', 'aria-label': r.name + ' most items, default 10' })));
         return h('div', { class: 'or-fr' }, nm, h('span', { class: 'or-ft' }, type, extra), h('span', { class: 'or-fq' }, req), map, x);
       });
       const add = h('button', { class: 'btn sm', type: 'button' }, '+ field');
@@ -554,6 +557,7 @@
     url.addEventListener('input', () => { S.tryUrl = url.value; });
     url.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); tryFlow(); } });
     const btn = h('button', { class: 'btn', type: 'button', disabled: S.trying, title: 'Fetches this one page through the explorer\'s fetcher (robots.txt, address checks, detectors). One try per host every 10 minutes. Nothing is stored.' }, S.trying ? 'Fetching…' : 'Try on this page');
+    btn.classList.add('nw');
     btn.addEventListener('click', tryFlow);
     const t = S.lastTry;
     let result = null;
@@ -616,6 +620,8 @@
       h('td', { class: 'w', 'data-label': 'Result' }, x.loss ? h('span', { class: 'or-loss' }, '✕ ' + x.loss.replace(/_/g, ' ')) : x.result)));
     const lossBody = losses.causes.map((c) => h('tr', null, h('td', { 'data-label': 'Cause' }, c.cause.replace(/_/g, ' '), ' ', h('span', { class: 'badge cls-' + c.class }, c.class)),
       h('td', { class: 'n', 'data-label': 'Pages' }, n0(c.pages)), h('td', { class: 'n', 'data-label': 'Share · 95%' }, lossShare(c, losses.min_n))));
+    const more = h('button', { class: 'btn sm or-more', type: 'button', 'aria-expanded': String(S.recAll) }, S.recAll ? 'Show fewer' : 'Show all ' + n0(d.table.rows.length));
+    more.addEventListener('click', () => { S.recAll = !S.recAll; drawOrder(); const b = root.querySelector('.or-more'); if (b) b.focus(); });
     const csv = h('button', { class: 'btn sm', type: 'button' }, 'CSV'), json = h('button', { class: 'btn sm', type: 'button' }, 'JSON');
     csv.addEventListener('click', () => X.saveOrderFile(o.id, 'csv'));
     json.addEventListener('click', () => X.saveOrderFile(o.id, 'json'));
@@ -625,22 +631,23 @@
     put(root,
       h('div', { class: 'head or-ohead' }, back, h('h1', { class: 'title' }, o.title), stateMark(o.state),
         prog ? h('span', { class: 'dim small nw' }, prog, ' ', barOf(frac, prog)) : (o.state === 'draft' ? h('span', { class: 'dim small' }, 'not applied yet: nothing is queued') : null),
-        h('span', { class: 'sp' }), undo, edit, act),
+        h('span', { class: 'sp' }), h('span', { class: 'or-hacts' }, undo, edit, act)),
       S.detailError ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.detailError)) : null,
       o.state === 'stopped' ? h('div', { class: 'notice stop' }, h('p', null, st('stop', 'Stopped'), ' A safety stop code ended this order\'s reading. It waits for Alex; this page does not start it again.')) : null,
       h('p', { class: 'dim sec or-q2' }, o.question, ' · ', d.forecast_lines[0] || ''),
       h('div', { class: 'or-od' },
         h('section', { class: 'panel', 'aria-labelledby': 'or-d1' }, h('h2', { id: 'or-d1' }, h('span', { class: 'code' }, '01'), 'Trace · last ' + tr.steps.length + ' steps' + (tr.last_read_at ? ' · last page read ' + P.when(tr.last_read_at, d.generated_at) : '')),
-          tr.steps.length ? h('div', { class: 'tscroll or-scroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['Time', 'Host', 'Step', 'Result'].map((x) => h('th', null, x)))), h('tbody', null, traceBody))))
+          tr.steps.length ? h('div', { class: 'tscroll or-scroll', tabindex: 0, role: 'region', 'aria-label': 'The order\'s last pages, scrolls' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['Time', 'Host', 'Step', 'Result'].map((x) => h('th', null, x)))), h('tbody', null, traceBody))))
             : h('p', { class: 'empty' }, o.state === 'draft' ? 'Nothing to trace: apply the order and the explorer\'s next run reads its pages.' : 'The explorer has not read a page for this order yet.')),
         h('section', { class: 'panel', 'aria-labelledby': 'or-d2' }, h('h2', { id: 'or-d2' }, h('span', { class: 'code' }, '02'), 'Losses · this order · ' + losses.days + ' days'),
           losses.causes.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'Cause'), h('th', { class: 'n' }, 'Pages'), h('th', { class: 'n' }, 'Share · 95%'))), h('tbody', null, lossBody))))
             : h('p', { class: 'empty' }, losses.pages ? 'Nothing lost in ' + n0(losses.pages) + ' pages.' : 'No page read in this window (n=0).'),
           h('p', { class: 'dim small' }, 'n = ' + n0(losses.pages) + ' pages. A share of fewer than ' + losses.min_n + ' pages has no interval. The same causes as ', h('span', { class: 'mono' }, 'ninshubur score --losses'), '.'))),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d3' },
-        h('h2', { id: 'or-d3' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
-        t.rows.length ? X.orderTable(t, types) : h('p', { class: 'empty' }, 'No record yet. Records from this order appear here and in Results, under the order picker.'),
-        t.total > t.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.rows.length) + ' of ' + n0(t.total) + ' are shown; CSV and JSON hold them all.') : null,
+        h('h2', { id: 'or-d3', class: 'or-h2' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
+        t.rows.length ? X.orderTable({ ...t, rows: S.recAll ? t.rows : t.rows.slice(0, REC_SHOWN) }, types) : h('p', { class: 'empty' }, 'No record yet. Records from this order appear here and in Results, under the order picker.'),
+        t.rows.length > REC_SHOWN ? more : null,
+        t.total > t.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.rows.length) + ' of ' + n0(t.total) + ' can be shown here; CSV and JSON hold them all.') : null,
         t.left_out ? h('p', { class: 'dim small' }, n0(t.left_out) + ' records are left out because a detector flagged them.') : null),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d4' }, h('h2', { id: 'or-d4' }, h('span', { class: 'code' }, '04'), 'Changes · from the audit log'),
         audit.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['#', 'When', 'What', 'State', 'Note'].map((x, i) => h('th', { class: i ? '' : 'n' }, x)))), h('tbody', null, audit))))
