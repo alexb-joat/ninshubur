@@ -313,11 +313,11 @@ class _Handler(BaseHTTPRequestHandler):
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit() or int(length) > MAX_POST:
+        if not (length.isascii() and length.isdigit()) or int(length) > MAX_POST:  # "²".isdigit() is True and int("²") raises
             return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         try:
             body = json.loads(self.rfile.read(int(length)) or b"{}")
-        except ValueError:
+        except (ValueError, RecursionError):  # a deeply nested body is not JSON this page will read
             return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
         route = POST_ROUTES.get(urlsplit(self.path).path)
         if route is None or not isinstance(body, dict):
