@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import sqlite3
+import unicodedata
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -35,10 +36,20 @@ ALIVE_MIN_S = 90.0
 LOCK_REASON = "changes what is fetched, stored, sent or admitted: edit config.yaml by hand (docs/settings.md)"
 
 
+#: Characters that are not text: the C0 and C1 controls (U+009B is a terminal's control-sequence start), the Unicode line and
+#: paragraph separators, and the bidirectional embedding, override and isolate marks that reorder what is drawn around them.
+_NOT_TEXT = frozenset("\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def plain_char(ch: str) -> bool:
+    """False for a control character, a line or paragraph separator or a bidirectional override: not part of one plain line."""
+    return ch not in _NOT_TEXT and unicodedata.category(ch) != "Cc"
+
+
 def clean(text: Any, limit: int = REASON_LIMIT) -> str:
     """Free text for the page: contact details and links taken out, control characters gone, cut to ``limit``."""
     s = redact(str(text) if text is not None else "").text
-    s = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in s)
+    s = "".join(ch if plain_char(ch) else " " for ch in s)
     return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
