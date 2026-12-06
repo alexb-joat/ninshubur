@@ -185,6 +185,13 @@ class Site(ThreadingHTTPServer):
         self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
         self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
 
+    def handle_error(self, request, client_address) -> None:
+        """A client that left (reset, broken pipe, a stalled read that timed out) is not an error of this page: the standard
+        server prints a traceback for it, and a page left open in a browser tab produces thousands. Anything else still prints."""
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
     def healthz(self) -> dict:
         """The ``state``, ``since`` and ``why`` of ``/healthz``. A health check that cannot run is reported, not hidden."""
         from . import health
