@@ -116,11 +116,25 @@ def theme_of(query: str) -> str:
     return t if t in ("light", "dark") else ""
 
 
+def _finite(obj):
+    """``obj`` with every NaN and infinity replaced by None."""
+    if isinstance(obj, float):
+        return obj if obj - obj == 0 else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite(v) for v in obj]
+    return obj
+
+
 def json_bytes(obj) -> bytes:
     """JSON that stays JSON wherever it ends up: ``<``, ``>`` and ``&`` are written as escapes, so a crawled ``<script>``
     is never a tag even to a reader that wrongly treats the answer as HTML."""
-    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8")
+    try:
+        s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except ValueError:  # NaN or an infinity is not JSON: a browser's JSON.parse refuses the whole answer
+        s = json.dumps(_finite(obj), ensure_ascii=False, separators=(",", ":"))
+    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8", "replace")
 
 
 def read_state(home: Path, now: float) -> dict:
