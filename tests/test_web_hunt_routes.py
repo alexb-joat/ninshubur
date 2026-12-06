@@ -41,3 +41,21 @@ def test_hunt_a_write_route_given_wrong_types_never_answers_5xx(hpage, capsys, p
             bad.append((st, json.dumps(body)[:160], raw.split(b"\r\n\r\n", 1)[1][:120]))
     assert not bad, bad[:3]
     assert "Traceback" not in quiet(capsys)
+
+
+QUERIES = ["", "?", "?profile=", "?profile=%00", "?window=-1", "?window=99999999999999999999", "?window=%E2%82%82", "?id=" + "a" * 5000,
+           "?id=../../x", "?since=nan", "?since=inf", "?since=-1e999", "?since=%E2%82%82", "?a=1&a=2&a=3", "?profile=%ff", "?ticket=%00",
+           "?theme=" + "z" * 3000, "?parent=http://[", "?parent=%E6%97%A5%E6%9C%AC"]
+GETS = ["/", "/api/state", "/api/score", "/api/orders", "/api/order", "/api/order/results", "/api/results", "/api/qualify", "/api/live",
+        "/api/tryit/stream"]
+
+
+@pytest.mark.parametrize("path", GETS)
+def test_hunt_a_read_route_given_odd_queries_never_answers_5xx(hpage, capsys, path):
+    bad = []
+    for q in QUERIES:
+        st, _, body = hpage.get(path + q, headers={web.TOKEN_HEADER: hpage.site.token})
+        if st >= 500:
+            bad.append((q[:40], st, body[:100]))
+    assert not bad, bad[:3]
+    assert "Traceback" not in quiet(capsys)
