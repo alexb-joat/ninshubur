@@ -75,7 +75,7 @@ def origin_of(url: str) -> str | None:
     host = sp.hostname or ""
     if sp.scheme not in ("http", "https") or not host or ":" in host or sp.username or sp.password:
         return None
-    if not all(c.isalnum() or c in ".-" for c in host):
+    if not all((c.isascii() and c.isalnum()) or c in ".-" for c in host):  # a header is latin-1: "日本" would fail every answer
         return None
     return f"{sp.scheme}://{host}" + (f":{port}" if port else "")
 
