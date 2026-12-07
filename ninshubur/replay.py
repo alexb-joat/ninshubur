@@ -25,9 +25,15 @@ def replay_resolver(host: str) -> list[str]:
     return [REPLAY_ADDRESS]
 
 
-def _wire(status: int, body: bytes, ct: str = "text/plain") -> httpx.Response:
+def _wire(status: int, body: bytes, ct: str = "text/plain", extra: dict | None = None) -> httpx.Response:
     """An unread stream, as the network delivers it (``content=`` would make httpx read it at construction)."""
-    return httpx.Response(status, stream=httpx.ByteStream(body), headers={"Content-Type": ct, "Content-Length": str(len(body))})
+    headers = {"Content-Type": ct, "Content-Length": str(len(body)), **(extra or {})}
+    return httpx.Response(status, stream=httpx.ByteStream(body), headers=headers)
+
+
+def mock_transport(handler) -> httpx.MockTransport:
+    """A transport that answers from ``handler`` and opens no socket; the bench builds its offline web on it."""
+    return httpx.MockTransport(handler)
 
 
 def replay_transport(root: Path) -> httpx.MockTransport:

@@ -8,7 +8,7 @@ Nothing here names a topic: the topics are the order files in ``tests/samples/be
 A run works in a fresh temporary data folder with the shipped default config and policy (never ``~/.ninshubur``), applies
 each order the way ``ninshubur order apply`` does (``orders.apply``, then ``reach_orders.queue``) and runs explorer cycles
 the way ``explore run`` does (a gate, the real parser sandbox, the running orders, the hand-off writer, ``settle``), each
-cycle on a gate of its own as each timer run is its own process. The transport is an ``httpx.MockTransport``: no socket
+cycle on a gate of its own as each timer run is its own process. The transport is an ``replay.mock_transport``: no socket
 opens, a host the manifest does not list answers 599. The clock starts at a fixed instant and moves only when the code
 sleeps or the loop starts the next cycle or day, so two runs of one checkout are the same run.
 
@@ -27,8 +27,6 @@ from datetime import UTC, datetime
 from fractions import Fraction
 from pathlib import Path
 
-import httpx
-
 from . import orders as order_files
 from .config import load_config
 from .explorer import store
@@ -41,7 +39,7 @@ from .explorer.sandbox import Sandbox, limits_from
 from .home import ensure_home
 from .logs import read_jsonl
 from .policy import Policy
-from .replay import replay_resolver
+from .replay import _wire, mock_transport, replay_resolver
 
 SAMPLES = Path(__file__).resolve().parents[1] / "tests" / "samples" / "bench"
 START = datetime(2027, 1, 4, 6, 0, 0, tzinfo=UTC).timestamp()   # the instant every run starts at
@@ -59,12 +57,6 @@ class Unavailable(Exception):
 
 
 # -- the web ---------------------------------------------------------------------------------------------------------
-def _wire(status: int, body: bytes, ct: str = "text/plain", extra: dict | None = None) -> httpx.Response:
-    """An unread stream, as the network delivers it (``content=`` would make httpx read it at construction)."""
-    headers = {"Content-Type": ct, "Content-Length": str(len(body)), **(extra or {})}
-    return httpx.Response(status, stream=httpx.ByteStream(body), headers=headers)
-
-
 _SLOT = re.compile(r"\{([0-9]+)(?:([+-])([0-9]+))?\}")
 
 
@@ -90,10 +82,10 @@ class Web:
                               "the bench runs from a checkout of the repository") from None
         self.requests: list[tuple[str, str]] = []   # (host, path) of every request the transport saw, in order
 
-    def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self.handle)
+    def transport(self):
+        return mock_transport(self.handle)
 
-    def handle(self, req: httpx.Request) -> httpx.Response:
+    def handle(self, req):
         host = (req.extensions.get("sni_hostname") or req.url.host or "").lower()  # the URL holds the pinned address
         path = req.url.path
         self.requests.append((host, path))
