@@ -595,6 +595,7 @@ ninshubur explore run                      # one cycle: probe, fetch, parse in t
 ninshubur explore sites --stage trial      # sites on a rung, with their counts
 ninshubur explore status                   # stopped or running, sandbox, bytes, tripwire, disk, ladder, hand-off
 ninshubur explore stop --reason "odd"      # the kill switch; `explore resume` undoes it and says why it was set
+ninshubur explore reopen --list            # sites stopped for taint that the current rules would pass (writes nothing)
 ninshubur explore inbox --dry-run          # what main Ninshubur would take from the hand-off
 deploy/linux/install-explorer.sh --print   # the hourly systemd timer; drop --print to install, --remove to undo
 deploy/linux/install-explorer.sh --check   # `explore check` under the timer's own limits; installs nothing
@@ -607,8 +608,16 @@ checked again outside (exact keys, types, sizes) and scanned for injection; a pa
 (a page with a `curl ... | sh` install line counts, so the explorer finds fewer sites through such pages), and one
 with high taint hands nothing on. The page's text is never kept, so the detectors it tripped are what is recorded:
 `explore run` prints them, each such page is a `page_taint` line in `explorer/logs/explorer.jsonl` (URL, severity,
-the codes at that severity, lesser ones under `also`), and a site stopped for high taint carries the high-severity
-codes in its reason, as in `taint: high-severity content (prompt_injection) on https://…`.
+the codes at that severity, lesser ones under `also`, and `detail`: what was found and where, as `hidden_unicode: U+200B x4
+in text`, `active_html: javascript: in text` or `mixed_script: CYRILLIC+LATIN in text`, never the page's text), and a site
+stopped for high taint carries the high-severity codes in its reason, as in `taint: high-severity content
+(prompt_injection) on https://…`. What counts as high depends on where it is found (G60, G61 in
+[guardrails.md](guardrails.md)): an instruction, active HTML or a C1 control character in the visible text or an
+attribute text, which are scanned and never kept, is medium; in a title, description, record field or an order's
+mapped value it is high. One zero-width space, byte order mark or word joiner is removed without a finding; four in a row
+is high. `ninshubur explore reopen --list` shows the sites that an older, stricter rule stopped and the current rules would
+pass (and writes nothing); `ninshubur explore reopen SITE` puts one back at its rung on your word, and the next page is
+scanned under the current rules.
 
 **Reading `explore check`.** Each row is a path, read inside the sandbox and by a plain child process (the control):
 `absent` means it doesn't exist in there, `readable` that it does, and one `readable` row inside makes the verdict

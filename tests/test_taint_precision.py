@@ -315,6 +315,15 @@ def test_reopen_refuses_a_site_that_is_not_on_the_list_and_says_why(stopped, sit
     assert _snapshot(conn, home) == before
 
 
+def test_no_timer_or_service_file_calls_reopen():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    files = [p for p in (root / "deploy").rglob("*") if p.is_file()]
+    assert files and not [p.name for p in files if "reopen" in p.read_text(encoding="utf-8", errors="replace")]
+    cycle = (root / "ninshubur" / "explorer" / "cycle.py").read_text(encoding="utf-8")
+    assert "cmd_reopen" not in cycle and "reopenable" not in cycle
+
+
 def test_nothing_reopens_by_itself(stopped, policy):
     """The cycle's own resume (``stopcodes.resume_sites``) never touches a taint stop, however long it has waited."""
     from ninshubur import stopcodes

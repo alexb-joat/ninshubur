@@ -74,7 +74,7 @@ _ROWS = (
     _s("resume_cap", "stopcodes", "a site was reopened up to its cap and stopped again for the same reason: Alex decides."),
     _s("ssrf_connect", "explorer/gate", "a site's name resolved to a private or reserved address at connect time."),
     _s("ssrf_redirect", "explorer/gate", "a redirect pointed at a private address or a port other than 443."),
-    _s("taint", "explorer/ladder", "a page carried high-severity content (injection, hidden text, a key); the site stops, its text is never kept."),
+    _s("taint", "explorer/ladder", "a page carried high-severity content: hidden text, a login in a URL or mixed scripts anywhere on it, or a key, an instruction or active HTML in a text the explorer keeps; the site stops, its text is never kept. The same words in text it only scans are medium."),
     _s("cert_error", "explorer/ladder",
        "the certificate did not verify. A captive Wi-Fi page causes this too, but so does an interception; it is not told apart, so it stays."),
     _s("decompression_bomb", "explorer/ladder", "the answer expanded far past its size: an attack on the parser."),
