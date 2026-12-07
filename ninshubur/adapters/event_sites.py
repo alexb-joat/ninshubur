@@ -28,6 +28,8 @@ PATH_TERMS = ("speaker", "sponsor", "exhibitor", "partner", "lineup", "agenda")
 # follow-up priority: the companies that paid first, then the people, then schedules
 PRIORITY = ("sponsor", "exhibitor", "partner", "speaker", "lineup", "agenda")
 _TERM_RE = re.compile("|".join(PATH_TERMS), re.I)
+# a path that names a document or media file is never a page to read: following one costs bytes and flags the event
+_NOT_A_PAGE = re.compile(r"\.(pdf|zip|gz|tgz|rar|7z|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|mov|webm|docx?|xlsx?|pptx?|odt|ics|csv)$", re.I)
 PERSON_ROLES = {"speaker", "host", "panelist"}
 
 
@@ -174,6 +176,8 @@ class EventSites:
                         res.candidates.append((host_of(target), target, "event subpage on another host"))
                     continue
                 path = urlsplit(target).path
+                if _NOT_A_PAGE.search(path):
+                    continue
                 hay = (path + " " + (text or "")).lower()
                 pri = next((i for i, t in enumerate(PRIORITY) if t in hay), None)
                 if pri is None:
