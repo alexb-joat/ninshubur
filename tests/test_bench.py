@@ -132,6 +132,15 @@ def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
 
 
 @needs_bwrap
+def test_the_calendar_without_end_is_followed_no_further_than_the_hop_limit_and_gives_no_record(first):
+    res = bench.run()
+    months = sorted(int(p.rsplit("/", 1)[1]) for h, p in res.requests if h == "events.larch.example" and p.startswith("/calendar/month/"))
+    assert months and len(months) < 6 and max(months) <= 3, months   # the endless links ran out at the hop limit, not the month 12
+    assert not [r for r in res.records if "calendar" in r["page"]]
+    assert first[0]["orders"]["gatherings"]["false_records"] == 0
+
+
+@needs_bwrap
 def test_two_runs_give_identical_json(first):
     rc, out, _ = once(as_json=True)
     assert rc == 0 and out == first[1]
