@@ -579,9 +579,10 @@ What it refuses, and logs to `explorer/logs/explorer.jsonl`:
 - **Traps**, counted per registrable domain (from a vendored, dated Public Suffix List): more than 4 subdomains of
   one site, more than 8 URLs of one shape (calendars, pagination), dates walked out of range, repeated path
   segments, deep or long URLs, too many query parameters.
-- **Sites that waste requests** are stopped: more than 6 of the last 10 pages near-copies of each other (generated
-  mazes), a random path that answers 200 (soft-404), a parked or for-sale page, or 30 pages with nothing useful
-  (a page is useful when it carries an event or a job with a date or a link).
+- **Sites that waste requests** are stopped: more than 6 of the last 10 pages that yielded nothing being near-copies
+  of each other (generated mazes; a page that yields is not counted), a random path that answers 200 (soft-404), a
+  parked or for-sale page, or 30 pages with nothing useful (a page is useful when it carries an event or a job with a
+  date or a link).
 
 A redirect to another site is never followed; its target is offered to the frontier like any other link. The caps
 live in the shipped `policy.yaml` under `explorer:`; your `~/.ninshubur/policy.yaml` can tighten them, never loosen.
