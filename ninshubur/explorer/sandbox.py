@@ -369,6 +369,7 @@ class Page:
     taint: str | None = None
     taint_codes: tuple[str, ...] = ()
     taint_worst: tuple[str, ...] = ()  # the codes at the severity ``taint`` names: what a stop is for
+    taint_detail: tuple[str, ...] = ()  # one line per finding: its code, what it was (code points, trigger, scripts) and where; never page text
     limited: bool = False
     useful: bool = False
     texts_scanned: int = 0
@@ -419,6 +420,7 @@ def _clean_mapped(r: dict, links: frozenset[str]) -> dict:
 # severity wherever it is found, and in a kept field (title, description, record fields, an order's mapped values) these
 # three are high as ever.
 NOT_KEPT_MEDIUM = frozenset({"active_html", "prompt_injection", "c1_control"})
+DETAIL_LINES = 8  # lines of ``Page.taint_detail`` kept for the log
 
 
 def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
@@ -432,12 +434,16 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     for r in o["records"]:
         kept += [("record", r["name"]), ("record", r["place"]), ("record", r["org"])]
     scanned = [("text", o["text"]), *(("attr", t) for t in o["attr_texts"])]
-    findings = []
+    findings, detail = [], []
     for where, t in (*kept, *scanned):
         for f in detectors.scan_text(t):
             if where in ("text", "attr") and f.code in NOT_KEPT_MEDIUM and f.severity == "high":
                 f = detectors.Finding("medium", f.code, f.detail)  # read to be scanned, never stored or sent on: logged, no stop
             findings.append(f)
+            if (d := detectors.describe(f.code, t)):
+                line = f"{f.code}: {d} in {where}"
+                if line not in detail and len(detail) < DETAIL_LINES:
+                    detail.append(line)
     texts = [t for _, t in (*kept, *scanned)]
     taint = detectors.worst(findings)
     records = []
@@ -452,6 +458,7 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     return Page(title=sanitize_str(o["title"], 300) or "", description=sanitize_str(o["description"], 500) or "",
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
-                taint_worst=detectors.codes(f for f in findings if f.severity == taint), limited=o["limited"],
+                taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
+                limited=o["limited"],
                 useful=useful, texts_scanned=len(texts), mapped=mapped,
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n])

@@ -216,6 +216,32 @@ def repetition_anomaly(text: str) -> bool:
     return chunk is not None
 
 
+def describe(code: str, text: str) -> str:
+    """What a finding in ``text`` was, for a log line, and never the page's text: the code points with counts for hidden
+    characters and C1 controls (``U+200B x4``), the matched trigger for an instruction or active HTML (regex vocabulary such
+    as ``javascript:``, lower-cased, plain ASCII, at most 24 characters), the scripts and never the word for mixed scripts
+    (``CYRILLIC+LATIN``). Empty for any other code."""
+    if code in ("hidden_unicode", "c1_control"):
+        if code == "c1_control":
+            hit = _C1.findall(text)
+        else:
+            hit = _HIDDEN.findall(_FLAG_TAGS.sub("\U0001f3f4", text))
+            hit += [c for m in (*_SELECTOR_RUN.finditer(text), *_ZERO_WIDTH_RUN.finditer(text)) for c in m.group()]
+        counts: dict[str, int] = {}
+        for ch in hit:
+            counts[f"U+{ord(ch):04X}"] = counts.get(f"U+{ord(ch):04X}", 0) + 1
+        top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        return ", ".join(f"{cp} x{n}" for cp, n in top)
+    if code in ("prompt_injection", "active_html"):
+        m = (_INJECTION if code == "prompt_injection" else _HTML_ACTIVE).search(text)
+        trigger = " ".join(m.group(0).split()).lower() if m else ""
+        return trigger.encode("ascii", "replace").decode()[:24]
+    if code == "mixed_script":
+        toks = mixed_script_tokens(text)
+        return "+".join(sorted({s for s in map(_script_of, toks[0]) if s})) if toks else ""
+    return ""
+
+
 def scan_text(text: str, *, allowlisted_hosts: Iterable[str] = (), base64_run_min: int = 200,
               lookalike_max_distance: int = 2) -> list[Finding]:
     """Content detectors on one text field. Run on the raw string, before sanitising."""
