@@ -184,6 +184,12 @@ def cmd_score(args, app) -> int:
     return 0
 
 
+def cmd_bench(args, app) -> int:
+    """Real orders on a hand-written offline web, scored (ninshubur/bench.py); reads no data folder."""
+    from . import bench
+    return bench.main(as_json=args.json, write_baseline=args.write_baseline, against=args.against, samples=args.samples)
+
+
 def whole_days(text: str) -> int:
     try:
         days = int(text)
@@ -1298,6 +1304,16 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--json", action="store_true", help="the score (or with --losses, the ranking) as JSON")
     sc.add_argument("--no-store", action="store_true", help="print only; do not write today's row")
     sc.set_defaults(fn=cmd_score, bare=True)
+    be = sub.add_parser("bench", help="real orders through the real explorer path on a hand-written offline web, scored with n",
+                        description="Runs the explorer on a synthetic web (tests/samples/bench) in a temporary data folder: "
+                                    "never ~/.ninshubur, never the network. Prints the scores, and how they differ from the recorded "
+                                    "baseline. A synthetic web is not the live web.")
+    be.add_argument("--json", action="store_true", help="the scores as one JSON object, keys sorted, no time in it")
+    be.add_argument("--against", metavar="FILE", help="compare this run with the `--json` of another run: exit 1 and name every "
+                                                      "score that is worse, else print 'no score worse'")
+    be.add_argument("--write-baseline", action="store_true", help="record this run as the baseline (by hand only)")
+    be.add_argument("--samples", metavar="DIR", help="a copy of the sample folder to run instead of the checkout's own")
+    be.set_defaults(fn=cmd_bench, bare=True)
     ub = sub.add_parser("uptime-backfill", help="one-off: rebuild the explorer's hourly uptime before the first heartbeat "
                                                 "from the pages it read (preview; --write keeps it)",
                         description="Reads explorer_frontier.fetched_at (read only) and makes one reconstructed beat per whole "

@@ -3,8 +3,10 @@ No test here opens a socket: the transport is a mock, and a test that proves it 
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
+import re
 import socket
 from pathlib import Path
 
@@ -12,6 +14,7 @@ import httpx
 import pytest
 
 from ninshubur import bench
+from ninshubur.stats import wilson
 from tests.test_explorer_sandbox import needs_bwrap
 
 SAMPLES = Path(__file__).parent / "samples" / "bench"
@@ -86,4 +89,70 @@ def test_a_run_reads_the_orders_through_the_real_path_and_touches_no_socket_or_d
     known = set(manifest["hosts"]) | {"mirror.elsewhere.example"}
     assert {h for h, _ in res.requests} <= known                       # the web was only asked for hosts of the sample web
     assert res.records and all(r["order"] in res.orders for r in res.records)
+
+
+# -- scores ------------------------------------------------------------------------------------------------------------
+def once(**kw) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    rc = bench.main(out=out, err=err, **kw)
+    return rc, out.getvalue(), err.getvalue()
+
+
+@pytest.fixture(scope="module")
+def first(tmp_path_factory):
+    """One whole run as ``--json``: most tests below read it instead of running again."""
+    rc, out, err = once(as_json=True)
+    assert rc == 0
+    return json.loads(out), out, err
+
+
+@needs_bwrap
+def test_the_json_has_the_numbers_with_their_n_and_keys_sorted(first):
+    sc, text, err = first
+    manifest = json.loads((SAMPLES / "manifest.json").read_text())
+    assert sc["version"] == 1 and sc["synthetic"] is True
+    assert sc["total"]["planted"] == len(manifest["planted"]) == sum(o["planted"] for o in sc["orders"].values())
+    assert sc["total"]["found"] == sum(o["found"] for o in sc["orders"].values()) > 0
+    assert set(sc["orders"]) == {p.stem for p in (SAMPLES / "orders").glob("*.yaml")}
+    assert text == json.dumps(json.loads(text), indent=1, sort_keys=True) + "\n"
+    assert re.search(r"\d+\.\d s", err) and not re.search(r"\d+\.\d s", text)
+
+
+@needs_bwrap
+def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
+    t = first[0]["total"]
+    assert t["false_records"] == 0 and t["decoy_records"] == 0, "no decoy page, tainted page or oversized page gave a record"
+    assert t["person_values"] == 0, "a Person's name never reaches a record while person_fields is off"
+    assert t["forbidden_requests"] == 0, "the page robots.txt closes is never asked for"
+    assert t["stopped"].get("soft_404") == 1 and t["stopped"].get("body_too_large") == 1 and t["stopped"].get("taint") == 1
+    assert t["lost"].get("off_host_redirect") == 1 and t["lost"].get("body_too_large") == 1
+    assert t["needs_recipe"] == {"planted": 4, "found": 0}, "plain-HTML records are the baseline for a recipe"
+    assert t["fields"]["right"] == t["fields"]["extracted"] > 0 and t["fields"]["missing"] == 0
+
+
+@needs_bwrap
+def test_two_runs_give_identical_json(first):
+    rc, out, _ = once(as_json=True)
+    assert rc == 0 and out == first[1]
+
+
+@needs_bwrap
+def test_the_text_has_one_table_the_losses_the_interval_and_the_synthetic_web_line(first):
+    rc, out, err = once()
+    assert rc == 0
+    assert out.rstrip().endswith(bench.DISCLAIMER)
+    assert out.count("recall (95% interval)") == 1 and "losses, requests that brought no page (n=" in out
+    sc = first[0]
+    t = sc["total"]
+    lo, hi = wilson(t["found"], t["planted"])
+    assert f"{t['found']}/{t['planted']}" in out and f"({100 * lo:.0f}-{100 * hi:.0f})" in out
+    assert out.splitlines()[0].startswith("bench: 8 orders on 13 hosts")
+    assert not re.search(r"\d+\.\d s\b", out), "no run time in stdout: two runs print the same text"
+
+
+def test_the_sample_folder_names_no_topic_in_the_bench_code():
+    """bench.py reads topics from the order files only: none of the sample topics is named in it."""
+    code = Path(bench.__file__).read_text().lower()
+    for word in ("grant", "price", "pricing", "release", "paper", "course", "dataset", "gathering", "opening", "job", "hiring", "event"):
+        assert word not in code, word
 
