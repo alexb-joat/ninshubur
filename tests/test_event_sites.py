@@ -188,6 +188,20 @@ def test_followups_prefer_list_pages_and_sponsors_first():
     assert ("other.example", "https://other.example/sponsors", "event subpage on another host") in res.candidates
 
 
+def test_followups_skip_links_to_documents_and_media():
+    # 30 Oct: a "Sponsor prospectus" PDF link was followed as a page; the honest application/pdf answer counted as taint and
+    # helped quarantine the whole source. A link whose path names a document or media file is never a page to read.
+    a = get_adapter("event_sites")
+    html = b"""<html><body>
+    <a href="/files/Sponsor_Prospectus_2026.PDF">Sponsor prospectus</a><a href="/media/speakers.zip">Speakers pack</a>
+    <a href="/img/sponsors.png">Sponsors logo wall</a><a href="/agenda.ics">Agenda (calendar)</a>
+    <a href="/sponsors">Sponsors</a><a href="/speakers.html">Speakers</a></body></html>"""
+    plan = FetchPlan(url="https://ev0.example/", key="event_sites:ev0:home", purpose="event homepage: EV0")
+    res = a.parse(SourceConfig(name="e", adapter="event_sites", params={"pages_per_event": 6}, trust={"legal_basis": "public_business_info"}),
+                  fetched(plan, html), NOW)
+    assert [f.url for f in res.followups] == ["https://ev0.example/sponsors", "https://ev0.example/speakers.html"]
+
+
 def test_the_policy_caps_links_followed_per_page_whatever_config_asks(home):
     """pages_per_event in config.yaml can ask for more; fetch.derived_links.max_per_document in policy.yaml decides."""
     import yaml

@@ -43,6 +43,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The event-sites source no longer follows links to PDFs, archives, images or calendar files as if they were pages; on 30 Oct one sponsor-prospectus PDF counted as taint and helped quarantine the whole source.
 - Opening the page or running `ninshubur health` no longer creates an empty `explorer` folder in the data folder: reading whether the explorer is stopped made the folder first. Serving the page now changes nothing in the data folder, as its test says.
 - `ninshubur run --replay` no longer waits a second between pages from the same host: a replay reads local files, so there is no server to be polite to, and it no longer books turns on the shared per-host clock either. A replay of the shipped samples went from about 11 s to under half a second. The demo keeps the pause, because its Crawler screen shows it.
 - A post dropped for high taint (hidden characters, prompt injection, active HTML) now counts toward its source's taint events and costs reputation once, as medium items already did, not on every fetch of the thread it sits in. One hiring post with a bidi control before its phone number was counted on three fetches and quarantined the whole HN source. It is still dropped every time; an edited post or one with a new code counts again; three different hostile posts in 24 hours still quarantine.
