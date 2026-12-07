@@ -48,6 +48,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur score` counts the explorer's soft-404 probes on their own line (asked, answered 404, answered 2xx or 3xx, the rest by cause) and no longer counts them as requests or lost pages, so a probe a site answers with 404 does not show as an `http_404` loss; the daily rows, `--json` and the Performance tab carry the same line.
 - The event-sites source no longer follows links to PDFs, archives, images or calendar files as if they were pages; on 30 Oct one sponsor-prospectus PDF counted as taint and helped quarantine the whole source.
 - The explorer no longer stops a site as `near_duplicates` while its pages yield records: the window of recent pages holds only pages that yielded nothing, so a site that repeats itself and gives records on every page is left to the page, shape and day limits, and a generated maze or a tarpit that yields nothing still stops on its tenth empty page. Sites stopped earlier stay stopped.
 - Opening the page or running `ninshubur health` no longer creates an empty `explorer` folder in the data folder: reading whether the explorer is stopped made the folder first. Serving the page now changes nothing in the data folder, as its test says.
