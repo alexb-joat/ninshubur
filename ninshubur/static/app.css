@@ -17,7 +17,7 @@ a{color:var(--accent)}
 [hidden]{display:none!important}
 .hud{display:flex;align-items:center;gap:18px;padding:9px 20px;background:var(--surface);border-bottom:1px solid var(--line)}
 html[data-framed] .hud{display:none}
-.logo{display:flex;align-items:center;gap:9px}.logo svg{width:28px;height:28px}.logo .lg-bg{fill:var(--accent)}.logo .lg-fg{fill:none;stroke:var(--surface);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+.logo{display:flex;align-items:center;gap:9px}.logo svg{width:28px;height:28px}
 .logo span{font-weight:700;font-size:16px;display:block;line-height:1.1}.logo small{color:var(--ink2);font-size:12px}
 .sp{flex:1}
 .sub{display:flex;align-items:center;gap:12px;padding:10px 20px;flex-wrap:wrap}
