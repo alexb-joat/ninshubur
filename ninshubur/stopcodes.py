@@ -64,7 +64,7 @@ _ROWS = (
     _s("stopcodes", "stopcodes", "an environment code reached its cap of tries in a row and wrote the STOP file; Alex looks first."),
     # -- a site the explorer found -------------------------------------------------------------------------------
     _s("soft_404", "explorer/frontier", "a random path answered like a page: the site answers anything, so none of its pages mean anything."),
-    _s("near_duplicates", "explorer/frontier", "most of its recent pages are near-identical: a generated maze or a tarpit."),
+    _s("near_duplicates", "explorer/frontier", "most of its recent pages that yielded nothing are near-identical: a generated maze or a tarpit."),
     _s("parked", "explorer/frontier", "a parked or for-sale lander, nothing to read."),
     _s("no_yield", "explorer/frontier", "30 pages with nothing useful in them."),
     _e("probe_no_answer", "explorer/frontier",

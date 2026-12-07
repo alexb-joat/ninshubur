@@ -126,3 +126,80 @@ def test_an_endless_calendar_that_yields_on_every_page_is_held_by_the_shape_cap(
             fetched += 1
     assert fetched == limit == 8
     assert set(refused) == {"trap_shape"} and len(refused) == 24 - 8
+
+
+# --- reopen: a near_duplicates stop on a site that yielded, listed first and reopened only on a person's word ---------------
+import pytest  # noqa: E402
+
+COUNTS = {"yields.example": (10, 10), "half.example": (5, 10), "few.example": (4, 10), "empty.example": (0, 10)}
+
+
+@pytest.fixture
+def dup_stopped(home, policy, capsys, monkeypatch):
+    """Sites stopped as near_duplicates with the counts above (useful pages, pages), a full window of near-identical
+    hashes and two queued URLs the stop dropped; and the CLI to ask about them."""
+    from ninshubur.__main__ import main
+    from tests.conftest import write_config, write_profiles
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home, admit=False)
+    write_profiles(home)
+    f = make(home, policy)
+    window = json.dumps([format(BASE ^ (1 << i), "016x") for i in range(RECENT_WINDOW)])
+    for site, (useful, pages) in COUNTS.items():
+        f.offer(f"https://{site}/")
+        f.offer(f"https://{site}/b")
+        f.stop_site(site, "near_duplicates: 10 of the last 10 pages")
+        with f.conn:
+            f.conn.execute("UPDATE explorer_sites SET useful_total=?, pages_total=?, recent=?, stage='admitted' WHERE site=?",
+                           (useful, pages, window, site))
+
+    def call(*args: str) -> tuple[int, str]:
+        code = main(list(args))
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    return call, f, home
+
+
+def _state(f, home):
+    log = home / "explorer" / "logs" / "explorer.jsonl"
+    return (f.conn.execute("SELECT site, status, status_reason, recent, resumes FROM explorer_sites ORDER BY site").fetchall(),
+            f.conn.execute("SELECT url, status, outcome FROM explorer_frontier ORDER BY url").fetchall(),
+            log.read_bytes() if log.exists() else b"")
+
+
+def test_reopen_list_names_a_near_duplicate_stop_only_when_half_its_pages_yielded_and_writes_nothing(dup_stopped):
+    call, f, home = dup_stopped
+    before = _state(f, home)
+    code, out = call("explore", "reopen", "--list")
+    assert code == 0
+    assert "yields.example  (old code: near_duplicates; 10 of 10 pages yielded records)" in out
+    assert "half.example  (old code: near_duplicates; 5 of 10 pages yielded records)" in out
+    assert "stopped while its pages yielded records; the window now skips pages that yield" in out
+    assert "few.example" not in out and "empty.example" not in out
+    assert _state(f, home) == before
+
+
+def test_reopen_puts_a_near_duplicate_site_back_at_its_rung_with_an_empty_window(dup_stopped):
+    from ninshubur.logs import read_jsonl
+    call, f, home = dup_stopped
+    code, out = call("explore", "reopen", "yields.example")
+    assert code == 0 and "reopened yields.example at its rung (admitted)" in out and "2 URLs queued again" in out
+    assert "its window starts empty" in out
+    row = f.conn.execute("SELECT status, status_reason, stage, recent FROM explorer_sites WHERE site='yields.example'").fetchone()
+    assert tuple(row) == ("open", None, "admitted", "[]")
+    urls = dict(f.conn.execute("SELECT url, status FROM explorer_frontier WHERE site='yields.example'").fetchall())
+    assert set(urls.values()) == {"queued"}
+    [ev] = [x for x in read_jsonl(home / "explorer" / "logs" / "explorer.jsonl") if x["event"] == "site_reopened"]
+    assert ev["site"] == "yields.example" and ev["old_codes"] == ["near_duplicates"] and ev["queued"] == 2
+    # the old window is gone: one empty page that looks like the old ones doesn't stop the site again
+    assert f.record("https://yields.example/", status=200, body=BODY, useful=False, fingerprint=BASE) is None
+
+
+@pytest.mark.parametrize("site", ["few.example", "empty.example"])
+def test_reopen_refuses_a_near_duplicate_stop_whose_pages_did_not_yield(dup_stopped, site):
+    call, f, home = dup_stopped
+    before = _state(f, home)
+    code, out = call("explore", "reopen", site)
+    assert code == 2 and "stopped for another reason" in out and "--list" in out
+    assert _state(f, home) == before

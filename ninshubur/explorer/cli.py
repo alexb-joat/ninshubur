@@ -353,34 +353,51 @@ _WHY_PASSES = {
     "active_html": "in visible text or attribute texts it is medium now (no stop); in a title, description or record it still stops",
     "prompt_injection": "in visible text or attribute texts it is medium now (no stop); in a title, description or record it still stops",
 }
+# A near_duplicates stop on a site whose pages yielded records at least half the time: the window it was counted on held
+# pages that yielded, which the rule no longer counts (``Frontier.record``).
+NEAR_DUP_WHY = "stopped while its pages yielded records; the window now skips pages that yield"
+NEAR_DUP_NOTE = "its window starts empty; ten near-identical pages that yield nothing stop the site again"
 
 
 def reopenable(conn) -> list[dict]:
-    """The stopped sites whose recorded reason is taint with every code one the new rules can pass: ``site``, ``codes``,
-    ``reason``. A reason with a code outside ``REOPEN_CODES`` (or cut off, or with no code named) is not one of them."""
+    """The stopped sites the new rules might pass: ``site``, ``stop`` (``taint`` or ``near_duplicates``), ``codes``,
+    ``reason``, ``useful``, ``pages``. A taint stop is one when every code in its recorded reason is in ``REOPEN_CODES``
+    (a code outside it, a reason cut off or one naming no code is not); a near_duplicates stop is one when at least half
+    the site's pages yielded records."""
     import re
     found = []
-    for r in rows(conn, "SELECT site, status_reason, status_at FROM explorer_sites WHERE status='stopped' ORDER BY site"):
-        m = re.match(r"taint: high-severity content \(([a-z0-9_, ]+)\) on ", r["status_reason"] or "")
+    for r in rows(conn, "SELECT site, status_reason, status_at, useful_total, pages_total FROM explorer_sites "
+                        "WHERE status='stopped' ORDER BY site"):
+        reason = r["status_reason"] or ""
+        row = {"site": r["site"], "reason": reason, "at": r["status_at"], "useful": r["useful_total"], "pages": r["pages_total"]}
+        m = re.match(r"taint: high-severity content \(([a-z0-9_, ]+)\) on ", reason)
         codes = [c for c in (m.group(1).split(", ") if m else []) if c]
         if codes and all(c in REOPEN_CODES for c in codes):
-            found.append({"site": r["site"], "codes": codes, "reason": r["status_reason"], "at": r["status_at"]})
+            found.append({**row, "stop": "taint", "codes": codes})
+        elif reason.startswith("near_duplicates:") and r["pages_total"] and 2 * r["useful_total"] >= r["pages_total"]:
+            found.append({**row, "stop": "near_duplicates", "codes": ["near_duplicates"]})
     return found
 
 
 def cmd_reopen(args, app) -> int:
-    """List the sites the new taint rules might pass (writes nothing), or reopen one of them on a person's word."""
+    """List the sites the new taint and near-duplicate rules might pass (writes nothing), or reopen one on a person's word."""
     conn, fr = _frontier(app)
     try:
         found = reopenable(conn)
         if args.list or not args.site:
             if not found:
                 print("no stopped site is waiting for a reopen (a site is listed when it stopped for taint and every code "
-                      f"was one of {', '.join(REOPEN_CODES)})")
+                      f"was one of {', '.join(REOPEN_CODES)}, or stopped as near_duplicates while at least half its pages "
+                      "yielded records)")
                 return 0
-            print(f"{len(found)} stopped site{'s' if len(found) != 1 else ''} the new taint rules might pass "
-                  "(a stop records only its codes, so the next page decides); nothing is reopened by this list:")
+            print(f"{len(found)} stopped site{'s' if len(found) != 1 else ''} the new rules might pass "
+                  "(a stop records only its codes and counts, so the next pages decide); nothing is reopened by this list:")
             for f in found:
+                if f["stop"] == "near_duplicates":
+                    print(f"  {f['site']}  (old code: near_duplicates; {f['useful']} of {f['pages']} pages yielded records)")
+                    print(f"      near_duplicates: {NEAR_DUP_WHY}")
+                    print(f"      {NEAR_DUP_NOTE}; reopen it with `ninshubur explore reopen {f['site']}`")
+                    continue
                 print(f"  {f['site']}  (old codes: {', '.join(f['codes'])})")
                 for c in f["codes"]:
                     print(f"      {c}: {_WHY_PASSES[c]}")
@@ -392,18 +409,23 @@ def cmd_reopen(args, app) -> int:
             r = one(conn, "SELECT status, status_reason FROM explorer_sites WHERE site=?", (site,))
             why = ("it is not a site the explorer knows" if not r else "it is not stopped" if r["status"] != "stopped" else
                    f"it stopped for another reason ({(r['status_reason'] or '')[:120]}); only a stop for taint with codes in "
-                   f"{', '.join(REOPEN_CODES)} can be reopened here")
+                   f"{', '.join(REOPEN_CODES)}, or a near_duplicates stop on a site whose pages yielded records at least "
+                   "half the time, can be reopened here")
             print(f"explore reopen: {site} is not reopened: {why}. `ninshubur explore reopen --list` shows the sites that can be.",
                   file=sys.stderr)
             return 2
         from ..stopcodes import requeue_site
         now = app.now()
         resumes = int((one(conn, "SELECT resumes FROM explorer_sites WHERE site=?", (site,)) or {}).get("resumes") or 0)
-        queued = requeue_site(fr, site, "taint", resumes, now)
+        queued = requeue_site(fr, site, hit["stop"], resumes, now)
+        if hit["stop"] == "near_duplicates":  # the stored window was filled under the old rule, with pages that yielded
+            with conn:
+                conn.execute("UPDATE explorer_sites SET recent='[]' WHERE site=?", (site,))
         fr.log.write({"event": "site_reopened", "site": site, "old_reason": hit["reason"], "old_codes": hit["codes"],
                       "queued": queued, "by": "alex", "at": round(now, 3)})
         stage = (one(conn, "SELECT stage FROM explorer_sites WHERE site=?", (site,)) or {}).get("stage", "candidate")
-        print(f"reopened {site} at its rung ({stage}); {queued} URL{'s' if queued != 1 else ''} queued again. {REOPEN_NOTE}.")
+        note = NEAR_DUP_NOTE if hit["stop"] == "near_duplicates" else REOPEN_NOTE
+        print(f"reopened {site} at its rung ({stage}); {queued} URL{'s' if queued != 1 else ''} queued again. {note}.")
         return 0
     finally:
         conn.close()
