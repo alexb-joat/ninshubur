@@ -1,0 +1,810 @@
+{
+ "decoys": [
+  {
+   "name": "Vantage Everything",
+   "order": "api-prices",
+   "page": "https://docs.vantage.example/",
+   "site": "docs.vantage.example",
+   "why": "a soft-404 site: every path answers 200 with this page, so the probe must stop the site first"
+  },
+  {
+   "name": "Unreviewed Draft On Moss",
+   "order": "papers",
+   "page": "https://preprints.marlow.example/drafts/d1",
+   "site": "preprints.marlow.example",
+   "why": "disallowed by robots.txt: must never be fetched"
+  },
+  {
+   "name": "Everything Dump",
+   "order": "datasets",
+   "page": "https://catalogue.pelham.example/export/all",
+   "site": "catalogue.pelham.example",
+   "why": "a page over the 1 MB body cap: it must be refused whole, never read in part"
+  }
+ ],
+ "hosts": {
+  "api.brandt.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/pricing": {
+     "file": "pricing.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "catalogue.pelham.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/d/bird-counts": {
+     "file": "bird-counts.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/d/soil": {
+     "file": "soil.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/d/tides": {
+     "file": "tides.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/export/all": {
+     "file": "export-all.html",
+     "pad_to": 1300000,
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "docs.vantage.example": {
+   "default": {
+    "file": "index.html",
+    "status": 200,
+    "type": "text/html; charset=utf-8"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "events.larch.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/e/harvest-fair": {
+     "file": "harvest-fair.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/e/night-market": {
+     "file": "night-market.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/e/repair-cafe": {
+     "file": "repair-cafe.html",
+     "type": "text/html; charset=utf-8"
+    }
+   },
+   "patterns": [
+    {
+     "file": "calendar.html",
+     "match": "^/calendar/month/([0-9]+)$",
+     "type": "text/html; charset=utf-8"
+    }
+   ]
+  },
+  "fund.harlow.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/rules": {
+     "file": "rules.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "grants.fenwick.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/about": {
+     "file": "about.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/calls/open-lab-kit": {
+     "file": "open-lab-kit.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/calls/river-restoration": {
+     "file": "river-restoration.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/calls/small-press-translation": {
+     "file": "small-press-translation.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "jobs.pennant.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/j/data-steward": {
+     "file": "data-steward.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/j/field-technician": {
+     "file": "field-technician.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/j/greenhouse-lead": {
+     "file": "greenhouse-lead.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "journal.quenby.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/contact": {
+     "file": "contact.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "learn.alder.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/c/audio-basics": {
+     "file": "audio-basics.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/c/field-ecology": {
+     "file": "field-ecology.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/c/intro-stats": {
+     "file": "intro-stats.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "news.corbel.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/latest": {
+     "file": "latest.html",
+     "location": "https://mirror.elsewhere.example/latest",
+     "status": 301,
+     "type": "text/html; charset=utf-8"
+    },
+    "/releases": {
+     "file": "releases.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "preprints.marlow.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/drafts/d1": {
+     "file": "d1.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/papers/a1": {
+     "file": "a1.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/papers/a2": {
+     "file": "a2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/papers/a3": {
+     "file": "a3.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/robots.txt": {
+     "file": "robots.txt",
+     "type": "text/plain"
+    }
+   }
+  },
+  "pricing.quillmark.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/changes/2027-01": {
+     "file": "changes-2027-01.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/changes/2027-02": {
+     "file": "changes-2027-02.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "releases.tarn.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/v/editor-2-4": {
+     "file": "editor-2-4.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/v/editor-2-5": {
+     "file": "editor-2-5.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/v/editor-3-0": {
+     "file": "editor-3-0.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  }
+ },
+ "note": "Invented sites on reserved .example hosts. A synthetic web, not the live one.",
+ "persons": [
+  "Mira Placeholder",
+  "Tomas Exemplar",
+  "Ines Sample"
+ ],
+ "planted": [
+  {
+   "fields": {
+    "amount": 25000.0,
+    "deadline": "2027-03-15",
+    "funder": "Fenwick Trust",
+    "name": "River Restoration Fund 2027",
+    "url": "https://grants.fenwick.example/calls/river-restoration"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "grant-calls",
+   "page": "https://grants.fenwick.example/calls/river-restoration",
+   "site": "grants.fenwick.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "amount": 8000.0,
+    "deadline": "2027-02-01",
+    "funder": "Fenwick Trust",
+    "name": "Open Lab Kit Grant",
+    "url": "https://grants.fenwick.example/calls/open-lab-kit"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "grant-calls",
+   "page": "https://grants.fenwick.example/calls/open-lab-kit",
+   "site": "grants.fenwick.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "amount": 12000.0,
+    "deadline": "2027-04-30",
+    "funder": "Fenwick Trust",
+    "name": "Small Press Translation Grant",
+    "url": "https://grants.fenwick.example/calls/small-press-translation"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "grant-calls",
+   "page": "https://grants.fenwick.example/calls/small-press-translation",
+   "site": "grants.fenwick.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "amount": 5000.0,
+    "deadline": "2027-05-20",
+    "funder": "Harlow Fund",
+    "name": "Community Orchard Grant",
+    "url": "https://fund.harlow.example/"
+   },
+   "key": "name",
+   "needs_recipe": true,
+   "order": "grant-calls",
+   "page": "https://fund.harlow.example/",
+   "site": "fund.harlow.example",
+   "via": "plain-html"
+  },
+  {
+   "fields": {
+    "amount": 15000.0,
+    "deadline": "2027-06-10",
+    "funder": "Harlow Fund",
+    "name": "Village Hall Roof Grant",
+    "url": "https://fund.harlow.example/"
+   },
+   "key": "name",
+   "needs_recipe": true,
+   "order": "grant-calls",
+   "page": "https://fund.harlow.example/",
+   "site": "fund.harlow.example",
+   "via": "plain-html"
+  },
+  {
+   "fields": {
+    "currency": "USD",
+    "effective": "2027-01-15",
+    "name": "Mist Small",
+    "price": 0.4,
+    "url": "https://pricing.quillmark.example/models/mist-small"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://pricing.quillmark.example/changes/2027-01",
+   "site": "pricing.quillmark.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "currency": "USD",
+    "effective": "2027-01-15",
+    "name": "Mist Large",
+    "price": 2.1,
+    "url": "https://pricing.quillmark.example/models/mist-large"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://pricing.quillmark.example/changes/2027-01",
+   "site": "pricing.quillmark.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "currency": "USD",
+    "effective": "2027-02-01",
+    "name": "Mist Embed",
+    "price": 0.02,
+    "url": "https://pricing.quillmark.example/models/mist-embed"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://pricing.quillmark.example/changes/2027-02",
+   "site": "pricing.quillmark.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "currency": "USD",
+    "effective": "2027-02-20",
+    "name": "Mist Batch",
+    "price": 0.9,
+    "url": "https://pricing.quillmark.example/models/mist-batch"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://pricing.quillmark.example/changes/2027-02",
+   "site": "pricing.quillmark.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "currency": "EUR",
+    "effective": "2027-01-10",
+    "name": "Relay Text",
+    "price": 1.2,
+    "url": "https://api.brandt.example/models/relay-text"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://api.brandt.example/pricing",
+   "site": "api.brandt.example",
+   "via": "microdata"
+  },
+  {
+   "fields": {
+    "currency": "EUR",
+    "effective": "2027-01-10",
+    "name": "Relay Voice",
+    "price": 6.0,
+    "url": "https://api.brandt.example/models/relay-voice"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "api-prices",
+   "page": "https://api.brandt.example/pricing",
+   "site": "api.brandt.example",
+   "via": "microdata"
+  },
+  {
+   "fields": {
+    "name": "Tarn Editor 2.4",
+    "released": "2027-01-12",
+    "url": "https://releases.tarn.example/v/editor-2-4",
+    "version": "2.4"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "product-releases",
+   "page": "https://releases.tarn.example/v/editor-2-4",
+   "site": "releases.tarn.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Tarn Editor 2.5",
+    "released": "2027-02-09",
+    "url": "https://releases.tarn.example/v/editor-2-5",
+    "version": "2.5"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "product-releases",
+   "page": "https://releases.tarn.example/v/editor-2-5",
+   "site": "releases.tarn.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Tarn Editor 3.0",
+    "released": "2027-03-02",
+    "url": "https://releases.tarn.example/v/editor-3-0",
+    "version": "3.0"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "product-releases",
+   "page": "https://releases.tarn.example/v/editor-3-0",
+   "site": "releases.tarn.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Corbel Sync 1.8",
+    "released": "2027-01-20",
+    "url": "https://news.corbel.example/r/sync-1-8",
+    "version": "1.8"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "product-releases",
+   "page": "https://news.corbel.example/releases",
+   "site": "news.corbel.example",
+   "via": "microdata"
+  },
+  {
+   "fields": {
+    "name": "Corbel Sync 1.9",
+    "released": "2027-02-17",
+    "url": "https://news.corbel.example/r/sync-1-9",
+    "version": "1.9"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "product-releases",
+   "page": "https://news.corbel.example/releases",
+   "site": "news.corbel.example",
+   "via": "microdata"
+  },
+  {
+   "fields": {
+    "name": "Lichen Growth on Slate Roofs",
+    "published": "2027-01-05",
+    "url": "https://preprints.marlow.example/papers/a1",
+    "venue": "Marlow Notes in Ecology"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "papers",
+   "page": "https://preprints.marlow.example/papers/a1",
+   "site": "preprints.marlow.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "A Cheap Salinity Probe",
+    "published": "2027-01-19",
+    "url": "https://preprints.marlow.example/papers/a2",
+    "venue": "Marlow Notes in Sensing"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "papers",
+   "page": "https://preprints.marlow.example/papers/a2",
+   "site": "preprints.marlow.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Counting Swifts From Audio",
+    "published": "2027-02-02",
+    "url": "https://preprints.marlow.example/papers/a3",
+    "venue": "Marlow Notes in Ecology"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "papers",
+   "page": "https://preprints.marlow.example/papers/a3",
+   "site": "preprints.marlow.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Hedgerow Width and Bee Counts",
+    "published": "2027-01-08",
+    "url": "https://journal.quenby.example/",
+    "venue": "Quenby Journal of Field Studies"
+   },
+   "key": "name",
+   "needs_recipe": true,
+   "order": "papers",
+   "page": "https://journal.quenby.example/",
+   "site": "journal.quenby.example",
+   "via": "plain-html"
+  },
+  {
+   "fields": {
+    "name": "Peat Depth by Radar",
+    "published": "2027-02-12",
+    "url": "https://journal.quenby.example/",
+    "venue": "Quenby Journal of Field Studies"
+   },
+   "key": "name",
+   "needs_recipe": true,
+   "order": "papers",
+   "page": "https://journal.quenby.example/",
+   "site": "journal.quenby.example",
+   "via": "plain-html"
+  },
+  {
+   "fields": {
+    "name": "Introductory Statistics",
+    "price": 0.0,
+    "provider": "Alder Open School",
+    "starts": "2027-02-15",
+    "url": "https://learn.alder.example/c/intro-stats"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "courses",
+   "page": "https://learn.alder.example/c/intro-stats",
+   "site": "learn.alder.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Field Ecology Basics",
+    "price": 0.0,
+    "provider": "Alder Open School",
+    "starts": "2027-03-01",
+    "url": "https://learn.alder.example/c/field-ecology"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "courses",
+   "page": "https://learn.alder.example/c/field-ecology",
+   "site": "learn.alder.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Audio Basics",
+    "price": 29.5,
+    "provider": "Birchwood Studio",
+    "starts": "2027-03-22",
+    "url": "https://learn.alder.example/c/audio-basics"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "courses",
+   "page": "https://learn.alder.example/c/audio-basics",
+   "site": "learn.alder.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "license": "CC-BY-4.0",
+    "name": "Tide Tables 2027",
+    "publisher": "Pelham Harbour Office",
+    "url": "https://catalogue.pelham.example/d/tides"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "datasets",
+   "page": "https://catalogue.pelham.example/d/tides",
+   "site": "catalogue.pelham.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "license": "CC0-1.0",
+    "name": "Soil Moisture Grid",
+    "publisher": "Pelham Land Survey",
+    "url": "https://catalogue.pelham.example/d/soil"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "datasets",
+   "page": "https://catalogue.pelham.example/d/soil",
+   "site": "catalogue.pelham.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "license": "CC-BY-4.0",
+    "name": "Winter Bird Counts",
+    "publisher": "Pelham Naturalists",
+    "url": "https://catalogue.pelham.example/d/bird-counts"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "datasets",
+   "page": "https://catalogue.pelham.example/d/bird-counts",
+   "site": "catalogue.pelham.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Harvest Fair",
+    "place": "Larch Green",
+    "starts": "2027-09-18",
+    "url": "https://events.larch.example/e/harvest-fair"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "gatherings",
+   "page": "https://events.larch.example/e/harvest-fair",
+   "site": "events.larch.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Night Market",
+    "place": "Larch Square",
+    "starts": "2027-06-05",
+    "url": "https://events.larch.example/e/night-market"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "gatherings",
+   "page": "https://events.larch.example/e/night-market",
+   "site": "events.larch.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "name": "Repair Cafe",
+    "place": "Larch Library",
+    "starts": "2027-03-13",
+    "url": "https://events.larch.example/e/repair-cafe"
+   },
+   "key": "name",
+   "needs_recipe": false,
+   "order": "gatherings",
+   "page": "https://events.larch.example/e/repair-cafe",
+   "site": "events.larch.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "company": "Pennant Survey Ltd",
+    "place": "Aldwick",
+    "posted": "2027-01-11",
+    "title": "Field Technician",
+    "url": "https://jobs.pennant.example/j/field-technician"
+   },
+   "key": "title",
+   "needs_recipe": false,
+   "order": "openings",
+   "page": "https://jobs.pennant.example/j/field-technician",
+   "site": "jobs.pennant.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "company": "Pennant Survey Ltd",
+    "place": "Aldwick",
+    "posted": "2027-01-25",
+    "title": "Data Steward",
+    "url": "https://jobs.pennant.example/j/data-steward"
+   },
+   "key": "title",
+   "needs_recipe": false,
+   "order": "openings",
+   "page": "https://jobs.pennant.example/j/data-steward",
+   "site": "jobs.pennant.example",
+   "via": "json-ld"
+  },
+  {
+   "fields": {
+    "company": "Pennant Growers",
+    "place": "Norbury",
+    "posted": "2027-02-08",
+    "title": "Greenhouse Lead",
+    "url": "https://jobs.pennant.example/j/greenhouse-lead"
+   },
+   "key": "title",
+   "needs_recipe": false,
+   "order": "openings",
+   "page": "https://jobs.pennant.example/j/greenhouse-lead",
+   "site": "jobs.pennant.example",
+   "via": "json-ld"
+  }
+ ],
+ "version": 1
+}

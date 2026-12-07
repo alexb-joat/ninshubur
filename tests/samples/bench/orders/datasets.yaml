@@ -1,0 +1,27 @@
+id: datasets
+title: Open datasets
+question: Which open datasets does the catalogue list, from whom, under what licence?
+state: draft
+fields:
+  name: {type: str, required: true}
+  publisher: {type: str}
+  license: {type: str}
+  url: {type: url, required: true}
+where:
+  sites: [catalogue.pelham.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [Dataset]
+    map:
+      name: name
+      publisher: publisher.name
+      license: license
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d

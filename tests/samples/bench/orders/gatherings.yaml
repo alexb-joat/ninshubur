@@ -1,0 +1,27 @@
+id: gatherings
+title: Local gatherings
+question: Which local events are coming up, where and when?
+state: draft
+fields:
+  name: {type: str, required: true}
+  starts: {type: date}
+  place: {type: str}
+  url: {type: url, required: true}
+where:
+  sites: [events.larch.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [Event]
+    map:
+      name: name
+      starts: startDate
+      place: location.name
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d

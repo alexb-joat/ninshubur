@@ -1,0 +1,31 @@
+id: openings
+title: Job openings
+question: Which jobs were posted, by whom and where?
+state: draft
+fields:
+  title: {type: str, required: true}
+  company: {type: str}
+  posted: {type: date}
+  place: {type: str}
+  contact: {type: str}
+  url: {type: url, required: true}
+where:
+  sites: [jobs.pennant.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [JobPosting]
+    map:
+      title: title
+      company: hiringOrganization.name
+      posted: datePosted
+      place: jobLocation.address.addressLocality
+      contact: hiringManager.name
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d

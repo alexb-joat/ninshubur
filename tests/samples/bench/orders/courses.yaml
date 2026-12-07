@@ -1,0 +1,29 @@
+id: courses
+title: Free courses
+question: Which courses start soon and what do they cost?
+state: draft
+fields:
+  name: {type: str, required: true}
+  provider: {type: str}
+  starts: {type: date}
+  price: {type: float}
+  url: {type: url, required: true}
+where:
+  sites: [learn.alder.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [Course]
+    map:
+      name: name
+      provider: provider.name
+      starts: hasCourseInstance.startDate
+      price: offers.price
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d

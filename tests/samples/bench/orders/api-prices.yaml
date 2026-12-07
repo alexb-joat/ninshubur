@@ -1,0 +1,29 @@
+id: api-prices
+title: API price changes
+question: Which API prices changed, to what, and from when?
+state: draft
+fields:
+  name: {type: str, required: true}
+  price: {type: float, required: true}
+  currency: {type: str}
+  effective: {type: date}
+  url: {type: url, required: true}
+where:
+  sites: [pricing.quillmark.example, api.brandt.example, docs.vantage.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [Offer]
+    map:
+      name: itemOffered.name
+      price: price
+      currency: priceCurrency
+      effective: validFrom
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d

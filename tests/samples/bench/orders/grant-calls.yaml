@@ -1,0 +1,29 @@
+id: grant-calls
+title: Open grant calls
+question: Which small public-interest grants are open for applications?
+state: draft
+fields:
+  name: {type: str, required: true}
+  funder: {type: str}
+  amount: {type: float}
+  deadline: {type: date}
+  url: {type: url, required: true}
+where:
+  sites: [grants.fenwick.example, fund.harlow.example]
+  search: []
+  sources: []
+how:
+  structured:
+    types: [MonetaryGrant]
+    map:
+      name: name
+      funder: funder.name
+      amount: amount.value
+      deadline: endDate
+      url: url
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 60
+  budget_share: 0.5
+  look_again: 7d
