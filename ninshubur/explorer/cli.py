@@ -6,7 +6,7 @@ import asyncio
 import functools
 import sys
 
-from ..db import rows
+from ..db import one, rows
 from . import store
 
 
@@ -345,6 +345,69 @@ def cmd_sites(args, app) -> int:
         conn.close()
 
 
+REOPEN_CODES = ("hidden_unicode", "active_html", "prompt_injection")
+REOPEN_NOTE = "the next page is scanned under the new rules; a high finding stops the site again"
+_WHY_PASSES = {
+    "hidden_unicode": "a lone zero-width space, byte order mark or word joiner is removed without a finding "
+                      "(four in a row, other hidden characters and tag characters outside the three flags still stop it)",
+    "active_html": "in visible text or attribute texts it is medium now (no stop); in a title, description or record it still stops",
+    "prompt_injection": "in visible text or attribute texts it is medium now (no stop); in a title, description or record it still stops",
+}
+
+
+def reopenable(conn) -> list[dict]:
+    """The stopped sites whose recorded reason is taint with every code one the new rules can pass: ``site``, ``codes``,
+    ``reason``. A reason with a code outside ``REOPEN_CODES`` (or cut off, or with no code named) is not one of them."""
+    import re
+    found = []
+    for r in rows(conn, "SELECT site, status_reason, status_at FROM explorer_sites WHERE status='stopped' ORDER BY site"):
+        m = re.match(r"taint: high-severity content \(([a-z0-9_, ]+)\) on ", r["status_reason"] or "")
+        codes = [c for c in (m.group(1).split(", ") if m else []) if c]
+        if codes and all(c in REOPEN_CODES for c in codes):
+            found.append({"site": r["site"], "codes": codes, "reason": r["status_reason"], "at": r["status_at"]})
+    return found
+
+
+def cmd_reopen(args, app) -> int:
+    """List the sites the new taint rules would pass (writes nothing), or reopen one of them on a person's word."""
+    conn, fr = _frontier(app)
+    try:
+        found = reopenable(conn)
+        if args.list or not args.site:
+            if not found:
+                print("no stopped site is waiting for a reopen (a site is listed when it stopped for taint and every code "
+                      f"was one of {', '.join(REOPEN_CODES)})")
+                return 0
+            print(f"{len(found)} stopped site{'s' if len(found) != 1 else ''} the new taint rules would pass; nothing is reopened by this list:")
+            for f in found:
+                print(f"  {f['site']}  (old codes: {', '.join(f['codes'])})")
+                for c in f["codes"]:
+                    print(f"      {c}: {_WHY_PASSES[c]}")
+                print(f"      {REOPEN_NOTE}; reopen it with `ninshubur explore reopen {f['site']}`")
+            return 0
+        site = args.site.strip().lower()
+        hit = next((f for f in found if f["site"] == site), None)
+        if hit is None:
+            r = one(conn, "SELECT status, status_reason FROM explorer_sites WHERE site=?", (site,))
+            why = ("it is not a site the explorer knows" if not r else "it is not stopped" if r["status"] != "stopped" else
+                   f"it stopped for another reason ({(r['status_reason'] or '')[:120]}); only a stop for taint with codes in "
+                   f"{', '.join(REOPEN_CODES)} can be reopened here")
+            print(f"explore reopen: {site} is not reopened: {why}. `ninshubur explore reopen --list` shows the sites that can be.",
+                  file=sys.stderr)
+            return 2
+        from ..stopcodes import requeue_site
+        now = app.now()
+        resumes = int((one(conn, "SELECT resumes FROM explorer_sites WHERE site=?", (site,)) or {}).get("resumes") or 0)
+        queued = requeue_site(fr, site, "taint", resumes, now)
+        fr.log.write({"event": "site_reopened", "site": site, "old_reason": hit["reason"], "old_codes": hit["codes"],
+                      "queued": queued, "by": "alex", "at": round(now, 3)})
+        stage = (one(conn, "SELECT stage FROM explorer_sites WHERE site=?", (site,)) or {}).get("stage", "candidate")
+        print(f"reopened {site} at its rung ({stage}); {queued} URL{'s' if queued != 1 else ''} queued again. {REOPEN_NOTE}.")
+        return 0
+    finally:
+        conn.close()
+
+
 def _stopped_line(app) -> str:
     from .. import control
     from .killswitch import read_stop
@@ -515,6 +578,10 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     si.add_argument("--stage", choices=("candidate", "probed", "trial", "admitted", "stopped"))
     si.add_argument("--limit", type=int, default=20, help="sites to list (default 20)")
     si.set_defaults(fn=cmd_sites)
+    ro = xs.add_parser("reopen", help="list the sites stopped for taint that the new rules would pass (--list), or reopen one")
+    ro.add_argument("site", nargs="?", help="the site to reopen (a site on the --list); without it, the list is shown")
+    ro.add_argument("--list", action="store_true", help="list those sites with their old codes; write nothing")
+    ro.set_defaults(fn=cmd_reopen, main_db=False)
     ib = xs.add_parser("inbox", help="main Ninshubur reads the explorer's handoff files now (held, Tier 3)")
     ib.add_argument("--dry-run", action="store_true", help="check and count the lines; store nothing")
     ib.set_defaults(fn=cmd_inbox)

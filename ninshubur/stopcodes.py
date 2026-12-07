@@ -74,7 +74,10 @@ _ROWS = (
     _s("resume_cap", "stopcodes", "a site was reopened up to its cap and stopped again for the same reason: Alex decides."),
     _s("ssrf_connect", "explorer/gate", "a site's name resolved to a private or reserved address at connect time."),
     _s("ssrf_redirect", "explorer/gate", "a redirect pointed at a private address or a port other than 443."),
-    _s("taint", "explorer/ladder", "a page carried high-severity content (injection, hidden text, a key); the site stops, its text is never kept."),
+    _s("taint", "explorer/ladder",
+       "a page carried high-severity content: hidden text, a login in a URL or mixed scripts anywhere on it, or a key, an "
+       "instruction or active HTML in a text the explorer keeps; the site stops, its text is never kept. The same words in "
+       "text it only scans are medium."),
     _s("cert_error", "explorer/ladder",
        "the certificate did not verify. A captive Wi-Fi page causes this too, but so does an interception; it is not told apart, so it stays."),
     _s("decompression_bomb", "explorer/ladder", "the answer expanded far past its size: an attack on the parser."),
@@ -127,7 +130,7 @@ _ROWS = (
 
 # The detectors' codes: a finding quarantines the item or the source. They are about what a page says, never about the network.
 _DETECTORS = (
-    "hidden_unicode", "prompt_injection", "active_html", "private_key", "api_key_like", "mixed_script", "url_ip_literal",
+    "hidden_unicode", "c1_control", "prompt_injection", "active_html", "private_key", "api_key_like", "mixed_script", "url_ip_literal",
     "url_punycode", "url_userinfo", "lookalike_host", "binary_magic", "depth_exceeded", "shell_fragment", "base64_run",
     "repetition", "item_explosion", "off_host_redirect", "content_type_mismatch",
 )
@@ -198,16 +201,23 @@ def resume_sites(fr, now: float | None = None) -> list[str]:
     return opened
 
 
-def _reopen(fr, site: str, row: Row, n: int, now: float) -> None:
+def requeue_site(fr, site: str, code: str, resumes: int, now: float) -> int:
+    """Open ``site`` again at the rung it stopped on and queue the URLs its stop dropped (and their candidate rows) again.
+    Returns how many URLs went back in the queue. The caller writes the log line that says who asked and why."""
     with fr.conn:
         fr.conn.execute("UPDATE explorer_sites SET status='open', status_reason=NULL, status_at=NULL, probe_misses=0, resumes=?, "
-                        "day=NULL, pages_day=0 WHERE site=?", (n + 1, site))
-        fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
-                        (site, f"site stopped: {row.code}%"))
+                        "day=NULL, pages_day=0 WHERE site=?", (resumes, site))
+        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
+                            (site, f"site stopped: {code}%")).rowcount
         if fr.conn.execute("SELECT 1 FROM sqlite_master WHERE name='explorer_candidates'").fetchone():
             fr.conn.execute("UPDATE explorer_candidates SET status='candidate', status_reason=?, status_at=? WHERE status='rejected' "
                             "AND id IN (SELECT candidate_id FROM explorer_frontier WHERE site=? AND status='queued' "
-                            "AND candidate_id IS NOT NULL)", (f"reopened after {row.code}", now, site))
+                            "AND candidate_id IS NOT NULL)", (f"reopened after {code}", now, site))
+    return n
+
+
+def _reopen(fr, site: str, row: Row, n: int, now: float) -> None:
+    requeue_site(fr, site, row.code, n + 1, now)
     fr.log.write({"event": "site_resumed", "site": site, "code": row.code, "resumes": n + 1, "at": round(now, 3)})
 
 
