@@ -198,16 +198,23 @@ def resume_sites(fr, now: float | None = None) -> list[str]:
     return opened
 
 
-def _reopen(fr, site: str, row: Row, n: int, now: float) -> None:
+def requeue_site(fr, site: str, code: str, resumes: int, now: float) -> int:
+    """Open ``site`` again at the rung it stopped on and queue the URLs its stop dropped (and their candidate rows) again.
+    Returns how many URLs went back in the queue. The caller writes the log line that says who asked and why."""
     with fr.conn:
         fr.conn.execute("UPDATE explorer_sites SET status='open', status_reason=NULL, status_at=NULL, probe_misses=0, resumes=?, "
-                        "day=NULL, pages_day=0 WHERE site=?", (n + 1, site))
-        fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
-                        (site, f"site stopped: {row.code}%"))
+                        "day=NULL, pages_day=0 WHERE site=?", (resumes, site))
+        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
+                            (site, f"site stopped: {code}%")).rowcount
         if fr.conn.execute("SELECT 1 FROM sqlite_master WHERE name='explorer_candidates'").fetchone():
             fr.conn.execute("UPDATE explorer_candidates SET status='candidate', status_reason=?, status_at=? WHERE status='rejected' "
                             "AND id IN (SELECT candidate_id FROM explorer_frontier WHERE site=? AND status='queued' "
-                            "AND candidate_id IS NOT NULL)", (f"reopened after {row.code}", now, site))
+                            "AND candidate_id IS NOT NULL)", (f"reopened after {code}", now, site))
+    return n
+
+
+def _reopen(fr, site: str, row: Row, n: int, now: float) -> None:
+    requeue_site(fr, site, row.code, n + 1, now)
     fr.log.write({"event": "site_resumed", "site": site, "code": row.code, "resumes": n + 1, "at": round(now, 3)})
 
 

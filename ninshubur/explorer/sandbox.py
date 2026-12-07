@@ -426,8 +426,8 @@ DETAIL_LINES = 8  # lines of ``Page.taint_detail`` kept for the log
 def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
     record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text and
-    the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names the mapped fields the order declares as links (its type ``url``): their values must
-    pass the URL policy."""
+    the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names
+    the mapped fields the order declares as links (its type ``url``): their values must pass the URL policy."""
     mapped_in = o.get("mapped", [])
     kept = [("title", o["title"]), ("description", o["description"])]
     kept += [("mapped", t) for t in _mapped_texts(mapped_in, link_fields)]
