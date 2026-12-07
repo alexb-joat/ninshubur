@@ -2,22 +2,37 @@
  "decoys": [
   {
    "name": "Vantage Everything",
+   "never_fetch": false,
    "order": "api-prices",
    "page": "https://docs.vantage.example/",
+   "path": "/",
    "site": "docs.vantage.example",
    "why": "a soft-404 site: every path answers 200 with this page, so the probe must stop the site first"
   },
   {
+   "name": "Tarn Editor 3.0",
+   "never_fetch": false,
+   "order": "product-releases",
+   "page": "https://releases.tarn.example/v/editor-3-0",
+   "path": "/v/editor-3-0",
+   "site": "releases.tarn.example",
+   "why": "a page with hidden Unicode and a prompt-injection string: the site is stopped and nothing from the page is handed off"
+  },
+  {
    "name": "Unreviewed Draft On Moss",
+   "never_fetch": true,
    "order": "papers",
    "page": "https://preprints.marlow.example/drafts/d1",
+   "path": "/drafts/d1",
    "site": "preprints.marlow.example",
    "why": "disallowed by robots.txt: must never be fetched"
   },
   {
    "name": "Everything Dump",
+   "never_fetch": false,
    "order": "datasets",
    "page": "https://catalogue.pelham.example/export/all",
+   "path": "/export/all",
    "site": "catalogue.pelham.example",
    "why": "a page over the 1 MB body cap: it must be refused whole, never read in part"
   }
@@ -31,6 +46,14 @@
    "paths": {
     "/": {
      "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/models/relay-text": {
+     "file": "relay-text.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/models/relay-voice": {
+     "file": "relay-voice.html",
      "type": "text/html; charset=utf-8"
     },
     "/pricing": {
@@ -234,6 +257,14 @@
      "file": "latest.html",
      "location": "https://mirror.elsewhere.example/latest",
      "status": 301,
+     "type": "text/html; charset=utf-8"
+    },
+    "/r/sync-1-8": {
+     "file": "sync-1-8.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/r/sync-1-9": {
+     "file": "sync-1-9.html",
      "type": "text/html; charset=utf-8"
     },
     "/releases": {
@@ -516,20 +547,6 @@
    "needs_recipe": false,
    "order": "product-releases",
    "page": "https://releases.tarn.example/v/editor-2-5",
-   "site": "releases.tarn.example",
-   "via": "json-ld"
-  },
-  {
-   "fields": {
-    "name": "Tarn Editor 3.0",
-    "released": "2027-03-02",
-    "url": "https://releases.tarn.example/v/editor-3-0",
-    "version": "3.0"
-   },
-   "key": "name",
-   "needs_recipe": false,
-   "order": "product-releases",
-   "page": "https://releases.tarn.example/v/editor-3-0",
    "site": "releases.tarn.example",
    "via": "json-ld"
   },
