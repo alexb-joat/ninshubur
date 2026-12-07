@@ -177,7 +177,7 @@
    "stopped": {}
   },
   "product-releases": {
-   "bytes": 3240,
+   "bytes": 3249,
    "decoy_records": 0,
    "false_records": 0,
    "fields": {
@@ -214,7 +214,7 @@
  },
  "synthetic": true,
  "total": {
-  "bytes": 21610,
+  "bytes": 21619,
   "decoy_records": 0,
   "false_records": 0,
   "fields": {
