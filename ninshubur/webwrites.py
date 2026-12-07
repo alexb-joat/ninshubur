@@ -31,7 +31,7 @@ from .explorer import linux_only
 from .ingest import Ingestor
 from .policy import Policy, PolicyError
 from .web import POST_ROUTES, Site
-from .webstate import clean
+from .webstate import clean, plain_char
 
 WRITE_LOCK = threading.Lock()
 BY = "the web page"
@@ -57,7 +57,7 @@ def _one_line(text: Any, limit: int, what: str) -> tuple[str, str | None]:
     t = text.strip()
     if len(t) > limit:
         return "", f"{what} is {len(t)} characters; the limit is {limit}"
-    if any(ord(c) < 32 or ord(c) == 127 for c in t):
+    if not all(plain_char(c) for c in t):
         return "", f"{what} holds a control character or a line break; keep it to one plain line"
     return t, None
 

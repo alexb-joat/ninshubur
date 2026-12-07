@@ -75,7 +75,7 @@ def origin_of(url: str) -> str | None:
     host = sp.hostname or ""
     if sp.scheme not in ("http", "https") or not host or ":" in host or sp.username or sp.password:
         return None
-    if not all(c.isalnum() or c in ".-" for c in host):
+    if not all((c.isascii() and c.isalnum()) or c in ".-" for c in host):  # a header is latin-1: "日本" would fail every answer
         return None
     return f"{sp.scheme}://{host}" + (f":{port}" if port else "")
 
@@ -116,11 +116,25 @@ def theme_of(query: str) -> str:
     return t if t in ("light", "dark") else ""
 
 
+def _finite(obj):
+    """``obj`` with every NaN and infinity replaced by None."""
+    if isinstance(obj, float):
+        return obj if obj - obj == 0 else None
+    if isinstance(obj, dict):
+        return {k: _finite(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_finite(v) for v in obj]
+    return obj
+
+
 def json_bytes(obj) -> bytes:
     """JSON that stays JSON wherever it ends up: ``<``, ``>`` and ``&`` are written as escapes, so a crawled ``<script>``
     is never a tag even to a reader that wrongly treats the answer as HTML."""
-    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
-    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8")
+    try:
+        s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except ValueError:  # NaN or an infinity is not JSON: a browser's JSON.parse refuses the whole answer
+        s = json.dumps(_finite(obj), ensure_ascii=False, separators=(",", ":"))
+    return s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026").encode("utf-8", "replace")
 
 
 def read_state(home: Path, now: float) -> dict:
@@ -184,6 +198,13 @@ class Site(ThreadingHTTPServer):
         pkg = resources.files("ninshubur").joinpath("static")
         self.index = pkg.joinpath("index.html").read_text(encoding="utf-8")
         self.files = {path: (pkg.joinpath(name).read_bytes(), ctype) for path, (name, ctype) in STATIC.items()}
+
+    def handle_error(self, request, client_address) -> None:
+        """A client that left (reset, broken pipe, a stalled read that timed out) is not an error of this page: the standard
+        server prints a traceback for it, and a page left open in a browser tab produces thousands. Anything else still prints."""
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
     def healthz(self) -> dict:
         """The ``state``, ``since`` and ``why`` of ``/healthz``. A health check that cannot run is reported, not hidden."""
@@ -306,11 +327,11 @@ class _Handler(BaseHTTPRequestHandler):
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
             return self._json({"error": "send JSON"}, HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit() or int(length) > MAX_POST:
+        if not (length.isascii() and length.isdigit()) or int(length) > MAX_POST:  # "²".isdigit() is True and int("²") raises
             return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         try:
             body = json.loads(self.rfile.read(int(length)) or b"{}")
-        except ValueError:
+        except (ValueError, RecursionError):  # a deeply nested body is not JSON this page will read
             return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
         route = POST_ROUTES.get(urlsplit(self.path).path)
         if route is None or not isinstance(body, dict):
