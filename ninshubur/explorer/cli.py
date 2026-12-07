@@ -369,7 +369,7 @@ def reopenable(conn) -> list[dict]:
 
 
 def cmd_reopen(args, app) -> int:
-    """List the sites the new taint rules would pass (writes nothing), or reopen one of them on a person's word."""
+    """List the sites the new taint rules might pass (writes nothing), or reopen one of them on a person's word."""
     conn, fr = _frontier(app)
     try:
         found = reopenable(conn)
@@ -378,7 +378,8 @@ def cmd_reopen(args, app) -> int:
                 print("no stopped site is waiting for a reopen (a site is listed when it stopped for taint and every code "
                       f"was one of {', '.join(REOPEN_CODES)})")
                 return 0
-            print(f"{len(found)} stopped site{'s' if len(found) != 1 else ''} the new taint rules would pass; nothing is reopened by this list:")
+            print(f"{len(found)} stopped site{'s' if len(found) != 1 else ''} the new taint rules might pass "
+                  "(a stop records only its codes, so the next page decides); nothing is reopened by this list:")
             for f in found:
                 print(f"  {f['site']}  (old codes: {', '.join(f['codes'])})")
                 for c in f["codes"]:
@@ -578,7 +579,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     si.add_argument("--stage", choices=("candidate", "probed", "trial", "admitted", "stopped"))
     si.add_argument("--limit", type=int, default=20, help="sites to list (default 20)")
     si.set_defaults(fn=cmd_sites)
-    ro = xs.add_parser("reopen", help="list the sites stopped for taint that the new rules would pass (--list), or reopen one")
+    ro = xs.add_parser("reopen", help="list the sites stopped for taint that the new rules might pass (--list), or reopen one")
     ro.add_argument("site", nargs="?", help="the site to reopen (a site on the --list); without it, the list is shown")
     ro.add_argument("--list", action="store_true", help="list those sites with their old codes; write nothing")
     ro.set_defaults(fn=cmd_reopen, main_db=False)

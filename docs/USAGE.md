@@ -595,7 +595,7 @@ ninshubur explore run                      # one cycle: probe, fetch, parse in t
 ninshubur explore sites --stage trial      # sites on a rung, with their counts
 ninshubur explore status                   # stopped or running, sandbox, bytes, tripwire, disk, ladder, hand-off
 ninshubur explore stop --reason "odd"      # the kill switch; `explore resume` undoes it and says why it was set
-ninshubur explore reopen --list            # sites stopped for taint that the current rules would pass (writes nothing)
+ninshubur explore reopen --list            # sites stopped for taint that the current rules might pass (writes nothing)
 ninshubur explore inbox --dry-run          # what main Ninshubur would take from the hand-off
 deploy/linux/install-explorer.sh --print   # the hourly systemd timer; drop --print to install, --remove to undo
 deploy/linux/install-explorer.sh --check   # `explore check` under the timer's own limits; installs nothing
