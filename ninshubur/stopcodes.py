@@ -127,7 +127,7 @@ _ROWS = (
 
 # The detectors' codes: a finding quarantines the item or the source. They are about what a page says, never about the network.
 _DETECTORS = (
-    "hidden_unicode", "prompt_injection", "active_html", "private_key", "api_key_like", "mixed_script", "url_ip_literal",
+    "hidden_unicode", "c1_control", "prompt_injection", "active_html", "private_key", "api_key_like", "mixed_script", "url_ip_literal",
     "url_punycode", "url_userinfo", "lookalike_host", "binary_magic", "depth_exceeded", "shell_fragment", "base64_run",
     "repetition", "item_explosion", "off_host_redirect", "content_type_mismatch",
 )

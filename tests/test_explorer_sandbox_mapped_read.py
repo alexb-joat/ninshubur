@@ -55,7 +55,7 @@ def test_an_instruction_planted_in_a_mapped_value_drops_the_records(value):
 
 
 def test_hidden_unicode_in_a_mapped_value_is_found_on_the_raw_string():
-    p = read_page(answer([{"name": "Py​Conf"}]))
+    p = read_page(answer([{"name": "Py​​​​Conf"}]))
     assert p.taint == "high" and p.mapped == []
 
 

@@ -135,7 +135,7 @@ def test_injection_in_hidden_channels_taints_the_page_and_drops_its_records(wher
 
 
 def test_hidden_unicode_in_a_title_taints_and_clean_pages_are_useful():
-    o = extract(page(ld({"@type": "Event", "name": "Py​Conf", "startDate": "2027-01-01"})), BASE, "text/html")
+    o = extract(page(ld({"@type": "Event", "name": "Py​​​​Conf", "startDate": "2027-01-01"})), BASE, "text/html")
     assert read_page(o).taint == "high"
     p = read_page(good())
     assert p.taint is None and p.useful and p.records[0]["name"] == "E"
