@@ -12,6 +12,7 @@ Where the numbers come from, all read-only:
 * **requests and losses**: rows of ``fetches`` (the explorer's own database and the main one). A request is lost when it
   has an ``error`` (a refusal or detector code, or an exception class) or an HTTP status of 400 or more; the cause is
   that code, named by ``stopcodes`` where the table has it;
+  the explorer's soft-404 probes (``PROBE_PATH``) are not requests: they are counted on their own line, ``probes``, and cost no pages;
 * **bytes** against the explorer's ``daily_bytes`` budget, **pages** against the timer's ceiling (``PAGES_PER_RUN`` a
   run, one run an hour);
 * **uptime**: ``uptime.py``, from the heartbeats; a day's uptime also counts the cycles missed between the last beat
