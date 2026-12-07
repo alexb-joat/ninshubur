@@ -60,5 +60,6 @@ def add_parsers(sub) -> None:
     ck.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"the seed the sheet was made with (default {DEFAULT_SEED})")
     ck.add_argument("--json", action="store_true", help="print JSON instead of the table")
     ck.set_defaults(fn=cmd_check, main_db=False)
-    from . import build
+    from . import build, evalx
     build.add_parsers(gs)
+    evalx.add_parsers(sub)

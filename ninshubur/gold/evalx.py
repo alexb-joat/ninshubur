@@ -1,0 +1,127 @@
+"""``ninshubur eval-extract``: score the baseline extractor against the API values, offline.
+
+It reads ``pairs.jsonl`` and the page snapshots ``gold build`` stored, runs ``extract.extract`` on each page, and compares
+every answer with the pair's API value after ``audit.normalise`` (the same comparison the blind check uses). Per source and
+field it prints: n (records whose page loaded), agreement with a Wilson 95% interval, the same for the records where the API
+has a value (an empty field that both leave empty is an agreement, and says little), and how many answers the extractor
+found at all. Records whose page did not load are left out of n and counted by reason. Every disagreement goes to a file.
+
+Reads files, sends nothing, and prints the same text every time it is run on the same files: sorted rows, no clock, no
+paths beyond the ones given. The disagreements file may hold page and API values (job boards included): it stays local.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+from ..stats import wilson
+from . import audit as A
+from .build import read_pairs, snapshot_path
+from .extract import extract
+from .fields import FIELDS
+
+DISAGREEMENTS = "eval-extract-disagreements.jsonl"
+
+
+def _ci(k: int, n: int) -> tuple[str, str]:
+    if not n:
+        return "—", "—"
+    lo, hi = wilson(k, n)
+    return f"{k / n:.0%}", f"{lo:.0%}–{hi:.0%}"
+
+
+def evaluate(pairs: list[dict], folder: Path) -> dict:
+    """Score every pair whose page is on disk. Returns the table rows, the not-loaded counts and the disagreements."""
+    stats: dict[tuple[str, str], dict] = {}
+    not_loaded: dict[str, Counter] = {}
+    loaded: Counter = Counter()
+    disagreements: list[dict] = []
+    for p in sorted(pairs, key=lambda d: (d["source"], d["id"])):
+        src = p["source"]
+        if src not in FIELDS:
+            not_loaded.setdefault(src, Counter())["no fields declared"] += 1
+            continue
+        path = snapshot_path(folder, p["sha256"]) if p.get("sha256") else None
+        if path is None or not path.exists():
+            why = p.get("error") or ("page file missing" if p.get("sha256") else "no page")
+            not_loaded.setdefault(src, Counter())[why.split(" (")[0]] += 1
+            continue
+        loaded[src] += 1
+        hits = extract(path.read_bytes(), FIELDS[src])
+        for f in FIELDS[src]:
+            h = hits[f.name]
+            api = str(p["api"].get(f.name, "") or "")
+            st = stats.setdefault((src, f.name), {"n": 0, "k": 0, "with_api": 0, "k_with_api": 0, "found": 0})
+            agree = A.normalise(f.kind, h.value) == A.normalise(f.kind, api)
+            st["n"] += 1
+            st["k"] += agree
+            st["found"] += bool(h.value)
+            if api.strip():
+                st["with_api"] += 1
+                st["k_with_api"] += agree
+            if not agree:
+                disagreements.append({"source": src, "id": p["id"], "url": p["url"], "field": f.name, "via": h.via or "-",
+                                      "page_answer": h.value or "(nothing found)", "api": api or "(none)"})
+    seen = set(loaded) | set(not_loaded)
+    for src in FIELDS:
+        if src in seen:
+            for f in FIELDS[src]:
+                stats.setdefault((src, f.name), {"n": 0, "k": 0, "with_api": 0, "k_with_api": 0, "found": 0})
+    rows = [{"source": s, "field": fld, **v} for (s, fld), v in sorted(stats.items())]
+    return {"pairs": len(pairs), "loaded": dict(sorted(loaded.items())),
+            "not_loaded": {s: dict(sorted(c.items())) for s, c in sorted(not_loaded.items())},
+            "rows": rows, "disagreements": disagreements}
+
+
+def format_table(r: dict) -> str:
+    nl = sum(sum(c.values()) for c in r["not_loaded"].values())
+    lines = [f"{r['pairs']} pairs: {sum(r['loaded'].values())} pages loaded and scored, {nl} not loaded (left out of n)"]
+    for s, c in r["not_loaded"].items():
+        lines.append(f"  not loaded, {s}: " + "; ".join(f"{why} x{n}" for why, n in c.items()))
+    lines += ["", f"{'source':<11} {'field':<18} {'n':>4} {'agree':>6} {'95% interval':>11}   {'API has':>7} {'agree':>6} "
+                  f"{'95% interval':>11}  {'found':>5}"]
+    for x in r["rows"]:
+        a, ci = _ci(x["k"], x["n"])
+        a2, ci2 = _ci(x["k_with_api"], x["with_api"])
+        lines.append(f"{x['source']:<11} {x['field']:<18} {x['n']:>4} {a:>6} {ci:>11}   {x['with_api']:>7} {a2:>6} "
+                     f"{ci2:>11}  {x['found']:>5}")
+    lines += ["", "agree = the extractor's answer equals the API value after normalising (nothing found equals an empty API value);",
+              "API has = only records where the API has a value; found = records where the extractor found something."]
+    return "\n".join(lines)
+
+
+def cmd_eval_extract(args, app) -> int:
+    pairs_file = Path(args.pairs)
+    try:
+        pairs = read_pairs(pairs_file)
+    except (OSError, ValueError) as e:
+        print(f"eval-extract: {e}", file=sys.stderr)
+        return 2
+    if not pairs:
+        print(f"eval-extract: {pairs_file} has no pairs; run `ninshubur gold build --sample FILE` first", file=sys.stderr)
+        return 2
+    folder = pairs_file.resolve().parent
+    r = evaluate(pairs, folder)
+    if args.json:
+        print(json.dumps({k: v for k, v in r.items() if k != "disagreements"}, indent=2, ensure_ascii=False, sort_keys=True))
+    else:
+        print(format_table(r))
+    if not args.no_save:
+        out = Path(args.disagreements) if args.disagreements else folder / DISAGREEMENTS
+        out.write_text("".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]),
+                       encoding="utf-8")
+        print(f"{len(r['disagreements'])} disagreements written to {out}", file=sys.stderr)
+    return 0
+
+
+def add_parsers(sub) -> None:
+    ev = sub.add_parser("eval-extract", help="score the baseline extractor against a gold set's API values "
+                                             "(offline; agreement with 95%% intervals)")
+    ev.add_argument("--pairs", required=True, metavar="FILE",
+                    help="the pairs.jsonl `gold build` wrote (page snapshots are read from pages/ beside it)")
+    ev.add_argument("--disagreements", metavar="FILE", help=f"where the disagreements go (default: {DISAGREEMENTS} beside the pairs)")
+    ev.add_argument("--no-save", action="store_true", help="print only; write no disagreements file")
+    ev.add_argument("--json", action="store_true", help="print the table as JSON")
+    ev.set_defaults(fn=cmd_eval_extract, main_db=False)
