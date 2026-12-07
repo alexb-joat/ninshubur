@@ -160,7 +160,7 @@ The table (waits and caps are what `ninshubur/stopcodes.py` holds; `tests/test_s
 | `tripwire_unreadable` | environment | the explorer's log could not be read, so the tripwire cannot count and the run is refused; a read error is the disk's, and fails closed. | 1 h | 6 |
 | `stopcodes` | safety | an environment code reached its cap of tries in a row and wrote the STOP file; Alex looks first. | never | never resumes |
 | `soft_404` | safety | a random path answered like a page: the site answers anything, so none of its pages mean anything. | never | never resumes |
-| `near_duplicates` | safety | most of its recent pages are near-identical: a generated maze or a tarpit. | never | never resumes |
+| `near_duplicates` | safety | most of its recent pages that yielded nothing are near-identical: a generated maze or a tarpit. | never | never resumes |
 | `parked` | safety | a parked or for-sale lander, nothing to read. | never | never resumes |
 | `no_yield` | safety | 30 pages with nothing useful in them. | never | never resumes |
 | `probe_no_answer` | environment | three probes got no answer: the site was down, or this machine could not reach it (a failed lookup, a robots.txt that did not answer). It is reopened after 1, 3, then 7 days, only when the cause was a transport fault; a refusal (robots disallow, a denied address) never is. | 1 d, 3 d, 7 d | 3 |
