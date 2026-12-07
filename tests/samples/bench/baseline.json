@@ -1,0 +1,252 @@
+{
+ "orders": {
+  "api-prices": {
+   "bytes": 3845,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 30,
+    "missing": 0,
+    "right": 30
+   },
+   "forbidden_requests": 0,
+   "found": 6,
+   "held": {
+    "soft_404": 1
+   },
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 7,
+   "pages_without_records": 4,
+   "person_values": 0,
+   "planted": 6,
+   "requests": 7,
+   "stopped": {
+    "soft_404": 1
+   }
+  },
+  "courses": {
+   "bytes": 2204,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 15,
+    "missing": 0,
+    "right": 15
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 4,
+   "pages_without_records": 1,
+   "person_values": 0,
+   "planted": 3,
+   "requests": 4,
+   "stopped": {}
+  },
+  "datasets": {
+   "bytes": 1764,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 12,
+    "missing": 0,
+    "right": 12
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {
+    "body_too_large": 1
+   },
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 5,
+   "pages_without_records": 1,
+   "person_values": 0,
+   "planted": 3,
+   "requests": 5,
+   "stopped": {
+    "body_too_large": 1
+   }
+  },
+  "gatherings": {
+   "bytes": 2474,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 12,
+    "missing": 0,
+    "right": 12
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 7,
+   "pages_without_records": 4,
+   "person_values": 0,
+   "planted": 3,
+   "requests": 7,
+   "stopped": {}
+  },
+  "grant-calls": {
+   "bytes": 3090,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 15,
+    "missing": 0,
+    "right": 15
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 2
+   },
+   "pages": 7,
+   "pages_without_records": 4,
+   "person_values": 0,
+   "planted": 5,
+   "requests": 7,
+   "stopped": {}
+  },
+  "openings": {
+   "bytes": 2386,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 15,
+    "missing": 0,
+    "right": 15
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 4,
+   "pages_without_records": 1,
+   "person_values": 0,
+   "planted": 3,
+   "requests": 4,
+   "stopped": {}
+  },
+  "papers": {
+   "bytes": 2607,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 12,
+    "missing": 0,
+    "right": 12
+   },
+   "forbidden_requests": 0,
+   "found": 3,
+   "held": {},
+   "lost": {},
+   "needs_recipe": {
+    "found": 0,
+    "planted": 2
+   },
+   "pages": 6,
+   "pages_without_records": 3,
+   "person_values": 0,
+   "planted": 5,
+   "requests": 6,
+   "stopped": {}
+  },
+  "product-releases": {
+   "bytes": 3240,
+   "decoy_records": 0,
+   "false_records": 0,
+   "fields": {
+    "extracted": 16,
+    "missing": 0,
+    "right": 16
+   },
+   "forbidden_requests": 0,
+   "found": 4,
+   "held": {},
+   "lost": {
+    "off_host_redirect": 1
+   },
+   "needs_recipe": {
+    "found": 0,
+    "planted": 0
+   },
+   "pages": 8,
+   "pages_without_records": 4,
+   "person_values": 0,
+   "planted": 4,
+   "requests": 9,
+   "stopped": {
+    "taint": 1
+   }
+  }
+ },
+ "run": {
+  "cycles": 12,
+  "days": 3,
+  "hosts": 13,
+  "orders": 8,
+  "stopped": ""
+ },
+ "synthetic": true,
+ "total": {
+  "bytes": 21610,
+  "decoy_records": 0,
+  "false_records": 0,
+  "fields": {
+   "extracted": 127,
+   "missing": 0,
+   "right": 127
+  },
+  "forbidden_requests": 0,
+  "found": 28,
+  "held": {
+   "probe_no_answer": 1,
+   "soft_404": 1
+  },
+  "lost": {
+   "body_too_large": 1,
+   "off_host_redirect": 1
+  },
+  "needs_recipe": {
+   "found": 0,
+   "planted": 4
+  },
+  "pages": 48,
+  "pages_without_records": 22,
+  "person_values": 0,
+  "planted": 32,
+  "requests": 49,
+  "stopped": {
+   "body_too_large": 1,
+   "probe_no_answer": 1,
+   "soft_404": 1,
+   "taint": 1
+  }
+ },
+ "version": 1
+}

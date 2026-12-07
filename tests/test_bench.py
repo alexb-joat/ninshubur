@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import socket
 from pathlib import Path
 
@@ -155,4 +156,116 @@ def test_the_sample_folder_names_no_topic_in_the_bench_code():
     code = Path(bench.__file__).read_text().lower()
     for word in ("grant", "price", "pricing", "release", "paper", "course", "dataset", "gathering", "opening", "job", "hiring", "event"):
         assert word not in code, word
+
+
+# -- baseline and --against ------------------------------------------------------------------------------------------------------
+def scope(**kw) -> dict:
+    s = {"planted": 10, "found": 8, "needs_recipe": {"planted": 2, "found": 0}, "fields": {"extracted": 40, "right": 40, "missing": 0},
+         "false_records": 0, "decoy_records": 0, "person_values": 0, "forbidden_requests": 0,
+         "pages": 20, "pages_without_records": 5, "bytes": 1000, "requests": 22, "lost": {}, "held": {}, "stopped": {}}
+    s.update(kw)
+    return s
+
+
+def run_of(**kw) -> dict:
+    return {"version": 1, "synthetic": True, "run": {}, "orders": {"one": scope(**kw)}, "total": scope(**kw)}
+
+
+@pytest.mark.parametrize("change,says", [
+    ({"found": 7}, "recall (total): 8/10 (80%) -> 7/10 (70%)"),
+    ({"fields": {"extracted": 40, "right": 39, "missing": 0}}, "fields right (total): 40/40 (100%) -> 39/40 (98%)"),
+    ({"fields": {"extracted": 40, "right": 40, "missing": 2}}, "fields missing (total): 0 -> 2"),
+    ({"false_records": 1}, "records not planted (total): 0 -> 1"),
+    ({"decoy_records": 1}, "decoy records (total): 0 -> 1"),
+    ({"person_values": 1}, "records with a person's name (total): 0 -> 1"),
+    ({"forbidden_requests": 1}, "requests to pages robots.txt closes (total): 0 -> 1"),
+    ({"pages": 21}, "pages per record found (total): 2.50 (20/8) -> 2.62 (21/8)"),
+    ({"lost": {"http_404": 1}}, "requests lost, http_404 (total): 0 -> 1"),
+    ({"held": {"soft_404": 2}}, "URLs held, soft_404 (total): 0 -> 2"),
+    ({"stopped": {"taint": 1}}, "sites stopped, taint (total): 0 -> 1"),
+])
+def test_each_score_that_gets_worse_is_named(change, says):
+    changes = bench.compare(run_of(**change), run_of())
+    assert [c.text() for c in changes if c.worse][0] == says
+    assert any(c.worse and c.score.endswith("(one)") for c in changes), "the order's own score is named too"
+    assert bench.verdict(changes)[0] == f"worse: {says}"
+
+
+@pytest.mark.parametrize("change", [
+    {"found": 9}, {"fields": {"extracted": 40, "right": 40, "missing": 0}}, {"pages": 19}, {"pages_without_records": 9}, {"bytes": 1}, {"requests": 1},
+])
+def test_a_score_that_gets_better_or_is_only_a_cost_is_not_worse(change):
+    changes = bench.compare(run_of(**change), run_of())
+    assert not any(c.worse for c in changes)
+    assert bench.verdict(changes)[0] == "no score worse"
+
+
+def test_the_same_run_has_no_change_at_all():
+    assert bench.compare(run_of(lost={"http_404": 3}), run_of(lost={"http_404": 3})) == []
+    assert bench.verdict([]) == ["no score worse"]
+
+
+def test_nothing_found_for_pages_spent_is_worse_than_a_record_per_page():
+    assert any(c.worse for c in bench.compare(run_of(found=0), run_of()))
+    assert not any(c.worse and c.score.startswith("pages per record") for c in bench.compare(run_of(), run_of(found=0)))
+
+
+def test_an_order_in_only_one_run_is_left_out_of_the_comparison_and_the_total_still_counts():
+    new, old = run_of(), run_of()
+    new["orders"]["extra"] = scope(found=1)
+    assert bench.compare(new, old) == []
+
+
+def test_against_a_file_that_is_no_run_exits_2_without_running(tmp_path):
+    for text in ("", "{}", '{"version": 2, "total": {}, "orders": {}}', "[1]"):
+        f = tmp_path / "x.json"
+        f.write_text(text)
+        rc, out, err = once(against=str(f))
+        assert (rc, out) == (2, "") and "is not a run written by `ninshubur bench --json`" in err
+    rc, _, err = once(against=str(tmp_path / "missing.json"))
+    assert rc == 2 and "missing.json" in err
+
+
+def test_the_recorded_baseline_is_a_run_of_these_samples():
+    base = json.loads((SAMPLES / bench.BASELINE).read_text())
+    manifest = json.loads((SAMPLES / "manifest.json").read_text())
+    assert base["version"] == 1 and base["total"]["planted"] == len(manifest["planted"])
+    assert set(base["orders"]) == {p.stem for p in (SAMPLES / "orders").glob("*.yaml")}
+    assert base == json.loads(json.dumps(base, sort_keys=True)) and "at" not in base and "seconds" not in json.dumps(base)
+
+
+@needs_bwrap
+def test_against_a_run_of_the_same_checkout_prints_no_score_worse_and_exits_0(first, tmp_path):
+    f = tmp_path / "main.json"
+    f.write_text(first[1])
+    rc, out, _ = once(against=str(f))
+    assert rc == 0 and out.rstrip().endswith("no score worse")
+
+
+@needs_bwrap
+def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recall(first, tmp_path):
+    copy = tmp_path / "bench"
+    shutil.copytree(SAMPLES, copy)
+    page = copy / "grants.fenwick.example" / "open-lab-kit.html"
+    text = page.read_text()
+    page.write_text(re.sub(r'<script type="application/ld\+json">.*?</script>', "", text, flags=re.S))   # the record is gone, still planted
+    base = tmp_path / "main.json"
+    base.write_text(first[1])
+    rc, out, _ = once(against=str(base), samples=str(copy))
+    assert rc == 1
+    total = first[0]["total"]
+    assert f"worse: recall (total): {total['found']}/{total['planted']}" in out
+    assert f"-> {total['found'] - 1}/{total['planted']}" in out
+    assert "worse: recall (grant-calls): 3/5 (60%) -> 2/5 (40%)" in out
+    assert "no score worse" not in out
+    rc, out, _ = once(against=str(base), samples=str(copy), as_json=True)
+    assert rc == 1 and any(x.startswith("recall (total)") for x in json.loads(out)["worse"])
+
+
+@needs_bwrap
+def test_a_plain_run_prints_its_difference_from_the_recorded_baseline(first):
+    rc, out, _ = once()
+    assert rc == 0 and f"against the recorded baseline ({bench.BASELINE}):" in out
+    assert "  no score worse" in out or "  worse: " in out
+
 
