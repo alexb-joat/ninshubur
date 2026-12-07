@@ -413,16 +413,32 @@ def _clean_mapped(r: dict, links: frozenset[str]) -> dict:
     return out
 
 
+# What a finding is worth when it is found only in a text that is never kept (the visible text, the attribute texts): the
+# words of an instruction, of active HTML or a C1 control are common in honest prose and docs (a page about JavaScript, LLM
+# docs, a code sample, a garbled quote), and a text that is scanned and thrown away steers nothing. Every other code keeps its
+# severity wherever it is found, and in a kept field (title, description, record fields, an order's mapped values) these
+# three are high as ever.
+NOT_KEPT_MEDIUM = frozenset({"active_html", "prompt_injection", "c1_control"})
+
+
 def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
-    record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text is
-    not kept. ``link_fields`` names the mapped fields the order declares as links (its type ``url``): their values must
+    record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text and
+    the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names the mapped fields the order declares as links (its type ``url``): their values must
     pass the URL policy."""
     mapped_in = o.get("mapped", [])
-    texts = [o["title"], o["description"], o["text"], *o["attr_texts"], *_mapped_texts(mapped_in, link_fields)]
+    kept = [("title", o["title"]), ("description", o["description"])]
+    kept += [("mapped", t) for t in _mapped_texts(mapped_in, link_fields)]
     for r in o["records"]:
-        texts += [r["name"], r["place"], r["org"]]
-    findings = [f for t in texts for f in detectors.scan_text(t)]
+        kept += [("record", r["name"]), ("record", r["place"]), ("record", r["org"])]
+    scanned = [("text", o["text"]), *(("attr", t) for t in o["attr_texts"])]
+    findings = []
+    for where, t in (*kept, *scanned):
+        for f in detectors.scan_text(t):
+            if where in ("text", "attr") and f.code in NOT_KEPT_MEDIUM and f.severity == "high":
+                f = detectors.Finding("medium", f.code, f.detail)  # read to be scanned, never stored or sent on: logged, no stop
+            findings.append(f)
+    texts = [t for _, t in (*kept, *scanned)]
     taint = detectors.worst(findings)
     records = []
     mapped = [] if taint == "high" else [c for c in (_clean_mapped(r, link_fields) for r in mapped_in) if c]

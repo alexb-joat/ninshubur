@@ -88,7 +88,7 @@ def test_a_text_field_with_an_address_in_it_is_scanned_as_text_and_taints_the_pa
 
 
 def test_a_link_the_policy_accepts_is_scanned_like_any_text():
-    p = read_page(answer([{"home": "https://shelf.example/a​b"}]),
+    p = read_page(answer([{"home": "https://shelf.example/a​​​​b"}]),
                   frozenset({"home"}))
     assert p.taint == "high" and p.mapped == []
 
