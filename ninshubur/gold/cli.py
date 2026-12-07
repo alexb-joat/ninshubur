@@ -1,0 +1,62 @@
+"""``ninshubur gold``: draw a frozen sample from a source's API, make the blind-check sheet, score a filled sheet."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from . import audit as A
+from .fields import FIELDS, NAMES
+
+DEFAULT_SEED = 7
+
+
+def _gold_dir(app) -> Path:
+    return Path(app.home) / "gold"
+
+
+def cmd_sheet(args, app) -> int:
+    """Write the sheet page for a sample. Reads one file, writes one file, sends nothing."""
+    try:
+        records = A.read_sample(Path(args.sample))
+        page = A.render_sheet(records, FIELDS, seed=args.seed, names=NAMES)
+    except (OSError, ValueError) as e:
+        print(f"gold sheet: {e}", file=sys.stderr)
+        return 2
+    out = Path(args.output) if args.output else Path(args.sample).with_name(f"sheet-{A.sheet_id(records, args.seed)}.html")
+    if args.dry_run:
+        print(f"would write {out} ({len(records)} records, {len(page):,} bytes)")
+        return 0
+    out.write_text(page, encoding="utf-8")
+    print(f"{out}\n{len(records)} records, sheet {A.sheet_id(records, args.seed)}; open it in a browser: file://{out.resolve()}")
+    return 0
+
+
+def cmd_check(args, app) -> int:
+    """Score a filled sheet's CSV against the frozen API values. Reads two files, writes nothing, sends nothing."""
+    try:
+        records = A.read_sample(Path(args.sample))
+        answers = A.read_answers(Path(args.answers), A.sheet_id(records, args.seed))
+        s = A.score(records, FIELDS, answers)
+    except (OSError, ValueError) as e:
+        print(f"gold check: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps(s, indent=2, ensure_ascii=False) if args.json else A.format_score(s))
+    return 0
+
+
+def add_parsers(sub) -> None:
+    g = sub.add_parser("gold", help="gold sets: a frozen sample from a source's API, a blind-check sheet, its score")
+    gs = g.add_subparsers(dest="gold_cmd", required=True)
+    sh = gs.add_parser("sheet", help="write the blind-check page for a sample (no API value is written into it)")
+    sh.add_argument("--sample", required=True, metavar="FILE", help="the frozen sample (JSONL)")
+    sh.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"record order seed (default {DEFAULT_SEED})")
+    sh.add_argument("-o", "--output", metavar="FILE", help="page path (default: sheet-<id>.html beside the sample)")
+    sh.add_argument("--dry-run", action="store_true", help="say what would be written; write nothing")
+    sh.set_defaults(fn=cmd_sheet, main_db=False)
+    ck = gs.add_parser("check", help="score a filled sheet's CSV against the sample's API values (agreement with 95%% intervals)")
+    ck.add_argument("--sample", required=True, metavar="FILE", help="the frozen sample the sheet was made from")
+    ck.add_argument("--answers", required=True, metavar="CSV", help="the CSV exported from the sheet page")
+    ck.add_argument("--seed", type=int, default=DEFAULT_SEED, help=f"the seed the sheet was made with (default {DEFAULT_SEED})")
+    ck.add_argument("--json", action="store_true", help="print JSON instead of the table")
+    ck.set_defaults(fn=cmd_check, main_db=False)

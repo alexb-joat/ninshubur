@@ -1496,6 +1496,8 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true", help="everything the web page shows, as one JSON document")
     st.set_defaults(fn=cmd_status)
     sub.add_parser("budget", help="daily budgets and per-source stats").set_defaults(fn=cmd_budget)
+    from .gold.cli import add_parsers as add_gold_parsers
+    add_gold_parsers(sub)
     return p
 
 

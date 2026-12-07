@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>{{TITLE}}</title>
+<style>
+:root{--bg:#f6f6f4;--surface:#fff;--panel:#efefec;--ink:#1d1d1b;--ink2:#5d5d5a;--line:#dcdcd9;--accent:#3b5bdb;--accentbg:#e9edfc;
+  --ok:#2f7d4f;--okbg:#e5f3ea;--warn:#8a5a00;--focus:#3b5bdb;
+  --font:"Atkinson Hyperlegible",system-ui,"Noto Sans",sans-serif;--mono:"JetBrains Mono",ui-monospace,"DejaVu Sans Mono",monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111112;--surface:#1a1a1c;--panel:#232326;--ink:#ececea;--ink2:#a3a3a0;--line:#37373b;
+  --accent:#8ea6ff;--accentbg:#1e2440;--ok:#7fca9d;--okbg:#1b2a21;--warn:#e5b54a;--focus:#b9c8ff;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#111112;--surface:#1a1a1c;--panel:#232326;--ink:#ececea;--ink2:#a3a3a0;--line:#37373b;
+  --accent:#8ea6ff;--accentbg:#1e2440;--ok:#7fca9d;--okbg:#1b2a21;--warn:#e5b54a;--focus:#b9c8ff;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--font);font-variant-numeric:tabular-nums}
+a{color:var(--accent)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.hud{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 20px;background:var(--surface);border-bottom:1px solid var(--line)}
+.hud h1{font-size:16px;margin:0;font-weight:700}
+.hud .dim{color:var(--ink2);font-size:13px}
+.hud .sp{flex:1}
+.mono{font-family:var(--mono);font-size:13px}
+.btn{font:inherit;font-size:14px;padding:6px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer}
+.btn:hover{border-color:var(--ink2)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--surface);font-weight:700}
+.btn[aria-pressed=true],.btn[aria-expanded=true]{background:var(--accentbg);border-color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{font:inherit;font-size:13px;border:0;background:var(--surface);color:var(--ink2);padding:4px 9px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--accentbg);color:var(--ink);font-weight:700}
+main{max-width:760px;margin:0 auto;padding:18px 16px 60px}
+.strip{display:flex;flex-wrap:wrap;gap:3px;margin:0 0 16px}
+.strip button{width:13px;height:13px;padding:0;border:1px solid var(--ink2);border-radius:2px;background:var(--surface);cursor:pointer}
+.strip button.part{background:linear-gradient(135deg,var(--warn) 0 50%,var(--surface) 50%)}
+.strip button.done{background:var(--ok);border-color:var(--ok)}
+.strip button.here{outline:2px solid var(--accent);outline-offset:1px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink2);margin:-8px 0 14px}
+.legend i{display:inline-block;width:11px;height:11px;border:1px solid var(--ink2);border-radius:2px;margin-right:5px;vertical-align:-1px}
+.legend i.part{background:linear-gradient(135deg,var(--warn) 0 50%,var(--surface) 50%)}.legend i.done{background:var(--ok);border-color:var(--ok)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+.card header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 12px;margin-bottom:12px}
+.card header b{font-size:18px}
+.pill{border:1px solid var(--accent);background:var(--accentbg);border-radius:12px;padding:1px 10px;font-size:13px;font-weight:700}
+.open{display:inline-flex;align-items:center;gap:8px;font-size:16px;font-weight:700;text-decoration:none;border:2px solid var(--accent);border-radius:8px;padding:8px 14px;margin:2px 0 16px}
+.open:hover{background:var(--accentbg)}
+.open .u{font:12px var(--mono);font-weight:400;color:var(--ink2);word-break:break-all}
+.open{flex-wrap:wrap}
+.f{display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.f label.l{font-weight:700}
+.f .h{grid-column:1/-1;color:var(--ink2);font-size:13.5px}
+.f input[type=text]{grid-column:1/-1;font:inherit;font-size:16px;padding:7px 9px;border:1px solid var(--ink2);border-radius:6px;background:var(--bg);color:var(--ink);width:100%}
+.f input[type=text]:disabled{opacity:.55;text-decoration:line-through}
+.f .ns{grid-column:2;font-size:13.5px;white-space:nowrap;display:flex;gap:6px;align-items:center;color:var(--ink)}
+.f .ns input{width:17px;height:17px;margin:0}
+.nav{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+.nav .sp{flex:1}
+.saved{font-size:13px;color:var(--ink2)}
+.end{background:var(--okbg);border:1px solid var(--ok);border-radius:10px;padding:14px 18px;margin-bottom:16px}
+.end b{color:var(--ink)}
+#help{position:fixed;right:16px;top:60px;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:14px}
+#help[hidden]{display:none}
+#help table{border-collapse:collapse}#help td{padding:3px 8px 3px 0;vertical-align:top}
+kbd{font:12px var(--mono);border:1px solid var(--ink2);border-bottom-width:2px;border-radius:3px;padding:0 4px;white-space:nowrap}
+.why{font-size:13.5px;color:var(--ink2);margin:0 0 14px}
+@media (max-width:520px){.hud{padding:10px 16px}.card{padding:14px 16px}.f{grid-template-columns:1fr}.f .ns{grid-column:1}.open .u{flex-basis:100%}}
+</style>
+</head>
+<body>
+<div class="hud">
+  <h1>Blind check</h1>
+  <span class="dim">sheet <span class="mono" id="sid"></span></span>
+  <span class="dim" id="count" aria-live="polite"></span>
+  <span class="sp"></span>
+  <span class="seg" role="group" aria-label="Theme"><button data-t="system">System</button><button data-t="light">Light</button><button data-t="dark">Dark</button></span>
+  <button class="btn" id="helpbtn" aria-expanded="false" aria-controls="help">Keys <kbd>?</kbd></button>
+  <button class="btn pri" id="export">Export CSV</button>
+</div>
+<div id="help" hidden role="dialog" aria-label="Keys">
+  <table>
+    <tr><td><kbd>Enter</kbd></td><td>next record</td></tr>
+    <tr><td><kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>previous record</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>O</kbd></td><td>open the record's page in a new tab</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>X</kbd></td><td>"not on the page" for the field you're in</td></tr>
+    <tr><td><kbd>Alt</kbd>+<kbd>J</kbd></td><td>jump to the first record not finished</td></tr>
+    <tr><td><kbd>?</kbd></td><td>show or hide this list (outside a text box)</td></tr>
+  </table>
+  <p class="why">Type what the page shows, as it shows it. Spelling of dates and case don't matter; they're evened out before comparing.</p>
+</div>
+<main>
+  <p class="why">Each card is one record from a source's API. Open its page, then write what the page itself says for each field. The API's own values aren't in this page, so nothing here can steer you. Answers stay in this browser until you export them.</p>
+  <div class="strip" id="strip" aria-label="Records"></div>
+  <div class="legend"><span><i></i>not started</span><span><i class="part"></i>started</span><span><i class="done"></i>done</span></div>
+  <div id="end"></div>
+  <section class="card" id="card" aria-live="polite"></section>
+  <div class="nav">
+    <button class="btn" id="prev">← Previous</button>
+    <button class="btn pri" id="next">Next →</button>
+    <span class="sp"></span>
+    <span class="saved" id="saved"></span>
+  </div>
+</main>
+<script id="data" type="application/json">{{DATA}}</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const KEY = "ninshubur-blind-check:" + D.sheet;
+const S = Object.assign({at: 0, a: {}, exported: null}, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const $ = id => document.getElementById(id);
+const fieldsOf = row => D.sources[row.source].fields;
+const akey = (row, f) => row.source + "\u0000" + row.id + "\u0000" + f;
+
+function state(row) {
+  const fs = fieldsOf(row);
+  let k = 0;
+  for (const f of fs) { const a = S.a[akey(row, f.name)]; if (a && (a.flag || a.value.trim())) k++; }
+  return k === 0 ? "" : k === fs.length ? "done" : "part";
+}
+function save() {
+  localStorage.setItem(KEY, JSON.stringify(S));
+  $("saved").textContent = "Saved in this browser" + (S.exported ? " · last export " + S.exported : " · not exported yet");
+}
+function counts() {
+  const done = D.rows.filter(r => state(r) === "done").length;
+  $("count").textContent = done + " of " + D.rows.length + " done";
+  const end = $("end");
+  if (done === D.rows.length) {
+    end.innerHTML = '<div class="end"><b>All ' + D.rows.length + ' records checked.</b> Export the CSV and tell Claude where the file is. That’s it for this sheet.</div>';
+  } else end.textContent = "";
+  return done;
+}
+function strip() {
+  const st = $("strip");
+  st.textContent = "";
+  D.rows.forEach((r, i) => {
+    const b = document.createElement("button");
+    b.className = state(r) + (i === S.at ? " here" : "");
+    b.title = "Record " + r.n + " · " + D.sources[r.source].name + " · " + (state(r) || "not started");
+    b.setAttribute("aria-label", b.title);
+    b.addEventListener("click", () => go(i));
+    st.appendChild(b);
+  });
+}
+function card() {
+  const r = D.rows[S.at], src = D.sources[r.source];
+  const c = $("card");
+  c.textContent = "";
+  const h = document.createElement("header");
+  h.innerHTML = "<b></b><span class='pill'></span><span class='mono dim'></span>";
+  h.children[0].textContent = "Record " + r.n + " of " + D.rows.length;
+  h.children[1].textContent = src.name;
+  h.children[2].textContent = r.id;
+  c.appendChild(h);
+  const a = document.createElement("a");
+  a.className = "open"; a.href = r.url; a.target = "_blank"; a.rel = "noopener noreferrer"; a.id = "openlink";
+  a.innerHTML = "<span>Open the record’s page ↗</span>";
+  const u = document.createElement("span"); u.className = "u"; u.textContent = r.url; a.appendChild(u);
+  c.appendChild(a);
+  for (const f of src.fields) {
+    const k = akey(r, f.name), ans = S.a[k] || {value: "", flag: "", at: ""};
+    const w = document.createElement("div"); w.className = "f";
+    const id = "f-" + f.name;
+    const lab = document.createElement("label"); lab.className = "l"; lab.htmlFor = id; lab.textContent = f.label;
+    const inp = document.createElement("input"); inp.type = "text"; inp.id = id; inp.value = ans.value; inp.autocomplete = "off";
+    inp.spellcheck = false; inp.dataset.f = f.name;
+    if (f.kind === "number") inp.inputMode = "numeric";
+    if (f.choices && f.choices.length) {
+      const dl = document.createElement("datalist"); dl.id = id + "-c";
+      for (const ch of f.choices) { const o = document.createElement("option"); o.value = ch; dl.appendChild(o); }
+      w.appendChild(dl); inp.setAttribute("list", dl.id);
+    }
+    const ns = document.createElement("label"); ns.className = "ns";
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.checked = ans.flag === "not_shown";
+    ns.appendChild(cb); ns.appendChild(document.createTextNode("Not on the page"));
+    inp.disabled = cb.checked;
+    const put = () => {
+      S.a[k] = {value: inp.value, flag: cb.checked ? "not_shown" : "", at: new Date().toISOString()};
+      inp.disabled = cb.checked; save(); counts(); markStrip();
+    };
+    inp.addEventListener("input", put);
+    cb.addEventListener("change", () => {
+      put();
+      if (!cb.checked) { inp.focus(); return; }
+      const ins = [...$("card").querySelectorAll("input[type=text]")];
+      const nxt = ins.slice(ins.indexOf(inp) + 1).find(i => !i.disabled);
+      (nxt || $("next")).focus();
+    });
+    inp._cb = cb;
+    w.appendChild(lab); w.appendChild(ns); w.appendChild(inp);
+    if (f.hint) { const hn = document.createElement("div"); hn.className = "h"; hn.textContent = f.hint; w.appendChild(hn); }
+    c.appendChild(w);
+  }
+  $("prev").disabled = S.at === 0;
+  $("next").textContent = S.at === D.rows.length - 1 ? "Last record" : "Next →";
+  $("next").disabled = S.at === D.rows.length - 1;
+}
+function markStrip() {
+  const bs = $("strip").children;
+  D.rows.forEach((r, i) => { bs[i].className = state(r) + (i === S.at ? " here" : ""); });
+}
+function focusFirst() {
+  const ins = [...$("card").querySelectorAll("input[type=text]")];
+  (ins.find(i => !i.disabled && !i.value.trim()) || $("openlink")).focus();
+}
+function go(i) {
+  if (i < 0 || i >= D.rows.length) return;
+  S.at = i; save(); card(); markStrip(); focusFirst();
+}
+function csvCell(v) { v = String(v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+function exportCsv() {
+  const lines = ["sheet,n,source,id,field,value,flag,at"];
+  for (const r of D.rows) for (const f of fieldsOf(r)) {
+    const a = S.a[akey(r, f.name)];
+    if (!a || (!a.flag && !a.value.trim())) continue;
+    lines.push([D.sheet, r.n, r.source, r.id, f.name, a.value, a.flag, a.at].map(csvCell).join(","));
+  }
+  const blob = new Blob([lines.join("\n") + "\n"], {type: "text/csv"});
+  const l = document.createElement("a");
+  l.href = URL.createObjectURL(blob); l.download = "blind-check-" + D.sheet + ".csv";
+  document.body.appendChild(l); l.click(); l.remove();
+  S.exported = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); save();
+}
+function theme(t) {
+  if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = t;
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.t === t));
+  localStorage.setItem("ninshubur-blind-check:theme", t);
+}
+function toggleHelp() {
+  const h = $("help"), open = h.hidden;
+  h.hidden = !open; $("helpbtn").setAttribute("aria-expanded", String(open));
+}
+for (const b of document.querySelectorAll(".seg button")) b.addEventListener("click", () => theme(b.dataset.t));
+$("helpbtn").addEventListener("click", toggleHelp);
+$("export").addEventListener("click", exportCsv);
+$("prev").addEventListener("click", () => go(S.at - 1));
+$("next").addEventListener("click", () => go(S.at + 1));
+document.addEventListener("keydown", e => {
+  const inText = e.target instanceof HTMLInputElement && e.target.type === "text";
+  if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && (inText || e.target === document.body)) {
+    e.preventDefault(); go(S.at + (e.shiftKey ? -1 : 1)); return;
+  }
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    const k = e.key.toLowerCase();
+    if (k === "o") { e.preventDefault(); $("openlink").click(); return; }
+    if (k === "j") { e.preventDefault(); const i = D.rows.findIndex(r => state(r) !== "done"); go(i < 0 ? D.rows.length - 1 : i); return; }
+    if (k === "x" && inText && e.target._cb) { e.preventDefault(); const cb = e.target._cb; cb.checked = !cb.checked; cb.dispatchEvent(new Event("change")); return; }
+  }
+  if (e.key === "?" && !inText) { e.preventDefault(); toggleHelp(); return; }
+  if (e.key === "Escape" && !$("help").hidden) { toggleHelp(); }
+});
+$("sid").textContent = D.sheet;
+theme(localStorage.getItem("ninshubur-blind-check:theme") || "system");
+if (S.at >= D.rows.length) S.at = 0;
+strip(); card(); counts(); save(); focusFirst();
+</script>
+</body>
+</html>
