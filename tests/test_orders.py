@@ -322,16 +322,39 @@ def test_an_id_that_escapes_the_folder_is_refused_before_any_path_is_made(tmp_pa
             orders.path_for(tmp_path, bad)
 
 
-def test_a_link_a_pipe_and_a_big_file_are_never_read(tmp_path):
+def _link(tmp_path):
     (tmp_path / "orders").mkdir()
     real = tmp_path / "real.yaml"
     real.write_text(COURSES)
-    os.symlink(real, tmp_path / "orders" / "linked-one.yaml")
+    try:
+        os.symlink(real, tmp_path / "orders" / "linked-one.yaml")
+    except OSError as e:  # Windows without the right to make links
+        pytest.skip(f"cannot make a symbolic link here ({e.strerror})")
+
+
+def test_a_link_is_never_read(tmp_path):
+    _link(tmp_path)
     with pytest.raises(OrderError, match=r"linked-one.yaml cannot be opened"):
         orders.load(tmp_path, "linked-one")
+
+
+def test_a_link_is_never_read_where_the_system_has_no_o_nofollow(tmp_path, monkeypatch):
+    """Windows has no O_NOFOLLOW; there the link is looked for before the file is opened. Linux stands in by dropping the flag."""
+    _link(tmp_path)
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    with pytest.raises(OrderError, match=r"linked-one.yaml cannot be opened"):
+        orders.load(tmp_path, "linked-one")
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes are a POSIX notion")
+def test_a_pipe_is_never_read(tmp_path):
+    (tmp_path / "orders").mkdir()
     os.mkfifo(tmp_path / "orders" / "piped-one.yaml")
     with pytest.raises(OrderError, match=r"piped-one.yaml is not a regular file"):
         orders.load(tmp_path, "piped-one")
+
+
+def test_a_big_file_is_never_read(tmp_path):
     put(tmp_path, "big-one", COURSES + "# " + "x" * 70_000)
     with pytest.raises(OrderError, match=r"big-one.yaml is over 65,536 bytes"):
         orders.load(tmp_path, "big-one")
