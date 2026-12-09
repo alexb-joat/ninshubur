@@ -21,7 +21,8 @@ import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlsplit
 
@@ -76,6 +77,28 @@ def reachable(host: str) -> bool:
         except OSError:
             continue
     return False
+
+
+RETRY_AFTER_DEFAULT_S = 60.0
+
+
+def retry_after_s(value: str | None, now: float) -> float:
+    """Seconds a ``Retry-After`` header asks for (RFC 9110 10.2.3: a number of seconds or an HTTP date), 60 when it is
+    absent or cannot be read. A date in the past, or a negative number, asks for none."""
+    value = (value or "").strip()
+    if not value:
+        return RETRY_AFTER_DEFAULT_S
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return RETRY_AFTER_DEFAULT_S
+        seconds = at.replace(tzinfo=at.tzinfo or UTC).timestamp() - now
+    if math.isnan(seconds):
+        return RETRY_AFTER_DEFAULT_S
+    return max(0.0, seconds)
 
 
 def _ms(seconds: float) -> int:
@@ -732,11 +755,7 @@ class Fetcher:
                 result.final_url = url
                 continue
             if resp.status_code == 429 or resp.status_code == 503:
-                ra = resp.headers.get("retry-after")
-                try:
-                    self.gate.note_retry_after(host, float(ra) if ra else 60.0)
-                except ValueError:
-                    self.gate.note_retry_after(host, 60.0)
+                self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
             if resp.status_code >= 500:
                 self.gate.note_error(host)
             result.body = body
