@@ -186,8 +186,9 @@ def edit_distance(a: str, b: str, limit: int = 3) -> int:
 
 
 def _registrable(host: str) -> str:
-    parts = host.split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else host
+    """The part of ``host`` one owner registers: ``example.co.uk``, not ``co.uk`` (a suffix shared by everyone under it)."""
+    from .explorer import psl  # the vendored Public Suffix List; the module imports nothing of ours
+    return psl.registrable(host) or host
 
 
 def is_lookalike(host: str, allowlisted: Iterable[str], max_distance: int = 2) -> str | None:
