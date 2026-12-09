@@ -360,6 +360,7 @@ def load_json(data: bytes | str, *, max_bytes: int = JSON_MAX_BYTES, max_depth: 
         raise ValueError(f"JSON of {len(data)} bytes is over the {max_bytes}-byte limit")
     if isinstance(data, bytes):
         data = data.decode("utf-8")
+    data = data.removeprefix("﻿")  # a byte order mark is no part of the document (RFC 8259 8.1 lets a parser skip it)
     if nesting_over(data, max_depth):
         raise ValueError(f"JSON nested deeper than {max_depth} levels")
     try:
