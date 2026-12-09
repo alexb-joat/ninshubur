@@ -251,6 +251,7 @@ class BoundedDecoder:
 
     def __init__(self, content_encoding: str | None):
         enc = (content_encoding or "").strip().lower()
+        self._fed = False
         if enc in ("", "identity"):
             self._z = None
         elif enc in ("gzip", "x-gzip"):
@@ -263,11 +264,20 @@ class BoundedDecoder:
             if data:
                 yield data
             return
-        while data and not self._z.eof:
+        self._fed = self._fed or bool(data)
+        while data:
+            if self._z.eof:  # a gzip body may be several members one after another (RFC 1952 2.2); other bytes after one are ignored
+                if data[:2] != b"\x1f\x8b" and data != b"\x1f":
+                    return
+                self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)
             out = self._z.decompress(data, DECODE_STEP)
-            data = self._z.unconsumed_tail
+            data = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
             if out:
                 yield out
+
+    def complete(self) -> bool:
+        """False when gzip bytes came and the last member never ended: the body was cut short."""
+        return self._z is None or not self._fed or self._z.eof
 
 
 class HostGate:
@@ -877,6 +887,9 @@ class Fetcher:
                         chunks.append(chunk)
                     if finding or stop:
                         break
+                else:
+                    if not decoder.complete():
+                        finding = detectors.Finding("integrity", "bad_encoding", "gzip body cut short")
             except zlib.error as e:
                 finding = detectors.Finding("integrity", "bad_encoding", str(e)[:60])
         finally:
