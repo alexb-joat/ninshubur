@@ -9,6 +9,16 @@ from pathlib import Path
 import httpx
 import pytest
 
+
+def _linux_only_reason() -> str:
+    from ninshubur.explorer import linux_only
+    return linux_only() or ""
+
+
+# For a test outside tests/test_explorer_*.py that drives the explorer (its CLI, its hand-off files): skipped off Linux
+# with the reason the explorer's own commands give.
+needs_linux = pytest.mark.skipif(bool(_linux_only_reason()), reason=_linux_only_reason() or "the explorer is Linux only")
+
 NOW = datetime(2026, 10, 12, 12, 0, 0, tzinfo=UTC).timestamp()
 SAMPLES = Path(__file__).parent / "samples"
 MALICIOUS = Path(__file__).parent / "malicious"

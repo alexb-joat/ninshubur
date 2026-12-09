@@ -153,6 +153,32 @@ def test_two_writers_at_once_leave_one_whole_row_a_day(home):
     assert not list((home / "score").glob("*.tmp"))
 
 
+def test_a_replace_the_system_refuses_for_a_moment_is_tried_again(home, monkeypatch):
+    """Windows answers PermissionError while another writer or reader has the file open; ``_replace`` waits and tries again."""
+    real, calls = os.replace, []
+
+    def flaky(src, dst):
+        calls.append(src)
+        if len(calls) < 3:
+            raise PermissionError(5, "Access is denied")
+        real(src, dst)
+    monkeypatch.setattr(score, "REPLACE_TRIES", 5)
+    monkeypatch.setattr(os, "replace", flaky)
+    score.store_today(home, NOW)
+    assert len(calls) == 3 and len((home / "score" / "daily.jsonl").read_text().splitlines()) == 1
+    assert not list((home / "score").glob("*.tmp"))
+
+
+def test_a_replace_that_stays_refused_raises_and_leaves_no_temp_file(home, monkeypatch):
+    def refused(src, dst):
+        raise PermissionError(5, "Access is denied")
+    monkeypatch.setattr(score, "REPLACE_TRIES", 3)
+    monkeypatch.setattr(os, "replace", refused)
+    with pytest.raises(PermissionError):
+        score.store_today(home, NOW)
+    assert not list((home / "score").glob("*.tmp"))
+
+
 # -- the review's cases (2 Dec): each failed before its fix ---------------------------------------------------------------------
 def _frontier_rows(home, rows):
     conn = store.connect(home)

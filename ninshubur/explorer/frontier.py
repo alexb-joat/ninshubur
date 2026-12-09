@@ -4,8 +4,8 @@
 never picks an action, it can only propose a URL to this gate). A URL is refused when it fails the shared URL check,
 names a denied host, or has a trap's shape; otherwise it is queued under its *site* (registrable domain), whose
 budgets are counted here: hosts per site (wildcard-subdomain traps), URLs per shape (calendars, pagination runs),
-pages per day. ``record`` is told what each fetch brought back; a site whose recent pages are near-duplicates
-(generated mazes, tarpits), that answers 200 for any path (soft-404), that is a parked lander, or that yields
+pages per day. ``record`` is told what each fetch brought back; a site whose recent pages that yielded nothing are
+near-duplicates (generated mazes, tarpits), that answers 200 for any path (soft-404), that is a parked lander, or that yields
 nothing useful for ``no_yield_pages`` pages is stopped, and none of its URLs is fetched again.
 
 Every refusal and every stop goes to ``explorer/logs/explorer.jsonl``. Refusals of addresses or URL forms that only
@@ -263,7 +263,11 @@ class Frontier:
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
         ``useful`` comes from the parser (session E2); until something says a page was useful it counts as not
-        useful, so a site that never yields stops after ``no_yield_pages`` pages."""
+        useful, so a site that never yields stops after ``no_yield_pages`` pages.
+
+        The near-duplicate window holds only pages that yielded nothing: a useful page leaves it as it was. The rule
+        is for sites that spend pages on near-identical pages with nothing in them (a generated maze, a tarpit); a
+        page that yields is already bounded by ``pages_per_shape``, ``max_hops`` and ``pages_per_site_day``."""
         f = one(self.conn, "SELECT site FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
@@ -275,9 +279,12 @@ class Frontier:
         parked = None
         if status == 200 and body:
             fp = fingerprint if fingerprint is not None else traps.simhash(body)
-            recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
             parked = traps.parked(body)
-            stop = self._dup_stop(recent) or (f"parked: {parked}" if parked else None)
+            dup = None
+            if not useful:
+                recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
+                dup = self._dup_stop(recent)
+            stop = dup or (f"parked: {parked}" if parked else None)
         since = 0 if useful else s["since_useful"] + 1
         if not stop and since >= self.limits.no_yield_pages:
             stop = f"no_yield: nothing useful in {since} pages"
@@ -295,6 +302,7 @@ class Frontier:
         return stop
 
     def _dup_stop(self, recent: list[str]) -> str | None:
+        """``recent`` holds the fingerprints of the site's last pages that yielded nothing."""
         if len(recent) < RECENT_WINDOW:
             return None
         hs = [int(h, 16) for h in recent]

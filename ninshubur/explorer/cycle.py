@@ -361,7 +361,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     tainted = (*worst, *(c for c in page.taint_codes if c not in worst)) if worst else ()
     if tainted:  # the page's text is never stored: the codes are the only record of what a detector saw
         fr.log.write({"event": "page_taint", "url": url[:300], "site": site, "severity": page.taint,
-                      "codes": list(worst), "also": list(tainted[len(worst):])})
+                      "codes": list(worst), "also": list(tainted[len(worst):]), "detail": list(page.taint_detail)})
     at.step = "ladder"
     step = ladder.after_fetch(site, url, code=code, clean=clean, taint=page.taint if page else None,
                               taint_codes=worst, fingerprint=fp, addrs=out.addrs)

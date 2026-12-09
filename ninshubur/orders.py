@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import errno
 import json
 import os
 import re
@@ -421,6 +422,8 @@ def path_for(home: Path, order_id: str) -> Path:
 def read_file(path: Path) -> bytes:
     """The bytes of an order file: a regular file only (never a link, a pipe or a device), at most 64 KB."""
     try:
+        if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):  # Windows has no O_NOFOLLOW: look before opening
+            raise OSError(errno.ELOOP, "it is a link")
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     except OSError as e:
         raise OrderError(f"{path.name} cannot be opened ({e.strerror or type(e).__name__})") from None

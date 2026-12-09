@@ -579,9 +579,10 @@ What it refuses, and logs to `explorer/logs/explorer.jsonl`:
 - **Traps**, counted per registrable domain (from a vendored, dated Public Suffix List): more than 4 subdomains of
   one site, more than 8 URLs of one shape (calendars, pagination), dates walked out of range, repeated path
   segments, deep or long URLs, too many query parameters.
-- **Sites that waste requests** are stopped: more than 6 of the last 10 pages near-copies of each other (generated
-  mazes), a random path that answers 200 (soft-404), a parked or for-sale page, or 30 pages with nothing useful
-  (a page is useful when it carries an event or a job with a date or a link).
+- **Sites that waste requests** are stopped: more than 6 of the last 10 pages that yielded nothing being near-copies
+  of each other (generated mazes; a page that yields is not counted), a random path that answers 200 (soft-404), a
+  parked or for-sale page, or 30 pages with nothing useful (a page is useful when it carries an event or a job with a
+  date or a link).
 
 A redirect to another site is never followed; its target is offered to the frontier like any other link. The caps
 live in the shipped `policy.yaml` under `explorer:`; your `~/.ninshubur/policy.yaml` can tighten them, never loosen.
@@ -595,6 +596,7 @@ ninshubur explore run                      # one cycle: probe, fetch, parse in t
 ninshubur explore sites --stage trial      # sites on a rung, with their counts
 ninshubur explore status                   # stopped or running, sandbox, bytes, tripwire, disk, ladder, hand-off
 ninshubur explore stop --reason "odd"      # the kill switch; `explore resume` undoes it and says why it was set
+ninshubur explore reopen --list            # sites stopped for taint or near_duplicates that the current rules might pass
 ninshubur explore inbox --dry-run          # what main Ninshubur would take from the hand-off
 deploy/linux/install-explorer.sh --print   # the hourly systemd timer; drop --print to install, --remove to undo
 deploy/linux/install-explorer.sh --check   # `explore check` under the timer's own limits; installs nothing
@@ -607,8 +609,16 @@ checked again outside (exact keys, types, sizes) and scanned for injection; a pa
 (a page with a `curl ... | sh` install line counts, so the explorer finds fewer sites through such pages), and one
 with high taint hands nothing on. The page's text is never kept, so the detectors it tripped are what is recorded:
 `explore run` prints them, each such page is a `page_taint` line in `explorer/logs/explorer.jsonl` (URL, severity,
-the codes at that severity, lesser ones under `also`), and a site stopped for high taint carries the high-severity
-codes in its reason, as in `taint: high-severity content (prompt_injection) on https://…`.
+the codes at that severity, lesser ones under `also`, and `detail`: what was found and where, as `hidden_unicode: U+200B x4
+in text`, `active_html: javascript: in text` or `mixed_script: CYRILLIC+LATIN in text`, never the page's text), and a site
+stopped for high taint carries the high-severity codes in its reason, as in `taint: high-severity content
+(prompt_injection) on https://…`. What counts as high depends on where it is found (G60, G61 in
+[guardrails.md](guardrails.md)): an instruction, active HTML or a C1 control character in the visible text or an
+attribute text, which are scanned and never kept, is medium; in a title, description, record field or an order's
+mapped value it is high. One zero-width space, byte order mark or word joiner is removed without a finding; four in a row
+is high. `ninshubur explore reopen --list` shows the sites that an older, stricter rule stopped and the current rules might
+pass (and writes nothing); `ninshubur explore reopen SITE` puts one back at its rung on your word, and the next page is
+scanned under the current rules.
 
 **Reading `explore check`.** Each row is a path, read inside the sandbox and by a plain child process (the control):
 `absent` means it doesn't exist in there, `readable` that it does, and one `readable` row inside makes the verdict
@@ -920,11 +930,11 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 ## 8f. How well is it doing? The score
 
-**`ninshubur score --days N`** (whole UTC days ending today, 1 to 35, default 7; heartbeats are kept 35 days) prints counts from this data folder, each with its `n`: explorer pages read (a failed fetch is not a page) and the days with at least one; bytes read against the explorer's `daily_bytes`; requests lost (a request with an error code or an HTTP status of 400 or more) for the explorer and the daemon, in total and by cause, as `k of n` with the Wilson 95% interval; URLs waiting, on how many sites, and the age of the oldest; records written to the hand-off folder per 100 pages (the hand-off keeps 14 days of files, so an older day shows `pruned` and the rate covers only the kept days); the median time from an item's publication to Ninshubur first storing it, where an item carries a publication time; and the uptime of `ninshubur uptime`. A share of fewer than 20 requests or cycles gets no interval and says so. It then prints one line per day.
+**`ninshubur score --days N`** (whole UTC days ending today, 1 to 35, default 7; heartbeats are kept 35 days) prints counts from this data folder, each with its `n`: explorer pages read (a failed fetch is not a page) and the days with at least one; bytes read against the explorer's `daily_bytes`; requests lost (a request with an error code or an HTTP status of 400 or more) for the explorer and the daemon, in total and by cause, as `k of n` with the Wilson 95% interval (the explorer's soft-404 probes, its one request per site for `/ninshubur-probe-<16 hex>`, are not requests: they are left out of these counts, of the bytes and of the losses, and have a line of their own: how many were asked, how many a site answered 404 (the answer a site with real 404s gives), how many 2xx or 3xx (the site is stopped, and the frontier counts it as `soft_404`) and the rest by cause; each daily row and `--losses --json` carry the same `probes` object; the daily rows are computed from the fetch log, so days from before this change are counted the same way); URLs waiting, on how many sites, and the age of the oldest; records written to the hand-off folder per 100 pages (the hand-off keeps 14 days of files, so an older day shows `pruned` and the rate covers only the kept days); the median time from an item's publication to Ninshubur first storing it, where an item carries a publication time; and the uptime of `ninshubur uptime`. A share of fewer than 20 requests or cycles gets no interval and says so. It then prints one line per day.
 
 It also stores today's row in `score/daily.jsonl` (counts only, no URL); running it again the same day replaces that row, so there is one row a day. `--no-store` prints without writing. Past days are computed from the data again each time; only the URLs waiting, which no table can look back at, come from the row stored that day, and show `n/a` where there is none.
 
-**`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`; a gate's refusal keeps its own code, as `refused:<code>`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests (explorer or daemon) that brought no page, plus runs lost before any request times 10 (the pages a timer run may read; an upper bound), plus URLs dropped for good when a site was stopped for that cause. A run whose requests all failed is counted once, through its requests, and its line says so. URLs dropped by an environment stop go back to the queue when the site reopens, so they are shown but not counted in the cost. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data.
+**`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`; a gate's refusal keeps its own code, as `refused:<code>`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests (explorer or daemon) that brought no page, plus runs lost before any request times 10 (the pages a timer run may read; an upper bound), plus URLs dropped for good when a site was stopped for that cause. A run whose requests all failed is counted once, through its requests, and its line says so. URLs dropped by an environment stop go back to the queue when the site reopens, so they are shown but not counted in the cost. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data. The soft-404 probes are printed under it as a note that costs no pages.
 
 A day's uptime counts from the last beat before that day: the cycles missed between it and the day's first beat are lost on that day, and a day with no beat after an earlier one is all lost cycles. A day before the first heartbeat has no uptime, and a day the heartbeats began on counts from its first beat and says so.
 

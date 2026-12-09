@@ -68,6 +68,15 @@
       h('thead', null, h('tr', null, head.map((t, i) => h('th', { class: i ? 'n' : '' }, t)))), h('tbody', null, body))));
   }
 
+  /* The soft-404 probes, on their own line: not requests, no pages lost. */
+  function probeNote(p) {
+    if (!p || !p.n) return h('p', { class: 'small dim pf-probes' }, 'Soft-404 probes: none asked in this window (n=0).');
+    const other = Object.keys(p.other || {}).map((c) => c + ' ' + n0(p.other[c])).join(', ');
+    return h('p', { class: 'small dim pf-probes' }, 'Soft-404 probes (not requests, cost no pages): ' + n0(p.n) + ' asked, ' + n0(p.not_found)
+      + ' answered 404 (the answer a site with real 404s gives), ' + n0(p.answered) + ' answered 2xx or 3xx (the site is stopped; counted as soft_404)'
+      + (other ? ', the rest by cause: ' + other : '') + '.');
+  }
+
   function lossTable(d) {
     const l = d.losses;
     if (!l.causes.length) return h('p', { class: 'empty' }, 'Nothing lost in this window (n=' + n0(l.requests.explorer) + ' explorer requests, ' + n0(l.requests.daemon) + ' daemon requests).');
@@ -111,7 +120,7 @@
       d ? h('section', { class: 'panel full', 'aria-labelledby': 'pf2-h' },
         h('h2', { id: 'pf2-h' }, h('span', { class: 'code' }, 'P2'), 'What it costs · causes ranked'),
         h('p', { class: 'small dim pf-cost' }, 'Cost is ' + d.losses.cost + '. Cause names come from the stop table; “no_heartbeat” is not a stop code.'),
-        lossTable(d)) : null);
+        lossTable(d), probeNote(d.losses.probes)) : null);
   }
 
   function visible(page) {

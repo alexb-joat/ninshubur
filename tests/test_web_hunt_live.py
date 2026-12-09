@@ -17,6 +17,7 @@ from ninshubur.webwrites import _one_line
 from tests import hunt_page
 
 hdata, hpage = hunt_page.hdata, hunt_page.hpage  # fixtures
+needs_unix_sockets = pytest.mark.skipif(not live.supported(), reason="the live socket needs Unix sockets")
 
 ODD = "\x80\x85\x9b  ‮⁦​﻿\ud800\U0010ffff\x1b\x00\x7f\t\n\r"
 
@@ -90,6 +91,7 @@ def test_hunt_an_event_with_odd_values_is_still_one_line():
 
 
 # --- 10. the daemon's socket -------------------------------------------------------------------------
+@needs_unix_sockets
 def test_hunt_viewers_past_the_cap_leave_no_subscription_and_the_socket_goes_when_it_closes(tmp_path):
     async def go():
         hub = live.Hub()
@@ -110,6 +112,7 @@ def test_hunt_viewers_past_the_cap_leave_no_subscription_and_the_socket_goes_whe
     asyncio.run(go())
 
 
+@needs_unix_sockets
 def test_hunt_a_viewer_that_reads_nothing_is_cut_off_and_the_hub_goes_on(tmp_path):
     async def go():
         hub = live.Hub()
