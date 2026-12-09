@@ -11,7 +11,7 @@ import json
 
 from ninshubur.explorer.frontier import RECENT_WINDOW, Frontier, Limits
 from ninshubur.explorer.store import connect
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 
 WORDS = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima",
          "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey"]
@@ -168,6 +168,7 @@ def _state(f, home):
             log.read_bytes() if log.exists() else b"")
 
 
+@needs_linux
 def test_reopen_list_names_a_near_duplicate_stop_only_when_half_its_pages_yielded_and_writes_nothing(dup_stopped):
     call, f, home = dup_stopped
     before = _state(f, home)
@@ -180,6 +181,7 @@ def test_reopen_list_names_a_near_duplicate_stop_only_when_half_its_pages_yielde
     assert _state(f, home) == before
 
 
+@needs_linux
 def test_reopen_puts_a_near_duplicate_site_back_at_its_rung_with_an_empty_window(dup_stopped):
     from ninshubur.logs import read_jsonl
     call, f, home = dup_stopped
@@ -196,6 +198,7 @@ def test_reopen_puts_a_near_duplicate_site_back_at_its_rung_with_an_empty_window
     assert f.record("https://yields.example/", status=200, body=BODY, useful=False, fingerprint=BASE) is None
 
 
+@needs_linux
 @pytest.mark.parametrize("site", ["few.example", "empty.example"])
 def test_reopen_refuses_a_near_duplicate_stop_whose_pages_did_not_yield(dup_stopped, site):
     call, f, home = dup_stopped

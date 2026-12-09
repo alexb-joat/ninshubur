@@ -13,6 +13,7 @@ import pytest
 
 from ninshubur import detectors
 from ninshubur.explorer.sandbox import check_output, read_page
+from tests.conftest import needs_linux
 
 MAX = 2_000_000
 ZWSP, ZWNJ, ZWJ, WJ, BOM = "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"
@@ -271,6 +272,7 @@ def _snapshot(conn, home):
             log.read_bytes() if log.exists() else b"")
 
 
+@needs_linux
 def test_reopen_list_names_only_the_sites_the_new_rules_would_pass_and_writes_nothing(stopped):
     call, conn, home, reasons = stopped
     before = _snapshot(conn, home)
@@ -285,6 +287,7 @@ def test_reopen_list_names_only_the_sites_the_new_rules_would_pass_and_writes_no
     assert call("explore", "reopen") == call("explore", "reopen", "--list")  # no site named: the same list
 
 
+@needs_linux
 def test_reopen_puts_a_listed_site_back_at_its_rung_and_queues_its_dropped_urls(stopped):
     from ninshubur.logs import read_jsonl
     call, conn, home, reasons = stopped
@@ -303,6 +306,7 @@ def test_reopen_puts_a_listed_site_back_at_its_rung_and_queues_its_dropped_urls(
     assert "zw.example" not in call("explore", "reopen", "--list")[1].replace("reopen docs.example", "")
 
 
+@needs_linux
 @pytest.mark.parametrize(("site", "why"), [
     ("proxy.example", "stopped for another reason"), ("key.example", "stopped for another reason"),
     ("gone.example", "stopped for another reason"), ("fine.example", "is not stopped"), ("nobody.example", "not a site the explorer knows"),
