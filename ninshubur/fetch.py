@@ -11,18 +11,19 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import math
 import os
+import re
 import socket
 import sqlite3
 import time
-import urllib.robotparser
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
@@ -339,16 +340,92 @@ class RobotsCache:
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(body.splitlines())
-        token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
-        allowed = rp.can_fetch(token, url) and rp.can_fetch("*", url) if not rp.can_fetch(token, url) else rp.can_fetch(token, url)
-        delay = rp.crawl_delay(token) or rp.crawl_delay("*")
-        try:
-            delay_f = float(delay) if delay is not None else None
-        except (TypeError, ValueError):
-            delay_f = None
-        return allowed, delay_f
+        # never read from the User-Agent: robots.txt rules for Ninshubur always apply
+        rules, delay = robots_rules(body, ROBOTS_TOKEN)
+        return robots_allowed(rules, url), delay
+
+
+def _robots_norm(s: str) -> str:
+    """A rule or a path as RFC 9309 2.2.2 compares it: non-ASCII as UTF-8 percent-escapes, escapes in upper case, and the
+    escapes of unreserved characters (``%7E``) written as the character."""
+    s = "".join(c if c.isascii() else quote(c) for c in s)
+    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: chr(int(m[1], 16)) if chr(int(m[1], 16)) in _UNRESERVED else "%" + m[1].upper(), s)
+
+
+_UNRESERVED = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+
+
+def robots_rules(body: str, token: str) -> tuple[list[tuple[bool, str]], float | None]:
+    """The rules that apply to product ``token`` in a robots.txt, as RFC 9309 reads it, and its crawl delay.
+
+    Returns ([(allow, pattern), ...], delay). The groups that name ``token`` are combined (2.2.1); when none does, the
+    ``*`` groups are. A byte order mark is skipped, lines end at CR, LF or CRLF only, and ``#`` starts a comment. An empty
+    ``Disallow`` or ``Allow`` adds no rule. The delay is the first ``Crawl-delay`` of the token's groups, else of the
+    ``*`` groups: a number of seconds, decimals too; anything else, a negative or a non-finite one, is no delay."""
+    groups: list[dict] = []
+    cur: dict | None = None
+    after_agent = False
+    for raw in re.split(r"\r\n|\r|\n", body.lstrip("﻿")):
+        name, sep, value = raw.split("#", 1)[0].partition(":")
+        name, value = name.strip().lower(), value.strip()
+        if not sep:
+            continue
+        if name == "user-agent":
+            if cur is None or not after_agent:
+                cur = {"agents": set(), "rules": [], "delay": None}
+                groups.append(cur)
+            cur["agents"].add(value.lower())
+            after_agent = True
+        elif name in ("allow", "disallow", "crawl-delay") and cur is not None:
+            after_agent = False
+            if name == "crawl-delay":
+                try:
+                    d = float(value)
+                except ValueError:
+                    continue
+                if math.isfinite(d) and d >= 0 and cur["delay"] is None:
+                    cur["delay"] = d
+            elif value:
+                cur["rules"].append((name == "allow", _robots_norm(value)))
+    for agent in (token.lower(), "*"):
+        mine = [g for g in groups if agent in g["agents"]]
+        if mine:
+            delay = next((g["delay"] for g in mine if g["delay"] is not None), None)
+            if agent != "*" and delay is None:
+                delay = next((g["delay"] for g in groups if "*" in g["agents"] and g["delay"] is not None), None)
+            return [r for g in mine for r in g["rules"]], delay
+    return [], None
+
+
+def robots_match(pattern: str, target: str) -> bool:
+    """Whether a rule's ``pattern`` (``*`` is any run of characters, a final ``$`` ends the path) matches the start of
+    ``target`` (RFC 9309 2.2.3). No regular expression: a pattern with many ``*`` cannot make it slow."""
+    anchored = pattern.endswith("$")
+    first, *rest = (pattern[:-1] if anchored else pattern).split("*")
+    if not rest:
+        return target == first if anchored else target.startswith(first)
+    if not target.startswith(first):
+        return False
+    pos = len(first)
+    for i, part in enumerate(rest):
+        if anchored and i == len(rest) - 1:
+            return target.endswith(part) and len(target) - len(part) >= pos
+        at = target.find(part, pos)
+        if at < 0:
+            return False
+        pos = at + len(part)
+    return True
+
+
+def robots_allowed(rules: list[tuple[bool, str]], url: str) -> bool:
+    """The most specific matching rule decides (the longest pattern; an Allow wins a tie); no match allows (2.2.2)."""
+    parts = urlsplit(url)
+    target = _robots_norm((parts.path or "/") + ("?" + parts.query if parts.query else ""))
+    best_len, best_allow = -1, True
+    for allow, pattern in rules:
+        if len(pattern) >= best_len and robots_match(pattern, target) and (len(pattern) > best_len or allow):
+            best_len, best_allow = len(pattern), allow
+    return best_allow
 
 
 def _log_time(ts) -> float | None:
