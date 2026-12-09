@@ -21,19 +21,29 @@ from tests.test_explorer_sandbox import needs_bwrap
 SAMPLES = Path(__file__).parent / "samples" / "bench"
 
 
+_loop: asyncio.AbstractEventLoop | None = None  # the loop `no_sockets` made before it forbade sockets
+
+
 def get(web: bench.Web, host: str, path: str) -> httpx.Response:
     async def go() -> httpx.Response:
         async with httpx.AsyncClient(transport=web.transport()) as c:
             return await c.get(f"https://{host}{path}")
-    return asyncio.run(go())
+    return _loop.run_until_complete(go()) if _loop else asyncio.run(go())
 
 
 @pytest.fixture
 def no_sockets(monkeypatch):
+    global _loop
+
     def refuse(*a, **k):
         raise AssertionError("a socket or a DNS lookup was attempted")
+    # Windows' event loop connects a pair of loopback sockets to wake itself, so it is made before connect is forbidden.
+    _loop = asyncio.new_event_loop()
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    yield
+    _loop.close()
+    _loop = None
 
 
 def test_a_host_outside_the_manifest_answers_599_and_no_socket_opens(no_sockets):
