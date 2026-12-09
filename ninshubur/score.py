@@ -35,6 +35,7 @@ import json
 import os
 import sqlite3
 import statistics
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -54,6 +55,7 @@ DEFAULT_DAILY_BYTES = 50_000_000
 DAY = 86400.0
 STORE = "score/daily.jsonl"
 KEEP_ROWS = 400
+REPLACE_TRIES = 50 if sys.platform == "win32" else 1  # Windows refuses to replace a file that another writer or reader has open this instant
 COST_UNIT = ("pages lost: requests (explorer or daemon) that brought no page, plus explorer runs lost before any request "
              f"times the pages a run may read ({PAGES_PER_RUN}, an upper bound), plus URLs dropped for good when a site was "
              "stopped for that cause (an environment stop gives its URLs back when the site reopens, so those are not counted)")
@@ -362,7 +364,7 @@ def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None,
 def _locked(path: Path):
     """One writer at a time for ``path`` (the morning timer and a hand-run ``ninshubur score`` can meet): an exclusive
     ``flock`` on a lock file beside it where the platform has one; elsewhere the unique temp file below still keeps
-    every write whole."""
+    every write whole, and ``_replace`` waits out a refused replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         import fcntl
@@ -377,6 +379,19 @@ def _locked(path: Path):
         os.close(fd)
 
 
+def _replace(tmp: str, path: Path) -> None:
+    """``os.replace``; on Windows, which answers "access denied" while another thread or process has the target open, a few
+    more tries 20 ms apart (about a second in all) before the error is let through."""
+    for left in range(REPLACE_TRIES - 1, -1, -1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
+
+
 def _write_whole(path: Path, text: str) -> None:
     """Write through a temp file of its own (a fixed temp name lets two writers tear each other's file), 0600, then
     replace."""
@@ -386,7 +401,7 @@ def _write_whole(path: Path, text: str) -> None:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
