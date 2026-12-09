@@ -41,6 +41,21 @@ def test_a_running_installation_with_nothing_wrong_is_ok(home):
     assert health.check(home, NOW).state == "ok"
 
 
+def test_beats_written_during_a_crawl_do_not_change_what_health_says(home):
+    """A crawl that lasts minutes beats each period (`crawl_stalled` among them): health reads beats only for the time
+    they excuse, so a run of them says neither more nor less than a quiet folder."""
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
+    env = Env(home, {})
+    env.scheduler.sync_sources()
+    env.conn.execute("UPDATE sources SET next_due_at=?", (NOW + H,))
+    env.conn.commit()
+    before = health.check(home, NOW).as_json()
+    for i in range(6):
+        heartbeat.beat(home, "daemon", now=NOW - 300 + 30 * i, due=True, worked=i % 2 == 0,
+                       why="" if i % 2 == 0 else "crawl_stalled", online=True, period_s=30)
+    assert health.check(home, NOW).as_json() == before == {"state": "ok", "since": None, "why": []}
+
+
 # -- rule 1: a STOP file -----------------------------------------------------------------------------------------------
 def test_the_global_stop_file_makes_it_stopped_since_the_time_in_the_note(home):
     control.stop(home, "odd traffic", by="alex", now=NOW - 600)
