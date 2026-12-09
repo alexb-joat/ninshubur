@@ -573,7 +573,7 @@ def test_an_order_write_changes_only_its_own_files(tmp_path):
     (tmp_path / "logs" / "fetch.jsonl").write_text('{"x": 1}\n')
 
     def snapshot() -> dict[str, bytes]:
-        return {str(p.relative_to(tmp_path)): p.read_bytes() for p in sorted(tmp_path.rglob("*")) if p.is_file()}
+        return {p.relative_to(tmp_path).as_posix(): p.read_bytes() for p in sorted(tmp_path.rglob("*")) if p.is_file()}
 
     before = snapshot()
     orders.apply(parse(COURSES), home=tmp_path, now=NOW)
