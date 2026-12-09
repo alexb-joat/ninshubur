@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 
 import pytest
@@ -49,6 +50,22 @@ def test_order_and_sheet_id_are_repeatable_and_seeded():
     assert [r.key for r in a] == [r.key for r in b]
     assert A.sheet_id(recs(), 3) == A.sheet_id(list(reversed(recs())), 3)
     assert A.sheet_id(recs(), 3) != A.sheet_id(recs(), 4)
+
+
+def test_sheet_groups_records_by_source_in_declared_order_and_keeps_the_sheet_id():
+    many = [A.Record(s, f"{s}{i}", f"https://example.org/{s}{i}", "t", {}) for i in range(6) for s in ("beta", "alpha")]
+    fields = {"beta": FIELDS["beta"], "alpha": FIELDS["alpha"]}         # declared order: beta first
+    page = A.render_sheet(many, fields, seed=5)
+    data = json.loads(page.split('<script id="data" type="application/json">', 1)[1].split("</script>", 1)[0])
+    assert [r["source"] for r in data["rows"]] == ["beta"] * 6 + ["alpha"] * 6
+    assert [r["n"] for r in data["rows"]] == list(range(1, 13))
+    seeded = [r.id for r in A._seeded(many, 5)]                          # within a source: the seeded order
+    assert [r["id"] for r in data["rows"] if r["source"] == "alpha"] == [i for i in seeded if i.startswith("alpha")]
+    # the id names the sample and seed, not the layout, so answers saved under it survive a re-made sheet
+    h = hashlib.sha256(b"5\n")
+    for r in sorted(many, key=lambda r: hashlib.sha256(f"5:{r.key}".encode()).hexdigest()):
+        h.update(f"{r.key}\n".encode())
+    assert data["sheet"] == A.sheet_id(many, 5) == h.hexdigest()[:12]
 
 
 def test_unknown_source_is_refused_with_the_fix():

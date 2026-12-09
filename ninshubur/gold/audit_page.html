@@ -36,6 +36,7 @@ main{max-width:760px;margin:0 auto;padding:18px 16px 60px}
 .strip button.part{background:linear-gradient(135deg,var(--warn) 0 50%,var(--surface) 50%)}
 .strip button.done{background:var(--ok);border-color:var(--ok)}
 .strip button.here{outline:2px solid var(--accent);outline-offset:1px}
+.strip button.gs{margin-left:9px}
 .legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--ink2);margin:-8px 0 14px}
 .legend i{display:inline-block;width:11px;height:11px;border:1px solid var(--ink2);border-radius:2px;margin-right:5px;vertical-align:-1px}
 .legend i.part{background:linear-gradient(135deg,var(--warn) 0 50%,var(--surface) 50%)}.legend i.done{background:var(--ok);border-color:var(--ok)}
@@ -110,6 +111,7 @@ const S = Object.assign({at: 0, a: {}, exported: null}, JSON.parse(localStorage.
 const $ = id => document.getElementById(id);
 const fieldsOf = row => D.sources[row.source].fields;
 const akey = (row, f) => row.source + "\u0000" + row.id + "\u0000" + f;
+const rkey = row => row.source + "\u0000" + row.id;
 
 function state(row) {
   const fs = fieldsOf(row);
@@ -135,7 +137,8 @@ function strip() {
   st.textContent = "";
   D.rows.forEach((r, i) => {
     const b = document.createElement("button");
-    b.className = state(r) + (i === S.at ? " here" : "");
+    if (i && r.source !== D.rows[i - 1].source) b.dataset.gs = "1";   // a gap where the next site starts
+    b.className = state(r) + (i === S.at ? " here" : "") + (b.dataset.gs ? " gs" : "");
     b.title = "Record " + r.n + " · " + D.sources[r.source].name + " · " + (state(r) || "not started");
     b.setAttribute("aria-label", b.title);
     b.addEventListener("click", () => go(i));
@@ -197,7 +200,7 @@ function card() {
 }
 function markStrip() {
   const bs = $("strip").children;
-  D.rows.forEach((r, i) => { bs[i].className = state(r) + (i === S.at ? " here" : ""); });
+  D.rows.forEach((r, i) => { bs[i].className = state(r) + (i === S.at ? " here" : "") + (bs[i].dataset.gs ? " gs" : ""); });
 }
 function focusFirst() {
   const ins = [...$("card").querySelectorAll("input[type=text]")];
@@ -205,7 +208,7 @@ function focusFirst() {
 }
 function go(i) {
   if (i < 0 || i >= D.rows.length) return;
-  S.at = i; save(); card(); markStrip(); focusFirst();
+  S.at = i; S.cur = rkey(D.rows[i]); save(); card(); markStrip(); focusFirst();
 }
 function csvCell(v) { v = String(v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function exportCsv() {
@@ -251,7 +254,9 @@ document.addEventListener("keydown", e => {
 });
 $("sid").textContent = D.sheet;
 theme(localStorage.getItem("ninshubur-blind-check:theme") || "system");
+if (S.cur) { const i = D.rows.findIndex(r => rkey(r) === S.cur); if (i >= 0) S.at = i; }  // the record, not the position
 if (S.at >= D.rows.length) S.at = 0;
+S.cur = rkey(D.rows[S.at]);
 strip(); card(); counts(); save(); focusFirst();
 </script>
 </body>

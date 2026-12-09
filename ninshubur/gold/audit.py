@@ -11,8 +11,9 @@ The sample. A JSONL file, one record per line, frozen when it was drawn from the
 The sheet. ``render_sheet`` writes one self-contained HTML page (no network, no external file): one record card at a time,
 a link to the page, a blank box per field and a "not on the page" tick. The page holds the record ids, links and field
 names, never an API value (a test checks that). Answers are saved in the browser as they are typed and leave it only as a
-CSV the person exports. Record order comes from SHA-256 of the seed and the record key, so the sources are mixed and the
-same seed gives the same sheet anywhere.
+CSV the person exports. Records come grouped by source, in the order the sources are declared, so one site's page layout
+is learnt once and used for every record of that site; within a source the order comes from SHA-256 of the seed and the
+record key, so the same seed gives the same sheet anywhere.
 
 The score. ``read_answers`` reads the exported CSV; ``score`` compares each answer with the frozen API value after
 ``normalise`` (case, spacing, punctuation at the ends, date forms, digits, the order of a list), per source and field: agreement with a Wilson
@@ -98,13 +99,20 @@ def write_sample(path: Path, records: list[Record]) -> None:
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def ordered(records: list[Record], seed: int) -> list[Record]:
+def _seeded(records: list[Record], seed: int) -> list[Record]:
     return sorted(records, key=lambda r: hashlib.sha256(f"{seed}:{r.key}".encode()).hexdigest())
 
 
+def ordered(records: list[Record], seed: int, sources: tuple[str, ...] = ()) -> list[Record]:
+    """Grouped by source (``sources`` first, in that order, then any other by name), seeded order within a source."""
+    rank = {s: i for i, s in enumerate(sources)}
+    return sorted(_seeded(records, seed), key=lambda r: (rank.get(r.source, len(rank)), r.source))
+
+
 def sheet_id(records: list[Record], seed: int) -> str:
+    """Names the sample and the seed, not the layout: a sheet re-made in another order keeps the answers saved under it."""
     h = hashlib.sha256(f"{seed}\n".encode())
-    for r in ordered(records, seed):
+    for r in _seeded(records, seed):
         h.update(f"{r.key}\n".encode())
     return h.hexdigest()[:12]
 
@@ -115,7 +123,7 @@ def _sheet_data(records: list[Record], fields: dict[str, tuple[Field, ...]], see
     missing = sorted({r.source for r in records} - set(fields))
     if missing:
         raise ValueError(f"no fields declared for source(s) {', '.join(missing)}; add them to gold/fields.py")
-    rows = [{"n": i, "source": r.source, "id": r.id, "url": r.url} for i, r in enumerate(ordered(records, seed), 1)]
+    rows = [{"n": i, "source": r.source, "id": r.id, "url": r.url} for i, r in enumerate(ordered(records, seed, tuple(fields)), 1)]
     used = {r["source"] for r in rows}
     return {
         "sheet": sheet_id(records, seed), "seed": seed,
