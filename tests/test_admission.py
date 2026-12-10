@@ -50,6 +50,18 @@ def test_a_robots_review_changes_the_hash_and_a_missing_one_is_not_a_change():
     assert admission.record_hash(other) != admission.record_hash(with_robots)
 
 
+def test_a_reviewed_path_exception_changes_the_hash_and_so_does_each_of_its_fields():
+    base = src()
+    one = src()
+    one.trust.update(robots_reviewed_paths=["/api"], robots_reviewed_terms_url="https://api.example/terms")
+    assert admission.record_hash(one) != admission.record_hash(base)
+    more = src()
+    more.trust.update(robots_reviewed_paths=["/api", "/v2"], robots_reviewed_terms_url="https://api.example/terms")
+    other_url = src()
+    other_url.trust.update(robots_reviewed_paths=["/api"], robots_reviewed_terms_url="https://api.example/other")
+    assert len({admission.record_hash(s) for s in (one, more, other_url)}) == 3
+
+
 def test_changing_the_board_list_does_not_change_the_hash():
     more = src()
     more.params["boards"] = ["acme", "globex"]

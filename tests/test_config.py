@@ -82,3 +82,49 @@ def test_the_default_and_a_user_agent_with_your_own_contact_load(home: Path):
 def test_a_config_built_by_hand_still_cannot_send_a_browser_user_agent():
     with pytest.raises(ConfigError, match="must start with `Ninshubur/`"):
         Config(data={"user_agent": BROWSER}, sources={}, path=None).user_agent  # noqa: B018 - reading it is the check
+
+
+# -- the reviewed robots path exception (guardrail G3): the two trust fields ---------------------------------------------
+
+TERMS = "https://api.example/terms-of-use"
+
+
+def _with_paths(home: Path, policy, **over):
+    write_config(home, {"x": {"adapter": "greenhouse", "params": {"boards": ["acme"]},
+                              "trust": trust(0, "greenhouse_jobs.v1", **over)}})
+    return load_config(home, policy=policy).sources["x"]
+
+
+def test_a_good_reviewed_path_block_loads_and_reads_back(home: Path, policy):
+    src = _with_paths(home, policy, robots_reviewed_paths=["/api", "/export/v2/"], robots_reviewed_terms_url=TERMS)
+    assert src.robots_reviewed_paths == ("/api", "/export/v2/") and src.robots_reviewed_terms_url == TERMS
+    plain = _with_paths(home, policy)
+    assert plain.robots_reviewed_paths == () and plain.robots_reviewed_terms_url is None  # no shipped default uses it
+
+
+@pytest.mark.parametrize("over, words", [
+    ({"robots_reviewed_paths": ["/api"]}, "without robots_reviewed_terms_url"),
+    ({"robots_reviewed_terms_url": TERMS}, "without robots_reviewed_paths"),
+    ({"robots_reviewed_paths": ["/"], "robots_reviewed_terms_url": TERMS}, "longer than /"),
+    ({"robots_reviewed_paths": ["api"], "robots_reviewed_terms_url": TERMS}, "must start with /"),
+    ({"robots_reviewed_paths": ["/a", "/b", "/c", "/d"], "robots_reviewed_terms_url": TERMS}, "1 to 3 path prefixes (4 given)"),
+    ({"robots_reviewed_paths": [], "robots_reviewed_terms_url": TERMS}, "1 to 3 path prefixes"),
+    ({"robots_reviewed_paths": "/api", "robots_reviewed_terms_url": TERMS}, "list of 1 to 3"),
+    ({"robots_reviewed_paths": ["/api"], "robots_reviewed_terms_url": "http://api.example/terms"}, "valid https URL"),
+    ({"robots_reviewed_paths": ["/api"], "robots_reviewed_terms_url": "terms"}, "valid https URL"),
+    ({"robots_reviewed_paths": ["/api?x=1"], "robots_reviewed_terms_url": TERMS}, "plain path prefix"),
+    ({"robots_reviewed_paths": ["/api/*"], "robots_reviewed_terms_url": TERMS}, "plain path prefix"),
+    ({"robots_reviewed_paths": ["/a/../b"], "robots_reviewed_terms_url": TERMS}, "empty, . or .. segment"),
+    ({"robots_reviewed_paths": ["/a//b"], "robots_reviewed_terms_url": TERMS}, "empty, . or .. segment"),
+])
+def test_a_bad_reviewed_path_block_stops_the_config_with_a_message_that_says_the_fix(home: Path, policy, over, words):
+    with pytest.raises(ConfigError, match=r"^source 'x': trust\.robots_reviewed_") as e:
+        _with_paths(home, policy, **over)
+    assert words in str(e.value)
+
+
+def test_a_source_built_by_hand_with_a_broken_pair_has_no_exception():
+    from ninshubur.config import SourceConfig
+    for t in ({"robots_reviewed_paths": ["/api"]}, {"robots_reviewed_paths": ["/"], "robots_reviewed_terms_url": TERMS},
+              {"robots_reviewed_paths": ["/api"], "robots_reviewed_terms_url": "http://x.example/t"}):
+        assert SourceConfig(name="h", adapter="a", trust=t).robots_reviewed_paths == ()
