@@ -107,13 +107,17 @@ def test_sleep_meter_ignores_a_small_clock_step():
 
 
 # -- the daemon's tick writes one beat ---------------------------------------------------------------------------------
+ONE_TICK = 30.0  # the real period. The stop event ends the tick's sleep at once; a short period would let a crawl slower
+#                  than 0.4 of it (4 ms of a 10 ms tick, on a slow runner) write a crawl beat beside the tick's one
+
+
 def _tick(env) -> None:
     import asyncio
 
     async def go():
         stop = asyncio.Event()
         env.scheduler.after_tick = stop.set
-        await env.scheduler.daemon(stop=stop, tick_s=0.01)
+        await asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=ONE_TICK), 20)
     asyncio.run(go())
 
 
@@ -178,7 +182,7 @@ def test_a_failing_tick_beats_the_error_type_and_the_daemon_goes_on(home, monkey
         raise RuntimeError("page text that must not reach the beat")
     monkeypatch.setattr(env.scheduler, "read_explorer_inbox", boom)
     monkeypatch.setattr(heartbeat, "beat", beat_then_stop)
-    asyncio.run(asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=0.01), 20))
+    asyncio.run(asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=ONE_TICK), 20))
     (b,) = _beats(home)
     assert b["why"] == "tick_error:runtimeerror" and "page text" not in json.dumps(b)
 
@@ -248,7 +252,8 @@ def test_each_process_is_read_only_from_its_own_folder(tmp_path):
 
 
 # -- a crawl that outlasts a tick beats during the crawl, tied to progress ---------------------------------------------
-TICK = 0.2  # real seconds: the daemon's period in these tests, so a "100 s crawl of 30 s ticks" is 0.667 s of 0.2 s ticks
+TICK = 1.0  # real seconds: the daemon's period in these tests, so a "100 s crawl of 30 s ticks" is 3.33 s of 1 s ticks.
+#             A crawl's first beat comes 1.4 periods after the last one and 1.5 is lost, so a runner may be 0.1 s late
 
 
 def _crawls(env, crawls):
@@ -293,7 +298,7 @@ def test_a_crawl_of_a_hundred_seconds_with_requests_finishing_is_never_lost(home
 
 def test_a_crawl_with_no_progress_for_five_periods_loses_those_periods_with_their_own_why(home):
     env = _daemon_env(home)
-    _crawls(env, [(0.0, None), (TICK * 5.5, None)])
+    _crawls(env, [(0.0, None), (TICK * 5.9, None)])  # beats 0.4 (not judged), then 1.4 to 5.4: half a period to either side
     rep = _uptime_of(home)
     assert rep.why_lost.get("crawl_stalled") == 5
     assert rep.streams["daemon"].lost == 5
