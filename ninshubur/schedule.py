@@ -226,7 +226,7 @@ class Scheduler:
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None:
+            if src is None or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
@@ -276,6 +276,9 @@ class Scheduler:
         row = self.ingestor.ensure_source(src, spec)
         report = RunReport(source=name, health=row["health"])
         now = self.now()
+        if spec.on_demand:   # `run --only NAME` too: a page source plans one admission probe page, not a crawl
+            report.note = f"not fetchable: {spec.name} pages are asked for by a command (`ninshubur gold build`), not by a run"
+            return report
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
             return report
@@ -512,7 +515,7 @@ class Scheduler:
         """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that
         wakes from sleep runs the daemon before Wi-Fi is back; fetching then would fail every due source and back each
         one off for days."""
-        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled
+        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled and not self.adapter(s.adapter).spec.on_demand
                         for h in self.adapter(s.adapter).spec.hosts | source_hosts(self.adapter(s.adapter), s)})
         if not hosts:
             return True

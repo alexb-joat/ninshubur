@@ -32,9 +32,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ..adapters.base import AdapterSpec, FetchPlan
-from ..config import SourceConfig
+from ..adapters.base import FetchPlan
+from ..adapters.gold_pages import HOSTS, MIN_DELAY_S, PAGE_MAX_BYTES
 from ..fetch import STOPPED, Fetcher
+from . import admit
 from . import audit as A
 from .fields import FIELDS
 
@@ -47,25 +48,12 @@ PAGE_URL = {
     "ashby": re.compile(r"^https://jobs\.ashbyhq\.com/[A-Za-z0-9._-]+/[0-9a-f-]{36}$"),
     "greenhouse": re.compile(r"^https://job-boards\.greenhouse\.io/[A-Za-z0-9._-]+/jobs/[0-9]+$"),
 }
-PAGE_HOST = {"arxiv": "arxiv.org", "ted": "ted.europa.eu", "ashby": "jobs.ashbyhq.com", "greenhouse": "job-boards.greenhouse.io"}
-# Own pause between two requests to a host, on top of the policy's pace and the host's crawl delay (which win when longer).
-# Sources without a published rate get 3.5 s, the gap the sample's draw kept; arXiv's 15 s comes from its robots.txt.
-MIN_DELAY_S = 3.5
-PAGE_MAX_BYTES = 4_000_000
+# Which host, tier and legal basis a page has is not decided here: an admitted source of the page adapter says (admit.py).
+# MIN_DELAY_S (3.5 s between two pages of a host, on top of the policy's pace and the host's crawl delay, which win when
+# longer; arXiv's 15 s comes from its robots.txt) and the byte cap are the adapter's.
 WALL_STOP_CODES = ("401", "403", "429")   # this many in a row from one source and the source is left alone
 WALL_LIMIT = 3
 NET_LIMIT = 3
-
-
-def page_spec(source: str) -> AdapterSpec:
-    return AdapterSpec(name=f"gold-{source}", kind="news", hosts=frozenset({PAGE_HOST[source]}), schema="", schemas=(),
-                       expected_content_type="text/html", base_interval_s=86400, max_interval_s=86400 * 7, default_tier=3,
-                       legal_basis="public_business_info", min_delay_s=MIN_DELAY_S)
-
-
-def page_source(source: str) -> SourceConfig:
-    return SourceConfig(name=f"gold-{source}", adapter=f"gold-{source}",
-                        trust={"tier": 3, "expected_content_type": "text/html"})
 
 
 def _iso(ts: float) -> str:
@@ -136,6 +124,8 @@ class HostStats:
     skipped: int = 0                                # not asked: the source was left alone after a refusal or a wall
     seconds: float = 0.0
     note: str = ""
+    host: str = ""                                  # the admitted source's host (empty when no source could ask)
+    unadmitted: bool = False                        # no admitted source may ask for these pages: a person has to act
 
 
 def _pair(r: A.Record, **kw) -> dict:
@@ -145,9 +135,10 @@ def _pair(r: A.Record, **kw) -> dict:
     return d
 
 
-async def _one_source(fetcher: Fetcher, source: str, todo: list[A.Record], out: Path, results: dict[str, dict],
-                      flush, stats: HostStats, progress) -> None:
-    spec, src = page_spec(source), page_source(source)
+async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo: list[A.Record], out: Path,
+                      results: dict[str, dict], flush, stats: HostStats, progress) -> None:
+    spec, src = ps.spec, ps.src
+    stats.host = ", ".join(sorted(spec.hosts))
     t0 = time.monotonic()
     wall = net = 0
     left_alone = ""
@@ -165,7 +156,7 @@ async def _one_source(fetcher: Fetcher, source: str, todo: list[A.Record], out: 
         plan = FetchPlan(url=r.url, key=f"gold:{r.url}", max_bytes=PAGE_MAX_BYTES, expected_content_type="text/html",
                          purpose="gold build")
         stats.requests += 1
-        f = await fetcher.fetch(plan, src, spec, unconditional=True)
+        f = await fetcher.fetch(plan, src, spec, health=ps.health, review_due_at=ps.review_due_at, unconditional=True)
         row = _pair(r, status=f.status, final_url=f.final_url or r.url, fetched_at=_iso(f.fetched_at) if f.fetched_at else None,
                     bytes=len(f.body))
         err = f.error
@@ -229,9 +220,12 @@ def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int |
     return todo, done
 
 
-def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, only: set[str] | None = None, limit: int | None = None,
+def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: set[str] | None = None, limit: int | None = None,
           progress=lambda s: None) -> dict:
-    """Fetch what is missing and write ``pairs.jsonl`` (sample order) after every record. Returns a summary."""
+    """Fetch what is missing and write ``pairs.jsonl`` (sample order) after every record. Returns a summary.
+
+    ``app`` holds the live config and database: a source's pages are asked for only through an admitted source of the page
+    adapter for its host (``admit.find``); with none, nothing is sent for that source and its summary says what to run."""
     out = Path(out)
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     pairs_file = out / "pairs.jsonl"
@@ -253,14 +247,23 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, only: set[str
         for r in todo.pop(s):
             results[r.key] = _pair(r, error="skipped: no page address declared for this source")
             st.skipped += 1
+    admitted: dict[str, admit.PageSource] = {}
+    for s in sorted(todo):
+        found = admit.find(app, s, fetcher.now())
+        if isinstance(found, admit.PageSource):
+            admitted[s] = found
+            stats[s] = HostStats()
+            continue
+        st = stats[s] = HostStats(note=found.message, host=HOSTS.get(s, s), unadmitted=True)
+        for r in todo.pop(s):
+            results[r.key] = _pair(r, error=f"skipped: no admitted source may ask for this page ({found.code})")
+            st.skipped += 1
     flush()
-    for s in todo:
-        stats[s] = HostStats()
 
     async def go() -> None:
         try:   # a source that meets the STOP file ends itself; the others meet it on their next request
-            await asyncio.gather(*(_one_source(fetcher, s, rs, out, results, flush, stats[s], progress) for s, rs in todo.items()),
-                                 return_exceptions=True)
+            await asyncio.gather(*(_one_source(fetcher, s, admitted[s], rs, out, results, flush, stats[s], progress)
+                                   for s, rs in todo.items()), return_exceptions=True)
         finally:
             await fetcher.aclose()
 
@@ -269,9 +272,11 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, only: set[str
     wall = time.monotonic() - t0
     flush()
     summary = {"at": _iso(time.time()), "wall_s": round(wall, 1), "already_on_disk": already,
-               "hosts": {PAGE_HOST.get(s, s): {"source": s, "requests": st.requests, "loaded": st.loaded, "refused": st.refused,
-                                              "failed": st.failed, "skipped": st.skipped, "seconds": round(st.seconds, 1),
-                                              "note": st.note} for s, st in sorted(stats.items())}}
+               "hosts": {(st.host or HOSTS.get(s, s)): {"source": s, "requests": st.requests, "loaded": st.loaded,
+                                                        "refused": st.refused, "failed": st.failed, "skipped": st.skipped,
+                                                        "seconds": round(st.seconds, 1), "note": st.note,
+                                                        "unadmitted": st.unadmitted}
+                         for s, st in sorted(stats.items())}}
     with open(out / "build-summary.jsonl", "a", encoding="utf-8") as fh:
         fh.write(json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n")
     return summary
@@ -322,6 +327,10 @@ def cmd_build(args, app) -> int:
         by = ", ".join(f"{s} {len(v)}" for s, v in sorted(todo.items())) or "nothing"
         print(f"would fetch {n} pages ({by}); {already} already on disk; into {out}\n"
               f"about {est / 60:.0f} min (sources run side by side; arXiv waits 15 s per page, the others 3.5 s)")
+        for s in sorted(todo):
+            found = admit.find(app, s, app.now())
+            if isinstance(found, admit.Refused):
+                print(f"{s}: would send nothing: {found.message}")
         return 0
     if not n:
         print(f"nothing to fetch: {already} records already on disk in {out}")
@@ -332,10 +341,10 @@ def cmd_build(args, app) -> int:
         return 2
     print(f"fetching {n} pages through the Fetcher, about {est / 60:.0f} min; each request is logged in "
           f"{Path(app.home) / 'logs' / 'fetch.jsonl'} and counts against the day's byte budget", file=sys.stderr)
-    s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, only=only, limit=args.limit,
+    s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, app=app, only=only, limit=args.limit,
               progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
     print(format_summary(s))
-    return 0
+    return 2 if any(h["unadmitted"] for h in s["hosts"].values()) else 0   # a person has to admit a source, then run it again
 
 
 def add_parsers(gs) -> None:
