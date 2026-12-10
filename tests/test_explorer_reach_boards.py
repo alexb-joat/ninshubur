@@ -133,6 +133,20 @@ def test_probe_uses_the_reviewed_robots_status_of_the_configured_source(home):
     assert rep.requests == 1 and rep.probes == {"trial": 1}
 
 
+def test_a_probe_leaves_the_reviewed_path_exception_behind(home):
+    write_config(home, sources={"job-boards-ashby": {
+        "adapter": "ashby", "params": {"boards": ["other"]},
+        "trust": trust(0, "ashby_jobs.v1", robots_reviewed_status=401, robots_reviewed_paths=["/posting-api"],
+                       robots_reviewed_terms_url="https://owner.example/api-terms")}})
+    cfg = load_config(home)
+    assert cfg.sources["job-boards-ashby"].robots_reviewed_paths == ("/posting-api",)  # the configured source has it
+    probe = boards.probe_source(cfg, "ashby")
+    assert probe.robots_reviewed_paths == () and probe.robots_reviewed_terms_url is None
+    assert "robots_reviewed_paths" not in probe.trust and "robots_reviewed_terms_url" not in probe.trust
+    assert probe.robots_reviewed_status == 401  # the reviewed robots.txt status still comes along
+    assert probe.trust["terms_url"] == cfg.sources["job-boards-ashby"].trust["terms_url"]
+
+
 def test_a_lever_probe_that_hits_its_limit_says_there_may_be_more():
     import json
 

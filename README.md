@@ -189,7 +189,7 @@ What it does not do yet, each with the place that shows it (a test, a doc or a l
 - **The qualifier is not yet a filter.** With the prompt fixed in advance, no Claude model was shown to agree with one person's labels more often than a rater that always says "no". (docs/case-study.md:3)
 - **One labeller, small samples.** The case study rests on one person's labels; nobody else labelled, so there is no human-to-human agreement to compare against. (docs/case-study.md:204)
 - **The explorer runs on Linux only.** On macOS and Windows every `ninshubur explore` command refuses with the reason; the rest of Ninshubur runs as before. (tests/test_linux_only.py:1; ninshubur/explorer/__init__.py:19)
-- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:557; tests/test_fetch.py:215)
+- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:876; tests/test_fetch.py:234)
 - **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an RSS or Atom feed, which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:58)
 - **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
 - **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:86)
@@ -258,6 +258,10 @@ again after ten minutes (G4, G7).
 **What it does with your answers.**
 - robots.txt answering 401 or 403: your whole host is off limits. The one exception: the person running it has read
   your terms and recorded that exact answer for a source, and then only for the fixed hosts its adapter names (G5).
+- A path your robots.txt disallows for every crawler (`User-agent: *`): not requested. The one exception: your
+  written terms invite programs to use that path, and the person running Ninshubur has read them and recorded the path
+  and the terms URL for a source; it then holds only on the fixed hosts its adapter names. A group that names
+  `Ninshubur` always stands, with or without a version after the name, so the block above ends it (G3).
 - A page answering 401, 403, 404 or 410: the source waits longer before each new try, and after five such answers in
   a row it stops until its operator clears it by hand (G43).
 - 429 or 503: a `Retry-After` given in seconds is honoured for your host, up to one hour. A missing one, or one given

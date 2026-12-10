@@ -22,6 +22,9 @@ from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 # this product token alone, so a site owner can find the crawler in their logs and block it by name.
 UA_PREFIX = "Ninshubur/"
 ROBOTS_TOKEN = "Ninshubur"  # noqa: S105 - the robots.txt product token, not a secret
+# The two trust-block fields of guardrail G3's reviewed path exception. They belong to the source a person reviewed and
+# are never copied to another one (the explorer's probes leave them behind).
+ROBOTS_PATH_EXCEPTION_FIELDS = ("robots_reviewed_paths", "robots_reviewed_terms_url")
 
 DEFAULTS: dict[str, Any] = {
     "user_agent": f"Ninshubur/{__version__} (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)",
@@ -102,6 +105,22 @@ class SourceConfig:
         v = self.trust.get("robots_reviewed_status")
         return int(v) if v is not None else None
 
+    @property
+    def robots_reviewed_paths(self) -> tuple[str, ...]:
+        """The path prefixes (1 to 3) a person reviewed against this source's written terms, or ``()``. Only valid
+        together with ``robots_reviewed_terms_url``; anything malformed reads as no exception at all (the loader already
+        refuses such a config, so this is the second lock)."""
+        paths, terms = self.trust.get("robots_reviewed_paths"), self.trust.get("robots_reviewed_terms_url")
+        if paths is None or reviewed_paths_problem(paths, terms):
+            return ()
+        return tuple(paths)
+
+    @property
+    def robots_reviewed_terms_url(self) -> str | None:
+        """The https URL of the terms that invite programs to use the reviewed paths, or None."""
+        paths, terms = self.trust.get("robots_reviewed_paths"), self.trust.get("robots_reviewed_terms_url")
+        return None if paths is None or reviewed_paths_problem(paths, terms) else str(terms)
+
     def reviewed_at_ts(self) -> float | None:
         return _parse_day(self.trust.get("reviewed_at"))
 
@@ -111,6 +130,42 @@ class SourceConfig:
         if at is None or every is None:
             return None
         return at + int(every) * SECONDS_PER_DAY
+
+
+MAX_REVIEWED_PATHS = 3
+
+
+def reviewed_paths_problem(paths: Any, terms_url: Any) -> str | None:
+    """Why ``robots_reviewed_paths`` / ``robots_reviewed_terms_url`` are not a valid pair (a plain sentence that says how
+    to fix it), or None when they are valid or both absent. A path prefix is literal: it starts with ``/``, is longer than
+    ``/``, and has no query, fragment, wildcard, escape, space, control character, ``.``/``..`` segment or empty segment."""
+    if paths is None and terms_url in (None, ""):
+        return None
+    if paths is None or terms_url in (None, ""):
+        have, lack = ("robots_reviewed_paths", "robots_reviewed_terms_url") if paths is not None else (
+            "robots_reviewed_terms_url", "robots_reviewed_paths")
+        return (f"{have} is set without {lack}; the two go together: a person who has read the site's terms records the "
+                "path prefixes and the URL of those terms. Add the missing one, or remove both")
+    if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_REVIEWED_PATHS:
+        n = f" ({len(paths)} given)" if isinstance(paths, list) else ""
+        return (f"robots_reviewed_paths must be a list of 1 to {MAX_REVIEWED_PATHS} path prefixes{n}; "
+                "list only the paths the site's terms invite programs to use")
+    for p in paths:
+        if not isinstance(p, str) or not p.startswith("/") or p == "/":
+            return (f"robots_reviewed_paths entry {p!r} must start with / and be longer than / (a bare / would be the "
+                    "whole host); write the API's own prefix, for example /api")
+        if any(c in p for c in "?#*$\\%;") or any(ord(c) < 0x21 or ord(c) == 0x7F for c in p):
+            return (f"robots_reviewed_paths entry {p!r} must be a plain path prefix: no query, fragment, wildcard, "
+                    "percent-escape, space or control character")
+        segs = p[1:].split("/")
+        if segs[-1] == "":
+            segs = segs[:-1]  # one trailing slash is fine: /api/ means /api
+        if not segs or any(sg in ("", ".", "..") for sg in segs):
+            return f"robots_reviewed_paths entry {p!r} must not have an empty, . or .. segment"
+    if not isinstance(terms_url, str) or not terms_url.startswith("https://") or check_url(terms_url):
+        return ("robots_reviewed_terms_url must be a valid https URL of the page where the site's terms invite "
+                "programs to use that API")
+    return None
 
 
 @dataclass
@@ -312,6 +367,8 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
         raise ConfigError(f"source {name!r}: trust.robots_reviewed_status is {trust['robots_reviewed_status']!r}; "
                           "only 401 or 403 can be reviewed (other 4xx already mean no robots rules, and a 5xx or "
                           "network error always disallows). Remove the key or set it to the status robots.txt answers")
+    if problem := reviewed_paths_problem(trust.get("robots_reviewed_paths"), trust.get("robots_reviewed_terms_url")):
+        raise ConfigError(f"source {name!r}: trust.{problem}")
     if policy is not None:
         if trust["legal_basis"] not in policy.legal_bases:
             raise ConfigError(f"source {name!r}: legal_basis {trust['legal_basis']!r} not allowed by policy")

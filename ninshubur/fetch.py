@@ -22,7 +22,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import httpx
 
@@ -300,6 +300,27 @@ class HostGate:
         self.state(host).retry_after_until = self.now() + min(seconds, 3600.0)
 
 
+def reviewed_prefix(path: str, prefixes: tuple[str, ...]) -> str | None:
+    """The reviewed prefix that covers ``path`` on whole path segments (``/api`` covers ``/api`` and ``/api/query``, not
+    ``/apiary``), or None. Nothing is guessed about how a server would read an odd path: one with a backslash, an escaped
+    dot, slash or backslash, a ``;`` or a ``.``, ``..`` or empty segment is covered by nothing."""
+    if not prefixes or not path.startswith("/") or "\\" in path or ";" in path:
+        return None
+    low = path.lower()
+    if any(esc in low for esc in ("%2e", "%2f", "%5c")):
+        return None
+    segs = path[1:].split("/")
+    if segs[-1] == "":
+        segs = segs[:-1]  # one trailing slash
+    if not segs or any(s in ("", ".", "..") for s in segs):
+        return None
+    for prefix in prefixes:
+        want = prefix[1:].rstrip("/").split("/")
+        if segs[:len(want)] == want:
+            return prefix
+    return None
+
+
 class RobotsCache:
     """robots.txt answers per host. ``persist=False`` (a look) keeps new answers in memory: the database is only read."""
 
@@ -333,6 +354,42 @@ class RobotsCache:
                           (host, body, self.now(), status, crawl_delay))
 
     @staticmethod
+    def named_rules(body: str, token: str) -> list[str] | None:
+        """The rule lines of every group in ``body`` that names ``token``, or None when no group does. Read wider than the
+        standard parser reads it, because a doubt is a refusal: a ``User-agent`` line names us when its name holds the
+        token or is part of it, in any case, so ``Ninshubur/0.3.1``, ``NinshuburBot`` and ``ninshubur*`` all count; and
+        every group of the file is read (the parser keeps only the first ``*`` group and loses the names listed with a
+        later one). A lone ``*`` is not a naming. Blank lines do not end a group."""
+        me = token.split("/")[0].strip().lower()
+        rules: list[str] = []
+        found = named = in_names = False
+        for raw in body.lstrip("\ufeff").splitlines():
+            key, sep, value = raw.split("#", 1)[0].partition(":")
+            if not sep:
+                continue
+            if key.strip().lower().replace("-", "").replace("_", "").replace(" ", "") == "useragent":
+                if not in_names:
+                    named = False  # a new group starts with its first User-agent line
+                in_names = True
+                ua = unquote(value.strip()).lower()
+                if ua and ua != "*" and (me in ua or ua in me):
+                    named = found = True
+            else:
+                in_names = False
+                if named:
+                    rules.append(f"{key.strip()}:{value}")
+        return rules if found else None
+
+    @staticmethod
+    def names_token(body: str, token: str) -> bool:
+        """Whether any group in ``body`` names ``token`` (``named_rules`` says what counts as naming). A body that
+        cannot be read answers True, so whoever asks refuses."""
+        try:
+            return RobotsCache.named_rules(body, token) is not None
+        except Exception:  # noqa: BLE001 - any doubt about the file is a refusal
+            return True
+
+    @staticmethod
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
         """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``, then ``*``."""
         if RobotsCache.unreachable(status) or status in (401, 403):
@@ -348,6 +405,19 @@ class RobotsCache:
             delay_f = float(delay) if delay is not None else None
         except (TypeError, ValueError):
             delay_f = None
+        # The parser matches a group's name only as part of our token, so it reads past ``Ninshubur/0.3.1`` and past a
+        # name listed with a second ``*`` group. Those groups are read again here and can only refuse or slow down.
+        named = RobotsCache.named_rules(body, token)
+        if named is not None:
+            mine = urllib.robotparser.RobotFileParser()
+            mine.parse([f"User-agent: {token}", *named])
+            allowed = allowed and mine.can_fetch(token, url)
+            try:
+                own = float(mine.crawl_delay(token) or 0)
+            except (TypeError, ValueError):
+                own = 0.0
+            if own > (delay_f or 0.0):
+                delay_f = own
         return allowed, delay_f
 
 
@@ -563,7 +633,7 @@ class Fetcher:
         crawl_delay: float | None = None
         honour_robots = bool(self.policy.get("fetch", "robots", "honour", default=True))
         if honour_robots:
-            refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src)
+            refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src, followed=bool(plan.derived_from))
             if refusal:
                 return self.refuse(plan, src.name, refusal)
 
@@ -644,7 +714,8 @@ class Fetcher:
                         break
                     host = twin
                 if honour_robots:  # every target is asked, not only the first URL: a redirect can't lead past a Disallow
-                    rr, crawl_delay = await self._robots_refusal(host, target, spec, src)  # a twin's own robots.txt governs it
+                    rr, crawl_delay = await self._robots_refusal(host, target, spec, src,  # a twin's own robots.txt governs it
+                                                                 followed=bool(plan.derived_from))
                     if rr:
                         self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target,
                                                "code": rr.code, "reason": rr.reason, **({"look": True} if self.look else {})})
@@ -787,37 +858,74 @@ class Fetcher:
             await resp.aclose()
         return resp, b"".join(chunks), resp.num_bytes_downloaded, finding
 
-    async def _robots_refusal(self, host: str, url: str, spec: AdapterSpec,
-                              src: SourceConfig) -> tuple[Refusal | None, float | None]:
-        """robots.txt's verdict on one URL: (the refusal, or None to go ahead; the host's crawl delay)."""
-        refusal, crawl_delay = await self._robots_verdict(host, url, spec, src)
+    async def _robots_refusal(self, host: str, url: str, spec: AdapterSpec, src: SourceConfig, *,
+                              followed: bool = False) -> tuple[Refusal | None, float | None]:
+        """robots.txt's verdict on one URL: (the refusal, or None to go ahead; the host's crawl delay). ``followed`` says
+        the URL is a link found on a fetched page, not one the adapter planned itself."""
+        refusal, crawl_delay, excepted = await self._robots_verdict(host, url, spec, src, followed=followed)
         if HUB.on:
+            # A request let through by a reviewed exception says so in the live view: never a plain "allowed".
+            passed = "; ".join(x for x in (excepted, f"crawl delay {crawl_delay:g} s" if crawl_delay else None) if x)
             HUB.emit("robots", source=src.name, url=f"https://{host}{urlsplit(url).path}",
                      verdict="refused" if refusal else "allowed",
-                     reason=refusal.reason if refusal else (f"crawl delay {crawl_delay:g} s" if crawl_delay else None),
+                     reason=refusal.reason if refusal else (passed or None),
                      **({"code": refusal.code} if refusal else {}))
         return refusal, crawl_delay
 
-    async def _robots_verdict(self, host: str, url: str, spec: AdapterSpec,
-                              src: SourceConfig) -> tuple[Refusal | None, float | None]:
+    async def _robots_verdict(self, host: str, url: str, spec: AdapterSpec, src: SourceConfig, *,
+                              followed: bool = False) -> tuple[Refusal | None, float | None, str | None]:
+        """(the refusal, or None to go ahead; the host's crawl delay; when a reviewed exception let the URL through, the
+        sentence that says which one, else None)."""
         allowed, crawl_delay, robots_status = await self._robots_allow(host, url, spec)
         if (not allowed and robots_status in (401, 403) and robots_status == src.robots_reviewed_status
                 and host in spec.hosts):  # fixed adapter hosts only: never a host handed over at run time
             # A person read this host's terms and recorded the exact answer its robots.txt gives (an API
             # host behind a login wall answers every unknown path, robots.txt included, with 401).
             self._log_robots_exception(src.name, host, robots_status)
-            return None, crawl_delay
+            return None, crawl_delay, (f"robots.txt answers {robots_status}; let through by the reviewed exception in "
+                                       f"the trust block of source {src.name}")
         if allowed:
-            return None, crawl_delay
+            return None, crawl_delay, None
         if RobotsCache.unreachable(robots_status):
             return Refusal("robots_unreachable", f"robots.txt on {host} could not be read "
-                                                 f"({robots_status or 'network error'}); asked again in 10 min"), crawl_delay
+                                                 f"({robots_status or 'network error'}); asked again in 10 min"), crawl_delay, None
         if robots_status in (401, 403) and host in spec.hosts:
             return Refusal(
                 "robots_disallow", f"robots.txt on {host} answers {robots_status}, read as the whole host off limits; "
                 f"if you have read the host's terms, record `robots_reviewed_status: {robots_status}` in the trust "
-                f"block of source {src.name}"), crawl_delay
-        return Refusal("robots_disallow", f"robots.txt on {host} disallows {urlsplit(url).path}"), crawl_delay
+                f"block of source {src.name}"), crawl_delay, None
+        path = urlsplit(url).path
+        why = f"robots.txt on {host} disallows {path}"
+        if not followed and self.path_exception_possible(host, robots_status, spec):  # never for a link found on a page
+            # The site's robots.txt (a real 200 answer) disallows this path for every crawler, and names no rule for
+            # Ninshubur: the one case a person's reviewed exception can cover. Condition 5 (review not overdue, health ok)
+            # was checked by ``fetch`` before any robots.txt was asked.
+            prefix = reviewed_prefix(path, src.robots_reviewed_paths)
+            if prefix:
+                self._log_robots_path_exception(src, host, prefix)
+                return None, crawl_delay, (f"robots.txt disallows {path} for every crawler; let through by the reviewed "
+                                           f"exception for {prefix} (terms: {src.robots_reviewed_terms_url})")
+            why += (f"; if you have read the site's terms and they invite programs to use this path, record "
+                    f"`robots_reviewed_paths` (the path prefix) and `robots_reviewed_terms_url` in the trust block of "
+                    f"source {src.name}")
+        return Refusal("robots_disallow", why), crawl_delay, None
+
+    def path_exception_possible(self, host: str, robots_status: int | None, spec: AdapterSpec) -> bool:
+        """The conditions of guardrail G3's reviewed exception that do not depend on the source's own fields: a fixed
+        host of an adapter that reads it (never a host handed over at run time, and never an explorer reach), robots.txt
+        answered 200, and no group in it names Ninshubur (a site that names the crawler means it). Fails closed: a robots.txt
+        that is gone from the cache or cannot be parsed counts as naming us."""
+        if (robots_status != 200 or host not in spec.hosts or spec.dynamic_hosts or spec.name.startswith("explorer")):
+            return False
+        rec = self.robots.cached(host)
+        return bool(rec) and rec["status"] == 200 and not RobotsCache.names_token(rec["body"], ROBOTS_TOKEN)
+
+    def _log_robots_path_exception(self, src: SourceConfig, host: str, prefix: str) -> None:
+        """Every request the reviewed path exception lets through writes one line to policy.jsonl."""
+        self.policy_log.write({"event": "robots_reviewed_path_exception", "source": src.name, "host": host, "prefix": prefix,
+                               "terms_url": src.robots_reviewed_terms_url,
+                               "reason": "robots.txt disallows this path for every crawler; the source's trust block records "
+                                         "it as reviewed against the site's terms", **({"look": True} if self.look else {})})
 
     async def _robots_allow(self, host: str, url: str, spec: AdapterSpec) -> tuple[bool, float | None, int | None]:
         rec = self.robots.cached(host)

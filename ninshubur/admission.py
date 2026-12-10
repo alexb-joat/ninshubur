@@ -18,7 +18,7 @@ from .config import TRUST_FIELDS, SourceConfig
 from .db import j, one
 
 # Trust keys that are hashed when a source has them, on top of every TRUST_FIELDS key (tier and legal_basis are in it).
-EXTRA_TRUST_FIELDS = ("robots_reviewed_status",)
+EXTRA_TRUST_FIELDS = ("robots_reviewed_status", "robots_reviewed_paths", "robots_reviewed_terms_url")
 
 # Adapter name -> the params that pick which host is fetched. A change to one of these needs a new test (a feed's
 # ``feeds`` URLs are its hosts, so adding or changing one does too). Board lists (``params.boards``) are left out on purpose: they sit on the adapter's
