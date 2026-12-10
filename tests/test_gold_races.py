@@ -62,7 +62,6 @@ def ended(p: subprocess.Popen) -> int:
         raise
 
 
-@PENDING
 def test_gold_forget_during_a_builds_name_check_waits_for_it_and_deletes_the_page_it_saved(home, tmp_path):
     """H1. The build has read the forgotten list (nobody on it) and checked a page that shows the name; before it saves,
     a person runs `forget` in another process. Forget must not list the pages until the build lets go, then find the page."""
@@ -85,7 +84,6 @@ def test_gold_forget_during_a_builds_name_check_waits_for_it_and_deletes_the_pag
     assert "1 saved evaluation page(s) deleted" in output(tmp_path, "forget")
 
 
-@PENDING
 def test_gold_a_second_build_into_a_folder_where_one_runs_refuses_at_the_start_and_names_the_holder(home, tmp_path):
     """M3. Build 1 (arXiv) is waiting for its first page; build 2 (TED) into the same folder must refuse before it writes
     or asks anything, say which process holds the folder and what to do, and build 1's lines and pages must all stay."""
@@ -113,7 +111,6 @@ def test_gold_a_second_build_into_a_folder_where_one_runs_refuses_at_the_start_a
 
 # ------------------------------------------------------------------------------------------------------- H1, in-process
 
-@PENDING
 def test_gold_the_build_checks_and_saves_each_page_while_it_holds_the_gold_lock(home, tmp_path, monkeypatch):
     lock = home / "gold" / pages.LOCK
     seen = []
@@ -126,7 +123,6 @@ def test_gold_the_build_checks_and_saves_each_page_while_it_holds_the_gold_lock(
     assert all(held for _, held in seen), seen
 
 
-@PENDING
 def test_gold_forget_lists_the_pages_only_once_it_holds_the_gold_lock(home, monkeypatch):
     seed(home, {"2001.00001": f"<html>{NAME}</html>"})
     lock = home / "gold" / pages.LOCK
@@ -175,7 +171,6 @@ def test_gold_forget_counts_pages_behind_a_busy_lock_apart_from_unreadable_ones(
 
 # ---------------------------------------------------------------------------------------------------------------- M2
 
-@PENDING
 def test_gold_a_build_of_another_sample_keeps_every_line_outside_it_and_a_forgotten_record_stays_unasked(home, tmp_path):
     f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
     build(f, recs(), out)                                                    # sample 1: all three records saved
@@ -194,7 +189,6 @@ def test_gold_a_build_of_another_sample_keeps_every_line_outside_it_and_a_forgot
     assert [r.id for rs in todo.values() for r in rs] == []
 
 
-@PENDING
 def test_gold_a_line_another_command_wrote_during_a_build_is_kept_by_the_builds_next_write(home, tmp_path):
     other = A.Record("arxiv", "1999.99999", "https://arxiv.org/abs/1999.99999", "t", {})
     out = home / "gold"
@@ -223,7 +217,6 @@ def fake_fetcher(monkeypatch):
     return seen
 
 
-@PENDING
 def test_gold_build_refuses_while_a_live_build_holds_the_folder_and_writes_nothing(home, tmp_path, capsys, fake_fetcher):
     write_config(home, sources=page_sources())
     out = home / "gold" / "set1"
@@ -239,7 +232,6 @@ def test_gold_build_refuses_while_a_live_build_holds_the_folder_and_writes_nothi
 
 
 @pytest.mark.skipif(not POSIX, reason="Windows: a holder's pid is not looked up, only the mark's age (the next test)")
-@PENDING
 def test_gold_build_takes_over_the_mark_of_a_build_that_died(home, tmp_path, fake_fetcher):
     write_config(home, sources=page_sources())
     out = home / "gold" / "set1"
@@ -250,7 +242,6 @@ def test_gold_build_takes_over_the_mark_of_a_build_that_died(home, tmp_path, fak
     assert all(v["sha256"] for v in pair_lines(out).values()) and not (out / ".build.lock").exists()
 
 
-@PENDING
 def test_gold_build_takes_over_a_mark_older_than_a_live_build_ever_leaves_it(home, tmp_path, fake_fetcher):
     write_config(home, sources=page_sources())
     out = home / "gold" / "set1"

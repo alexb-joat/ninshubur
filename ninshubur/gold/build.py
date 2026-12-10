@@ -15,6 +15,11 @@ Nothing here loosens a guardrail. The page URLs come from the sample, and each i
 source's pages have (``PAGE_URL``) before it is asked for; a source with no such shape is skipped. A refused source is
 recorded and skipped, never retried by another route.
 
+One build at a time per folder: a run holds ``<out>/.build.lock`` (``pages.one_build``) from before anything is swept, read
+or sent until it ends, and a second ``gold build`` into that folder refuses at once. Each record's page is checked against
+the forgotten list, saved and its pair line written in one section under the gold lock (``pages.locked``), the lock
+``forget`` holds while it lists and deletes pages; each write of ``pairs.jsonl`` keeps every line outside the run's sample.
+
 Resumable: a record whose page is already on disk (its pair line has a hash and the file exists) is not fetched again.
 A record that failed or was refused is tried again on the next run. A record whose page was removed by ``forget`` (or
 withheld because it shows a forgotten name) is never asked for again; one removed by the retention sweep is asked for again
@@ -27,6 +32,7 @@ field. The page snapshots may hold personal data (TED notices carry contact pers
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 import sys
@@ -99,7 +105,10 @@ def _pair(r: A.Record, **kw) -> dict:
 
 
 async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo: list[A.Record], out: Path,
-                      results: dict[str, dict], flush, stats: HostStats, progress, sync=lambda: None) -> None:
+                      results: dict[str, dict], flush, stats: HostStats, progress, sync, section) -> None:
+    """Ask for each record's page in turn. ``section(record, decide)`` is the record's one locked section: under the gold
+    lock it takes over the marks on disk, calls ``decide()`` (the forgotten-name check and the save; a record removed by
+    forget meanwhile is not saved), writes the record's line, then lets go."""
     spec, src = ps.spec, ps.src
     stats.host = ", ".join(sorted(spec.hosts))
     t0 = time.monotonic()
@@ -158,23 +167,33 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
         elif not final_ok:      # a redirect on the same site to somewhere that is not this source's kind of page
             row["error"] = "refused: final_url_shape (the answer came from an address that is not a page address of this source)"
             stats.failed["final_url_shape"] = stats.failed.get("final_url_shape", 0) + 1
-        elif (verdict := _forgotten_verdict(fetcher, f.body)) == "hit":
-            pages.mark_removed(row, "forget")      # the page is not saved, and the line says so without the name
-            row["error"] = "withheld: the page shows a name on the forgotten list; it was not saved"
-            stats.failed["withheld_forgotten_name"] = stats.failed.get("withheld_forgotten_name", 0) + 1
-        elif verdict == "unchecked":
-            row["error"] = "not saved: the forgotten-name check could not be made"
-            stats.failed["forgotten_name_unchecked"] = stats.failed.get("forgotten_name_unchecked", 0) + 1
-        else:
-            row["sha256"] = pages.store(out, f.body)
-            stats.loaded += 1
         if not err:
             net = 0
         wall = wall + 1 if str(f.status) in WALL_STOP_CODES else 0
         if wall >= WALL_LIMIT and not left_alone:
             left_alone = f"{WALL_LIMIT} answers of {f.status} in a row"
-        results[r.key] = row
-        flush()
+        may_save = row["error"] is None
+
+        def decide(r=r, row=row, body=f.body, may_save=may_save) -> None:
+            """Under the gold lock: the forgotten list is read here, after any mark on disk was taken over, and the page is
+            saved here, so ``forget`` (which lists pages under the same lock) either is seen by the check or sees the page."""
+            if results[r.key].get("removed") == "forget":       # forgotten while this page was asked for: never saved
+                stats.failed["removed_by_forget"] = stats.failed.get("removed_by_forget", 0) + 1
+                return
+            if may_save:
+                if (verdict := _forgotten_verdict(fetcher, body)) == "hit":
+                    pages.mark_removed(row, "forget")      # the page is not saved, and the line says so without the name
+                    row["error"] = "withheld: the page shows a name on the forgotten list; it was not saved"
+                    stats.failed["withheld_forgotten_name"] = stats.failed.get("withheld_forgotten_name", 0) + 1
+                elif verdict == "unchecked":
+                    row["error"] = "not saved: the forgotten-name check could not be made"
+                    stats.failed["forgotten_name_unchecked"] = stats.failed.get("forgotten_name_unchecked", 0) + 1
+                else:
+                    row["sha256"] = pages.store(out, body)
+                    stats.loaded += 1
+            results[r.key] = row
+        section(r, decide)
+        row = results[r.key]
         progress(f"{source} {i}/{len(todo)} {'ok' if row['sha256'] else row['error']}")
     stats.seconds = time.monotonic() - t0
     if left_alone:
@@ -225,9 +244,19 @@ def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int |
     return todo, done
 
 
+def _line_key(d: dict) -> tuple:
+    return (d.get("source"), d.get("id"))
+
+
 def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: set[str] | None = None, limit: int | None = None,
-          progress=lambda s: None) -> dict:
-    """Fetch what is missing and write ``pairs.jsonl`` (sample order) after every record. Returns a summary.
+          progress=lambda s: None, mark_held: bool = False) -> dict:
+    """Fetch what is missing and write ``pairs.jsonl`` after every record. Returns a summary.
+
+    One build at a time per folder: the run holds the folder's build mark (``pages.one_build``; the command takes it before
+    anything else, ``mark_held``), and raises ``pages.BuildRunning`` when another build holds it. Each record's page is
+    checked against the forgotten list, saved and its line written in one section under the gold lock. Each write of the
+    pairs file reads it, changes this sample's lines and writes it back under that lock: a line of a record outside this
+    sample stays as it is on disk, forget marks included.
 
     ``app`` holds the live config and database: a source's pages are asked for only through an admitted source of the page
     adapter for its host (``admit.find``); with none, nothing is sent for that source and its summary says what to run."""
@@ -235,8 +264,15 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
     if (why := pages.pinned(app.home, out) or pages.pages_folder_problem(out)) is not None:    # also checked by the command
         raise ValueError(why)
     out = pages.make_private_dirs(app.home, out)
+    with contextlib.ExitStack() as stack:
+        if not mark_held:
+            stack.enter_context(pages.one_build(out))
+        return _build(fetcher, records, out, app=app, only=only, limit=limit, progress=progress)
+
+
+def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, limit, progress) -> dict:
     pairs_file = out / "pairs.jsonl"
-    prior = {(d["source"], d["id"]): d for d in read_pairs(pairs_file)}
+    prior = {_line_key(d): d for d in read_pairs(pairs_file)}
     results: dict[str, dict] = {}
     for r in records:
         old = prior.get((r.source, r.id))
@@ -247,23 +283,54 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
             pages.mark_removed(results[r.key], "forget")     # a line an older version left with the address: scrubbed now
     seen_mark = {r.key: results[r.key].get("removed") for r in records}
 
-    def flush(write: bool = True) -> None:
-        """Under the gold folder's lock: take over every removal mark that appeared on disk since this run last saw one
-        (``forget`` and the retention sweep write the file while a build runs), then write the file. A mark once on disk is
-        never undone here; a forget mark is permanent, so a page fetched for that record meanwhile does not undo it either."""
+    def adopt(disk: list[dict]) -> None:
+        """Take over every removal mark that appeared on disk since this run last saw one (``forget`` and the retention
+        sweep write the file while a build runs). A forget mark is permanent: once on disk it is never undone here."""
+        by_key = {_line_key(d): d for d in disk}
+        for r in records:
+            d = by_key.get((r.source, r.id))
+            if d and d.get("removed") and d["removed"] != seen_mark[r.key]:
+                results[r.key] = d
+                if d["removed"] != "forget":
+                    seen_mark[r.key] = d["removed"]
+
+    def write(disk: list[dict]) -> None:
+        """Every line on disk stays in its place; a line of this sample's records is this run's (one per record), and a
+        record with no line yet goes at the end, in sample order."""
+        mine = {(r.source, r.id): results[r.key] for r in records}
+        rows, done = [], set()
+        for d in disk:
+            k = _line_key(d)
+            if k not in mine:
+                rows.append(d)
+            elif k not in done:
+                rows.append(mine[k])
+                done.add(k)
+        for r in records:
+            if (k := (r.source, r.id)) not in done:
+                rows.append(mine[k])
+                done.add(k)
+        write_pairs(pairs_file, rows)
+
+    def flush(write_file: bool = True) -> None:
+        """Under the gold lock: read the pairs file, take over its new marks and (``write_file``) write it back."""
         with pages.locked(app.home):
-            disk = {(d["source"], d["id"]): d for d in read_pairs(pairs_file)}
-            for r in records:
-                d = disk.get((r.source, r.id))
-                if d and d.get("removed") and d["removed"] != seen_mark[r.key]:
-                    results[r.key] = d
-                    if d["removed"] != "forget":
-                        seen_mark[r.key] = d["removed"]
-            if write:
-                write_pairs(pairs_file, [results[r.key] for r in records])
+            disk = read_pairs(pairs_file)
+            adopt(disk)
+            if write_file:
+                write(disk)
 
     def sync() -> None:
-        flush(write=False)
+        flush(write_file=False)
+
+    def section(r: A.Record, decide) -> None:
+        """One record, one locked section: marks taken over, then ``decide`` (forgotten list read, page checked and saved),
+        then the line written. Nothing that decides "save" is read before the lock is held."""
+        with pages.locked(app.home):
+            disk = read_pairs(pairs_file)
+            adopt(disk)
+            decide()
+            write(disk)
 
     todo, already = plan(records, out, only, limit)
     unknown = sorted(s for s in todo if s not in PAGE_URL)
@@ -290,7 +357,7 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
         try:   # a source that meets the STOP file ends itself; the others meet it on their next request
             names = list(todo)
             outcomes = await asyncio.gather(*(_one_source(fetcher, s, admitted[s], todo[s], out, results, flush, stats[s],
-                                                          progress, sync)
+                                                          progress, sync, section)
                                               for s in names), return_exceptions=True)
             for s, outcome in zip(names, outcomes, strict=True):
                 if isinstance(outcome, BaseException) and not isinstance(outcome, _Stopped):
@@ -367,23 +434,33 @@ def cmd_build(args, app) -> int:
     if (why := pages.pinned(app.home, out) or pages.pages_folder_problem(out)) is not None:   # before anything is read or sent
         print(f"refused: {why}", file=sys.stderr)
         return 2
-    if not args.dry_run:      # row G64: pages older than ``retention.gold_pages_days`` go before this run saves any new one
-        days = int(app.policy.get("retention", "gold_pages_days", default=90))
-        if swept := pages.sweep(app.home, days, app.now()):
-            print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
     only = set(args.only) if args.only else None
-    todo, already = plan(records, out, only, args.limit)
-    n = sum(len(v) for v in todo.values())
-    est = expected_seconds(todo)
     if args.dry_run:
+        todo, already = plan(records, out, only, args.limit)
         by = ", ".join(f"{s} {len(v)}" for s, v in sorted(todo.items())) or "nothing"
-        print(f"would fetch {n} pages ({by}); {already} already on disk; into {out}\n"
-              f"about {est / 60:.0f} min (sources run side by side; arXiv waits 15 s per page, the others 3.5 s)")
+        print(f"would fetch {sum(len(v) for v in todo.values())} pages ({by}); {already} already on disk; into {out}\n"
+              f"about {expected_seconds(todo) / 60:.0f} min (sources run side by side; arXiv waits 15 s per page, the others 3.5 s)")
         for s in sorted(todo):
             found = admit.find(app, s, app.now())
             if isinstance(found, admit.Refused):
                 print(f"{s}: would send nothing: {found.message}")
         return 0
+    pages.make_private_dirs(app.home, out)
+    try:
+        with pages.one_build(out):      # one build per folder: taken before anything is swept, read or sent
+            return _run(args, app, records, out, only)
+    except pages.BuildRunning as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+
+
+def _run(args, app, records: list[A.Record], out: Path, only: set[str] | None) -> int:
+    days = int(app.policy.get("retention", "gold_pages_days", default=90))
+    if swept := pages.sweep(app.home, days, app.now()):     # row G64: old pages go before this run saves any new one
+        print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
+    todo, already = plan(records, out, only, args.limit)
+    n = sum(len(v) for v in todo.values())
+    est = expected_seconds(todo)
     if not n:
         print(f"nothing to fetch: {already} records already on disk in {out}")
         return 0
@@ -395,7 +472,7 @@ def cmd_build(args, app) -> int:
           f"{Path(app.home) / 'logs' / 'fetch.jsonl'} and counts against the day's byte budget", file=sys.stderr)
     try:
         s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, app=app, only=only, limit=args.limit,
-                  progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
+                  progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None), mark_held=True)
     except (pages.Busy, ValueError) as e:      # the lock could not be had, or the pairs file stopped being readable mid-run
         print(f"gold build: {e}", file=sys.stderr)
         return 1

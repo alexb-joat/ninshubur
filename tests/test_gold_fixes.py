@@ -140,20 +140,16 @@ def test_gold_a_pages_folder_that_is_a_link_is_refused_and_nothing_is_written_th
 # ------------------------------------------------------------------------------------- what forget leaves behind (F2, F10)
 
 def run_with_hook(home, tmp_path, hook_on_store, routes=None):
-    """A real build of ``recs()`` in which ``hook_on_store(n)`` runs right after the n-th page is stored (n from 1)."""
+    """A real build of ``recs()`` in which ``hook_on_store(n, out)`` runs right after the n-th page is saved and its line
+    written (n from 1), once the build has let go of the gold lock: where another process can first act on that page."""
     f, out, seen = app_and_fetcher(home, tmp_path, routes or routes_ok())
-    real, calls = pages.store, []
+    calls = []
 
-    def store(o, body):
-        sha = real(o, body)
-        calls.append(sha)
-        hook_on_store(len(calls), out)
-        return sha
-    pages.store = store
-    try:
-        s = build(f, recs(), out)
-    finally:
-        pages.store = real
+    def progress(message):
+        if message.endswith(" ok"):
+            calls.append(message)
+            hook_on_store(len(calls), out)
+    s = build(f, recs(), out, progress=progress)
     return s, out, seen
 
 

@@ -12,6 +12,11 @@ person). So:
 
 A pair line (``pairs.jsonl``) whose page is gone says so in ``removed`` (``retention`` or ``forget``) and never holds the
 name; ``gold build`` does not ask again for a record removed by forget.
+
+Locks, always taken in this order: a build's mark ``<out>/.build.lock`` (``one_build``, one build per folder, held for the
+whole run), then the gold lock ``<data folder>/gold/.lock`` (``locked``, short), then the database, which a build only reads
+under the gold lock. ``forget`` commits the name before it takes the gold lock, and neither it nor the sweep ever waits
+for a build's mark.
 """
 from __future__ import annotations
 
@@ -187,23 +192,56 @@ class Busy(Exception):
     """Another gold command holds the gold folder's lock."""
 
 
+RENEW_S = 60.0      # a long holder (forget, the sweep, a build's mark) touches its lock file this often: lockfile.STALE_S never comes
+
+
 @contextlib.contextmanager
-def locked(home: Path, wait_s: float | None = None) -> Iterator[None]:
-    """The one lock of the gold folder (``<data folder>/gold/.lock``, the house ``lockfile``). Held by every write of a pairs
-    file that can meet another: ``gold build``'s flush, and the marking of ``forget`` and of the retention sweep. Waits up to
-    ``wait_s`` (``LOCK_WAIT_S``), then raises ``Busy`` saying what to do."""
+def locked(home: Path, wait_s: float | None = None, *, renew_s: float | None = None) -> Iterator[None]:
+    """The one lock of the gold folder (``<data folder>/gold/.lock``, the house ``lockfile``). Not re-entrant. Held by
+    ``gold build`` for each record from reading the forgotten list to writing that record's line, by every other write of
+    a pairs file, by ``forget`` and the retention sweep from listing the pages until their marks are written, and by
+    ``eval-extract`` while it writes its disagreements file. Waits up to ``wait_s`` (``LOCK_WAIT_S``), then raises ``Busy``
+    saying what to do. ``renew_s``: for a holder that may keep it longer than ``lockfile.STALE_S``."""
     deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
     path = gold_dir(home) / LOCK
     with contextlib.ExitStack() as stack:
         while True:
             try:
-                stack.enter_context(lockfile.held(path, Busy))
+                stack.enter_context(lockfile.held(path, Busy, renew_s=renew_s))
                 break
             except Busy:
                 if time.monotonic() >= deadline:
                     raise Busy(f"another gold command is writing in {gold_dir(home)} (lock {path}); run this again when it ends, "
                                "or delete that lock file if no gold command is running") from None
                 time.sleep(0.05)
+        yield
+
+
+BUILD_MARK = ".build.lock"
+
+
+class BuildRunning(Exception):
+    """Another ``gold build`` is writing into the same folder."""
+
+
+@contextlib.contextmanager
+def one_build(out: Path) -> Iterator[None]:
+    """The mark that a ``gold build`` is writing into ``out`` (``<out>/.build.lock``), held for the whole run and renewed
+    every ``RENEW_S``. A second build into the same folder raises ``BuildRunning`` at once, naming the holder and what to
+    do. A mark left by a build that died is taken over (the house ``lockfile``: its pid is gone, or it was not renewed for
+    ``lockfile.STALE_S``). It is apart from the gold lock: ``forget`` and the sweep never wait for it."""
+    path = Path(out) / BUILD_MARK
+    stack = contextlib.ExitStack()
+    try:
+        stack.enter_context(lockfile.held(path, BuildRunning, renew_s=RENEW_S))
+    except BuildRunning:
+        try:
+            holder = " ".join(path.read_text(encoding="utf-8", errors="replace").split())[:40] or "holder unknown"
+        except OSError:
+            holder = "holder unknown"
+        raise BuildRunning(f"another gold build is writing into {out} ({holder}; its mark is {path}). Run this again when it "
+                           f"ends; if no gold build is running, delete {path}") from None
+    with stack:
         yield
 
 
@@ -364,11 +402,22 @@ def _remove(run: Path, gone: list[Path], by: str) -> int:
 
 
 def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
-    """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. A page that can't
-    be read can't be judged: it stays and is counted as ``unreadable``."""
+    """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. The gold lock is
+    held from listing the pages until the marks are written, so a ``gold build`` that checked a page before the name was
+    listed has saved it and written its line before the pages are listed here. A page that can't be read can't be judged:
+    it stays and is counted as ``unreadable``."""
     done = {"pages": 0, "pairs": 0, "unreadable": 0}
     if rx is None:
         return done
+    try:
+        with locked(home, renew_s=RENEW_S):
+            _remove_showing_locked(home, rx, done)
+    except Busy:                # can't be done now, so nothing is deleted or marked: counted as not checked
+        done["unreadable"] += sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
+    return done
+
+
+def _remove_showing_locked(home: Path, rx: re.Pattern[str], done: dict[str, int]) -> None:
     for run in runs(home):
         gone: list[Path] = []
         for p in page_files(run):
@@ -379,14 +428,9 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
                     gone.append(p)
             except OSError:
                 done["unreadable"] += 1
-        if not gone:
-            continue
-        try:
-            with locked(home):      # a running ``gold build`` rewrites the pairs file: its flush keeps a mark made here
-                done["pairs"] += _remove(run, gone, "forget")
+        if gone:
+            done["pairs"] += _remove(run, gone, "forget")
             done["pages"] += len(gone)
-        except Busy:                # can't be done now, so nothing is deleted or marked: counted as not checked
-            done["unreadable"] += len(gone)
     for p in disagreement_files(home):      # a disagreements file holds text taken from pages: deleted whole, counted with the pages
         try:
             if p.stat().st_size > _PAGE_MAX_READ:
@@ -396,35 +440,40 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
                 done["pages"] += 1
         except OSError:
             done["unreadable"] += 1
-    return done
 
 
 def sweep(home: Path, days: int, now: float) -> int:
     """``retention.gold_pages_days``: delete every saved page older than that and mark its pair lines removed by retention.
-    A page's age is that of the earliest fetch a pair line records for it; a page no pair line names ages from its file."""
+    A page's age is that of the earliest fetch a pair line records for it; a page no pair line names ages from its file.
+    The gold lock is held from listing the pages until the marks are written; when another gold command keeps it past
+    ``LOCK_WAIT_S``, nothing is deleted and the next sweep tries again."""
     cutoff = now - days * DAY
+    try:
+        with locked(home, renew_s=RENEW_S):
+            return _sweep_locked(home, cutoff)
+    except Busy:
+        return 0
+
+
+def _sweep_locked(home: Path, cutoff: float) -> int:
     deleted = 0
     for run in runs(home):
-        try:
-            with locked(home):      # the ages are read, the files deleted and the lines marked while no build rewrites them
-                rows = _pairs_of(run)
-                first: dict[str, float] = {}
-                for r in rows or []:
-                    ts = _since(r.get("fetched_at"))
-                    if r.get("sha256") and ts is not None:
-                        first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
-                gone: list[Path] = []
-                for p in page_files(run):
-                    try:
-                        ts = first.get(_sha_of(p))
-                        if (ts if ts is not None else p.stat().st_mtime) < cutoff:
-                            gone.append(p)
-                    except OSError:
-                        continue
-                _remove(run, gone, "retention")
-            deleted += len(gone)
-        except Busy:    # the next hourly sweep tries again
-            continue
+        rows = _pairs_of(run)
+        first: dict[str, float] = {}
+        for r in rows or []:
+            ts = _since(r.get("fetched_at"))
+            if r.get("sha256") and ts is not None:
+                first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
+        gone: list[Path] = []
+        for p in page_files(run):
+            try:
+                ts = first.get(_sha_of(p))
+                if (ts if ts is not None else p.stat().st_mtime) < cutoff:
+                    gone.append(p)
+            except OSError:
+                continue
+        _remove(run, gone, "retention")
+        deleted += len(gone)
     for p in disagreement_files(home):      # a disagreements file ages from its own file time
         try:
             if p.stat().st_mtime < cutoff:
