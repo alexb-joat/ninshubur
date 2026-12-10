@@ -261,10 +261,12 @@ def test_forget_never_follows_a_link_out_of_the_gold_folder(home, tmp_path):
 
 def test_forget_lists_a_gold_file_that_still_shows_the_name_and_does_not_edit_it(home, capsys):
     out = seed(home, {})
-    (out / "eval-extract-disagreements.jsonl").write_text(json.dumps({"page_answer": NAME}) + "\n")
+    (out / "sheet-notes.html").write_text(json.dumps({"page_answer": NAME}) + "\n")     # a derived file that is not a disagreements file
     write_config(home, sources={})
     main(["forget", "person", NAME, "--dry-run"])
-    assert "eval-extract-disagreements.jsonl" in capsys.readouterr().out
+    assert "sheet-notes.html" in capsys.readouterr().out
+    assert main(["forget", "person", NAME, "--yes"]) == 0
+    assert (out / "sheet-notes.html").read_text() == json.dumps({"page_answer": NAME}) + "\n"      # listed, never edited or deleted
 
 
 def test_a_record_removed_by_forget_is_not_fetched_again(home, tmp_path):

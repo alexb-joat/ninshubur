@@ -69,6 +69,37 @@ def pinned(home: Path, out: Path) -> str | None:
     return None
 
 
+DISAGREEMENTS_END = "disagreements.jsonl"
+
+
+def is_disagreements_name(name: str) -> bool:
+    """A file name ``eval-extract`` may write its disagreements to: it ends in ``disagreements.jsonl``, so that ``forget`` and the
+    sweep can tell the file from the others in the gold folder."""
+    return name.removesuffix(".tmp").endswith(DISAGREEMENTS_END)
+
+
+def pinned_file(home: Path, path: Path) -> str | None:
+    """None when ``path`` (the disagreements file of ``eval-extract``, which holds values taken from page text) resolves, links
+    followed, to a file inside ``<data folder>/gold``, outside any folder called ``pages``, with a name ``forget`` can find;
+    else the refusal, which says what to do."""
+    want = Path(home).resolve() / GOLD
+    how = f"use --disagreements {want / ('NAME-' + DISAGREEMENTS_END)}, or --no-save to print without writing a file"
+    try:
+        gold = gold_dir(home).resolve()
+        target = Path(path).resolve()
+    except (OSError, RuntimeError) as e:
+        return f"eval-extract can't tell where {path} is ({type(e).__name__}); {how}"
+    if gold != want:
+        return f"eval-extract writes only inside {want}, but that folder is a link to {gold}: replace it with a plain folder, then run it again"
+    if want not in target.parents:
+        return f"eval-extract writes its disagreements (they hold text taken from pages) only inside {want}, and {path} resolves to {target}: {how}"
+    if PAGES in target.relative_to(want).parts[:-1]:
+        return f"{path} is inside a folder called {PAGES!r}, where the sweep treats every file as a page: {how}"
+    if not is_disagreements_name(target.name):
+        return f"the file name must end in {DISAGREEMENTS_END!r}, so that `forget` and the sweep can find the file: {how}"
+    return None
+
+
 def pages_folder_problem(out: Path) -> str | None:
     """The refusal when ``<out>/pages`` is a link (a write would follow it out of the gold folder), else None."""
     d = Path(out) / PAGES
@@ -211,7 +242,18 @@ _PAGE_MAX_READ = 64 * 1024 * 1024    # a file bigger than this in a pages folder
 
 
 def _is_run_file(name: str) -> bool:
-    return name.removesuffix(".tmp") in _RUN_FILES
+    return name.removesuffix(".tmp") in _RUN_FILES or is_disagreements_name(name)
+
+
+def disagreement_files(home: Path) -> list[Path]:
+    """The disagreements files ``eval-extract`` wrote anywhere under ``<data folder>/gold`` (and a ``.tmp`` left by a kill).
+    Links are never followed or listed."""
+    gold = gold_dir(home)
+    if gold.is_symlink() or not gold.is_dir():
+        return []
+    found = [p for root, _, files in os.walk(gold, followlinks=False) for p in (Path(root) / f for f in files)
+             if is_disagreements_name(p.name) and p.is_file() and not p.is_symlink()]
+    return sorted(found)
 
 
 def page_files(run: Path) -> list[Path]:
@@ -269,7 +311,17 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
     forgotten list is not empty. A one-word name is not looked for."""
     if not forgotten.any():
         return False
-    return any(forgotten.names_in(t) for t in visible_texts(body))
+    texts = visible_texts(body)
+    if any(t.count(" ") + 1 > NAME_CHECK_MAX_WORDS for t in texts):
+        raise CheckTooLarge(f"the page has more than {NAME_CHECK_MAX_WORDS} words, more than the forgotten-name check reads")
+    return any(forgotten.names_in(t) for t in texts)
+
+
+NAME_CHECK_MAX_WORDS = 60_000    # measured 10 Dec 2026: ~11 µs per word run, so two readings of 60 000 words take about 4 s
+
+
+class CheckTooLarge(Exception):
+    """The page is longer than the forgotten-name check reads in a bounded time: it can't be judged, so it is not saved."""
 
 
 # ------------------------------------------------------------------------------------------------------ forget, retention
@@ -285,6 +337,11 @@ def count_showing(home: Path, rx: re.Pattern[str] | None) -> int:
                 n += p.stat().st_size <= _PAGE_MAX_READ and shows(rx, p.read_bytes())
             except OSError:
                 continue
+    for p in disagreement_files(home):
+        try:
+            n += p.stat().st_size <= _PAGE_MAX_READ and shows(rx, p.read_bytes())
+        except OSError:
+            continue
     return n
 
 
@@ -322,12 +379,23 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
                     gone.append(p)
             except OSError:
                 done["unreadable"] += 1
+        if not gone:
+            continue
         try:
             with locked(home):      # a running ``gold build`` rewrites the pairs file: its flush keeps a mark made here
                 done["pairs"] += _remove(run, gone, "forget")
             done["pages"] += len(gone)
         except Busy:                # can't be done now, so nothing is deleted or marked: counted as not checked
             done["unreadable"] += len(gone)
+    for p in disagreement_files(home):      # a disagreements file holds text taken from pages: deleted whole, counted with the pages
+        try:
+            if p.stat().st_size > _PAGE_MAX_READ:
+                done["unreadable"] += 1
+            elif shows(rx, p.read_bytes()):
+                p.unlink()
+                done["pages"] += 1
+        except OSError:
+            done["unreadable"] += 1
     return done
 
 
@@ -356,6 +424,13 @@ def sweep(home: Path, days: int, now: float) -> int:
                 _remove(run, gone, "retention")
             deleted += len(gone)
         except Busy:    # the next hourly sweep tries again
+            continue
+    for p in disagreement_files(home):      # a disagreements file ages from its own file time
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+                deleted += 1
+        except OSError:
             continue
     return deleted
 

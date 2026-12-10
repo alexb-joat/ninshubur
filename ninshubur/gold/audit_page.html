@@ -128,7 +128,7 @@ function counts() {
   $("count").textContent = done + " of " + D.rows.length + " done";
   const end = $("end");
   if (done === D.rows.length) {
-    end.innerHTML = '<div class="end"><b>All ' + D.rows.length + ' records checked.</b> Export the CSV and tell Claude where the file is. That’s it for this sheet.</div>';
+    end.innerHTML = '<div class="end"><b>All ' + D.rows.length + ' records checked.</b> Export the CSV, then score it with <code>ninshubur gold check --sample SAMPLE.jsonl --answers FILE.csv</code> (add <code>--seed N</code> if the sheet was made with one). That’s it for this sheet.</div>';
   } else end.textContent = "";
   return done;
 }

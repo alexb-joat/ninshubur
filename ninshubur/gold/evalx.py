@@ -7,7 +7,9 @@ has a value (an empty field that both leave empty is an agreement, and says litt
 found at all. Records whose page did not load are left out of n and counted by reason. Every disagreement goes to a file.
 
 Reads files, sends nothing, and prints the same text every time it is run on the same files: sorted rows, no clock, no
-paths beyond the ones given. The disagreements file may hold page and API values (job boards included): it stays local.
+paths beyond the ones given. The disagreements file may hold page and API values (job boards included): it is written only
+inside ``<data folder>/gold`` (``pages.pinned_file``), mode 0600; ``forget`` deletes it when it shows the name and the retention
+sweep deletes it after ``retention.gold_pages_days``.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from ..stats import wilson
 from . import audit as A
 from .extract import extract
 from .fields import FIELDS
-from .pages import read_pairs, removed_counts, snapshot_path, write_private
+from .pages import make_private_dirs, pinned_file, read_pairs, removed_counts, snapshot_path, write_private
 
 DISAGREEMENTS = "eval-extract-disagreements.jsonl"
 
@@ -107,13 +109,17 @@ def cmd_eval_extract(args, app) -> int:
         print(f"eval-extract: {pairs_file} has no pairs; run `ninshubur gold build --sample FILE` first", file=sys.stderr)
         return 2
     folder = pairs_file.resolve().parent
+    out = Path(args.disagreements) if args.disagreements else folder / DISAGREEMENTS
+    if not args.no_save and (why := pinned_file(app.home, out)) is not None:    # before anything is printed or written
+        print(f"refused: {why}", file=sys.stderr)
+        return 2
     r = evaluate(pairs, folder)
     if args.json:
         print(json.dumps({k: v for k, v in r.items() if k != "disagreements"}, indent=2, ensure_ascii=False, sort_keys=True))
     else:
         print(format_table(r))
     if not args.no_save:
-        out = Path(args.disagreements) if args.disagreements else folder / DISAGREEMENTS
+        make_private_dirs(app.home, out.resolve().parent)
         write_private(out, "".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]))
         print(f"{len(r['disagreements'])} disagreements written to {out}", file=sys.stderr)
     return 0
@@ -124,7 +130,9 @@ def add_parsers(sub) -> None:
                                              "(offline; agreement with 95%% intervals)")
     ev.add_argument("--pairs", required=True, metavar="FILE",
                     help="the pairs.jsonl `gold build` wrote (page snapshots are read from pages/ beside it)")
-    ev.add_argument("--disagreements", metavar="FILE", help=f"where the disagreements go (default: {DISAGREEMENTS} beside the pairs)")
+    ev.add_argument("--disagreements", metavar="FILE",
+                    help=f"where the disagreements go (default: {DISAGREEMENTS} beside the pairs). Only inside <data folder>/gold, "
+                         "in a file whose name ends in disagreements.jsonl; any other place is refused")
     ev.add_argument("--no-save", action="store_true", help="print only; write no disagreements file")
     ev.add_argument("--json", action="store_true", help="print the table as JSON")
     ev.set_defaults(fn=cmd_eval_extract, main_db=False)

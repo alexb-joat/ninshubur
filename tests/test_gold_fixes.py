@@ -313,6 +313,123 @@ def test_gold_dates_stay_whole_no_partial_match_comes_back(page, api):
     assert not A.agrees("date", page, api)
 
 
+# ------------------------------------------------------------------------------------- the disagreements file (F8)
+
+def pairs_with_one_disagreement(home):
+    """A pairs file with one loaded page whose extractor answer disagrees with the API (so a disagreements line is written)."""
+    out = home / "gold" / "set1"
+    pages.make_private_dirs(home, out)
+    r = A.Record("arxiv", "2001.00001", "https://arxiv.org/abs/2001.00001", "t", {"doi": "10.1000/xyz"})
+    sha = pages.store(out, b"<html><body>nothing here</body></html>")
+    pages.write_pairs(out / "pairs.jsonl", [B._pair(r, status=200, sha256=sha, fetched_at=pages.iso(NOW))])
+    return out
+
+
+def test_gold_eval_extract_writes_its_disagreements_only_inside_the_gold_folder_mode_0600(home, tmp_path, capsys):
+    out = pairs_with_one_disagreement(home)
+    assert main(["eval-extract", "--pairs", str(out / "pairs.jsonl")]) == 0
+    written = out / "eval-extract-disagreements.jsonl"
+    assert written.read_text().count("\n") == 1
+    if POSIX:
+        assert mode(written) == 0o600
+    elsewhere = tmp_path / "elsewhere-disagreements.jsonl"
+    capsys.readouterr()
+    assert main(["eval-extract", "--pairs", str(out / "pairs.jsonl"), "--disagreements", str(elsewhere)]) == 2
+    err = capsys.readouterr().err
+    assert "refused" in err and str(home / "gold") in err and "--no-save" in err and not elsewhere.exists()
+
+
+def test_gold_eval_extract_on_a_pairs_file_outside_gold_writes_nothing_and_says_what_to_do_but_prints_with_no_save(home, tmp_path, capsys):
+    out = pairs_with_one_disagreement(home)
+    moved = tmp_path / "loose"
+    moved.mkdir()
+    (moved / "pairs.jsonl").write_bytes((out / "pairs.jsonl").read_bytes())
+    (moved / "pages").mkdir()
+    for p in (out / "pages").iterdir():
+        (moved / "pages" / p.name).write_bytes(p.read_bytes())
+    assert main(["eval-extract", "--pairs", str(moved / "pairs.jsonl")]) == 2
+    captured = capsys.readouterr()
+    assert "refused" in captured.err and "--disagreements" in captured.err and captured.out == ""
+    assert sorted(p.name for p in moved.iterdir()) == ["pages", "pairs.jsonl"]
+    assert main(["eval-extract", "--pairs", str(moved / "pairs.jsonl"), "--no-save"]) == 0
+    assert "1 pairs" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("where", ["gold/set1/notes.jsonl", "gold/set1/pages/x-disagreements.jsonl", "gold/x-disagreements.txt"])
+def test_gold_eval_extract_refuses_a_name_forget_could_not_find_and_a_pages_folder(home, where, capsys):
+    out = pairs_with_one_disagreement(home)
+    target = home / where
+    assert main(["eval-extract", "--pairs", str(out / "pairs.jsonl"), "--disagreements", str(target)]) == 2
+    assert "refused" in capsys.readouterr().err and not target.exists()
+
+
+def test_gold_forget_deletes_a_disagreements_file_that_shows_the_name_and_keeps_one_that_does_not(home, capsys):
+    out = seed(home, {})
+    shows_it = out / "eval-extract-disagreements.jsonl"
+    other = out / "other-disagreements.jsonl"
+    shows_it.write_text(f'{{"page_answer": "{NAME}"}}\n')
+    other.write_text('{"page_answer": "somebody else"}\n')
+    write_config(home, sources={})
+    assert main(["forget", "person", NAME, "--dry-run"]) == 0
+    assert "1 saved evaluation page(s) under gold/ that show it" in capsys.readouterr().out and shows_it.exists()
+    assert main(["forget", "person", NAME, "--yes"]) == 0
+    assert "1 saved evaluation page(s) deleted" in capsys.readouterr().out
+    assert not shows_it.exists() and other.exists()
+
+
+def test_gold_the_sweep_deletes_a_disagreements_file_older_than_the_retention_and_keeps_a_younger_one(home):
+    out = seed(home, {})
+    old, young = out / "old-disagreements.jsonl", out / "young-disagreements.jsonl"
+    old.write_text("{}\n")
+    young.write_text("{}\n")
+    os.utime(old, (NOW - 120 * DAY, NOW - 120 * DAY))
+    os.utime(young, (NOW - 10 * DAY, NOW - 10 * DAY))
+    assert pages.sweep(home, 90, NOW) == 1
+    assert not old.exists() and young.exists() and (out / "pairs.jsonl").exists()
+
+
+# ------------------------------------------------------------------------------------- the sweep before a build (D3)
+
+def test_gold_a_build_sweeps_old_pages_before_it_saves_anything_and_a_dry_run_does_not(home, tmp_path, capsys):
+    import time
+    write_config(home, sources=page_sources())
+    out = home / "gold" / "set1"
+    pages.make_private_dirs(home, out)
+    r = A.Record("arxiv", "2001.00001", "https://arxiv.org/abs/2001.00001", "t", {"doi": ""})
+    sha = pages.store(out, b"<html>an old page</html>")
+    pages.write_pairs(out / "pairs.jsonl", [B._pair(r, status=200, sha256=sha, fetched_at=pages.iso(time.time() - 120 * DAY))])
+    A.write_sample(out / "sample.jsonl", [r])
+    args = ["gold", "build", "--sample", str(out / "sample.jsonl"), "--only", "nothing-of-this-name"]
+    assert main([*args, "--dry-run"]) == 0
+    assert pages.snapshot_path(out, sha).exists()
+    assert main(args) == 0
+    cap = capsys.readouterr()
+    assert not pages.snapshot_path(out, sha).exists() and pair_lines(out)["2001.00001"]["removed"] == "retention"
+    assert "swept 1" in cap.err and "90 days" in cap.err
+
+
+def test_gold_a_page_longer_than_the_name_check_reads_is_not_saved_while_a_name_is_forgotten_and_is_saved_when_none_is(home, tmp_path, monkeypatch):
+    long_page = {("arxiv.org", "/abs/2001.00001"): {"body": "<html>" + " ".join(f"word{i}" for i in range(40)) + "</html>", **HTML}}
+    monkeypatch.setattr(pages, "NAME_CHECK_MAX_WORDS", 10)
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok(long_page))
+    build(f, recs(), out)                                           # nobody is forgotten yet: the check is not made, the page is saved
+    assert pair_lines(out)["2001.00001"]["sha256"]
+    conn = connect(home)
+    erase.forget(conn, erase.find(conn, "person", NAME), NOW)
+    conn.close()
+    f2, out2, _ = app_and_fetcher(home, tmp_path, routes_ok(long_page))
+    s = build(f2, recs(), home / "gold" / "second")
+    line = pair_lines(home / "gold" / "second")["2001.00001"]
+    assert line["sha256"] is None and "forgotten-name check could not be made" in line["error"]
+    assert s["hosts"]["arxiv.org"]["failed"] == {"forgotten_name_unchecked": 1}
+    assert pair_lines(home / "gold" / "second")["2001.00002"]["sha256"]          # a short page is still checked and saved
+    with pytest.raises(pages.CheckTooLarge):
+        class One:
+            def any(self):
+                return True
+        pages.shows_forgotten_name(One(), long_page[("arxiv.org", "/abs/2001.00001")]["body"].encode())
+
+
 def stop_after_first_page(home):
     def hook(n, out):
         if n == 1:

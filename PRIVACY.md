@@ -39,7 +39,10 @@ lawful reading is the only reading the code can take.
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
   stored data next to the database: only under `gold/` in the data folder, readable by your user only, for at
   most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened), after which the
-  hourly sweep deletes them. `ninshubur forget` deletes every saved page that shows the name, and a page that
+  sweep deletes them. The sweep runs once an hour in the daemon, at a `ninshubur run` when an hour has passed,
+  and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
+  a page stays until one does. A `gold build` that meets a forgotten name does not save a page of more than
+  60 000 words. `ninshubur forget` deletes every saved page that shows the name, and a page that
   shows a forgotten name (as 2 to 4 words) is not saved again. Not covered: a one-word name, a name written in
   another order, and a name nobody has forgotten. The pair lines (`pairs.jsonl`) keep the sample's API values
   for the declared fields, which have no person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md)

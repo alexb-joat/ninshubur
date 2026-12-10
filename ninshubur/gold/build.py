@@ -367,6 +367,10 @@ def cmd_build(args, app) -> int:
     if (why := pages.pinned(app.home, out) or pages.pages_folder_problem(out)) is not None:   # before anything is read or sent
         print(f"refused: {why}", file=sys.stderr)
         return 2
+    if not args.dry_run:      # row G64: pages older than ``retention.gold_pages_days`` go before this run saves any new one
+        days = int(app.policy.get("retention", "gold_pages_days", default=90))
+        if swept := pages.sweep(app.home, days, app.now()):
+            print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
     only = set(args.only) if args.only else None
     todo, already = plan(records, out, only, args.limit)
     n = sum(len(v) for v in todo.values())

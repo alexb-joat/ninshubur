@@ -144,7 +144,7 @@ def test_two_runs_print_byte_identical_output_and_files(home, tmp_path, capsys):
     from ninshubur.__main__ import main
     outs, files = [], []
     for k in range(2):
-        dis = tmp_path / f"dis{k}.jsonl"
+        dis = home / "gold" / f"dis{k}-disagreements.jsonl"       # only inside the gold folder (pages.pinned_file)
         assert main(["eval-extract", "--pairs", str(pf), "--disagreements", str(dis)]) == 0
         outs.append(capsys.readouterr().out)
         files.append(dis.read_bytes())

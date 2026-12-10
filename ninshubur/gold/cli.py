@@ -1,4 +1,6 @@
-"""``ninshubur gold``: draw a frozen sample from a source's API, make the blind-check sheet, score a filled sheet."""
+"""``ninshubur gold``: make the blind-check sheet for a frozen sample (a JSONL file of records with their API values, which
+the person who owns the sample made; no command here draws one), score a filled sheet, and fetch each record's page
+(``gold build``, in ``build.py``)."""
 from __future__ import annotations
 
 import json
