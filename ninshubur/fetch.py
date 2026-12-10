@@ -300,6 +300,27 @@ class HostGate:
         self.state(host).retry_after_until = self.now() + min(seconds, 3600.0)
 
 
+def reviewed_prefix(path: str, prefixes: tuple[str, ...]) -> str | None:
+    """The reviewed prefix that covers ``path`` on whole path segments (``/api`` covers ``/api`` and ``/api/query``, not
+    ``/apiary``), or None. Nothing is guessed about how a server would read an odd path: one with a backslash, an escaped
+    dot, slash or backslash, a ``;`` or a ``.``, ``..`` or empty segment is covered by nothing."""
+    if not prefixes or not path.startswith("/") or "\\" in path or ";" in path:
+        return None
+    low = path.lower()
+    if any(esc in low for esc in ("%2e", "%2f", "%5c")):
+        return None
+    segs = path[1:].split("/")
+    if segs[-1] == "":
+        segs = segs[:-1]  # one trailing slash
+    if not segs or any(s in ("", ".", "..") for s in segs):
+        return None
+    for prefix in prefixes:
+        want = prefix[1:].rstrip("/").split("/")
+        if segs[:len(want)] == want:
+            return prefix
+    return None
+
+
 class RobotsCache:
     """robots.txt answers per host. ``persist=False`` (a look) keeps new answers in memory: the database is only read."""
 
@@ -331,6 +352,20 @@ class RobotsCache:
             return
         self.conn.execute("INSERT OR REPLACE INTO robots(host, body, fetched_at, status, crawl_delay) VALUES (?,?,?,?,?)",
                           (host, body, self.now(), status, crawl_delay))
+
+    @staticmethod
+    def names_token(body: str, token: str) -> bool:
+        """Whether any group in ``body`` names ``token`` (matched the way the standard parser matches it: the group's
+        agent name is part of the token, case-insensitive). The ``*`` group is not a naming. A body that cannot be
+        parsed answers True, so whoever asks refuses."""
+        try:
+            rp = urllib.robotparser.RobotFileParser()
+            rp.parse(body.splitlines())
+            me = token.split("/")[0].lower()
+            groups = [*rp.entries, *([rp.default_entry] if rp.default_entry else [])]  # a group with ``*`` is the default one
+            return any(ua != "*" and ua.lower() in me for entry in groups for ua in entry.useragents)
+        except Exception:  # noqa: BLE001 - any doubt about the file is a refusal
+            return True
 
     @staticmethod
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
@@ -817,7 +852,37 @@ class Fetcher:
                 "robots_disallow", f"robots.txt on {host} answers {robots_status}, read as the whole host off limits; "
                 f"if you have read the host's terms, record `robots_reviewed_status: {robots_status}` in the trust "
                 f"block of source {src.name}"), crawl_delay
-        return Refusal("robots_disallow", f"robots.txt on {host} disallows {urlsplit(url).path}"), crawl_delay
+        path = urlsplit(url).path
+        why = f"robots.txt on {host} disallows {path}"
+        if self._path_exception_possible(host, robots_status, spec):
+            # The site's robots.txt (a real 200 answer) disallows this path for every crawler, and names no rule for
+            # Ninshubur: the one case a person's reviewed exception can cover. Condition 5 (review not overdue, health ok)
+            # was checked by ``fetch`` before any robots.txt was asked.
+            prefix = reviewed_prefix(path, src.robots_reviewed_paths)
+            if prefix:
+                self._log_robots_path_exception(src, host, prefix)
+                return None, crawl_delay
+            why += (f"; if you have read the site's terms and they invite programs to use this path, record "
+                    f"`robots_reviewed_paths` (the path prefix) and `robots_reviewed_terms_url` in the trust block of "
+                    f"source {src.name}")
+        return Refusal("robots_disallow", why), crawl_delay
+
+    def _path_exception_possible(self, host: str, robots_status: int | None, spec: AdapterSpec) -> bool:
+        """The conditions of guardrail G3's reviewed exception that do not depend on the source's own fields: a fixed
+        host of an adapter that reads it (never a host handed over at run time, and never an explorer reach), robots.txt
+        answered 200, and no group in it names Ninshubur (a site that names the crawler means it). Fails closed: a robots.txt
+        that is gone from the cache or cannot be parsed counts as naming us."""
+        if (robots_status != 200 or host not in spec.hosts or spec.dynamic_hosts or spec.name.startswith("explorer")):
+            return False
+        rec = self.robots.cached(host)
+        return bool(rec) and rec["status"] == 200 and not RobotsCache.names_token(rec["body"], ROBOTS_TOKEN)
+
+    def _log_robots_path_exception(self, src: SourceConfig, host: str, prefix: str) -> None:
+        """Every request the reviewed path exception lets through writes one line to policy.jsonl."""
+        self.policy_log.write({"event": "robots_reviewed_path_exception", "source": src.name, "host": host, "prefix": prefix,
+                               "terms_url": src.robots_reviewed_terms_url,
+                               "reason": "robots.txt disallows this path for every crawler; the source's trust block records "
+                                         "it as reviewed against the site's terms", **({"look": True} if self.look else {})})
 
     async def _robots_allow(self, host: str, url: str, spec: AdapterSpec) -> tuple[bool, float | None, int | None]:
         rec = self.robots.cached(host)

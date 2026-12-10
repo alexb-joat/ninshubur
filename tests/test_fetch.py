@@ -883,3 +883,174 @@ def test_the_readme_robots_block_shuts_ninshubur_out_within_a_day(home, policy):
     assert r.error == "refused:robots_disallow"
     assert [c[1] for c in seen.calls] == ["/robots.txt", "/x.json", "/robots.txt"]  # read again, then nothing
     run(f.aclose())
+
+
+# -- guardrail G3's reviewed path exception: one test per condition of the design, each failing that condition alone -----
+
+TERMS = "https://api.example/terms-of-use"
+STAR_NO_API = "User-agent: *\nDisallow: /api\nDisallow: /apiary\nDisallow: /other\n"
+TEXT = {"Content-Type": "text/plain"}
+
+
+def _psrc(*paths, name="t-src", **over) -> SourceConfig:
+    """A source whose trust block records a reviewed path exception (the loader's checks are in test_config.py)."""
+    return SourceConfig(name=name, adapter="t", trust={"expected_content_type": "application/json",
+                        "robots_reviewed_paths": list(paths), "robots_reviewed_terms_url": TERMS, **over})
+
+
+def _path_routes(robots=STAR_NO_API, extra=None):
+    routes = {(HOST, "/robots.txt"): {"body": robots, "headers": TEXT}, (HOST, "/api/query"): {"body": {"jobs": []}},
+              (HOST, "/api"): {"body": {"jobs": []}}, (HOST, "/apiary/x"): {"body": {}}, (HOST, "/other"): {"body": {}}}
+    routes.update(extra or {})
+    return routes
+
+
+def _path_events(home):
+    return [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "robots_reviewed_path_exception"]
+
+
+def _get(f, path, src, spec=SPEC, key="k", **kw):
+    return run(f.fetch(FetchPlan(url=f"https://{HOST}{path}", key=key), src, spec, **kw))
+
+
+def test_a_reviewed_path_is_requested_and_every_use_is_logged(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    src = _psrc("/api")
+    assert _get(f, "/api/query", src, key="a").ok and _get(f, "/api/query", src, key="b").ok and _get(f, "/api", src, key="c").ok
+    assert [c[1] for c in seen.calls].count("/api/query") == 2
+    events = _path_events(home)
+    assert len(events) == 3  # one line per request the exception let through
+    assert all(e["source"] == "t-src" and e["host"] == HOST and e["prefix"] == "/api" and e["terms_url"] == TERMS for e in events)
+    assert _get(f, "/api/query", _src(), key="d").error == "refused:robots_disallow"  # a source without the fields: as before
+    assert len(_path_events(home)) == 3
+
+
+def test_the_exception_covers_whole_path_segments_only(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    src = _psrc("/api")
+    assert _get(f, "/apiary/x", src).error == "refused:robots_disallow"  # /api is not a prefix of the segment /apiary
+    assert _get(f, "/other", src).error == "refused:robots_disallow"  # another path the same robots.txt disallows
+    assert "/apiary/x" not in [c[1] for c in seen.calls] and "/other" not in [c[1] for c in seen.calls]
+    assert _path_events(home) == []
+
+
+@pytest.mark.parametrize("path", ["/api/../other", "/api/./query", "/api//query", "/api/%2e%2e/other", "/api%2Fquery",
+                                  "/api/%5cx", "/api/a;b"])
+def test_a_path_that_only_looks_like_a_reviewed_prefix_is_refused(home, policy, path):
+    routes = _path_routes()
+    f, conn, seen, clock = make(home, policy, routes)
+    robots = "User-agent: *\nDisallow: /\n"  # the whole host: every odd path below is disallowed, so only the prefix rule can save it
+    f.robots.store(HOST, robots, 200, None)
+    assert _get(f, path, _psrc("/api")).error == "refused:robots_disallow"
+    assert _path_events(home) == [] and [c[1] for c in seen.calls] == []
+
+
+def test_condition_2_a_host_outside_the_adapters_fixed_hosts_gets_no_exception(home, policy):
+    other = "events.example"
+    routes = {(other, "/robots.txt"): {"body": "User-agent: *\nDisallow: /api\n", "headers": TEXT}, (other, "/api/q"): {"body": {}}}
+    f, conn, seen, clock = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{other}/api/q", key="k"), _psrc("/api"), SPEC, extra_hosts=[other]))
+    assert r.error == "refused:robots_disallow" and "/api/q" not in [c[1] for c in seen.calls]
+    reason = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "refused_fetch"][-1]["reason"]
+    assert "robots_reviewed" not in reason  # the fix is not offered where it cannot apply
+    assert _path_events(home) == []
+
+
+@pytest.mark.parametrize("change", [{"dynamic_hosts": True}, {"name": "explorer-board-x"}])
+def test_condition_2_a_run_time_host_adapter_or_an_explorer_reach_gets_no_exception(home, policy, change):
+    spec = AdapterSpec(**{**SPEC.__dict__, **change})
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    assert _get(f, "/api/query", _psrc("/api"), spec).error == "refused:robots_disallow"
+    assert "/api/query" not in [c[1] for c in seen.calls] and _path_events(home) == []
+    assert _get(f, "/api/query", _psrc("/api")).ok  # the same source on a fixed-host adapter is let through
+
+
+def test_condition_4_a_group_that_names_ninshubur_and_disallows_the_path_stands(home, policy):
+    robots = "User-agent: Ninshubur\nDisallow: /api\n\nUser-agent: *\nDisallow: /api\n"
+    f, conn, seen, clock = make(home, policy, _path_routes(robots=robots))
+    r = _get(f, "/api/query", _psrc("/api"))
+    assert r.error == "refused:robots_disallow" and "/api/query" not in [c[1] for c in seen.calls]
+    reason = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "refused_fetch"][-1]["reason"]
+    assert "robots_reviewed" not in reason  # never suggested to a host that names us
+    assert _path_events(home) == []
+
+
+def test_condition_4_naming_us_in_a_shared_group_or_in_other_case_also_stands(home, policy):
+    for robots in ("User-agent: ninshubur\nUser-agent: *\nDisallow: /api\n", "User-agent: *\nUser-agent: NINSHUBUR/1.0\nDisallow: /api\n"):
+        f, conn, seen, clock = make(home, policy, _path_routes(robots=robots))
+        assert _get(f, "/api/query", _psrc("/api")).error == "refused:robots_disallow"
+    assert _path_events(home) == []
+
+
+def test_the_names_token_check_fails_closed_on_a_body_it_cannot_read():
+    assert RobotsCache.names_token("User-agent: Ninshubur\nDisallow: /\n", "Ninshubur") is True
+    assert RobotsCache.names_token("User-agent: *\nDisallow: /api\n", "Ninshubur") is False
+    assert RobotsCache.names_token(None, "Ninshubur") is True  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("robots", [{"status": 401, "body": "no"}, {"status": 403, "body": "no"}, {"status": 503, "body": ""},
+                                    {"status": 204, "body": ""}])
+def test_condition_4_robots_txt_that_did_not_answer_200_gives_no_exception(home, policy, robots):
+    f, conn, seen, clock = make(home, policy, _path_routes(extra={(HOST, "/robots.txt"): robots}))
+    r = _get(f, "/api/query", _psrc("/api"))
+    assert r.error in ("refused:robots_disallow", "refused:robots_unreachable") or r.ok  # 204 is "no rules" (unchanged)
+    if robots["status"] != 204:
+        assert not r.ok and "/api/query" not in [c[1] for c in seen.calls]
+    assert _path_events(home) == []  # the exception is never what let it through
+
+
+def test_condition_4_a_star_group_that_allows_the_path_needs_no_exception_and_logs_none(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes(robots="User-agent: *\nDisallow: /other\n"))
+    assert _get(f, "/api/query", _psrc("/api")).ok and _path_events(home) == []
+
+
+def test_condition_5_an_overdue_review_or_a_bad_health_stops_the_request_before_robots_is_asked(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    src = _psrc("/api")
+    assert _get(f, "/api/query", src, review_due_at=NOW - 10).error == "refused:review_overdue"
+    assert _get(f, "/api/query", src, health="quarantined").error == "refused:source_health"
+    assert _get(f, "/api/query", src, health="broken").error == "refused:source_health"
+    assert seen.calls == [] and _path_events(home) == []
+    assert _get(f, "/api/query", src, health="ok", review_due_at=NOW + 86400).ok
+
+
+def test_condition_6_a_redirect_target_outside_the_reviewed_prefix_is_refused_before_it_is_requested(home, policy):
+    routes = _path_routes(extra={(HOST, "/api/go"): {"status": 302, "headers": {"Location": "/other"}, "body": ""}})
+    f, conn, seen, clock = make(home, policy, routes)
+    r = _get(f, "/api/go", _psrc("/api"))
+    assert r.error == "refused:robots_disallow" and "/other" not in [c[1] for c in seen.calls]
+    assert any(e["event"] == "refused_fetch" and e["url"].endswith("/other") for e in read_jsonl(home / "logs" / "policy.jsonl"))
+    assert [e["prefix"] for e in _path_events(home)] == ["/api"]  # only the first, reviewed URL was an exception
+
+
+def test_condition_6_a_redirect_inside_the_reviewed_prefix_is_followed_and_logged_again(home, policy):
+    routes = _path_routes(extra={(HOST, "/api/go"): {"status": 302, "headers": {"Location": "/api/query"}, "body": ""}})
+    f, conn, seen, clock = make(home, policy, routes)
+    assert _get(f, "/api/go", _psrc("/api")).ok
+    assert [c[1] for c in seen.calls if c[1] != "/robots.txt"] == ["/api/go", "/api/query"] and len(_path_events(home)) == 2
+
+
+def test_condition_6_a_redirect_to_the_www_twin_gets_no_exception_there(home, policy):
+    routes = _path_routes(extra={(HOST, "/api/go"): {"status": 302, "headers": {"Location": f"https://www.{HOST}/api/query"}, "body": ""},
+                             ("www." + HOST, "/robots.txt"): {"body": STAR_NO_API, "headers": TEXT},
+                             ("www." + HOST, "/api/query"): {"body": {"jobs": []}}})
+    f, conn, seen, clock = make(home, policy, routes)
+    r = _get(f, "/api/go", _psrc("/api"))
+    assert r.error == "refused:robots_disallow" and ("www." + HOST, "/api/query", "GET", False) not in seen.calls
+
+
+def test_the_crawl_delay_still_applies_to_a_request_the_exception_lets_through(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes(robots=STAR_NO_API + "Crawl-delay: 7\n"))
+    src = _psrc("/api")
+    assert _get(f, "/api/query", src, key="a").ok and _get(f, "/api/query", src, key="b").ok
+    assert any(s >= 7.0 for s in clock.sleeps) and rows(conn, "SELECT crawl_delay FROM robots")[0]["crawl_delay"] == 7.0
+
+
+def test_the_refusal_says_what_a_person_may_do_on_a_star_group_and_nothing_where_it_cannot_apply(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    r = _get(f, "/other", _src())
+    assert r.error == "refused:robots_disallow"
+    reason = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "refused_fetch"][-1]["reason"]
+    assert reason.startswith(f"robots.txt on {HOST} disallows /other; ")
+    assert "read the site's terms" in reason and "robots_reviewed_paths" in reason and "robots_reviewed_terms_url" in reason
+    assert "source t-src" in reason
