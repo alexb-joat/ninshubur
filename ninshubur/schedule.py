@@ -7,6 +7,7 @@ always templated from identifiers by the adapter.
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import sqlite3
 import time
@@ -62,6 +63,55 @@ class RunReport:
         return sum(i.held for i in self.ingests)
 
 
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9
+
+
+def _stamp(v) -> bool:
+    """A time as the records hold it: a number that ``time.gmtime`` can show."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v < 10**11
+
+
+def _good_streak(r) -> bool:
+    return isinstance(r, dict) and _int(r.get("n")) and _int(r.get("status")) and _stamp(r.get("since")) and _stamp(r.get("at"))
+
+
+def read_records(state) -> tuple[dict[str, dict], int, dict | None, int]:
+    """``(streaks, planned, followups, bad)``: what ``state["addresses"]`` and ``state["followups"]`` hold, read so that a
+    record that is not in the shape the crawler writes never raises. A malformed entry is left out alone and counted in
+    ``bad``; the rest of the record stands. Never changes ``state``."""
+    streaks: dict[str, dict] = {}
+    planned, follow, bad = 0, None, 0
+    if not isinstance(state, dict):
+        return streaks, planned, follow, bad
+    rec = state.get(ADDRESSES)
+    if rec is not None:
+        if not isinstance(rec, dict):
+            bad += 1
+            rec = {}
+        raw = rec.get("streaks")
+        if raw is not None and not isinstance(raw, dict):
+            bad += 1
+            raw = {}
+        for address, r in (raw or {}).items():
+            if _good_streak(r):
+                streaks[address] = r
+            else:
+                bad += 1
+        if "planned" in rec:
+            if _int(rec["planned"]):
+                planned = rec["planned"]
+            else:
+                bad += 1
+    f = state.get(FOLLOWUPS)
+    if f is not None:
+        if _good_streak(f):
+            follow = f
+        else:
+            bad += 1
+    return streaks, planned, follow, bad
+
+
 class Addresses:
     """Guardrail G43, counted per address and in this one place. Each address a source plans (keyed by what the fetch log
     shows for it, ``plan.log_url or plan.url``) keeps a streak of answers 401, 403, 404 or 410. A 200 or 304 from it ends the
@@ -75,6 +125,15 @@ class Addresses:
     def __init__(self, state: dict, *, base: int, mx: int, now: float, policy_log, source: str):
         self.state, self.base, self.mx, self.now, self.log, self.source = state, base, mx, now, policy_log, source
         self.planned: set[str] = set()
+        streaks, planned, follow, bad = read_records(state)
+        if bad:  # a record not in the shape this code writes: keep what is good, drop the rest, say so once (no text of it)
+            state.pop(ADDRESSES, None)
+            state.pop(FOLLOWUPS, None)
+            if streaks:
+                state[ADDRESSES] = {"planned": planned, "streaks": streaks}
+            if follow:
+                state[FOLLOWUPS] = follow
+            self.log.write({"event": "address_record_bad", "source": source, "dropped": bad})
 
     @staticmethod
     def key(plan: FetchPlan) -> str:
@@ -144,10 +203,9 @@ class Addresses:
 def gone_addresses(state: dict) -> tuple[int, list[dict]]:
     """``(planned, gone)`` read from a source's state: how many addresses it planned in its last run, and the gone ones
     (``address``, ``status``, ``since``), oldest first. Used by status, health, the page and ``sources review --clear``."""
-    rec = state.get(ADDRESSES) or {}
-    gone = [{"address": a, "status": r.get("status"), "since": r.get("since")}
-            for a, r in (rec.get("streaks") or {}).items() if int(r.get("n", 0)) >= BROKEN_AFTER]
-    return int(rec.get("planned", 0)), sorted(gone, key=lambda g: (g["since"] or 0, g["address"]))
+    streaks, planned, _, _ = read_records(state)
+    gone = [{"address": a, "status": r["status"], "since": r["since"]} for a, r in streaks.items() if r["n"] >= BROKEN_AFTER]
+    return planned, sorted(gone, key=lambda g: (g["since"] or 0, g["address"]))
 
 
 MAX_GONE_LISTED = 3
@@ -176,8 +234,8 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
     adapter planned): a run with at least one adds one, a run with no error at all ends it, a run whose only errors are
     others neither adds nor ends it. Kept in ``state["followups"]`` as ``{"n", "status", "since", "at"}``."""
     if report.followup_refusals:
-        rec = state.get(FOLLOWUPS) or {"n": 0, "since": now}
-        rec.update(n=int(rec["n"]) + 1, status=report.followup_status, at=now)
+        rec = dict(read_records(state)[2] or {"n": 0, "since": now})
+        rec.update(n=rec["n"] + 1, status=report.followup_status, at=now)
         state[FOLLOWUPS] = rec
     elif not report.errors and not integrity:
         state.pop(FOLLOWUPS, None)
@@ -186,9 +244,13 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
 def followups_text(state: dict) -> str | None:
     """``follow-up pages refused: 403 on 5 runs in a row`` once the streak has reached ``BROKEN_AFTER``, else None: the
     reason a source is ``broken`` for it, shown by ``status``, the page and ``health`` like the gone line."""
-    rec = state.get(FOLLOWUPS) or {}
-    n = int(rec.get("n", 0))
-    return f"follow-up pages refused: {rec.get('status')} on {n} runs in a row" if n >= BROKEN_AFTER else None
+    rec = followups(state)
+    return f"follow-up pages refused: {rec['status']} on {rec['n']} runs in a row" if rec and rec["n"] >= BROKEN_AFTER else None
+
+
+def followups(state) -> dict | None:
+    """The source's streak of runs with a refused follow-up link (``n``, ``status``, ``since``, ``at``), or None."""
+    return read_records(state)[2]
 
 
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it

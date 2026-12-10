@@ -191,7 +191,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
 def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
     text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
-    from .schedule import FOLLOWUPS, followups_text, gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
+    from .schedule import followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -210,7 +210,7 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
         if line:
             hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
         elif follow:  # the source is broken for it: five runs in a row with a refused follow-up link
-            hits.append((float(state[FOLLOWUPS].get("since") or now), _name(r["name"]), follow))
+            hits.append((float(followups(state)["since"]), _name(r["name"]), follow))
     if not hits:
         return None
     since, name, line = min(hits)
