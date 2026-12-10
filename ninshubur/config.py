@@ -22,6 +22,9 @@ from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 # this product token alone, so a site owner can find the crawler in their logs and block it by name.
 UA_PREFIX = "Ninshubur/"
 ROBOTS_TOKEN = "Ninshubur"  # noqa: S105 - the robots.txt product token, not a secret
+# The two trust-block fields of guardrail G3's reviewed path exception. They belong to the source a person reviewed and
+# are never copied to another one (the explorer's probes leave them behind).
+ROBOTS_PATH_EXCEPTION_FIELDS = ("robots_reviewed_paths", "robots_reviewed_terms_url")
 
 DEFAULTS: dict[str, Any] = {
     "user_agent": f"Ninshubur/{__version__} (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)",

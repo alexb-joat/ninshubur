@@ -193,8 +193,9 @@ not `/apiary`) only on the adapter's own hosts, only when robots.txt answered 20
 is in its `*` group, never when a group names Ninshubur (alone, with a version after it, or inside a
 longer name), and never for a link found on a page. A redirect target must meet the same conditions. Each use is
 written to `logs/policy.jsonl` (`robots_reviewed_path_exception`, with the prefix and the terms URL), H2 of `sources test`
-says "allowed by a reviewed exception" with both, and `ninshubur sources` lists it. No shipped source uses it; there is a
-commented example in `config.example.yaml`.
+says "allowed by a reviewed exception" with both, the robots step of the live view names the exception in its reason,
+and `ninshubur sources` lists it. The explorer's probes never get it, also when they borrow the source's trust block.
+No shipped source uses it; there is a commented example in `config.example.yaml`.
 
 A Lever site (`jobs.lever.co/<site>`) needs no extra flag: `api.lever.co` serves a robots.txt that allows every
 path and asks for one second between requests, which the fetcher keeps.

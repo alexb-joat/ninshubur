@@ -22,7 +22,7 @@ from dataclasses import dataclass
 
 from ...adapters.base import Fetched, FetchPlan, run_projection
 from ...boards import board_links
-from ...config import Config, SourceConfig
+from ...config import ROBOTS_PATH_EXCEPTION_FIELDS, Config, SourceConfig
 from ...profiles import BOARD_ADAPTERS, Profile
 from .net import reach_source, reach_spec
 
@@ -56,12 +56,15 @@ def api_url(platform: str, token: str) -> str:
 def probe_source(cfg: Config, platform: str) -> SourceConfig:
     """The probe's source record. When config already reads this platform, its reviewed trust block is used (same API
     host, already reviewed by a person: e.g. ``robots_reviewed_status: 401`` for api.ashbyhq.com, whose robots.txt
-    answers 401); otherwise the explorer's own Tier 3 record, under which a 401/403 robots.txt refuses the probe."""
+    answers 401); otherwise the explorer's own Tier 3 record, under which a 401/403 robots.txt refuses the probe.
+    The reviewed path exception (guardrail G3) is left behind: a person reviewed those paths for the configured source,
+    and a probe asks for a board nobody reviewed."""
     spec = SPECS[platform]
     reviewed = next((s for _, s in sorted(cfg.sources.items()) if s.adapter == platform and s.trust), None)
     if reviewed is None:
         return reach_source(spec)
-    return SourceConfig(name=spec.name, adapter=spec.name, trust=dict(reviewed.trust))
+    trust = {k: v for k, v in reviewed.trust.items() if k not in ROBOTS_PATH_EXCEPTION_FIELDS}
+    return SourceConfig(name=spec.name, adapter=spec.name, trust=trust)
 
 
 def probe_plan(t: Token) -> FetchPlan:

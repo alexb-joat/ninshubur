@@ -925,6 +925,23 @@ def test_a_reviewed_path_is_requested_and_every_use_is_logged(home, policy):
     assert len(_path_events(home)) == 3
 
 
+def test_the_live_robots_step_names_the_exception_that_let_a_request_through(home, policy):
+    from ninshubur.live import HUB
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    got: list[dict] = []
+    sid = HUB.subscribe(got.append)
+    try:
+        assert _get(f, "/api/query", _psrc("/api"), key="a").ok
+        assert _get(f, "/api/query", _src(), key="b").error == "refused:robots_disallow"
+    finally:
+        HUB.unsubscribe(sid)
+    let_through, refused = [e for e in got if e["step"] == "robots"]
+    assert let_through["verdict"] == "allowed"  # the verdict word stays; the reason says why it is not a plain one
+    assert "reviewed exception for /api" in let_through["reason"] and TERMS in let_through["reason"]
+    assert "disallows /api/query" in let_through["reason"]
+    assert refused["verdict"] == "refused" and "reviewed exception" not in refused["reason"].split(";")[0]
+
+
 def test_the_exception_covers_whole_path_segments_only(home, policy):
     f, conn, seen, clock = make(home, policy, _path_routes())
     src = _psrc("/api")

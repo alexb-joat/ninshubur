@@ -862,33 +862,38 @@ class Fetcher:
                               followed: bool = False) -> tuple[Refusal | None, float | None]:
         """robots.txt's verdict on one URL: (the refusal, or None to go ahead; the host's crawl delay). ``followed`` says
         the URL is a link found on a fetched page, not one the adapter planned itself."""
-        refusal, crawl_delay = await self._robots_verdict(host, url, spec, src, followed=followed)
+        refusal, crawl_delay, excepted = await self._robots_verdict(host, url, spec, src, followed=followed)
         if HUB.on:
+            # A request let through by a reviewed exception says so in the live view: never a plain "allowed".
+            passed = "; ".join(x for x in (excepted, f"crawl delay {crawl_delay:g} s" if crawl_delay else None) if x)
             HUB.emit("robots", source=src.name, url=f"https://{host}{urlsplit(url).path}",
                      verdict="refused" if refusal else "allowed",
-                     reason=refusal.reason if refusal else (f"crawl delay {crawl_delay:g} s" if crawl_delay else None),
+                     reason=refusal.reason if refusal else (passed or None),
                      **({"code": refusal.code} if refusal else {}))
         return refusal, crawl_delay
 
     async def _robots_verdict(self, host: str, url: str, spec: AdapterSpec, src: SourceConfig, *,
-                              followed: bool = False) -> tuple[Refusal | None, float | None]:
+                              followed: bool = False) -> tuple[Refusal | None, float | None, str | None]:
+        """(the refusal, or None to go ahead; the host's crawl delay; when a reviewed exception let the URL through, the
+        sentence that says which one, else None)."""
         allowed, crawl_delay, robots_status = await self._robots_allow(host, url, spec)
         if (not allowed and robots_status in (401, 403) and robots_status == src.robots_reviewed_status
                 and host in spec.hosts):  # fixed adapter hosts only: never a host handed over at run time
             # A person read this host's terms and recorded the exact answer its robots.txt gives (an API
             # host behind a login wall answers every unknown path, robots.txt included, with 401).
             self._log_robots_exception(src.name, host, robots_status)
-            return None, crawl_delay
+            return None, crawl_delay, (f"robots.txt answers {robots_status}; let through by the reviewed exception in "
+                                       f"the trust block of source {src.name}")
         if allowed:
-            return None, crawl_delay
+            return None, crawl_delay, None
         if RobotsCache.unreachable(robots_status):
             return Refusal("robots_unreachable", f"robots.txt on {host} could not be read "
-                                                 f"({robots_status or 'network error'}); asked again in 10 min"), crawl_delay
+                                                 f"({robots_status or 'network error'}); asked again in 10 min"), crawl_delay, None
         if robots_status in (401, 403) and host in spec.hosts:
             return Refusal(
                 "robots_disallow", f"robots.txt on {host} answers {robots_status}, read as the whole host off limits; "
                 f"if you have read the host's terms, record `robots_reviewed_status: {robots_status}` in the trust "
-                f"block of source {src.name}"), crawl_delay
+                f"block of source {src.name}"), crawl_delay, None
         path = urlsplit(url).path
         why = f"robots.txt on {host} disallows {path}"
         if not followed and self.path_exception_possible(host, robots_status, spec):  # never for a link found on a page
@@ -898,11 +903,12 @@ class Fetcher:
             prefix = reviewed_prefix(path, src.robots_reviewed_paths)
             if prefix:
                 self._log_robots_path_exception(src, host, prefix)
-                return None, crawl_delay
+                return None, crawl_delay, (f"robots.txt disallows {path} for every crawler; let through by the reviewed "
+                                           f"exception for {prefix} (terms: {src.robots_reviewed_terms_url})")
             why += (f"; if you have read the site's terms and they invite programs to use this path, record "
                     f"`robots_reviewed_paths` (the path prefix) and `robots_reviewed_terms_url` in the trust block of "
                     f"source {src.name}")
-        return Refusal("robots_disallow", why), crawl_delay
+        return Refusal("robots_disallow", why), crawl_delay, None
 
     def path_exception_possible(self, host: str, robots_status: int | None, spec: AdapterSpec) -> bool:
         """The conditions of guardrail G3's reviewed exception that do not depend on the source's own fields: a fixed
