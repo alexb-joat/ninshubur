@@ -1,0 +1,505 @@
+"""The lease table (lease.py): who may crawl a source now, shared by every crawler on one data folder.
+
+The clock is held still and moved by hand, and "the heartbeats excuse this stretch" is a function each test passes, so no test
+needs a heartbeat file, except the one that checks the default reads them. Two tests start real processes."""
+from __future__ import annotations
+
+import os
+import sqlite3
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from ninshubur import heartbeat
+from ninshubur.lease import (
+    CRASH_LIMIT,
+    EXPIRES_S,
+    LEAD,
+    SEND_WITHIN_S,
+    Claim,
+    Lease,
+    LeaseUnavailable,
+    SqliteTooOld,
+    lease_path,
+    source_row,
+)
+from ninshubur.pace import FUTURE_MAX_S
+
+ROOT = Path(__file__).resolve().parents[1]
+NAME = "source:alpha"
+DEADLINE = 20.0
+
+
+class Clock:
+    def __init__(self, t: float = 1_000_000.0):
+        self.t = t
+
+    def now(self) -> float:
+        return self.t
+
+
+def _fake_claim() -> Claim:
+    return Claim(NAME, "0" * 32, 0, False)
+
+
+def crawler(tmp_path, clock, holder, *, excused=None, alive=None, pid=None) -> Lease:
+    """A crawler on ``tmp_path``. By default nothing is excused and every pid is alive."""
+    return Lease(lease_path(tmp_path), holder, clock.now, excused=excused or (lambda a, b: False),
+                 alive=alive or (lambda p: True), pid=pid)
+
+
+def row(tmp_path, name=NAME):
+    conn = sqlite3.connect(lease_path(tmp_path))
+    try:
+        conn.row_factory = sqlite3.Row
+        r = conn.execute("SELECT * FROM lease WHERE name = ?", (name,)).fetchone()
+        return None if r is None else dict(r)
+    finally:
+        conn.close()
+
+
+def set_row(tmp_path, name=NAME, **cols):
+    conn = sqlite3.connect(lease_path(tmp_path))
+    try:
+        sets = ", ".join(f"{k} = ?" for k in cols)  # the column names are the test's own
+        conn.execute(f"UPDATE lease SET {sets} WHERE name = ?", (*cols.values(), name))  # noqa: S608
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_the_file_is_made_like_pace_db_and_names_are_plain(tmp_path):
+    clock = Clock()
+    assert crawler(tmp_path, clock, "ninshubur@1").claim(source_row("alpha"), DEADLINE) is not None
+    assert stat.S_IMODE(lease_path(tmp_path).stat().st_mode) == 0o600
+    assert stat.S_IMODE(lease_path(tmp_path).parent.stat().st_mode) == 0o700
+    assert source_row("alpha") == NAME and LEAD == "lead"
+
+
+def test_a_free_name_is_claimed_once_and_a_good_claim_is_not_taken(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    ca = a.claim(NAME, DEADLINE)
+    assert ca is not None and ca.crashes == 0 and not ca.took_over
+    before = row(tmp_path)
+    clock.t += EXPIRES_S  # exactly 600 s is not "older than 600 s"
+    assert b.claim(NAME, DEADLINE) is None
+    assert row(tmp_path) == before, "a refused claim writes nothing"
+    assert before["holder"] == "ninshubur@1" and before["token"] == ca.token
+
+
+def test_a_second_claim_of_one_name_by_its_own_holder_is_refused(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    assert a.claim(NAME, DEADLINE) is not None
+    assert a.claim(NAME, DEADLINE) is None
+
+
+def test_two_real_processes_never_hold_one_source(tmp_path):
+    """Two Python processes claim, hold for a moment and release one name 60 times each, with the real clock. While a process
+    holds it, it owns a marker file made with O_EXCL: a second holder at the same moment could not make it."""
+    marker = tmp_path / "marker"
+    code = ("import os, sys, time\n"
+            "from ninshubur.lease import Lease\n"
+            "lease = Lease(sys.argv[1], 'ninshubur@' + sys.argv[3], time.time)\n"
+            "won = bad = 0\n"
+            "for _ in range(60):\n"
+            "    claim = lease.claim('source:alpha', 20.0)\n"
+            "    if claim is not None:\n"
+            "        try:\n"
+            "            fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL)\n"
+            "            os.close(fd)\n"
+            "        except FileExistsError:\n"
+            "            bad += 1\n"
+            "        else:\n"
+            "            time.sleep(0.002)\n"
+            "            os.unlink(sys.argv[2])\n"
+            "            won += 1\n"
+            "        assert lease.release(claim, 'ok').done\n"
+            "    time.sleep(0.001)\n"
+            "print(won, bad, flush=True)\n")
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    path = lease_path(tmp_path)
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(path), str(marker), str(i)], stdout=subprocess.PIPE, text=True,
+                              env=env, cwd=ROOT) for i in (1, 2)]
+    results = [p.communicate(timeout=120)[0].split() for p in procs]
+    assert all(p.returncode == 0 for p in procs), results
+    won = sum(int(r[0]) for r in results)
+    assert sum(int(r[1]) for r in results) == 0, "two processes held the name at one moment"
+    assert won >= 10, "the processes did claim it (otherwise the test proves nothing)"
+    assert row(tmp_path)["holder"] is None and row(tmp_path)["crashes"] == 0
+
+
+def test_a_claim_of_a_dead_process_is_taken_and_counted(tmp_path):
+    """A real process that has ended: its pid is gone, so its claim is taken at once, long before 600 s, and counted."""
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait(timeout=60)
+    clock = Clock()
+    a = Lease(lease_path(tmp_path), "ninshubur@1", clock.now, pid=dead.pid, excused=lambda s, e: False)
+    b = Lease(lease_path(tmp_path), "ninshubur@2", clock.now, excused=lambda s, e: False)
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += 5
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over and cb.crashes == 1
+    r = row(tmp_path)
+    assert (r["holder"], r["pid"], r["crashes"], r["last_end"]) == ("ninshubur@2", os.getpid(), 1, "expired")
+
+
+def test_a_holder_whose_process_is_alive_keeps_a_fresh_claim(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1", pid=4242)
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += 5
+    c = crawler(tmp_path, clock, "ninshubur@3", alive=lambda p: True)
+    assert c.claim(NAME, DEADLINE) is None, "a live holder with a fresh claim is left alone"
+    b = crawler(tmp_path, clock, "ninshubur@2", alive=lambda p: p != 4242)
+    assert b.claim(NAME, DEADLINE) is not None, "the same claim, once its process is gone, is taken at once"
+    assert row(tmp_path)["holder"] == "ninshubur@2"
+
+
+def test_an_expired_claim_is_taken_after_600_seconds_even_if_its_process_lives(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over and cb.crashes == 1
+
+
+def test_a_take_over_waits_out_the_request_deadline(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None
+    assert row(tmp_path)["quiet_until"] == clock.t + DEADLINE
+    assert not b.may_send(cb), "nothing is sent at the moment of the take-over"
+    clock.t += DEADLINE - 1
+    assert not b.may_send(cb), "nor a second before the deadline has run out"
+    clock.t += 1
+    assert b.may_send(cb), "at the deadline the taker may send (its claim is 20 s old, inside the 30)"
+    clock.t += SEND_WITHIN_S
+    assert not b.may_send(cb), "a claim not renewed for more than 30 s sends nothing"
+    assert b.renew(cb) and b.may_send(cb)
+
+
+def test_the_pause_of_a_take_over_outlives_its_taker(tmp_path):
+    """B takes and gives up at once; C claims the free row two seconds later and still waits for the deadline B set."""
+    clock = Clock()
+    a, b, c = (crawler(tmp_path, clock, f"ninshubur@{i}") for i in (1, 2, 3))
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    taken_at = clock.t
+    cb = b.claim(NAME, DEADLINE)
+    assert b.release(cb, "skip").done
+    clock.t += 2
+    cc = c.claim(NAME, DEADLINE)
+    assert cc is not None and not cc.took_over
+    assert not c.may_send(cc)
+    clock.t = taken_at + DEADLINE
+    assert c.may_send(cc)
+
+
+def test_a_first_claim_may_send_at_once(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    assert a.may_send(a.claim(NAME, DEADLINE))
+
+
+def test_a_suspend_is_not_a_crash(tmp_path):
+    """The machine slept for an hour and the claim ran out. When the heartbeats excuse the stretch from the last renewal to
+    the take-over, the take-over adds no crash; when they do not, it adds one."""
+    clock = Clock()
+    seen = []
+
+    def excused(start, end):
+        seen.append((start, end))
+        return True
+
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    b = crawler(tmp_path, clock, "ninshubur@2", excused=excused)
+    assert a.claim(NAME, DEADLINE) is not None
+    renewed = clock.t
+    clock.t += 3600
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over and cb.crashes == 0
+    assert seen == [(renewed, clock.t)]
+    assert row(tmp_path)["last_end"] == "expired", "it is still recorded as a take-over"
+    clock.t += 3600
+    cc = crawler(tmp_path, clock, "ninshubur@3").claim(NAME, DEADLINE)
+    assert cc is not None and cc.crashes == 1
+
+
+def test_a_suspend_in_the_beats_is_not_a_crash_by_default(tmp_path):
+    """The default reads ``heartbeat.excused`` from the data folder: a beat with ``slept_s`` after the last renewal excuses
+    the stretch, and the same take-over without that beat counts."""
+    clock = Clock()
+    a = Lease(lease_path(tmp_path), "ninshubur@1", clock.now, alive=lambda p: True)
+    b = Lease(lease_path(tmp_path), "ninshubur@2", clock.now, alive=lambda p: True)
+    assert a.claim(NAME, DEADLINE) is not None
+    assert a.claim("source:beta", DEADLINE) is not None
+    start = clock.t
+    clock.t += 3600
+    heartbeat.beat(tmp_path, "daemon", now=start + 20, due=False, worked=False, period_s=30.0)
+    heartbeat.beat(tmp_path, "daemon", now=clock.t - 1, due=False, worked=False, period_s=30.0, slept_s=3590.0)
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over and cb.crashes == 0, "10 s awake, the rest suspended"
+    # the other row was not renewed for two hours, of which the beats excuse 3590 s: that is a crash
+    clock.t += 3600
+    cb2 = b.claim("source:beta", DEADLINE)
+    assert cb2 is not None and cb2.crashes == 1
+
+
+def test_a_stretch_with_no_excuse_is_counted_however_short(tmp_path):
+    clock = Clock()
+    a = Lease(lease_path(tmp_path), "ninshubur@1", clock.now, pid=4242, alive=lambda p: True)
+    b = Lease(lease_path(tmp_path), "ninshubur@2", clock.now, alive=lambda p: p != 4242)
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += 3
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.crashes == 1
+
+
+def test_three_crashes_in_a_row_leave_the_count_at_3_and_ok_puts_it_at_0(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    counts = []
+    for _ in range(CRASH_LIMIT):
+        c = a.claim(NAME, DEADLINE)
+        assert c is not None and c.crashes == len(counts)
+        counts.append(a.release(c, "crash").crashes)
+        clock.t += 1
+    assert counts == [1, 2, 3] and CRASH_LIMIT == 3
+    assert a.crashes(NAME) == 3
+    # time alone changes nothing, not a day, not a year; neither does a skip or a stop
+    clock.t += 366 * 86400
+    c = a.claim(NAME, DEADLINE)
+    assert c.crashes == 3
+    assert a.release(c, "skip").crashes == 3
+    c = a.claim(NAME, DEADLINE)
+    assert a.release(c, "stopped").crashes == 3
+    assert a.renew(a.claim(NAME, DEADLINE)) and a.crashes(NAME) == 3
+    # crashes by take-over count with the same weight
+    c = crawler(tmp_path, clock, "ninshubur@2").claim(NAME, DEADLINE)
+    assert c is None, "a's last claim is fresh"
+    clock.t += EXPIRES_S + 1
+    c = crawler(tmp_path, clock, "ninshubur@2").claim(NAME, DEADLINE)
+    assert c is not None and c.crashes == 4
+    assert crawler(tmp_path, clock, "ninshubur@2").release(c, "ok") == (True, 0)
+    assert a.crashes(NAME) == 0
+
+
+def test_an_ok_release_is_the_only_one_that_zeroes_the_count_and_clear_is_the_other_way(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    for _ in range(2):
+        a.release(a.claim(NAME, DEADLINE), "crash")
+    c = a.claim(NAME, DEADLINE)
+    assert c.crashes == 2
+    a.clear(NAME)
+    assert a.crashes(NAME) == 0
+    assert a.renew(c), "clearing the count leaves the claim alone"
+    assert a.release(c, "crash").crashes == 1
+    a.clear("source:never-claimed")  # no row, no error
+    assert a.crashes("source:never-claimed") == 0
+
+
+def test_a_holder_whose_claim_was_taken_renew_says_gone_release_changes_nothing_and_it_may_not_send(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    ca = a.claim(NAME, DEADLINE)
+    clock.t += EXPIRES_S + 1
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None
+    before = row(tmp_path)
+    assert a.renew(ca) is False
+    assert a.release(ca, "ok") == (False, None) and a.release(ca, "crash").done is False
+    assert not a.may_send(ca)
+    assert row(tmp_path) == before, "nothing the old holder did changed the row"
+    clock.t += DEADLINE
+    assert b.may_send(cb) and b.renew(cb)
+
+
+def test_a_released_claim_is_gone_for_its_holder_too(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    c = a.claim(NAME, DEADLINE)
+    assert a.release(c, "ok").done
+    assert a.renew(c) is False and not a.may_send(c)
+    assert a.release(c, "ok").done is False
+
+
+def test_a_renewed_at_more_than_an_hour_ahead_counts_as_expired(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    b = crawler(tmp_path, clock, "ninshubur@2", excused=lambda s, e: True)
+    assert a.claim(NAME, DEADLINE) is not None
+    set_row(tmp_path, renewed_at=clock.t + FUTURE_MAX_S)
+    assert b.claim(NAME, DEADLINE) is None, "an hour ahead exactly is still a (strange) fresh claim"
+    set_row(tmp_path, renewed_at=clock.t + FUTURE_MAX_S + 1)
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over
+    assert cb.crashes == 1, "a stretch that starts in the future is never excused"
+
+
+def test_a_negative_age_is_not_fresh_and_the_ages_at_the_edges(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    ca = a.claim(NAME, DEADLINE)
+    now = clock.t
+    for renewed, ok in ((now, True), (now - SEND_WITHIN_S, True), (now - SEND_WITHIN_S - 0.001, False),
+                        (now + 0.001, False), (now + 5, False), (now + 4000, False)):
+        set_row(tmp_path, renewed_at=renewed)
+        assert a.may_send(ca) is ok, renewed - now
+    set_row(tmp_path, renewed_at=now, quiet_until=now + 0.5)
+    assert not a.may_send(ca), "the take-over pause has not passed"
+    set_row(tmp_path, quiet_until=now)
+    assert a.may_send(ca)
+
+
+def test_two_takers_of_one_expired_row_exactly_one_wins(tmp_path):
+    """C has read the expired row and is about to swap it when B takes it: C's swap finds the row changed and gives way."""
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    won = []
+
+    def b_takes_first(start, end):
+        won.append(b.claim(NAME, DEADLINE))  # runs between C's read and C's swap
+        return False
+
+    c = crawler(tmp_path, clock, "ninshubur@3", excused=b_takes_first)
+    assert c.claim(NAME, DEADLINE) is None
+    assert len(won) == 1 and won[0] is not None and won[0].took_over
+    r = row(tmp_path)
+    assert r["holder"] == "ninshubur@2" and r["token"] == won[0].token and r["crashes"] == 1
+
+
+def test_a_taker_that_reads_a_row_renewed_in_between_loses(tmp_path):
+    """The holder renews after the taker read the row: the swap's ``renewed_at`` no longer matches, so nothing is taken."""
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    ca = a.claim(NAME, DEADLINE)
+    clock.t += EXPIRES_S + 1
+    renewals = []
+
+    def a_renews_first(start, end):
+        clock.t += 1
+        renewals.append(a.renew(ca))
+        return False
+
+    b = crawler(tmp_path, clock, "ninshubur@2", excused=a_renews_first)
+    assert b.claim(NAME, DEADLINE) is None
+    assert renewals == [True]
+    assert row(tmp_path)["holder"] == "ninshubur@1" and row(tmp_path)["crashes"] == 0
+
+
+def test_a_replacement_for_the_excuse_that_fails_counts_the_crash(tmp_path):
+    clock = Clock()
+
+    def broken(start, end):
+        raise RuntimeError("no beats")
+
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    b = crawler(tmp_path, clock, "ninshubur@2", excused=broken)
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    assert b.claim(NAME, DEADLINE).crashes == 1
+
+
+def test_the_lead_is_a_row_like_any_other(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    ca = a.claim(LEAD, 30.0)
+    assert ca is not None and b.claim(LEAD, 30.0) is None
+    assert a.release(ca, "ok").done
+    assert b.claim(LEAD, 30.0) is not None
+
+
+def test_a_release_with_another_end_is_refused(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    c = a.claim(NAME, DEADLINE)
+    for bad in ("expired", "", "OK", "crashed"):
+        with pytest.raises(ValueError):
+            a.release(c, bad)
+    assert row(tmp_path)["holder"] == "ninshubur@1"
+
+
+def test_an_unwritable_file_raises_the_named_error_and_claims_nothing(tmp_path):
+    clock = Clock()
+    lease_path(tmp_path).mkdir(parents=True)  # a folder where the file should be: SQLite can't open it
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    claim = None
+    with pytest.raises(LeaseUnavailable):
+        claim = a.claim(NAME, DEADLINE)
+    assert claim is None
+    with pytest.raises(LeaseUnavailable):
+        a.renew(_fake_claim())
+    with pytest.raises(LeaseUnavailable):
+        a.may_send(_fake_claim())
+    with pytest.raises(LeaseUnavailable):
+        a.release(_fake_claim(), "ok")
+    with pytest.raises(LeaseUnavailable):
+        a.clear(NAME)
+
+
+def test_a_folder_that_is_a_file_raises_the_named_error(tmp_path):
+    (tmp_path / "explorer").write_text("not a folder")
+    with pytest.raises(LeaseUnavailable):
+        crawler(tmp_path, Clock(), "ninshubur@1").claim(NAME, DEADLINE)
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs a user who can be refused a write")
+def test_a_read_only_file_claims_nothing(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    ca = a.claim(NAME, DEADLINE)
+    assert ca is not None and a.release(ca, "ok").done
+    lease_path(tmp_path).chmod(0o400)
+    before = row(tmp_path)
+    b = crawler(tmp_path, clock, "ninshubur@2")
+    with pytest.raises(LeaseUnavailable):
+        b.claim(NAME, DEADLINE)
+    with pytest.raises(LeaseUnavailable):
+        b.claim("source:beta", DEADLINE)
+    with pytest.raises(LeaseUnavailable):
+        a.renew(ca)
+    assert row(tmp_path) == before and row(tmp_path, "source:beta") is None
+
+
+def test_a_file_that_is_not_a_database_raises_the_named_error(tmp_path):
+    path = lease_path(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"this is not a database file, it is just text " * 50)
+    with pytest.raises(LeaseUnavailable):
+        crawler(tmp_path, Clock(), "ninshubur@1").claim(NAME, DEADLINE)
+
+
+def test_an_old_sqlite_version_is_refused_with_both_versions_in_the_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 34, 1))
+    monkeypatch.setattr(sqlite3, "sqlite_version", "3.34.1")
+    a = crawler(tmp_path, Clock(), "ninshubur@1")
+    with pytest.raises(SqliteTooOld) as e:
+        a.claim(NAME, DEADLINE)
+    assert "3.34.1" in str(e.value) and "3.35.0" in str(e.value)
+    assert isinstance(e.value, LeaseUnavailable)
+    assert not lease_path(tmp_path).exists(), "nothing is made on a library that cannot run the statements"
+    with pytest.raises(SqliteTooOld):
+        a.may_send(_fake_claim())
+
+
+def test_the_version_that_is_needed_is_accepted(tmp_path, monkeypatch):
+    monkeypatch.setattr(sqlite3, "sqlite_version_info", (3, 35, 0))
+    assert crawler(tmp_path, Clock(), "ninshubur@1").claim(NAME, DEADLINE) is not None
+
+
+def test_the_module_starts_no_process_and_names_no_home_folder():
+    text = (ROOT / "ninshubur" / "lease.py").read_text(encoding="utf-8")
+    assert "subprocess" not in text and "pickle" not in text and "eval(" not in text
+    assert "/home/" not in text
