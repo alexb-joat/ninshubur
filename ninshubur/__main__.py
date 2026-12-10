@@ -12,6 +12,7 @@ import time
 from datetime import datetime
 from functools import cached_property
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -32,7 +33,7 @@ from .export import export as export_files
 from .export import parse_since, prospects_for_event, weekly_digests
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
-from .fetch import Fetcher
+from .fetch import Fetcher, RobotsCache, reviewed_prefix
 from .home import data_home, ensure_home
 from .ingest import Ingestor
 from .labelsheet import LabelSheetError
@@ -675,8 +676,16 @@ def cmd_sources_list(args, app: App) -> int:
         print(f"{src.name:<20} {src.adapter:<12} T{src.tier} rep {row.get('reputation', 0):.2f} "
               f"{health_label(row) if row else '?':<20} "
               f"owner {src.trust.get('owner')!s:<30} licence {src.trust.get('licence')}  review {app.day(src.review_due_at())}"
-              + (f"  +{len(app.cfg.watched[src.name])} board(s) from boards.yaml" if app.cfg.watched.get(src.name) else ""))
+              + (f"  +{len(app.cfg.watched[src.name])} board(s) from boards.yaml" if app.cfg.watched.get(src.name) else "")
+              + (f"  robots exception {_path_exception_note(src)}" if src.robots_reviewed_paths else ""))
     return 0
+
+
+def _path_exception_note(src: SourceConfig) -> str:
+    """The reviewed robots path exception a source's trust block records, in one phrase (empty when it records none)."""
+    if not src.robots_reviewed_paths:
+        return ""
+    return f"for {', '.join(src.robots_reviewed_paths)} (terms: {src.robots_reviewed_terms_url})"
 
 
 def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tuple[list, dict]:
@@ -748,6 +757,11 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
     if (robots and robots["status"] in (401, 403) and robots["status"] == src.robots_reviewed_status
             and host_of(plan.url) in spec.hosts):
         test["robots_exception"] = robots["status"]
+    path_prefix = None
+    if (robots and src.robots_reviewed_paths and f.error not in ("refused:robots_disallow", "refused:robots_unreachable")
+            and app.fetcher.path_exception_possible(host_of(plan.url), robots["status"], spec)
+            and not RobotsCache.evaluate(robots["body"], robots["status"], plan.url)[0]):
+        path_prefix = reviewed_prefix(urlsplit(plan.url).path, src.robots_reviewed_paths)  # the fetch went through on it
     if f.status == 200 and not f.findings:
         # Parse exactly as a run would (the adapter's own parser, then its schema), so H4 measures the real
         # extraction rather than a generic JSON projection that non-JSON sources cannot pass.
@@ -760,7 +774,14 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
             test["notes"] = list(parsed.notes)
     else:
         test["field_validity"] = None
-    return app.policy.admission_check(src.trust, spec, test, now=app.now()), test
+    checks = app.policy.admission_check(src.trust, spec, test, now=app.now())
+    if path_prefix:  # the robots line never reads as a plain pass: it names the exception, its prefix and the terms
+        checks = [dataclasses.replace(c, detail=c.detail.removesuffix("; robots allows")
+                                      + f"; allowed by a reviewed exception: robots.txt disallows {urlsplit(plan.url).path} "
+                                        f"for every crawler, and the trust block records {path_prefix} against the terms at "
+                                        f"{src.robots_reviewed_terms_url}")
+                  if c.criterion == "H2" and c.ok else c for c in checks]
+    return checks, test
 
 
 def cmd_sources_test(args, app: App) -> int:
@@ -780,6 +801,8 @@ def cmd_sources_test(args, app: App) -> int:
         print(f"unknown source {args.name!r} (add it to config.yaml first, or use `sources add`)", file=sys.stderr)
         return 2
     checks, test = _test_source(app, src)
+    if src.robots_reviewed_paths:
+        print(f"  reviewed robots exception recorded {_path_exception_note(src)}")
     for c in checks:
         print(f"  {c.criterion} {'PASS' if c.ok else 'FAIL'}  {c.detail}")
     if app.verbose:
@@ -845,6 +868,10 @@ def cmd_sources_add(args, app: App) -> int:
              "review_every_days": args.review_every_days or int(app.policy.tier(tier)["review_every_days"])}
     if args.robots_reviewed_status is not None:
         trust["robots_reviewed_status"] = args.robots_reviewed_status
+    if args.robots_reviewed_path:  # the loader's own check (1 to 3 prefixes, both fields, https) judges them
+        trust["robots_reviewed_paths"] = list(args.robots_reviewed_path)
+    if args.robots_reviewed_terms_url is not None:
+        trust["robots_reviewed_terms_url"] = args.robots_reviewed_terms_url
     try:
         from .config import _source
         src = _source(args.name, {"adapter": args.adapter, "params": params, "trust": trust}, app.policy, [])
@@ -858,6 +885,8 @@ def cmd_sources_add(args, app: App) -> int:
               f"Pass --replace to overwrite it (config.yaml is copied to a .bak file first).", file=sys.stderr)
         return 2
     checks, _ = _test_source(app, src, how="sources add")
+    if src.robots_reviewed_paths:
+        print(f"  reviewed robots exception recorded {_path_exception_note(src)}")
     for c in checks:
         print(f"  {c.criterion} {'PASS' if c.ok else 'FAIL'}  {c.detail}")
     if not Policy.admitted(checks):
@@ -1370,6 +1399,12 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--robots-reviewed-status", type=int, choices=[401, 403],
                    help="the status this host's robots.txt answers, recorded after you have read the host's terms; "
                         "without it a 401 or 403 on robots.txt puts the whole host off limits")
+    a.add_argument("--robots-reviewed-path", action="append", metavar="PREFIX",
+                   help="a path prefix (repeat up to 3 times) that this host's robots.txt disallows but whose written terms "
+                        "invite programs to use, recorded after you have read them; needs --robots-reviewed-terms-url. "
+                        "Honoured only on the adapter's own hosts, and never against a robots.txt rule that names Ninshubur")
+    a.add_argument("--robots-reviewed-terms-url", metavar="URL",
+                   help="the https URL of the terms that invite that use; needs --robots-reviewed-path")
     a.add_argument("--replace", action="store_true", help="overwrite a source of the same name (config.yaml is copied to a .bak file first)")
     a.set_defaults(fn=cmd_sources_add)
     rv = ss.add_parser("review", help="show quarantine reasons; --clear restores a quarantined source")

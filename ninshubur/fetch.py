@@ -854,7 +854,7 @@ class Fetcher:
                 f"block of source {src.name}"), crawl_delay
         path = urlsplit(url).path
         why = f"robots.txt on {host} disallows {path}"
-        if self._path_exception_possible(host, robots_status, spec):
+        if self.path_exception_possible(host, robots_status, spec):
             # The site's robots.txt (a real 200 answer) disallows this path for every crawler, and names no rule for
             # Ninshubur: the one case a person's reviewed exception can cover. Condition 5 (review not overdue, health ok)
             # was checked by ``fetch`` before any robots.txt was asked.
@@ -867,7 +867,7 @@ class Fetcher:
                     f"source {src.name}")
         return Refusal("robots_disallow", why), crawl_delay
 
-    def _path_exception_possible(self, host: str, robots_status: int | None, spec: AdapterSpec) -> bool:
+    def path_exception_possible(self, host: str, robots_status: int | None, spec: AdapterSpec) -> bool:
         """The conditions of guardrail G3's reviewed exception that do not depend on the source's own fields: a fixed
         host of an adapter that reads it (never a host handed over at run time, and never an explorer reach), robots.txt
         answered 200, and no group in it names Ninshubur (a site that names the crawler means it). Fails closed: a robots.txt
