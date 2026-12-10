@@ -593,7 +593,7 @@ def cmd_forget(args, app: App) -> int:
         return 0 if n else 1
     from .companies import Resolver
     resolver = Resolver.load(app.cfg, app.profiles, app.home) if args.type == "company" else None
-    t = erase.find(app.conn, args.type, args.name, resolver)
+    t = erase.find(app.conn, args.type, args.name, resolver, home=app.home)
     if not t.query:
         print("forget needs a name", file=sys.stderr)
         return 2
@@ -616,6 +616,9 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
             print(f"  the name in {t.texts} suggestion, feedback or qualify text(s): replaced with {erase.REMOVED}")
+        if t.gold_pages:
+            print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it: deleted, their pair lines marked "
+                  "removed by forget, and `gold build` will not ask for those records again")
     else:
         print(f"nothing stored matches {t.etype} {t.query!r}" + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
@@ -643,13 +646,16 @@ def cmd_forget(args, app: App) -> int:
         if input("This cannot be undone. Erase? [y/N] ").strip().lower() not in ("y", "yes"):
             print("nothing changed")
             return 1
-    done = erase.forget(app.conn, t, app.now(), log)
+    done = erase.forget(app.conn, t, app.now(), log, home=app.home)
     for sink in app.sinks:  # the calendar feed is rebuilt, so it no longer shows the name
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed"}
+             "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
+    if done.get("gold_unreadable"):
+        print(f"not checked: {done['gold_unreadable']} saved page(s) under gold/ could not be read; delete them yourself "
+              "if they show the name", file=sys.stderr)
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")
     return 0

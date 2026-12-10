@@ -1,45 +1,47 @@
 """The gold builder: for each record of a frozen sample, fetch its page through Ninshubur's own ``Fetcher`` and keep the HTML
 beside the API values, so an extractor can be scored against them.
 
-``ninshubur gold build --sample FILE`` writes, in ``--out`` (default: the sample's folder)::
+``ninshubur gold build --sample FILE`` writes, in ``--out`` (default: the sample's folder), which must be
+``<data folder>/gold`` or a folder inside it (``pages.pinned``)::
 
-    pages/<sha256>.html     the page as it came back; local only, never in a repository
+    pages/<sha256>.html     the page as it came back, whole (the named exception of row G64); 0600, never in a repository
     pairs.jsonl             one line per record: source, id, url, final_url, status, fetched_at, sha256, bytes, error, api
     build-summary.jsonl     one line per run: requests, loaded, refused (with the code) and seconds, per host
 
-Every request goes through ``fetch.Fetcher`` with the live policy and config as they are: robots.txt (and the host's crawl
-delay: 15 s on arXiv), the per-host pace shared with the daemon, the byte caps and the STOP file. Nothing here loosens a
-guardrail. The page URLs come from the sample, and each is checked against the fixed shape its source's pages have
-(``PAGE_URL``) before it is asked for; a source with no such shape is skipped. A refused source is recorded and skipped, never
-retried by another route.
+Every request goes through ``fetch.Fetcher`` with the live policy and config as they are, on the data folder's own database
+and logs: robots.txt (and the host's crawl delay: 15 s on arXiv), the per-host pace shared with the daemon, the day's byte
+budget, the byte caps and the STOP file. A page is asked for only through an admitted source of its host (``admit.py``).
+Nothing here loosens a guardrail. The page URLs come from the sample, and each is checked against the fixed shape its
+source's pages have (``PAGE_URL``) before it is asked for; a source with no such shape is skipped. A refused source is
+recorded and skipped, never retried by another route.
 
 Resumable: a record whose page is already on disk (its pair line has a hash and the file exists) is not fetched again.
-A record that failed or was refused is tried again on the next run.
+A record that failed or was refused is tried again on the next run. A record whose page was removed by ``forget`` (or
+withheld because it shows a forgotten name) is never asked for again; one removed by the retention sweep is asked for again
+only when a person runs ``gold build`` again.
 
 Privacy: the pairs file holds the sample's API values for the declared fields only (``fields.py``), which carry no person
-field. The page snapshots may hold personal data (TED notices carry contact persons), so they stay under ``~/.ninshubur/gold``.
+field. The page snapshots may hold personal data (TED notices carry contact persons): row G64 says how long they stay and how
+``forget`` reaches them.
 """
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
-import os
 import re
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 
 from ..adapters.base import FetchPlan
 from ..adapters.gold_pages import HOSTS, MIN_DELAY_S, PAGE_MAX_BYTES
+from ..erase import Forgotten
 from ..fetch import STOPPED, Fetcher
-from . import admit
+from . import admit, pages
 from . import audit as A
 from .fields import FIELDS
-
-PAIRS_VERSION = 1
+from .pages import PAIRS_VERSION, read_pairs, snapshot_path, write_pairs  # noqa: F401 — what other gold commands import from here
 
 # The one shape each source's page URLs have. A sample line whose URL doesn't fit is not fetched.
 PAGE_URL = {
@@ -56,8 +58,7 @@ WALL_LIMIT = 3
 NET_LIMIT = 3
 
 
-def _iso(ts: float) -> str:
-    return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+_iso = pages.iso
 
 
 def api_values(r: A.Record) -> dict[str, str]:
@@ -68,46 +69,6 @@ def api_values(r: A.Record) -> dict[str, str]:
 
 
 # ------------------------------------------------------------------------------------------------------------- pairs file
-
-def read_pairs(path: Path) -> list[dict]:
-    if not Path(path).exists():
-        return []
-    out = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        try:
-            d = json.loads(line)
-        except json.JSONDecodeError as e:
-            raise ValueError(f"{path}:{i}: not JSON ({e.msg}); each line is one pair") from None
-        if d.get("v") != PAIRS_VERSION:
-            raise ValueError(f"{path}:{i}: pairs version {d.get('v')!r}, this reader knows {PAIRS_VERSION}")
-        out.append(d)
-    return out
-
-
-def write_pairs(path: Path, rows: list[dict]) -> None:
-    tmp = Path(path).with_suffix(".tmp")
-    tmp.write_text("".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
-
-
-def snapshot_path(out: Path, sha: str) -> Path:
-    return Path(out) / "pages" / f"{sha}.html"
-
-
-def _store(out: Path, body: bytes) -> str:
-    sha = hashlib.sha256(body).hexdigest()
-    p = snapshot_path(out, sha)
-    if not p.exists():
-        p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_bytes(body)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, p)
-    return sha
-
 
 def _loaded(out: Path, row: dict | None) -> bool:
     return bool(row and row.get("sha256") and snapshot_path(out, row["sha256"]).exists())
@@ -183,8 +144,15 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
         elif f.status != 200:
             row["error"] = f"http_{f.status}"
             stats.failed[row["error"]] = stats.failed.get(row["error"], 0) + 1
+        elif (verdict := _forgotten_verdict(fetcher, f.body)) == "hit":
+            pages.mark_removed(row, "forget")      # the page is not saved, and the line says so without the name
+            row["error"] = "withheld: the page shows a name on the forgotten list; it was not saved"
+            stats.failed["withheld_forgotten_name"] = stats.failed.get("withheld_forgotten_name", 0) + 1
+        elif verdict == "unchecked":
+            row["error"] = "not saved: the forgotten-name check could not be made"
+            stats.failed["forgotten_name_unchecked"] = stats.failed.get("forgotten_name_unchecked", 0) + 1
         else:
-            row["sha256"] = _store(out, f.body)
+            row["sha256"] = pages.store(out, f.body)
             stats.loaded += 1
         if not err:
             net = 0
@@ -203,6 +171,15 @@ class _Stopped(Exception):
     pass
 
 
+def _forgotten_verdict(fetcher: Fetcher, body: bytes) -> str | None:
+    """``"hit"`` when the page shows a forgotten name (2 to 4 words; only checked when the list is not empty), ``"unchecked"``
+    when the check could not be made, else None. Neither is saved: fail closed."""
+    try:
+        return "hit" if pages.shows_forgotten_name(Forgotten(fetcher.conn), body) else None
+    except Exception:   # noqa: BLE001 — any failure of the check means "can't tell", and a page that can't be judged is not kept
+        return "unchecked"
+
+
 def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int | None) -> tuple[dict[str, list[A.Record]], int]:
     """What a run would fetch, by source, and how many records are already on disk."""
     have = {(d["source"], d["id"]): d for d in read_pairs(Path(out) / "pairs.jsonl")}
@@ -211,8 +188,11 @@ def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int |
     for r in records:
         if only and r.source not in only:
             continue
-        if _loaded(out, have.get((r.source, r.id))):
+        row = have.get((r.source, r.id))
+        if _loaded(out, row):
             done += 1
+            continue
+        if row and row.get("removed") == "forget":     # forgotten: never asked for again (a person deletes the line to allow it)
             continue
         todo.setdefault(r.source, [])
         if limit is None or len(todo[r.source]) < limit:
@@ -227,14 +207,17 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
     ``app`` holds the live config and database: a source's pages are asked for only through an admitted source of the page
     adapter for its host (``admit.find``); with none, nothing is sent for that source and its summary says what to run."""
     out = Path(out)
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if (why := pages.pinned(app.home, out)) is not None:    # also checked by the command, before it asks anything
+        raise ValueError(why)
+    out = pages.make_private_dirs(app.home, out)
     pairs_file = out / "pairs.jsonl"
     prior = {(d["source"], d["id"]): d for d in read_pairs(pairs_file)}
     results: dict[str, dict] = {}
     for r in records:
         old = prior.get((r.source, r.id))
         results[r.key] = old if old else _pair(r, error="not fetched yet")
-        results[r.key]["api"] = api_values(r)        # the sample is the truth for API values, even on a re-run
+        if results[r.key].get("removed") != "forget":
+            results[r.key]["api"] = api_values(r)    # the sample is the truth for API values, even on a re-run
 
     def flush() -> None:
         write_pairs(pairs_file, [results[r.key] for r in records])
@@ -277,8 +260,9 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
                                                         "seconds": round(st.seconds, 1), "note": st.note,
                                                         "unadmitted": st.unadmitted}
                          for s, st in sorted(stats.items())}}
-    with open(out / "build-summary.jsonl", "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n")
+    log = out / "build-summary.jsonl"
+    old_lines = log.read_text(encoding="utf-8") if log.exists() else ""
+    pages.write_private(log, old_lines + json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n")
     return summary
 
 
@@ -319,6 +303,9 @@ def cmd_build(args, app) -> int:
         print(f"gold build: {e}", file=sys.stderr)
         return 2
     out = Path(args.out) if args.out else Path(args.sample).resolve().parent
+    if (why := pages.pinned(app.home, out)) is not None:      # before anything is read from or sent to anyone
+        print(f"refused: {why}", file=sys.stderr)
+        return 2
     only = set(args.only) if args.only else None
     todo, already = plan(records, out, only, args.limit)
     n = sum(len(v) for v in todo.values())
@@ -350,7 +337,8 @@ def cmd_build(args, app) -> int:
 def add_parsers(gs) -> None:
     b = gs.add_parser("build", help="fetch each sampled record's page through the Fetcher and pair it with its API values")
     b.add_argument("--sample", required=True, metavar="FILE", help="the frozen sample (JSONL)")
-    b.add_argument("--out", metavar="DIR", help="where pages/ and pairs.jsonl go (default: the sample's folder)")
+    b.add_argument("--out", metavar="DIR", help="where pages/ and pairs.jsonl go (default: the sample's folder). Pages are "
+                                                "saved only inside <data folder>/gold; any other folder is refused")
     b.add_argument("--only", action="append", metavar="SOURCE", help="only this source (repeatable)")
     b.add_argument("--limit", type=int, metavar="N", help="at most N pages per source this run")
     b.add_argument("--dry-run", action="store_true", help="say what would be fetched and how long it takes; ask nobody")

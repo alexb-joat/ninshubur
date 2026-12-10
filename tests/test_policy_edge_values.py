@@ -236,12 +236,12 @@ def drift_not_flagged(p, home) -> int:
     return sum(not Projection(checked=10, violations=v).drift(ratio) for v in range(11))
 
 
-def sweep_probe(field):
+def sweep_probe(field, gold=False):
     def probe(p, home):
         from ninshubur import erase
         from ninshubur.db import connect
         conn = connect(home)
-        assert erase.sweep_if_due(conn, p, NOW) is not None
+        assert erase.sweep_if_due(conn, p, NOW, home=home if gold else None) is not None
         if field == "sweep_every_s":
             every = float(p.get("retention", "sweep_every_s"))
             assert erase.sweep_if_due(conn, p, NOW + every - 1) is None
@@ -327,6 +327,7 @@ PROBES = {
     ("retention", "sweep_every_s"): sweep_probe("sweep_every_s"),
     ("retention", "snapshots_days"): sweep_probe("snapshots_days"),
     ("retention", "quarantine_days"): sweep_probe("quarantine_days"),
+    ("retention", "gold_pages_days"): sweep_probe("gold_pages_days", gold=True),
     ("corroboration", "value_usd"): suggester_threshold,
 }
 

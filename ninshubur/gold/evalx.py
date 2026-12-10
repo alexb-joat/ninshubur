@@ -18,9 +18,9 @@ from pathlib import Path
 
 from ..stats import wilson
 from . import audit as A
-from .build import read_pairs, snapshot_path
 from .extract import extract
 from .fields import FIELDS
+from .pages import read_pairs, removed_counts, snapshot_path
 
 DISAGREEMENTS = "eval-extract-disagreements.jsonl"
 
@@ -70,7 +70,7 @@ def evaluate(pairs: list[dict], folder: Path) -> dict:
             for f in FIELDS[src]:
                 stats.setdefault((src, f.name), {"n": 0, "k": 0, "with_api": 0, "k_with_api": 0, "found": 0})
     rows = [{"source": s, "field": fld, **v} for (s, fld), v in sorted(stats.items())]
-    return {"pairs": len(pairs), "loaded": dict(sorted(loaded.items())),
+    return {"pairs": len(pairs), "gone": removed_counts(pairs), "loaded": dict(sorted(loaded.items())),
             "not_loaded": {s: dict(sorted(c.items())) for s, c in sorted(not_loaded.items())},
             "rows": rows, "disagreements": disagreements}
 
@@ -78,6 +78,9 @@ def evaluate(pairs: list[dict], folder: Path) -> dict:
 def format_table(r: dict) -> str:
     nl = sum(sum(c.values()) for c in r["not_loaded"].values())
     lines = [f"{r['pairs']} pairs: {sum(r['loaded'].values())} pages loaded and scored, {nl} not loaded (left out of n)"]
+    if r.get("gone"):
+        lines.append("  " + ", ".join(f"{v} saved pages removed by {k}" for k, v in r["gone"].items())
+                     + " (see docs/guardrails.md, row G64); their records are in the not-loaded counts below")
     for s, c in r["not_loaded"].items():
         lines.append(f"  not loaded, {s}: " + "; ".join(f"{why} x{n}" for why, n in c.items()))
     lines += ["", f"{'source':<11} {'field':<18} {'n':>4} {'agree':>6} {'95% interval':>11}   {'API has':>7} {'agree':>6} "

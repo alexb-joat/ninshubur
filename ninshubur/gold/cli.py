@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import audit as A
 from .fields import FIELDS, NAMES
+from .pages import read_pairs, removed_counts
 
 DEFAULT_SEED = 7
 
@@ -41,8 +42,29 @@ def cmd_check(args, app) -> int:
     except (OSError, ValueError) as e:
         print(f"gold check: {e}", file=sys.stderr)
         return 2
-    print(json.dumps(s, indent=2, ensure_ascii=False) if args.json else A.format_score(s))
+    gone = _pages_gone(Path(args.sample))
+    if args.json:
+        print(json.dumps({**s, "pages_gone": gone}, indent=2, ensure_ascii=False))
+    else:
+        print(A.format_score(s))
+        if gone:
+            print("\n" + gone_line(gone))
     return 0
+
+
+def _pages_gone(sample: Path) -> dict[str, int]:
+    """Saved pages of this sample's records that were removed (retention or forget), from the pairs file beside the sample.
+    The sheet's answers stay valid without them; only a run of the extractor needs the pages. No pairs file, or one that can't
+    be read, says nothing."""
+    try:
+        return removed_counts(read_pairs(sample.with_name("pairs.jsonl")))
+    except (OSError, ValueError):
+        return {}
+
+
+def gone_line(gone: dict[str, int]) -> str:
+    return (f"{sum(gone.values())} saved pages are gone ({', '.join(f'{v} removed by {k}' for k, v in gone.items())}); "
+            "this score reads the sheet and the frozen API values, so it is unchanged; `eval-extract` leaves those records out")
 
 
 def add_parsers(sub) -> None:

@@ -111,6 +111,30 @@ class Forgotten:
         return any(e.type == "company" and self.has("company", name=e.name, domain=e.domain, key=e.key)
                    for e in getattr(item, "entities", ()))
 
+    def names_in(self, text: str, longest: int = 4) -> bool:
+        """True when a run of 2 to ``longest`` consecutive words of ``text`` is a forgotten person's or company's name. A
+        one-word name is not looked for: a single common word would hold back every page that has it. Reads the list once
+        and compares salted hashes; the words themselves are written nowhere."""
+        listed = {r["mark"]: r["type"] for r in rows(self.conn, "SELECT mark, type FROM forgotten")}
+        if not listed:
+            return False
+        kinds = set(listed.values())
+        words = person_norm(text).split()
+        seen: set[str] = set()
+        for n in range(2, longest + 1):
+            for i in range(len(words) - n + 1):
+                gram = " ".join(words[i:i + n])
+                if gram in seen:
+                    continue
+                seen.add(gram)
+                if "person" in kinds and self._mark("person", f"name:{gram}") in listed:
+                    return True
+                if "company" in kinds:
+                    norm = normalise_name(gram)
+                    if norm and self._mark("company", f"name:{norm}") in listed:
+                        return True
+        return False
+
     def add(self, etype: str, marks: list[str], now: float) -> int:
         n = 0
         for m in marks:
@@ -143,6 +167,7 @@ class Target:
     aliases: int = 0
     qualifications: int = 0
     texts: int = 0                                          # written texts that name it
+    gold_pages: int = 0                                     # saved evaluation pages that show it (deleted; row G64)
     crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
@@ -150,7 +175,7 @@ class Target:
     @property
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
-                    or self.qualifications or self.texts)
+                    or self.qualifications or self.texts or self.gold_pages)
 
 
 def _name_re(names: list[str]) -> re.Pattern[str] | None:
@@ -195,8 +220,9 @@ def _named_texts(conn: sqlite3.Connection, names: list[str], skip_suggestions: s
     return out
 
 
-def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None) -> Target:
-    """Everything stored about one person or company. Reads only."""
+def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None, home: Path | None = None) -> Target:
+    """Everything stored about one person or company. Reads only. With ``home``, the saved evaluation pages under
+    ``<home>/gold`` that show the name are counted too."""
     if etype not in TYPES:
         raise ValueError(f"forget takes 'person' or 'company', not {etype!r}")
     query = " ".join(str(query or "").split())
@@ -261,6 +287,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     if ids:
         t.links = int(one(conn, f"SELECT COUNT(*) AS n FROM item_entities WHERE entity_id IN ({','.join('?' * len(ids))})", ids)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     t.texts = len(_named_texts(conn, t.names, set(t.suggestions)))
+    if home is not None:
+        from .gold import pages
+        t.gold_pages = pages.count_showing(home, _name_re(t.names))
     if etype == "person":
         rx = _name_re(t.names)
         if rx is not None:
@@ -321,13 +350,19 @@ def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     return done
 
 
-def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None) -> dict:
-    """Apply ``t`` and put its names on the forgotten list, in one transaction. Logs a hash and counts."""
+def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
+    """Apply ``t`` and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
+    saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
+    (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
     fg = Forgotten(conn)
     with _tx(conn):
         marks = fg.marks(t.etype, t.names, t.domains, t.keys)
         done = _apply(conn, t, now)
         done["listed"] = fg.add(t.etype, marks, now)
+    if home is not None:
+        from .gold import pages
+        gone = pages.remove_showing(home, _name_re(t.names))
+        done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
     _flush(conn)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
@@ -357,7 +392,10 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
         return []
     home = Path(home)
     out = []
-    for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []):
+    gold = home / "gold"       # what a gold run derived from saved pages (pairs, sheets, disagreements); the pages themselves are deleted
+    derived = sorted(p for p in gold.rglob("*") if "pages" not in p.relative_to(gold).parts and not p.is_symlink()) \
+        if gold.is_dir() and not gold.is_symlink() else []
+    for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
             if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and rx.search(p.read_text(encoding="utf-8", errors="ignore")):
                 out.append(p)
@@ -367,10 +405,12 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
 
 
 # --- retention sweep ---------------------------------------------------------------------------------
-def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None) -> dict:
-    """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``."""
+def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
+    """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``. With ``home``, saved
+    evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64)."""
     snap_days = int(policy.get("retention", "snapshots_days", default=30))
     quar_days = int(policy.get("retention", "quarantine_days", default=90))
+    gold_days = int(policy.get("retention", "gold_pages_days", default=90))
     with _tx(conn):
         expired = rows(conn, "SELECT * FROM entities WHERE type='person' AND retention_until IS NOT NULL AND retention_until < ?", (now,))
         t = Target(etype="person", query="", entities=expired, names=sorted({e["name"] for e in expired}))
@@ -382,6 +422,10 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         quarantine = conn.execute("DELETE FROM quarantine WHERE ts < ?", (now - quar_days * DAY,)).rowcount
         report = {"persons": done["entities"], "links": done["links"], "texts": done["texts"], "snapshots": snapshots,
                   "quarantine": quarantine}
+        if home is not None:      # only when it deleted something: the report of a data folder with no gold pages is as it was
+            from .gold import pages
+            if n := pages.sweep(home, gold_days, now):
+                report["gold_pages"] = n
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
     if any(report.values()):
@@ -400,10 +444,11 @@ def last_sweep(conn: sqlite3.Connection) -> tuple[float | None, dict]:
         return None, {}
 
 
-def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None) -> dict | None:
+def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,
+                 home: Path | None = None) -> dict | None:
     """Run :func:`sweep` when ``retention.sweep_every_s`` (default one hour) has passed since the last one."""
     every = float(policy.get("retention", "sweep_every_s", default=3600))
     at, _ = last_sweep(conn)
     if at is not None and 0 <= now - at < every:
         return None
-    return sweep(conn, policy, now, log)
+    return sweep(conn, policy, now, log, home)
