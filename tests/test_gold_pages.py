@@ -329,13 +329,14 @@ def test_the_scan_runs_only_when_the_forgotten_list_is_not_empty(home, tmp_path,
     assert calls
 
 
-def test_a_one_word_name_is_not_looked_for_and_the_row_says_so(home, tmp_path):
+def test_a_one_word_name_is_looked_for_as_forget_looks_for_it(home, tmp_path):
     f, out, _ = app_and_fetcher(home, tmp_path, routes_ok({("arxiv.org", "/abs/2001.00001"): {"body": "<html>Quillfeather</html>", **HTML}}))
     conn = connect(home)
     erase.forget(conn, erase.find(conn, "person", "Quillfeather"), NOW)
     conn.close()
     build(f, recs(), out)
-    assert pair_lines(out)["2001.00001"]["sha256"]                                       # saved: one word is not checked
+    assert pair_lines(out)["2001.00001"]["sha256"] is None                               # withheld: forget would delete it
+    assert pair_lines(out)["2001.00002"]["sha256"]                                       # a page without the word is saved
 
 
 def test_a_check_that_cannot_be_made_saves_nothing(home, tmp_path, monkeypatch):

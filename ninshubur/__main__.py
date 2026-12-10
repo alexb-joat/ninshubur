@@ -665,7 +665,10 @@ def cmd_forget(args, app: App) -> int:
     if done.get("gold_unreadable"):
         print(f"NOT CHECKED: {done['gold_unreadable']} saved page(s) under {gold} could not be read, so they may show the "
               "name; delete them yourself if they do", file=sys.stderr)
-    return 1 if done.get("gold_busy") or done.get("gold_unreadable") else 0
+    if folders := done.get("gold_folders_not_read"):
+        print(f"NOT CHECKED: {len(folders)} folder(s) under {gold} could not be read, so the pages in them may show the name: "
+              f"{', '.join(folders)}. Make them readable and run the same forget again, or delete them by hand", file=sys.stderr)
+    return 1 if done.get("gold_busy") or done.get("gold_unreadable") or done.get("gold_unreadable_folders") else 0
 
 
 def cmd_budget(args, app: App) -> int:

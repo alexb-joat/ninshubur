@@ -32,6 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import lockfile
+from ..companies import normalise_name
+from ..db import rows as db_rows
 from ..erase import person_norm
 
 PAIRS_VERSION = 1
@@ -167,8 +169,12 @@ def read_pairs(path: Path) -> list[dict]:
     return out
 
 
+_DROPPED_KEYS = {"url_sha256"}    # written by an earlier version on a line removed by forget; dropped at the next write
+
+
 def write_pairs(path: Path, rows: list[dict]) -> None:
-    write_private(path, "".join(json.dumps(r, ensure_ascii=False, sort_keys=True) + "\n" for r in rows))
+    write_private(path, "".join(json.dumps({k: v for k, v in r.items() if k not in _DROPPED_KEYS}, ensure_ascii=False,
+                                             sort_keys=True) + "\n" for r in rows))
 
 
 def snapshot_path(out: Path, sha: str) -> Path:
@@ -248,27 +254,35 @@ def one_build(out: Path) -> Iterator[None]:
 
 def mark_removed(row: dict, by: str) -> dict:
     """The pair line of a page that is gone: no hash, the reason, nothing of the page. Removed by forget it also loses the
-    API values and the page addresses, which can name the company that was forgotten; a hash of the address stays, so the
-    line can still be told from another and the record is not asked for again."""
+    API values and the page addresses, which can name the company that was forgotten; its source and id stay, so the
+    record is not asked for again. No hash of the address is kept: nothing reads one, and an unsalted hash of a known
+    address can be matched by anyone who has the address."""
     row["sha256"] = None
     row["removed"] = by
     row["error"] = f"page removed by {by}"
     if by == "forget":
         row["api"] = {}
-        url = row.get("url")
-        if url:
-            row["url_sha256"] = hashlib.sha256(str(url).encode("utf-8")).hexdigest()
         row["url"] = row["final_url"] = None
+        row.pop("url_sha256", None)
     return row
 
 
-def runs(home: Path) -> list[Path]:
-    """Every folder under ``<data folder>/gold`` that holds saved pages or a pairs file. Links are never followed."""
+def _noting(unreadable: list[str] | None):
+    """``os.walk``'s ``onerror``: a folder that can't be listed is put on ``unreadable`` (when given), never passed over in
+    silence by a caller that asks."""
+    if unreadable is None:
+        return None
+    return lambda e: unreadable.append(str(e.filename))
+
+
+def runs(home: Path, unreadable: list[str] | None = None) -> list[Path]:
+    """Every folder under ``<data folder>/gold`` that holds saved pages or a pairs file. Links are never followed. A folder
+    that can't be listed goes on ``unreadable``."""
     gold = gold_dir(home)
     found: list[Path] = []
     if gold.is_symlink() or not gold.is_dir():
         return found
-    for root, dirs, files in os.walk(gold, followlinks=False):      # a folder called pages is walked too (older versions, by hand)
+    for root, dirs, files in os.walk(gold, onerror=_noting(unreadable), followlinks=False):   # a folder called pages too (older versions)
         if PAGES in dirs or PAIRS in files:
             found.append(Path(root))
     return sorted(found)
@@ -284,25 +298,26 @@ def _is_run_file(name: str) -> bool:
     return name.removesuffix(".tmp") in _RUN_FILES or is_disagreements_name(name)
 
 
-def disagreement_files(home: Path) -> list[Path]:
+def disagreement_files(home: Path, unreadable: list[str] | None = None) -> list[Path]:
     """The disagreements files ``eval-extract`` wrote anywhere under ``<data folder>/gold`` (and a ``.tmp`` left by a kill).
-    Links are never followed or listed."""
+    Links are never followed or listed. A folder that can't be listed goes on ``unreadable``."""
     gold = gold_dir(home)
     if gold.is_symlink() or not gold.is_dir():
         return []
-    found = [p for root, _, files in os.walk(gold, followlinks=False) for p in (Path(root) / f for f in files)
-             if is_disagreements_name(p.name) and p.is_file() and not p.is_symlink()]
+    found = [p for root, _, files in os.walk(gold, onerror=_noting(unreadable), followlinks=False)
+             for p in (Path(root) / f for f in files) if is_disagreements_name(p.name) and p.is_file() and not p.is_symlink()]
     return sorted(found)
 
 
-def page_files(run: Path) -> list[Path]:
+def page_files(run: Path, unreadable: list[str] | None = None) -> list[Path]:
     """Every regular file, at any depth, under the run's ``pages`` folder (a link is neither followed nor listed), except the
-    files of a run of its own that sits inside it: a folder there with a pairs file owns its own ``pages`` folder."""
+    files of a run of its own that sits inside it: a folder there with a pairs file owns its own ``pages`` folder. A folder
+    that can't be listed goes on ``unreadable``."""
     d = Path(run) / PAGES
     if d.is_symlink() or not d.is_dir():
         return []
     found: list[Path] = []
-    for root, dirs, files in os.walk(d, followlinks=False):
+    for root, dirs, files in os.walk(d, onerror=_noting(unreadable), followlinks=False):
         if PAIRS in files:
             dirs[:] = [x for x in dirs if x != PAGES]
         found += [p for p in (Path(root) / f for f in files) if not _is_run_file(p.name) and p.is_file() and not p.is_symlink()]
@@ -361,7 +376,47 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
     for t in texts:
         if (words := len(person_norm(t).split())) > NAME_CHECK_MAX_WORDS:
             raise CheckTooLarge(f"the page has {words} words, more than the {NAME_CHECK_MAX_WORDS} the forgotten-name check reads")
-    return any(forgotten.names_in(t) for t in texts)
+    return any(forgotten.names_in(t) for t in texts) or _one_word_name_in(forgotten, texts)
+
+
+def _one_word_name_in(forgotten, texts: list[str]) -> bool:
+    """True when one word of 3 letters or more of the text is a forgotten name of one word: ``forget`` deletes a saved page
+    that shows such a name (``erase._name_re``), so the build does not save one. A forgotten company is matched by its
+    name as the list keeps it (``normalise_name``), so a word can also stand for a longer name that ends in a legal form
+    (Quillfeather for "Quillfeather Inc"): such a page is withheld too."""
+    listed = {r["mark"]: r["type"] for r in db_rows(forgotten.conn, "SELECT mark, type FROM forgotten")}
+    kinds = set(listed.values())
+    seen: set[str] = set()
+    for t in texts:
+        for w in person_norm(t).split():
+            if len(w) < 3 or w in seen:
+                continue
+            seen.add(w)
+            if "person" in kinds and forgotten._mark("person", f"name:{w}") in listed:
+                return True
+            if "company" in kinds and (norm := normalise_name(w)) and forgotten._mark("company", f"name:{norm}") in listed:
+                return True
+    return False
+
+
+def slug_re(names: list[str]) -> re.Pattern[str] | None:
+    """A name as an address or a value writes it: its words in order, joined by anything that is not a letter or digit, or
+    by nothing ("Quillfeather Works" matches quillfeather-works, quillfeather_works and QuillfeatherWorks, not
+    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._name_re`` leaves them out."""
+    alts = set()
+    for n in names:
+        words = re.findall(r"[^\W_]+", str(n).strip())
+        if len(str(n).strip()) >= 3 and words:
+            alts.add(r"[\W_]*".join(re.escape(w) for w in words))
+    if not alts:
+        return None
+    return re.compile(r"(?<![^\W_])(?:" + "|".join(sorted(alts, key=len, reverse=True)) + r")(?![^\W_])", re.I)
+
+
+def _line_text(r: dict) -> str:
+    """What a pair line holds that can name someone: its addresses and its API values."""
+    vals = [v for x in (r.get("api") or {}).values() for v in (x if isinstance(x, (list, tuple)) else [x])]
+    return " ".join(str(x) for x in (r.get("url"), r.get("final_url"), *vals) if x)
 
 
 NAME_CHECK_MAX_WORDS = 60_000    # measured 10 Dec 2026: ~11 µs per word run, so two readings of 60 000 words take about 4 s
@@ -411,27 +466,37 @@ def _remove(run: Path, gone: list[Path], by: str) -> int:
     return n
 
 
-def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
-    """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. The gold lock is
-    held from listing the pages until the marks are written, so a ``gold build`` that checked a page before the name was
-    listed has saved it and written its line before the pages are listed here. A page that can't be read can't be judged:
-    it stays and is counted as ``unreadable``. When another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is
-    read, deleted or marked, and every saved file is counted as ``busy`` (not checked; it may show the name)."""
-    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0}
+def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tuple[str, ...] = (),
+                   unreadable: list[str] | None = None) -> dict[str, int]:
+    """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. A pair line whose
+    address or API values name it (a job board's address holds the company as a slug: ``slug_re(names)``) is marked too,
+    with or without a page, and its page is deleted with it. The gold lock is held from listing the pages until the marks
+    are written, so a ``gold build`` that checked a page before the name was listed has saved it and written its line
+    before the pages are listed here. A page that can't be read can't be judged: it stays and is counted as
+    ``unreadable``; a folder that can't be listed is counted as ``unreadable_folders`` and put on ``unreadable``. When
+    another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is read, deleted or marked, and every saved file is
+    counted as ``busy`` (not checked; it may show the name)."""
+    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0}
     if rx is None:
         return done
+    folders: list[str] = []
     try:
         with locked(home, renew_s=RENEW_S):
-            _remove_showing_locked(home, rx, done)
+            _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, folders)
     except Busy:                # can't be done now: nothing is deleted or marked, and the person is told (``forget`` exits 1)
         done["busy"] = sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
+    seen = sorted(set(folders))
+    done["unreadable_folders"] = len(seen)
+    if unreadable is not None:
+        unreadable.extend(seen)
     return done
 
 
-def _remove_showing_locked(home: Path, rx: re.Pattern[str], done: dict[str, int]) -> None:
-    for run in runs(home):
+def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[str], done: dict[str, int],
+                           folders: list[str]) -> None:
+    for run in runs(home, folders):
         gone: list[Path] = []
-        for p in page_files(run):
+        for p in page_files(run, folders):
             try:
                 if p.stat().st_size > _PAGE_MAX_READ:
                     done["unreadable"] += 1
@@ -442,33 +507,63 @@ def _remove_showing_locked(home: Path, rx: re.Pattern[str], done: dict[str, int]
         if gone:
             done["pairs"] += _remove(run, gone, "forget")
             done["pages"] += len(gone)
-    for p in disagreement_files(home):      # a disagreements file holds text taken from pages: deleted whole, counted with the pages
+        pages_gone, lines = _remove_naming(run, line_rx)
+        done["pages"] += pages_gone
+        done["pairs"] += lines
+    for p in disagreement_files(home, folders):     # a disagreements file holds text taken from pages: deleted whole, counted with the pages
         try:
             if p.stat().st_size > _PAGE_MAX_READ:
                 done["unreadable"] += 1
-            elif shows(rx, p.read_bytes()):
+            elif shows(rx, data := p.read_bytes()) or line_rx.search(data.decode("utf-8", errors="replace")):
                 p.unlink()
                 done["pages"] += 1
         except OSError:
             done["unreadable"] += 1
 
 
-def sweep(home: Path, days: int, now: float) -> int:
+def _remove_naming(run: Path, line_rx: re.Pattern[str]) -> tuple[int, int]:
+    """Mark removed by forget each pair line whose addresses or API values match ``line_rx`` (a failed fetch's line too),
+    and delete the page of such a line (every line that names that page is marked with it). Returns (pages, lines)."""
+    lines = _pairs_of(run)
+    if not lines:
+        return 0, 0
+    named = {id(r) for r in lines if r.get("removed") != "forget" and line_rx.search(_line_text(r))}
+    if not named:
+        return 0, 0
+    shas = {r["sha256"] for r in lines if id(r) in named and r.get("sha256")}
+    gone = [p for p in (snapshot_path(run, s) for s in sorted(shas)) if p.is_file() and not p.is_symlink()]
+    for p in gone:
+        p.unlink(missing_ok=True)
+    n = 0
+    for r in lines:
+        if r.get("removed") != "forget" and (id(r) in named or r.get("sha256") in shas):
+            mark_removed(r, "forget")
+            n += 1
+    write_pairs(Path(run) / PAIRS, lines)
+    return len(gone), n
+
+
+def sweep(home: Path, days: int, now: float, unreadable: list[str] | None = None) -> int:
     """``retention.gold_pages_days``: delete every saved page older than that and mark its pair lines removed by retention.
     A page's age is that of the earliest fetch a pair line records for it; a page no pair line names ages from its file.
     The gold lock is held from listing the pages until the marks are written; when another gold command keeps it past
-    ``LOCK_WAIT_S``, nothing is deleted and the next sweep tries again."""
+    ``LOCK_WAIT_S``, nothing is deleted and the next sweep tries again. A folder that can't be listed is put on
+    ``unreadable``, and the rest is swept."""
     cutoff = now - days * DAY
+    folders: list[str] = []
     try:
         with locked(home, renew_s=RENEW_S):
-            return _sweep_locked(home, cutoff)
+            return _sweep_locked(home, cutoff, folders)
     except Busy:
         return 0
+    finally:
+        if unreadable is not None:
+            unreadable.extend(sorted(set(folders)))
 
 
-def _sweep_locked(home: Path, cutoff: float) -> int:
+def _sweep_locked(home: Path, cutoff: float, folders: list[str]) -> int:
     deleted = 0
-    for run in runs(home):
+    for run in runs(home, folders):
         rows = _pairs_of(run)
         first: dict[str, float] = {}
         for r in rows or []:
@@ -476,7 +571,7 @@ def _sweep_locked(home: Path, cutoff: float) -> int:
             if r.get("sha256") and ts is not None:
                 first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
         gone: list[Path] = []
-        for p in page_files(run):
+        for p in page_files(run, folders):
             try:
                 ts = first.get(_sha_of(p))
                 if (ts if ts is not None else p.stat().st_mtime) < cutoff:
@@ -485,7 +580,7 @@ def _sweep_locked(home: Path, cutoff: float) -> int:
                 continue
         _remove(run, gone, "retention")
         deleted += len(gone)
-    for p in disagreement_files(home):      # a disagreements file ages from its own file time
+    for p in disagreement_files(home, folders):     # a disagreements file ages from its own file time
         try:
             if p.stat().st_mtime < cutoff:
                 p.unlink()

@@ -359,14 +359,18 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         marks = fg.marks(t.etype, t.names, t.domains, t.keys)
         done = _apply(conn, t, now)
         done["listed"] = fg.add(t.etype, marks, now)
+    not_read: list[str] = []
     if home is not None:
         from .gold import pages
-        gone = pages.remove_showing(home, _name_re(t.names))
+        gone = pages.remove_showing(home, _name_re(t.names), t.names, unreadable=not_read)
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
+        done["gold_unreadable_folders"] = gone["unreadable_folders"]
     _flush(conn)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
+    if not_read:    # named to the person (``forget`` prints them), never in the log: a folder's name could be anything
+        done["gold_folders_not_read"] = not_read
     return done
 
 
@@ -412,6 +416,10 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
     snap_days = int(policy.get("retention", "snapshots_days", default=30))
     quar_days = int(policy.get("retention", "quarantine_days", default=90))
     gold_days = int(policy.get("retention", "gold_pages_days", default=90))
+    gold, gold_not_read = 0, []
+    if home is not None:      # before the database write transaction: the gold lock is never waited for while it is held
+        from .gold import pages
+        gold = pages.sweep(home, gold_days, now, unreadable=gold_not_read)
     with _tx(conn):
         expired = rows(conn, "SELECT * FROM entities WHERE type='person' AND retention_until IS NOT NULL AND retention_until < ?", (now,))
         t = Target(etype="person", query="", entities=expired, names=sorted({e["name"] for e in expired}))
@@ -423,10 +431,10 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         quarantine = conn.execute("DELETE FROM quarantine WHERE ts < ?", (now - quar_days * DAY,)).rowcount
         report = {"persons": done["entities"], "links": done["links"], "texts": done["texts"], "snapshots": snapshots,
                   "quarantine": quarantine}
-        if home is not None:      # only when it deleted something: the report of a data folder with no gold pages is as it was
-            from .gold import pages
-            if n := pages.sweep(home, gold_days, now):
-                report["gold_pages"] = n
+        if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
+            report["gold_pages"] = gold
+        if gold_not_read:   # a count, never the folders' names (the report is logged)
+            report["gold_folders_not_read"] = len(gold_not_read)
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
     if any(report.values()):

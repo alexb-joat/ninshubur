@@ -193,13 +193,17 @@ _EDGE = re.compile(r"^[\s\"'“”‘’«».,;:()\[\]]+|[\s\"'“”‘’«».
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
 
 
+_OFFSET_H = r"[+-](?:0\d|1[0-4])"     # the hours of a UTC offset: -12 to +14 are in use
+
+
 def _date(s: str) -> str:
     s = s.strip()
     # 2024-12-03, 2024-12, or a whole timestamp (2024-12-03T10:00:00Z: the sheet asks for the date, an API gives the moment).
     # The whole value must be that: "2024-12-03 and 2025-01-01" or "2024-12-03 (revised)" is not the date 2024-12-03.
     # A whole date may be followed directly by Z or an offset with minutes (2024-12-03+01:00), as an API writes it without a time.
-    m = re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2})(?:(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)"
-                     r"|Z|[+-]\d{2}:?\d{2})?)?", s)
+    # Only a real offset counts: hours 00 to 14, minutes 00 to 59 ("2024-12-03-2025" is not the date 2024-12-03).
+    m = re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2})(?:(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|" + _OFFSET_H + r"(?::?[0-5]\d)?)?)"
+                     r"|Z|" + _OFFSET_H + r":?[0-5]\d)?)?", s)
     if m:
         return "-".join(x for x in m.groups() if x)
     m = re.match(r"^(?:[A-Za-z]{3,9},?\s+)?(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$", s)   # (Tue,) 3 Dec(ember) 2024

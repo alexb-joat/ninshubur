@@ -127,7 +127,7 @@ def test_gold_forget_lists_the_pages_only_once_it_holds_the_gold_lock(home, monk
     lock = home / "gold" / pages.LOCK
     seen = []
     real = pages.page_files
-    monkeypatch.setattr(pages, "page_files", lambda run: seen.append(lock.exists()) or real(run))
+    monkeypatch.setattr(pages, "page_files", lambda run, *a: seen.append(lock.exists()) or real(run, *a))
     done = pages.remove_showing(home, erase._name_re([NAME]))
     assert done["pages"] == 1 and seen and all(seen)
 

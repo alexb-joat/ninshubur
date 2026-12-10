@@ -9,7 +9,8 @@ found at all. Records whose page did not load are left out of n and counted by r
 Reads files, sends nothing, and prints the same text every time it is run on the same files: sorted rows, no clock, no
 paths beyond the ones given. The disagreements file may hold page and API values (job boards included): it is written only
 inside ``<data folder>/gold`` (``pages.pinned_file``), mode 0600; ``forget`` deletes it when it shows the name and the retention
-sweep deletes it after ``retention.gold_pages_days``.
+sweep deletes it after ``retention.gold_pages_days``. It is written under the gold lock (``pages.locked``), from the pairs
+file as it is then: when ``forget`` or the sweep changed it since it was first read, the scores are made again first.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from pathlib import Path
 
 from ..stats import wilson
 from . import audit as A
+from . import pages
 from .extract import extract
 from .fields import FIELDS
 from .pages import make_private_dirs, pinned_file, read_pairs, removed_counts, snapshot_path, write_private
@@ -98,9 +100,17 @@ def format_table(r: dict) -> str:
     return "\n".join(lines)
 
 
+def _bytes(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def cmd_eval_extract(args, app) -> int:
     pairs_file = Path(args.pairs)
     try:
+        first = _bytes(pairs_file)      # read before the pairs are parsed: a change after this is seen under the lock
         pairs = read_pairs(pairs_file)
     except (OSError, ValueError) as e:
         print(f"eval-extract: {e}", file=sys.stderr)
@@ -114,13 +124,24 @@ def cmd_eval_extract(args, app) -> int:
         print(f"refused: {why}", file=sys.stderr)
         return 2
     r = evaluate(pairs, folder)
+    if not args.no_save:
+        make_private_dirs(app.home, out.resolve().parent)
+        try:
+            with pages.locked(app.home):    # forget and the sweep hold it from listing files to writing their marks
+                if _bytes(pairs_file) != first:     # they changed the pairs meanwhile: score the pages that are left
+                    r = evaluate(read_pairs(pairs_file), folder)
+                write_private(out, "".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]))
+        except pages.Busy as e:
+            print(f"refused: {e}; nothing was written", file=sys.stderr)
+            return 1
+        except (OSError, ValueError) as e:
+            print(f"eval-extract: {e}; nothing was written", file=sys.stderr)
+            return 2
     if args.json:
         print(json.dumps({k: v for k, v in r.items() if k != "disagreements"}, indent=2, ensure_ascii=False, sort_keys=True))
     else:
         print(format_table(r))
     if not args.no_save:
-        make_private_dirs(app.home, out.resolve().parent)
-        write_private(out, "".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]))
         print(f"{len(r['disagreements'])} disagreements written to {out}", file=sys.stderr)
     return 0
 

@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import re
 import sys
@@ -43,7 +44,7 @@ from pathlib import Path
 from ..adapters.base import FetchPlan
 from ..adapters.gold_pages import HOSTS, MIN_DELAY_S, PAGE_MAX_BYTES
 from ..erase import Forgotten
-from ..fetch import STOPPED, Fetcher
+from ..fetch import STOPPED, Fetcher, FetchStopped
 from . import admit, pages
 from . import audit as A
 from .fields import FIELDS
@@ -110,7 +111,8 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
     lock it takes over the marks on disk, calls ``decide()`` (the forgotten-name check and the save; a record removed by
     forget meanwhile is not saved), writes the record's line, then lets go."""
     spec, src = ps.spec, ps.src
-    stats.host = ", ".join(sorted(spec.hosts))
+    _SENDER.set(stats)      # this source's own task: the requests its fetches send are counted here (``GoldFetcher``)
+    stats.host =", ".join(sorted(spec.hosts))
     t0 = time.monotonic()
     wall = net = 0
     left_alone = ""
@@ -132,11 +134,7 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
         plan = FetchPlan(url=r.url, key=f"gold:{r.url}", max_bytes=PAGE_MAX_BYTES, expected_content_type="text/html",
                          purpose="gold build")
         f = await fetcher.fetch(plan, src, spec, health=ps.health, review_due_at=ps.review_due_at, unconditional=True)
-        err = f.error
-        # A refusal is made before anything is sent, except the refusal of a redirect's target (robots.txt): the request that
-        # was answered with the redirect had gone out, and its status is on the result.
-        if err != STOPPED and (not (err or "").startswith("refused:") or f.status is not None):
-            stats.requests += 1
+        err = f.error           # ``stats.requests`` was counted by ``GoldFetcher``, one for each request the fetch sent
         final_ok = bool(PAGE_URL[source].match(f.final_url or r.url))
         row = _pair(r, status=f.status, final_url=(f.final_url or r.url) if final_ok else r.url,
                     fetched_at=_iso(f.fetched_at) if f.fetched_at else None, bytes=len(f.body))
@@ -381,6 +379,26 @@ def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, l
     return summary
 
 
+_SENDER: contextvars.ContextVar[HostStats | None] = contextvars.ContextVar("gold_sender", default=None)
+
+
+class GoldFetcher(Fetcher):
+    """The Fetcher, counting each request it sends for a page for the source whose run sent it (``HostStats.requests``):
+    every hop of a redirect chain is one request. A request the STOP file refused was not sent and is not counted, and
+    neither is a robots.txt request (the Fetcher asks for robots.txt with ``truncate=True``, and for nothing else)."""
+
+    async def _request(self, *args, **kwargs):
+        sent = not kwargs.get("truncate")
+        try:
+            return await super()._request(*args, **kwargs)
+        except FetchStopped:
+            sent = False
+            raise
+        finally:
+            if sent and (stats := _SENDER.get()) is not None:
+                stats.requests += 1
+
+
 def make_fetcher(app, *, transport=None, resolve=None, sleep=None, now=None) -> Fetcher:
     """The data folder's own Fetcher, built the way ``lookup`` builds it (``App.fetcher``): the data folder's database (so
     the day's byte budget of row G11 is the one budget), its ``logs/fetch.jsonl`` (G36), its robots cache, the live STOP
@@ -391,7 +409,7 @@ def make_fetcher(app, *, transport=None, resolve=None, sleep=None, now=None) -> 
         kw["sleep"] = sleep
     if now is not None:
         kw["now"] = now
-    return Fetcher(app.conn, app.policy, app.cfg, Path(app.home), transport=transport, resolve=resolve, **kw)
+    return GoldFetcher(app.conn, app.policy, app.cfg, Path(app.home), transport=transport, resolve=resolve, **kw)
 
 
 def format_summary(s: dict) -> str:
@@ -455,9 +473,13 @@ def cmd_build(args, app) -> int:
 
 
 def _run(args, app, records: list[A.Record], out: Path, only: set[str] | None) -> int:
-    days = int(app.policy.get("retention", "gold_pages_days", default=90))
-    if swept := pages.sweep(app.home, days, app.now()):     # row G64: old pages go before this run saves any new one
+    days, not_read = int(app.policy.get("retention", "gold_pages_days", default=90)), []
+    if swept := pages.sweep(app.home, days, app.now(), unreadable=not_read):     # row G64: old pages go before this run saves any
         print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
+    if not_read:
+        print(f"NOT SWEPT: {len(not_read)} folder(s) under {pages.gold_dir(app.home)} could not be read, so pages in them older "
+              f"than {days} days may still be there: {', '.join(not_read)}. Make them readable, or delete them by hand",
+              file=sys.stderr)
     todo, already = plan(records, out, only, args.limit)
     n = sum(len(v) for v in todo.values())
     est = expected_seconds(todo)

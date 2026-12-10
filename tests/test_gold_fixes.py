@@ -2,7 +2,6 @@
 pages and names only; every test name holds "gold" so ``-k gold`` runs them."""
 from __future__ import annotations
 
-import hashlib
 import os
 
 import pytest
@@ -54,7 +53,7 @@ def test_gold_the_sweep_and_forget_reach_pages_under_a_folder_named_pages_made_b
     assert len(list((out / "pages").iterdir())) == 2
     assert pages.sweep(home, 90, NOW) == 1
     assert pair_lines(out)["2001.00002"]["removed"] == "retention"
-    assert pages.remove_showing(home, erase._name_re([NAME])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0}
+    assert pages.remove_showing(home, erase._name_re([NAME])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0, "unreadable_folders": 0}
     assert list((out / "pages").iterdir()) == [] and pair_lines(out)["2001.00001"]["removed"] == "forget"
     assert (out / "pairs.jsonl").exists()                                       # the run's own file is never taken for a page
 
@@ -207,8 +206,9 @@ def test_gold_a_record_whose_page_the_sweep_removed_earlier_is_fetched_again_and
     assert again["sha256"] and "removed" not in again
 
 
-def test_gold_the_lock_is_one_file_in_the_gold_folder_released_after_each_write_and_waited_for(home, tmp_path):
-    out = seed(home, {"2001.00001": "<html>x</html>"})
+def test_gold_the_lock_is_one_file_in_the_gold_folder_released_after_each_write_and_waited_for(home, monkeypatch):
+    out = seed(home, {"2001.00001": f"<html>{NAME}</html>"})
+    monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
     lock = home / "gold" / ".lock"
     assert not lock.exists()
     with pages.locked(home):
@@ -217,8 +217,10 @@ def test_gold_the_lock_is_one_file_in_the_gold_folder_released_after_each_write_
             with pages.locked(home, wait_s=0.1):
                 pass
         # forget meeting a held lock deletes and marks nothing, and says the page was not checked
-        assert pages.remove_showing(home, erase._name_re(["x"])) is not None
-    assert not lock.exists() and out.exists()
+        done = pages.remove_showing(home, erase._name_re([NAME]))
+        assert done["busy"] == 1 and done["pages"] == 0 and len(pages.page_files(out)) == 1
+    assert not lock.exists()
+    assert pages.remove_showing(home, erase._name_re([NAME]))["pages"] == 1     # and once it is let go, forget reaches the page
 
 
 def test_gold_forget_meeting_a_held_lock_changes_nothing_and_counts_the_page_as_not_checked(home, monkeypatch):
@@ -227,7 +229,7 @@ def test_gold_forget_meeting_a_held_lock_changes_nothing_and_counts_the_page_as_
     with pages.locked(home):
         done = pages.remove_showing(home, erase._name_re([NAME]))
         assert pages.sweep(home, 0, NOW + 400 * DAY) == 0
-    assert done == {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 1}
+    assert done == {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 1, "unreadable_folders": 0}
     assert pair_lines(out)["2001.00001"]["sha256"] and len(list((out / "pages").iterdir())) == 1
 
 
@@ -245,11 +247,11 @@ def test_gold_a_line_removed_by_forget_names_nothing_that_was_forgotten_and_the_
     r = board_record()
     sha = pages.store(out, f"<html><h1>{COMPANY}</h1></html>".encode())
     pages.write_pairs(out / "pairs.jsonl", [B._pair(r, status=200, final_url=BOARD_URL, sha256=sha, fetched_at=pages.iso(NOW))])
-    assert pages.remove_showing(home, erase._name_re([COMPANY])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0}
+    assert pages.remove_showing(home, erase._name_re([COMPANY])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0, "unreadable_folders": 0}
     text = (out / "pairs.jsonl").read_text()
     assert "quillfeather" not in text.lower() and BOARD_URL not in text
     line = pair_lines(out)[r.id]
-    assert line["url"] is None and line["final_url"] is None and line["url_sha256"] == hashlib.sha256(BOARD_URL.encode()).hexdigest()
+    assert line["url"] is None and line["final_url"] is None and "url_sha256" not in line
     assert line["removed"] == "forget" and line["sha256"] is None and line["api"] == {}
     todo, _ = B.plan([r], out, None, None)
     assert todo == {}
@@ -264,7 +266,7 @@ def test_gold_a_forget_line_an_older_version_left_with_its_address_is_scrubbed_b
     pages.write_pairs(out / "pairs.jsonl", [old])
     build(f, [r], out)
     assert BOARD_URL not in (out / "pairs.jsonl").read_text() and seen.calls == []
-    assert pair_lines(out)[r.id]["url_sha256"] == hashlib.sha256(BOARD_URL.encode()).hexdigest()
+    assert "url_sha256" not in pair_lines(out)[r.id]
 
 
 # ------------------------------------------------------------------------------------- scoring, exit code (F3, F4, F5)
