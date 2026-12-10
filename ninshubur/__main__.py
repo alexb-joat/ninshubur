@@ -656,19 +656,23 @@ def cmd_forget(args, app: App) -> int:
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")
     gold = app.home / "gold"
-    if done.get("gold_busy"):      # fail closed: the pages could not be checked, so the person is told and the exit is 1
+    if done.get("gold_locked_out"):      # fail closed: the pages could not be checked, so the person is told and the exit is 1
         from .gold import pages
-        print(f"NOT CHECKED: {done['gold_busy']} saved page(s) under {gold} were not read, because another gold command held "
-              f"the gold folder's lock ({gold / pages.LOCK}) for more than {pages.LOCK_WAIT_S:g} s; they may show the name, and "
-              f"none of them was deleted. Run the same forget again when that command ends, or delete {gold} by hand",
-              file=sys.stderr)
+        held = (f"because another gold command held the gold folder's lock ({gold / pages.LOCK}) for more than "
+                f"{pages.LOCK_WAIT_S:g} s")
+        if n := done.get("gold_busy"):
+            print(f"NOT CHECKED: {n} saved page(s) under {gold} were not read, {held}; they may show the name, and none of "
+                  f"them was deleted. Run the same forget again when that command ends, or delete {gold} by hand", file=sys.stderr)
+        else:     # the holder may be a build about to save a page it checked before the name was listed
+            print(f"NOT CHECKED: no saved page under {gold} was read, {held}; a page that command saves may show the name. "
+                  f"Run the same forget again when that command ends, or delete {gold} by hand", file=sys.stderr)
     if done.get("gold_unreadable"):
         print(f"NOT CHECKED: {done['gold_unreadable']} saved page(s) under {gold} could not be read, so they may show the "
               "name; delete them yourself if they do", file=sys.stderr)
     if folders := done.get("gold_folders_not_read"):
         print(f"NOT CHECKED: {len(folders)} folder(s) under {gold} could not be read, so the pages in them may show the name: "
               f"{', '.join(folders)}. Make them readable and run the same forget again, or delete them by hand", file=sys.stderr)
-    return 1 if done.get("gold_busy") or done.get("gold_unreadable") or done.get("gold_unreadable_folders") else 0
+    return 1 if done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders") else 0
 
 
 def cmd_budget(args, app: App) -> int:

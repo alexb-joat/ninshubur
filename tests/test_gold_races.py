@@ -166,6 +166,23 @@ def test_gold_forget_counts_pages_behind_a_busy_lock_apart_from_unreadable_ones(
     assert len(list((out / "pages").iterdir())) == 2 and pair_lines(out)["2001.00001"]["sha256"]
 
 
+def test_gold_forget_meeting_a_busy_lock_with_no_page_saved_yet_still_says_so_and_exits_1(home, monkeypatch, capsys):
+    """The command that holds the lock may be a build about to save a page that shows the name: that no page is on disk
+    yet does not make the forget checked."""
+    write_config(home, sources={})
+    pages.make_private_dirs(home, home / "gold" / "set1")
+    monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
+    with pages.locked(home):
+        done = pages.remove_showing(home, erase._name_re([NAME]))
+        code = main(["forget", "person", NAME, "--yes"])
+    err = capsys.readouterr().err
+    assert done["locked_out"] == 1 and done["busy"] == 0
+    assert code == 1, err
+    assert "NOT CHECKED" in err and "no saved page" in err and "may show the name" in err
+    assert "run the same forget again" in err.lower() and str(home / "gold") in err
+    assert main(["forget", "person", NAME, "--yes"]) == 0                                     # again, once the lock is free
+
+
 # ---------------------------------------------------------------------------------------------------------------- M2
 
 def test_gold_a_build_of_another_sample_keeps_every_line_outside_it_and_a_forgotten_record_stays_unasked(home, tmp_path):

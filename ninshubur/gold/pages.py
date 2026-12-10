@@ -474,9 +474,10 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tu
     are written, so a ``gold build`` that checked a page before the name was listed has saved it and written its line
     before the pages are listed here. A page that can't be read can't be judged: it stays and is counted as
     ``unreadable``; a folder that can't be listed is counted as ``unreadable_folders`` and put on ``unreadable``. When
-    another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is read, deleted or marked, and every saved file is
-    counted as ``busy`` (not checked; it may show the name)."""
-    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0}
+    another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is read, deleted or marked, ``locked_out`` is 1 (also
+    when no page is saved yet: the holder may be a build about to save one) and every saved file is counted as ``busy``
+    (not checked; it may show the name)."""
+    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0}
     if rx is None:
         return done
     folders: list[str] = []
@@ -484,6 +485,7 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tu
         with locked(home, renew_s=RENEW_S):
             _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, folders)
     except Busy:                # can't be done now: nothing is deleted or marked, and the person is told (``forget`` exits 1)
+        done["locked_out"] = 1
         done["busy"] = sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
     seen = sorted(set(folders))
     done["unreadable_folders"] = len(seen)

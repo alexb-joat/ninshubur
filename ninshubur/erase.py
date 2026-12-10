@@ -365,6 +365,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         gone = pages.remove_showing(home, _name_re(t.names), t.names, unreadable=not_read)
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
+        done["gold_locked_out"] = gone["locked_out"]       # 1 then, also when no page was on disk yet
         done["gold_unreadable_folders"] = gone["unreadable_folders"]
     _flush(conn)
     if log is not None:
