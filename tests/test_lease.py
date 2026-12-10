@@ -620,6 +620,37 @@ def test_the_lead_is_a_row_like_any_other(tmp_path):
     assert b.claim(LEAD, 30.0) is not None
 
 
+def test_a_take_over_or_a_crash_release_of_the_lead_never_adds_to_its_count(tmp_path):
+    """Nothing stops ``lead`` at 3 (SPEC section 3), so the module never counts a crash on it, whatever the caller does (L5)."""
+    clock = Clock()
+    for round_ in range(5):
+        a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+        ca = a.claim(LEAD, 30.0)
+        assert ca is not None and ca.crashes == 0, round_
+        clock.t += EXPIRES_S + 1
+        cb = b.claim(LEAD, 30.0)
+        assert cb is not None and cb.took_over and cb.crashes == 0, "an unexcused take-over of the lead"
+        assert row(tmp_path, LEAD)["last_end"] == "expired"
+        released = b.release(cb, "crash")
+        assert released.done and released.crashes == 0
+        assert row(tmp_path, LEAD)["last_end"] == "crash"
+        clock.t += 1
+    assert crawler(tmp_path, clock, "ninshubur@1").crashes(LEAD) == 0
+    # a source row, one line away, still counts both ways
+    s = crawler(tmp_path, clock, "ninshubur@1")
+    assert s.release(s.claim(NAME, DEADLINE), "crash").crashes == 1
+
+
+def test_the_lead_is_taken_without_asking_the_beats_about_it(tmp_path):
+    clock = Clock()
+    asked = []
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    b = crawler(tmp_path, clock, "ninshubur@2", excused=lambda s, e: asked.append((s, e)) or False)
+    assert a.claim(LEAD, 30.0) is not None
+    clock.t += EXPIRES_S + 1
+    assert b.claim(LEAD, 30.0) is not None and asked == []
+
+
 def test_a_release_with_another_end_is_refused(tmp_path):
     clock = Clock()
     a = crawler(tmp_path, clock, "ninshubur@1")

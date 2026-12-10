@@ -17,7 +17,8 @@ exactly one changes it:
 A take-over sets ``quiet_until`` to now plus the request deadline the caller passes in, so a request the old holder had in
 flight when the machine slept has ended before the new holder sends. The crash count is in the row: up by one in a take-over
 (unless the stretch from ``renewed_at`` to now is excused) and in a release with ``crash``, 0 after a release with ``ok``
-and after ``clear``. Time never resets it. Every write that changes it hands the new count back.
+and after ``clear``; the ``lead`` row is never counted (nothing stops the lead at 3). Time never resets it. Every write
+that changes it hands the new count back.
 
 The clock is the wall clock, passed in as ``now`` (the one ``lockfile`` and ``pace`` use): it counts through a suspend and is
 one clock for every process on the machine. A file that cannot be opened or written raises ``LeaseUnavailable``; no
@@ -78,7 +79,7 @@ RETURNING crashes"""
 _RENEW = "UPDATE lease SET renewed_at = :now WHERE name = :name AND token = :tok"
 
 _RELEASE = """UPDATE lease SET holder = NULL, token = NULL, pid = NULL, last_end = :end,
-  crashes = CASE :end WHEN 'ok' THEN 0 WHEN 'crash' THEN crashes + 1 ELSE crashes END
+  crashes = CASE :end WHEN 'ok' THEN 0 WHEN 'crash' THEN crashes + :crash ELSE crashes END
 WHERE name = :name AND token = :tok
 RETURNING crashes"""
 
@@ -215,7 +216,7 @@ class Lease:
                 _, seen_tok, seen_pid, seen_renewed = row
                 if not self._takeable(now, seen_pid, seen_renewed):
                     return None
-                crash = 0 if self._excused(seen_renewed, now) else 1
+                crash = 0 if name == LEAD or self._excused(seen_renewed, now) else 1  # nothing stops the lead at 3
                 took = _one(conn, _TAKE, {**args, "deadline": float(deadline_s), "crash": crash, "seen_tok": seen_tok,
                                           "seen_renewed": seen_renewed})
                 return Claim(name, tok, int(took[0]), True) if took is not None else None
@@ -248,7 +249,8 @@ class Lease:
             raise ValueError(f"end must be one of {ENDS}")
         conn = self._connect()
         try:
-            got = _one(conn, _RELEASE, {"end": end, "name": claim.name, "tok": claim.token})
+            got = _one(conn, _RELEASE, {"end": end, "name": claim.name, "tok": claim.token,
+                                        "crash": 0 if claim.name == LEAD else 1})
         finally:
             conn.close()
         return Released(got is not None, None if got is None else int(got[0]))
