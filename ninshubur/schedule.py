@@ -3,6 +3,10 @@
 Phase 1 uses growth/backoff only (no bandit): changed -> base interval; unchanged -> x1.5 up to
 max; error -> base x 2^fail up to max; +-jitter. Follow-ups are limited to two rounds and are
 always templated from identifiers by the adapter.
+
+G43 (``Addresses``): a 401/403/404/410 from an address the adapter planned is that address's own business (it waits by
+itself, is never asked before that wait ends, and is gone after five in a row); every other failure of a run, and a
+401/403/404/410 from a follow-up link, backs the whole source off as above.
 """
 from __future__ import annotations
 
