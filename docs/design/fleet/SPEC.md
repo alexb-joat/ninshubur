@@ -49,7 +49,9 @@ WHERE lease.holder IS NULL
 RETURNING crashes;
 
 -- take a held row. Read it first. It is expired (renewed_at older than 600 s, or more than an hour ahead of now)
--- or lockfile.alive(pid) is false. :crash is 0 when the heartbeats excuse the stretch, else 1.
+-- or lockfile.alive(pid) is false. :crash is 0 when the heartbeats excuse the stretch (section 4) or the row is
+-- `lead` (section 3), else 1. :deadline is a finite number above 0 and at most 60 (the module refuses another with a
+-- ValueError; a request's own deadline is 20). :pid is read at each claim, not when the object is made.
 -- The swap succeeds only if nobody renewed or took the row since it was read.
 UPDATE lease SET holder = :me, token = :tok, pid = :pid, taken_at = :now, renewed_at = :now,
   quiet_until = :now + :deadline, crashes = crashes + :crash, last_end = 'expired'
@@ -59,9 +61,9 @@ RETURNING crashes;
 -- renew
 UPDATE lease SET renewed_at = :now WHERE name = :name AND token = :tok;          -- 0 rows: the claim is gone
 
--- release (:end is ok, crash, skip or stopped)
+-- release (:end is ok, crash, skip or stopped; :crash is 0 for `lead`, else 1)
 UPDATE lease SET holder = NULL, token = NULL, pid = NULL, last_end = :end,
-  crashes = CASE :end WHEN 'ok' THEN 0 WHEN 'crash' THEN crashes + 1 ELSE crashes END
+  crashes = CASE :end WHEN 'ok' THEN 0 WHEN 'crash' THEN crashes + :crash ELSE crashes END
 WHERE name = :name AND token = :tok;
 ```
 
@@ -69,7 +71,7 @@ WHERE name = :name AND token = :tok;
 
 **The crawl.** `Scheduler.run_source` (`schedule.py:258`) claims `source:<name>` first; if another holds it, the source is skipped and nothing is written. Under the claim it reads the source row again (`schedule.py:276`) and stops if `next_due_at` is now in the future: else A, which listed the source as due, could crawl it again right after B finished. It releases with `ok`, `crash` (an exception left `_run_source`), `skip` (nothing done) or `stopped` (the STOP file).
 
-**When a holder finds its claim gone.** A crawler sends a request only if its claim was renewed within the last 30 s (a negative age counts as old) and `quiet_until` has passed. Otherwise it renews first; zero rows means the claim is gone, the source's crawl ends at once with no write to its schedule or state (`schedule.py:303`, `:304`), and the report says `lease_lost`. The check is a new transport beside `StopFileTransport` (`fetch.py:165`: asked right before each request, robots.txt and redirect hops included), so it runs after the host gate's wait, which a `Retry-After` can stretch to an hour (`fetch.py:300`). A check between plans (`schedule.py:332`) only ends a lost crawl sooner.
+**When a holder finds its claim gone.** A crawler sends a request only if its claim was renewed within the last 30 s (a negative age counts as old) and `quiet_until` has passed (a `quiet_until` more than 60 s ahead of now, the largest deadline a claim may name, is no pause any claim set: a clock was stepped back, and it counts as passed; a claim of a free row leaves `quiet_until` as it is, because the old holder's request may still be in flight). Otherwise it renews first; zero rows means the claim is gone, the source's crawl ends at once with no write to its schedule or state (`schedule.py:303`, `:304`), and the report says `lease_lost`. The check is a new transport beside `StopFileTransport` (`fetch.py:165`: asked right before each request, robots.txt and redirect hops included), so it runs after the host gate's wait, which a `Retry-After` can stretch to an hour (`fetch.py:300`). A check between plans (`schedule.py:332`) only ends a lost crawl sooner.
 
 **Why two crawlers never send for one source at once.** A's last renewal succeeded at t, and A sends at s <= t + 30. B takes only if the `renewed_at` it read is older than 600 s at tB, and its swap fails if the row changed since: so tB > t + 600 > s + 20. A request lasts at most 20 s: one timer covers connect, headers and body (`fetch.py:733`), and a user policy can only lower the shipped value (`fetch.py:472`, `policy.py:406`). So A's last request ends before B can take. A renewal and a take-over write one row under SQLite's write lock: they cannot both succeed. The one gap is a suspend inside a request: its timer is monotonic and stops while the machine sleeps, so on waking it can still finish. So a take-over sets `quiet_until` 20 s ahead, and the taker sends nothing before it (G65). A process stopped with `SIGSTOP` is covered alike.
 
@@ -90,9 +92,18 @@ A crawler claims `lead` at the start of each tick with the same statements, and 
 
 The decay and the sweep skip themselves when run too soon, so a change of lead repeats one at worst. The lead runs a job only while its `lead` claim was renewed in the last 30 s, the rule of section 2. Checked for the inbox: two readers that overlapped could not store a line twice, because every line goes through the same `uid` lookup (`explorer/handoff.py:492`); the file's `lines` and `stored` counters would count that stretch twice (`explorer/handoff.py:498`), and the offset would end in the same place. The lead's jobs run while the STOP file exists, as now (`schedule.py:635` is outside the STOP branch).
 
+**The `lead` row is never counted.** Nothing stops the lead at 3 crashes (section 4 stops a source), so a take-over of `lead` and a release of it with `crash` never add to `crashes`: `lease.py` passes 0 for that row, so the wiring cannot get it wrong. (Alex has not answered this yet; it is the recommendation built in the lease fixes run.)
+
 ## 4. Stop after three crashes
 
-A crash is the end of a claim by an exception that left `_run_source` (today it lands in the tick's `except`, `schedule.py:641`, and the source is tried again 30 s later, endlessly), or by a take-over of an expired or dead holder, unless the heartbeats excuse the stretch from `renewed_at` to the take-over (`heartbeat.excused`, `heartbeat.py:108`). A SIGTERM from systemd is not a crash: the daemon will release with `stopped` (D4).
+A crash is the end of a claim by an exception that left `_run_source` (today it lands in the tick's `except`, `schedule.py:641`, and the source is tried again 30 s later, endlessly), or by a take-over of an expired or dead holder, unless the machine explains the stretch from `renewed_at` to the take-over. The rule is one function, `lease.machine_excuses`, over the beats (`heartbeat.excused`, `heartbeat.py:108`, supplies the intervals):
+
+1. Only what the machine did excuses: it slept (suspend) or it was off (the boot time changed). Being offline excuses nothing: a renewal is a local write.
+2. Suspend: excused when at most one renewal period (60 s) of awake time lies between the last renewal and the start of the sleep, and at most one period between the end of the sleep and the take-over. Each side has its own bound; they are not added (with several sleeps, each awake stretch between them has the bound). A healthy holder renews within one period of waking, so a longer silence after the wake is a crash.
+3. Machine off: excused when the daemon's boot time changed between the last renewal and the take-over. No bound on the taker's delay after boot: the holder's process no longer exists, and crawlers start late after a boot.
+4. Beats that cannot be read excuse nothing, a stretch no beat explains is never excused, and a stretch that starts after now is never excused.
+
+A SIGTERM from systemd is not a crash: the daemon will release with `stopped` (D4).
 
 The count is `lease.crashes` in the source's own row, so it outlives crawlers and restarts. It goes up in the take-over (`:crash`) and in a release with `crash`; it goes to 0 on a release `ok` and on `ninshubur sources review NAME --clear` (`__main__.py:885`, which calls `ingestor.clear`, `ingest.py:446`, and will also zero the lease row). Time never resets it.
 
@@ -145,13 +156,13 @@ Each crawler appends to the same daily files in `logs/beats/` with a new field `
 
 ## 9. Guardrails
 
-New wording and rows, in the format of `docs/guardrails.md`. Tests named here do not exist yet; a later run writes them with the code. The last row on `main` at `e2469f1` is G63, so the rows are numbered from G64 here; another branch may take G64 first, and then these move up.
+New wording and rows, in the format of `docs/guardrails.md`. The tests of `tests/test_lease.py` named here exist (the lease module is built and called by nothing yet); the others do not exist yet, and a later run writes them with the code. The last row on `main` at `e2469f1` is G63, so the rows are numbered from G64 here; another branch may take G64 first, and then these move up.
 
 | # | Promise | Enforced in | Test |
 |---|---|---|---|
 | G45 (reworded) | One crawl at a time **per source**, on one data folder. A crawler claims a source in one write before it crawls it, renews the claim while it works and releases it at the end; a source held by another crawler is skipped. With `fleet.crawlers: 1` the daemon's tick and `ninshubur run` also hold `crawl.lock` and refuse as before (exit 2; `daemon_tick_waits_for_crawl` once). `look` and `lookup` take no claim: G44 spaces them. | `ninshubur/lease.py::Lease.claim`<br>`ninshubur/schedule.py::Scheduler.run_source`<br>`ninshubur/schedule.py::Scheduler.run_once` | `tests/test_lease.py::test_two_real_processes_never_hold_one_source`<br>`tests/test_crawl_lock.py` (today's three tests, solo mode) |
 | G64 | A crawler sends no request for a source unless its claim was renewed in the last 30 seconds, checked right before each connection (robots.txt and redirect hops included). A claim it cannot renew ends that source's crawl with no write to its schedule, and a page fetched under it is not stored. | `ninshubur/fetch.py::LeaseTransport.handle_async_request`<br>`ninshubur/schedule.py::Scheduler._run_source` | `tests/test_lease.py::test_a_holder_whose_claim_was_taken_sends_nothing`<br>`tests/test_lease.py::test_the_check_runs_after_the_hosts_wait`<br>`tests/test_lease.py::test_a_page_fetched_under_a_lost_claim_is_not_stored` |
-| G65 | A claim not renewed for 600 seconds, or whose holder's process is gone, may be taken by another crawler; the taker sends nothing for the request deadline (20 seconds at most), and a take-over adds one to the source's crash count unless the machine was suspended or off. Taking from a gone process at once holds only where every crawler sees the same process list. | `ninshubur/lease.py::Lease.claim`<br>`ninshubur/lease.py::Lease.take_dead` | `tests/test_lease.py::test_a_claim_of_a_dead_process_is_taken_and_counted`<br>`tests/test_lease.py::test_a_take_over_waits_out_the_request_deadline`<br>`tests/test_lease.py::test_a_suspend_is_not_a_crash` |
+| G65 | A claim not renewed for 600 seconds, or whose holder's process is gone, may be taken by another crawler; the taker sends nothing for the request deadline (20 seconds at most), and a take-over adds one to the source's crash count unless the machine was suspended or off. Taking from a gone process at once holds only where every crawler sees the same process list. | `ninshubur/lease.py::Lease.claim`<br>`ninshubur/lease.py::Lease._takeable`<br>`ninshubur/lease.py::machine_excuses` | `tests/test_lease.py::test_a_claim_of_a_dead_process_is_taken_and_counted`<br>`tests/test_lease.py::test_a_take_over_waits_out_the_request_deadline`<br>`tests/test_lease.py::test_a_suspend_is_not_a_crash`<br>`tests/test_lease.py::test_a_suspend_is_excused_when_each_side_of_it_is_inside_one_renewal_period`<br>`tests/test_lease.py::test_offline_excuses_nothing`<br>`tests/test_lease.py::test_a_changed_boot_time_excuses_whatever_the_delay_after_it`<br>`tests/test_lease.py::test_real_processes_taking_over_never_win_one_seen_token_twice` |
 | G66 | The decay, the explorer's hand-off inbox, the retention sweep, the suggestions rebuild, the sinks and the digests run only in the crawler that holds `lead`. | `ninshubur/schedule.py::Scheduler._daemon` | `tests/test_lease.py::test_only_the_lead_runs_the_once_only_jobs`<br>`tests/test_lease.py::test_a_dead_lead_is_replaced` |
 | G67 | A source whose claim ended in a crash three times in a row is stopped (`health: crash_loop`), and only `ninshubur sources review NAME --clear` reopens it. No timer or restart does. The other sources go on. | `ninshubur/lease.py::Lease.release`<br>`ninshubur/stopcodes.py` (row `crash_loop`, safety) | `tests/test_lease.py::test_three_crashes_stop_a_source_and_nothing_reopens_it`<br>`tests/test_stopcodes.py` (row present) |
 | G68 | `Retry-After` and the error breaker of a host are written to `explorer/pace.db`: a crawler waits for the slowest rule any process has set, and a host paused by one is paused for all. When the file cannot be used, a process keeps its own state and says so once. (Replaces the last paragraph under G45, "What stays with each process", and extends G10.) | `ninshubur/pace.py::SharedPace.note_retry_after`<br>`ninshubur/pace.py::SharedPace.note_error`<br>`ninshubur/fetch.py::HostGate.paused` | `tests/test_pace.py::test_a_retry_after_seen_by_one_crawler_holds_the_other`<br>`tests/test_pace.py::test_the_breaker_opens_for_every_process` |

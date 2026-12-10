@@ -4,6 +4,7 @@ The clock is held still and moved by hand, and "the heartbeats excuse this stret
 needs a heartbeat file, except the one that checks the default reads them. Two tests start real processes."""
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import stat
@@ -596,6 +597,109 @@ def test_a_taker_that_reads_a_row_renewed_in_between_loses(tmp_path):
     assert b.claim(NAME, DEADLINE) is None
     assert renewals == [True]
     assert row(tmp_path)["holder"] == "ninshubur@1" and row(tmp_path)["crashes"] == 0
+
+
+def test_real_processes_taking_over_never_win_one_seen_token_twice(tmp_path):
+    """Four Python processes claim one name 150 times each, with the expiry set to 0 so that every claim is a take-over of
+    the last one, with no release. Each logs the token it minted and the token each of its take-overs replaced. What must
+    never happen: two take-overs replacing one token, a take-over replacing a token nobody minted, or a row that does not
+    end holding the one token nobody replaced. Who wins is not asserted."""
+    code = ("import json, sys, time\n"
+            "from ninshubur import lease as L\n"
+            "L.EXPIRES_S = 0.0\n"
+            "real, seen = L._one, []\n"
+            "def one(conn, sql, args):\n"
+            "    out = real(conn, sql, args)\n"
+            "    if sql == L._TAKE and out is not None:\n"
+            "        seen.append(args['seen_tok'])\n"
+            "    return out\n"
+            "L._one = one\n"
+            "lease = L.Lease(sys.argv[1], 'ninshubur@' + sys.argv[2], time.time, alive=lambda p: True, excused=lambda a, b: True)\n"
+            "minted, took = [], 0\n"
+            "for _ in range(150):\n"
+            "    claim = lease.claim('source:alpha', 20.0)\n"
+            "    if claim is not None:\n"
+            "        minted.append(claim.token)\n"
+            "        took += claim.took_over\n"
+            "print(json.dumps({'minted': minted, 'seen': seen, 'took': took}), flush=True)\n")
+    env = {**os.environ, "PYTHONPATH": str(ROOT)}
+    path = lease_path(tmp_path)
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(path), str(i)], stdout=subprocess.PIPE, text=True, env=env, cwd=ROOT)
+             for i in (1, 2, 3, 4)]
+    outs = [p.communicate(timeout=300)[0] for p in procs]
+    assert all(p.returncode == 0 for p in procs), outs
+    results = [json.loads(o) for o in outs]
+    minted = [t for r in results for t in r["minted"]]
+    seen = [t for r in results for t in r["seen"]]
+    assert len(seen) == len(set(seen)), "a token was taken from twice"
+    assert len(minted) == len(set(minted))
+    assert set(seen) <= set(minted), "a take-over replaced a token nobody minted"
+    assert sum(r["took"] for r in results) == len(seen), "every take-over a process saw is one it was told it won"
+    assert len(seen) >= 20, "take-overs did happen (otherwise the test proves nothing)"
+    assert set(minted) - set(seen) == {row(tmp_path)["token"]}, "one token is left, and it is the row's"
+    assert row(tmp_path)["crashes"] == 0
+
+
+@pytest.mark.parametrize(("reclaims", "wins"), [(0, True), (1, True), (2, False)])
+def test_a_row_freed_between_the_statements_gets_the_claim_statement_again(tmp_path, monkeypatch, reclaims, wins):
+    """The taker's claim statement finds the name held; before it reads the row the holder releases it. It looks again, up to
+    three times in all. If the row is claimed anew after each read, the third look ends with no claim and nothing written."""
+    from ninshubur import lease as lease_module
+    clock = Clock()
+    owner = crawler(tmp_path, clock, "ninshubur@1")
+    taker = crawler(tmp_path, clock, "ninshubur@2")
+    state = {"claim": owner.claim(NAME, DEADLINE), "reads": 0}
+    real = lease_module._one
+
+    def one(conn, sql, args):
+        if sql.startswith("SELECT holder"):
+            assert owner.release(state["claim"], "ok").done  # freed just before the taker reads it
+        out = real(conn, sql, args)
+        if sql.startswith("SELECT holder"):
+            state["reads"] += 1
+            if state["reads"] <= reclaims:
+                state["claim"] = owner.claim(NAME, DEADLINE)  # and held again before its next claim statement
+        return out
+
+    monkeypatch.setattr(lease_module, "_one", one)
+    got = taker.claim(NAME, DEADLINE)
+    monkeypatch.undo()
+    assert state["reads"] == reclaims + 1
+    if wins:
+        assert got is not None and not got.took_over and got.crashes == 0
+        assert row(tmp_path)["holder"] == "ninshubur@2" and row(tmp_path)["token"] == got.token
+    else:
+        assert got is None and row(tmp_path)["holder"] != "ninshubur@2"
+    assert row(tmp_path)["crashes"] == 0
+
+
+def test_a_write_lock_held_longer_than_the_busy_limit_raises_and_changes_nothing(tmp_path, monkeypatch):
+    from ninshubur import lease as lease_module
+    monkeypatch.setattr(lease_module, "BUSY_S", 0.2)
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    ca = a.claim(NAME, DEADLINE)
+    clock.t += EXPIRES_S + 1
+    before = row(tmp_path)
+    blocker = sqlite3.connect(lease_path(tmp_path), isolation_level=None)
+    try:
+        blocker.execute("BEGIN IMMEDIATE")  # another connection holds the write lock and does not let go
+        with pytest.raises(LeaseUnavailable):
+            b.claim(NAME, DEADLINE)
+        with pytest.raises(LeaseUnavailable):
+            b.claim("source:beta", DEADLINE)
+        with pytest.raises(LeaseUnavailable):
+            a.renew(ca)
+        with pytest.raises(LeaseUnavailable):
+            a.release(ca, "ok")
+        with pytest.raises(LeaseUnavailable):
+            a.clear(NAME)
+        assert row(tmp_path) == before and row(tmp_path, "source:beta") is None
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+    cb = b.claim(NAME, DEADLINE)
+    assert cb is not None and cb.took_over, "the lock let go: the same claim works"
 
 
 def test_a_replacement_for_the_excuse_that_fails_counts_the_crash(tmp_path):
