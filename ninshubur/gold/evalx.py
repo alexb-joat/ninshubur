@@ -52,18 +52,19 @@ def evaluate(pairs: list[dict], folder: Path) -> dict:
         hits = extract(path.read_bytes(), FIELDS[src])
         for f in FIELDS[src]:
             h = hits[f.name]
-            api = str(p["api"].get(f.name, "") or "")
+            api = A.api_value(p["api"].get(f.name, ""))
             st = stats.setdefault((src, f.name), {"n": 0, "k": 0, "with_api": 0, "k_with_api": 0, "found": 0})
-            agree = A.normalise(f.kind, h.value) == A.normalise(f.kind, api)
+            agree = A.agrees(f.kind, h.value, api)
             st["n"] += 1
             st["k"] += agree
             st["found"] += bool(h.value)
-            if api.strip():
+            if A.is_present(api):
                 st["with_api"] += 1
                 st["k_with_api"] += agree
             if not agree:
                 disagreements.append({"source": src, "id": p["id"], "url": p["url"], "field": f.name, "via": h.via or "-",
-                                      "page_answer": h.value or "(nothing found)", "api": api or "(none)"})
+                                      "page_answer": h.value or "(nothing found)",
+                                      "api": A.show(api) if A.is_present(api) else "(none)"})
     seen = set(loaded) | set(not_loaded)
     for src in FIELDS:
         if src in seen:

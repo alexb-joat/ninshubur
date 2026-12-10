@@ -16,8 +16,10 @@ is learnt once and used for every record of that site; within a source the order
 record key, so the same seed gives the same sheet anywhere.
 
 The score. ``read_answers`` reads the exported CSV; ``score`` compares each answer with the frozen API value after
-``normalise`` (case, spacing, punctuation at the ends, date forms, digits, the order of a list), per source and field: agreement with a Wilson
-95% interval, the number marked "not on the page", and every disagreement listed for a look.
+``normalise`` (case, spacing, punctuation at the ends, date forms, thousands separators in a number, the order of a list typed
+in one box), per source and field: agreement with a Wilson 95% interval, the number marked "not on the page", and every
+disagreement listed for a look. A number is compared as written ("1.5" is not "15", "03000000" is not "3000000", "n/a" is not
+empty), a date is compared whole, and a list value in the sample (a JSON list) is compared item by item in the API's order.
 """
 from __future__ import annotations
 
@@ -58,7 +60,7 @@ class Record:
     id: str
     url: str
     frozen_at: str
-    api: dict = field(default_factory=dict, compare=False, hash=False)
+    api: dict = field(default_factory=dict, compare=False, hash=False)   # field -> text, or a tuple of texts for a list value
 
     @property
     def key(self) -> str:
@@ -66,6 +68,24 @@ class Record:
 
 
 # ---------------------------------------------------------------------------------------------------------------- sample
+
+def api_value(v: object) -> str | tuple[str, ...]:
+    """One API value as the sample keeps it: text, or for a JSON list the items as text, in the order the API gave them
+    (never the list's own ``str()``, which could not agree with anything a person types)."""
+    if v is None:
+        return ""
+    if isinstance(v, (list, tuple)):
+        return tuple("" if x is None else str(x) for x in v)
+    return str(v)
+
+
+def is_present(v: str | tuple[str, ...] | list[str]) -> bool:
+    return any(x.strip() for x in v) if isinstance(v, (list, tuple)) else bool(v.strip())
+
+
+def show(v: str | tuple[str, ...] | list[str]) -> str:
+    return " | ".join(v) if isinstance(v, (list, tuple)) else v
+
 
 def read_sample(path: Path) -> list[Record]:
     out: list[Record] = []
@@ -85,7 +105,7 @@ def read_sample(path: Path) -> list[Record]:
         if not str(d["url"]).startswith("https://"):
             raise ValueError(f"{path}:{i}: url must be https, got {str(d['url'])[:80]!r}")
         r = Record(str(d["source"]), str(d["id"]), str(d["url"]), str(d["frozen_at"]),
-                   {str(k): ("" if v is None else str(v)) for k, v in dict(d["api"]).items()})
+                   {str(k): api_value(v) for k, v in dict(d["api"]).items()})
         if r.key in seen:
             raise ValueError(f"{path}:{i}: {r.key} appears twice")
         seen.add(r.key)
@@ -175,7 +195,9 @@ _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun",
 
 def _date(s: str) -> str:
     s = s.strip()
-    m = re.match(r"^(\d{4})-(\d{2})(?:-(\d{2}))?", s)                       # 2024-12-03, 2024-12-03T10:00:00Z, 2024-12
+    # 2024-12-03, 2024-12, or a whole timestamp (2024-12-03T10:00:00Z: the sheet asks for the date, an API gives the moment).
+    # The whole value must be that: "2024-12-03 and 2025-01-01" or "2024-12-03 (revised)" is not the date 2024-12-03.
+    m = re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?)?", s)
     if m:
         return "-".join(x for x in m.groups() if x)
     m = re.match(r"^(?:[A-Za-z]{3,9},?\s+)?(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$", s)   # (Tue,) 3 Dec(ember) 2024
@@ -202,16 +224,43 @@ def _text(s: str) -> str:
     return _EDGE.sub("", s)
 
 
+_ITEM_SPLIT = re.compile(r"[|;\n]|\s+and\s+|\s+&\s+")          # between the items of a list typed in one box
+_LIST_SPLIT = re.compile(r"[|;/\n]|\s+and\s+|\s+&\s+")          # the same, and "/" for a field that is a list of places
+# A number as written, with thousands separators the sources use (a comma or a space between groups of three digits) taken
+# out: "1,250" and "1 250" are 1250. A decimal point stays ("1.5" is not "15"), so do the leading zeros of a code
+# ("03000000" is not "3000000"), and so does any word ("n/a" is not nothing).
+_THOUSANDS = re.compile(r"[+-]?\d{1,3}(?:[ ,]\d{3})+(?:\.\d+)?")
+
+
+def _number(s: str) -> str:
+    t = unicodedata.normalize("NFKC", s).strip()
+    return re.sub(r"[ ,]", "", t) if _THOUSANDS.fullmatch(t) else t
+
+
+def _list_items(s: str) -> list[str]:
+    return [x for x in (_text(p) for p in _LIST_SPLIT.split(s)) if x]
+
+
 def normalise(kind: str, s: str) -> str:
     if kind == "date":
         return _date(s)
-    if kind == "list":   # several places: order and separator don't matter ("A | B" == "B; A")
-        parts = (_text(x) for x in re.split(r"[|;/\n]|\s+and\s+|\s+&\s+", s))
-        return "|".join(sorted({x for x in parts if x}))
+    if kind == "list":   # several places typed in one box: order and separator don't matter ("A | B" == "B; A")
+        return "|".join(sorted(set(_list_items(s))))
     if kind == "number":
-        digits = re.sub(r"[^\d]", "", s)
-        return str(int(digits)) if digits else ""
+        return _number(s)
     return _text(s)
+
+
+def agrees(kind: str, page: str, api: str | tuple[str, ...] | list[str]) -> bool:
+    """Whether what the page shows is the API value. A text value is compared after ``normalise``. A list value (the API gave
+    a JSON list) is compared item by item, in the order the API gave it: the page's answer, split into items, must be the
+    same items in the same order."""
+    if not isinstance(api, (list, tuple)):
+        return normalise(kind, page) == normalise(kind, api)
+    if kind == "list":
+        return _list_items(page) == [y for i in api for y in _list_items(i)]
+    got = [x for x in (normalise(kind, p) for p in _ITEM_SPLIT.split(page)) if x]      # one box, several items typed in it
+    return got == [x for x in (normalise(kind, i) for i in api) if x]
 
 
 # ----------------------------------------------------------------------------------------------------------------- score
@@ -239,13 +288,14 @@ def score(records: list[Record], fields: dict[str, tuple[Field, ...]], answers: 
                 else:
                     continue
                 n += 1
-                if not api.strip():
+                if not is_present(api):
                     api_empty += 1
-                if normalise(f.kind, page) == normalise(f.kind, api):
+                if agrees(f.kind, page, api):
                     k += 1
                 else:
                     out["disagreements"].append({"source": src, "id": r.id, "url": r.url, "field": f.name,
-                                                 "page": page if page else "(not on the page)", "api": api or "(none)"})
+                                                 "page": page if page else "(not on the page)",
+                                                 "api": show(api) if is_present(api) else "(none)"})
             row = {"source": src, "field": f.name, "n": n, "agree": k, "not_shown": not_shown, "api_empty": api_empty}
             if n:
                 lo, hi = wilson(k, n)

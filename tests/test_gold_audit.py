@@ -110,6 +110,93 @@ def test_normalise_keeps_real_differences():
     assert A.normalise("list", "London | Paris") != A.normalise("list", "London")
 
 
+@pytest.mark.parametrize("a,b", [
+    ("1.5", "15"),                  # a decimal point is not a separator
+    ("1,5", "15"),                  # a comma that is not between groups of three digits is not a thousands separator
+    ("03000000", "3000000"),        # the leading zero of a code is part of it
+    ("1.250", "1250"),
+    ("12", "12 versions"),
+    ("n/a", ""),                    # words are not nothing
+    ("none", ""),
+    ("1,25", "125"),
+])
+def test_numbers_are_compared_as_written(a, b):
+    assert A.normalise("number", a) != A.normalise("number", b)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("1,250", "1250"), ("1 250", "1,250"), ("1 250", "1250"), ("  12  ", "12"), ("12,345,678", "12 345 678"),
+    ("1,250.5", "1250.5"),
+])
+def test_a_thousands_separator_is_not_a_difference(a, b):
+    assert A.normalise("number", a) == A.normalise("number", b)
+
+
+@pytest.mark.parametrize("a,b", [
+    ("2024", "2024-12-03"),                         # a year is not a day
+    ("2024-12-03 and 2025-01-01", "2024-12-03"),
+    ("2024-12-03 (revised)", "2024-12-03"),
+    ("2024-12-03abc", "2024-12-03"),
+    ("2024-12-03T10:00:00Z and more", "2024-12-03"),
+])
+def test_a_date_is_compared_whole_not_by_its_first_ten_characters(a, b):
+    assert A.normalise("date", a) != A.normalise("date", b)
+
+
+def test_a_whole_timestamp_is_still_its_date():
+    for stamp in ("2024-12-03T10:00:00Z", "2024-12-03 10:00", "2024-12-03T10:00:00.250+01:00", "2024-12-03T10:00:00+0100"):
+        assert A.normalise("date", stamp) == "2024-12-03", stamp
+
+
+def test_a_typed_n_a_is_not_an_empty_api_value_but_the_sheets_own_mark_is(tmp_path):
+    rs = [A.Record("alpha", "a1", "https://e.org/1", "t", {"count": "", "status": ""})]
+    sid = A.sheet_id(rs, 1)
+    p = tmp_path / "a.csv"
+    _csv(p, sid, [(1, "alpha", "a1", "count", "n/a", "", "x"), (1, "alpha", "a1", "status", "n/a", "", "x")])
+    s = A.score(rs, FIELDS, A.read_answers(p, sid))
+    by = {(r["source"], r["field"]): r for r in s["fields"]}
+    assert by["alpha", "count"]["agree"] == 0 and by["alpha", "status"]["agree"] == 0
+    assert {d["field"] for d in s["disagreements"]} == {"count", "status"}
+    _csv(p, sid, [(1, "alpha", "a1", "count", "", "not_shown", "x"), (1, "alpha", "a1", "status", "", "not_shown", "x")])
+    s2 = A.score(rs, FIELDS, A.read_answers(p, sid))
+    assert s2["disagreements"] == [] and {r["field"]: r["agree"] for r in s2["fields"] if r["source"] == "alpha"}["count"] == 1
+
+
+def test_a_list_value_in_a_sample_is_kept_as_its_items_in_order(tmp_path):
+    p = tmp_path / "sample.jsonl"
+    p.write_text(json.dumps({"v": 1, "source": "beta", "id": "b1", "url": "https://e.org/1", "frozen_at": "t",
+                             "api": {"place": ["Seattle, WA", None, "Remote"], "n": 3}}) + "\n")
+    (r,) = A.read_sample(p)
+    assert r.api == {"place": ("Seattle, WA", "", "Remote"), "n": "3"}
+    A.write_sample(p, [r])
+    assert json.loads(p.read_text())["api"]["place"] == ["Seattle, WA", "", "Remote"]      # written back as a list
+    assert A.read_sample(p)[0].api == r.api
+
+
+def test_a_list_value_compares_item_by_item_with_the_order_kept():
+    api = ("Seattle, WA", "Remote")
+    assert A.agrees("list", "Seattle, WA | Remote", api)
+    assert A.agrees("list", "Seattle, WA; Remote", api) and A.agrees("list", "seattle, wa and remote", api)
+    assert not A.agrees("list", "Remote | Seattle, WA", api)             # the API's order is part of the value
+    assert not A.agrees("list", "Seattle, WA", api) and not A.agrees("list", "Seattle, WA | Remote | Paris", api)
+    assert not A.agrees("list", "['Seattle, WA', 'Remote']", api)
+    assert A.agrees("text", "Remote", ("Remote",)) and not A.agrees("text", "Remote", ("Remote", "Paris"))
+    assert A.agrees("list", "", ()) and A.agrees("list", "", ("",))
+    assert A.agrees("list", "AC/DC | Remote", ("AC/DC", "Remote"))          # an item with a separator in it splits the same way
+    assert A.agrees("list", "London | Paris", "Paris; London")               # a text value keeps the old rule: order does not matter
+
+
+def test_a_sample_with_a_list_value_scores_and_lists_the_disagreement_readably():
+    rs = [A.Record("beta", "b1", "https://e.org/1", "t", {"place": ("Seattle, WA", "Remote")}),
+          A.Record("beta", "b2", "https://e.org/2", "t", {"place": ("Lyon", "Lille")})]
+    sid = A.sheet_id(rs, 1)
+    answers = {("beta", "b1", "place"): A.Answer("Seattle, WA | Remote", ""), ("beta", "b2", "place"): A.Answer("Lille | Lyon", "")}
+    s = A.score(rs, FIELDS, answers)
+    row = next(r for r in s["fields"] if r["field"] == "place")
+    assert row["n"] == 2 and row["agree"] == 1 and row["api_empty"] == 0
+    assert s["disagreements"][0]["api"] == "Lyon | Lille" and sid
+
+
 def _csv(path, sheet, rows):
     with open(path, "w", newline="") as fh:
         w = csv.writer(fh)
