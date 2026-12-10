@@ -297,3 +297,18 @@ def test_a_crawl_with_no_progress_for_five_periods_loses_those_periods_with_thei
     rep = _uptime_of(home)
     assert rep.why_lost.get("crawl_stalled") == 5
     assert rep.streams["daemon"].lost == 5
+
+
+def test_a_crawl_counts_its_first_beat_from_the_previous_beat_not_from_its_own_start():
+    """The tick's sleep is one period; what the tick does before the crawl comes on top. Counted from the crawl's start,
+    3 s of that (a slow DNS answer) put the first beat 45 s after the previous one, and uptime called a working cycle lost."""
+    from ninshubur.schedule import FIRST_CRAWL_BEAT, first_crawl_beat_wait
+    assert FIRST_CRAWL_BEAT == 0.4
+    assert first_crawl_beat_wait(30, None) == 12     # the daemon's first tick: no beat before it
+    assert first_crawl_beat_wait(30, 30) == 12       # the crawl began right after the sleep
+    assert first_crawl_beat_wait(30, 33) == 9        # 3 s of work before the crawl come off the wait
+    assert first_crawl_beat_wait(30, 42) == 0        # and from 12 s on the first beat is at once
+    assert first_crawl_beat_wait(30, 300) == 0
+    assert first_crawl_beat_wait(30, 5) == 12        # never longer than the share of a tick
+    for since in (30, 31.5, 36, 41.9):               # so the two beats are 1.4 periods apart, under the 1.5 that is lost
+        assert since + first_crawl_beat_wait(30, since) == pytest.approx(42)
