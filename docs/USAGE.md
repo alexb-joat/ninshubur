@@ -185,6 +185,16 @@ ninshubur sources add acme-ashby --adapter ashby --param 'boards=[acme]' --tier 
 Only 401 or 403 can be recorded, only that exact answer is let through, and only for that source. The exception
 is written to `logs/policy.jsonl` (`robots_reviewed_exception`) and named in H2 of `sources test`.
 
+A site can also disallow its API paths for every crawler in robots.txt while its written terms invite programs to use
+that API. If you have read those terms and they say so, record up to three path prefixes and the https URL of the
+terms: `--robots-reviewed-path /api --robots-reviewed-terms-url <the terms page>` (repeat the first flag for a second or
+third prefix; one without the other is refused). Ninshubur then requests a path under a prefix (`/api` covers `/api/query`,
+not `/apiary`) only on the adapter's own hosts, only when robots.txt answered 200 and the rule that disallows the path
+is in its `*` group, and never when a group names Ninshubur. A redirect target must meet the same conditions. Each use is
+written to `logs/policy.jsonl` (`robots_reviewed_path_exception`, with the prefix and the terms URL), H2 of `sources test`
+says "allowed by a reviewed exception" with both, and `ninshubur sources` lists it. No shipped source uses it; there is a
+commented example in `config.example.yaml`.
+
 A Lever site (`jobs.lever.co/<site>`) needs no extra flag: `api.lever.co` serves a robots.txt that allows every
 path and asks for one second between requests, which the fetcher keeps.
 
@@ -1073,6 +1083,7 @@ exports are.
 | "has no current admission record" | `ninshubur sources test NAME` (or `sources test --all`); a changed trust block needs a new test |
 | a source shows `review_overdue` | update `reviewed_at` in its trust block after re-checking its terms |
 | refused with `robots.txt on <host> answers 401` | the host hides robots.txt behind a login; after reading its terms, set `robots_reviewed_status` in the source's trust block (section 6) |
+| refused with `robots.txt on <host> disallows <path>; if you have read the site's terms ...` | the site disallows that path for every crawler; only if its terms invite programs to use it, record `robots_reviewed_paths` and `robots_reviewed_terms_url` in the source's trust block (section 6). The line is not shown when robots.txt names Ninshubur or the host is not one of the adapter's own |
 | a source shows `broken` | it answered 401/403/404/410 five times in a row; the URL or the service changed, or the site said no |
 | nothing fetched | `ninshubur run --force`; check `~/.ninshubur/logs/fetch.jsonl`, where a network error carries its reason in `detail` |
 | something was refused | `~/.ninshubur/logs/policy.jsonl` has the reason and the rule |

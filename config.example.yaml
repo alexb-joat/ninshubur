@@ -199,6 +199,13 @@ sources:
   #     # Only 401 or 403 can be recorded; a real robots.txt, a 5xx or a network error are judged as usual.
   #     # It covers the adapter's own fixed hosts only, never a host handed over at run time (event sites).
   #     robots_reviewed_status: 401
+  #     # A different case: robots.txt disallows an API path for every crawler, and the site's written terms invite
+  #     # programs to use that API. After you have read those terms, record up to 3 path prefixes (never a bare /) and
+  #     # the https URL of the terms page; fill in the URL yourself. Honoured on the adapter's own hosts only, only when
+  #     # robots.txt answered 200 with the rule under `*`, and never against a group that names Ninshubur. Each use is
+  #     # logged. No shipped source uses it.
+  #     # robots_reviewed_paths: [/api]
+  #     # robots_reviewed_terms_url: <https URL of the terms page that invites this use>
   #     reviewed_by: alex
   #     reviewed_at: 2026-11-13
   #     review_every_days: 180
