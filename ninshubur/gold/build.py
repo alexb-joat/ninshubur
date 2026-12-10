@@ -224,7 +224,7 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
     ``app`` holds the live config and database: a source's pages are asked for only through an admitted source of the page
     adapter for its host (``admit.find``); with none, nothing is sent for that source and its summary says what to run."""
     out = Path(out)
-    if (why := pages.pinned(app.home, out)) is not None:    # also checked by the command, before it asks anything
+    if (why := pages.pinned(app.home, out) or pages.pages_folder_problem(out)) is not None:    # also checked by the command
         raise ValueError(why)
     out = pages.make_private_dirs(app.home, out)
     pairs_file = out / "pairs.jsonl"
@@ -335,7 +335,7 @@ def cmd_build(args, app) -> int:
         print(f"gold build: {e}", file=sys.stderr)
         return 2
     out = Path(args.out) if args.out else Path(args.sample).resolve().parent
-    if (why := pages.pinned(app.home, out)) is not None:      # before anything is read from or sent to anyone
+    if (why := pages.pinned(app.home, out) or pages.pages_folder_problem(out)) is not None:   # before anything is read or sent
         print(f"refused: {why}", file=sys.stderr)
         return 2
     only = set(args.only) if args.only else None

@@ -57,6 +57,18 @@ def pinned(home: Path, out: Path) -> str | None:
         return f"{where}, but that folder is a link to {gold}: replace it with a plain folder, then run it again"
     if target != want and want not in target.parents:
         return f"{where}, and {out} resolves to {target}. Use --out {want / 'NAME'}, or move the sample into that folder"
+    if PAGES in target.relative_to(want).parts:
+        return (f"{where}, and each run keeps its pages in a folder called {PAGES!r}, so no folder of the path to a run may "
+                f"have that name ({target}). Rename it: use --out {want / 'NAME'}, or move the sample into a folder with another name")
+    return None
+
+
+def pages_folder_problem(out: Path) -> str | None:
+    """The refusal when ``<out>/pages`` is a link (a write would follow it out of the gold folder), else None."""
+    d = Path(out) / PAGES
+    if d.is_symlink():
+        return (f"{d} is a link, and pages would be written through it to wherever it leads: remove the link (or replace it "
+                f"with a plain folder), then run it again")
     return None
 
 
@@ -73,15 +85,24 @@ def make_private_dirs(home: Path, out: Path) -> Path:
 
 
 def write_private(path: Path, data: bytes | str) -> None:
-    """Write a file readable by this user only, through a temporary file renamed over the target."""
+    """Write a file readable by this user only, through a temporary file renamed over the target. The temporary file is made
+    with mode 0600 from the start, as a new file (a link or file left at that name is removed first, never written through),
+    and is removed when the write fails."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     if isinstance(data, str):
-        tmp.write_text(data, encoding="utf-8")
-    else:
-        tmp.write_bytes(data)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, path)
+        data = data.encode("utf-8")
+    tmp.unlink(missing_ok=True)       # a link removes the link, not what it leads to; the one writer here is this process
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(tmp, flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        os.chmod(tmp, 0o600)          # Windows ignores the mode above
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 # ------------------------------------------------------------------------------------------------------ pairs and pages
@@ -113,6 +134,8 @@ def snapshot_path(out: Path, sha: str) -> Path:
 
 def store(out: Path, body: bytes) -> str:
     """Save one page by its hash (0600, in a 0700 folder). The caller has checked ``pinned``."""
+    if (why := pages_folder_problem(out)) is not None:
+        raise ValueError(why)
     sha = hashlib.sha256(body).hexdigest()
     p = snapshot_path(out, sha)
     if not p.exists():
@@ -140,20 +163,38 @@ def runs(home: Path) -> list[Path]:
     found: list[Path] = []
     if gold.is_symlink() or not gold.is_dir():
         return found
-    for root, dirs, files in os.walk(gold, followlinks=False):
-        if Path(root).name == PAGES:
-            dirs[:] = []
-            continue
+    for root, dirs, files in os.walk(gold, followlinks=False):      # a folder called pages is walked too (older versions, by hand)
         if PAGES in dirs or PAIRS in files:
             found.append(Path(root))
     return sorted(found)
 
 
+# Files a run keeps beside its pages. One of them inside a pages folder (an ``--out`` that was itself called pages, made by an
+# older version) is the run's file, not a page: it is never swept or deleted as one.
+_RUN_FILES = {PAIRS, "build-summary.jsonl", "eval-extract-disagreements.jsonl"}
+_PAGE_MAX_READ = 64 * 1024 * 1024    # a file bigger than this in a pages folder is not read for a name (counted unreadable)
+
+
+def _is_run_file(name: str) -> bool:
+    return name.removesuffix(".tmp") in _RUN_FILES
+
+
 def page_files(run: Path) -> list[Path]:
+    """Every regular file, at any depth, under the run's ``pages`` folder (a link is neither followed nor listed), except the
+    files of a run of its own that sits inside it: a folder there with a pairs file owns its own ``pages`` folder."""
     d = Path(run) / PAGES
     if d.is_symlink() or not d.is_dir():
         return []
-    return sorted(p for p in d.glob("*.html") if p.is_file() and not p.is_symlink())
+    found: list[Path] = []
+    for root, dirs, files in os.walk(d, followlinks=False):
+        if PAIRS in files:
+            dirs[:] = [x for x in dirs if x != PAGES]
+        found += [p for p in (Path(root) / f for f in files) if not _is_run_file(p.name) and p.is_file() and not p.is_symlink()]
+    return sorted(found)
+
+
+def _sha_of(p: Path) -> str:
+    return p.name.split(".", 1)[0]
 
 
 def _pairs_of(run: Path) -> list[dict] | None:
@@ -206,22 +247,23 @@ def count_showing(home: Path, rx: re.Pattern[str] | None) -> int:
     for run in runs(home):
         for p in page_files(run):
             try:
-                n += shows(rx, p.read_bytes())
+                n += p.stat().st_size <= _PAGE_MAX_READ and shows(rx, p.read_bytes())
             except OSError:
                 continue
     return n
 
 
-def _remove(run: Path, gone: dict[str, Path], by: str) -> int:
-    """Delete the page files ``gone`` (sha -> file) and mark the run's pair lines that name them. Returns pairs marked."""
-    for p in gone.values():
+def _remove(run: Path, gone: list[Path], by: str) -> int:
+    """Delete the page files ``gone`` and mark the run's pair lines that name them. Returns pairs marked."""
+    for p in gone:
         p.unlink(missing_ok=True)
     rows = _pairs_of(run)
     if rows is None:
         return 0
+    shas = {_sha_of(p) for p in gone}
     n = 0
     for r in rows:
-        if r.get("sha256") in gone:
+        if r.get("sha256") in shas:
             mark_removed(r, by)
             n += 1
     if n:
@@ -236,11 +278,13 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
     if rx is None:
         return done
     for run in runs(home):
-        gone: dict[str, Path] = {}
+        gone: list[Path] = []
         for p in page_files(run):
             try:
-                if shows(rx, p.read_bytes()):
-                    gone[p.stem] = p
+                if p.stat().st_size > _PAGE_MAX_READ:
+                    done["unreadable"] += 1
+                elif shows(rx, p.read_bytes()):
+                    gone.append(p)
             except OSError:
                 done["unreadable"] += 1
         done["pages"] += len(gone)
@@ -260,12 +304,12 @@ def sweep(home: Path, days: int, now: float) -> int:
             ts = _since(r.get("fetched_at"))
             if r.get("sha256") and ts is not None:
                 first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
-        gone: dict[str, Path] = {}
+        gone: list[Path] = []
         for p in page_files(run):
             try:
-                ts = first.get(p.stem)
+                ts = first.get(_sha_of(p))
                 if (ts if ts is not None else p.stat().st_mtime) < cutoff:
-                    gone[p.stem] = p
+                    gone.append(p)
             except OSError:
                 continue
         deleted += len(gone)
