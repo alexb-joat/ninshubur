@@ -1104,6 +1104,6 @@ host is not in an adapter's allowlist it never appears there, because it was nev
 ## What it will not do
 
 Log into anything, solve CAPTCHAs, bypass paywalls, use proxies, scrape LinkedIn, Facebook, X
-or Reddit, follow links found inside content, store a raw page, send person data to a cloud
+or Reddit, follow links found inside content, store a raw page (outside the evaluation pages `gold build` saves, section 8g), send person data to a cloud
 model, or push anything anywhere without a human accepting it first. These are tested
 invariants, not settings.

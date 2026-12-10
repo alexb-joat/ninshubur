@@ -38,8 +38,17 @@ def try_block() -> list[str]:
 
 def test_the_pitch_names_the_four_policies_in_one_line():
     pitch = next(x for x in FIRST.splitlines() if x.startswith("**A general, policy-first crawler"))
-    for words in ("allowlisted sources", "trust tiers", "declared fields only", "raw pages never stored", "hostile input quarantined"):
+    for words in ("allowlisted sources", "trust tiers", "declared fields only", "raw pages never stored by a crawl", "hostile input quarantined"):
         assert words in pitch, words
+
+
+def test_the_readme_names_the_one_command_that_keeps_pages():
+    """The pitch says a crawl stores no raw page; `gold build` does keep pages, so the README has to say so itself,
+    with where they sit, for how long, and that `forget` reaches them."""
+    line = next(x for x in README.splitlines() if "`ninshubur gold build`" in x)
+    for words in ("only under `gold/`", "at most 90 days", "`ninshubur forget NAME`", "section 8g"):
+        assert words in line, words
+    assert "raw pages never stored," not in README and "Raw bodies never touch disk" not in README
 
 
 def test_every_number_in_the_measured_result_is_the_case_studys_own():
