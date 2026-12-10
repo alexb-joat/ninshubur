@@ -306,3 +306,35 @@ def test_a_source_broken_by_follow_up_pages_says_why_in_status_the_page_and_heal
     assert next(r for r in page["sources"] if r["name"] == "forum")["reason"] == line
     h = health.check(home, rig.env.clock.now())
     assert h.state == "degraded" and [r.code for r in h.why] == ["address_gone"] and line in h.why[0].text
+
+
+# -- the two mutations that once passed every test ------------------------------------------------------------------
+@pytest.mark.parametrize("other", [500, 502, 429, 503, 400, 418])
+def test_an_answer_that_is_neither_good_nor_a_refusal_does_not_end_a_streak(home, other):
+    """Mutation "any other status ends a streak": 404 three times, then ``other`` three times (no 200, no 304), then 404
+    twice more. The streak never ended, so the fifth 404 makes the address gone."""
+    rig = Rig(home, 2)
+    rig.mode["board01"] = 404
+    for _ in range(3):
+        rig.go()
+    rig.mode["board01"] = other
+    for _ in range(3):
+        assert "board01" in rig.go()[1]
+    streak = json.loads(rig.row["state"])["addresses"]["streaks"]
+    assert next(iter(streak.values()))["n"] == 3
+    rig.mode["board01"] = 404
+    rig.go()
+    assert "board01" in rig.go()[1]  # the fifth 404
+    assert "board01" not in rig.go()[1]  # gone
+
+
+def test_a_content_finding_on_one_address_backs_the_source_off_though_another_answered_well(home):
+    """Mutation "content findings cancelled too": a 200 that holds a binary file is a finding, not an address's own
+    refusal, so the source backs off as it did before the per-address rule."""
+    rig = Rig(home, 3)
+    rig.mode["board02"] = "binary"
+    report, _ = rig.go()
+    assert report.errors == 1 and report.changed == 2
+    assert rig.row["fail_count"] == 1 and rig.row["interval_s"] == 2 * rig.row["base_interval_s"]
+    rig.go()
+    assert rig.row["fail_count"] == 2

@@ -23,7 +23,8 @@ DAY = 86400
 
 class Rig:
     """A source of ``n`` addresses on one host. ``mode[address]`` is what the host answers for it: "ok" (a new page each run),
-    "same" (a page that never changes: 304 after the first), a status number, or "down" (the connection fails)."""
+    "same" (a page that never changes: 304 after the first), a status number,
+    "binary" (a 200 holding a binary file: a content finding), or "down" (the connection fails)."""
 
     def __init__(self, home, n: int = 24, *, names: list[str] | None = None):
         self.home = home
@@ -48,6 +49,8 @@ class Rig:
             how = self.mode[board]
             if how == "down":
                 raise httpx.ConnectError("[Errno 111] Connection refused")
+            if how == "binary":  # a 200 whose body starts with a binary magic number: a content finding (``binary_magic``)
+                return httpx.Response(200, content=b"%PDF-1.4 not json", headers={"Content-Type": "application/json"})
             if isinstance(how, int):
                 return httpx.Response(how, content=b"no", headers={"Content-Type": "text/plain"})
             n = 1 if how == "same" else self.runs
