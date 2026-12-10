@@ -363,6 +363,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         from .gold import pages
         gone = pages.remove_showing(home, _name_re(t.names))
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
+        done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
     _flush(conn)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})

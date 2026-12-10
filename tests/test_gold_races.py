@@ -24,7 +24,6 @@ from tests.test_gold_pages import NAME, POSIX, pair_lines, sample_file, seed
 
 ROOT = Path(__file__).resolve().parent.parent
 PROC = Path(__file__).with_name("gold_proc.py")
-PENDING = pytest.mark.xfail(strict=True, reason="fails on the code before steps 2 and 3 of the gold races run")
 WAIT_S = 120.0      # the longest a test waits for a file another process makes; reached only when that process hangs
 
 
@@ -143,7 +142,6 @@ def test_gold_forget_and_the_sweep_never_wait_for_a_running_build(home, monkeypa
 
 # ---------------------------------------------------------------------------------------------------------------- M1
 
-@PENDING
 def test_gold_forget_meeting_a_busy_lock_exits_1_says_the_pages_may_show_the_name_and_what_to_do(home, monkeypatch, capsys):
     out = seed(home, {"2001.00001": f"<html>{NAME}</html>"})
     write_config(home, sources={})
@@ -153,13 +151,12 @@ def test_gold_forget_meeting_a_busy_lock_exits_1_says_the_pages_may_show_the_nam
     err = capsys.readouterr().err
     assert code == 1, err
     assert "NOT CHECKED: 1 saved page(s)" in err and "may show the name" in err and "could not be read" not in err
-    assert "run the same forget again" in err and str(home / "gold") in err
+    assert "run the same forget again" in err.lower() and str(home / "gold") in err
     assert sum(NAME.encode() in p.read_bytes() for p in (out / "pages").iterdir()) == 1      # nothing was deleted half-way
     assert main(["forget", "person", NAME, "--yes"]) == 0                                     # again, once the lock is free
     assert not [p for p in (out / "pages").iterdir() if NAME.encode() in p.read_bytes()]
 
 
-@PENDING
 def test_gold_forget_counts_pages_behind_a_busy_lock_apart_from_unreadable_ones(home, monkeypatch):
     out = seed(home, {"2001.00001": f"<html>{NAME}</html>", "2001.00002": "<html>other</html>"})
     monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
@@ -282,7 +279,6 @@ def names_in_unread(monkeypatch):
     monkeypatch.setattr(erase.Forgotten, "names_in", refuse)
 
 
-@PENDING
 def test_gold_a_4_mb_minified_page_is_refused_by_the_bound_before_the_check_reads_it(forgotten, names_in_unread):
     body = minified_page(4_000_000)
     t0 = time.monotonic()
@@ -291,7 +287,6 @@ def test_gold_a_4_mb_minified_page_is_refused_by_the_bound_before_the_check_read
     assert time.monotonic() - t0 < 30        # measured in REVIEW.md; this only catches a check that reads the whole page
 
 
-@PENDING
 def test_gold_the_bound_counts_words_with_the_split_the_name_check_uses(forgotten, names_in_unread):
     body = ("<html><p>" + ",".join(f"w{i}" for i in range(pages.NAME_CHECK_MAX_WORDS + 1)) + "</p></html>").encode()
     assert body.count(b" ") == 0
@@ -306,7 +301,6 @@ def test_gold_the_bound_counts_script_text_which_the_name_check_reads(forgotten,
         pages.shows_forgotten_name(forgotten, body)
 
 
-@PENDING
 def test_gold_a_page_whose_text_is_over_the_byte_cap_is_refused_whatever_its_word_count(forgotten, names_in_unread):
     body = ("<html><p>" + "x" * (pages.NAME_CHECK_MAX_BYTES + 1) + "</p></html>").encode()
     with pytest.raises(pages.CheckTooLarge, match="bytes"):

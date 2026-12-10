@@ -653,12 +653,19 @@ def cmd_forget(args, app: App) -> int:
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
              "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
-    if done.get("gold_unreadable"):
-        print(f"not checked: {done['gold_unreadable']} saved page(s) under gold/ could not be read; delete them yourself "
-              "if they show the name", file=sys.stderr)
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")
-    return 0
+    gold = app.home / "gold"
+    if done.get("gold_busy"):      # fail closed: the pages could not be checked, so the person is told and the exit is 1
+        from .gold import pages
+        print(f"NOT CHECKED: {done['gold_busy']} saved page(s) under {gold} were not read, because another gold command held "
+              f"the gold folder's lock ({gold / pages.LOCK}) for more than {pages.LOCK_WAIT_S:g} s; they may show the name, and "
+              f"none of them was deleted. Run the same forget again when that command ends, or delete {gold} by hand",
+              file=sys.stderr)
+    if done.get("gold_unreadable"):
+        print(f"NOT CHECKED: {done['gold_unreadable']} saved page(s) under {gold} could not be read, so they may show the "
+              "name; delete them yourself if they do", file=sys.stderr)
+    return 1 if done.get("gold_busy") or done.get("gold_unreadable") else 0
 
 
 def cmd_budget(args, app: App) -> int:

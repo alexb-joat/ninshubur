@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import lockfile
+from ..erase import person_norm
 
 PAIRS_VERSION = 1
 GOLD, PAGES, PAIRS, LOCK = "gold", "pages", "pairs.jsonl", ".lock"
@@ -346,16 +347,25 @@ def shows(rx: re.Pattern[str], body: bytes) -> bool:
 
 def shows_forgotten_name(forgotten, body: bytes) -> bool:
     """True when a run of 2 to 4 consecutive words of the page's visible text is a forgotten name. Checked only when the
-    forgotten list is not empty. A one-word name is not looked for."""
+    forgotten list is not empty. A one-word name is not looked for.
+
+    Bounded: each reading of the text the check reads (script text included) may be at most ``NAME_CHECK_MAX_BYTES`` long
+    and hold at most ``NAME_CHECK_MAX_WORDS`` words, counted with the split the check itself uses (``person_norm``, which
+    splits on punctuation too). A page over either raises ``CheckTooLarge`` before any word is compared."""
     if not forgotten.any():
         return False
     texts = visible_texts(body)
-    if any(t.count(" ") + 1 > NAME_CHECK_MAX_WORDS for t in texts):
-        raise CheckTooLarge(f"the page has more than {NAME_CHECK_MAX_WORDS} words, more than the forgotten-name check reads")
+    for t in texts:     # a character is at least one byte, so a text longer in characters is over the cap without encoding it
+        if len(t) > NAME_CHECK_MAX_BYTES or len(t.encode("utf-8")) > NAME_CHECK_MAX_BYTES:
+            raise CheckTooLarge(f"the page's text is more than {NAME_CHECK_MAX_BYTES} bytes, more than the forgotten-name check reads")
+    for t in texts:
+        if (words := len(person_norm(t).split())) > NAME_CHECK_MAX_WORDS:
+            raise CheckTooLarge(f"the page has {words} words, more than the {NAME_CHECK_MAX_WORDS} the forgotten-name check reads")
     return any(forgotten.names_in(t) for t in texts)
 
 
 NAME_CHECK_MAX_WORDS = 60_000    # measured 10 Dec 2026: ~11 µs per word run, so two readings of 60 000 words take about 4 s
+NAME_CHECK_MAX_BYTES = 1_000_000  # measured 10 Dec 2026: the word count reads ~4 MB of text a second, so 1 MB costs ~0.26 s
 
 
 class CheckTooLarge(Exception):
@@ -405,15 +415,16 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
     """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. The gold lock is
     held from listing the pages until the marks are written, so a ``gold build`` that checked a page before the name was
     listed has saved it and written its line before the pages are listed here. A page that can't be read can't be judged:
-    it stays and is counted as ``unreadable``."""
-    done = {"pages": 0, "pairs": 0, "unreadable": 0}
+    it stays and is counted as ``unreadable``. When another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is
+    read, deleted or marked, and every saved file is counted as ``busy`` (not checked; it may show the name)."""
+    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0}
     if rx is None:
         return done
     try:
         with locked(home, renew_s=RENEW_S):
             _remove_showing_locked(home, rx, done)
-    except Busy:                # can't be done now, so nothing is deleted or marked: counted as not checked
-        done["unreadable"] += sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
+    except Busy:                # can't be done now: nothing is deleted or marked, and the person is told (``forget`` exits 1)
+        done["busy"] = sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
     return done
 
 
