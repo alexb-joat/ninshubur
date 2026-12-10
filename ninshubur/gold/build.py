@@ -87,6 +87,7 @@ class HostStats:
     note: str = ""
     host: str = ""                                  # the admitted source's host (empty when no source could ask)
     unadmitted: bool = False                        # no admitted source may ask for these pages: a person has to act
+    error: str = ""                                 # the source ended on an error that is not the STOP file
 
 
 def _pair(r: A.Record, **kw) -> dict:
@@ -116,11 +117,13 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
             continue
         plan = FetchPlan(url=r.url, key=f"gold:{r.url}", max_bytes=PAGE_MAX_BYTES, expected_content_type="text/html",
                          purpose="gold build")
-        stats.requests += 1
         f = await fetcher.fetch(plan, src, spec, health=ps.health, review_due_at=ps.review_due_at, unconditional=True)
-        row = _pair(r, status=f.status, final_url=f.final_url or r.url, fetched_at=_iso(f.fetched_at) if f.fetched_at else None,
-                    bytes=len(f.body))
         err = f.error
+        if err != STOPPED and not (err or "").startswith("refused:"):   # a refusal is made before anything is sent
+            stats.requests += 1
+        final_ok = bool(PAGE_URL[source].match(f.final_url or r.url))
+        row = _pair(r, status=f.status, final_url=(f.final_url or r.url) if final_ok else r.url,
+                    fetched_at=_iso(f.fetched_at) if f.fetched_at else None, bytes=len(f.body))
         if err == STOPPED:
             results[r.key] = _pair(r, error="stopped")
             stats.note = "stopped: the STOP file exists, nothing more was asked"
@@ -144,6 +147,9 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
         elif f.status != 200:
             row["error"] = f"http_{f.status}"
             stats.failed[row["error"]] = stats.failed.get(row["error"], 0) + 1
+        elif not final_ok:      # a redirect on the same site to somewhere that is not this source's kind of page
+            row["error"] = "refused: final_url_shape (the answer came from an address that is not a page address of this source)"
+            stats.failed["final_url_shape"] = stats.failed.get("final_url_shape", 0) + 1
         elif (verdict := _forgotten_verdict(fetcher, f.body)) == "hit":
             pages.mark_removed(row, "forget")      # the page is not saved, and the line says so without the name
             row["error"] = "withheld: the page shows a name on the forgotten list; it was not saved"
@@ -169,6 +175,17 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
 
 class _Stopped(Exception):
     pass
+
+
+def _ended_with_error(source: str, exc: BaseException, todo: list[A.Record], results: dict[str, dict], st: HostStats) -> None:
+    """A source ended on an error that is not the STOP file (a full disk, a bug): say so in its summary, and mark the
+    records it had not reached, so the run is not read as finished."""
+    st.error = f"{type(exc).__name__}: {exc}"[:300]
+    st.note = f"ended on an error ({st.error}); the records it had not reached were not asked for"
+    for r in todo:
+        if results[r.key].get("error") == "not fetched yet":
+            results[r.key] = _pair(r, error=f"skipped: {source} ended on an error ({type(exc).__name__})")
+            st.skipped += 1
 
 
 def _forgotten_verdict(fetcher: Fetcher, body: bytes) -> str | None:
@@ -245,8 +262,12 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
 
     async def go() -> None:
         try:   # a source that meets the STOP file ends itself; the others meet it on their next request
-            await asyncio.gather(*(_one_source(fetcher, s, admitted[s], rs, out, results, flush, stats[s], progress)
-                                   for s, rs in todo.items()), return_exceptions=True)
+            names = list(todo)
+            outcomes = await asyncio.gather(*(_one_source(fetcher, s, admitted[s], todo[s], out, results, flush, stats[s], progress)
+                                              for s in names), return_exceptions=True)
+            for s, outcome in zip(names, outcomes, strict=True):
+                if isinstance(outcome, BaseException) and not isinstance(outcome, _Stopped):
+                    _ended_with_error(s, outcome, todo[s], results, stats[s])   # shown in the summary; the other sources finished
         finally:
             await fetcher.aclose()
 
@@ -258,7 +279,7 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
                "hosts": {(st.host or HOSTS.get(s, s)): {"source": s, "requests": st.requests, "loaded": st.loaded,
                                                         "refused": st.refused, "failed": st.failed, "skipped": st.skipped,
                                                         "seconds": round(st.seconds, 1), "note": st.note,
-                                                        "unadmitted": st.unadmitted}
+                                                        "unadmitted": st.unadmitted, "error": st.error}
                          for s, st in sorted(stats.items())}}
     log = out / "build-summary.jsonl"
     old_lines = log.read_text(encoding="utf-8") if log.exists() else ""
@@ -285,6 +306,8 @@ def format_summary(s: dict) -> str:
     for host, h in s["hosts"].items():
         what = "; ".join([f"refused {k} x{v}" for k, v in h["refused"].items()] + [f"{k} x{v}" for k, v in h["failed"].items()])
         lines.append(f"{host:<28} {h['requests']:>8} {h['loaded']:>7} {h['skipped']:>8} {h['seconds']:>8.0f}  {what or '-'}")
+        if h["error"]:
+            lines.append(f"{'':<28} ERROR: {h['error']}")
         if h["note"]:
             lines.append(f"{'':<28} note: {h['note']}")
     return "\n".join(lines)
@@ -294,6 +317,15 @@ def expected_seconds(todo: dict[str, list[A.Record]], crawl_delay: dict[str, flo
     """The longest source's wait: sources run side by side, each one request at a time."""
     crawl_delay = crawl_delay or {"arxiv": 15.0}
     return max((len(rs) * max(MIN_DELAY_S, crawl_delay.get(s, 0.0)) for s, rs in todo.items()), default=0.0)
+
+
+def exit_code(s: dict) -> int:
+    """2 when a person has to admit a source and run it again, 1 when a source ended on an error (the run is not finished),
+    else 0. A refusal by a site or a wall is a recorded outcome, not a failure of the run."""
+    hosts = s["hosts"].values()
+    if any(h["unadmitted"] for h in hosts):
+        return 2
+    return 1 if any(h["error"] for h in hosts) else 0
 
 
 def cmd_build(args, app) -> int:
@@ -331,7 +363,7 @@ def cmd_build(args, app) -> int:
     s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, app=app, only=only, limit=args.limit,
               progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
     print(format_summary(s))
-    return 2 if any(h["unadmitted"] for h in s["hosts"].values()) else 0   # a person has to admit a source, then run it again
+    return exit_code(s)
 
 
 def add_parsers(gs) -> None:

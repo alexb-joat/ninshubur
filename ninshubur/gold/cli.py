@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import audit as A
 from .fields import FIELDS, NAMES
-from .pages import read_pairs, removed_counts
+from .pages import read_pairs, removed_counts, write_private
 
 DEFAULT_SEED = 7
 
@@ -28,7 +28,7 @@ def cmd_sheet(args, app) -> int:
     if args.dry_run:
         print(f"would write {out} ({len(records)} records, {len(page):,} bytes)")
         return 0
-    out.write_text(page, encoding="utf-8")
+    write_private(out, page)           # holds ids and links only, but it is yours alone like every file gold writes
     print(f"{out}\n{len(records)} records, sheet {A.sheet_id(records, args.seed)}; open it in a browser: file://{out.resolve()}")
     return 0
 

@@ -1058,6 +1058,8 @@ An evaluation set pairs a page with the value a source's own API gave for it, so
 - **How long.** 90 days (`retention.gold_pages_days`; your `policy.yaml` can shorten it, never lengthen it). The hourly sweep deletes older pages and marks the pair lines `removed: retention`; the next `gold build` asks for those records again. `eval-extract` and `gold check` say how many saved pages are gone and leave those records out.
 - **Forgetting.** `ninshubur forget person|company NAME` deletes every saved page that shows the name, and `gold build` never asks for those records again. A page that shows a forgotten name (2 to 4 words in a row of its visible text) is not saved. Not covered: a one-word name, and a name written in another order.
 
+**Exit codes.** 0 when it finished; 2 when it refused (a folder outside `gold/`, a source nobody admitted, the STOP file); 1 when a source ended on an error such as a full disk: the summary names the error, the records it had not reached say so, and the other sources finish. A page whose final address after a same-site redirect is not a page address of its source is not stored, and its pair line says `final_url_shape`. `requests` in the summary counts requests that were sent: a refusal made before sending (a spent budget, robots.txt) is counted under `refused`, not `requests`. The pairs file, the summary, the sheet and the `eval-extract` disagreements file are readable by your user only.
+
 Pages saved by an earlier version sit wherever `--out` pointed, and neither the sweep nor `forget` reaches them there: move the folder under `gold/` (the pairs file and its `pages/` folder together) and they are covered.
 
 ## 9. Moving it to a shared machine

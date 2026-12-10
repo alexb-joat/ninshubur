@@ -244,3 +244,91 @@ def test_no_home_folder_or_ledger_of_gold_s_own_appears_under_the_output(home, t
     assert sorted(p.name for p in out.iterdir()) == ["build-summary.jsonl", "pages", "pairs.jsonl"]
     assert not list(out.rglob("*.db")) and not list(out.rglob("fetch.jsonl"))
 
+
+# ----------------------------------------------------------------------- minor findings 4, 6 and 8 (the review of 10 Dec)
+
+def test_an_error_in_one_source_is_reported_the_others_finish_and_the_exit_code_is_not_zero(home, tmp_path, monkeypatch):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    real = B.pages.store
+
+    def full_disk(o, body):
+        if b"<title>" in body:                   # the arXiv pages; the TED page still saves
+            raise OSError(28, "No space left on device")
+        return real(o, body)
+
+    monkeypatch.setattr(B.pages, "store", full_disk)
+    s = build(f, recs(), out)
+    arxiv, ted = s["hosts"]["arxiv.org"], s["hosts"]["ted.europa.eu"]
+    assert "OSError" in arxiv["error"] and "No space left" in arxiv["error"] and "ended on an error" in arxiv["note"]
+    assert ted["loaded"] == 1 and ted["error"] == ""                        # the other source went on to the end
+    p = {x["id"]: x for x in B.read_pairs(out / "pairs.jsonl")}
+    assert p["2001.00001"]["sha256"] is None and p["2001.00002"]["error"].startswith("skipped: arxiv ended on an error")
+    assert B.exit_code(s) == 1 and "ERROR: OSError" in B.format_summary(s)
+
+
+def test_a_run_with_no_error_exits_zero_and_a_missing_source_exits_two(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    s = build(f, recs(), out)
+    assert B.exit_code(s) == 0
+    f2, _, _ = app_and_fetcher(home, tmp_path, routes_ok(), sources={})
+    assert B.exit_code(build(f2, recs(), home / "gold" / "no-sources")) == 2
+
+
+def test_a_same_site_redirect_to_another_kind_of_address_is_not_stored_as_the_records_page(home, tmp_path):
+    r = routes_ok({("arxiv.org", "/abs/2001.00001"): {"status": 302, "headers": {"Location": "https://arxiv.org/login"}, "body": ""},
+                   ("arxiv.org", "/login"): {"body": "<html><title>sign in</title></html>", **HTML}})
+    f, out, _ = app_and_fetcher(home, tmp_path, r)
+    s = build(f, recs(), out)
+    p = {x["id"]: x for x in B.read_pairs(out / "pairs.jsonl")}
+    assert p["2001.00001"]["sha256"] is None and "final_url_shape" in p["2001.00001"]["error"]
+    assert p["2001.00001"]["final_url"] == "https://arxiv.org/abs/2001.00001"          # the address shown is the one asked for
+    assert p["2001.00002"]["sha256"]                                                    # the next record is unaffected
+    assert s["hosts"]["arxiv.org"]["failed"] == {"final_url_shape": 1}
+    assert len(list((out / "pages").iterdir())) == 2
+
+
+def test_a_redirect_to_another_address_of_the_same_shape_is_kept(home, tmp_path):
+    r = routes_ok({("arxiv.org", "/abs/2001.00001"): {"status": 301, "headers": {"Location": "https://arxiv.org/abs/2001.00001v2"}, "body": ""},
+                   ("arxiv.org", "/abs/2001.00001v2"): {"body": "<html><title>v2</title></html>", **HTML}})
+    f, out, _ = app_and_fetcher(home, tmp_path, r)
+    build(f, recs(), out)
+    p = {x["id"]: x for x in B.read_pairs(out / "pairs.jsonl")}
+    assert p["2001.00001"]["sha256"] and p["2001.00001"]["final_url"].endswith("2001.00001v2")
+
+
+def test_requests_counts_only_requests_that_were_sent(home, tmp_path):
+    f, out, seen = app_and_fetcher(home, tmp_path, routes_ok(), extra={"budgets": {"daily_bytes": 1000}})
+    ledger_add(OPEN[-1].conn, "bytes", 1000, "daemon", NOW)
+    s = build(f, recs(), out)
+    assert seen.calls == [] and all(h["requests"] == 0 for h in s["hosts"].values())     # refused before anything was sent
+
+
+def test_a_robots_refusal_and_a_normal_run_count_their_page_requests(home, tmp_path):
+    r = routes_ok({("arxiv.org", "/robots.txt"): {"body": "User-agent: *\nDisallow: /abs/\n", "headers": {"Content-Type": "text/plain"}}})
+    f2, out2, seen2 = app_and_fetcher(home, tmp_path, r)
+    s2 = build(f2, recs(), home / "gold" / "second")
+    assert s2["hosts"]["arxiv.org"]["requests"] == 0 and s2["hosts"]["arxiv.org"]["refused"] == {"robots_disallow": 1}
+    assert not [c for c in seen2.calls if c[1].startswith("/abs")]
+    assert s2["hosts"]["ted.europa.eu"]["requests"] == 1
+
+
+def test_a_normal_run_counts_one_request_per_page(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    s = build(f, recs(), out)
+    assert s["hosts"]["arxiv.org"]["requests"] == 2 and s["hosts"]["ted.europa.eu"]["requests"] == 1
+
+
+@pytest.mark.skipif(__import__("os").name == "nt", reason="file modes are POSIX")
+def test_the_disagreements_file_and_the_sheet_are_readable_by_the_user_only(home, tmp_path):
+    from ninshubur.__main__ import main
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    build(f, recs(), out)
+    sample = out / "sample.jsonl"
+    A.write_sample(sample, recs())
+    assert main(["eval-extract", "--pairs", str(out / "pairs.jsonl")]) == 0
+    assert main(["gold", "sheet", "--sample", str(sample)]) == 0
+    files = [out / "eval-extract-disagreements.jsonl", *out.glob("sheet-*.html")]
+    assert len(files) == 2
+    for p in files:
+        assert oct(p.stat().st_mode & 0o777) == oct(0o600), p.name
+

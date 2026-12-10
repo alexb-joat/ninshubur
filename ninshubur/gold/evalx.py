@@ -20,7 +20,7 @@ from ..stats import wilson
 from . import audit as A
 from .extract import extract
 from .fields import FIELDS
-from .pages import read_pairs, removed_counts, snapshot_path
+from .pages import read_pairs, removed_counts, snapshot_path, write_private
 
 DISAGREEMENTS = "eval-extract-disagreements.jsonl"
 
@@ -113,8 +113,7 @@ def cmd_eval_extract(args, app) -> int:
         print(format_table(r))
     if not args.no_save:
         out = Path(args.disagreements) if args.disagreements else folder / DISAGREEMENTS
-        out.write_text("".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]),
-                       encoding="utf-8")
+        write_private(out, "".join(json.dumps(d, ensure_ascii=False, sort_keys=True) + "\n" for d in r["disagreements"]))
         print(f"{len(r['disagreements'])} disagreements written to {out}", file=sys.stderr)
     return 0
 
