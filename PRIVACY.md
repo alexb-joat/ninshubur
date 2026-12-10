@@ -41,10 +41,16 @@ lawful reading is the only reading the code can take.
   most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened), after which the
   sweep deletes them. The sweep runs once an hour in the daemon, at a `ninshubur run` when an hour has passed,
   and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
-  a page stays until one does. A `gold build` that meets a forgotten name does not save a page of more than
-  60 000 words. `ninshubur forget` deletes every saved page that shows the name, and a page that
-  shows a forgotten name (as 2 to 4 words) is not saved again. Not covered: a one-word name, a name written in
-  another order, and a name nobody has forgotten. The pair lines (`pairs.jsonl`) keep the sample's API values
+  a page stays until one does. `ninshubur forget` deletes every saved page that shows the name, also one a
+  running `gold build` is saving (one lock on the gold folder), and marks the pair line of every record whose
+  page address or API values name it, a failed fetch too, keeping no hash of the address. When it can't read
+  a page or a folder, or another gold command holds the lock for more than 30 s, it says `NOT CHECKED`, that
+  those pages may show the name and what to do, and exits 1. A page that shows a forgotten name (one word, or
+  2 to 4 words in a row) is not saved again; while a name is forgotten, a page whose text is over 1 MB or
+  60 000 words is not saved either, because the check is not made on it. Not covered: a name written in
+  another order, a name that sits only inside a tag (`forget` deletes such a page, `gold build` does not
+  hold it back), and a name nobody has forgotten. The sample file is your own input: `forget` lists it when
+  it sits under `gold/` and does not edit it. The pair lines (`pairs.jsonl`) keep the sample's API values
   for the declared fields, which have no person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md)
   lists exactly what holds and what does not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is

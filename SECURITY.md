@@ -19,7 +19,8 @@ Run a website and want to recognise, block or report Ninshubur? See
   undeclared fields are never stored, and raw bodies are stored in one place only: the evaluation
   pages a person saves by running `ninshubur gold build` by hand, under `gold/` in the data folder
   (files 0600, folders 0700), removed after `retention.gold_pages_days` (90 days; a policy file can
-  shorten it, never lengthen it) and deleted by `forget` when they show the name (row G64 of
+  shorten it, never lengthen it) and deleted by `forget` when they show the name, also while a
+  `gold build` runs; `forget` exits 1 and says `NOT CHECKED` for any it could not read (row G64 of
   [docs/guardrails.md](docs/guardrails.md)). Text fields are NFC-normalised, HTML- and
   hidden-Unicode-stripped, length-capped and taint-scanned.
 - **Quarantine stores hashes, not content.** `quarantine` rows carry a URL hash and an excerpt
