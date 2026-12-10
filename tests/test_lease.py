@@ -23,6 +23,7 @@ from ninshubur.lease import (
     Lease,
     LeaseUnavailable,
     SqliteTooOld,
+    default_excused,
     lease_path,
     source_row,
 )
@@ -262,6 +263,109 @@ def test_a_stretch_with_no_excuse_is_counted_however_short(tmp_path):
     clock.t += 3
     cb = b.claim(NAME, DEADLINE)
     assert cb is not None and cb.crashes == 1
+
+
+T0 = 1_000_000.0  # the renewal of the claim whose take-over the excuse tests judge
+
+
+def verdict(tmp_path, beats, taken_at, renewed=T0):
+    """Write ``beats`` (daemon or explorer, as dicts of ``heartbeat.beat`` arguments) and ask the default excuse about the
+    stretch from ``renewed`` to ``taken_at``."""
+    for b in beats:
+        heartbeat.beat(tmp_path, b.pop("who", "daemon"), due=False, worked=False, period_s=b.pop("period_s", 30.0), **b)
+    return default_excused(tmp_path)(renewed, taken_at)
+
+
+def slept(at, seconds):
+    """A beat written at ``at``, the moment the machine woke, after ``seconds`` of suspend."""
+    return {"now": at, "slept_s": float(seconds)}
+
+
+def test_a_suspend_is_excused_when_each_side_of_it_is_inside_one_renewal_period(tmp_path):
+    """Renewed, 45 s awake, an hour asleep, 25 s awake, taken. Each side is under 60 s: the two are not added (L1)."""
+    wake = T0 + 45 + 3600
+    assert verdict(tmp_path, [slept(wake, 3600)], wake + 25) is True
+
+
+def test_the_two_sides_of_a_suspend_have_one_bound_each_at_60_seconds(tmp_path):
+    wake = T0 + 60 + 3600
+    assert verdict(tmp_path, [slept(wake, 3600)], wake + 60) is True, "60 s on both sides is a holder that renewed in time"
+    assert default_excused(tmp_path)(T0, wake + 61) is False, "61 s awake after waking: the holder should have renewed"
+    assert default_excused(tmp_path)(T0 - 1, wake + 60) is False, "61 s awake before the sleep"
+    assert default_excused(tmp_path)(T0 - 1, wake + 61) is False
+
+
+def test_a_long_silence_after_waking_is_a_crash(tmp_path):
+    """The machine woke and the holder, which renews every 60 s, said nothing for ten minutes."""
+    wake = T0 + 10 + 3600
+    assert verdict(tmp_path, [slept(wake, 3600)], wake + 600) is False
+
+
+def test_a_suspend_that_ended_before_the_renewal_excuses_nothing(tmp_path):
+    wake = T0 - 100
+    assert verdict(tmp_path, [slept(wake, 3600)], T0 + 700) is False
+
+
+def test_two_suspends_need_every_awake_stretch_between_them_inside_one_period(tmp_path):
+    first, second = T0 + 10 + 600, T0 + 10 + 600 + 50 + 600
+    beats = [slept(first, 600), slept(second, 600)]
+    assert verdict(tmp_path, beats, second + 5) is True
+    other = tmp_path / "other"
+    assert verdict(other, [slept(first, 600), slept(second + 100, 600)], second + 105) is False, "150 s awake between"
+
+
+def test_offline_excuses_nothing(tmp_path):
+    """An explorer beat that says offline, 900 s after the renewal, is not a reason for a holder that died at +10 (L2)."""
+    beats = [{"who": "explorer", "now": T0 + 900, "online": False, "period_s": 3600.0}]
+    assert verdict(tmp_path, beats, T0 + 905) is False
+    beats = [{"who": "daemon", "now": T0 + 900, "online": False, "awake": False}]
+    assert default_excused(tmp_path)(T0, T0 + 905) is False
+
+
+def test_offline_does_not_stretch_a_suspend_either(tmp_path):
+    """A beat that is offline AND carries a sleep: only the sleep counts, so a long silence after waking still counts."""
+    wake = T0 + 10 + 3600
+    beats = [{"who": "explorer", "now": wake, "online": False, "slept_s": 3600.0, "period_s": 3600.0}]
+    assert verdict(tmp_path, beats, wake + 900) is False
+
+
+def test_a_changed_boot_time_excuses_whatever_the_delay_after_it(tmp_path):
+    """The last beat 20 s after the renewal, the machine off, the take-over 90 s after boot, or two hours after it: excused."""
+    boot0, boot1 = T0 - 50_000, T0 + 4000
+    beats = [{"now": T0 + 20, "boot": boot0}, {"now": boot1 + 90, "boot": boot1}]
+    assert verdict(tmp_path, beats, boot1 + 90) is True
+    assert default_excused(tmp_path)(T0, boot1 + 7200) is True, "no bound on the taker's delay after boot"
+
+
+def test_an_unchanged_boot_time_excuses_nothing(tmp_path):
+    beats = [{"now": T0 + 20, "boot": T0 - 50_000}, {"now": T0 + 4000, "boot": T0 - 50_000 + 30}]
+    assert verdict(tmp_path, beats, T0 + 4090) is False
+
+
+def test_a_boot_that_changed_before_the_renewal_excuses_nothing(tmp_path):
+    beats = [{"now": T0 - 300, "boot": T0 - 50_000}, {"now": T0 - 100, "boot": T0 - 200}, {"now": T0 + 20, "boot": T0 - 200}]
+    assert verdict(tmp_path, beats, T0 + 700) is False
+
+
+def test_a_boot_change_alone_is_for_the_daemons_beats_and_a_stretch_no_beat_explains_is_not_excused(tmp_path):
+    assert default_excused(tmp_path)(T0, T0 + 700) is False, "no beats at all"
+    assert verdict(tmp_path, [{"now": T0 + 10}, {"now": T0 + 600}], T0 + 700) is False, "beats that say nothing happened"
+
+
+def test_beats_that_cannot_be_read_excuse_nothing(tmp_path, monkeypatch):
+    wake = T0 + 10 + 3600
+    assert verdict(tmp_path, [slept(wake, 3600)], wake + 5) is True
+    excuse = default_excused(tmp_path)
+    for error in (OSError("disk"), ValueError("bad"), KeyError("at"), TypeError("none")):
+        def broken(*a, _e=error, **k):
+            raise _e
+        monkeypatch.setattr(heartbeat, "read", broken)
+        assert excuse(T0, wake + 5) is False
+    monkeypatch.undo()
+    folder = heartbeat.beat_dir(tmp_path, "daemon")
+    for p in folder.glob("*.jsonl"):
+        p.write_text('{"at": 1_000_100, "who": "daemon", "period_s": 30, "slept_s": "x"}\nnot json\n', encoding="utf-8")
+    assert excuse(T0, wake + 5) is False
 
 
 def test_three_crashes_in_a_row_leave_the_count_at_3_and_ok_puts_it_at_0(tmp_path):

@@ -46,7 +46,7 @@ BUSY_S = 2.0                        # a lease write holds the lock for well unde
 EXPIRES_S = float(lockfile.STALE_S)  # a claim not renewed for this long is taken (600 s, as crawl.lock)
 SEND_WITHIN_S = 30.0                # a request is sent only if the claim was renewed this recently
 CRASH_LIMIT = 3                     # a source whose count reaches this is stopped by the caller (SPEC section 4)
-EXCUSE_GRACE_S = 60.0               # the awake part of an excused stretch that still counts as excused: one renewal period
+EXCUSE_GRACE_S = 60.0               # awake time on each side of a suspend that still counts as excused: one renewal period
 ENDS = ("ok", "crash", "skip", "stopped")
 MIN_SQLITE = (3, 35, 0)             # RETURNING
 
@@ -115,20 +115,41 @@ class Released(NamedTuple):
     crashes: int | None
 
 
+def machine_excuses(beats: list[dict], start: float, end: float) -> bool:
+    """The one rule for "this take-over is not the holder's fault" (SPEC section 4). Only what the machine did excuses:
+
+    * it was suspended, and every awake stretch of ``start`` to ``end`` between the sleeps is at most ``EXCUSE_GRACE_S``
+      (one renewal period). The stretch before the first sleep and the one after the last have each their own bound; they
+      are not added. A healthy holder renews within one period of waking, so a longer silence is a crash.
+    * it was off: the daemon's boot time changed after ``start``, by ``end``. No bound on the taker's delay: the holder's
+      process no longer exists, and crawlers start late after a boot.
+
+    Being offline excuses nothing, whatever stream says it: a renewal is a local write. A stretch no beat explains is not
+    excused."""
+    clean = [{**b, "online": None, "awake": True} for b in beats]
+    off = heartbeat.excused([{**b, "slept_s": 0} for b in clean], end)
+    if any(start < z <= end for _, z in off):
+        return True
+    sleeps = heartbeat.excused([{**b, "boot": None} for b in clean], end)
+    where, napped = start, False
+    for a, z in sleeps:
+        a, z = max(a, start), min(z, end)
+        if z <= a:
+            continue
+        if a - where > EXCUSE_GRACE_S:
+            return False
+        where, napped = z, True
+    return napped and end - where <= EXCUSE_GRACE_S
+
+
 def default_excused(home: Path) -> Callable[[float, float], bool]:
-    """Whether the heartbeats of the data folder ``home`` excuse the stretch ``start`` to ``end`` (``heartbeat.excused``:
-    suspend, offline, machine off). It does when an excused stretch overlaps it and no more than ``EXCUSE_GRACE_S`` of it is
-    left awake: the holder would have renewed within that. A stretch no beat excuses is never excused, however short, and
-    beats that cannot be read excuse nothing."""
+    """Whether the heartbeats of the data folder ``home`` excuse the stretch ``start`` to ``end`` by ``machine_excuses``.
+    Beats that cannot be read excuse nothing."""
     def excused(start: float, end: float) -> bool:
         try:
-            beats = heartbeat.read(home, start - 3600.0, end)
-            iv = heartbeat.excused(beats, end)
+            return machine_excuses(heartbeat.read(home, start - 3600.0, end), start, end)
         except (OSError, ValueError, KeyError, TypeError):
             return False
-        if not any(min(z, end) > max(a, start) for a, z in iv):
-            return False
-        return heartbeat.awake_s(iv, start, end) <= EXCUSE_GRACE_S
     return excused
 
 
