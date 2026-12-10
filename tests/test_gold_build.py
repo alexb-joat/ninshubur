@@ -3,12 +3,13 @@ values without anything personal, and a second run asks for nothing that is alre
 from __future__ import annotations
 
 import json
-from types import SimpleNamespace
 
-from ninshubur.config import load_config
+import pytest
+
+from ninshubur.__main__ import App
+from ninshubur.db import connect, ledger_add, ledger_sum
 from ninshubur.gold import audit as A
 from ninshubur.gold import build as B
-from ninshubur.policy import Policy
 from tests.conftest import NOW, Seen, make_transport, public_resolver, write_config
 
 ROBOTS_OK = {"body": "User-agent: *\nAllow: /\n", "headers": {"Content-Type": "text/plain"}}
@@ -37,16 +38,26 @@ def recs():
     ]
 
 
-def app_and_fetcher(home, tmp_path, routes, clock=None):
+def app_and_fetcher(home, tmp_path, routes, clock=None, extra=None):
+    """The data folder's own App (its database, its logs) and a gold Fetcher on it. Pages go to ``<home>/gold``."""
     clock = clock or Clock()
-    write_config(home)
-    policy = Policy.load(home)
-    cfg = load_config(home, policy=policy)
-    app = SimpleNamespace(home=home, policy=policy, cfg=cfg)
+    write_config(home, extra=extra)
+    app = App()
     seen = Seen()
-    out = tmp_path / "gold"
-    f = B.make_fetcher(app, out, transport=make_transport(routes, seen), resolve=public_resolver, sleep=clock.sleep, now=clock.now)
+    out = home / "gold"
+    f = B.make_fetcher(app, transport=make_transport(routes, seen), resolve=public_resolver, sleep=clock.sleep, now=clock.now)
+    OPEN.append(app)
     return f, out, seen
+
+
+OPEN: list = []
+
+
+@pytest.fixture(autouse=True)
+def _close_apps():
+    yield
+    while OPEN:
+        OPEN.pop().conn.close()
 
 
 def routes_ok(extra=None):
@@ -165,4 +176,49 @@ def test_summary_is_valid_json_lines(home, tmp_path):
     line = (out / "build-summary.jsonl").read_text().splitlines()[-1]
     assert set(json.loads(line)) == {"at", "wall_s", "already_on_disk", "hosts"}
     assert "arxiv.org" in B.format_summary(json.loads(line))
+
+
+# ---------------------------------------------------------------------------------- one budget, one fetch log (G11, G36)
+
+def page_lines(home):
+    from ninshubur.logs import read_jsonl
+    return [d for d in read_jsonl(home / "logs" / "fetch.jsonl") if "/abs/" in (d.get("url") or "") or "/notice/" in (d.get("url") or "")]
+
+
+def test_a_gold_run_spends_the_data_folders_byte_budget(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    before = f.bytes_today()
+    B.build(f, recs(), out)
+    spent = len(b"<html><title>one</title></html>") + len(b"<html><title>two</title></html>") + len(b"<html><body>notice</body></html>")
+    assert before == 0 and f.bytes_today() == spent
+    other = connect(home)                                   # the daemon's own view of the same database
+    try:
+        assert ledger_sum(other, "bytes", 0) == spent
+    finally:
+        other.close()
+
+
+def test_a_request_past_the_daily_budget_is_refused_before_it_is_sent(home, tmp_path):
+    f, out, seen = app_and_fetcher(home, tmp_path, routes_ok(), extra={"budgets": {"daily_bytes": 1000}})
+    ledger_add(OPEN[-1].conn, "bytes", 1000, "daemon", NOW)  # the daemon already spent the day's budget
+    s = B.build(f, recs(), out)
+    assert seen.calls == []
+    p = B.read_pairs(out / "pairs.jsonl")
+    assert [x["error"].split(":")[0] for x in p] == ["refused", "skipped", "refused"]
+    assert p[0]["error"] == "refused:byte_budget" and s["hosts"]["arxiv.org"]["refused"] == {"byte_budget": 1}
+
+
+def test_the_data_folders_fetch_log_gains_one_line_per_page_request(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    B.build(f, recs(), out)
+    lines = page_lines(home)
+    assert sorted(d["url"] for d in lines) == sorted(r.url for r in recs())
+    assert all(d["status"] == 200 and d["bytes"] > 0 for d in lines)
+
+
+def test_no_home_folder_or_ledger_of_gold_s_own_appears_under_the_output(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    B.build(f, recs(), out)
+    assert sorted(p.name for p in out.iterdir()) == ["build-summary.jsonl", "pages", "pairs.jsonl"]
+    assert not list(out.rglob("*.db")) and not list(out.rglob("fetch.jsonl"))
 

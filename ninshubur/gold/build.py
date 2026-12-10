@@ -6,7 +6,6 @@ beside the API values, so an extractor can be scored against them.
     pages/<sha256>.html     the page as it came back; local only, never in a repository
     pairs.jsonl             one line per record: source, id, url, final_url, status, fetched_at, sha256, bytes, error, api
     build-summary.jsonl     one line per run: requests, loaded, refused (with the code) and seconds, per host
-    home/                   the Fetcher's own logs, robots cache and ledger (``logs/fetch.jsonl``, ``logs/policy.jsonl``)
 
 Every request goes through ``fetch.Fetcher`` with the live policy and config as they are: robots.txt (and the host's crawl
 delay: 15 s on arXiv), the per-host pace shared with the daemon, the byte caps and the STOP file. Nothing here loosens a
@@ -278,19 +277,17 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, only: set[str
     return summary
 
 
-def make_fetcher(app, out: Path, *, transport=None, resolve=None, sleep=None, now=None) -> Fetcher:
-    """A Fetcher on the live policy and config, with its own ledger, robots cache and logs under ``out/home`` so the
-    daemon's database and logs are not written. It reads the live STOP file and books its requests in the live pace file."""
-    from ..db import connect
-    home = Path(out) / "home"
-    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+def make_fetcher(app, *, transport=None, resolve=None, sleep=None, now=None) -> Fetcher:
+    """The data folder's own Fetcher, built the way ``lookup`` builds it (``App.fetcher``): the data folder's database (so
+    the day's byte budget of row G11 is the one budget), its ``logs/fetch.jsonl`` (G36), its robots cache, the live STOP
+    file and the shared pace clock. No ledger, log or folder of gold's own is made. Like ``look`` and ``lookup`` it takes no
+    ``crawl.lock``: it asks for pages one at a time per host, and the shared clock spaces it with a running crawl (G44)."""
     kw = {}
     if sleep is not None:
         kw["sleep"] = sleep
     if now is not None:
         kw["now"] = now
-    conn = connect(path=home / "gold.db")
-    return Fetcher(conn, app.policy, app.cfg, home, transport=transport, resolve=resolve, stop_file=Path(app.home) / "STOP", **kw)
+    return Fetcher(app.conn, app.policy, app.cfg, Path(app.home), transport=transport, resolve=resolve, **kw)
 
 
 def format_summary(s: dict) -> str:
@@ -333,8 +330,9 @@ def cmd_build(args, app) -> int:
     if control.stop_path(app.home).exists():
         print(f"refused: {control.refuse_if_stopped(app.home, app.local)}", file=sys.stderr)
         return 2
-    print(f"fetching {n} pages through the Fetcher, about {est / 60:.0f} min; logs in {out / 'home' / 'logs'}", file=sys.stderr)
-    s = build(make_fetcher(app, out), records, out, only=only, limit=args.limit,
+    print(f"fetching {n} pages through the Fetcher, about {est / 60:.0f} min; each request is logged in "
+          f"{Path(app.home) / 'logs' / 'fetch.jsonl'} and counts against the day's byte budget", file=sys.stderr)
+    s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, only=only, limit=args.limit,
               progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
     print(format_summary(s))
     return 0
@@ -348,4 +346,4 @@ def add_parsers(gs) -> None:
     b.add_argument("--limit", type=int, metavar="N", help="at most N pages per source this run")
     b.add_argument("--dry-run", action="store_true", help="say what would be fetched and how long it takes; ask nobody")
     b.add_argument("--verbose-progress", action="store_true", help="one line per page on stderr")
-    b.set_defaults(fn=cmd_build, main_db=False)
+    b.set_defaults(fn=cmd_build)
