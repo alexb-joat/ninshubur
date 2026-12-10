@@ -92,7 +92,7 @@ A crawler claims `lead` at the start of each tick with the same statements, and 
 
 The decay and the sweep skip themselves when run too soon, so a change of lead repeats one at worst. The lead runs a job only while its `lead` claim was renewed in the last 30 s, the rule of section 2. Checked for the inbox: two readers that overlapped could not store a line twice, because every line goes through the same `uid` lookup (`explorer/handoff.py:492`); the file's `lines` and `stored` counters would count that stretch twice (`explorer/handoff.py:498`), and the offset would end in the same place. The lead's jobs run while the STOP file exists, as now (`schedule.py:635` is outside the STOP branch).
 
-**The `lead` row is never counted.** Nothing stops the lead at 3 crashes (section 4 stops a source), so a take-over of `lead` and a release of it with `crash` never add to `crashes`: `lease.py` passes 0 for that row, so the wiring cannot get it wrong. (Alex has not answered this yet; it is the recommendation built in the lease fixes run.)
+**The `lead` row is never counted.** Nothing stops the lead at 3 crashes (section 4 stops a source), so a take-over of `lead` and a release of it with `crash` never add to `crashes`: `lease.py` passes 0 for that row, so the wiring cannot get it wrong. (Alex approved this rule and the excuse rule of section 4 on 10 Dec 2026, both as recommended.)
 
 ## 4. Stop after three crashes
 
