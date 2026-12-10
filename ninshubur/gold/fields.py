@@ -44,7 +44,8 @@ FIELDS: dict[str, tuple[Field, ...]] = {   # each source's boxes in the order it
               "choice", ("Full time", "Part time", "Contract", "Intern", "Temporary")),
         Field("workplace", "Location type", "\"Location Type\": Remote, Hybrid or On-site.",
               "choice", ("Remote", "Hybrid", "On-site")),
-        Field("department", "Department", "\"Department\" in the same panel."),
+        Field("department", "Department", "\"Department\" in the same panel. If the row gives two names, the first one: "
+              "the department, not the team under it."),
     ),
     "greenhouse": (
         Field("location", "Location", "Under the job title. Several places: separate with |.", "list"),
