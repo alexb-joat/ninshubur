@@ -476,10 +476,11 @@ def _run(args, app, records: list[A.Record], out: Path, only: set[str] | None) -
     days, not_read = int(app.policy.get("retention", "gold_pages_days", default=90)), []
     if swept := pages.sweep(app.home, days, app.now(), unreadable=not_read):     # row G64: old pages go before this run saves any
         print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
-    if not_read:
+    if not_read:     # fail closed: a sweep that could not be made stops the run before it asks for anything
         print(f"NOT SWEPT: {len(not_read)} folder(s) under {pages.gold_dir(app.home)} could not be read, so pages in them older "
-              f"than {days} days may still be there: {', '.join(not_read)}. Make them readable, or delete them by hand",
-              file=sys.stderr)
+              f"than {days} days may still be there: {', '.join(not_read)}. Make them readable, or delete them by hand, "
+              f"then run this again; nothing was asked", file=sys.stderr)
+        return 2
     todo, already = plan(records, out, only, args.limit)
     n = sum(len(v) for v in todo.values())
     est = expected_seconds(todo)

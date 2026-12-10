@@ -233,15 +233,17 @@ def test_gold_the_sweep_names_a_folder_it_could_not_read_and_still_sweeps_the_re
 
 
 @pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs a folder this user can't read")
-def test_gold_build_names_a_folder_its_sweep_could_not_read_and_still_runs(home, tmp_path, capsys, fake_fetcher):
+def test_gold_build_names_a_folder_its_sweep_could_not_read_and_asks_for_nothing(home, tmp_path, capsys, fake_fetcher):
     write_config(home, sources=page_sources())
-    hidden = home / "gold" / "old"
+    hidden, out = home / "gold" / "old", home / "gold" / "set1"
     (hidden / "pages").mkdir(parents=True)
     hidden.chmod(0)
     try:
-        code = main(["gold", "build", "--sample", str(sample_file(tmp_path)), "--out", str(home / "gold" / "set1")])
+        code = main(["gold", "build", "--sample", str(sample_file(tmp_path)), "--out", str(out)])
     finally:
         hidden.chmod(0o700)
     err = capsys.readouterr().err
     assert "NOT SWEPT: 1 folder(s)" in err and str(hidden) in err and "delete them by hand" in err
-    assert code == 0, err
+    assert "run this again" in err and "nothing was asked" in err
+    assert code == 2, err
+    assert fake_fetcher.calls == [] and not (out / "pairs.jsonl").exists()
