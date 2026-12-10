@@ -434,14 +434,16 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
                   "quarantine": quarantine}
         if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
             report["gold_pages"] = gold
-        if gold_not_read:   # a count, never the folders' names (the report is logged)
-            report["gold_folders_not_read"] = len(gold_not_read)
+        # the stored report holds what was removed only: `status` and the page list every key of it as removed
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
-    if any(report.values()):
+    logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {})}   # a count, no name
+    if any(logged.values()):
         _flush(conn)
         if log is not None:
-            log.write({"event": "retention_sweep", **report})
+            log.write({"event": "retention_sweep", **logged})
+    if gold_not_read:   # named to the person (``run`` prints them), never logged or stored: a folder's name could be anything
+        return {**report, "gold_folders_not_read": gold_not_read}
     return report
 
 

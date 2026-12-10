@@ -219,6 +219,32 @@ def test_gold_forget_names_a_folder_it_could_not_read_counts_it_as_not_checked_a
 
 
 @pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs a folder this user can't read")
+def test_gold_the_hourly_sweep_names_a_folder_it_could_not_read_and_never_says_it_removed_it(home, capsys):
+    write_config(home, sources={})
+    seed(home, {"2001.00001": "<html>old</html>"}, age_days=400)
+    hidden = home / "gold" / "old"
+    (hidden / "pages").mkdir(parents=True)
+    hidden.chmod(0)
+    try:
+        code = main(["run"])
+    finally:
+        hidden.chmod(0o700)
+    out, err = capsys.readouterr()
+    assert code == 0, err
+    assert "retention sweep: removed" in out and "1 gold_pages" in out and "folders" not in out
+    assert "NOT SWEPT: 1 folder(s)" in err and str(hidden) in err and "delete them by hand" in err
+    conn = connect(home)
+    try:
+        _, stored = erase.last_sweep(conn)          # `status` and the page list every key of it as removed
+    finally:
+        conn.close()
+    assert stored["gold_pages"] == 1 and not [k for k in stored if "folders" in k]
+    logged = [json.loads(x) for x in (home / "logs" / "policy.jsonl").read_text().splitlines()]
+    assert [x for x in logged if x["event"] == "retention_sweep"][-1]["gold_unreadable_folders"] == 1
+    assert str(hidden) not in json.dumps(logged)    # a count, never a folder's name
+
+
+@pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs a folder this user can't read")
 def test_gold_the_sweep_names_a_folder_it_could_not_read_and_still_sweeps_the_rest(home):
     out = seed(home, {"2001.00001": "<html>old</html>"}, age_days=400)
     hidden = home / "gold" / "set2"

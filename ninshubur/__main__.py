@@ -368,8 +368,12 @@ def cmd_run(args, app: App) -> int:
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
               + (f" | {r.note}" if r.note else ""))
-    swept = app.scheduler.retention_sweep()
-    if swept and any(swept.values()):
+    swept = app.scheduler.retention_sweep() or {}
+    if not_read := swept.pop("gold_folders_not_read", None):     # row G64: the person is told, by name; the log has a count
+        print(f"NOT SWEPT: {len(not_read)} folder(s) under {app.home / 'gold'} could not be read, so saved pages in them may "
+              f"be older than retention.gold_pages_days: {', '.join(not_read)}. Make them readable, or delete them by hand",
+              file=sys.stderr)
+    if any(swept.values()):
         print("retention sweep: removed " + ", ".join(f"{v} {k}" for k, v in swept.items() if v))
     built = app.suggester.build_all()
     for s in app.sinks:
