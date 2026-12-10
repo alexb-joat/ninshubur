@@ -172,7 +172,7 @@ def test_a_source_with_one_address_still_turns_broken_at_five(home):
     rig.mode["board01"] = 404
     intervals = []
     for run in range(5):
-        _, asked = rig.go(0)  # forced runs with no time between: the one address is always asked
+        _, asked = rig.go(2 * DAY)  # forced runs, each after the address's own wait (48 h at most): it is asked every time
         assert asked == ["board01"]
         intervals.append(rig.row["interval_s"])
         assert rig.row["health"] == ("broken" if run == 4 else "ok")
@@ -195,8 +195,9 @@ def test_timeouts_cannot_count_toward_broken(home):
     assert rig.row["health"] == "ok"
 
 
-def test_a_run_with_a_good_answer_does_not_back_off_for_another_addresss_failure(rig):
-    for how in ("down", 500, 404):
+def test_a_run_with_a_good_answer_does_not_back_off_for_another_addresss_refusal(rig):
+    """Only a 401/403/404/410 is an address's own business; a timeout and a 5xx back the source off (test_gone_address_politeness)."""
+    for how in (404, 401, 403, 410):
         rig.mode["board03"] = how
         report, _ = rig.go()
         assert report.errors == 1 and report.changed == 23

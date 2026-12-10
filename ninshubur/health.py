@@ -6,7 +6,8 @@ Six rules, each a short code, one plain sentence and a start time:
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
-                    (``schedule.gone_text``, the line ``status`` prints): ``degraded`` until a person clears the source.
+                    (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
+                    five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
 ``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
 ``lock_expired``    a lock file is older than its lease (``lockfile.STALE_S``): ``degraded``.
 
@@ -190,7 +191,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
 def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
     text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
-    from .schedule import gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
+    from .schedule import FOLLOWUPS, followups_text, gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -203,10 +204,13 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
         try:
             state = json.loads(r["state"] or "{}")
             line = gone_text(state)
+            follow = None if line else followups_text(state)
         except (ValueError, TypeError, AttributeError):
             continue
         if line:
             hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
+        elif follow:  # the source is broken for it: five runs in a row with a refused follow-up link
+            hits.append((float(state[FOLLOWUPS].get("since") or now), _name(r["name"]), follow))
     if not hits:
         return None
     since, name, line = min(hits)
