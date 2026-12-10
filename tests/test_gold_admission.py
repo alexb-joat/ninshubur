@@ -209,7 +209,12 @@ def test_the_four_page_hosts_are_registered_adapters_at_the_least_trusted_tier_a
         assert spec.hosts == frozenset({host}) and spec.default_tier == 3 and spec.on_demand and spec.person_data is False
 
 
-def test_no_host_tier_or_legal_basis_is_asserted_in_the_gold_package():
+def test_no_adapter_spec_tier_or_legal_basis_is_written_in_the_gold_package_and_a_host_only_in_the_page_url_shapes():
+    """What it checks: no gold file builds an ``AdapterSpec`` or ``SourceConfig`` or names a legal basis or a tier; and a page
+    host (as a string literal, with the regex's escaped dots read as dots) appears only in the address shapes of build.py's
+    ``PAGE_URL`` (the fixed shape of each source's page addresses, which the page adapter does not decide) and in audit.py's
+    one sample line. It does not say that no host is "asserted" in any wider sense."""
+    import ast
     from pathlib import Path
 
     import ninshubur.gold as gold_pkg
@@ -217,8 +222,18 @@ def test_no_host_tier_or_legal_basis_is_asserted_in_the_gold_package():
         text = p.read_text(encoding="utf-8")
         assert "AdapterSpec(" not in text and "SourceConfig(" not in text, p.name
         assert "legal_basis" not in text and "default_tier" not in text and "public_business_info" not in text, p.name
-        for host in HOSTS.values():       # (audit.py's docstring shows one sample line; PAGE_URL writes its hosts escaped)
-            assert p.name == "audit.py" or host not in text, (p.name, host)
+        tree = ast.parse(text)
+        allowed: set[int] = set()
+        for node in ast.walk(tree):
+            if p.name == "build.py" and isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "PAGE_URL" for t in node.targets):
+                allowed |= {id(n) for n in ast.walk(node)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in allowed and p.name != "audit.py":
+                for host in HOSTS.values():
+                    assert host not in node.value.replace("\\.", "."), (p.name, node.lineno, host)
+    shapes = ast.parse((Path(gold_pkg.__file__).parent / "build.py").read_text(encoding="utf-8"))
+    in_shapes = {n.value.replace("\\.", ".") for n in ast.walk(shapes) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+    assert all(any(host in s for s in in_shapes) for host in HOSTS.values())       # the shapes do carry the four hosts
 
 
 def test_the_daemon_never_schedules_a_page_source(home, tmp_path):

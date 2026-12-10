@@ -269,3 +269,67 @@ def test_gold_a_forget_line_an_older_version_left_with_its_address_is_scrubbed_b
     build(f, [r], out)
     assert BOARD_URL not in (out / "pairs.jsonl").read_text() and seen.calls == []
     assert pair_lines(out)[r.id]["url_sha256"] == hashlib.sha256(BOARD_URL.encode()).hexdigest()
+
+
+# ------------------------------------------------------------------------------------- scoring, exit code (F3, F4, F5)
+
+@pytest.mark.parametrize("page, api", [
+    ("Bosnia and Herzegovina", ("Bosnia and Herzegovina",)),
+    ("Research & Development", ["Research & Development"]),
+    ("Bosnia and Herzegovina; Serbia", ["Bosnia and Herzegovina", "Serbia"]),
+    ("Serbia | Research & Development", ("Serbia", "Research & Development")),
+    ("Bosnia and Herzegovina", ["Bosnia", "Herzegovina"]),            # what agreed by splitting still agrees
+    ("Remote; Berlin", ["Remote", "Berlin"]),
+    ("remote and berlin", ["Remote", "Berlin"]),
+])
+def test_gold_a_page_answer_that_is_one_api_item_as_a_whole_agrees_and_splitting_never_breaks_an_agreement(page, api):
+    assert A.agrees("text", page, api)
+
+
+@pytest.mark.parametrize("page, api", [
+    ("Bosnia", ["Bosnia and Herzegovina"]),                                # a piece of an item is not the item
+    ("Bosnia and Herzegovina", ["Bosnia and Herzegovina", "Serbia"]),      # a missing item still disagrees
+    ("Serbia; Bosnia and Herzegovina", ["Bosnia and Herzegovina", "Serbia"]),      # the API's order counts
+    ("Research & Development", ["Research", "Sales"]),
+    ("", ["Serbia"]),
+])
+def test_gold_a_list_from_the_api_still_disagrees_where_the_answer_is_not_its_items_in_order(page, api):
+    assert not A.agrees("text", page, api)
+
+
+@pytest.mark.parametrize("page, api", [
+    ("2024-12-03", "2024-12-03+01:00"), ("2024-12-03", "2024-12-03Z"), ("2024-12-03", "2024-12-03-0500"),
+    ("2024-12-03+01:00", "2024-12-03"), ("2024-12-03", "2024-12-03T10:00:00+01:00"), ("2024-12-03", "2024-12-03T10:00:00Z"),
+])
+def test_gold_a_date_followed_directly_by_z_or_an_offset_compares_as_that_date(page, api):
+    assert A.agrees("date", page, api)
+
+
+@pytest.mark.parametrize("page, api", [
+    ("2024-12", "2024-12-03+01:00"), ("2024-12-03", "2024-12-04Z"), ("2024-12-03", "2024-12-03 and 2025-01-01"),
+    ("2024-12-03", "2024-12-03 (revised)"), ("2024-12", "2024-12-03"), ("2024-12-03", "2024-12-03+1"),
+])
+def test_gold_dates_stay_whole_no_partial_match_comes_back(page, api):
+    assert not A.agrees("date", page, api)
+
+
+def stop_after_first_page(home):
+    def hook(n, out):
+        if n == 1:
+            (home / "STOP").write_text("by test\n")
+    return hook
+
+
+def test_gold_a_stop_file_that_appears_during_a_run_exits_2_and_the_summary_says_it_was_cut_short(home, tmp_path):
+    s, out, seen = run_with_hook(home, tmp_path, stop_after_first_page(home))
+    assert B.exit_code(s) == 2
+    text = B.format_summary(s)
+    assert "CUT SHORT by the STOP file" in text.splitlines()[0]
+    assert any(h["stopped"] for h in s["hosts"].values())
+    assert pair_lines(out)["2001.00001"]["sha256"] and pair_lines(out)["2001.00002"]["error"] == "stopped"
+
+
+def test_gold_a_run_without_a_stop_file_still_exits_0_and_does_not_say_cut_short(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    s = build(f, recs(), out)
+    assert B.exit_code(s) == 0 and "CUT SHORT" not in B.format_summary(s)

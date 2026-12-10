@@ -303,6 +303,22 @@ def test_requests_counts_only_requests_that_were_sent(home, tmp_path):
     assert seen.calls == [] and all(h["requests"] == 0 for h in s["hosts"].values())     # refused before anything was sent
 
 
+def test_requests_counts_the_sent_ones_and_not_the_refused_ones_in_one_run(home, tmp_path):
+    """Mixed, one host: a page that is loaded, then one that redirects to a target robots.txt refuses (the request answered
+    with the redirect had gone out, so it counts), and the record after it, which is left alone and sends nothing."""
+    robots = {"body": "User-agent: *\nDisallow: /abs/2001.00099\n", "headers": {"Content-Type": "text/plain"}}
+    r = routes_ok({("arxiv.org", "/robots.txt"): robots,
+                   ("arxiv.org", "/abs/2001.00001"): {"status": 301, "headers": {"Location": "https://arxiv.org/abs/2001.00099"}, "body": ""},
+                   ("arxiv.org", "/abs/2001.00003"): {"body": "<html><title>three</title></html>", **HTML}})
+    mk = lambda n: A.Record("arxiv", f"2001.0000{n}", f"https://arxiv.org/abs/2001.0000{n}", "t", {})   # noqa: E731
+    f, out, seen = app_and_fetcher(home, tmp_path, r)
+    s = build(f, [mk(3), mk(1), mk(2)], out)
+    arxiv = s["hosts"]["arxiv.org"]
+    assert [c[1] for c in seen.calls if c[1].startswith("/abs")] == ["/abs/2001.00003", "/abs/2001.00001"]   # what really went out
+    assert arxiv["requests"] == 2 and arxiv["loaded"] == 1
+    assert arxiv["refused"] == {"robots_disallow": 1} and arxiv["skipped"] == 1
+
+
 def test_a_robots_refusal_and_a_normal_run_count_their_page_requests(home, tmp_path):
     r = routes_ok({("arxiv.org", "/robots.txt"): {"body": "User-agent: *\nDisallow: /abs/\n", "headers": {"Content-Type": "text/plain"}}})
     f2, out2, seen2 = app_and_fetcher(home, tmp_path, r)

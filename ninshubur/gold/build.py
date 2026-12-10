@@ -88,6 +88,7 @@ class HostStats:
     host: str = ""                                  # the admitted source's host (empty when no source could ask)
     unadmitted: bool = False                        # no admitted source may ask for these pages: a person has to act
     error: str = ""                                 # the source ended on an error that is not the STOP file
+    stopped: bool = False                           # the STOP file appeared (or was there) and the source was cut short by it
 
 
 def _pair(r: A.Record, **kw) -> dict:
@@ -123,7 +124,9 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
                          purpose="gold build")
         f = await fetcher.fetch(plan, src, spec, health=ps.health, review_due_at=ps.review_due_at, unconditional=True)
         err = f.error
-        if err != STOPPED and not (err or "").startswith("refused:"):   # a refusal is made before anything is sent
+        # A refusal is made before anything is sent, except the refusal of a redirect's target (robots.txt): the request that
+        # was answered with the redirect had gone out, and its status is on the result.
+        if err != STOPPED and (not (err or "").startswith("refused:") or f.status is not None):
             stats.requests += 1
         final_ok = bool(PAGE_URL[source].match(f.final_url or r.url))
         row = _pair(r, status=f.status, final_url=(f.final_url or r.url) if final_ok else r.url,
@@ -131,6 +134,7 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
         if err == STOPPED:
             results[r.key] = _pair(r, error="stopped")
             stats.note = "stopped: the STOP file exists, nothing more was asked"
+            stats.stopped = True
             flush()
             raise _Stopped
         if err and err.startswith("refused:"):
@@ -302,7 +306,7 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
                "hosts": {(st.host or HOSTS.get(s, s)): {"source": s, "requests": st.requests, "loaded": st.loaded,
                                                         "refused": st.refused, "failed": st.failed, "skipped": st.skipped,
                                                         "seconds": round(st.seconds, 1), "note": st.note,
-                                                        "unadmitted": st.unadmitted, "error": st.error}
+                                                        "unadmitted": st.unadmitted, "error": st.error, "stopped": st.stopped}
                          for s, st in sorted(stats.items())}}
     log = out / "build-summary.jsonl"
     old_lines = log.read_text(encoding="utf-8") if log.exists() else ""
@@ -324,7 +328,9 @@ def make_fetcher(app, *, transport=None, resolve=None, sleep=None, now=None) -> 
 
 
 def format_summary(s: dict) -> str:
-    lines = [f"wall time {s['wall_s']:.0f} s; {s['already_on_disk']} records were already on disk", "",
+    cut = ("; CUT SHORT by the STOP file: the records not reached were not asked for (`ninshubur resume`, then run it again)"
+           if any(h.get("stopped") for h in s["hosts"].values()) else "")
+    lines = [f"wall time {s['wall_s']:.0f} s; {s['already_on_disk']} records were already on disk{cut}", "",
              f"{'host':<28} {'requests':>8} {'loaded':>7} {'skipped':>8} {'seconds':>8}  refused / failed"]
     for host, h in s["hosts"].items():
         what = "; ".join([f"refused {k} x{v}" for k, v in h["refused"].items()] + [f"{k} x{v}" for k, v in h["failed"].items()])
@@ -343,10 +349,10 @@ def expected_seconds(todo: dict[str, list[A.Record]], crawl_delay: dict[str, flo
 
 
 def exit_code(s: dict) -> int:
-    """2 when a person has to admit a source and run it again, 1 when a source ended on an error (the run is not finished),
-    else 0. A refusal by a site or a wall is a recorded outcome, not a failure of the run."""
+    """2 when a person has to admit a source and run it again, or the STOP file cut the run short; 1 when a source ended on an
+    error (the run is not finished), else 0. A refusal by a site or a wall is a recorded outcome, not a failure of the run."""
     hosts = s["hosts"].values()
-    if any(h["unadmitted"] for h in hosts):
+    if any(h["unadmitted"] or h.get("stopped") for h in hosts):
         return 2
     return 1 if any(h["error"] for h in hosts) else 0
 

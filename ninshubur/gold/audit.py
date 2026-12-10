@@ -197,7 +197,9 @@ def _date(s: str) -> str:
     s = s.strip()
     # 2024-12-03, 2024-12, or a whole timestamp (2024-12-03T10:00:00Z: the sheet asks for the date, an API gives the moment).
     # The whole value must be that: "2024-12-03 and 2025-01-01" or "2024-12-03 (revised)" is not the date 2024-12-03.
-    m = re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?)?", s)
+    # A whole date may be followed directly by Z or an offset with minutes (2024-12-03+01:00), as an API writes it without a time.
+    m = re.fullmatch(r"(\d{4})-(\d{2})(?:-(\d{2})(?:(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)"
+                     r"|Z|[+-]\d{2}:?\d{2})?)?", s)
     if m:
         return "-".join(x for x in m.groups() if x)
     m = re.match(r"^(?:[A-Za-z]{3,9},?\s+)?(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})$", s)   # (Tue,) 3 Dec(ember) 2024
@@ -254,13 +256,28 @@ def normalise(kind: str, s: str) -> str:
 def agrees(kind: str, page: str, api: str | tuple[str, ...] | list[str]) -> bool:
     """Whether what the page shows is the API value. A text value is compared after ``normalise``. A list value (the API gave
     a JSON list) is compared item by item, in the order the API gave it: the page's answer, split into items, must be the
-    same items in the same order."""
+    same items in the same order. A piece of the answer that is one of the API's items as a whole stays one item even when it
+    holds a separator ("Bosnia and Herzegovina", "Research & Development"); the plain split is tried as well, so no answer
+    that agreed by splitting stops agreeing."""
     if not isinstance(api, (list, tuple)):
         return normalise(kind, page) == normalise(kind, api)
     if kind == "list":
         return _list_items(page) == [y for i in api for y in _list_items(i)]
+    want = [x for x in (normalise(kind, i) for i in api) if x]
     got = [x for x in (normalise(kind, p) for p in _ITEM_SPLIT.split(page)) if x]      # one box, several items typed in it
-    return got == [x for x in (normalise(kind, i) for i in api) if x]
+    return got == want or _items_keeping_whole(kind, page, set(want)) == want
+
+
+def _items_keeping_whole(kind: str, page: str, whole: set[str]) -> list[str]:
+    """The page's items: split at ``|``, ``;`` and line ends, then each piece that is not one of the API's items as it stands is
+    split at "and" and "&" too."""
+    out: list[str] = []
+    for piece in re.split(r"[|;\n]", page):
+        if (n := normalise(kind, piece)) in whole:
+            out.append(n)
+        else:
+            out += [x for x in (normalise(kind, p) for p in re.split(r"\s+and\s+|\s+&\s+", piece)) if x]
+    return out
 
 
 # ----------------------------------------------------------------------------------------------------------------- score
