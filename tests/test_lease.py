@@ -18,6 +18,7 @@ from ninshubur.lease import (
     CRASH_LIMIT,
     EXPIRES_S,
     LEAD,
+    MAX_DEADLINE_S,
     SEND_WITHIN_S,
     Claim,
     Lease,
@@ -203,6 +204,66 @@ def test_the_pause_of_a_take_over_outlives_its_taker(tmp_path):
     assert not c.may_send(cc)
     clock.t = taken_at + DEADLINE
     assert c.may_send(cc)
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("-inf"), float("nan"), -50, -0.001, 0, 0.0, 60.001, 20000, 20000.0, True, "20", None])
+def test_a_deadline_that_is_not_a_finite_number_above_0_and_at_most_60_is_refused(tmp_path, bad):
+    """``inf`` would silence the source for ever, 20000 (milliseconds by mistake) for hours, -50 would not pause at all (L3)."""
+    a = crawler(tmp_path, Clock(), "ninshubur@1")
+    with pytest.raises(ValueError) as e:
+        a.claim(NAME, bad)
+    assert repr(bad) in str(e.value) and "60" in str(e.value) and "above 0" in str(e.value)
+    assert not lease_path(tmp_path).exists(), "refused before the file is touched"
+
+
+@pytest.mark.parametrize("good", [0.001, 1, 20, 20.0, 59.999, 60, 60.0])
+def test_a_deadline_inside_the_range_is_accepted(tmp_path, good):
+    assert crawler(tmp_path, Clock(), "ninshubur@1").claim(NAME, good) is not None
+
+
+def test_a_take_over_with_the_largest_deadline_pauses_that_long(tmp_path):
+    clock = Clock()
+    a, b = crawler(tmp_path, clock, "ninshubur@1"), crawler(tmp_path, clock, "ninshubur@2")
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    cb = b.claim(NAME, MAX_DEADLINE_S)
+    assert row(tmp_path)["quiet_until"] == clock.t + 60
+    clock.t += 59
+    b.renew(cb)
+    assert not b.may_send(cb)
+    clock.t += 1
+    assert b.may_send(cb)
+
+
+def test_a_pause_further_ahead_than_the_largest_deadline_counts_as_passed(tmp_path):
+    """A clock stepped back, or a value written by mistake, must not silence a source for good (L3)."""
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1")
+    ca = a.claim(NAME, DEADLINE)
+    for ahead, sends in ((MAX_DEADLINE_S, False), (MAX_DEADLINE_S + 0.001, True), (86400.0, True), (float("inf"), True)):
+        set_row(tmp_path, quiet_until=clock.t + ahead)
+        assert a.may_send(ca) is sends, ahead
+    set_row(tmp_path, quiet_until=clock.t + 20)
+    assert not a.may_send(ca), "an honest pause of 20 s still holds"
+
+
+def test_the_pause_survives_a_release_and_a_new_claim_inside_it(tmp_path):
+    """The old holder's request may still be in flight, so claiming a free row does not reset or shorten ``quiet_until``."""
+    clock = Clock()
+    a, b, c = (crawler(tmp_path, clock, f"ninshubur@{i}") for i in (1, 2, 3))
+    assert a.claim(NAME, DEADLINE) is not None
+    clock.t += EXPIRES_S + 1
+    cb = b.claim(NAME, DEADLINE)
+    until = row(tmp_path)["quiet_until"]
+    assert until == clock.t + DEADLINE
+    assert b.release(cb, "ok").done
+    clock.t += 5
+    cc = c.claim(NAME, 1.0)
+    assert cc is not None and not cc.took_over
+    assert row(tmp_path)["quiet_until"] == until, "neither reset to now nor shortened by the new claim's own deadline"
+    assert not c.may_send(cc)
+    clock.t = until
+    assert c.may_send(cc), "at the end of the pause (the claim is 15 s old)"
 
 
 def test_a_first_claim_may_send_at_once(tmp_path):

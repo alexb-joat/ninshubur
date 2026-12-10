@@ -28,6 +28,7 @@ folder 0700 and the file 0600 before SQLite opens it."""
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import secrets
 import sqlite3
@@ -45,7 +46,8 @@ LEAD = "lead"                       # the row of the crawler that runs the once-
 BUSY_S = 2.0                        # a lease write holds the lock for well under a millisecond; this long means something is wrong
 EXPIRES_S = float(lockfile.STALE_S)  # a claim not renewed for this long is taken (600 s, as crawl.lock)
 SEND_WITHIN_S = 30.0                # a request is sent only if the claim was renewed this recently
-CRASH_LIMIT = 3                     # a source whose count reaches this is stopped by the caller (SPEC section 4)
+MAX_DEADLINE_S = 60.0               # the longest request deadline a claim may name (the note's own is 20 s)
+CRASH_LIMIT = 3                    # a source whose count reaches this is stopped by the caller (SPEC section 4)
 EXCUSE_GRACE_S = 60.0               # awake time on each side of a suspend that still counts as excused: one renewal period
 ENDS = ("ok", "crash", "skip", "stopped")
 MIN_SQLITE = (3, 35, 0)             # RETURNING
@@ -188,7 +190,11 @@ class Lease:
 
     def claim(self, name: str, deadline_s: float) -> Claim | None:
         """Claim ``name``. None when another crawler holds it and its claim is still good, or when another taker won.
-        ``deadline_s`` is the request deadline: after a take-over nothing is sent for that long. Raises LeaseUnavailable."""
+        ``deadline_s`` is the request deadline: after a take-over nothing is sent for that long. Raises LeaseUnavailable,
+        and ValueError (before the file is touched) for a deadline that is not a finite number above 0 and at most 60."""
+        if isinstance(deadline_s, bool) or not isinstance(deadline_s, (int, float)) \
+                or not math.isfinite(deadline_s) or not 0 < deadline_s <= MAX_DEADLINE_S:
+            raise ValueError(f"deadline_s must be a finite number above 0 and at most {MAX_DEADLINE_S:g} seconds, got {deadline_s!r}")
         conn = self._connect()
         try:
             now, tok = self.now(), secrets.token_hex(16)
@@ -247,7 +253,8 @@ class Lease:
 
     def may_send(self, claim: Claim) -> bool:
         """Right before a request: True only if the claim is still this one's, was renewed within ``SEND_WITHIN_S`` (a
-        negative age counts as old) and ``quiet_until`` has passed. Raises LeaseUnavailable."""
+        negative age counts as old) and ``quiet_until`` has passed (one further ahead than ``MAX_DEADLINE_S`` is no pause
+        any claim could have set, so it counts as passed). Raises LeaseUnavailable."""
         conn = self._connect()
         try:
             now = self.now()
@@ -256,7 +263,8 @@ class Lease:
             conn.close()
         if row is None or row[0] is None:
             return False
-        return 0 <= now - row[0] <= SEND_WITHIN_S and row[1] <= now
+        paused = now < row[1] <= now + MAX_DEADLINE_S  # further ahead than any deadline: a clock stepped back, not a pause
+        return 0 <= now - row[0] <= SEND_WITHIN_S and not paused
 
     def crashes(self, name: str) -> int:
         """The crash count now (0 for a name never claimed). Raises LeaseUnavailable."""
