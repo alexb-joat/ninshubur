@@ -24,9 +24,11 @@ from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
 from .policy import Policy, host_of
 
-BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row stop the source until a person looks
+BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row make that ADDRESS gone (see Addresses)
 BROKEN_AFTER = 5
+THROTTLE_STATUSES = {429, 503}  # the host asked for less: the whole source backs off, whatever else answered well
 MAX_FOLLOWUP_ROUNDS = 2
+ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-address streaks
 
 
 @dataclass
@@ -41,6 +43,8 @@ class RunReport:
     health: str = "ok"
     next_due_at: float = 0.0
     note: str = ""
+    soft_errors: int = 0  # of ``errors``: one address's own failure (a network error, a status other than 200/304)
+    throttled: int = 0  # answers 429 or 503: the host asked for less
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
 
@@ -55,6 +59,86 @@ class RunReport:
     @property
     def held(self) -> int:
         return sum(i.held for i in self.ingests)
+
+
+class Addresses:
+    """Guardrail G43, counted per address and in this one place. Each address a source plans (keyed by what the fetch log
+    shows for it, ``plan.log_url or plan.url``) keeps a streak of answers 401, 403, 404 or 410. A 200 or 304 from it ends the
+    streak; a network error or any other status neither adds to it nor ends it. With a streak the address waits by itself
+    (the source's base interval times 2, 4, 8, up to its maximum). At ``BROKEN_AFTER`` in a row it is gone: not asked again
+    until ``sources review --clear``, or until it leaves the config. The record is ``state["addresses"]``:
+    ``{"planned": n, "streaks": {address: {"n", "status", "since", "at"}}}``, there only while some address has a streak."""
+
+    def __init__(self, state: dict, *, base: int, mx: int, now: float, policy_log, source: str):
+        self.state, self.base, self.mx, self.now, self.log, self.source = state, base, mx, now, policy_log, source
+        self.planned: set[str] = set()
+
+    @staticmethod
+    def key(plan: FetchPlan) -> str:
+        return plan.log_url or plan.url
+
+    @property
+    def streaks(self) -> dict[str, dict]:
+        return (self.state.get(ADDRESSES) or {}).get("streaks") or {}
+
+    def is_gone(self, address: str) -> bool:
+        return int((self.streaks.get(address) or {}).get("n", 0)) >= BROKEN_AFTER
+
+    def wait_s(self, n: int) -> int:
+        return min(self.mx, self.base * 2 ** min(n, 8))
+
+    def waiting(self, address: str) -> bool:
+        rec = self.streaks.get(address)
+        return bool(rec) and self.now < float(rec["at"]) + self.wait_s(int(rec["n"]))
+
+    def _event(self, change: str, address: str, rec: dict) -> None:
+        self.log.write({"event": "address_gone", "change": change, "source": self.source, "address": address,
+                        "status": rec.get("status"), "since": rec.get("since")})
+
+    def plan(self, queue: list[FetchPlan]) -> list[FetchPlan]:
+        """Take this run's planned addresses into account: forget the record of one that is no longer planned, and return the
+        plans to ask. A gone address is left out, and so is one that is still waiting, unless that would leave nothing to ask
+        (then the source's own interval is the wait, as it always was)."""
+        self.planned = {self.key(p) for p in queue}
+        for address in [a for a in self.streaks if a not in self.planned]:
+            rec = self.streaks.pop(address)
+            if int(rec["n"]) >= BROKEN_AFTER:
+                self._event("left_config", address, rec)
+        live = [p for p in queue if not self.is_gone(self.key(p))]
+        due = [p for p in live if not self.waiting(self.key(p))]
+        return due or live
+
+    def answer(self, plan: FetchPlan, status: int | None) -> None:
+        """One answer from ``plan``'s address, in the run. Only an address the adapter planned has a record."""
+        address = self.key(plan)
+        if address not in self.planned:
+            return
+        if status in BROKEN_STATUSES:
+            rec = self.state.setdefault(ADDRESSES, {}).setdefault("streaks", {}).setdefault(address, {"n": 0, "since": self.now})
+            rec.update(n=int(rec["n"]) + 1, status=status, at=self.now)
+            if rec["n"] == BROKEN_AFTER:
+                self._event("gone", address, rec)
+        elif status in (200, 304):
+            self.streaks.pop(address, None)
+
+    def all_gone(self) -> bool:
+        return bool(self.planned) and all(self.is_gone(a) for a in self.planned)
+
+    def finish(self) -> None:
+        """Keep the record only while some address has a streak, with how many addresses the source plans."""
+        if self.streaks:
+            self.state[ADDRESSES]["planned"] = len(self.planned)
+        else:
+            self.state.pop(ADDRESSES, None)
+
+
+def gone_addresses(state: dict) -> tuple[int, list[dict]]:
+    """``(planned, gone)`` read from a source's state: how many addresses it planned in its last run, and the gone ones
+    (``address``, ``status``, ``since``), oldest first. Used by status, health, the page and ``sources review --clear``."""
+    rec = state.get(ADDRESSES) or {}
+    gone = [{"address": a, "status": r.get("status"), "since": r.get("since")}
+            for a, r in (rec.get("streaks") or {}).items() if int(r.get("n", 0)) >= BROKEN_AFTER]
+    return int(rec.get("planned", 0)), sorted(gone, key=lambda g: (g["since"] or 0, g["address"]))
 
 
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
@@ -296,11 +380,22 @@ class Scheduler:
             report.note = "; ".join(problems)[:300]
         if not queue:
             report.note = report.note or "adapter produced no plans (check params)"
-        integrity, broken_hits = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now)
+        addrs = Addresses(state, base=int(row["base_interval_s"]), mx=int(row["max_interval_s"]), now=now,
+                          policy_log=self.ingestor.policy_log, source=name)
+        queue = addrs.plan(queue)  # a gone address, or one still waiting out its own backoff, is not asked this run
+        if addrs.all_gone():  # nothing left to ask: the source is broken (a held-over state, or every address went at once)
+            self.ingestor.set_health(name, "broken", f"all {len(addrs.planned)} addresses answered 401/403/404/410 {BROKEN_AFTER} times in a row")
+            self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+            report.health, report.note = "broken", "every address is gone"
+            return report
+        await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now, addrs=addrs)
         if report.stopped:  # nothing was asked, so nothing is learned: no state change, no backoff, due again after the resume
             report.note = "all fetching is stopped"
             return report
-        self._reschedule(src, spec, report, broken_hits, integrity)
+        self._reschedule(src, spec, report)
+        if addrs.all_gone():  # broken follows from the streaks alone: every address the source plans is gone
+            self.ingestor.set_health(name, "broken", f"all {len(addrs.planned)} addresses answered 401/403/404/410 {BROKEN_AFTER} times in a row")
+        addrs.finish()
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
@@ -308,12 +403,13 @@ class Scheduler:
         return report
 
     async def _crawl(self, src: SourceConfig, adapter, spec, state: dict, queue: list[FetchPlan], extra_hosts: set[str],
-                     report: RunReport, boosted: bool, now: float, *, dry_run: bool = False, collect: list | None = None) -> tuple[bool, int]:
+                     report: RunReport, boosted: bool, now: float, *, dry_run: bool = False, collect: list | None = None,
+                     addrs: Addresses | None = None) -> bool:
         """Fetch a queue of plans with follow-ups (<= MAX_FOLLOWUP_ROUNDS), under every policy gate.
-        ``dry_run`` parses but never ingests; parsed results go to ``collect``."""
+        ``dry_run`` parses but never ingests; parsed results go to ``collect``. ``addrs`` (a source's own run, not a lookup)
+        takes each address's answer into its streaks. Returns whether an integrity finding ended the crawl."""
         name = src.name
         integrity = False
-        broken_hits = 0
         seen_keys = {p.key for p in queue}
         followed: dict[str, int] = {}  # derived links let through, per page they were found on
         for round_no in range(MAX_FOLLOWUP_ROUNDS + 1):
@@ -333,13 +429,15 @@ class Scheduler:
                                              extra_hosts=extra_hosts)
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
                     report.stopped = True
-                    return integrity, broken_hits
+                    return integrity
                 report.fetched += 1
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
                     self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
                     continue
+                if addrs is not None and not f.error:
+                    addrs.answer(plan, f.status)
                 if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
@@ -367,6 +465,7 @@ class Scheduler:
                     continue
                 if f.error or f.status is None:
                     report.errors += 1
+                    report.soft_errors += 1
                     self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
                     continue
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run):
@@ -375,8 +474,9 @@ class Scheduler:
                     continue
                 if f.status != 200:
                     report.errors += 1
-                    if f.status in BROKEN_STATUSES:
-                        broken_hits += 1
+                    report.soft_errors += 1
+                    if f.status in THROTTLE_STATUSES:
+                        report.throttled += 1
                     self._note(adapter, state, plan, ok=False, codes=(f"http_{f.status}",), now=now)
                     continue
                 report.changed += 1
@@ -400,7 +500,7 @@ class Scheduler:
             if integrity or not nxt:
                 break
             queue = nxt
-        return integrity, broken_hits
+        return integrity
 
     async def crawl_event(self, name: str, event: dict, *, dry_run: bool = False) -> tuple[RunReport, list]:
         """`lookup`: crawl one event now, outside the daily cap but under every other rule."""
@@ -454,7 +554,7 @@ class Scheduler:
                         "city": a.get("city"), "country": a.get("country"), "online": a.get("online")})
         return out
 
-    def _reschedule(self, src: SourceConfig, spec, report: RunReport, broken_hits: int, integrity: bool) -> None:
+    def _reschedule(self, src: SourceConfig, spec, report: RunReport) -> None:
         row = self.ingestor.source(src.name)
         if row is None:
             return
@@ -463,9 +563,12 @@ class Scheduler:
         interval = int(row["interval_s"]) or base
         fail = int(row["fail_count"])
         now = self.now()
-        if report.changed > 0 and report.errors == 0:
+        errors = report.errors
+        if errors and report.changed + report.unchanged and errors == report.soft_errors and not report.throttled:
+            errors = 0  # other addresses answered well: this one's failure is its own (G43), not the source's; a 429/503 is not
+        if report.changed > 0 and errors == 0:
             interval, fail = base, 0
-        elif report.errors > 0 or report.refused == report.fetched and report.fetched > 0:
+        elif errors > 0 or report.refused == report.fetched and report.fetched > 0:
             fail += 1
             interval = min(mx, base * (2 ** min(fail, 8)))
         elif report.unchanged > 0:
@@ -476,8 +579,6 @@ class Scheduler:
         last_change = now if report.changed else row["last_change_at"]
         self.conn.execute("UPDATE sources SET interval_s=?, next_due_at=?, last_run_at=?, last_change_at=?, fail_count=?, updated_at=? WHERE name=?",
                           (interval, now + jittered, now, last_change, fail, now, src.name))
-        if broken_hits and fail >= BROKEN_AFTER:
-            self.ingestor.set_health(src.name, "broken", f"{fail} consecutive 401/403/404/410 responses")
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None, admitted_only: bool = False) -> list[RunReport]:
