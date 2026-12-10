@@ -68,9 +68,18 @@ def _ago(s: float) -> str:
     return "under a minute" if s < 60 else f"{int(s // 60)} min"
 
 
+def first_live(plans, state):
+    """The first plan whose address is not gone (``schedule.gone_addresses``, G43), or None: a look never asks an address the
+    crawler has stopped asking."""
+    from .schedule import Addresses, gone_addresses
+    gone = {g["address"] for g in gone_addresses(state)[1]}
+    return next((p for p in plans if Addresses.key(p) not in gone), None)
+
+
 def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, looks: LookLedger | None = None) -> Preflight:
     """Every check a look makes before it asks the network, in the order a person would want to hear them."""
     pf = Preflight(source=name)
+    gone_line = None
     looks = looks or LookLedger(Path(home) / "logs" / "fetch.jsonl")
     pf.last_look = looks.last(name, now)
     if pf.last_look is not None:
@@ -92,9 +101,13 @@ def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, 
     state = uj(row["state"]) if row else {}
     if not spec.dynamic_hosts and not spec.needs:
         plans = adapter.plan(src, state, now)
-        if plans:
-            pf.url = plans[0].log_url or plans[0].url
-            pf.host = host_of(plans[0].url)
+        first = first_live(plans, state)
+        if first is not None:
+            pf.url = first.log_url or first.url
+            pf.host = host_of(first.url)
+        elif plans:  # every address it plans is gone (G43): a look is no exception
+            from .schedule import gone_text
+            gone_line = gone_text(state)
     else:
         return refuse("not_lookable", f"{name} ({spec.name}) fetches hosts taken from other sources' data; "
                                       "`ninshubur lookup EVENT` crawls one event's pages now")
@@ -105,6 +118,8 @@ def preflight(home: Path, cfg, conn: sqlite3.Connection, name: str, now: float, 
         if row["health"] not in ("ok", "suspect"):
             return refuse(row["health"], f"{name} is {row['health']} ({row['health_reason'] or 'no reason recorded'}); "
                                          f"`ninshubur sources review {name}` shows why")
+    if gone_line:
+        return refuse("address_gone", f"{name}: {gone_line}; `ninshubur sources review {name} --clear` asks again")
     due = src.review_due_at()
     if due is not None and due <= now:
         return refuse("review_overdue", f"{name}'s trust review is overdue: renew reviewed_at in its trust block")
@@ -147,7 +162,11 @@ async def _look(home, policy, cfg, conn, name, *, now, transport, resolve, sleep
         src = cfg.sources[name]
         adapter = get_adapter(src.adapter)
         row = one(conn, "SELECT state FROM sources WHERE name=?", (name,))
-        plan = adapter.plan(src, uj(row["state"]) if row else {}, t)[0]
+        state = uj(row["state"]) if row else {}
+        plan = first_live(adapter.plan(src, state, t), state)
+        if plan is None:  # the preflight let it through; the state moved since
+            pf.code, pf.refusal = "address_gone", f"{name}: every address it plans is gone"
+            return _refused(name, pf)
         f = await fetcher.fetch(plan, src, adapter.spec, health=pf.health, review_due_at=src.review_due_at(),
                                 extra_hosts=source_hosts(adapter, src))
         error = f.error or "error"

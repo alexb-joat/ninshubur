@@ -125,6 +125,7 @@ class Addresses:
     def __init__(self, state: dict, *, base: int, mx: int, now: float, policy_log, source: str):
         self.state, self.base, self.mx, self.now, self.log, self.source = state, base, mx, now, policy_log, source
         self.planned: set[str] = set()
+        self.pending: list[dict] = []  # ``address_gone`` lines, written by ``flush`` once the state that holds them is saved
         streaks, planned, follow, bad = read_records(state)
         if bad:  # a record not in the shape this code writes: keep what is good, drop the rest, say so once (no text of it)
             state.pop(ADDRESSES, None)
@@ -154,8 +155,15 @@ class Addresses:
         return bool(rec) and self.now < float(rec["at"]) + self.wait_s(int(rec["n"]))
 
     def _event(self, change: str, address: str, rec: dict) -> None:
-        self.log.write({"event": "address_gone", "change": change, "source": self.source, "address": address,
-                        "status": rec.get("status"), "since": rec.get("since")})
+        self.pending.append({"event": "address_gone", "change": change, "source": self.source, "address": address,
+                             "status": rec.get("status"), "since": rec.get("since")})
+
+    def flush(self) -> None:
+        """Write the pending ``address_gone`` lines. Called right after the source's state was saved, so a run that is
+        stopped half way (nothing saved, the same answers asked again later) never says the same thing twice."""
+        pending, self.pending = self.pending, []
+        for line in pending:
+            self.log.write(line)
 
     def is_planned(self, plan: FetchPlan) -> bool:
         return self.key(plan) in self.planned
@@ -498,6 +506,7 @@ class Scheduler:
         if addrs.all_gone():  # nothing left to ask: the source is broken (a held-over state, or every address went at once)
             self.ingestor.set_health(name, "broken", f"all {len(addrs.planned)} addresses answered 401/403/404/410 {BROKEN_AFTER} times in a row")
             self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+            addrs.flush()
             report.health, report.note = "broken", "every address is gone"
             return report
         if addrs.planned and not queue:  # every live address is waiting: ask none, no failure, due when the first wait ends
@@ -505,6 +514,7 @@ class Scheduler:
             self.conn.execute("UPDATE sources SET next_due_at=?, updated_at=? WHERE name=?", (due_at, now, name))
             addrs.finish()
             self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+            addrs.flush()
             report.note, report.next_due_at = "every address is waiting out its own wait", due_at
             return report
         integrity = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now, addrs=addrs)
@@ -519,6 +529,7 @@ class Scheduler:
             self.ingestor.set_health(name, "broken", text)
         addrs.finish()
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+        addrs.flush()
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
         report.next_due_at = float(cur["next_due_at"]) if cur else 0.0
@@ -645,6 +656,11 @@ class Scheduler:
                          expected_content_type="text/html", purpose=f"event homepage: {event.get('title', '')[:60]}")
         collected: list = []
         now = self.now()
+        gone = read_records(state)[0].get(Addresses.key(plan))
+        if gone and gone["n"] >= BROKEN_AFTER:  # G43: an address the crawler stopped asking is not asked by a lookup either
+            line = gone_text({ADDRESSES: {"planned": 0, "streaks": {Addresses.key(plan): gone}}})
+            report.note = f"{line}; `ninshubur sources review {name} --clear` asks again"
+            return report, []
         # "crawl now" means re-read the pages: forget conditional-request state for this event first
         self.conn.execute("DELETE FROM fetch_state WHERE key LIKE ?", (f"event_sites:{event['uid']}:%",))
         if dry_run:

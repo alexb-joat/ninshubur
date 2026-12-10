@@ -47,6 +47,10 @@ class Rig:
     def _answer(self, board: str):
         def answer(request: httpx.Request) -> httpx.Response:
             how = self.mode[board]
+            if how == "stop":  # the person stops all fetching while this run is going: this answer is fine, the next request is refused
+                from ninshubur import control
+                control.stop_path(self.home).write_text("{}")
+                how = "ok"
             if how == "down":
                 raise httpx.ConnectError("[Errno 111] Connection refused")
             if how == "binary":  # a 200 whose body starts with a binary magic number: a content finding (``binary_magic``)
