@@ -106,7 +106,7 @@ How to read a row: **Promise** is the rule in plain words. **Enforced in** names
 
 | # | Promise | Enforced in | Test |
 |---|---|---|---|
-| G43 | A page answering 401, 403, 404 or 410 makes the source wait longer before each new try (its interval doubles, up to its maximum); five such answers in a row stop the source until a person clears it with `ninshubur sources review --clear`. | `ninshubur/schedule.py::Scheduler._reschedule`<br>`ninshubur/schedule.py::BROKEN_STATUSES`<br>`ninshubur/policy.py::SOURCE_HEALTH_FETCHABLE` | `tests/test_schedule.py::test_errors_back_off_and_break` |
+| G43 | An address that answers 401, 403, 404 or 410 waits by itself, twice as long after each such answer (the source's base interval times 2, 4, 8, up to its maximum), and after five in a row it is not asked again until a person clears the source with `ninshubur sources review --clear` or it leaves the config; the source's other addresses keep their runs. A source stops (`broken`) only when every address it plans is gone; a 200 or 304 ends an address's streak, a network error or any other status neither adds to it nor ends it. | `ninshubur/schedule.py::Addresses.plan`<br>`ninshubur/schedule.py::Addresses.answer`<br>`ninshubur/schedule.py::Scheduler._reschedule`<br>`ninshubur/schedule.py::BROKEN_STATUSES`<br>`ninshubur/policy.py::SOURCE_HEALTH_FETCHABLE` | `tests/test_gone_address.py::test_a_gone_address_is_not_asked_again_until_a_person_clears_it`<br>`tests/test_gone_address.py::test_an_address_with_a_streak_waits_by_itself_and_the_wait_doubles`<br>`tests/test_gone_address.py::test_a_source_is_broken_only_when_every_address_is_gone`<br>`tests/test_schedule.py::test_errors_back_off_and_break` |
 
 ## Processes on one data folder
 
@@ -190,7 +190,7 @@ The table (waits and caps are what `ninshubur/stopcodes.py` holds; `tests/test_s
 | `handoff_torn` | environment | a hand-off file ends in half a line (a killed run): the writer ends that line before its next one, the reader takes whole lines only. | next try | none (see the meaning) |
 | `handoff_write_failed` | environment | the hand-off file could not be written (disk full, a capped file); the run goes on and the next run tries again. | 1 h | none (see the meaning) |
 | `quarantined` | safety | a source broke the integrity rules, its reputation fell, or it tainted too many items; `sources review --clear` only. | never | never resumes |
-| `broken` | safety | five answers in a row of 401/403/404/410: the address or its access is gone. | never | never resumes |
+| `broken` | safety | five answers in a row of 401/403/404/410 from every address the source plans: all of its addresses are gone. | never | never resumes |
 | `review_overdue` | safety | the trust review is overdue; Alex's review ends it. | never | never resumes |
 | `disabled` | safety | paused by Alex or removed from config. | never | never resumes |
 | `suspect` | safety | a source fetched but its items are held (high-taint item, schema drift, low reputation). | never | never resumes |
