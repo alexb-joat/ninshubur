@@ -975,16 +975,64 @@ def test_condition_4_a_group_that_names_ninshubur_and_disallows_the_path_stands(
     assert _path_events(home) == []
 
 
-def test_condition_4_naming_us_in_a_shared_group_or_in_other_case_also_stands(home, policy):
-    for robots in ("User-agent: ninshubur\nUser-agent: *\nDisallow: /api\n", "User-agent: *\nUser-agent: NINSHUBUR/1.0\nDisallow: /api\n"):
-        f, conn, seen, clock = make(home, policy, _path_routes(robots=robots))
-        assert _get(f, "/api/query", _psrc("/api")).error == "refused:robots_disallow"
+NAMES_US = {
+    "a shared group": "User-agent: ninshubur\nUser-agent: *\nDisallow: /api\n",
+    "a shared group, other case, with a version": "User-agent: *\nUser-agent: NINSHUBUR/1.0\nDisallow: /api\n",
+    "the User-Agent we send, version included": "User-agent: Ninshubur/0.3.1\nDisallow: /api\n\n" + STAR_NO_API,
+    "a longer name that holds ours": "User-agent: NinshuburBot\nDisallow: /api\n\n" + STAR_NO_API,
+    "a pattern": "User-agent: ninshubur*\nDisallow: /api\n\n" + STAR_NO_API,
+    "a second * group that lists us": STAR_NO_API + "\nUser-agent: *\nUser-agent: Ninshubur\nDisallow: /api\n",
+    "a group that names us and allows the path": "User-agent: Ninshubur/0.3.1\nDisallow: /private\n\n" + STAR_NO_API,
+}
+
+
+@pytest.mark.parametrize("robots", NAMES_US.values(), ids=NAMES_US.keys())
+def test_condition_4_every_way_of_naming_us_stands(home, policy, robots):
+    """One robots.txt per test and per data folder: a second body in the same folder would be answered from the first
+    one's cached copy and never read."""
+    f, conn, seen, clock = make(home, policy, _path_routes(robots=robots))
+    r = _get(f, "/api/query", _psrc("/api"))
+    assert r.error == "refused:robots_disallow" and "/api/query" not in [c[1] for c in seen.calls]
+    reason = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "refused_fetch"][-1]["reason"]
+    assert "robots_reviewed" not in reason  # never suggested to a host that names us
     assert _path_events(home) == []
+
+
+def test_a_link_found_on_a_page_never_gets_the_path_exception(home, policy):
+    f, conn, seen, clock = make(home, policy, _path_routes())
+    src = _psrc("/api")
+    link = FetchPlan(url=f"https://{HOST}/api/query", key="link", derived_from=f"https://{HOST}/api")
+    r = run(f.fetch(link, src, SPEC))
+    assert r.error == "refused:robots_disallow" and "/api/query" not in [c[1] for c in seen.calls]
+    reason = [e for e in read_jsonl(home / "logs" / "policy.jsonl") if e["event"] == "refused_fetch"][-1]["reason"]
+    assert "robots_reviewed" not in reason and _path_events(home) == []
+    assert _get(f, "/api/query", src).ok and len(_path_events(home)) == 1  # the adapter's own request: as before
+
+
+def test_a_group_naming_us_with_a_version_or_after_a_second_star_group_is_obeyed():
+    """Without any exception recorded: the standard parser reads past these groups, so the rules a site wrote for us
+    were dropped and the * group decided."""
+    url = f"https://{HOST}/x"
+    assert RobotsCache.evaluate("User-agent: Ninshubur/0.3.1\nDisallow: /\n\nUser-agent: *\nAllow: /\n", 200, url) == (False, None)
+    late = "User-agent: *\nAllow: /\n\nUser-agent: *\nUser-agent: Ninshubur\nDisallow: /x\nCrawl-delay: 9\n"
+    assert RobotsCache.evaluate(late, 200, url) == (False, 9.0)
+    assert RobotsCache.evaluate(late, 200, f"https://{HOST}/y") == (True, 9.0)
+    assert RobotsCache.evaluate("User-agent: Ninshubur\nDisallow: /x\n\nUser-agent: *\nDisallow:\n", 200, url) == (False, None)
+
+
+def test_a_wider_reading_of_our_name_only_ever_refuses_more():
+    """A group for some other crawler whose name holds ours can forbid us a path, and never opens one the * group closes."""
+    other = "User-agent: NinshuburBot\nAllow: /\nCrawl-delay: 7\n\nUser-agent: *\nDisallow: /api\nCrawl-delay: 2\n"
+    assert RobotsCache.evaluate(other, 200, f"https://{HOST}/api/query") == (False, 7.0)
+    assert RobotsCache.evaluate(other, 200, f"https://{HOST}/open") == (True, 7.0)
+    assert RobotsCache.evaluate("User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow:\n", 200, f"https://{HOST}/x") == (True, None)
 
 
 def test_the_names_token_check_fails_closed_on_a_body_it_cannot_read():
     assert RobotsCache.names_token("User-agent: Ninshubur\nDisallow: /\n", "Ninshubur") is True
     assert RobotsCache.names_token("User-agent: *\nDisallow: /api\n", "Ninshubur") is False
+    assert RobotsCache.names_token("User-agent: Googlebot\nDisallow: /\n\nUser-agent: *\nDisallow: /api\n", "Ninshubur") is False
+    assert RobotsCache.names_token("\ufeffUser agent : Ninshubur/0.3.1 # ours\nDisallow: /\n", "Ninshubur") is True
     assert RobotsCache.names_token(None, "Ninshubur") is True  # type: ignore[arg-type]
 
 

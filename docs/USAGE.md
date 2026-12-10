@@ -190,7 +190,8 @@ that API. If you have read those terms and they say so, record up to three path 
 terms: `--robots-reviewed-path /api --robots-reviewed-terms-url <the terms page>` (repeat the first flag for a second or
 third prefix; one without the other is refused). Ninshubur then requests a path under a prefix (`/api` covers `/api/query`,
 not `/apiary`) only on the adapter's own hosts, only when robots.txt answered 200 and the rule that disallows the path
-is in its `*` group, and never when a group names Ninshubur. A redirect target must meet the same conditions. Each use is
+is in its `*` group, never when a group names Ninshubur (alone, with a version after it, or inside a
+longer name), and never for a link found on a page. A redirect target must meet the same conditions. Each use is
 written to `logs/policy.jsonl` (`robots_reviewed_path_exception`, with the prefix and the terms URL), H2 of `sources test`
 says "allowed by a reviewed exception" with both, and `ninshubur sources` lists it. No shipped source uses it; there is a
 commented example in `config.example.yaml`.

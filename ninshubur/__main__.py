@@ -758,7 +758,8 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
             and host_of(plan.url) in spec.hosts):
         test["robots_exception"] = robots["status"]
     path_prefix = None
-    if (robots and src.robots_reviewed_paths and f.error not in ("refused:robots_disallow", "refused:robots_unreachable")
+    if (robots and src.robots_reviewed_paths and not plan.derived_from
+            and f.error not in ("refused:robots_disallow", "refused:robots_unreachable")
             and app.fetcher.path_exception_possible(host_of(plan.url), robots["status"], spec)
             and not RobotsCache.evaluate(robots["body"], robots["status"], plan.url)[0]):
         path_prefix = reviewed_prefix(urlsplit(plan.url).path, src.robots_reviewed_paths)  # the fetch went through on it
