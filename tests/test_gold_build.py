@@ -227,6 +227,17 @@ def test_the_data_folders_fetch_log_gains_one_line_per_page_request(home, tmp_pa
     assert all(d["status"] == 200 and d["bytes"] > 0 for d in lines)
 
 
+def test_gold_build_takes_no_crawl_lock_and_runs_while_a_crawl_holds_it(home, tmp_path):
+    """Like `look` and `lookup` (row G45): it neither takes the lock nor waits for it; the shared clock spaces it (G44)."""
+    from ninshubur import lockfile
+    from ninshubur.schedule import CRAWL_LOCK, CrawlBusy
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    with lockfile.held(home / CRAWL_LOCK, CrawlBusy):          # the daemon is crawling right now
+        s = build(f, recs(), out)
+    assert s["hosts"]["arxiv.org"]["loaded"] == 2
+    assert not (home / CRAWL_LOCK).exists()                    # and it left no lock of its own behind
+
+
 def test_no_home_folder_or_ledger_of_gold_s_own_appears_under_the_output(home, tmp_path):
     f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
     build(f, recs(), out)

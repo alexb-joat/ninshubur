@@ -841,8 +841,12 @@ the same for a company and also removes its stored postings, signals and qualify
 - **What you still have to do.** The preview lists your own files that show the name (exports under
   `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them. It counts crawled texts that
   mention a person and people who name a forgotten company as their employer; those stay.
+- **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
+  under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are
+  never asked for again for that record, and a later page that shows the name (as 2 to 4 words) is not saved.
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
-  records not seen for 12 months, snapshots older than 30 days and quarantine rows older than 90 days.
+  records not seen for 12 months, snapshots older than 30 days, quarantine rows older than 90 days and saved
+  evaluation pages older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
   `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a
   value below 60 is refused with the fix (section 7, "Your own policy").
@@ -897,7 +901,7 @@ A look goes through the same fetcher as the daemon: every policy gate, robots.tx
 
 **The daemon's live socket.** While `ninshubur daemon` runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder. The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once: a fifth takes the place of the one connected longest, which gets one `{"step": "closed"}` line saying so and is closed (the page's server also lets go of its place the moment the page closes its stream), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
 
-**Why page text never touches disk.** Ninshubur never stores a raw body: items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
+**Why page text never touches disk.** Ninshubur never stores a raw body, with one named exception, `gold build` (section 8g): items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
 
 **From the page.** Two routes serve the stream to the web page (section 8b):
 
@@ -1041,6 +1045,20 @@ from your accept, dismiss and done on suggestions, traced to a source through th
 profiles; the `accepted` and `dismissed` columns of `source_stats` are not used.
 
 Most reliable: shown only when one source's 95% intervals on fetch success and on agreement both lie wholly above the runner-up's (the next source by agreement, among sources with 5 or more decisions). Otherwise no source is marked, and the answer says why.
+
+## 8g. Evaluation sets: gold pages
+
+An evaluation set pairs a page with the value a source's own API gave for it, so an extractor can be scored against something. The commands: `ninshubur gold sheet` and `gold check` (a blind check of the API values by a person), `gold build` (fetch each sampled record's page) and `eval-extract` (score the baseline extractor offline).
+
+**`gold build` saves whole pages.** It is the one command that keeps a page's text on disk (guardrails row G64). A page may show a person's name. So:
+
+- **Where.** Only inside `gold/` in your data folder (`~/.ninshubur/gold` by default). `--out` (or, with no `--out`, the folder the sample sits in) that does not resolve inside it, links followed, is refused with exit 2 before anything is asked, and the message says where pages may go. Put the sample in a folder under `gold/`, for example `gold/set1/sample.jsonl`, and run `ninshubur gold build --sample ~/.ninshubur/gold/set1/sample.jsonl`. Files are readable by your user only.
+- **Which sites.** Only through a source you admitted. There are four page adapters, `page_arxiv`, `page_ted`, `page_ashby` and `page_greenhouse`, one fixed host each, Tier 3. With no admitted source for a host, `gold build` sends nothing for it, prints the `ninshubur sources add gold-... --adapter page_...` line to run (owner, terms and licence are yours to fill in; read the site's terms first) and exits 2. `config.example.yaml` has a commented example. The checklist (H1 to H8) reads the one page you name in `--param probe_url=...`, once. The daemon and `ninshubur run` never fetch these sources; `run --only NAME` says so.
+- **What it spends.** The data folder's own byte budget (`ninshubur budget` shows it) and its `logs/fetch.jsonl`, one line per request, named by the admitted source. It does not take `crawl.lock`: like `look` and `lookup` it asks one page at a time per host, and the shared clock spaces it with a running crawl.
+- **How long.** 90 days (`retention.gold_pages_days`; your `policy.yaml` can shorten it, never lengthen it). The hourly sweep deletes older pages and marks the pair lines `removed: retention`; the next `gold build` asks for those records again. `eval-extract` and `gold check` say how many saved pages are gone and leave those records out.
+- **Forgetting.** `ninshubur forget person|company NAME` deletes every saved page that shows the name, and `gold build` never asks for those records again. A page that shows a forgotten name (2 to 4 words in a row of its visible text) is not saved. Not covered: a one-word name, and a name written in another order.
+
+Pages saved by an earlier version sit wherever `--out` pointed, and neither the sweep nor `forget` reaches them there: move the folder under `gold/` (the pairs file and its `pages/` folder together) and they are covered.
 
 ## 9. Moving it to a shared machine
 
