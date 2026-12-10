@@ -59,6 +59,7 @@ class RunReport:
 
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
 CRAWL_RENEW_S = 60.0       # a crawl can outlast lockfile.STALE_S, so its lock is touched this often
+FIRST_CRAWL_BEAT = 0.4     # a crawl's first beat comes this share of a tick after it starts (see _crawl_with_beats)
 
 
 class CrawlBusy(Exception):
@@ -561,6 +562,43 @@ class Scheduler:
         finally:
             await live.close()
 
+    def _progress(self) -> tuple[int, bool]:
+        """What a running crawl shows of itself, read without touching ``fetch.py``: the newest row of ``fetches`` (a
+        request that finished leaves one) and whether a wait it can name is on (a host's Retry-After, or its pacing gap)."""
+        try:
+            row = self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM fetches").fetchone()
+            gate = self.fetcher.gate
+            now = self.now()
+            waiting = any(st.retry_after_until > now or st.last_request_at + gate.min_gap > now for st in gate.hosts.values())
+            return int(row[0]), waiting
+        except (sqlite3.Error, AttributeError, TypeError):
+            return -1, False   # unreadable: no progress is claimed
+
+    async def _crawl_with_beats(self, tick: float, sleep: heartbeat.SleepMeter, online: bool | None) -> list[RunReport]:
+        """``run_once`` for the daemon's tick. A crawl that outlasts a period beats once per period while it runs: ``worked``
+        if a request finished (or a wait it can name is on) since the previous beat, else ``crawl_stalled``. A crawl that
+        ends inside the period beats nothing here; the tick's own beat follows."""
+        crawl = asyncio.ensure_future(self.run_once(admitted_only=True))
+        seen = self._progress()
+        # The previous beat was a period ago (the tick's sleep) when this crawl began, so the first beat comes early
+        # enough that the two are less than one and a half periods apart, which is what ``uptime`` counts as lost.
+        # That first window is partial, so it is not judged: the crawl is running, and the next beat judges a full period.
+        wait, judged = tick * FIRST_CRAWL_BEAT, False
+        try:
+            while True:
+                done, _ = await asyncio.wait({crawl}, timeout=wait)
+                if done:
+                    return crawl.result()
+                now_p = self._progress()
+                moved = (now_p[0] != seen[0] or now_p[1] or seen[1]) if judged else True
+                seen, wait, judged = now_p, tick, True
+                heartbeat.beat(self.home, "daemon", now=self.now(), due=True, worked=bool(moved),
+                               why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
+                               boot=heartbeat.boot_time(self.now()))
+        finally:
+            if not crawl.done():
+                crawl.cancel()
+
     async def _daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
         stop = stop or asyncio.Event()
@@ -584,7 +622,7 @@ class Scheduler:
                 why = "stop_file" if stopped else ""
                 if not stopped and (not due or (online := await self.network_ready())):
                     try:
-                        await self.run_once(admitted_only=True)
+                        await self._crawl_with_beats(tick, sleep, online)
                         self.crawl_busy = False
                         worked = due
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait

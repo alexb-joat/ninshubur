@@ -11,7 +11,7 @@ from tests.conftest import NOW, write_config, write_profiles
 
 COMMANDS = {  # every explore subcommand, with the least it needs to parse
     "candidates": [], "reach": ["--dry-run"], "offer": ["https://ex.org/a"], "queue": [], "frontier": [], "step": [],
-    "check": [], "run": [], "sites": [], "inbox": [], "stop": [], "resume": [], "status": [],
+    "check": [], "run": [], "sites": [], "inbox": [], "stop": [], "resume": [], "status": [], "reopen": ["--list"],
 }
 
 

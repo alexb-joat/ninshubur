@@ -245,3 +245,55 @@ def test_each_process_is_read_only_from_its_own_folder(tmp_path):
     heartbeat.beat(tmp_path, "daemon", now=T0 + 1, due=True, worked=True, period_s=30)
     heartbeat.explorer_beat(tmp_path, now=T0 + 2, due=True, worked=False)
     assert [b["who"] for b in heartbeat.read(tmp_path, T0 - 1, T0 + 3)] == ["daemon", "explorer"]
+
+
+# -- a crawl that outlasts a tick beats during the crawl, tied to progress ---------------------------------------------
+TICK = 0.2  # real seconds: the daemon's period in these tests, so a "100 s crawl of 30 s ticks" is 0.667 s of 0.2 s ticks
+
+
+def _crawls(env, crawls):
+    """Replace the crawl with fakes: each ``(seconds, every)`` lasts ``seconds`` and finishes a request (a ``fetches``
+    row, which is what a finished request leaves) every ``every`` seconds (None: it finishes none). Runs two ticks."""
+    import asyncio
+    import time
+    todo = list(crawls)
+    env.scheduler.now = time.time  # the beats carry real time, so the fakes below and uptime.read share a clock
+
+    async def run_once(**_):
+        seconds, every = todo.pop(0)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if every:
+                env.conn.execute("INSERT INTO fetches(ts, source, url, status) VALUES (?,?,?,?)",
+                                 (time.time(), "confs", "https://example.invalid/p", 200))
+            await asyncio.sleep(every or 0.02)
+
+    async def go():
+        stop = asyncio.Event()
+        ticks = []
+        env.scheduler.run_once = run_once
+        env.scheduler.after_tick = lambda: (ticks.append(1), len(ticks) == len(crawls) and stop.set())
+        await asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=TICK), 30)
+    asyncio.run(go())
+
+
+def _uptime_of(home):
+    import time
+
+    from ninshubur import uptime
+    return uptime.read(home, time.time(), 1)
+
+
+def test_a_crawl_of_a_hundred_seconds_with_requests_finishing_is_never_lost(home):
+    env = _daemon_env(home)
+    _crawls(env, [(TICK * 100 / 30, 0.03)] * 2)
+    r = _uptime_of(home).streams["daemon"]
+    assert r.lost == 0 and r.worked >= 2
+
+
+def test_a_crawl_with_no_progress_for_five_periods_loses_those_periods_with_their_own_why(home):
+    env = _daemon_env(home)
+    _crawls(env, [(0.0, None), (TICK * 5.5, None)])
+    rep = _uptime_of(home)
+    assert rep.why_lost.get("crawl_stalled") == 5
+    assert rep.streams["daemon"].lost == 5

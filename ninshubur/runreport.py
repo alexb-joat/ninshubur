@@ -28,7 +28,7 @@ from .logs import write_private
 # Detector codes, with the severity ``detectors.py`` gives each (and ``ingest.py``'s schema_drift). tests/test_run_report.py
 # fails when a Finding(...) in detectors.py is missing here.
 DETECTOR_SEVERITY: dict[str, str] = {
-    "hidden_unicode": "high", "prompt_injection": "high", "active_html": "high", "private_key": "high",
+    "hidden_unicode": "high", "c1_control": "high", "prompt_injection": "high", "active_html": "high", "private_key": "high",
     "api_key_like": "high", "mixed_script": "high", "lookalike_host": "high", "binary_magic": "high",
     "depth_exceeded": "high", "url_ip_literal": "high", "url_punycode": "high", "url_userinfo": "high",
     "schema_drift": "high",

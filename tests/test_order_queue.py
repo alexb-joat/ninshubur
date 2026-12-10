@@ -13,7 +13,7 @@ from ninshubur.__main__ import main
 from ninshubur.explorer import store
 from ninshubur.explorer.frontier import Frontier
 from ninshubur.policy import Policy
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 from tests.test_orders import COURSES
 
 
@@ -102,6 +102,7 @@ def test_a_url_that_fails_the_url_check_is_refused_by_the_frontier_with_its_code
     assert j["queued"] == {"urls": 1, "sites": 1, "not_queued": {"trap_depth": 1}}
 
 
+@needs_linux
 def test_a_candidate_found_for_an_order_is_queued_for_that_order_by_explore_queue(home, run, capsys):
     conn = explorer(home)
     store.add_candidates(conn, [store.Candidate(url="https://found.alder.example/x", kind="hn", via="explorer-hn", order_id="courses-ml"),

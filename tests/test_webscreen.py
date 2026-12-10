@@ -181,7 +181,8 @@ def test_api_look_a_look_stopped_at_the_timeout_still_counts_once(page, monkeypa
             return await replay.handle_async_request(request)
         return httpx.Response(200, headers={"Content-Type": "application/json"}, stream=_Hang())
     monkeypatch.setattr(webscreen, "look_network", lambda: (httpx.MockTransport(hang), replay_resolver))
-    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 1.0)
+    # 3 s, not 1: on a slow Windows runner a 1 s look was cancelled before it read the first bytes (CI, 9 Dec 2026)
+    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 3.0)
     before = _look_lines(page)
     t = time.time()
     assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200

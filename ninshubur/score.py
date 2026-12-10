@@ -12,6 +12,7 @@ Where the numbers come from, all read-only:
 * **requests and losses**: rows of ``fetches`` (the explorer's own database and the main one). A request is lost when it
   has an ``error`` (a refusal or detector code, or an exception class) or an HTTP status of 400 or more; the cause is
   that code, named by ``stopcodes`` where the table has it;
+  the explorer's soft-404 probes (``PROBE_PATH``) are not requests: they are counted on their own line, ``probes``, and cost no pages;
 * **bytes** against the explorer's ``daily_bytes`` budget, **pages** against the timer's ceiling (``PAGES_PER_RUN`` a
   run, one run an hour);
 * **uptime**: ``uptime.py``, from the heartbeats; a day's uptime also counts the cycles missed between the last beat
@@ -34,10 +35,12 @@ import json
 import os
 import sqlite3
 import statistics
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import heartbeat, stopcodes, uptime
 from .db import connect_readonly
@@ -52,6 +55,7 @@ DEFAULT_DAILY_BYTES = 50_000_000
 DAY = 86400.0
 STORE = "score/daily.jsonl"
 KEEP_ROWS = 400
+REPLACE_TRIES = 50 if sys.platform == "win32" else 1  # Windows refuses to replace a file that another writer or reader has open this instant
 COST_UNIT = ("pages lost: requests (explorer or daemon) that brought no page, plus explorer runs lost before any request "
              f"times the pages a run may read ({PAGES_PER_RUN}, an upper bound), plus URLs dropped for good when a site was "
              "stopped for that cause (an environment stop gives its URLs back when the site reopens, so those are not counted)")
@@ -121,10 +125,45 @@ def _class_of(code: str) -> tuple[str, str]:
     return (stopcodes.ENVIRONMENT, "") if code in stopcodes.ENV_CAUSES else ("none", "")
 
 
-def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float) -> dict:
-    """Requests in [a, b) and the lost ones by cause, with the bytes read."""
+PROBE_PATH = "/ninshubur-probe-"  # the soft-404 probe's path up to its random part (explorer/gate.py builds it; a test holds the two together)
+
+
+def is_probe(url: str) -> bool:
+    """A fetch of the explorer's soft-404 probe: the URL's path (not its host or query) starts with ``PROBE_PATH``."""
+    return urlsplit(url).path.startswith(PROBE_PATH)
+
+
+def _probe_summary(rows: list[tuple]) -> dict:
+    """Probes asked, by what came back: a 404 is the answer a site with real 404s gives (the good one); a 2xx or 3xx stops
+    the site and is counted as ``soft_404`` from the frontier; the rest is by cause (``http_429``, a timeout, a refusal)."""
+    out: dict = {"n": len(rows), "not_found": 0, "answered": 0, "other": {}}
+    for status, error in rows:
+        if not error and status == 404:
+            out["not_found"] += 1
+        elif not error and status is not None and status < 400:
+            out["answered"] += 1
+        else:
+            c = _cause(error, status)
+            out["other"][c] = out["other"].get(c, 0) + 1
+    out["other"] = dict(sorted(out["other"].items(), key=lambda kv: (-kv[1], kv[0])))
+    return out
+
+
+def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes: bool = False) -> dict:
+    """Requests in [a, b) and the lost ones by cause, with the bytes read. ``probes`` (the explorer's stream): its soft-404
+    probes are not requests; they leave the counts, the bytes and the losses and come back under ``probes``."""
+    if probes:
+        rows = _all(conn, "SELECT url, status, bytes, error FROM fetches WHERE ts>=? AND ts<?", (a, b))
+        asked = [(st, er) for url, st, _by, er in rows if is_probe(url)]
+        page = [r for r in rows if not is_probe(r[0])]
+        lost: dict[str, int] = {}
+        for _url, status, _by, error in page:
+            if (error or "") != "" or (status or 0) >= 400:
+                c = _cause(error, status)
+                lost[c] = lost.get(c, 0) + 1
+        return {"requests": len(page), "bytes": sum(r[2] or 0 for r in page), "lost": lost, "probes": _probe_summary(asked)}
     n, nbytes = (_all(conn, "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM fetches WHERE ts>=? AND ts<?", (a, b)) or [(0, 0)])[0]
-    lost: dict[str, int] = {}
+    lost = {}
     for error, status, k in _all(conn, f"SELECT error, status, COUNT(*) FROM fetches WHERE ts>=? AND ts<? AND ({_ERRORED}) GROUP BY 1, 2", (a, b)):  # noqa: S608 — constant fragment; values go as parameters
         c = _cause(error, status)
         lost[c] = lost.get(c, 0) + k
@@ -271,8 +310,8 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
             pages_kept = pages
         else:
             pages_kept = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (rec_a, b)) or [(0,)])[0][0]  # noqa: S608
-        streams = {"explorer": _fetch_stream(fr, a, b), "daemon": _fetch_stream(main, a, b)}
-        fetch_times = [r[0] for r in _all(fr, "SELECT ts FROM fetches WHERE ts>? AND ts<?", (a - heartbeat.EXPLORER_PERIOD_S, b))]
+        streams = {"explorer": _fetch_stream(fr, a, b, probes=True), "daemon": _fetch_stream(main, a, b)}
+        fetch_times = [r[0] for r in _all(fr, "SELECT ts, url FROM fetches WHERE ts>? AND ts<?", (a - heartbeat.EXPLORER_PERIOD_S, b)) if not is_probe(r[1])]
         delay = _publication_delay(main, a, b)
         waiting = _waiting(fr, now) if point_in_time else None
         held = _held(fr, a) if point_in_time else {}
@@ -293,6 +332,7 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
         "requests": {k: _interval(sum(v["lost"].values()), v["requests"]) for k, v in streams.items()},
         "losses": [{"stream": k, "cause": c, "class": _class_of(c)[0], "where": _class_of(c)[1], **_interval(n, v["requests"])}
                    for k, v in streams.items() for c, n in sorted(v["lost"].items(), key=lambda kv: (-kv[1], kv[0]))],
+        "probes": streams["explorer"]["probes"],
         "uptime": up,
         "uptime_excused_h": round(excused_h, 2),
         "cycles_lost": _lost_cycles(lost), "cycles_lost_before_a_request": _lost_cycles(lost, fetch_times),
@@ -324,7 +364,7 @@ def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None,
 def _locked(path: Path):
     """One writer at a time for ``path`` (the morning timer and a hand-run ``ninshubur score`` can meet): an exclusive
     ``flock`` on a lock file beside it where the platform has one; elsewhere the unique temp file below still keeps
-    every write whole."""
+    every write whole, and ``_replace`` waits out a refused replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         import fcntl
@@ -339,6 +379,19 @@ def _locked(path: Path):
         os.close(fd)
 
 
+def _replace(tmp: str, path: Path) -> None:
+    """``os.replace``; on Windows, which answers "access denied" while another thread or process has the target open, a few
+    more tries 20 ms apart (about a second in all) before the error is let through."""
+    for left in range(REPLACE_TRIES - 1, -1, -1):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
+
+
 def _write_whole(path: Path, text: str) -> None:
     """Write through a temp file of its own (a fixed temp name lets two writers tear each other's file), 0600, then
     replace."""
@@ -348,7 +401,7 @@ def _write_whole(path: Path, text: str) -> None:
             os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -430,7 +483,7 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
             out.append(e)
     out.sort(key=lambda e: (-e["cost"], e["cause"], e["stream"]))
     return {"days": days, "from": s["day_names"][0], "to": s["day_names"][-1], "cost": COST_UNIT, "min_n": MIN_N, "causes": out,
-            "pages": s["pages"], "requests": {k: v["n"] for k, v in s["requests"].items()}}
+            "pages": s["pages"], "requests": {k: v["n"] for k, v in s["requests"].items()}, "probes": s["probes"]}
 
 
 # -- text ------------------------------------------------------------------------------------------------------------------
@@ -451,6 +504,16 @@ def age_text(s: float | None) -> str:
     return f"{s / DAY:.1f} days" if s >= DAY else f"{s / 3600:.1f} hours"
 
 
+def probe_text(p: dict) -> str:
+    """One plain sentence about the soft-404 probes; they are not requests and cost no pages."""
+    if not p["n"]:
+        return "no soft-404 probes asked (n=0)"
+    other = ", ".join(f"{c} {k:,}" for c, k in p["other"].items())
+    return (f"{p['n']:,} soft-404 probe{'' if p['n'] == 1 else 's'}: {p['not_found']:,} answered 404 (the answer a site with real 404s "
+            f"gives), {p['answered']:,} answered 2xx or 3xx (the site is stopped; counted as soft_404 from the frontier)"
+            + (f", the rest by cause: {other}" if other else ""))
+
+
 def lines(s: dict) -> list[str]:
     days = s["days"]
     out = [f"score, last {days} day{'s' if days != 1 else ''} ({s['day_names'][0]} to {s['day_names'][-1]}, UTC), counts with their n"]
@@ -464,6 +527,7 @@ def lines(s: dict) -> list[str]:
     for x in s["losses"]:
         if x["k"]:
             out.append(f"    {x['stream']}/{x['cause']}: {share_text(x)}")
+    out.append("  probes            " + probe_text(s["probes"]) + "; not in the requests above")
     w = s["waiting"] or {"urls": 0, "sites": 0, "oldest_age_s": None}
     out.append(f"  URLs waiting      {w['urls']:,} on {w['sites']:,} sites; oldest {age_text(w['oldest_age_s'])}")
     rp = s["records_per_100_pages"]
@@ -521,6 +585,7 @@ def loss_lines(rep: dict) -> list[str]:
     if not rep["causes"]:
         out.append(f"  nothing lost in this window (n={rep['requests']['explorer']} explorer requests, "
                    f"{rep['requests']['daemon']} daemon requests)")
+        out.append("  probes: " + probe_text(rep["probes"]) + "; they cost no pages")
         return out
     for i, e in enumerate(rep["causes"], 1):
         parts = []
@@ -532,6 +597,7 @@ def loss_lines(rep: dict) -> list[str]:
         if e["urls_held"]:
             parts.append(held_text(e))
         out.append(f"  {i}. {e['cause']} [{e['stream']}, {e['class']}] cost {e['cost']:,}: " + "; ".join(parts))
+    out.append("  probes: " + probe_text(rep["probes"]) + "; they cost no pages and are not in the ranking")
     return out
 
 

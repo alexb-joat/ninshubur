@@ -56,6 +56,49 @@ def test_a_stand_still_stretch_with_no_beat_at_all_counts_its_missing_cycles_as_
     assert r.excused_h == 0
 
 
+def fetch_line(home, at, **kw):
+    """One line of logs/fetch.jsonl as the fetcher writes it (ts in local time with its offset)."""
+    from ninshubur.logs import JsonlLog, now_iso
+    JsonlLog(home / "logs" / "fetch.jsonl").write({"ts": now_iso(at), "source": "confs", "url": "https://example.invalid/p",
+                                                    "status": 200, "bytes": 10, **kw})
+
+
+def test_old_beats_with_fetch_lines_inside_a_gap_credit_the_crawl_and_print_it_apart(tmp_path):
+    # written before the daemon beat during a crawl: 60 s between two beats of a 30 s tick, the crawl inside
+    put(tmp_path, "daemon", T0)
+    fetch_line(tmp_path, T0 + 12)
+    fetch_line(tmp_path, T0 + 41)
+    put(tmp_path, "daemon", T0 + 60)
+    put(tmp_path, "daemon", T0 + 90)
+    r = report(tmp_path, T0 + 95)
+    st = r.streams["daemon"]
+    assert (st.lost, st.credited, st.n, st.share) == (0, 1, 4, 1.0)
+    out = "\n".join(uptime.lines(r))
+    assert "credited" in out and "fetch log" in out
+    # the same gap with no fetch line in it stays lost
+    other = tmp_path / "other"
+    put(other, "daemon", T0)
+    put(other, "daemon", T0 + 60)
+    put(other, "daemon", T0 + 90)
+    st = report(other, T0 + 95).streams["daemon"]
+    assert (st.lost, st.credited) == (1, 0)
+
+
+def test_a_look_and_a_stretch_longer_than_ten_minutes_are_never_credited(tmp_path):
+    put(tmp_path, "daemon", T0)
+    fetch_line(tmp_path, T0 + 10, look=True)    # a look is a person's, not the crawl's
+    put(tmp_path, "daemon", T0 + 60)
+    put(tmp_path, "daemon", T0 + 90)
+    assert report(tmp_path, T0 + 95).streams["daemon"].credited == 0
+    long = tmp_path / "long"                    # a daemon that was gone for an hour while a manual run crawled
+    put(long, "daemon", T0)
+    put(long, "daemon", T0 + 3600)
+    for k in range(1, 100):
+        fetch_line(long, T0 + 36 * k)
+    st = report(long, T0 + 3601).streams["daemon"]
+    assert (st.credited, st.lost) == (0, 119)
+
+
 def test_the_stretch_after_the_last_beat_counts_too(tmp_path):
     hourly(tmp_path, range(0, 2))
     r = report(tmp_path, T0 + 5 * H + 600)
@@ -133,7 +176,8 @@ def test_the_printed_report_names_the_share_n_and_excused_hours(tmp_path):
 def test_the_json_form_carries_the_same_numbers(tmp_path):
     hourly(tmp_path, range(0, 4))
     j = report(tmp_path, T0 + 3.5 * H).as_json()
-    assert j["streams"]["explorer"] == {"share": 1.0, "n": 4, "worked": 4, "lost": 0, "idle": 0, "excused": 0}
+    assert j["streams"]["explorer"] == {"share": 1.0, "n": 4, "worked": 4, "lost": 0, "credited": 0, "idle": 0,
+                                       "excused": 0}
     assert j["excused_hours"] == 0 and j["days"] == 1
 
 

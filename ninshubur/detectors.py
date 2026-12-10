@@ -46,19 +46,24 @@ def codes(findings: Iterable[Finding]) -> tuple[str, ...]:
 # Invisible characters that can carry instructions or data a reader never sees. Found in a field: a finding, and the
 # character is removed.
 HIDDEN_RANGES = (
-    (0x0000, 0x0008), (0x000B, 0x000C), (0x000E, 0x001F), (0x007F, 0x009F),
+    (0x0000, 0x0008), (0x000B, 0x000C), (0x000E, 0x001F), (0x007F, 0x007F),
     (0x061C, 0x061C),  # Arabic letter mark (a bidi control)
     (0x180E, 0x180E),  # Mongolian vowel separator (zero width since Unicode 6.3)
-    (0x200B, 0x200B), (0x200E, 0x200F), (0x202A, 0x202E), (0x2060, 0x2064), (0x2066, 0x2069),
-    (0xFEFF, 0xFEFF),
+    (0x200E, 0x200F), (0x202A, 0x202E), (0x2061, 0x2064), (0x2066, 0x2069),
     (0xFFF9, 0xFFFB),  # interlinear annotation controls
-    (0xE0000, 0xE007F),  # tag characters
+    (0xE0000, 0xE007F),  # tag characters (the three subdivision flags' own are let through by ``_FLAG_TAGS``)
     (0xE0100, 0xE01EF),  # variation selectors 17-256: carry one byte each, the core of "emoji smuggling"
 )
+# The C1 controls U+0080-U+009F have a code of their own (``c1_control``): they turn up in honest text when a page's
+# bytes are read in the wrong encoding (a closing quote, bytes E2 80 9D, read as Windows-1252 leaves U+009D). A finding
+# in a kept field; the explorer counts one in text it never keeps as medium (``explorer/sandbox.py``).
+C1_RANGES = ((0x0080, 0x009F),)
 # Invisible but common in honest text, so removed without a finding: the soft hyphen (German and Russian pages are
-# full of them), the zero-width non-joiner and joiner (Persian and Indic spelling; the joiner builds emoji such as
-# the woman technologist, U+1F469 U+200D U+1F4BB) and variation selectors 1-16 (U+FE0F follows most emoji).
-STRIP_ONLY_RANGES = ((0x00AD, 0x00AD), (0x200C, 0x200D), (0xFE00, 0xFE0F))
+# full of them), the zero-width space, non-joiner and joiner, the word joiner and the byte order mark (one of them
+# is ordinary: a page glued together from templates, a Persian word, a file that starts with a BOM; the joiner
+# builds emoji such as the woman technologist, U+1F469 U+200D U+1F4BB) and variation selectors 1-16 (U+FE0F follows
+# most emoji). Four or more of them in a row are a channel and a finding (``_ZERO_WIDTH_RUN``).
+STRIP_ONLY_RANGES = ((0x00AD, 0x00AD), (0x200B, 0x200D), (0x2060, 0x2060), (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF))
 
 
 def _char_class(ranges) -> str:
@@ -67,19 +72,38 @@ def _char_class(ranges) -> str:
 
 
 _HIDDEN = re.compile(f"[{_char_class(HIDDEN_RANGES)}]")
-_INVISIBLE = re.compile(f"[{_char_class(HIDDEN_RANGES + STRIP_ONLY_RANGES)}]")
+_C1 = re.compile(f"[{_char_class(C1_RANGES)}]")
+_INVISIBLE = re.compile(f"[{_char_class(HIDDEN_RANGES + C1_RANGES + STRIP_ONLY_RANGES)}]")
 # One selector after a character is ordinary; two or more in a row select nothing and are how data is smuggled.
 _SELECTOR_RUN = re.compile(f"[{_char_class(((0xFE00, 0xFE0F), (0xE0100, 0xE01EF)))}]{{2,}}")
-# Likewise one joiner between two emoji is ordinary; a run of zero-width characters is a channel.
-_ZERO_WIDTH_RUN = re.compile(f"[{_char_class(((0x200B, 0x200D), (0x2060, 0x2060), (0xFEFF, 0xFEFF)))}]{{2,}}")
+# A run of zero-width characters is a channel. Hiding one byte takes at least 4 of them (4 symbols, 4 per byte), so up
+# to 3 in a row (two spaces from a template, a joiner pair in a script) are ordinary and 4 or more are a finding.
+_ZERO_WIDTH_RUN = re.compile(f"[{_char_class(((0x200B, 0x200D), (0x2060, 0x2060), (0xFEFF, 0xFEFF)))}]{{4,}}")
+# Tag characters are allowed only in the three subdivision flags the Unicode emoji list names (England, Scotland, Wales):
+# U+1F3F4, the tags spelling gbeng, gbsct or gbwls, then the cancel tag U+E007F. Anything else made of tag characters
+# (including other tags after the black flag, or a real flag's tags with more in them) is left standing and is found.
+_FLAG_TAGS = re.compile("\U0001f3f4(?:" + "|".join("".join(chr(0xE0000 + ord(c)) for c in w) for w in ("gbeng", "gbsct", "gbwls"))
+                        + ")\U000e007f")
+
+
+def _hidden_other(text: str) -> bool:
+    """Hidden characters other than C1 controls, with the three subdivision flags' tags set aside."""
+    if _HIDDEN.search(text) is None:
+        return bool(_SELECTOR_RUN.search(text) or _ZERO_WIDTH_RUN.search(text))
+    return bool(_HIDDEN.search(_FLAG_TAGS.sub("\U0001f3f4", text)) or _SELECTOR_RUN.search(text) or _ZERO_WIDTH_RUN.search(text))
+
+
+def has_c1_control(text: str) -> bool:
+    return _C1.search(text) is not None
 
 
 def has_hidden_unicode(text: str) -> bool:
-    return bool(_HIDDEN.search(text) or _SELECTOR_RUN.search(text) or _ZERO_WIDTH_RUN.search(text))
+    """Any hidden character, C1 controls included (what a caller that has no ``c1_control`` code of its own asks)."""
+    return _hidden_other(text) or has_c1_control(text)
 
 
 def strip_invisible(text: str) -> str:
-    """``text`` without any hidden or strip-only character."""
+    """``text`` without any hidden, C1 or strip-only character."""
     return _INVISIBLE.sub("", text)
 
 
@@ -192,14 +216,42 @@ def repetition_anomaly(text: str) -> bool:
     return chunk is not None
 
 
+def describe(code: str, text: str) -> str:
+    """What a finding in ``text`` was, for a log line, and never the page's text: the code points with counts for hidden
+    characters and C1 controls (``U+200B x4``), the matched trigger for an instruction or active HTML (regex vocabulary such
+    as ``javascript:``, lower-cased, plain ASCII, at most 24 characters), the scripts and never the word for mixed scripts
+    (``CYRILLIC+LATIN``). Empty for any other code."""
+    if code in ("hidden_unicode", "c1_control"):
+        if code == "c1_control":
+            hit = _C1.findall(text)
+        else:
+            hit = _HIDDEN.findall(_FLAG_TAGS.sub("\U0001f3f4", text))
+            hit += [c for m in (*_SELECTOR_RUN.finditer(text), *_ZERO_WIDTH_RUN.finditer(text)) for c in m.group()]
+        counts: dict[str, int] = {}
+        for ch in hit:
+            counts[f"U+{ord(ch):04X}"] = counts.get(f"U+{ord(ch):04X}", 0) + 1
+        top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+        return ", ".join(f"{cp} x{n}" for cp, n in top)
+    if code in ("prompt_injection", "active_html"):
+        m = (_INJECTION if code == "prompt_injection" else _HTML_ACTIVE).search(text)
+        trigger = " ".join(m.group(0).split()).lower() if m else ""
+        return trigger.encode("ascii", "replace").decode()[:24]
+    if code == "mixed_script":
+        toks = mixed_script_tokens(text)
+        return "+".join(sorted({s for s in map(_script_of, toks[0]) if s})) if toks else ""
+    return ""
+
+
 def scan_text(text: str, *, allowlisted_hosts: Iterable[str] = (), base64_run_min: int = 200,
               lookalike_max_distance: int = 2) -> list[Finding]:
     """Content detectors on one text field. Run on the raw string, before sanitising."""
     if not isinstance(text, str) or not text:
         return []
     f: list[Finding] = []
-    if has_hidden_unicode(text):
+    if _hidden_other(text):
         f.append(Finding("high", "hidden_unicode"))
+    if has_c1_control(text):
+        f.append(Finding("high", "c1_control"))
     if _INJECTION.search(text):
         f.append(Finding("high", "prompt_injection"))
     if _HTML_ACTIVE.search(text):

@@ -11,14 +11,27 @@ Counted per stream (``daemon``: one cycle per tick; ``explorer``: one per timer 
   time: the process that should have run was not there. Time the machine was suspended, offline or off is excused
   (``heartbeat.excused``), so it is not lost and not worked; it is printed beside the number.
 
-The share is worked over worked plus lost. A stream with no countable cycle has no share.
+Before 9 Dec 2026 the daemon beat once per tick, after the crawl, so a crawl longer than a tick and a half left a
+stretch with no beat. From then on it beats once per period while it crawls (``schedule._crawl_with_beats``). For the
+older stretches (the daemon's only), each period of a stretch that holds a line of ``logs/fetch.jsonl`` (not a look)
+is credited as a worked cycle, up to the cycles that stretch is missing, and only for a stretch of at most
+``MAX_CREDIT_S``: a longer one is a daemon that was not there, while a manual ``run`` crawled. Credited cycles are
+printed on their own line and counted in ``Stream.credited``, never in ``Stream.worked``.
+
+The share is worked (and credited) over worked plus credited plus lost. A stream with no countable cycle has no share.
 """
 from __future__ import annotations
 
+import bisect
+import json
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 from . import heartbeat, uptime_backfill
+
+MAX_CREDIT_S = 600.0   # a stretch with no beat longer than this is never credited from the fetch log
+CREDITED_WHO = "daemon"
 
 
 @dataclass
@@ -26,16 +39,17 @@ class Stream:
     who: str
     worked: int = 0
     lost: int = 0
+    credited: int = 0  # cycles in stretches with no beat that the fetch log shows were crawled (never in ``worked``)
     idle: int = 0      # beats with nothing due
     excused: int = 0   # beats that found the machine offline
 
     @property
     def n(self) -> int:
-        return self.worked + self.lost
+        return self.worked + self.credited + self.lost
 
     @property
     def share(self) -> float | None:
-        return self.worked / self.n if self.n else None
+        return (self.worked + self.credited) / self.n if self.n else None
 
 
 @dataclass
@@ -53,15 +67,17 @@ class Report:
     def as_json(self) -> dict:
         out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
                "streams": {k: {"share": None if s.share is None else round(s.share, 4), "n": s.n, "worked": s.worked,
-                               "lost": s.lost, "idle": s.idle, "excused": s.excused} for k, s in self.streams.items()},
+                               "lost": s.lost, "credited": s.credited, "idle": s.idle,
+                               "excused": s.excused} for k, s in self.streams.items()},
                "why_lost": dict(self.why_lost)}
         if self.reconstructed is not None:
             out["reconstructed"] = {"source": uptime_backfill.SOURCE, "awake_known": False, **self.reconstructed.as_json()}
         return out
 
 
-def compute(beats: list[dict], now: float, days: float) -> Report:
-    """The uptime of ``beats`` (oldest first) over the ``days`` before ``now``."""
+def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | None = None) -> Report:
+    """The uptime of ``beats`` (oldest first) over the ``days`` before ``now``. ``fetch_at`` (epoch seconds of the fetch-log
+    lines, oldest first) credits the daemon's stretches that have no beat; None credits nothing."""
     start = now - days * 86400
     beats = [b for b in beats if start <= b["at"] <= now]
     rep = Report(days=days, until=now)
@@ -86,8 +102,21 @@ def compute(beats: list[dict], now: float, days: float) -> Report:
                 st.lost += 1
                 rep.why_lost[b.get("why") or "unknown"] = rep.why_lost.get(b.get("why") or "unknown", 0) + 1
             nxt = mine[i + 1]["at"] if i + 1 < len(mine) else now
-            st.lost += _missing(excused, b["at"], nxt, float(b["period_s"]) or 1.0)
+            period = float(b["period_s"]) or 1.0
+            gone = _missing(excused, b["at"], nxt, period)
+            got = _credit(fetch_at, b["at"], nxt, period, gone) if who == CREDITED_WHO and gone else 0
+            st.credited += got
+            st.lost += gone - got
     return rep
+
+
+def _credit(fetch_at: list[float] | None, a: float, b: float, period: float, missing: int) -> int:
+    """Of ``missing`` cycles in the stretch ``(a, b)``, how many the fetch log shows were crawled: one per period of the
+    stretch (counted from ``a``) that holds a line, at most ``missing``; none for a stretch longer than ``MAX_CREDIT_S``."""
+    if not fetch_at or b - a > MAX_CREDIT_S:
+        return 0
+    inside = fetch_at[bisect.bisect_right(fetch_at, a):bisect.bisect_left(fetch_at, b)]
+    return min(missing, len({int((t - a) / period) for t in inside}))
 
 
 def _missing(excused: list[tuple[float, float]], a: float, b: float, period: float) -> int:
@@ -101,9 +130,29 @@ def read(home: Path, now: float, days: float) -> Report:
     explorer hours before the first real explorer heartbeat, counted apart in ``Report.reconstructed``."""
     start = now - days * 86400
     beats = heartbeat.read(home, start, now)
-    rep = compute(beats, now, days)
+    rep = compute(beats, now, days, fetch_times(home, start, now))
     rep.reconstructed = _reconstructed(home, beats, now, start)
     return rep
+
+
+def fetch_times(home: Path, since: float, until: float) -> list[float]:
+    """When the lines of ``logs/fetch.jsonl`` that are not looks were written, in ``[since, until]``, oldest first."""
+    out: list[float] = []
+    try:
+        with open(Path(home) / "logs" / "fetch.jsonl", encoding="utf-8") as f:
+            for line in f:
+                if '"look":true' in line:
+                    continue
+                try:
+                    rec = json.loads(line)
+                    at = datetime.strptime(str(rec["ts"]), "%Y-%m-%dT%H:%M:%S%z").timestamp()
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if since <= at <= until:
+                    out.append(at)
+    except OSError:
+        return []
+    return sorted(out)
 
 
 def _reconstructed(home: Path, beats: list[dict], now: float, start: float) -> Report | None:
@@ -153,7 +202,16 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
         elif st.share is None:
             out.append(f"  {who:<9} no due cycle (n=0; {st.idle} beats with nothing due)")
         else:
-            out.append(f"  {who:<9} {st.share * 100:5.1f}%  worked {st.worked} of {st.n} due cycles (n={st.n}, lost {st.lost})")
+            out.append(f"  {who:<9} {st.share * 100:5.1f}%  worked {st.worked + st.credited} of {st.n} due cycles "
+                       f"(n={st.n}, lost {st.lost}"
+                       + (f"; includes {st.credited} credited from the fetch log, below" if st.credited else "") + ")")
+    for who in heartbeat.WHO:
+        st = rep.streams.get(who)
+        if st is not None and st.credited:
+            own = st.worked / (st.n - st.credited) * 100 if st.n > st.credited else 0.0
+            out.append(f"  credited  {st.credited} {who} cycles, from the fetch log and not from heartbeats: stretches with "
+                       f"no heartbeat that hold requests (older versions beat once per tick, after the crawl). "
+                       f"Without them: {own:.1f}%")
     out.append(f"  excused   {rep.excused_h:.1f} h asleep, offline or off (in neither count)")
     if rep.why_lost:
         top = sorted(rep.why_lost.items(), key=lambda kv: -kv[1])[:5]

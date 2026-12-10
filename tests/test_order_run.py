@@ -16,7 +16,7 @@ from ninshubur.explorer.handoff import Writer
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach import search
 from ninshubur.explorer.reach.run import reach
-from tests.conftest import NOW, Seen
+from tests.conftest import NOW, Seen, needs_linux
 from tests.test_explorer_cycle_orders import HOW, Asked, mixed
 from tests.test_explorer_ladder import Env, site
 from tests.test_explorer_reach import ctx
@@ -111,6 +111,7 @@ def test_the_batch_a_cycle_reads_leaves_out_orders_not_running_and_counts_down_p
     assert got == ["https://a.example/", "https://b.example/"] and left == {"tides": 0}
 
 
+@needs_linux
 def test_explore_run_dry_run_plans_with_the_running_orders_and_their_pages_left(home, capsys, monkeypatch):
     from ninshubur.__main__ import main
     from tests.conftest import write_config, write_profiles
@@ -145,6 +146,7 @@ def test_pages_left_is_the_quota_less_the_urls_asked_for_today(home, policy):
 
 
 # -- hand-off ----------------------------------------------------------------------------------------------------
+@needs_linux
 def test_records_of_an_order_go_out_through_order_record_and_the_others_through_write(home, policy):
     e = shelf(home, policy)
     o = make()
@@ -241,6 +243,7 @@ def test_dry_run_plans_the_order_s_terms_and_sends_nothing(home):
 
 
 # -- `explore run` -----------------------------------------------------------------------------------------------
+@needs_linux
 def test_explore_run_gives_the_cycle_the_running_orders_and_their_pages_left(home, capsys, monkeypatch):
     from ninshubur.__main__ import main
     from ninshubur.explorer import cycle
