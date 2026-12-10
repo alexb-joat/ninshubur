@@ -167,8 +167,14 @@ class Lease:
         self.holder = holder
         self.now = now
         self.alive = alive
-        self.pid = os.getpid() if pid is None else pid
+        self._pid = pid
         self.excused = excused if excused is not None else default_excused(self.path.parent.parent)
+
+    @property
+    def pid(self) -> int:
+        """The process id a claim records: read at each claim (a forked child must not record its parent's), unless a
+        test gave one."""
+        return os.getpid() if self._pid is None else self._pid
 
     def _connect(self) -> sqlite3.Connection:
         if sqlite3.sqlite_version_info < MIN_SQLITE:

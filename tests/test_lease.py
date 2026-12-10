@@ -266,6 +266,40 @@ def test_the_pause_survives_a_release_and_a_new_claim_inside_it(tmp_path):
     assert c.may_send(cc), "at the end of the pause (the claim is 15 s old)"
 
 
+def test_the_process_id_is_read_at_each_claim_not_when_the_object_is_made(tmp_path, monkeypatch):
+    """A crawler object made in one process and used in another (a fork) must record the process that claims (L4)."""
+    clock = Clock()
+    a = Lease(lease_path(tmp_path), "ninshubur@1", clock.now, excused=lambda s, e: False, alive=lambda p: True)
+    monkeypatch.setattr(os, "getpid", lambda: 777)
+    first = a.claim(NAME, DEADLINE)
+    assert first is not None and row(tmp_path)["pid"] == 777
+    monkeypatch.setattr(os, "getpid", lambda: 888)
+    assert a.release(first, "ok").done
+    assert a.claim(NAME, DEADLINE) is not None and row(tmp_path)["pid"] == 888
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs fork")
+def test_a_forked_child_records_its_own_process_id(tmp_path):
+    clock = Clock()
+    a = Lease(lease_path(tmp_path), "ninshubur@1", clock.now, excused=lambda s, e: False, alive=lambda p: True)
+    child = os.fork()
+    if child == 0:  # the child: claim and leave without running the parent's test machinery
+        code = 1
+        try:
+            code = 0 if a.claim(NAME, DEADLINE) is not None else 2
+        finally:
+            os._exit(code)
+    _, status = os.waitpid(child, 0)
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert row(tmp_path)["pid"] == child != os.getpid()
+
+
+def test_a_pid_given_to_the_object_is_the_one_recorded(tmp_path):
+    clock = Clock()
+    a = crawler(tmp_path, clock, "ninshubur@1", pid=4242)
+    assert a.claim(NAME, DEADLINE) is not None and row(tmp_path)["pid"] == 4242
+
+
 def test_a_first_claim_may_send_at_once(tmp_path):
     clock = Clock()
     a = crawler(tmp_path, clock, "ninshubur@1")
