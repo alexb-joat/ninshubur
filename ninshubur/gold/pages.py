@@ -15,16 +15,22 @@ name; ``gold build`` does not ask again for a record removed by forget.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import html
 import json
 import os
 import re
+import time
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .. import lockfile
+
 PAIRS_VERSION = 1
-GOLD, PAGES, PAIRS = "gold", "pages", "pairs.jsonl"
+GOLD, PAGES, PAIRS, LOCK = "gold", "pages", "pairs.jsonl", ".lock"
+LOCK_WAIT_S = 30.0       # how long a writer waits for the gold folder's lock; each holder keeps it for one file write
 DAY = 86400.0
 REMOVED_BY = ("retention", "forget")
 _TAG = re.compile(r"<[^>]*>")
@@ -146,14 +152,43 @@ def store(out: Path, body: bytes) -> str:
     return sha
 
 
+class Busy(Exception):
+    """Another gold command holds the gold folder's lock."""
+
+
+@contextlib.contextmanager
+def locked(home: Path, wait_s: float | None = None) -> Iterator[None]:
+    """The one lock of the gold folder (``<data folder>/gold/.lock``, the house ``lockfile``). Held by every write of a pairs
+    file that can meet another: ``gold build``'s flush, and the marking of ``forget`` and of the retention sweep. Waits up to
+    ``wait_s`` (``LOCK_WAIT_S``), then raises ``Busy`` saying what to do."""
+    deadline = time.monotonic() + (LOCK_WAIT_S if wait_s is None else wait_s)
+    path = gold_dir(home) / LOCK
+    with contextlib.ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(lockfile.held(path, Busy))
+                break
+            except Busy:
+                if time.monotonic() >= deadline:
+                    raise Busy(f"another gold command is writing in {gold_dir(home)} (lock {path}); run this again when it ends, "
+                               "or delete that lock file if no gold command is running") from None
+                time.sleep(0.05)
+        yield
+
+
 def mark_removed(row: dict, by: str) -> dict:
     """The pair line of a page that is gone: no hash, the reason, nothing of the page. Removed by forget it also loses the
-    API values, which can name the company that was forgotten."""
+    API values and the page addresses, which can name the company that was forgotten; a hash of the address stays, so the
+    line can still be told from another and the record is not asked for again."""
     row["sha256"] = None
     row["removed"] = by
     row["error"] = f"page removed by {by}"
     if by == "forget":
         row["api"] = {}
+        url = row.get("url")
+        if url:
+            row["url_sha256"] = hashlib.sha256(str(url).encode("utf-8")).hexdigest()
+        row["url"] = row["final_url"] = None
     return row
 
 
@@ -287,8 +322,12 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None) -> dict[str, int]:
                     gone.append(p)
             except OSError:
                 done["unreadable"] += 1
-        done["pages"] += len(gone)
-        done["pairs"] += _remove(run, gone, "forget")
+        try:
+            with locked(home):      # a running ``gold build`` rewrites the pairs file: its flush keeps a mark made here
+                done["pairs"] += _remove(run, gone, "forget")
+            done["pages"] += len(gone)
+        except Busy:                # can't be done now, so nothing is deleted or marked: counted as not checked
+            done["unreadable"] += len(gone)
     return done
 
 
@@ -298,22 +337,26 @@ def sweep(home: Path, days: int, now: float) -> int:
     cutoff = now - days * DAY
     deleted = 0
     for run in runs(home):
-        rows = _pairs_of(run)
-        first: dict[str, float] = {}
-        for r in rows or []:
-            ts = _since(r.get("fetched_at"))
-            if r.get("sha256") and ts is not None:
-                first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
-        gone: list[Path] = []
-        for p in page_files(run):
-            try:
-                ts = first.get(_sha_of(p))
-                if (ts if ts is not None else p.stat().st_mtime) < cutoff:
-                    gone.append(p)
-            except OSError:
-                continue
-        deleted += len(gone)
-        _remove(run, gone, "retention")
+        try:
+            with locked(home):      # the ages are read, the files deleted and the lines marked while no build rewrites them
+                rows = _pairs_of(run)
+                first: dict[str, float] = {}
+                for r in rows or []:
+                    ts = _since(r.get("fetched_at"))
+                    if r.get("sha256") and ts is not None:
+                        first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))
+                gone: list[Path] = []
+                for p in page_files(run):
+                    try:
+                        ts = first.get(_sha_of(p))
+                        if (ts if ts is not None else p.stat().st_mtime) < cutoff:
+                            gone.append(p)
+                    except OSError:
+                        continue
+                _remove(run, gone, "retention")
+            deleted += len(gone)
+        except Busy:    # the next hourly sweep tries again
+            continue
     return deleted
 
 

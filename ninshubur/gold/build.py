@@ -98,13 +98,17 @@ def _pair(r: A.Record, **kw) -> dict:
 
 
 async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo: list[A.Record], out: Path,
-                      results: dict[str, dict], flush, stats: HostStats, progress) -> None:
+                      results: dict[str, dict], flush, stats: HostStats, progress, sync=lambda: None) -> None:
     spec, src = ps.spec, ps.src
     stats.host = ", ".join(sorted(spec.hosts))
     t0 = time.monotonic()
     wall = net = 0
     left_alone = ""
     for i, r in enumerate(todo, 1):
+        sync()      # a record that ``forget`` marked while this run was going is not asked for
+        if results[r.key].get("removed") == "forget":
+            stats.skipped += 1
+            continue
         if left_alone:
             results[r.key] = _pair(r, error=f"skipped: {left_alone}")
             stats.skipped += 1
@@ -235,9 +239,27 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
         results[r.key] = old if old else _pair(r, error="not fetched yet")
         if results[r.key].get("removed") != "forget":
             results[r.key]["api"] = api_values(r)    # the sample is the truth for API values, even on a re-run
+        elif results[r.key].get("url") is not None:
+            pages.mark_removed(results[r.key], "forget")     # a line an older version left with the address: scrubbed now
+    seen_mark = {r.key: results[r.key].get("removed") for r in records}
 
-    def flush() -> None:
-        write_pairs(pairs_file, [results[r.key] for r in records])
+    def flush(write: bool = True) -> None:
+        """Under the gold folder's lock: take over every removal mark that appeared on disk since this run last saw one
+        (``forget`` and the retention sweep write the file while a build runs), then write the file. A mark once on disk is
+        never undone here; a forget mark is permanent, so a page fetched for that record meanwhile does not undo it either."""
+        with pages.locked(app.home):
+            disk = {(d["source"], d["id"]): d for d in read_pairs(pairs_file)}
+            for r in records:
+                d = disk.get((r.source, r.id))
+                if d and d.get("removed") and d["removed"] != seen_mark[r.key]:
+                    results[r.key] = d
+                    if d["removed"] != "forget":
+                        seen_mark[r.key] = d["removed"]
+            if write:
+                write_pairs(pairs_file, [results[r.key] for r in records])
+
+    def sync() -> None:
+        flush(write=False)
 
     todo, already = plan(records, out, only, limit)
     unknown = sorted(s for s in todo if s not in PAGE_URL)
@@ -263,7 +285,8 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
     async def go() -> None:
         try:   # a source that meets the STOP file ends itself; the others meet it on their next request
             names = list(todo)
-            outcomes = await asyncio.gather(*(_one_source(fetcher, s, admitted[s], todo[s], out, results, flush, stats[s], progress)
+            outcomes = await asyncio.gather(*(_one_source(fetcher, s, admitted[s], todo[s], out, results, flush, stats[s],
+                                                          progress, sync)
                                               for s in names), return_exceptions=True)
             for s, outcome in zip(names, outcomes, strict=True):
                 if isinstance(outcome, BaseException) and not isinstance(outcome, _Stopped):
@@ -360,8 +383,12 @@ def cmd_build(args, app) -> int:
         return 2
     print(f"fetching {n} pages through the Fetcher, about {est / 60:.0f} min; each request is logged in "
           f"{Path(app.home) / 'logs' / 'fetch.jsonl'} and counts against the day's byte budget", file=sys.stderr)
-    s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, app=app, only=only, limit=args.limit,
-              progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
+    try:
+        s = build(make_fetcher(app, transport=getattr(app, "_transport", None)), records, out, app=app, only=only, limit=args.limit,
+                  progress=(lambda m: print(m, file=sys.stderr)) if args.verbose_progress else (lambda m: None))
+    except (pages.Busy, ValueError) as e:      # the lock could not be had, or the pairs file stopped being readable mid-run
+        print(f"gold build: {e}", file=sys.stderr)
+        return 1
     print(format_summary(s))
     return exit_code(s)
 
