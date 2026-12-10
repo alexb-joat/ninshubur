@@ -132,13 +132,14 @@ def _sources(conn: sqlite3.Connection, cfg: Config, now: float, stats: dict[str,
             "review_due_at": due, "bytes_today": st.get("bytes", 0), "parse_ok": st.get("parse_ok", 0),
             "parse_fail": st.get("parse_fail", 0), "taint_events": st.get("taint_events", 0),
             "hand_off_only": r["adapter"] == "explorer",
+            "gone": clean(r["gone"], 400) if r["gone"] else None,  # "1 of 24 addresses gone: host/path, 404 since 3 Dec"
         })
     for name, src in cfg.sources.items():  # in config.yaml but never registered: no run has seen it yet
         if name not in seen:
             out.append({"name": name, "adapter": src.adapter, "tier": src.tier, "reputation": None, "enabled": src.enabled,
                         "health": "new", "label": "not run yet", "reason": None, "fetchable": False, "in_config": True,
                         "next_due_at": None, "last_run_at": None, "review_due_at": src.review_due_at(), "bytes_today": 0,
-                        "parse_ok": 0, "parse_fail": 0, "taint_events": 0, "hand_off_only": False})
+                        "parse_ok": 0, "parse_fail": 0, "taint_events": 0, "hand_off_only": False, "gone": None})
     return out, summary
 
 

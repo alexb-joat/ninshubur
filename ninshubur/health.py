@@ -1,10 +1,12 @@
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Five stand-still rules, each a short code, one plain sentence and a start time:
+Six rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
+``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
+                    (``schedule.gone_text``, the line ``status`` prints): ``degraded`` until a person clears the source.
 ``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
 ``lock_expired``    a lock file is older than its lease (``lockfile.STALE_S``): ``degraded``.
 
@@ -13,11 +15,12 @@ overdue by design and its STOP row already says so. Awake time is the time since
 excuse (suspend, offline, machine off: ``heartbeat.excused``); with no heartbeat it is plain elapsed time.
 
 Everything here reads: the STOP files, the two databases (opened read only), the hand-off folder, the lock files' ages
-and the heartbeat folder. Nothing is written. A row's text holds no page text and no URL; a source name is
-shortened and cleaned. ``why`` holds at most ``MAX_WHY`` rows.
+and the heartbeat folder. Nothing is written. A row's text holds no page text and no URL (the one address in an
+``address_gone`` row is a host and path from the config, without its scheme); a source name is shortened and cleaned. ``why`` holds at most ``MAX_WHY`` rows.
 """
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -74,7 +77,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_explorer_idle, _sources_overdue, _handoff_unread, _lock_expired):
+        for rule in (_explorer_idle, _sources_overdue, _address_gone, _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
             try:
@@ -182,6 +185,39 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
     more = f" and {len(late) - 1} more" if len(late) > 1 else ""
     return Reason("source_overdue", f"Source {_name(first['name'])}{more} is overdue by more than "
                                     f"{OVERDUE_INTERVALS} intervals.", float(first["next_due_at"]), "degraded")
+
+
+def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
+    text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
+    from .schedule import gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("SELECT name, state FROM sources WHERE enabled=1 ORDER BY name").fetchall()
+    finally:
+        conn.close()
+    hits = []
+    for r in found:
+        try:
+            state = json.loads(r["state"] or "{}")
+            line = gone_text(state)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if line:
+            hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
+    if not hits:
+        return None
+    since, name, line = min(hits)
+    more = f" ({len(hits) - 1} more sources have addresses gone)" if len(hits) > 1 else ""
+    return Reason("address_gone", f"Source {name}: {_plain(line)}{more}", float(since), "degraded")
+
+
+def _plain(text: str, limit: int = 300) -> str:
+    """One plain line: control characters out, cut to ``limit``."""
+    s = "".join(ch if ch.isprintable() else " " for ch in text)
+    return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
 def _unread_files(home: Path, conn: sqlite3.Connection | None) -> list[tuple[str, float]]:

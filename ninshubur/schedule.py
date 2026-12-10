@@ -141,6 +141,27 @@ def gone_addresses(state: dict) -> tuple[int, list[dict]]:
     return int(rec.get("planned", 0)), sorted(gone, key=lambda g: (g["since"] or 0, g["address"]))
 
 
+MAX_GONE_LISTED = 3
+
+
+def gone_text(state: dict) -> str | None:
+    """The one line that says which addresses of a source are gone, or None: ``1 of 24 addresses gone: host/path, 404 since
+    3 Dec`` (at most ``MAX_GONE_LISTED`` named). Shown by ``status``, the page and ``health``, always this text."""
+    planned, gone = gone_addresses(state)
+    if not gone:
+        return None
+
+    def one_(g: dict) -> str:
+        shown = str(g["address"]).split("://", 1)[-1]
+        since = time.gmtime(g["since"]) if g["since"] else None
+        return f"{shown}, {g['status']}" + (f" since {since.tm_mday} {time.strftime('%b', since)}" if since else "")
+
+    named = "; ".join(one_(g) for g in gone[:MAX_GONE_LISTED])
+    more = f"; and {len(gone) - MAX_GONE_LISTED} more" if len(gone) > MAX_GONE_LISTED else ""
+    of = f" of {planned}" if planned >= len(gone) else ""
+    return f"{len(gone)}{of} address{'' if len(gone) == 1 and not of else 'es'} gone: {named}{more}"
+
+
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
 CRAWL_RENEW_S = 60.0       # a crawl can outlast lockfile.STALE_S, so its lock is touched this often
 FIRST_CRAWL_BEAT = 0.4     # a crawl's first beat comes this share of a tick after it starts (see _crawl_with_beats)
@@ -784,9 +805,10 @@ def health_label(row: dict) -> str:
 
 def status_summary(conn: sqlite3.Connection, now: float) -> dict:
     srcs = rows(conn, "SELECT name, adapter, tier, reputation, enabled, health, health_reason, interval_s, next_due_at, last_run_at, "
-                      "last_change_at, fail_count, reviewed_at, review_every_days FROM sources ORDER BY name")
+                      "last_change_at, fail_count, reviewed_at, review_every_days, state FROM sources ORDER BY name")
     by_health: dict[str, int] = {}
     for s in srcs:
+        s["gone"] = gone_text(uj(s.pop("state")))  # the adapter's own state stays out of the summary
         by_health[health_label(s)] = by_health.get(health_label(s), 0) + 1
     held = one(conn, "SELECT COUNT(*) AS n FROM items WHERE held=1")
     tainted = one(conn, "SELECT COUNT(*) AS n FROM items WHERE tainted=1")

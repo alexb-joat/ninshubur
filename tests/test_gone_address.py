@@ -96,6 +96,9 @@ def test_one_dead_address_of_24_leaves_the_source_alone(rig):
     report, asked = rig.go()
     assert len(asked) == 23 and "board07" not in asked
     assert report.errors == 0 and rig.row["health"] == "ok" and rig.row["interval_s"] == base
+    from ninshubur.schedule import status_summary
+    text = status_summary(rig.env.conn, rig.env.clock.now())["sources"][0]["gone"]
+    assert text and "board07" in text and text.startswith("1 of 24 addresses gone: ")  # the status text names it
 
 
 def test_a_gone_address_is_not_asked_again_until_a_person_clears_it(rig):
@@ -245,3 +248,88 @@ def test_a_lookup_or_a_dry_run_leaves_the_record_alone(rig):
     adapter = sch.adapter(src.adapter)
     asyncio.run(sch._crawl(src, adapter, adapter.spec, {}, [plan], set(), RunReport(SRC), False, sch.now(), dry_run=True))
     assert json.loads(rig.row["state"]).get("addresses") == before
+
+
+# -- rule 6: a gone address is never silent -------------------------------------------------------------------------------
+GONE_LINE = f"1 of 24 addresses gone: {HOST}/v1/boards/board07/jobs?content=false, 404 since 14 Oct"  # the first answer: NOW + 2 d
+
+
+@pytest.fixture
+def gone_rig(home):
+    """The live case: one of 24 addresses answered 404 five times and is gone; the clock stands at the sixth run."""
+    rig = Rig(home)
+    rig.mode["board07"] = 404
+    for _ in range(6):
+        rig.go()
+    rig.env.conn.commit()
+    return rig
+
+
+def event_lines(rig: Rig) -> list[dict]:
+    return [r for r in rig.policy_log() if r["event"] == "address_gone"]
+
+
+def test_the_status_text_names_the_gone_address(gone_rig, capsys):
+    from ninshubur.__main__ import main
+    from ninshubur.schedule import status_summary
+    assert status_summary(gone_rig.env.conn, gone_rig.env.clock.now())["sources"][0]["gone"] == GONE_LINE
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert GONE_LINE in out and f"sources review {SRC} --clear" in out
+    assert gone_rig.row["health"] == "ok"  # the source is not broken: 23 of its addresses answer
+
+
+def test_the_page_row_says_which_address_is_gone(gone_rig):
+    from ninshubur.config import load_config
+    from ninshubur.db import connect_readonly
+    from ninshubur.policy import Policy
+    from ninshubur.webstate import build_state
+    policy = Policy.load(gone_rig.home)
+    cfg = load_config(gone_rig.home, policy=policy, quiet_overlay=True)
+    d = build_state(gone_rig.home, policy, cfg, connect_readonly(gone_rig.home), gone_rig.env.clock.now())
+    row = next(r for r in d["sources"] if r["name"] == SRC)
+    assert row["gone"] == GONE_LINE and row["health"] == "ok"
+
+
+def test_health_is_degraded_with_the_same_line_while_an_address_is_gone(gone_rig):
+    from ninshubur import health
+    now = gone_rig.env.clock.now()
+    h = health.check(gone_rig.home, now)
+    assert h.state == "degraded" and [r.code for r in h.why] == ["address_gone"]
+    assert h.why[0].text == f"Source {SRC}: {GONE_LINE}"
+    gone_rig.env.ingestor.clear(SRC)
+    gone_rig.env.conn.commit()
+    assert health.check(gone_rig.home, now).state == "ok"
+
+
+def test_the_policy_log_says_when_an_address_goes_and_when_it_is_cleared(gone_rig):
+    address = f"https://{HOST}/v1/boards/board07/jobs?content=false"
+    [line] = event_lines(gone_rig)
+    assert (line["change"], line["source"], line["address"], line["status"]) == ("gone", SRC, address, 404)
+    gone_rig.go()
+    assert len(event_lines(gone_rig)) == 1  # said once, not on every run
+    gone_rig.env.ingestor.clear(SRC)
+    first, second = event_lines(gone_rig)
+    assert (second["change"], second["source"], second["address"], second["status"]) == ("cleared", SRC, address, 404)
+
+
+def test_an_address_that_leaves_the_config_is_logged_as_leaving(gone_rig):
+    gone_rig.start([b for b in gone_rig.names if b != "board07"])
+    gone_rig.go()
+    assert [r["change"] for r in event_lines(gone_rig)] == ["gone", "left_config"]
+    assert gone_text_of(gone_rig) is None
+
+
+def gone_text_of(rig: Rig):
+    from ninshubur.schedule import gone_text
+    return gone_text(json.loads(rig.row["state"]))
+
+
+def test_several_gone_addresses_are_named_up_to_three(home):
+    rig = Rig(home, 6)
+    for b in rig.names[:5]:
+        rig.mode[b] = 410
+    for _ in range(5):
+        rig.go()
+    text = gone_text_of(rig)
+    assert text.startswith("5 of 6 addresses gone: ") and text.endswith("; and 2 more") and text.count(", 410 since ") == 3
