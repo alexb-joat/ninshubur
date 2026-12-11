@@ -252,3 +252,27 @@ sources:
   #     reviewed_by: alex
   #     reviewed_at: 2026-11-18
   #     review_every_days: 180
+
+  # Example page source for `ninshubur gold build` (evaluation pages: the whole page of each record in a frozen sample,
+  # saved under <data folder>/gold/ so an extractor can be scored against it; see docs/guardrails.md, row G64).
+  # The adapters are page_arxiv, page_ted, page_ashby and page_greenhouse, one fixed host each, Tier 3. They are on demand:
+  # the daemon and `ninshubur run` never fetch them, and `gold build` sends nothing for a host that has no admitted source.
+  # Admit one with `ninshubur sources add` (or fill this in and run `ninshubur sources test gold-arxiv`); the checklist reads
+  # the one page named in probe_url, once. Read the site's terms first. Owner, terms and licence below are left for you to
+  # fill in from what the site itself says: nothing here is a statement about what a site allows.
+  # gold-arxiv:
+  #   adapter: page_arxiv
+  #   params: {probe_url: "https://arxiv.org/abs/<the address of one real page>"}
+  #   trust:
+  #     tier: 3
+  #     owner: "<who runs the site>"
+  #     owner_url: "<https address of the owner's own page>"
+  #     terms_url: "<https address of the site's terms>"
+  #     licence: "<what the site's terms say about reuse>"
+  #     legal_basis: public_business_info
+  #     rate_limit: "<what the site publishes, or robots.txt Crawl-delay honoured>"
+  #     expected_content_type: text/html
+  #     schema: gold_page.v1
+  #     reviewed_by: "<your name>"
+  #     reviewed_at: "<today, YYYY-MM-DD>"
+  #     review_every_days: 60

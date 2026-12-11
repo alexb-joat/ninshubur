@@ -131,6 +131,7 @@ retention:
   sweep_every_s: 3600
   snapshots_days: 30
   quarantine_days: 90
+  gold_pages_days: 90
 
 corroboration:
   value_usd: 300

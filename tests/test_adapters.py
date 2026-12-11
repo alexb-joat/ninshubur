@@ -220,7 +220,10 @@ def test_adapter_never_fetches_urls_from_content(name):
     from ninshubur.adapters.base import source_hosts
     from ninshubur.policy import host_of
     a = get_adapter(name)
-    src = SourceConfig(name=name, adapter=name, params=dict(PLAN_PARAMS))
+    params = dict(PLAN_PARAMS)
+    if a.spec.on_demand:   # a page source plans the one probe page a person names, on its own host
+        params["probe_url"] = f"https://{sorted(a.spec.hosts)[0]}/a-page"
+    src = SourceConfig(name=name, adapter=name, params=params)
     state: dict = {}
     allowed = set(a.spec.hosts) | set(source_hosts(a, src))
     if a.spec.dynamic_hosts:  # event_sites: the one named exception

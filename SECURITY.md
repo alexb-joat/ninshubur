@@ -16,7 +16,12 @@ Run a website and want to recognise, block or report Ninshubur? See
   review expiry), never follows a redirect off-host or to http, streams under a byte cap with a
   decompression guard, and logs every request to `logs/fetch.jsonl`.
 - **Declared extraction only.** Responses are parsed in memory and projected through a schema;
-  undeclared fields and raw bodies are never stored. Text fields are NFC-normalised, HTML- and
+  undeclared fields are never stored, and raw bodies are stored in one place only: the evaluation
+  pages a person saves by running `ninshubur gold build` by hand, under `gold/` in the data folder
+  (files 0600, folders 0700), removed after `retention.gold_pages_days` (90 days; a policy file can
+  shorten it, never lengthen it) and deleted by `forget` when they show the name, also while a
+  `gold build` runs; `forget` exits 1 and says `NOT CHECKED` for any it could not read (row G64 of
+  [docs/guardrails.md](docs/guardrails.md)). Text fields are NFC-normalised, HTML- and
   hidden-Unicode-stripped, length-capped and taint-scanned.
 - **Quarantine stores hashes, not content.** `quarantine` rows carry a URL hash and an excerpt
   hash; `logs/policy.jsonl` records the codes. `tests/test_malicious.py` greps the whole data

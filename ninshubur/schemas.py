@@ -213,6 +213,13 @@ SCHEMAS: dict[str, dict] = {
             "summary": {"type": "str", "max": 500, "text": True},
         },
     },
+    # The page address a page source (adapters/gold_pages.py) was shown by the admission probe: the one declared field.
+    # The page's own text is never read into a record.
+    "gold_page.v1": {
+        "max_items": 1,
+        "required": ["url"],
+        "fields": {"url": {"type": "url"}},
+    },
     # People and organisations extracted from event web pages (adapter event_sites). Names obey NAME_RULE;
     # the handle may only be a LinkedIn profile URL, stored as text and never fetched.
     "event_person.v1": {

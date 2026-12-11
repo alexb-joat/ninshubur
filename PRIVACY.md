@@ -34,6 +34,26 @@ lawful reading is the only reading the code can take.
   config and profiles) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited; people who name a forgotten company as their
   employer keep their records until you forget them by name.
+- **Saved evaluation pages.** One command keeps whole pages on disk: `ninshubur gold build` fetches the page of
+  each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
+  anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
+  stored data next to the database: only under `gold/` in the data folder, readable by your user only, for at
+  most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened), after which the
+  sweep deletes them. The sweep runs once an hour in the daemon, at a `ninshubur run` when an hour has passed,
+  and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
+  a page stays until one does. `ninshubur forget` deletes every saved page that shows the name, also one a
+  running `gold build` is saving (one lock on the gold folder), and marks the pair line of every record whose
+  page address or API values name it, a failed fetch too, keeping no hash of the address. When it can't read
+  a page or a folder, or another gold command holds the lock for more than 30 s, it says `NOT CHECKED`, that
+  those pages may show the name and what to do, and exits 1. A page that shows a forgotten name (one word, or
+  2 to 4 words in a row) is not saved again; while a name is forgotten, a page whose text is over 1 MB or
+  60 000 words is not saved either, because the check is not made on it. The check reads the page's raw text
+  too, so a name only inside a tag (a `title` or `alt` attribute, a `meta` content) holds the page back.
+  Not covered: a name written in another order, and a name nobody has forgotten. The sample file is your
+  own input: when it sits under `gold/` and shows the name, `forget` names it in a `WARNING` line, because it
+  keeps every API value of its records, and does not edit it. The pair lines (`pairs.jsonl`) keep the sample's API values
+  for the declared fields, which have no person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md)
+  lists exactly what holds and what does not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is
   refused before any request is built. Social posts keep handle, display name, URL, a short
   excerpt and the date; accounts marked `noindex`, not `discoverable`, or labelled
