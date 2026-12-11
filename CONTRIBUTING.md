@@ -27,7 +27,7 @@ policy".
    ruff check .
    ```
    [TESTING.md](TESTING.md) has how bugs are hunted between releases.
-4. **Open a pull request.** CI, CodeQL and dependency review run automatically.
+4. **Open a pull request** and tick the contributor agreement box in it (see below). CI, CodeQL and dependency review run automatically.
 
 ## Adding a source
 
@@ -50,6 +50,15 @@ that proves no follow-up URL comes from content. `ninshubur sources test NAME` m
   compile --universal --generate-hashes`) arrive in Phase 5.
 - **Secrets** live in environment variables named by the config, never in files or tests.
 - **Security issues** go to the Security tab, not public issues.
+
+## How contributions are licensed
+
+- Ninshubur is under the [GNU AGPL-3.0-or-later](LICENSE) with the additional terms in [NOTICE](NOTICE), and your
+  contribution is distributed under them.
+- Code and documentation also need the [contributor agreement](CLA.md): you keep your copyright and give the maintainer
+  a licence to use, distribute and sublicense what you contribute. Read it, then tick its box in your first pull
+  request. It covers your later ones too.
+- A pull request without the tick is not merged. Reporting a bug or suggesting a change in an issue needs no agreement.
 
 ## Releasing (maintainer)
 

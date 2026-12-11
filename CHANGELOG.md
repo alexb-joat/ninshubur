@@ -47,6 +47,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The admission check H3 (`sources add`, `sources test`) counts the hosts a source's own params name (the feed adapter's listed URLs) as its fixed hosts. Every other adapter is unchanged.
 - The test that no adapter fetches a URL taken from content now runs for every registered adapter, not five named ones.
 - The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version takes a name other than "Ninshubur"; no trademark rights to the name). Before, it was only a request in the README.
+- Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request; it covers later ones too.
 
 ### Fixed
 
