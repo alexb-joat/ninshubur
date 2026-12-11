@@ -328,3 +328,34 @@ def test_gold_a_page_under_both_bounds_is_still_checked_and_a_name_in_its_script
     body = f"<html><script>{{\"contact\":\"{NAME}\"}}</script><p>hello</p></html>".encode()
     assert pages.shows_forgotten_name(forgotten, body) is True
     assert pages.shows_forgotten_name(forgotten, b"<html><p>hello world</p></html>") is False
+
+
+# ------------------------------------------------------------------------- Alex's picks, 11 Dec: L8 (b) and L7 (c)
+
+@pytest.mark.parametrize("tag", ['<img alt="{n}" src="a.png">', '<a title="{n}" href="/jobs/1">Apply</a>',
+                                 '<meta name="author" content="{n}">'])
+def test_gold_the_build_withholds_a_page_whose_forgotten_name_sits_only_inside_a_tag(forgotten, tag):
+    body = f"<html><head>{tag.format(n=NAME)}</head><body><p>A posting that names nobody</p></body></html>".encode()
+    assert not any(forgotten.names_in(t) for t in pages.visible_texts(body))      # the visible text alone misses it
+    assert pages.shows_forgotten_name(forgotten, body)                            # forget reads the raw text: so does the build
+
+
+def test_gold_a_tag_that_names_nobody_forgotten_does_not_hold_the_page_back(forgotten):
+    assert not pages.shows_forgotten_name(forgotten, b'<html><img alt="Ada Brightwater" src="a.png"><p>A posting</p></html>')
+
+
+def test_forget_warns_by_name_about_a_gold_sample_that_shows_the_name_and_leaves_it_as_it_is(home, capsys):
+    out = seed(home, {})
+    sample = out / "sample.jsonl"
+    line = __import__("json").dumps({"v": A.SAMPLE_VERSION, "source": "arxiv", "id": "2001.00001",
+                                     "url": "https://arxiv.org/abs/2001.00001", "frozen_at": "2026-12-07T13:50:00Z",
+                                     "api": {"authors": [NAME]}}) + "\n"
+    sample.write_text(line)
+    assert A.is_sample(sample) and not A.is_sample(out / "pairs.jsonl")
+    write_config(home, sources={})
+    main(["forget", "person", NAME, "--dry-run"])
+    said = capsys.readouterr().out
+    assert f"WARNING: the gold sample {sample} shows the name" in said
+    assert f"  {sample}\n" not in said                  # said once, in the warning, not again in the plain list
+    assert main(["forget", "person", NAME, "--yes"]) == 0
+    assert sample.read_text() == line                   # warned about, never edited

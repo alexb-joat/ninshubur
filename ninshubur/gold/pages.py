@@ -360,16 +360,24 @@ def shows(rx: re.Pattern[str], body: bytes) -> bool:
     return bool(rx.search(raw)) or any(rx.search(t) for t in visible_texts(body))
 
 
+def name_check_texts(body: bytes) -> list[str]:
+    """What the forgotten-name check reads: the raw text with its entities decoded and spaces collapsed (tags, attribute
+    values and addresses included, as ``forget`` reads the raw text, so a name only in a ``title`` or ``alt`` attribute or
+    a ``meta`` content is found) and both readings of the visible text."""
+    raw = body.decode("utf-8", errors="replace")
+    return [" ".join(html.unescape(raw).split()), *visible_texts(body)]
+
+
 def shows_forgotten_name(forgotten, body: bytes) -> bool:
-    """True when a run of 2 to 4 consecutive words of the page's visible text is a forgotten name. Checked only when the
-    forgotten list is not empty. A one-word name is not looked for.
+    """True when a run of 2 to 4 consecutive words, or one word of 3 letters or more, of the page's raw or visible text
+    (``name_check_texts``) is a forgotten name. Checked only when the forgotten list is not empty.
 
     Bounded: each reading of the text the check reads (script text included) may be at most ``NAME_CHECK_MAX_BYTES`` long
     and hold at most ``NAME_CHECK_MAX_WORDS`` words, counted with the split the check itself uses (``person_norm``, which
     splits on punctuation too). A page over either raises ``CheckTooLarge`` before any word is compared."""
     if not forgotten.any():
         return False
-    texts = visible_texts(body)
+    texts = name_check_texts(body)
     for t in texts:     # a character is at least one byte, so a text longer in characters is over the cap without encoding it
         if len(t) > NAME_CHECK_MAX_BYTES or len(t.encode("utf-8")) > NAME_CHECK_MAX_BYTES:
             raise CheckTooLarge(f"the page's text is more than {NAME_CHECK_MAX_BYTES} bytes, more than the forgotten-name check reads")
@@ -419,7 +427,7 @@ def _line_text(r: dict) -> str:
     return " ".join(str(x) for x in (r.get("url"), r.get("final_url"), *vals) if x)
 
 
-NAME_CHECK_MAX_WORDS = 60_000    # measured 10 Dec 2026: ~11 µs per word run, so two readings of 60 000 words take about 4 s
+NAME_CHECK_MAX_WORDS = 60_000    # measured 11 Dec 2026: three readings (raw, two visible) of 60 000 words take 6.4 to 7.8 s
 NAME_CHECK_MAX_BYTES = 1_000_000  # measured 10 Dec 2026: the word count reads ~4 MB of text a second, so 1 MB costs ~0.26 s
 
 

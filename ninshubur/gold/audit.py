@@ -87,6 +87,21 @@ def show(v: str | tuple[str, ...] | list[str]) -> str:
     return " | ".join(v) if isinstance(v, (list, tuple)) else v
 
 
+def is_sample(path: Path) -> bool:
+    """Whether the file reads as a gold sample: its first line that is not blank is a JSON object of this sample version
+    with the keys every sample line has. Never raises; a file that can't be read is not a sample."""
+    try:
+        with Path(path).open(encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.strip():
+                    d = json.loads(line)
+                    return (isinstance(d, dict) and d.get("v") == SAMPLE_VERSION
+                            and all(k in d for k in ("source", "id", "url", "frozen_at", "api")))
+    except (OSError, ValueError):
+        return False
+    return False
+
+
 def read_sample(path: Path) -> list[Record]:
     out: list[Record] = []
     seen: set[str] = set()

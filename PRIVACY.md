@@ -47,10 +47,11 @@ lawful reading is the only reading the code can take.
   a page or a folder, or another gold command holds the lock for more than 30 s, it says `NOT CHECKED`, that
   those pages may show the name and what to do, and exits 1. A page that shows a forgotten name (one word, or
   2 to 4 words in a row) is not saved again; while a name is forgotten, a page whose text is over 1 MB or
-  60 000 words is not saved either, because the check is not made on it. Not covered: a name written in
-  another order, a name that sits only inside a tag (`forget` deletes such a page, `gold build` does not
-  hold it back), and a name nobody has forgotten. The sample file is your own input: `forget` lists it when
-  it sits under `gold/` and does not edit it. The pair lines (`pairs.jsonl`) keep the sample's API values
+  60 000 words is not saved either, because the check is not made on it. The check reads the page's raw text
+  too, so a name only inside a tag (a `title` or `alt` attribute, a `meta` content) holds the page back.
+  Not covered: a name written in another order, and a name nobody has forgotten. The sample file is your
+  own input: when it sits under `gold/` and shows the name, `forget` names it in a `WARNING` line, because it
+  keeps every API value of its records, and does not edit it. The pair lines (`pairs.jsonl`) keep the sample's API values
   for the declared fields, which have no person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md)
   lists exactly what holds and what does not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is

@@ -632,7 +632,12 @@ def cmd_forget(args, app: App) -> int:
               "forget does not edit crawled text")
     if t.staff_rows:
         print(f"not changed: {t.staff_rows} person record(s) that name it as their employer; forget a person by name")
-    if files:
+    from .gold.audit import is_sample
+    samples = [p for p in files if is_sample(p)]
+    for p in samples:      # louder than the list below: a sample keeps every API value of its records, not only declared fields
+        print(f"WARNING: the gold sample {p} shows the name and keeps all of those records' API values; it is your own "
+              "input and forget does not edit it: remove those lines, or the file, yourself")
+    if files := [p for p in files if p not in samples]:
         print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
         for p in files[:20]:
             print(f"  {p}")
