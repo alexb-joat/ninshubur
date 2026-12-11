@@ -74,11 +74,15 @@ def set_row(tmp_path, name=NAME, **cols):
         conn.close()
 
 
-def test_the_file_is_made_like_pace_db_and_names_are_plain(tmp_path):
+@pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")
+def test_the_file_is_made_like_pace_db(tmp_path):
     clock = Clock()
     assert crawler(tmp_path, clock, "ninshubur@1").claim(source_row("alpha"), DEADLINE) is not None
     assert stat.S_IMODE(lease_path(tmp_path).stat().st_mode) == 0o600
     assert stat.S_IMODE(lease_path(tmp_path).parent.stat().st_mode) == 0o700
+
+
+def test_names_are_plain():
     assert source_row("alpha") == NAME and LEAD == "lead"
 
 
@@ -136,6 +140,7 @@ def test_two_real_processes_never_hold_one_source(tmp_path):
     assert row(tmp_path)["holder"] is None and row(tmp_path)["crashes"] == 0
 
 
+@pytest.mark.skipif(os.name == "nt", reason="os.kill(pid, 0) ends a process on Windows: there only the age bound decides")
 def test_a_claim_of_a_dead_process_is_taken_and_counted(tmp_path):
     """A real process that has ended: its pid is gone, so its claim is taken at once, long before 600 s, and counted."""
     dead = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -603,10 +608,15 @@ def test_real_processes_taking_over_never_win_one_seen_token_twice(tmp_path):
     """Four Python processes claim one name 150 times each, with the expiry set to 0 so that every claim is a take-over of
     the last one, with no release. Each logs the token it minted and the token each of its take-overs replaced. What must
     never happen: two take-overs replacing one token, a take-over replacing a token nobody minted, or a row that does not
-    end holding the one token nobody replaced. Who wins is not asserted."""
+    end holding the one token nobody replaced. Who wins is not asserted.
+
+    The four never pause, which no fleet does, so one of them can wait for the file longer than ``BUSY_S`` (seen on Windows:
+    "database is locked" after 2 s). That answer is right and has its own test; here each waits up to a minute instead, so
+    the run is about the tokens."""
     code = ("import json, sys, time\n"
             "from ninshubur import lease as L\n"
             "L.EXPIRES_S = 0.0\n"
+            "L.BUSY_S = 60.0\n"
             "real, seen = L._one, []\n"
             "def one(conn, sql, args):\n"
             "    out = real(conn, sql, args)\n"

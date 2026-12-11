@@ -59,7 +59,7 @@ class RunReport:
 
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
 CRAWL_RENEW_S = 60.0       # a crawl can outlast lockfile.STALE_S, so its lock is touched this often
-FIRST_CRAWL_BEAT = 0.4     # a crawl's first beat comes this share of a tick after it starts (see _crawl_with_beats)
+FIRST_CRAWL_BEAT = 0.4     # a crawl's first beat comes this share of a tick after the tick's sleep (see first_crawl_beat_wait)
 
 
 class CrawlBusy(Exception):
@@ -574,16 +574,17 @@ class Scheduler:
         except (sqlite3.Error, AttributeError, TypeError):
             return -1, False   # unreadable: no progress is claimed
 
-    async def _crawl_with_beats(self, tick: float, sleep: heartbeat.SleepMeter, online: bool | None) -> list[RunReport]:
+    async def _crawl_with_beats(self, tick: float, sleep: heartbeat.SleepMeter, online: bool | None,
+                                since_beat: float | None = None) -> list[RunReport]:
         """``run_once`` for the daemon's tick. A crawl that outlasts a period beats once per period while it runs: ``worked``
         if a request finished (or a wait it can name is on) since the previous beat, else ``crawl_stalled``. A crawl that
         ends inside the period beats nothing here; the tick's own beat follows."""
         crawl = asyncio.ensure_future(self.run_once(admitted_only=True))
         seen = self._progress()
-        # The previous beat was a period ago (the tick's sleep) when this crawl began, so the first beat comes early
-        # enough that the two are less than one and a half periods apart, which is what ``uptime`` counts as lost.
+        # The first beat comes early enough that it and the previous beat are less than one and a half periods apart,
+        # which is what ``uptime`` counts as lost (``since_beat``: the seconds since that beat, None on the first tick).
         # That first window is partial, so it is not judged: the crawl is running, and the next beat judges a full period.
-        wait, judged = tick * FIRST_CRAWL_BEAT, False
+        wait, judged = first_crawl_beat_wait(tick, since_beat), False
         try:
             while True:
                 done, _ = await asyncio.wait({crawl}, timeout=wait)
@@ -604,6 +605,7 @@ class Scheduler:
         stop = stop or asyncio.Event()
         was_stopped = False
         sleep = heartbeat.SleepMeter()
+        beat_at = None  # time.monotonic() of this loop's last beat: a crawl counts its first beat from it
         while not stop.is_set():
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
@@ -622,7 +624,8 @@ class Scheduler:
                 why = "stop_file" if stopped else ""
                 if not stopped and (not due or (online := await self.network_ready())):
                     try:
-                        await self._crawl_with_beats(tick, sleep, online)
+                        await self._crawl_with_beats(tick, sleep, online,
+                                                     None if beat_at is None else time.monotonic() - beat_at)
                         self.crawl_busy = False
                         worked = due
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
@@ -642,6 +645,7 @@ class Scheduler:
                 why = why or "tick_error:" + type(e).__name__
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,
                            online=online, slept_s=sleep.lap(), period_s=tick, boot=heartbeat.boot_time(self.now()))
+            beat_at = time.monotonic()
             if HUB.on:
                 try:
                     ev = self.idle_event()
@@ -652,6 +656,18 @@ class Scheduler:
                 await asyncio.wait_for(stop.wait(), timeout=tick)
             except TimeoutError:
                 pass
+
+
+def first_crawl_beat_wait(tick: float, since_beat: float | None) -> float:
+    """Seconds a crawl waits for its first beat, so that the beat comes ``1 + FIRST_CRAWL_BEAT`` periods after the previous
+    one: under the one and a half that ``uptime`` counts as lost. ``since_beat`` is how long ago the previous beat was when
+    the crawl began: the tick's sleep, plus what the tick did before the crawl (reading the config, asking whether the
+    network is up, which can take seconds on a slow resolver). That extra time comes off the wait, down to no wait at all.
+    None (the daemon's first tick) and a beat less than a period ago give the full share of a tick."""
+    first = tick * FIRST_CRAWL_BEAT
+    if since_beat is None:
+        return first
+    return min(first, max(0.0, tick + first - since_beat))
 
 
 def emit_parse(source: str, plan: FetchPlan, parsed) -> None:
