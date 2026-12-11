@@ -1,6 +1,6 @@
 """What the sdist and the wheel ship: the package, its data, the licence and the README, and nothing stray.
 
-The build runs offline (no build isolation) with the first interpreter here that has setuptools 69 or later, on a copy
+The build runs offline (no build isolation) with the first interpreter here that has setuptools 77 or later, on a copy
 of the project with stray files planted in it: notes, logs, local settings, a private-words file inside the package.
 Skipped when no interpreter has setuptools."""
 from __future__ import annotations
@@ -15,12 +15,12 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SHIPPED = ("pyproject.toml", "README.md", "LICENSE", "MANIFEST.in")
+SHIPPED = ("pyproject.toml", "README.md", "LICENSE", "NOTICE", "MANIFEST.in")
 PLANTED = ("REVIEW.md", "logs/fetch.jsonl", ".claude/settings.local.json", "config.local.yaml",
            "ninshubur/static/notes.local.js", "ninshubur/data/private-words.local.sha256", "tests/samples/real.json")
 BUILD = """
 import sys, setuptools, setuptools.build_meta as b
-assert int(setuptools.__version__.split(".")[0]) >= 69, setuptools.__version__
+assert int(setuptools.__version__.split(".")[0]) >= 77, setuptools.__version__
 out = sys.argv[1]  # read once: setuptools rewrites sys.argv while it builds
 print(b.build_sdist(out)); print(b.build_wheel(out))
 """
@@ -29,7 +29,7 @@ print(b.build_sdist(out)); print(b.build_wheel(out))
 def builder() -> str | None:
     for exe in dict.fromkeys(filter(None, (sys.executable, shutil.which("python3"), shutil.which("python")))):
         ok = subprocess.run([exe, "-c", "import setuptools.build_meta, setuptools; "
-                                        "assert int(setuptools.__version__.split('.')[0]) >= 69"],
+                                        "assert int(setuptools.__version__.split('.')[0]) >= 77"],
                             capture_output=True, timeout=60)
         if ok.returncode == 0:
             return exe
@@ -49,7 +49,7 @@ def forbidden(name: str) -> str | None:
 def built(tmp_path_factory) -> tuple[list[str], list[str]]:
     exe = builder()
     if exe is None:
-        pytest.skip("no interpreter here has setuptools >= 69, so the package can't be built offline")
+        pytest.skip("no interpreter here has setuptools >= 77, so the package can't be built offline")
     src = tmp_path_factory.mktemp("src")
     for f in SHIPPED:
         shutil.copy2(ROOT / f, src / f)
@@ -72,7 +72,7 @@ def built(tmp_path_factory) -> tuple[list[str], list[str]]:
 
 def test_the_sdist_ships_the_package_and_nothing_stray(built):
     snames, _ = built
-    assert {"pyproject.toml", "README.md", "LICENSE", "ninshubur/policy.yaml", "ninshubur/fetch.py",
+    assert {"pyproject.toml", "README.md", "LICENSE", "NOTICE", "ninshubur/policy.yaml", "ninshubur/fetch.py",
             "ninshubur/static/index.html", "ninshubur/data/public_suffix_list.dat"} <= set(snames)
     assert [(n, why) for n in snames if (why := forbidden(n))] == []
 
@@ -83,4 +83,5 @@ def test_the_wheel_ships_the_package_and_nothing_stray(built):
             "ninshubur/data/public_suffix_list.dat", "ninshubur/demo.py", "ninshubur/data/demo/confs_tech/general.json",
             "ninshubur/data/demo/event_sites/home.html"} <= set(wnames)
     assert [(n, why) for n in wnames if (why := forbidden(n))] == []
+    assert {n.rsplit("/", 1)[1] for n in wnames if ".dist-info/licenses/" in n} == {"LICENSE", "NOTICE"}
     assert {n.split("/")[0] for n in wnames} == {"ninshubur", next(n.split("/")[0] for n in wnames if ".dist-info/" in n)}

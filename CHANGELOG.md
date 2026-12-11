@@ -46,6 +46,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
 - The admission check H3 (`sources add`, `sources test`) counts the hosts a source's own params name (the feed adapter's listed URLs) as its fixed hosts. Every other adapter is unchanged.
 - The test that no adapter fetches a URL taken from content now runs for every registered adapter, not five named ones.
+- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version takes a name other than "Ninshubur"; no trademark rights to the name). Before, it was only a request in the README.
 
 ### Fixed
 

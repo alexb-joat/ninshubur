@@ -276,4 +276,4 @@ License: [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
 
 Ninshubur can run as a service, so the AGPL's network clause applies: a modified version offered to others over a network must ship its modified source under the same licence. The commits before the change of licence on 23 November 2026 (953e08b) remain under their original MIT terms; every release, from v0.2.0 on, is under the AGPL.
 
-**Name:** "Ninshubur" is the project name, not part of the code licence. A fork must use a different name and must not imply endorsement by or affiliation with this project.
+**Name:** a modified version must use a name other than "Ninshubur" and must not imply endorsement by or affiliation with this project, and the licence grants no rights to the name. These are additional terms under section 7 of the AGPL, written out in [NOTICE](NOTICE).
