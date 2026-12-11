@@ -193,7 +193,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
 def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
     text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
-    from .schedule import followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; imported here so health stays light
+    from .schedule import FLOOR, floor_text, followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; lazy, so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -207,12 +207,15 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
             state = json.loads(r["state"] or "{}")
             line = gone_text(state)
             follow = None if line else followups_text(state)
+            floor = None if line or follow else floor_text(state)
         except (ValueError, TypeError, AttributeError):
             continue
         if line:
             hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
         elif follow:  # the source is broken for it: five runs in a row with a refused follow-up link
             hits.append((float(followups(state)["since"]), _name(r["name"]), follow))
+        elif floor:  # the source is broken by the floor: ``main``'s rule, five runs failing with a 401/403/404/410 in the run
+            hits.append((float(state[FLOOR]["since"]), _name(r["name"]), floor))
     if not hits:
         return None
     since, name, line = min(hits)

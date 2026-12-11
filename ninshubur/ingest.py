@@ -460,15 +460,16 @@ class Ingestor:
         return self.source(name)
 
     def _forget_addresses(self, row: dict) -> None:
-        """A review clears the per-address streaks and the streak of refused follow-up links too (schedule): every address is
+        """A review clears the per-address streaks, the streak of refused follow-up links and the floor's mark too (schedule): every address is
         asked again, and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
-        from .schedule import ADDRESSES, FOLLOWUPS, gone_addresses  # schedule imports this module
+        from .schedule import ADDRESSES, FLOOR, FOLLOWUPS, gone_addresses  # schedule imports this module
         state = uj(row["state"])
-        if ADDRESSES not in state and FOLLOWUPS not in state:
+        if ADDRESSES not in state and FOLLOWUPS not in state and FLOOR not in state:
             return
         _, gone = gone_addresses(state)
         state.pop(ADDRESSES, None)
         state.pop(FOLLOWUPS, None)
+        state.pop(FLOOR, None)
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), row["name"]))
         for g in gone:
             self.policy_log.write({"event": "address_gone", "change": "cleared", "source": row["name"], "address": g["address"],

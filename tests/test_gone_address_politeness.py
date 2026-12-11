@@ -219,9 +219,11 @@ def test_addresses_that_wait_are_not_asked_at_the_sources_pace_when_the_good_one
         assert min(gaps) >= 48, (b, gaps)  # each follows a 48 h wait
 
 
-def test_a_run_that_comes_early_by_jitter_does_not_ask_a_waiting_address(home):
+def test_a_source_whose_addresses_all_wait_is_not_due_before_the_first_wait_ends(home):
     """C. One address, answering 404: after the second answer it waits 24 h and the source's own interval is 24 h, jittered
-    to as little as 21.6 h. A run at 21.6 h asks nothing, is no failure, and the next run is set to when the wait ends."""
+    to as little as 21.6 h. The source is not due before the wait ends, so no run comes early and asks nothing: such a run
+    would count as a run that ``main`` counts too, and ``broken`` would come a run later than on ``main`` (the floor,
+    test_gone_address_floor). Earlier this test expected the early run, which asked nothing and moved the due time."""
     rig = Rig(home, 1)
     rig.env.scheduler.rng = LowJitter()
     rig.mode["board01"] = 404
@@ -230,14 +232,9 @@ def test_a_run_that_comes_early_by_jitter_does_not_ask_a_waiting_address(home):
     row = rig.row
     assert row["fail_count"] == 2 and row["interval_s"] == 4 * row["base_interval_s"]
     answered_at = row["last_run_at"]
-    assert row["next_due_at"] - answered_at == pytest.approx(0.9 * row["interval_s"])  # the early draw
-    before = len(rig.env.seen.calls)
-    rep, asked = natural(rig)
-    assert asked == [] and len(rig.env.seen.calls) == before, "the address is still waiting: no request at all"
-    assert rep.errors == 0 and rig.row["fail_count"] == 2 and rig.row["health"] == "ok"
-    assert rig.row["next_due_at"] == pytest.approx(answered_at + 4 * row["base_interval_s"])
+    assert row["next_due_at"] - answered_at == pytest.approx(4 * row["base_interval_s"])  # not the early draw (0.9 x interval)
     _, asked = natural(rig)
-    assert asked == ["board01"]
+    assert asked == ["board01"] and rig.row["fail_count"] == 3
     assert rig.row["last_run_at"] - answered_at >= 4 * row["base_interval_s"]
 
 

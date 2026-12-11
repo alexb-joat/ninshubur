@@ -233,3 +233,29 @@ def test_an_address_that_really_left_the_config_is_still_forgotten(home):
     rig.go()
     assert key("board01") not in streaks_of(rig)
     assert len(left_lines(rig)) == 1
+
+
+def test_a_source_made_broken_by_the_floor_says_why_in_status_health_and_the_page_and_a_review_clears_it(home, capsys):
+    """E: when the floor and not the per-address rules marks the source, the reason is ``main``'s own line, and every place
+    that shows a broken source shows it; ``sources review --clear`` forgets the mark with the rest."""
+    from ninshubur import health
+    from ninshubur.__main__ import main
+    from ninshubur.config import load_config
+    from ninshubur.db import connect_readonly
+    from ninshubur.policy import Policy
+    from ninshubur.webstate import build_state
+    rig = Rig(home, names=["solo"])
+    assert run_until_broken(rig, {"solo": MIXED["4x502-then-403"]}) == 5
+    line = "5 consecutive 401/403/404/410 responses"
+    assert rig.row["health_reason"] == line
+    assert json.loads(rig.row["state"])["floor"]["status"] == 403
+    assert main(["status"]) == 0
+    assert line in capsys.readouterr().out
+    now = rig.env.clock.now()
+    result = health.check(rig.home, now)
+    assert result.state == "degraded" and line in json.dumps([r.__dict__ if hasattr(r, "__dict__") else str(r) for r in result.why])
+    cfg = load_config(rig.home, policy=Policy.load(rig.home), quiet_overlay=True)
+    page = build_state(rig.home, Policy.load(rig.home), cfg, connect_readonly(rig.home), now)
+    assert next(r for r in page["sources"] if r["name"] == SRC)["reason"] == line
+    rig.env.ingestor.clear(SRC)
+    assert "floor" not in json.loads(rig.row["state"]) and rig.row["health"] == "ok"

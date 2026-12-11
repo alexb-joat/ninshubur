@@ -189,19 +189,18 @@ def test_a_source_with_one_address_still_turns_broken_at_five(home):
     assert rig.row["fail_count"] == 5
 
 
-def test_timeouts_cannot_count_toward_broken(home):
-    """The second gap: four runs with a network error each, then one run with one 404. Five runs with errors, but one answer
-    of 404 only, so the source stays ok."""
+def test_timeouts_cannot_count_toward_broken_by_themselves(home):
+    """Network errors alone never make a source broken, however many runs fail (no 401/403/404/410 in any of them). The
+    fifth failing run that has one does, as on ``main`` (the floor, test_gone_address_floor): this replaces the earlier
+    expectation that four errors and then one 404 leave the source ok, which asked a site more often than ``main``."""
     rig = Rig(home, 1)
     rig.mode["board01"] = "down"
-    for _ in range(4):
+    for _ in range(6):
         rig.go()
+    assert rig.row["health"] == "ok" and rig.row["fail_count"] == 6
     rig.mode["board01"] = 404
     rig.go()
-    assert rig.row["health"] == "ok"
-    rig.mode["board01"] = "down"
-    rig.go()
-    assert rig.row["health"] == "ok"
+    assert rig.row["health"] == "broken" and "401/403/404/410" in rig.row["health_reason"]
 
 
 def test_a_run_with_a_good_answer_does_not_back_off_for_another_addresss_refusal(rig):
