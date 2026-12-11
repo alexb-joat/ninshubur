@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -65,7 +66,8 @@ def test_the_command_exits_2_and_prints_the_line_when_no_source_may_ask(home, tm
 
 
 def test_a_dry_run_names_the_sources_that_could_not_ask(home, tmp_path, capsys):
-    sources = page_sources()
+    # the dry run reads the real clock, so a fixed review date goes overdue (tier 3: 60 days after 2026-10-12, on 11 Dec 2026)
+    sources = page_sources(reviewed_at=datetime.now(UTC).date().isoformat())
     del sources["gold-ted"]
     write_config(home, sources=sources)
     sample = tmp_path / "sample.jsonl"
