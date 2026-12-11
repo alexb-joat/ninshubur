@@ -13,6 +13,8 @@ itself, is never asked before that wait ends, and is gone after five in a row); 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import math
 import random
 import sqlite3
@@ -130,10 +132,14 @@ class Addresses:
     backs the whole source off (``Scheduler._reschedule``). The record is ``state["addresses"]``:
     ``{"planned": n, "streaks": {address: {"n", "status", "since", "at"}}}``, there only while some address has a streak."""
 
-    def __init__(self, state: dict, *, base: int, mx: int, now: float, policy_log, source: str):
+    def __init__(self, state: dict, *, base: int, mx: int, now: float, policy_log, source: str, params: dict | None = None):
         self.state, self.base, self.mx, self.now, self.log, self.source = state, base, mx, now, policy_log, source
+        # what the source's params were when the record was written: an address that is not planned has left the config only
+        # when these changed (see ``plan``); a plan that is short for another reason leaves every record as it is
+        self.config = hashlib.sha256(json.dumps(params or {}, sort_keys=True, default=str).encode()).hexdigest()[:16]
         self.planned: set[str] = set()
         self.pending: list[dict] = []  # ``address_gone`` lines, written by ``flush`` once the state that holds them is saved
+        self.kept_planned = 0  # how many addresses the record said the source planned, when its params are unchanged
         self.held_back = False  # a planned address with a standing streak was left out of this run (gone, or still waiting)
         streaks, planned, follow, bad = read_records(state)
         if bad:  # a record not in the shape this code writes: keep what is good, drop the rest, say so once (no text of it)
@@ -183,14 +189,20 @@ class Addresses:
                    if a in self.planned and not self.is_gone(a))
 
     def plan(self, queue: list[FetchPlan]) -> list[FetchPlan]:
-        """Take this run's planned addresses into account: forget the record of one that is no longer planned, and return the
-        plans to ask. A gone address is left out, and so is every one that is still waiting: no fallback, so the list may be
+        """Take this run's planned addresses into account and return the plans to ask. The record of an address that is not
+        planned goes only when the source's params changed since the record was written (it left the config); a run that plans
+        none, or a part of its list (``event_sites`` once its day's budget is spent), keeps every record and ends no streak.
+        A gone address is left out, and so is every one that is still waiting: no fallback, so the list may be
         empty while the source is not broken (the run then asks nothing; see ``Scheduler._run_source``)."""
         self.planned = {self.key(p) for p in queue}
-        for address in [a for a in self.streaks if a not in self.planned]:
-            rec = self.streaks.pop(address)
-            if int(rec["n"]) >= BROKEN_AFTER:
-                self._event("left_config", address, rec)
+        record = self.state.get(ADDRESSES)
+        stored = record.get("config") if isinstance(record, dict) else None
+        self.kept_planned = int(record.get("planned", 0)) if stored == self.config and isinstance(record, dict) else 0
+        if stored != self.config:  # the source's params changed (or the record is from before this was kept): what is not planned left
+            for address in [a for a in self.streaks if a not in self.planned]:
+                rec = self.streaks.pop(address)
+                if int(rec["n"]) >= BROKEN_AFTER:
+                    self._event("left_config", address, rec)
         ask = [p for p in queue if not self.is_gone(self.key(p)) and not self.waiting(self.key(p))]
         self.held_back = len(ask) < len(queue)
         return ask
@@ -219,7 +231,8 @@ class Addresses:
     def finish(self) -> None:
         """Keep the record only while some address has a streak, with how many addresses the source plans."""
         if self.streaks:
-            self.state[ADDRESSES]["planned"] = len(self.planned)
+            self.state[ADDRESSES]["planned"] = max(len(self.planned), self.kept_planned)
+            self.state[ADDRESSES]["config"] = self.config
         else:
             self.state.pop(ADDRESSES, None)
 
@@ -530,7 +543,8 @@ class Scheduler:
         if not queue:
             report.note = report.note or "adapter produced no plans (check params)"
         addrs = Addresses(state, base=int(row["base_interval_s"]), mx=int(row["max_interval_s"]), now=now,
-                          policy_log=self.ingestor.policy_log, source=name)
+                          policy_log=self.ingestor.policy_log, source=name,
+                          params=src.params)
         queue = addrs.plan(queue)  # a gone address, or one still waiting out its own wait, is not asked this run
         if addrs.all_gone():  # nothing left to ask: the source is broken (a held-over state, or every address went at once)
             self.ingestor.set_health(name, "broken", f"all {len(addrs.planned)} addresses answered 401/403/404/410 {BROKEN_AFTER} times in a row")
@@ -621,7 +635,7 @@ class Scheduler:
                     self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
-                if addrs is not None and not f.error:
+                if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
                     addrs.answer(plan, f.status)
                 if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:

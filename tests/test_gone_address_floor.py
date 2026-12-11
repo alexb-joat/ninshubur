@@ -197,7 +197,8 @@ def left_lines(rig: Rig) -> list[dict]:
 @pytest.mark.parametrize("planned", [[], ["board03"]])
 def test_a_run_that_plans_fewer_addresses_forgets_no_streak(home, monkeypatch, planned):
     """N5: ``event_sites`` plans nothing once its daily budget is spent, and a part of its list on another day. A gone address
-    and a standing streak stay as they are; no ``left_config`` line is written; the follow-up streak is not ended."""
+    and a standing streak stay as they are; no ``left_config`` line is written; a run that asked nothing does not end the
+    follow-up streak."""
     from ninshubur.schedule import FOLLOWUPS
     rig = Rig(home, 3)
     rig.mode["board01"] = 404
@@ -216,7 +217,8 @@ def test_a_run_that_plans_fewer_addresses_forgets_no_streak(home, monkeypatch, p
     monkeypatch.setattr(type(adapter), "plan", lambda self, src, st, now: [p for p in real(self, src, st, now) if any(b in p.url for b in planned)])
     rig.go()
     assert streaks_of(rig) == before
-    assert json.loads(rig.row["state"])[FOLLOWUPS]["n"] == 3
+    if not planned:  # a run that asked nothing is no good run; one whose planned address answered well is (``main``'s reset rule)
+        assert json.loads(rig.row["state"])[FOLLOWUPS]["n"] == 3
     assert left_lines(rig) == []
     monkeypatch.undo()
     rig.go()  # the full list is back: board01 is still gone, board02 goes on
@@ -259,3 +261,36 @@ def test_a_source_made_broken_by_the_floor_says_why_in_status_health_and_the_pag
     assert next(r for r in page["sources"] if r["name"] == SRC)["reason"] == line
     rig.env.ingestor.clear(SRC)
     assert "floor" not in json.loads(rig.row["state"]) and rig.row["health"] == "ok"
+
+
+def test_a_200_with_a_content_finding_does_not_end_an_address_streak(home):
+    """N4: under rule A only a clean 200 or 304 ends a streak. A 200 that holds a finding is a failure of the source's run
+    and leaves the address's streak where it is, so alternating it with a 403 still adds up to five refusals."""
+    rig = Rig(home, names=["solo"])
+    rig.mode["solo"] = 403
+    rig.go()
+    rig.mode["solo"] = "binary"
+    rig.go()
+    assert streaks_of(rig)[key("solo")]["n"] == 1  # not ended, not added to
+    rig.mode["solo"] = 403
+    rig.go()
+    assert streaks_of(rig)[key("solo")]["n"] == 2
+    rig.mode["solo"] = "ok"  # a clean 200 does end it
+    rig.go()
+    assert streaks_of(rig) == {}
+
+
+def test_a_changed_config_still_cleans_up_a_record_that_is_not_planned_and_an_old_record_has_no_config_mark(home):
+    """N5: ``planned`` and the params' mark decide; a record saved before the mark existed counts as a changed config once."""
+    rig = Rig(home, 3)
+    rig.mode["board01"] = 404
+    rig.go()
+    record = json.loads(rig.row["state"])["addresses"]
+    assert record["config"] and key("board01") in record["streaks"]
+    del record["config"]
+    state = json.loads(rig.row["state"])
+    state["addresses"] = record
+    rig.env.conn.execute("UPDATE sources SET state=? WHERE name=?", (json.dumps(state), SRC))
+    rig.start(["board02", "board03"])
+    rig.go()
+    assert key("board01") not in streaks_of(rig)
