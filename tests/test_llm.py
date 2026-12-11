@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """LLM client: person data never reaches a remote slot, budgets stop runs, retries follow the rules, logs hold no text.
 Every test runs on a mock transport; nothing here needs a model or Trioditis."""
 from __future__ import annotations

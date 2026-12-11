@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The sandbox's ``mapped`` answer: asked for only with an order's ``how`` block, checked key by key, and refused whole
 when anything is off (G58)."""
 from __future__ import annotations

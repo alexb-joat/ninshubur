@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """RSS and Atom feeds: refused before any XML parser runs, read through a declared schema, never a fetch target."""
 from __future__ import annotations
 

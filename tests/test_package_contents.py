@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """What the sdist and the wheel ship: the package, its data, the licence and the README, and nothing stray.
 
 The build runs offline (no build isolation) with the first interpreter here that has setuptools 77 or later, on a copy

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Small raw-socket helpers for the page bug hunt (``test_web_hunt_*.py``)."""
 
 from __future__ import annotations

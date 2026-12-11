@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Trap rules, pure functions only: canonical URLs, URL shapes, URL-level traps, near-duplicate fingerprints, parked
 and soft-404 pages. The frontier applies them; nothing here touches the network or the database.
 

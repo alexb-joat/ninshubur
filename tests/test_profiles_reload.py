@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The daemon follows profiles.yaml: a changed file is loaded again, a broken one keeps the old profiles."""
 from __future__ import annotations
 

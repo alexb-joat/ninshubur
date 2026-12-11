@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """CHANGELOG.md in its released form: Keep a Changelog layout, one `## Unreleased` section on top, then one dated heading per
 release (`## 0.2.0 - 2026-11-26`), newest first, the newest being the version the package declares. Each section uses the
 four sub-headings in order, each once and none empty. Every `ninshubur <command>` a bullet names is a command the parser

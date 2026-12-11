@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur health``: ok, degraded or stopped, one test per stand-still rule and the all-clear case (fake clock)."""
 from __future__ import annotations
 

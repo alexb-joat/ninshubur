@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The near-duplicate stop looks only at pages that yielded nothing.
 
 The rule's purpose is to stop a site that spends pages on near-identical pages yielding nothing (a generated maze, a

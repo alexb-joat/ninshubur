@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """scripts/case_study.py: every number in the case study comes from the reports, `--check` catches a changed or
 hand-typed number, and the paired verdicts follow the stated rule. Synthetic sheets and raters only."""
 from __future__ import annotations

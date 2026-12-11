@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """docs/guardrails.md names, for each promise, the function that enforces it and the test that fails without it. This
 test reads the tables and fails if a named file, function or test does not exist, so the page can't drift from the code."""
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur order`` (ninshubur/ordercli.py): the verbs new, edit, preview, apply, pause, resume, list, log and undo, driven through the
 real parser in a temporary data folder. Every write leaves one audit line and ``undo`` puts the earlier file back."""
 from __future__ import annotations

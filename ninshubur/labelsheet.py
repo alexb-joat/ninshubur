@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Label sheet: a blind, stratified sample of subjects for a person to label by hand.
 
 Blind. A row holds what a model would be shown (the name and the numbered evidence lines from

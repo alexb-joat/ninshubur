@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Registrable domains from a vendored, dated Public Suffix List snapshot (``ninshubur/data/public_suffix_list.dat``,
 MPL-2.0, from https://publicsuffix.org/list/public_suffix_list.dat). No dependency and no network call: refresh the
 file with ``scripts/update_psl.sh`` and commit it.

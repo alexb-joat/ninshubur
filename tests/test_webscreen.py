@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The Crawler screen's routes: ``POST /api/look`` (a write: preview, then confirm) and ``GET /api/live`` (an NDJSON stream)."""
 from __future__ import annotations
 

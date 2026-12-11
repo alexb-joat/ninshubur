@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer's own SQLite store: the main schema (so the shared ``Fetcher`` can keep its ledger, robots cache and
 fetch log here) plus the explorer's tables. A separate file, so the explorer never holds a lock the main crawler
 waits on, and deleting the folder resets the explorer without touching ``ninshubur.db``."""

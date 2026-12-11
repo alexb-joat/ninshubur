@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """SQLite store: schema, ordered migrations, 0600 file, WAL, parameterised access only."""
 from __future__ import annotations
 

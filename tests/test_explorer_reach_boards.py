@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Reach adapter 3: board tokens from links the main database holds, each probed alone; config never written."""
 from __future__ import annotations
 

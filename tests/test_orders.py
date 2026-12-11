@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Orders (ninshubur/orders.py): the file format of docs/design/orders/SPEC.md section 1, its checks (one test per rule,
 each showing the exact refusal), the write path with its backup, audit line and undo, and the schema an order registers.
 Fixtures are invented and sit on reserved example hosts."""

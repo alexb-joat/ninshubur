@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
 Five stand-still rules, each a short code, one plain sentence and a start time:

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Taint precision: honest pages must not stop a site, and every attack must still do it.
 
 Every text here is invented and written out by hand; invisible characters are built with ``chr`` so no hidden character sits in

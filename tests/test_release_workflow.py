@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The release workflow stays switched off until a person turns it on: only a v* tag starts it, nothing has any
 permission by default, and only the PyPI job, behind the `pypi` environment and PYPI_PUBLISH, may ask for an
 identity token."""

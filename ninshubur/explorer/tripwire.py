@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer's tripwire: three attempts to reach a denied address in 24 hours stop the whole explorer.
 
 An *attempt* is a request the explorer was about to make that would have reached this machine or its network:

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Source loading: the trust fields every source must carry, and the ones a user policy adds."""
 from __future__ import annotations
 

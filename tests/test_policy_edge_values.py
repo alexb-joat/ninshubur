@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Edge values in a user policy.yaml: 0, -1 and a fraction on every "min" and "max" key.
 
 Each case ends one of three ways. A value that would loosen the shipped one is ignored with a note, as before. A

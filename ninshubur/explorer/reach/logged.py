@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Reach adapter 1: hosts the main crawler already logged as link candidates. No network.
 
 The main database is opened read-only (SQLite ``mode=ro``), so the explorer can never write to it, and a main

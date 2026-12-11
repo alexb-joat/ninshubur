@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The dated live-run pages under docs/: each is a run report as `ninshubur export run-report` wrote it, linked from the
 README, holding counts only (no link, address or host), with a note that says where it came from and that it is unedited."""
 from __future__ import annotations

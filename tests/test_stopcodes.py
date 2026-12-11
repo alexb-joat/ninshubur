@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The stop table (ninshubur/stopcodes.py): every code has a row, a code with no row is a stop that waits for Alex."""
 import ast
 import json

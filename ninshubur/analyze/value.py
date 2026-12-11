@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Value, cost and confidence. Every weight comes from config or policy and the formula is
 spelled out in the suggestion's reasons so a human can audit it."""
 from __future__ import annotations

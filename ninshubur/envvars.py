@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Environment helpers. Secrets live only in env vars named by config."""
 from __future__ import annotations
 

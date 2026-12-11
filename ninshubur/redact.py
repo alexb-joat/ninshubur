@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Redaction: contact details are taken out of text before it leaves the store for a model or a sheet.
 
 Replaced, each by a fixed placeholder: e-mail addresses (also the spelt-out "name at host dot com"),

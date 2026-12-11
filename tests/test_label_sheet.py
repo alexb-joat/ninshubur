@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Label sheet: blind (no model output), stratified in proportion, the same for the same seed, never overwritten by accident."""
 from __future__ import annotations
 

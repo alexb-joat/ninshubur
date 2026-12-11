@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The Crawler screen's two routes: ``POST /api/look`` starts a look, ``GET /api/live`` streams what the crawler does.
 
 ``POST /api/look`` is a write like every other (Host, Origin and token checked by ``web``; preview, then ``confirm: true``).

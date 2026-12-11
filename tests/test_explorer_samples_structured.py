@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The fixture pages for an order's ``how`` block (``tests/samples/structured/``): invented content on topics the code
 never names (open datasets in JSON-LD, used cars in microdata), one page with Person objects at every depth, one with no
 structured data. ``test_explorer_mapped.py`` reads them."""

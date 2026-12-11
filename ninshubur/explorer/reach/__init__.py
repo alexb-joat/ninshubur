@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Reach adapters: what turns Ninshubur's own knowledge into explorer candidates.
 
 Every network call this package makes, all GET, unauthenticated, through the shared hardened ``Fetcher`` (robots.txt,

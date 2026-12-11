@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur explore run`` writes one heartbeat per run: URLs waiting (due), a page read (worked), and why not."""
 from __future__ import annotations
 

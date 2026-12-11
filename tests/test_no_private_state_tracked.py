@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Guard: private runtime state must never be committed to this repository."""
 import subprocess
 from pathlib import Path

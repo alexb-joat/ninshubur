@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 /* The Orders page (docs/design/orders/SPEC.md sections 2 and 4, screens A to D): the list, one form with its live preview and Try on a
    page, the apply sheet with an Undo toast, and the running order's trace, losses and records. Every write is preview → confirm
    → write through the page's own routes, with a backup, an audit line and undo. Text from the server (an order's words, a crawled

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Orders: what to collect, where to look, how to read it and how much to spend, as one file per order.
 
 An order is ``<data folder>/orders/<id>.yaml`` (the layout is section 1 of ``docs/design/orders/SPEC.md``). This module

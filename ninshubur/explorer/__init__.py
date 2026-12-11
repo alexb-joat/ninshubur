@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer: Ninshubur's open-web discovery, fenced off from the main crawler.
 
 Reach adapters turn what Ninshubur already knows (logged links, profile topics, job-board tokens) into

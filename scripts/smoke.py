@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Smoke test: a temporary home, the shipped samples replayed through the real pipeline, then
 the CLI round trip (check, run --replay, status, suggest, show, accept, done, budget). No network."""
 from __future__ import annotations

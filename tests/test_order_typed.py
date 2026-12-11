@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The strict typed read of an order's mapped values (explorer/reach/orders.py::typed_fields): a page gives text, so an int, float or
 bool field is filled only from a string that reads cleanly; anything else is left out, never guessed. The hand-off reader (G57) still
 coerces nothing."""

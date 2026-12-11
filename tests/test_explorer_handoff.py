@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """E2: the one-way handoff. The explorer writes capped JSONL files; main Ninshubur reads them, re-validates every
 line, scans it for taint again and stores it held, Tier 3, "found by explorer". Killing the explorer mid-write, a
 full disk or a hostile file must leave main running."""

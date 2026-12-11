@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Qualifier: evidence lines carry declared fields only, the prompt keeps crawled text in its block, a reply is
 used only when it stands on lines that were shown, and money stops a remote run before it is spent.
 Every test runs on a mock transport; nothing here needs a model."""

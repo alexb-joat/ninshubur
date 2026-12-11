@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Terminal output guard: crawled text never reaches the terminal as control sequences.
 
 Text is cleaned at ingest, but anything printed may still hold words a remote server chose (titles, hostnames, error

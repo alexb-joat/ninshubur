@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt on the page: crawled text on its way to the screen (``clean``, ``_one_line``, ``live``), and the page against ``status --json``."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Regexes that run on crawled or model text stay linear on hostile input (ReDoS audit, 17 Nov 2026).
 
 Each case is 40k characters. Before the audit these took 5 to 70 seconds; now each takes well under

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Sinks receive accepted suggestions. They are idempotent via ``sink_refs`` and never delete
 or move anything remote. Held suggestions never reach a sink."""
 from __future__ import annotations

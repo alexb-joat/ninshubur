@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """profilewrites: one profile's qualify block changes, every other byte of profiles.yaml stays, undo is exact."""
 from __future__ import annotations
 

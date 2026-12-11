@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``order apply`` queues the order's sites through the frontier's own door (explorer/reach/orders.py): a site lands as a candidate on the
 trial ladder's first rung with the order's id, naming a site admits nothing, and the gate refuses what it refuses for any URL."""
 from __future__ import annotations

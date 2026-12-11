@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """What a visitor sees before scrolling README.md: the one-line pitch, the measured result in the case study's own numbers,
 the Crawler screen's picture (light and dark, from the demo data home), and three offline lines that really run. Nothing
 in it may promise what the changelog does not list."""

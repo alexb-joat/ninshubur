@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Ingest: turn a ParseResult into stored rows while applying the fallback ladder.
 
 F1 item: medium taint -> stored ``tainted``; high taint -> dropped + quarantine row (hashes only).

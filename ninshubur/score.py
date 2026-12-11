@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur score``: how the crawler performed, as numbers with their n, read from its own data folder.
 
 Nothing here is a judgement: every count says of how many, and every share of requests or cycles carries its Wilson 95%

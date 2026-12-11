@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer's frontier and trap rules: canonical URLs, trap shapes, per-site budgets, stop rules."""
 from __future__ import annotations
 

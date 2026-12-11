@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Source scorecards: every number checked against a fixture counted by hand, the "not enough decisions yet" rule and the
 most-reliable flag. The intervals below were worked out from the Wilson formula by hand, not with stats.py."""
 from __future__ import annotations

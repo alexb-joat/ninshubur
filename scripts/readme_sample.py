@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The "What it looks like" block of README.md, captured from a real run, never typed.
 
     python scripts/readme_sample.py            # print the block

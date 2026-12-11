@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """One explorer cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder.
 
 For each URL the frontier releases (at most one per site, within the site's day cap for its rung):

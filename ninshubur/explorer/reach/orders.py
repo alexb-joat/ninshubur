@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Reach for orders: the URLs and search terms a running order brings, and the one way they go in.
 
 An order names where to look; it admits nothing. Its sites go to the frontier as candidates through ``Frontier.offer``, the same

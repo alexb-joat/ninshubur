@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Schemas for the reach APIs, registered into the shared registry on import. Only the fields below are ever read;
 post text, descriptions and account data are not declared, so they are never stored."""
 from __future__ import annotations

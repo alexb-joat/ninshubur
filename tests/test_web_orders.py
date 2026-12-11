@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The Orders tab's backend (webstate.py reads, webwrites.py writes): the list, one order, its trace, losses and records, and the
 writes new, edit, apply, pause, resume and undo, each preview → confirm → write through ``orders.py``. Real HTTP over 127.0.0.1 to a
 test server in a temporary data folder; the orders and pages are invented, on reserved ``.example`` hosts."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The exploration share: a stated share of the ranked list comes from below the cut, the same ones all day, marked
 exploring in ``suggest``, the exports and the page's JSON, so decisions do not only reinforce what already ranks first."""
 from __future__ import annotations

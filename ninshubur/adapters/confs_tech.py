@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """confs.tech conference data (Tier 1): MIT-licensed JSON files on GitHub, one per year and topic."""
 from __future__ import annotations
 

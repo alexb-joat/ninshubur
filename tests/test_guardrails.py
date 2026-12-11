@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Guardrails that docs/guardrails.md lists and no other test held: each test here fails if its rule is broken."""
 from __future__ import annotations
 

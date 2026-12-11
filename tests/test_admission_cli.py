@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The writers: `sources test`, `sources test --all` and `sources add` leave admission records; a refusal leaves none."""
 from __future__ import annotations
 

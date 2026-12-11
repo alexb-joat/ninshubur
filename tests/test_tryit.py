@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Try it and the prompt editor's routes: an unsaved question asked about five sample companies on the local model, streamed one
 line per company, with nothing written to the database; and the qualify block's preview, apply and undo over HTTP.
 The model is a mock transport; nothing here needs a model or the network."""

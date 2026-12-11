@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """ICS calendar feed of accepted suggestions: one VEVENT per deadline and per best window.
 Regenerated in full on every push so the file always mirrors the table (UID = fingerprint)."""
 from __future__ import annotations

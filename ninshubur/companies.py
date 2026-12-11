@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Company identity: one canonical key for every hiring item, a rollup into ``signals``, and a
 list of near-miss names for a person to judge.
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Policy: what may be fetched, admitted, stored and sent to a model.
 
 The shipped ``policy.yaml`` is the floor. A user policy at ``$NINSHUBUR_HOME/policy.yaml``

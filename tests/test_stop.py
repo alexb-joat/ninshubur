@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The global STOP file: while it exists nothing is fetched, by any entry point, and everything works again after `resume`."""
 from __future__ import annotations
 

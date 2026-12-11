@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Admission records: proof that a source passed the H1-H8 checklist (`ninshubur sources test NAME`).
 
 A passing `sources test` or `sources add` writes one row to the ``admissions`` table. A configured source is fetched

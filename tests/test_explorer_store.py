@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer's own store: a separate 0600 file, candidates deduplicated by URL, bad URLs dropped."""
 from __future__ import annotations
 

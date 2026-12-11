@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Reach adapter 2: public search APIs queried with profile topics and keywords.
 
 Queries are templates over a profile's ``topics`` then ``keywords`` (never text from a page), capped per API per run

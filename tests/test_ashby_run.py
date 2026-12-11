@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Ashby end to end: the robots.txt 401 on api.ashbyhq.com, the reviewed exception, items, companies, suggestions."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt on the page: every write route, given fields of the wrong type or size, answers with a 4xx and never a 5xx.
 
 Bodies carry no ``confirm: true``, so a route may preview or refuse but not start a look or a model call. The data folder is a

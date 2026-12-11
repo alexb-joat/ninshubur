@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """One writer at a time: a lock file made with O_EXCL (atomic on Linux, macOS and Windows), mode 0600, holding the writer's
 pid, and removed when the writer ends, however it ends. ``settings.exclusive`` and ``profilewrites.exclusive`` use it, and
 so does a crawl (``schedule.Scheduler.run_once``), which holds ``crawl.lock`` for minutes and so renews it (``renew_s``).

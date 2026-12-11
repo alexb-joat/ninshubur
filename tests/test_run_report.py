@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """`ninshubur export run-report`: aggregates only. The synthetic database below carries distinctive strings in every
 column that names something (titles, links, sources, profiles, people, companies, free-text errors); none may reach the
 page. The counts are worked out by hand, for the fixed clock NOW (2026-10-12 12:00 UTC)."""

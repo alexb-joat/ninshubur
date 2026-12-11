@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 # Install (or remove with --remove) a launchd user agent that runs `ninshubur run --daemon`.
 set -eu
 PLIST="$HOME/Library/LaunchAgents/dev.alexb-joat.ninshubur.plist"

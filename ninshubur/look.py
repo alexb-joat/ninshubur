@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur look SOURCE [--stream]``: fetch one source now, to watch it on the Crawler screen.
 
 A look is one fetch of the source's first planned URL through the same ``Fetcher`` the daemon uses (every policy gate,

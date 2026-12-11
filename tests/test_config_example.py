@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """config.example.yaml stays true to the code: its User-Agent names the running version, and its router block loads and,
 once a person fills in its commented model, turns the slot on."""
 from __future__ import annotations

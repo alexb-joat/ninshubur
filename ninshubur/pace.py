@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """One clock per host, shared by every process on one data folder.
 
 Each process already spaces its own requests to a host (``fetch.HostGate``). This file is what makes the spacing hold

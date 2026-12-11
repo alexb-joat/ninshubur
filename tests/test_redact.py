@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Redaction: contact details go, the rest of the line stays readable, and a second pass changes nothing."""
 from __future__ import annotations
 

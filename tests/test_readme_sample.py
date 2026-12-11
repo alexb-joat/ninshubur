@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """README's "What it looks like" block is captured by scripts/readme_sample.py from the replay of the shipped samples:
 every command shown is one the CLI accepts, the note says where the output came from, and the script that rewrites
 the block works. The test does not compare the output's numbers: they move with the clock the replay runs under."""

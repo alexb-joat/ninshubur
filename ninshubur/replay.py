@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Replay transport: serve sample files instead of the network (``run --replay DIR``, smoke tests).
 
 Directory layout is by adapter: ``DIR/confs_tech/*.json``, ``DIR/greenhouse/*.json``, ``DIR/ashby/*.json``,

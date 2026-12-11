@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Job boards linked in HN comments: found, stored as board candidates, never fetched until a person watches one."""
 from __future__ import annotations
 

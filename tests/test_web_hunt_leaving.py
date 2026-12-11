@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Bug hunt on the page: clients that leave mid-answer or stall mid-body.
 
 Real HTTP over 127.0.0.1 to a ``Site`` on a free port and a temporary data folder, like ``test_web.py``."""

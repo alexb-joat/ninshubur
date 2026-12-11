@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """A configured source is fetched only while it has a current admission record: every path refuses without one."""
 from __future__ import annotations
 

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur serve``: Ninshubur's own page, a local web page that shows what the crawler is doing.
 
 Standard library only (``http.server``). The page is a few files under ``static/``; every number on it comes from one JSON,

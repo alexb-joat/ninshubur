@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Suggestion builders (Phase 1: rules only) and the suggestions table.
 
 A suggestion is never executed by the machine. It carries steps, reasons, evidence (exact

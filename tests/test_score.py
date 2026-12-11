@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur score``: the table of 1 Dec (234 pages in 12 days, 5 days worked, 84 of 464 requests lost to the page cap,
 2,087 URLs waiting) rebuilt from a hand-written data folder. Fake clock, no network, never ``~/.ninshubur``.
 

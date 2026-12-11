@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 # Install (or remove with -Remove) a Scheduled Task that runs `ninshubur run --daemon` at logon.
 # Usage: powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 [-Remove]
 param([switch]$Remove)

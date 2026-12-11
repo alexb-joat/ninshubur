@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE. */
 /* The Prompts and Results pages, drawn to the round 4 board with the page's own colour tokens (app.css), so Lunete's theme
    reaches them too. Everything here is scoped to .pg (a page other than the overview) or to the page nav. */
 .pages{display:flex;flex-wrap:wrap;max-width:100%;gap:2px;background:var(--panel);border-radius:6px;padding:2px;border:1px solid var(--line)}

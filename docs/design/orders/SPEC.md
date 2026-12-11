@@ -14,7 +14,7 @@ code, which is shown as two bundled orders made in code.
 id: courses-ml                # lower-case, 3–40 chars, unique; the id records and frontier rows carry
 title: Free machine-learning courses
 question: Which free online machine-learning courses start in the next three months?
-fields:                       # each field has one of the ten existing types (schemas.py:256)
+fields:                       # each field has one of the ten existing types (schemas.py:258)
   name:     {type: str, required: true}
   provider: {type: str}
   starts:   {type: date}
@@ -120,7 +120,7 @@ After apply, a toast with Undo for 30 s, then Undo stays in the audit log.
 | Order file + loader | new `ninshubur/orders.py` | load, validate (types from `schemas._TYPES`), write through the profilewrites pattern |
 | Schema per order | `schemas.py` | an applied order registers `order.<id>.v1` from its fields; G29 then holds unchanged |
 | Frontier | `explorer/frontier.py`, `explorer/store.py` | a nullable `order_id` column; reach and queue take running orders' sites and terms |
-| Extract | `explorer/extract.py:127` (`_record`) | besides events and jobs: any JSON-LD type an order lists, read through its map; plus microdata, reusing `parse/htmltree.py` (`json_ld`, `microdata`, `walk_ld`) |
+| Extract | `explorer/extract.py:129` (`_record`) | besides events and jobs: any JSON-LD type an order lists, read through its map; plus microdata, reusing `parse/htmltree.py` (`json_ld`, `microdata`, `walk_ld`) |
 | Hand-off | `explorer/handoff.py` (`Writer`, `check_line`:150, `Inbox`, `_item`:178) | line version 2: `{v: 2, order, fields: {...}, site, page, stage, taint, found_at}`, checked against the order's schema; version 1 lines keep working |
 | Store | `explorer/handoff.py` `_item` → items | order records stored held, Tier 3, as today's explorer records |
 | Results | `results.py`, page | a generic table per order; export through the existing formula guard |

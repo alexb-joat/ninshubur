@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Ashby public job posting API (Tier 0): public, unauthenticated, documented at
 https://developers.ashbyhq.com/docs/public-job-posting-api. Job boards are identifiers from config, never
 URLs from content.

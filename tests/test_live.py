@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The Crawler screen's feed (ninshubur/live.py): events in step order, nothing built with nobody watching, the socket."""
 from __future__ import annotations
 

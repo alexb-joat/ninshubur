@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Rebuild every number in docs/case-study.md from the evaluation reports.
 
     python scripts/case_study.py REPORT.json...                              print the generated fragments

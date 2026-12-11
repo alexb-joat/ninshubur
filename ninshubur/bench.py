@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur bench``: real orders through the real explorer path, on a hand-written offline web, scored with n.
 
 The web is ``tests/samples/bench``: about a dozen invented sites on reserved ``.example`` hosts, each page a file, with

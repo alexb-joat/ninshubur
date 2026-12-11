@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The explorer's fetch gate: the shared hardened ``Fetcher`` (DNS pinned to the checked address, 443 only, total
 deadline, streamed byte cap, bounded gzip steps, MIME check before the body, robots.txt with every fail-open shut,
 per-host pacing and breaker) bound to the explorer's own database, logs and caps, plus what only the explorer needs:

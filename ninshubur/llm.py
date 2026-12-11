@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """OpenAI-compatible chat client for the analysers.
 
 Two slots, and the difference matters for person data:

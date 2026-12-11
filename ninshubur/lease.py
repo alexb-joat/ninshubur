@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Who may crawl a source now: one row per claimable name in one small SQLite file, shared by every crawler on one data folder.
 
 This is the lease table of ``docs/design/fleet/SPEC.md`` (sections 2 to 4). A crawler claims a name (``source:<name>``, or

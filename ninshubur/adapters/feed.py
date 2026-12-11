@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """RSS 2.0 and Atom 1.0 feeds a person lists in a source's ``params.feeds`` (Tier 2, public content).
 
 The one adapter whose hosts come from the source's own config: exactly the hosts of the https URLs listed in

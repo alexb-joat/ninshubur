@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The lease table (lease.py): who may crawl a source now, shared by every crawler on one data folder.
 
 The clock is held still and moved by hand, and "the heartbeats excuse this stretch" is a function each test passes, so no test

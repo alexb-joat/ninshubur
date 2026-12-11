@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 /* The Results page: one row per company with the items behind it and a decision on the row, and a scorecard per source in which
    every number carries its n, window and, for shares, its 95% interval. Crawled text goes in as text nodes only, and a link found
    in content is never made clickable or fetched. */

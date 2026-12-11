@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The malicious corpus from the plan. Each case asserts: text never stored, quarantine rows
 written with hashes only, health transitions happen, the snapshot still serves."""
 from __future__ import annotations

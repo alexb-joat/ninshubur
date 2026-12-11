@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """A bounded HTML parser for hostile pages.
 
 Built on the stdlib ``html.parser``: no rendering, no scripts, no network, no regex over raw markup.

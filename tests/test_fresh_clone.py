@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """scripts/fresh_clone.py: the plan runs nothing in --dry-run, its install commands are the ones the README, CONTRIBUTING
 and CI write (so the rehearsal cannot drift from the instructions), and it rehearses from a clone of the committed HEAD,
 never the working folder. No network here: the venv and pip steps are stubbed."""
@@ -244,16 +246,16 @@ CANNED = """\
 ........................................................................ [ 96%]
 ..............................s.......                                   [100%]
 =========================== short test summary info ============================
-SKIPPED [1] tests/test_private_words.py:192: needs NINSHUBUR_PRIVATE_WORDS_FILE
-SKIPPED [2] tests/test_linux_only.py:30: the explorer runs on Linux only
+SKIPPED [1] tests/test_private_words.py:194: needs NINSHUBUR_PRIVATE_WORDS_FILE
+SKIPPED [2] tests/test_linux_only.py:32: the explorer runs on Linux only
 1106 passed, 3 skipped, 2 deselected, 1 xfailed in 187.29s (0:03:07)
 """
 
 
 def test_the_tally_keeps_every_count_and_each_skip_reason():
     assert fc.pytest_tally(CANNED) == ("1106 passed, 3 skipped, 2 deselected, 1 xfailed",
-                                       ["tests/test_private_words.py:192: needs NINSHUBUR_PRIVATE_WORDS_FILE",
-                                        "tests/test_linux_only.py:30: the explorer runs on Linux only"])
+                                       ["tests/test_private_words.py:194: needs NINSHUBUR_PRIVATE_WORDS_FILE",
+                                        "tests/test_linux_only.py:32: the explorer runs on Linux only"])
     assert fc.pytest_tally("==== 1 failed, 2 passed, 1 error in 0.52s ====\n") == ("1 failed, 2 passed, 1 error", [])
     assert fc.pytest_tally("no tests ran in 0.01s\n") == (None, [])
 
@@ -271,8 +273,8 @@ def test_the_pytest_line_prints_the_tally_and_the_skips_and_asks_pytest_for_them
     work.mkdir()
     results = fc.rehearse(fc.PATHS[1], fc.resolve_commit(None), work)
     assert results[1] == ("pytest", True, "[contributing] python -m pytest -q  1106 passed, 3 skipped, 2 deselected, 1 xfailed\n"
-                          "    skipped: tests/test_private_words.py:192: needs NINSHUBUR_PRIVATE_WORDS_FILE\n"
-                          "    skipped: tests/test_linux_only.py:30: the explorer runs on Linux only")
+                          "    skipped: tests/test_private_words.py:194: needs NINSHUBUR_PRIVATE_WORDS_FILE\n"
+                          "    skipped: tests/test_linux_only.py:32: the explorer runs on Linux only")
     run = next(c for c in rec.calls if "pytest" in c[0])
     assert run[0][1:] == ["-m", "pytest", "-q"] and run[2]["PYTEST_ADDOPTS"] == "-rs"   # the documented command, plus -rs
     assert "then: PYTEST_ADDOPTS=-rs python -m pytest -q" in fc.render_plan()
