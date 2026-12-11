@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Tests for the low findings of the review of ``worktree-gold-fixes`` (L2 to L11; L4 is fixed in ``test_gold_fixes.py``).
 Synthetic pages and made-up names only; every test name holds "gold" so ``-k gold`` runs them."""
 from __future__ import annotations

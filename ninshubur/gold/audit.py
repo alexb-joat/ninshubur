@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Blind check of an answer key: a person reads each record's page and writes down what it shows, without seeing the value the
 source's API gave. Comparing the two measures how often the automatic answer key (the API record) disagrees with the page.
 

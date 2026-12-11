@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Page sources for evaluation sets (``ninshubur gold build``): one adapter per page host, on demand only.
 
 An evaluation page is one whole page a person asked for by its address, fetched once so an extractor can be scored

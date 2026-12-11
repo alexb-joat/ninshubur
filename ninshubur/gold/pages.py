@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Saved evaluation pages: where they may go, how long they stay, and how a forgotten name takes them out (row G64).
 
 ``gold build`` saves each page it fetched whole, so an extractor can be scored against it. That is the one place a page's

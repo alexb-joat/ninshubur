@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Saved evaluation pages (row G64): written only inside <data folder>/gold, 0600 in 0700 folders, swept by retention, deleted by
 ``forget``, and never saved again when they show a forgotten name. Synthetic names and pages only."""
 from __future__ import annotations

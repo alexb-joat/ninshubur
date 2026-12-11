@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The baseline extractor and its scorer: generic rules on synthetic pages, honest empties, and the same output every run."""
 from __future__ import annotations
 

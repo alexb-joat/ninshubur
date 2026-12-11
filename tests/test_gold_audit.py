@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The blind-check sheet: blind (no API value in the page), repeatable order, strict CSV reading, fair comparison."""
 from __future__ import annotations
 

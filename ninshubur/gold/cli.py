@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur gold``: make the blind-check sheet for a frozen sample (a JSONL file of records with their API values, which
 the person who owns the sample made; no command here draws one), score a filled sheet, and fetch each record's page
 (``gold build``, in ``build.py``)."""

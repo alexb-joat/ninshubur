@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``gold build`` asks for a page only through a source a person admitted the normal way (rows G16, G20, G21, G22, G47): no
 host, tier or legal basis of its own, no request when no source may ask, and the daemon never plans such a source."""
 from __future__ import annotations

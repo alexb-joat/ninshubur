@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The baseline extractor: model-free and generic. It reads a page's HTML and answers the fields ``fields.py`` declares for a
 source, the way anyone could with no knowledge of the site: no per-site code, no model call, no network.
 

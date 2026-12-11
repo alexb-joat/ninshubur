@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The fields a blind check asks about, per source: only what the record's page shows a reader, never a person field.
 
 Each source's API gives some values as codes where its page shows words (TED's buyer country ``POL``, page "Poland"). The

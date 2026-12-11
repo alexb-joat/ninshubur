@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """The gold builder: for each record of a frozen sample, fetch its page through Ninshubur's own ``Fetcher`` and keep the HTML
 beside the API values, so an extractor can be scored against them.
 

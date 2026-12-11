@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """One real process for the race tests in ``test_gold_races.py``: a ``gold build`` or a ``forget``, run through the real
 command (``ninshubur.__main__.main``) on the data folder ``NINSHUBUR_HOME`` names. It asks nothing of the network: every
 request goes to a fake transport, and time is a fake clock. The test orders two of these processes by files in a folder

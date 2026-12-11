@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Races between `gold build`, `forget` and the retention sweep (H1, M1, M2, M3), and the bound of the forgotten-name check
 (M4). Two tests run two real processes (``tests/gold_proc.py``) ordered by files the test makes; nothing waits for a clock
 to order a step. Synthetic names and pages only."""

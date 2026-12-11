@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """``ninshubur eval-extract``: score the baseline extractor against the API values, offline.
 
 It reads ``pairs.jsonl`` and the page snapshots ``gold build`` stored, runs ``extract.extract`` on each page, and compares

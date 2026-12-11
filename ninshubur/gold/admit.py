@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Which admitted source may ask for a sample source's pages.
 
 ``gold build`` fixes no host, tier or legal basis of its own. A page may be asked for only when the live config holds a

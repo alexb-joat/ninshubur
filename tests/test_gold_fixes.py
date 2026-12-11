@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
 """Regression tests for the findings of the review of ``worktree-gold-guardrails`` (F1 to F10, T1, T2, D1 to D5). Synthetic
 pages and names only; every test name holds "gold" so ``-k gold`` runs them."""
 from __future__ import annotations
