@@ -65,6 +65,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `sources add` no longer overwrites a source of the same name without a word: it refuses unless you pass `--replace`, and it first copies `config.yaml` to `config.yaml.bak-<date-time>`. It says that comments in `config.yaml` are not kept.
 - A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
 - A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
+- The README no longer says the public commits are under MIT: only the commits from before the change of licence are, and every release is under the AGPL.
 
 ## 0.3.1 - 2026-11-29
 
