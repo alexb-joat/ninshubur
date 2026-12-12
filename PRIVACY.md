@@ -43,17 +43,20 @@ lawful reading is the only reading the code can take.
   and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
   a page stays until one does. `ninshubur forget` deletes every saved page that shows the name, also one a
   running `gold build` is saving (one lock on the gold folder), and marks the pair line of every record whose
-  page address or API values name it, a failed fetch too, keeping no hash of the address. When it can't read
-  a page or a folder, or another gold command holds the lock for more than 30 s, it says `NOT CHECKED`, that
-  those pages may show the name and what to do, and exits 1. A page that shows a forgotten name (one word, or
-  2 to 4 words in a row) is not saved again; while a name is forgotten, a page whose text is over 1 MB or
-  60 000 words is not saved either, because the check is not made on it. The check reads the page's raw text
-  too, so a name only inside a tag (a `title` or `alt` attribute, a `meta` content) holds the page back.
-  Not covered: a name written in another order, and a name nobody has forgotten. The sample file is your
-  own input: when it sits under `gold/` and shows the name, `forget` names it in a `WARNING` line, because it
-  keeps every API value of its records, and does not edit it. The pair lines (`pairs.jsonl`) keep the sample's API values
-  for the declared fields, which have no person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md)
-  lists exactly what holds and what does not.
+  page address or API values name it, a failed fetch too, keeping no hash of the address. When it can't read a
+  page, a folder or a line of a `pairs.jsonl`, or another gold command holds the lock for more than 30 s, it
+  says `NOT CHECKED`, that those pages may show the name and what to do, and exits 1. A page that shows a
+  forgotten name (at any number of words: the names `forget` deletes by) is not saved again, and a record
+  whose address or API values name it is not asked for at all; while a name is forgotten, a page whose text is
+  over 1 MB or 60 000 words is not saved either, because the check is not made on it. The check reads the
+  page's raw text too, so a name only inside a tag (a `title` or `alt` attribute, a `meta` content) holds the
+  page back. Not covered: a name written in another order, a name an older version put on the forgotten list
+  (looked for as 1 to 4 words until it is forgotten again), and a name nobody has forgotten. The sample file
+  is your own input: when it sits under `gold/` and shows the name, or the name as an address writes it,
+  `forget` names it in a `WARNING` line, because it keeps every API value of its records, and does not edit
+  it. The pair lines (`pairs.jsonl`) keep the sample's API values for the declared fields, which have no
+  person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md) lists exactly what holds and what does
+  not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is
   refused before any request is built. Social posts keep handle, display name, URL, a short
   excerpt and the date; accounts marked `noindex`, not `discoverable`, or labelled
