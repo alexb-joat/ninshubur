@@ -179,14 +179,18 @@ class Forgotten:
             words = person_norm(n).split()
             if words:
                 marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
-                          self._mark("seq", f"len:{len(words)}")}
+                          self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
         return self.add(f"{etype}-seq", sorted(marks), now)
 
     def seq_marks(self, etype: str, names: Any) -> list[str]:
         """The name marks ``add_names`` lists for ``names`` (what ``lift`` takes off; first-word and length marks stay,
         as other names may share them, and only make the check look a little further)."""
-        return sorted({self._mark("seq", f"name:{' '.join(w)}") for n in match_names(etype, names) if (w := person_norm(n).split())})
+        out = set()
+        for n in match_names(etype, names):
+            if words := person_norm(n).split():
+                out |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
+        return sorted(out)
 
     def _legacy(self) -> bool:
         """True when the list holds a name forgotten before the text marks existed (no ``add_names`` for it): such a name
@@ -198,10 +202,12 @@ class Forgotten:
             return one(self.conn, sql + " LIMIT 1") is not None
         return one(self.conn, sql + " AND at < ? LIMIT 1", (float(since["value"]),)) is not None
 
-    def names_in(self, *texts: str) -> bool:
+    def names_in(self, *texts: str, joined: bool = False) -> bool:
         """True when a run of consecutive words of one of ``texts`` (``person_norm``), of any length, is a name ``forget``
-        looks for (``match_names``): a one-word name, a five-word name and "H&M" (the words "h m") alike. Reads the list
-        once and compares salted hashes; a run met in an earlier text is not hashed again. The words are written nowhere."""
+        looks for (``match_names``): a one-word name, a five-word name and "H&M" (the words "h m") alike. With ``joined``,
+        also one word that is a name's words written together, as an address can write them (quillfeatherworks): with the
+        runs, the address match ``forget`` makes (``gold.pages.slug_re``). Reads the list once and compares salted hashes;
+        a run met in an earlier text is not hashed again. The words are written nowhere."""
         listed = {r["mark"]: r["type"] for r in rows(self.conn, "SELECT mark, type FROM forgotten")}
         if not listed:
             return False
@@ -214,6 +220,8 @@ class Forgotten:
                 for i, w in enumerate(words):
                     if (lead := leads.get(w)) is None:
                         lead = leads[w] = self._mark("seq", f"lead:{w}") in listed
+                        if joined and self._mark("seq", f"joined:{w}") in listed:
+                            return True
                     if not lead:
                         continue
                     if lens is None:

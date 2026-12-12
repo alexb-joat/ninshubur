@@ -180,6 +180,10 @@ async def _one_source(fetcher: Fetcher, source: str, ps: admit.PageSource, todo:
             if results[r.key].get("removed") == "forget":       # forgotten while this page was asked for: never saved
                 stats.failed["removed_by_forget"] = stats.failed.get("removed_by_forget", 0) + 1
                 return
+            if _record_verdict(fetcher, r) != "clear":           # its address or values named after it was asked for
+                results[r.key] = pages.mark_removed(row, "forget")
+                stats.failed["removed_by_forget"] = stats.failed.get("removed_by_forget", 0) + 1
+                return
             if may_save:
                 if (verdict := _forgotten_verdict(fetcher, body)) == "hit":
                     pages.mark_removed(row, "forget")      # the page is not saved, and the line says so without the name
@@ -215,12 +219,35 @@ def _ended_with_error(source: str, exc: BaseException, todo: list[A.Record], res
             st.skipped += 1
 
 
+def record_text(r: A.Record) -> str:
+    """What a record holds that can name someone before its page is asked for: its address and all its API values."""
+    vals = [v for x in (r.api or {}).values() for v in (x if isinstance(x, (list, tuple)) else [x])]
+    return " ".join(str(x) for x in (r.url, *vals) if x is not None)
+
+
+def names_forgotten(fg: Forgotten, r: A.Record) -> bool:
+    """True when the record's address or one of its API values names someone on the forgotten list: a forgotten name as a
+    run of words (Quillfeather Works, quillfeather-works) or as one word (quillfeatherworks), the matches ``forget`` makes
+    in a pair line (``pages.slug_re``) and in text (``erase.match_names``). Such a record is never asked for."""
+    return fg.names_in(record_text(r), joined=True)
+
+
 def _forgotten_verdict(fetcher: Fetcher, body: bytes) -> str | None:
     """``"hit"`` when the page shows a forgotten name (any length; only checked when the list is not empty), ``"unchecked"``
     when the check could not be made, else None. Neither is saved: fail closed."""
     try:
         return "hit" if pages.shows_forgotten_name(Forgotten(fetcher.conn), body) else None
     except Exception:   # noqa: BLE001 — any failure of the check means "can't tell", and a page that can't be judged is not kept
+        return "unchecked"
+
+
+def _record_verdict(fetcher: Fetcher, r: A.Record) -> str:
+    """``"clear"`` when nothing of the record names someone forgotten, ``"named"`` when it does, ``"unchecked"`` when the
+    check failed (treated as named: fail closed)."""
+    try:
+        fg = Forgotten(fetcher.conn)
+        return "named" if fg.any() and names_forgotten(fg, r) else "clear"
+    except Exception:   # noqa: BLE001 — a record that can't be judged is not asked for
         return "unchecked"
 
 
@@ -273,11 +300,18 @@ def build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only: se
 def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, limit, progress) -> dict:
     pairs_file = out / "pairs.jsonl"
     prior = {_line_key(d): d for d in read_pairs(pairs_file)}
+    # Before any request: a record whose address or API values name someone on the forgotten list is not asked for, gets
+    # no line (a line already on disk is kept with its address and values taken out) and is counted in one summary line.
+    verdicts = {r.key: v for r in records if (not only or r.source in only) and (v := _record_verdict(fetcher, r)) != "clear"}
+    named = set(verdicts)
+    records = [r for r in records if r.key not in named or (r.source, r.id) in prior]
     results: dict[str, dict] = {}
     for r in records:
         old = prior.get((r.source, r.id))
         results[r.key] = old if old else _pair(r, error="not fetched yet")
-        if results[r.key].get("removed") != "forget":
+        if r.key in named:
+            pages.mark_removed(results[r.key], "forget")
+        elif results[r.key].get("removed") != "forget":
             results[r.key]["api"] = api_values(r)    # the sample is the truth for API values, even on a re-run
         elif results[r.key].get("url") is not None:
             pages.mark_removed(results[r.key], "forget")     # a line an older version left with the address: scrubbed now
@@ -332,7 +366,7 @@ def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, l
             decide()
             write(disk)
 
-    todo, already = plan(records, out, only, limit)
+    todo, already = plan([r for r in records if r.key not in named], out, only, limit)
     unknown = sorted(s for s in todo if s not in PAGE_URL)
     stats: dict[str, HostStats] = {}
     for s in unknown:
@@ -375,6 +409,9 @@ def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, l
                                                         "seconds": round(st.seconds, 1), "note": st.note,
                                                         "unadmitted": st.unadmitted, "error": st.error, "stopped": st.stopped}
                          for s, st in sorted(stats.items())}}
+    for key, verdict in (("not_asked_forgotten", "named"), ("not_asked_unchecked", "unchecked")):
+        if n := sum(1 for v in verdicts.values() if v == verdict):     # only when there are some: a summary is as it was
+            summary[key] = n
     log = out / "build-summary.jsonl"
     old_lines = log.read_text(encoding="utf-8") if log.exists() else ""
     pages.write_private(log, old_lines + json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n")
@@ -419,6 +456,10 @@ def format_summary(s: dict) -> str:
            if any(h.get("stopped") for h in s["hosts"].values()) else "")
     lines = [f"wall time {s['wall_s']:.0f} s; {s['already_on_disk']} records were already on disk{cut}", "",
              f"{'host':<28} {'requests':>8} {'loaded':>7} {'skipped':>8} {'seconds':>8}  refused / failed"]
+    if n := s.get("not_asked_forgotten"):
+        lines.insert(1, f"{n} record(s) not asked for: their address or values name someone on the forgotten list")
+    if n := s.get("not_asked_unchecked"):
+        lines.insert(1, f"{n} record(s) not asked for: the forgotten-name check of their address and values could not be made")
     for host, h in s["hosts"].items():
         what = "; ".join([f"refused {k} x{v}" for k, v in h["refused"].items()] + [f"{k} x{v}" for k, v in h["failed"].items()])
         lines.append(f"{host:<28} {h['requests']:>8} {h['loaded']:>7} {h['skipped']:>8} {h['seconds']:>8.0f}  {what or '-'}")

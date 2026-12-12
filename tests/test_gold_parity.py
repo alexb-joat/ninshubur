@@ -196,6 +196,57 @@ def test_gold_a_record_of_someone_else_is_still_asked_for(home, tmp_path):
     assert pair_lines(out)[other.id]["sha256"] and s.get("not_asked_forgotten", 0) == 0
 
 
+def test_gold_a_build_asks_nothing_for_an_address_that_writes_the_forgotten_name_as_one_word(home, tmp_path):
+    joined = A.Record("ashby", "0a1b2c3d-0000-4000-8000-000000000004",
+                      "https://jobs.ashbyhq.com/QuillfeatherWorks/0a1b2c3d-0000-4000-8000-000000000004", "t", {})
+    f, out, seen = app_and_fetcher(home, tmp_path, routes_ok())
+    _forget(home, "company", COMPANY)
+    called = _refuse_fetches(f)
+    s = build(f, [joined], out)
+    assert called == [] and seen.calls == [] and joined.id not in _lines(out) and s["not_asked_forgotten"] == 1
+
+
+def test_gold_a_line_already_on_disk_for_a_named_record_loses_its_address_and_is_not_asked_for(home, tmp_path):
+    f, out, seen = app_and_fetcher(home, tmp_path, _board_routes(404))
+    pages.make_private_dirs(home, out)
+    pages.write_pairs(out / "pairs.jsonl", [B._pair(board_record(), status=404, error="http 404")])
+    _forget(home, "company", COMPANY, with_gold=False)     # forgotten without reaching gold/: the line still has the address
+    called = _refuse_fetches(f)
+    build(f, [board_record()], out)
+    line = pair_lines(out)[board_record().id]
+    assert called == [] and line["removed"] == "forget" and line["url"] is None and line["api"] == {}
+    assert BOARD_URL not in (out / "pairs.jsonl").read_text()
+
+
+def test_gold_a_record_named_by_a_forget_outside_gold_while_its_page_is_asked_for_is_not_saved(home, tmp_path):
+    """The record is checked again under the gold lock: a forget that did not reach gold/ (no lock, no mark on disk) is seen."""
+    f, out, _ = app_and_fetcher(home, tmp_path, _board_routes(200, "<html><h1>Senior engineer</h1></html>"))
+    real = f.fetch
+
+    async def forget_then_fetch(*a, **kw):
+        _forget(home, "company", COMPANY, with_gold=False)
+        return await real(*a, **kw)
+
+    f.fetch = forget_then_fetch
+    build(f, [board_record()], out)
+    line = pair_lines(out)[board_record().id]
+    assert line["removed"] == "forget" and line["url"] is None and line["sha256"] is None
+    assert pages.page_files(out) == [] and BOARD_URL not in (out / "pairs.jsonl").read_text()
+
+
+def test_gold_a_record_whose_check_fails_is_not_asked_for_and_the_summary_says_why(home, tmp_path, monkeypatch):
+    f, out, seen = app_and_fetcher(home, tmp_path, _board_routes(404))
+    _forget(home, "company", "Someone Else Entirely")
+
+    def broken(fg, r):
+        raise RuntimeError("the list could not be read")
+    monkeypatch.setattr(B, "names_forgotten", broken)
+    called = _refuse_fetches(f)
+    s = build(f, [board_record()], out)
+    assert called == [] and seen.calls == [] and s["not_asked_unchecked"] == 1 and "not_asked_forgotten" not in s
+    assert "1 record(s) not asked for: the forgotten-name check of their address and values could not be made" in B.format_summary(s)
+
+
 def test_gold_a_company_forgotten_while_its_page_is_asked_for_leaves_no_address_and_no_page(home, tmp_path):
     """The check is made again under the gold lock: a forget between the first check and the save is seen."""
     f, out, _ = app_and_fetcher(home, tmp_path, _board_routes(200, "<html><h1>Senior engineer</h1></html>"))
