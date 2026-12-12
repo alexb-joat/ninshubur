@@ -517,7 +517,14 @@ def cmd_build(args, app) -> int:
 
 def _run(args, app, records: list[A.Record], out: Path, only: set[str] | None) -> int:
     days, not_read = int(app.policy.get("retention", "gold_pages_days", default=90)), []
-    if swept := pages.sweep(app.home, days, app.now(), unreadable=not_read):     # row G64: old pages go before this run saves any
+    try:
+        swept = pages.sweep(app.home, days, app.now(), unreadable=not_read)    # row G64: old pages go before this run saves any
+    except pages.Busy:      # fail closed: old pages may still be there, so nothing is asked until a sweep is made
+        print(f"NOT SWEPT: another gold command held {pages.gold_dir(app.home) / pages.LOCK} for more than "
+              f"{pages.LOCK_WAIT_S:g} s, so saved pages older than {days} days may still be there; run this again when it "
+              "ends; nothing was asked", file=sys.stderr)
+        return 1
+    if swept:
         print(f"swept {swept} saved file(s) older than {days} days before fetching (retention.gold_pages_days)", file=sys.stderr)
     if not_read:     # fail closed: a sweep that could not be made stops the run before it asks for anything
         print(f"NOT SWEPT: {len(not_read)} folder(s) under {pages.gold_dir(app.home)} could not be read, so pages in them older "

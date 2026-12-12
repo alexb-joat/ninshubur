@@ -328,12 +328,39 @@ def _sha_of(p: Path) -> str:
     return p.name.split(".", 1)[0]
 
 
-def _pairs_of(run: Path) -> list[dict] | None:
-    """The run's pair lines, or None when the file can't be read (a page is then judged by its own file)."""
+def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
+    """The run's pairs file line by line, for ``forget`` and the sweep: a dict for each pair line, the text itself for a
+    line that is not a pair line this version reads (written back as it was by ``_write_lines``), and the numbers of those
+    lines. None when the file can't be read at all (a page is then judged by its own file, and no line is changed)."""
+    path = Path(run) / PAIRS
     try:
-        return read_pairs(Path(run) / PAIRS)
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return [], []
     except (OSError, ValueError):
         return None
+    lines: list[dict | str] = []
+    bad: list[int] = []
+    for i, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            d = None
+        if isinstance(d, dict) and d.get("v") == PAIRS_VERSION:
+            lines.append(d)
+        else:
+            lines.append(line)
+            bad.append(i)
+    return lines, bad
+
+
+def _write_lines(run: Path, lines: list[dict | str]) -> None:
+    """Write back what ``_pairs_of`` read: pair lines as ``write_pairs`` writes them, any other line as it was."""
+    write_private(Path(run) / PAIRS, "".join(
+        (json.dumps({k: v for k, v in x.items() if k not in _DROPPED_KEYS}, ensure_ascii=False, sort_keys=True)
+         if isinstance(x, dict) else x) + "\n" for x in lines))
 
 
 def _since(fetched_at: str | None) -> float | None:
@@ -420,73 +447,74 @@ class CheckTooLarge(Exception):
 
 # ------------------------------------------------------------------------------------------------------ forget, retention
 
-def count_showing(home: Path, rx: re.Pattern[str] | None) -> int:
-    """How many saved pages show the name (for the preview). A page that can't be read counts as nothing."""
-    if rx is None:
-        return 0
-    n = 0
-    for run in runs(home):
-        for p in page_files(run):
-            try:
-                n += p.stat().st_size <= _PAGE_MAX_READ and shows(rx, p.read_bytes())
-            except OSError:
-                continue
-    for p in disagreement_files(home):
-        try:
-            n += p.stat().st_size <= _PAGE_MAX_READ and shows(rx, p.read_bytes())
-        except OSError:
-            continue
-    return n
+def count_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tuple[str, ...] = ()) -> dict[str, int]:
+    """For the preview: what ``remove_showing`` would delete and mark now, counted by the same code without the lock or any
+    change (``pages`` and ``pairs``; ``unreadable``: files it could not read)."""
+    done = {"pages": 0, "pairs": 0, "unreadable": 0}
+    if rx is not None:
+        _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, [], {}, apply=False)
+    return done
 
 
 def _remove(run: Path, gone: list[Path], by: str) -> int:
-    """Delete the page files ``gone`` and mark the run's pair lines that name them. Returns pairs marked."""
+    """Delete the page files ``gone`` and mark the run's pair lines that name them. Returns pairs marked. A line that is not
+    a pair line stays as it is."""
     for p in gone:
         p.unlink(missing_ok=True)
-    rows = _pairs_of(run)
-    if rows is None:
+    read = _pairs_of(run)
+    if read is None:
         return 0
+    lines, _ = read
     shas = {_sha_of(p) for p in gone}
     n = 0
-    for r in rows:
-        if r.get("sha256") in shas:
+    for r in lines:
+        if isinstance(r, dict) and r.get("sha256") in shas:
             mark_removed(r, by)
             n += 1
     if n:
-        write_pairs(Path(run) / PAIRS, rows)
+        _write_lines(run, lines)
     return n
 
 
 def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tuple[str, ...] = (),
-                   unreadable: list[str] | None = None) -> dict[str, int]:
+                   unreadable: list[str] | None = None, pairs_not_read: list[tuple[str, list[int] | None]] | None = None,
+                   ) -> dict[str, int]:
     """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. A pair line whose
     address or API values name it (a job board's address holds the company as a slug: ``slug_re(names)``) is marked too,
     with or without a page, and its page is deleted with it. The gold lock is held from listing the pages until the marks
     are written, so a ``gold build`` that checked a page before the name was listed has saved it and written its line
     before the pages are listed here. A page that can't be read can't be judged: it stays and is counted as
-    ``unreadable``; a folder that can't be listed is counted as ``unreadable_folders`` and put on ``unreadable``. When
-    another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is read, deleted or marked, ``locked_out`` is 1 (also
-    when no page is saved yet: the holder may be a build about to save one) and every saved file is counted as ``busy``
-    (not checked; it may show the name)."""
-    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0}
+    ``unreadable``; a folder that can't be listed is counted as ``unreadable_folders`` and put on ``unreadable``. A pairs
+    file with lines that are not pair lines has its other lines marked and those left as they are; such a file, and one
+    that can't be read at all, is counted as ``pairs_unreadable`` and put on ``pairs_not_read`` with the numbers of its bad
+    lines (None: the whole file). When another gold command keeps the lock past ``LOCK_WAIT_S`` nothing is read, deleted
+    or marked, ``locked_out`` is 1 (also when no page is saved yet: the holder may be a build about to save one) and every
+    saved file is counted as ``busy`` (not checked; it may show the name)."""
+    done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0, "pairs_unreadable": 0}
     if rx is None:
         return done
     folders: list[str] = []
+    problems: dict[str, list[int] | None] = {}
     try:
         with locked(home, renew_s=RENEW_S):
-            _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, folders)
+            _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, folders, problems)
     except Busy:                # can't be done now: nothing is deleted or marked, and the person is told (``forget`` exits 1)
         done["locked_out"] = 1
         done["busy"] = sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
     seen = sorted(set(folders))
     done["unreadable_folders"] = len(seen)
+    done["pairs_unreadable"] = len(problems)
     if unreadable is not None:
         unreadable.extend(seen)
+    if pairs_not_read is not None:
+        pairs_not_read.extend(sorted(problems.items()))
     return done
 
 
 def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[str], done: dict[str, int],
-                           folders: list[str]) -> None:
+                           folders: list[str], problems: dict[str, list[int] | None], *, apply: bool = True) -> None:
+    """Find, and with ``apply`` delete and mark, what ``forget`` removes: pages that show the name (``rx``), pair lines that
+    name it by address or value (``line_rx``) or name a page that goes, and disagreements files that show it."""
     for run in runs(home, folders):
         gone: list[Path] = []
         for p in page_files(run, folders):
@@ -497,58 +525,49 @@ def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[
                     gone.append(p)
             except OSError:
                 done["unreadable"] += 1
-        if gone:
-            done["pairs"] += _remove(run, gone, "forget")
-            done["pages"] += len(gone)
-        pages_gone, lines = _remove_naming(run, line_rx)
-        done["pages"] += pages_gone
-        done["pairs"] += lines
+        read = _pairs_of(run)
+        if read is None or read[1]:
+            problems[str(Path(run) / PAIRS)] = None if read is None else read[1]
+        lines = read[0] if read is not None else []
+        pairs = [r for r in lines if isinstance(r, dict) and r.get("removed") != "forget"]
+        named = {id(r) for r in pairs if line_rx.search(_line_text(r))}
+        shown = {_sha_of(p) for p in gone}
+        by_line = {r["sha256"] for r in pairs if id(r) in named and r.get("sha256")} - shown
+        gone += [p for p in (snapshot_path(run, s) for s in sorted(by_line)) if p.is_file() and not p.is_symlink()]
+        shas = shown | by_line
+        marked = [r for r in pairs if id(r) in named or r.get("sha256") in shas]
+        done["pages"] += len(gone)
+        done["pairs"] += len(marked)
+        if apply:
+            for p in gone:
+                p.unlink(missing_ok=True)
+            for r in marked:
+                mark_removed(r, "forget")
+            if marked:
+                _write_lines(run, lines)
     for p in disagreement_files(home, folders):     # a disagreements file holds text taken from pages: deleted whole, counted with the pages
         try:
             if p.stat().st_size > _PAGE_MAX_READ:
                 done["unreadable"] += 1
             elif shows(rx, data := p.read_bytes()) or line_rx.search(data.decode("utf-8", errors="replace")):
-                p.unlink()
+                if apply:
+                    p.unlink()
                 done["pages"] += 1
         except OSError:
             done["unreadable"] += 1
-
-
-def _remove_naming(run: Path, line_rx: re.Pattern[str]) -> tuple[int, int]:
-    """Mark removed by forget each pair line whose addresses or API values match ``line_rx`` (a failed fetch's line too),
-    and delete the page of such a line (every line that names that page is marked with it). Returns (pages, lines)."""
-    lines = _pairs_of(run)
-    if not lines:
-        return 0, 0
-    named = {id(r) for r in lines if r.get("removed") != "forget" and line_rx.search(_line_text(r))}
-    if not named:
-        return 0, 0
-    shas = {r["sha256"] for r in lines if id(r) in named and r.get("sha256")}
-    gone = [p for p in (snapshot_path(run, s) for s in sorted(shas)) if p.is_file() and not p.is_symlink()]
-    for p in gone:
-        p.unlink(missing_ok=True)
-    n = 0
-    for r in lines:
-        if r.get("removed") != "forget" and (id(r) in named or r.get("sha256") in shas):
-            mark_removed(r, "forget")
-            n += 1
-    write_pairs(Path(run) / PAIRS, lines)
-    return len(gone), n
 
 
 def sweep(home: Path, days: int, now: float, unreadable: list[str] | None = None) -> int:
     """``retention.gold_pages_days``: delete every saved page older than that and mark its pair lines removed by retention.
     A page's age is that of the earliest fetch a pair line records for it; a page no pair line names ages from its file.
     The gold lock is held from listing the pages until the marks are written; when another gold command keeps it past
-    ``LOCK_WAIT_S``, nothing is deleted and the next sweep tries again. A folder that can't be listed is put on
-    ``unreadable``, and the rest is swept."""
+    ``LOCK_WAIT_S``, nothing is deleted and ``Busy`` is raised: the caller says so, and does not count the sweep as made.
+    A folder that can't be listed is put on ``unreadable``, and the rest is swept."""
     cutoff = now - days * DAY
     folders: list[str] = []
     try:
         with locked(home, renew_s=RENEW_S):
             return _sweep_locked(home, cutoff, folders)
-    except Busy:
-        return 0
     finally:
         if unreadable is not None:
             unreadable.extend(sorted(set(folders)))
@@ -557,9 +576,11 @@ def sweep(home: Path, days: int, now: float, unreadable: list[str] | None = None
 def _sweep_locked(home: Path, cutoff: float, folders: list[str]) -> int:
     deleted = 0
     for run in runs(home, folders):
-        rows = _pairs_of(run)
+        read = _pairs_of(run)
         first: dict[str, float] = {}
-        for r in rows or []:
+        for r in read[0] if read is not None else []:
+            if not isinstance(r, dict):
+                continue
             ts = _since(r.get("fetched_at"))
             if r.get("sha256") and ts is not None:
                 first[r["sha256"]] = min(ts, first.get(r["sha256"], ts))

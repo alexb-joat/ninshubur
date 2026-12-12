@@ -296,7 +296,8 @@ class Target:
     aliases: int = 0
     qualifications: int = 0
     texts: int = 0                                          # written texts that name it
-    gold_pages: int = 0                                     # saved evaluation pages that show it (deleted; row G64)
+    gold_pages: int = 0                                     # saved evaluation pages that show it or that a named line names (deleted; row G64)
+    gold_lines: int = 0                                     # their pair lines, and lines whose address or values name it (marked)
     crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
@@ -304,7 +305,7 @@ class Target:
     @property
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
-                    or self.qualifications or self.texts or self.gold_pages)
+                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines)
 
 
 def _name_re(names: list[str]) -> re.Pattern[str] | None:
@@ -419,7 +420,8 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     t.texts = len(_named_texts(conn, t.names, set(t.suggestions)))
     if home is not None:
         from .gold import pages
-        t.gold_pages = pages.count_showing(home, _name_re(t.names))
+        seen = pages.count_showing(home, _name_re(t.names), t.names)
+        t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
     if etype == "person":
         rx = _name_re(t.names)
         if rx is not None:
@@ -492,10 +494,12 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         fg.add_names(t.etype, t.names, now)
         fg.renew(marks, now)
     not_read: list[str] = []
+    pairs_not_read: list[tuple[str, list[int] | None]] = []
     if home is not None:
         from .gold import pages
-        gone = pages.remove_showing(home, _name_re(t.names), t.names, unreadable=not_read)
+        gone = pages.remove_showing(home, _name_re(t.names), t.names, unreadable=not_read, pairs_not_read=pairs_not_read)
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
+        done["gold_pairs_unreadable"] = gone["pairs_unreadable"]     # a pairs file with lines forget could not read (exit 1)
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
         done["gold_locked_out"] = gone["locked_out"]       # 1 then, also when no page was on disk yet
         done["gold_unreadable_folders"] = gone["unreadable_folders"]
@@ -504,6 +508,8 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
     if not_read:    # named to the person (``forget`` prints them), never in the log: a folder's name could be anything
         done["gold_folders_not_read"] = not_read
+    if pairs_not_read:      # the same: (file, numbers of the lines it could not read, or None for the whole file)
+        done["gold_pairs_not_read"] = pairs_not_read
     return done
 
 
@@ -524,9 +530,12 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
 
 
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
-    """Files that still show one of the names: exports under ``feeds/`` and the YAML files in the data home
-    (config, profiles, aliases). They are the operator's own: listed, not changed."""
-    rx = _name_re(names)
+    """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
+    match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
+    (config, profiles, aliases) and the files under ``gold/`` (a gold sample among them). They are the operator's own:
+    listed, not changed."""
+    from .gold.pages import slug_re
+    rx, slug = _name_re(names), slug_re(list(names))
     if rx is None:
         return []
     home = Path(home)
@@ -536,7 +545,8 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
         if gold.is_dir() and not gold.is_symlink() else []
     for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
-            if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and rx.search(p.read_text(encoding="utf-8", errors="ignore")):
+            if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and (
+                    rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or (slug and slug.search(text))):
                 out.append(p)
         except OSError:
             continue
@@ -550,10 +560,13 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
     snap_days = int(policy.get("retention", "snapshots_days", default=30))
     quar_days = int(policy.get("retention", "quarantine_days", default=90))
     gold_days = int(policy.get("retention", "gold_pages_days", default=90))
-    gold, gold_not_read = 0, []
+    gold, gold_not_read, gold_busy = 0, [], False
     if home is not None:      # before the database write transaction: the gold lock is never waited for while it is held
         from .gold import pages
-        gold = pages.sweep(home, gold_days, now, unreadable=gold_not_read)
+        try:
+            gold = pages.sweep(home, gold_days, now, unreadable=gold_not_read)
+        except pages.Busy:    # another gold command held the lock: said in the report and the log, and not stamped as made
+            gold_busy = True
     with _tx(conn):
         expired = rows(conn, "SELECT * FROM entities WHERE type='person' AND retention_until IS NOT NULL AND retention_until < ?", (now,))
         t = Target(etype="person", query="", entities=expired, names=sorted({e["name"] for e in expired}))
@@ -567,14 +580,19 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
                   "quarantine": quarantine}
         if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
             report["gold_pages"] = gold
-        # the stored report holds what was removed only: `status` and the page list every key of it as removed
-        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
-        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
-    logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {})}   # a count, no name
+        # the stored report holds what was removed only: `status` and the page list every key of it as removed. A sweep
+        # whose gold part met a busy lock is not stamped, so the next call (``sweep_if_due``) makes it again
+        if not gold_busy:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
+    logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {}),   # a count, no name
+              **({"gold_busy": 1} if gold_busy else {})}
     if any(logged.values()):
         _flush(conn)
         if log is not None:
             log.write({"event": "retention_sweep", **logged})
+    if gold_busy:
+        report = {**report, "gold_busy": 1}
     if gold_not_read:   # named to the person (``run`` prints them), never logged or stored: a folder's name could be anything
         return {**report, "gold_folders_not_read": gold_not_read}
     return report

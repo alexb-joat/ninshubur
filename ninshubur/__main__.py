@@ -372,6 +372,10 @@ def cmd_run(args, app: App) -> int:
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
               + (f" | {r.note}" if r.note else ""))
     swept = app.scheduler.retention_sweep() or {}
+    if swept.pop("gold_busy", None):      # row G64: not stamped, so the next sweep makes it again
+        from .gold import pages
+        print(f"NOT SWEPT: another gold command held {app.home / 'gold' / pages.LOCK} for more than {pages.LOCK_WAIT_S:g} s, so "
+              "saved pages older than retention.gold_pages_days were not deleted; the next sweep tries again", file=sys.stderr)
     if not_read := swept.pop("gold_folders_not_read", None):     # row G64: the person is told, by name; the log has a count
         print(f"NOT SWEPT: {len(not_read)} folder(s) under {app.home / 'gold'} could not be read, so saved pages in them may "
               f"be older than retention.gold_pages_days: {', '.join(not_read)}. Make them readable, or delete them by hand",
@@ -623,9 +627,10 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
             print(f"  the name in {t.texts} suggestion, feedback or qualify text(s): replaced with {erase.REMOVED}")
-        if t.gold_pages:
-            print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it: deleted, their pair lines marked "
-                  "removed by forget, and `gold build` will not ask for those records again")
+        if t.gold_pages or t.gold_lines:
+            print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it, or whose record's address or values "
+                  f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
+                  "out), and `gold build` will not ask for those records again")
     else:
         print(f"nothing stored matches {t.etype} {t.query!r}" + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
@@ -684,7 +689,16 @@ def cmd_forget(args, app: App) -> int:
     if folders := done.get("gold_folders_not_read"):
         print(f"NOT CHECKED: {len(folders)} folder(s) under {gold} could not be read, so the pages in them may show the name: "
               f"{', '.join(folders)}. Make them readable and run the same forget again, or delete them by hand", file=sys.stderr)
-    return 1 if done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders") else 0
+    for f, bad in done.get("gold_pairs_not_read", []):
+        if bad is None:
+            print(f"NOT CHECKED: {f} could not be read, so its lines may still name it with their addresses and values. Make "
+                  "it readable and run the same forget again, or delete it by hand", file=sys.stderr)
+        else:
+            print(f"NOT CHECKED: {f}, lines {', '.join(map(str, bad))}, are not pair lines this version reads; the other lines "
+                  "were checked, these were left as they are and may name it. Fix or delete them and run the same forget "
+                  "again", file=sys.stderr)
+    return 1 if (done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders")
+                 or done.get("gold_pairs_unreadable")) else 0
 
 
 def cmd_budget(args, app: App) -> int:

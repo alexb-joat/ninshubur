@@ -283,6 +283,16 @@ def test_gold_forget_marks_the_lines_it_can_read_leaves_bad_ones_and_says_not_ch
     assert json.loads(text[0])["removed"] == "forget" and BOARD_URL not in f.read_text()
 
 
+def test_gold_the_sweep_marks_the_lines_it_can_read_and_leaves_a_bad_line_as_it_was(home):
+    out = seed(home, {"2001.00001": "<html>old</html>"}, age_days=400)
+    torn = '{"v": 1, "source": "ar'
+    with (out / "pairs.jsonl").open("a") as fh:
+        fh.write(torn + "\n")
+    assert pages.sweep(home, 90, NOW) == 1
+    text = (out / "pairs.jsonl").read_text().splitlines()
+    assert text[-1] == torn and json.loads(text[0])["removed"] == "retention" and pages.page_files(out) == []
+
+
 @pytest.mark.skipif(not POSIX or os.geteuid() == 0, reason="needs a file this user can't read")
 def test_gold_forget_says_not_checked_for_a_pairs_file_it_cannot_read_at_all(home, capsys):
     out = home / "gold" / "set1"
