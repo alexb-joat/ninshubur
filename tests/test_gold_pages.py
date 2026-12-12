@@ -321,7 +321,7 @@ def test_a_page_that_shows_a_forgotten_name_is_not_saved_and_its_line_says_so_wi
 def test_the_scan_runs_only_when_the_forgotten_list_is_not_empty(home, tmp_path, monkeypatch):
     calls = []
     real = erase.Forgotten.names_in
-    monkeypatch.setattr(erase.Forgotten, "names_in", lambda self, text, longest=4: calls.append(1) or real(self, text, longest))
+    monkeypatch.setattr(erase.Forgotten, "names_in", lambda self, *texts: calls.append(1) or real(self, *texts))
     f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
     build(f, recs(), out)
     assert calls == []

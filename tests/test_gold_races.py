@@ -293,8 +293,8 @@ def forgotten(home):
 
 @pytest.fixture
 def names_in_unread(monkeypatch):
-    def refuse(self, text, longest=4):
-        raise AssertionError(f"the bound let the check read {len(text)} characters")
+    def refuse(self, *texts):
+        raise AssertionError(f"the bound let the check read {sum(map(len, texts))} characters")
     monkeypatch.setattr(erase.Forgotten, "names_in", refuse)
 
 

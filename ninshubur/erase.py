@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .companies import Resolver, company_domain, domain_key, name_key, normalise_name
+from .companies import _DOTTED_FORM, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
 from .db import j, one, rows, uj
 from .logs import JsonlLog
 
@@ -60,11 +60,64 @@ def _tx(conn: sqlite3.Connection) -> Iterator[None]:
     conn.execute("COMMIT")
 
 
+class _Separators(dict):
+    """``str.translate`` table: a punctuation, symbol, separator or control character becomes a space, any other stays.
+    Filled as characters are met; characters above U+2FFF are looked up each time, so the table stays small."""
+
+    def __missing__(self, code: int) -> str | int:
+        out = " " if unicodedata.category(chr(code))[0] in "PSZC" else code
+        if code < 0x3000:
+            self[code] = out
+        return out
+
+
+_SEPARATORS = _Separators()
+
+
 def person_norm(name: object) -> str:
     """Casefold + NFKC, punctuation and symbols to spaces, whitespace collapsed: "  Jane  DOE-Smith " and
     "jane doe smith" are one name."""
     s = unicodedata.normalize("NFKC", str(name or "")).casefold()
-    return " ".join("".join(" " if unicodedata.category(ch)[0] in "PSZC" else ch for ch in s).split())
+    return " ".join(s.translate(_SEPARATORS).split())
+
+
+def without_legal_form(name: str) -> str:
+    """The name as typed with its trailing legal forms taken off, as ``normalise_name`` takes them off ("Quillfeather Works,
+    Inc." gives "Quillfeather Works"); the name itself when it has none, and never empty."""
+    words = str(name or "").split()
+    while len(words) > 1:
+        last = unicodedata.normalize("NFKC", words[-1]).casefold().strip(",;")
+        if _clean(last) in LEGAL_FORMS or _DOTTED_FORM.match(last):
+            words.pop()
+        else:
+            break
+    return " ".join(words).rstrip(",;")
+
+
+def _gram_norm(gram: str) -> str:
+    """``normalise_name`` of a run of ``person_norm`` words. An ASCII run has no punctuation left, so all that function would
+    still change is a trailing legal form: taken off here without its slower steps. Any other run goes through it."""
+    if not gram.isascii():
+        return normalise_name(gram)
+    if gram.rpartition(" ")[2] not in LEGAL_FORMS:
+        return gram
+    words = gram.split()
+    while len(words) > 1 and words[-1] in LEGAL_FORMS:
+        words.pop()
+    return " ".join(words)
+
+
+def match_names(etype: str, names: Any) -> list[str]:
+    """The names ``forget`` looks for in text, as typed, the same list on both sides of row G64 (``_name_re`` for what forget
+    deletes, ``Forgotten.add_names`` for what ``gold build`` withholds): each name of 3 characters or more, and a company's
+    name also without its legal form ("Quillfeather Works Inc" also as "Quillfeather Works")."""
+    out = set()
+    for n in names:
+        n = " ".join(str(n or "").split())
+        for v in (n, without_legal_form(n)) if etype == "company" else (n,):
+            if len(v) >= 3:
+                out.add(v)
+    return sorted(out)
 
 
 class Forgotten:
@@ -113,27 +166,84 @@ class Forgotten:
         return any(e.type == "company" and self.has("company", name=e.name, domain=e.domain, key=e.key)
                    for e in getattr(item, "entities", ()))
 
-    def names_in(self, text: str, longest: int = 4) -> bool:
-        """True when a run of 2 to ``longest`` consecutive words of ``text`` is a forgotten person's or company's name. A
-        one-word name is not looked for: a single common word would hold back every page that has it. Reads the list once
-        and compares salted hashes; the words themselves are written nowhere."""
+    # --- the text check of ``gold build`` (row G64): any forgotten name, at any number of words ---------------------------
+    # ``add_names`` puts three kinds of salted hash on the list for each name ``match_names`` gives, under the type
+    # "<type>-seq" (``counts`` leaves them out): the name's words (``person_norm``), its first word, and its number of
+    # words. ``names_in`` looks up each word of the text as a first word and, only where one is, each listed number of
+    # words from there, so it hashes each distinct word once instead of every run of words.
+
+    def add_names(self, etype: str, names: Any, now: float) -> int:
+        """List the text marks of ``match_names(etype, names)``. Returns how many were new."""
+        marks = set()
+        for n in match_names(etype, names):
+            words = person_norm(n).split()
+            if words:
+                marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
+                          self._mark("seq", f"len:{len(words)}")}
+        self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
+        return self.add(f"{etype}-seq", sorted(marks), now)
+
+    def seq_marks(self, etype: str, names: Any) -> list[str]:
+        """The name marks ``add_names`` lists for ``names`` (what ``lift`` takes off; first-word and length marks stay,
+        as other names may share them, and only make the check look a little further)."""
+        return sorted({self._mark("seq", f"name:{' '.join(w)}") for n in match_names(etype, names) if (w := person_norm(n).split())})
+
+    def _legacy(self) -> bool:
+        """True when the list holds a name forgotten before the text marks existed (no ``add_names`` for it): such a name
+        is looked for only as a run of 1 to 4 words (``_legacy_names_in``), as it was then. ``forget`` of the name again
+        gives it text marks."""
+        since = one(self.conn, "SELECT value FROM meta WHERE key='forget_seq_since'")
+        sql = "SELECT 1 AS x FROM forgotten WHERE type IN ('person', 'company')"
+        if since is None:
+            return one(self.conn, sql + " LIMIT 1") is not None
+        return one(self.conn, sql + " AND at < ? LIMIT 1", (float(since["value"]),)) is not None
+
+    def names_in(self, *texts: str) -> bool:
+        """True when a run of consecutive words of one of ``texts`` (``person_norm``), of any length, is a name ``forget``
+        looks for (``match_names``): a one-word name, a five-word name and "H&M" (the words "h m") alike. Reads the list
+        once and compares salted hashes; a run met in an earlier text is not hashed again. The words are written nowhere."""
         listed = {r["mark"]: r["type"] for r in rows(self.conn, "SELECT mark, type FROM forgotten")}
         if not listed:
             return False
+        split = [person_norm(t).split() for t in texts]
+        if any(t.endswith("-seq") for t in listed.values()):
+            lens: list[int] | None = None       # looked up at the first first-word met: most texts meet none
+            leads: dict[str, bool] = {}
+            seen: set[str] = set()
+            for words in split:
+                for i, w in enumerate(words):
+                    if (lead := leads.get(w)) is None:
+                        lead = leads[w] = self._mark("seq", f"lead:{w}") in listed
+                    if not lead:
+                        continue
+                    if lens is None:
+                        lens = [k for k in range(1, max(map(len, split)) + 1) if self._mark("seq", f"len:{k}") in listed]
+                    for k in lens:
+                        if i + k > len(words):
+                            break
+                        gram = " ".join(words[i:i + k])
+                        if gram not in seen:
+                            seen.add(gram)
+                            if self._mark("seq", f"name:{gram}") in listed:
+                                return True
+        return self._legacy() and self._legacy_names_in(split, listed)
+
+    def _legacy_names_in(self, split: list[list[str]], listed: dict[str, str]) -> bool:
+        """The check made before the text marks: a run of 2 to 4 words, or one word of 3 letters or more, compared with the
+        name marks (a company's as ``normalise_name`` gives it)."""
         kinds = set(listed.values())
-        words = person_norm(text).split()
+        person, company = "person" in kinds, "company" in kinds
         seen: set[str] = set()
-        for n in range(2, longest + 1):
-            for i in range(len(words) - n + 1):
-                gram = " ".join(words[i:i + n])
-                if gram in seen:
-                    continue
-                seen.add(gram)
-                if "person" in kinds and self._mark("person", f"name:{gram}") in listed:
-                    return True
-                if "company" in kinds:
-                    norm = normalise_name(gram)
-                    if norm and self._mark("company", f"name:{norm}") in listed:
+        for words in split:
+            for n in range(1, 5):
+                for i in range(len(words) - n + 1):
+                    gram = " ".join(words[i:i + n])
+                    if gram in seen or (n == 1 and len(gram) < 3):
+                        continue
+                    seen.add(gram)
+                    if person and self._mark("person", f"name:{gram}") in listed:
+                        return True
+                    if company and (norm := _gram_norm(gram)) and self._mark("company", f"name:{norm}") in listed:
                         return True
         return False
 
@@ -143,13 +253,22 @@ class Forgotten:
             n += self.conn.execute("INSERT OR IGNORE INTO forgotten(mark, type, at) VALUES (?,?,?)", (m, etype, now)).rowcount
         return n
 
+    def renew(self, marks: list[str], now: float) -> None:
+        """A name forgotten again: its marks take today's time, so a name listed before the text marks is no longer one
+        (``_legacy``) once it is forgotten again."""
+        for i in range(0, len(marks), 500):
+            chunk = marks[i:i + 500]
+            self.conn.execute(f"UPDATE forgotten SET at=? WHERE at < ? AND mark IN ({','.join('?' * len(chunk))})",  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+                              (now, now, *chunk))
+
     def lift(self, marks: list[str]) -> int:
         if not marks:
             return 0
         return self.conn.execute(f"DELETE FROM forgotten WHERE mark IN ({','.join('?' * len(marks))})", marks).rowcount  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
 
     def counts(self) -> dict[str, int]:
-        return {r["type"]: int(r["n"]) for r in rows(self.conn, "SELECT type, COUNT(*) AS n FROM forgotten GROUP BY type")}
+        sql = "SELECT type, COUNT(*) AS n FROM forgotten WHERE type IN ('person', 'company') GROUP BY type"   # text marks left out
+        return {r["type"]: int(r["n"]) for r in rows(self.conn, sql)}
 
 
 @dataclass
@@ -273,6 +392,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.entities = list(hit_ents.values())
         t.item_ids = sorted(hit_items)
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})
+        names |= {without_legal_form(n) for n in names}     # "Quillfeather Works Inc" is also "Quillfeather Works" in text
         t.keys, t.domains, t.names = sorted(keys), sorted(domains), sorted(n for n in names if n)
         ph = ",".join("?" * len(t.keys))
         t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -361,6 +481,8 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         marks = fg.marks(t.etype, t.names, t.domains, t.keys)
         done = _apply(conn, t, now)
         done["listed"] = fg.add(t.etype, marks, now)
+        fg.add_names(t.etype, t.names, now)
+        fg.renew(marks, now)
     not_read: list[str] = []
     if home is not None:
         from .gold import pages
@@ -387,6 +509,7 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
                      if etype == "company" else ())
     with _tx(conn):
         n = fg.lift(marks)
+        fg.lift(fg.seq_marks(etype, [query]))
     if n and log is not None:
         log.write({"event": "forget_lifted", "type": etype, "mark": (fg.marks(etype, [query]) or [None])[0], "marks": n})
     return n

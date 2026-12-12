@@ -115,6 +115,45 @@ def test_gold_a_name_that_differs_in_one_word_does_not_hold_a_page_back(home, tm
     assert pair_lines(out)["100-2026"]["sha256"]
 
 
+def test_gold_a_name_listed_before_the_text_marks_is_still_found_and_any_length_once_forgotten_again(home):
+    """A list written by an older version holds name marks only: those names are looked for as before (1 to 4 words), and
+    forgetting the name again makes it found at any length and ends the older check."""
+    conn = connect(home)
+    try:
+        fg = erase.Forgotten(conn)
+        with conn:
+            fg.add("person", fg.marks("person", ["Jane Quillfeather", FIVE]), NOW - 86400)
+        two, five = b"<html><p>Jane Quillfeather</p></html>", f"<html><p>{FIVE}</p></html>".encode()
+        assert fg._legacy() and pages.shows_forgotten_name(fg, two) and not pages.shows_forgotten_name(fg, five)
+        for name in (FIVE, "Jane Quillfeather"):
+            erase.forget(conn, erase.find(conn, "person", name), NOW)
+        assert not fg._legacy()
+        assert pages.shows_forgotten_name(fg, two) and pages.shows_forgotten_name(fg, five)
+    finally:
+        conn.close()
+
+
+def test_gold_a_lifted_name_no_longer_holds_a_page_back(home):
+    conn = connect(home)
+    try:
+        erase.forget(conn, erase.find(conn, "person", FIVE), NOW)
+        fg, page = erase.Forgotten(conn), f"<html><p>{FIVE}</p></html>".encode()
+        assert pages.shows_forgotten_name(fg, page)
+        assert erase.lift(conn, "person", FIVE) == 1
+        assert not pages.shows_forgotten_name(fg, page)
+    finally:
+        conn.close()
+
+
+def test_gold_the_text_marks_stay_out_of_the_forgotten_counts(home):
+    conn = connect(home)
+    try:
+        erase.forget(conn, erase.find(conn, "person", FIVE), NOW)
+        assert erase.Forgotten(conn).counts() == {"person": 1}
+    finally:
+        conn.close()
+
+
 # ------------------------------------------------------------------------- F2: the record is checked before any request
 
 @pytest.mark.parametrize(("status", "body"), [(404, "gone"), (200, "<html><h1>Senior engineer</h1></html>")],

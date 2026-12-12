@@ -34,8 +34,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import lockfile
-from ..companies import normalise_name
-from ..db import rows as db_rows
 from ..erase import person_norm
 
 PAIRS_VERSION = 1
@@ -371,8 +369,9 @@ def name_check_texts(body: bytes) -> list[str]:
 
 
 def shows_forgotten_name(forgotten, body: bytes) -> bool:
-    """True when a run of 2 to 4 consecutive words, or one word of 3 letters or more, of the page's raw or visible text
-    (``name_check_texts``) is a forgotten name. Checked only when the forgotten list is not empty.
+    """True when a run of consecutive words of the page's raw or visible text (``name_check_texts``), of any length, is a
+    name ``forget`` looks for (``Forgotten.names_in``, fed by ``erase.match_names``, the list ``forget`` deletes by).
+    Checked only when the forgotten list is not empty.
 
     Bounded: each reading of the text the check reads (script text included) may be at most ``NAME_CHECK_MAX_BYTES`` long
     and hold at most ``NAME_CHECK_MAX_WORDS`` words, counted with the split the check itself uses (``person_norm``, which
@@ -386,27 +385,7 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
     for t in texts:
         if (words := len(person_norm(t).split())) > NAME_CHECK_MAX_WORDS:
             raise CheckTooLarge(f"the page has {words} words, more than the {NAME_CHECK_MAX_WORDS} the forgotten-name check reads")
-    return any(forgotten.names_in(t) for t in texts) or _one_word_name_in(forgotten, texts)
-
-
-def _one_word_name_in(forgotten, texts: list[str]) -> bool:
-    """True when one word of 3 letters or more of the text is a forgotten name of one word: ``forget`` deletes a saved page
-    that shows such a name (``erase._name_re``), so the build does not save one. A forgotten company is matched by its
-    name as the list keeps it (``normalise_name``), so a word can also stand for a longer name that ends in a legal form
-    (Quillfeather for "Quillfeather Inc"): such a page is withheld too."""
-    listed = {r["mark"]: r["type"] for r in db_rows(forgotten.conn, "SELECT mark, type FROM forgotten")}
-    kinds = set(listed.values())
-    seen: set[str] = set()
-    for t in texts:
-        for w in person_norm(t).split():
-            if len(w) < 3 or w in seen:
-                continue
-            seen.add(w)
-            if "person" in kinds and forgotten._mark("person", f"name:{w}") in listed:
-                return True
-            if "company" in kinds and (norm := normalise_name(w)) and forgotten._mark("company", f"name:{norm}") in listed:
-                return True
-    return False
+    return forgotten.names_in(*texts)
 
 
 def slug_re(names: list[str]) -> re.Pattern[str] | None:
@@ -429,7 +408,9 @@ def _line_text(r: dict) -> str:
     return " ".join(str(x) for x in (r.get("url"), r.get("final_url"), *vals) if x)
 
 
-NAME_CHECK_MAX_WORDS = 60_000    # measured 11 Dec 2026: three readings (raw, two visible) of 60 000 words take 6.4 to 7.8 s
+# measured 12 Dec 2026 on 59 900 words in 479 KB, median of 5: 0.14 s; 0.25 s when every other word starts a forgotten name;
+# 0.59 s while the list holds a name an older version wrote (``Forgotten._legacy``)
+NAME_CHECK_MAX_WORDS = 60_000
 NAME_CHECK_MAX_BYTES = 1_000_000  # measured 10 Dec 2026: the word count reads ~4 MB of text a second, so 1 MB costs ~0.26 s
 
 

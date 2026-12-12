@@ -216,7 +216,7 @@ def _ended_with_error(source: str, exc: BaseException, todo: list[A.Record], res
 
 
 def _forgotten_verdict(fetcher: Fetcher, body: bytes) -> str | None:
-    """``"hit"`` when the page shows a forgotten name (2 to 4 words; only checked when the list is not empty), ``"unchecked"``
+    """``"hit"`` when the page shows a forgotten name (any length; only checked when the list is not empty), ``"unchecked"``
     when the check could not be made, else None. Neither is saved: fail closed."""
     try:
         return "hit" if pages.shows_forgotten_name(Forgotten(fetcher.conn), body) else None
