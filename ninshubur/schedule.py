@@ -8,7 +8,9 @@ always templated from identifiers by the adapter.
 
 G43 (``Addresses``): a 401/403/404/410 from an address the adapter planned is that address's own business (it waits by
 itself, is never asked before that wait ends, and is gone after five in a row); every other failure of a run, and a
-401/403/404/410 from a follow-up link, backs the whole source off as above.
+401/403/404/410 from a follow-up link, backs the whole source off as above. ``main``'s rule stays as a floor under both
+(``Scheduler._floor_reached``): ``fail_count`` of five or more in a run with any 401/403/404/410 makes the source broken,
+so these rules can only bring ``broken`` sooner, never later.
 """
 from __future__ import annotations
 
