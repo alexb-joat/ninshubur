@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The size cap on mapped records (G58): one hand-off line each, counted in UTF-8 bytes; and the whole list can never make
 the parent refuse a page's links and events."""
 from __future__ import annotations

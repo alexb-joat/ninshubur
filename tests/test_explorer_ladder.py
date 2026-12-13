@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the trial ladder and one explorer cycle (probe -> fetch -> sandboxed parse -> links -> ladder).
 
 Most tests parse in-process through the same re-check the sandbox's answer gets (``InProcess``), so they run

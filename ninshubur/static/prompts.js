@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Prompts page: edit a profile's qualify: block, see the change line by line, try it beside the saved question on companies
    you already decided, then apply it (preview → confirm) or undo the last change. Nothing is written until a dialog's button says
    so. Text from the server and the model goes in as text nodes, never as markup. */

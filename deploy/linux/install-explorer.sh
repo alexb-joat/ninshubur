@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Install (or remove with --remove) a hardened systemd *user* timer that runs one explorer cycle,
 # `ninshubur explore run`, every hour. --print shows both units and installs nothing. --check runs
 # `ninshubur explore check` under the service's own limits and installs nothing; installing does that check first.

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hostile pages on the Crawler screen: whatever a page holds reaches the viewer as JSON-escaped data, is never fetched or
 run, and is cut at the cap. The screen's renderer is held to textContent by the static check at the end."""
 from __future__ import annotations

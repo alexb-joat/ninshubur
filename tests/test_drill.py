@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/drill.py: the eight fault cases pass, each one on its own, and the script's exit code follows them."""
 import importlib.util
 import os

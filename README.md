@@ -16,7 +16,7 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
 ![platforms](https://img.shields.io/badge/platform-linux%20%7C%20macOS%20%7C%20windows-555)
 ![dependencies](https://img.shields.io/badge/runtime%20dependencies-2-5fd6ae)
 ![network](https://img.shields.io/badge/fetches-admitted%20sources%20only-5fd6ae)
-[![license](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-FSL--1.1--ALv2-blue)](LICENSE)
 
 [Quick start](#quick-start) &nbsp;·&nbsp; [How a team uses it](#how-a-team-uses-it) &nbsp;·&nbsp; [Layout](#layout) &nbsp;·&nbsp; [What it will not do](#what-it-will-not-do) &nbsp;·&nbsp; [Operator guide](docs/USAGE.md) &nbsp;·&nbsp; [A live run, 27 Nov 2026](docs/live-run-2026-11-27.md)
 
@@ -269,11 +269,19 @@ again after ten minutes (G4, G7).
 
 **Report it.** Public reports: [GitHub issues](https://github.com/alexb-joat/ninshubur/issues). Anything sensitive:
 [a private report](https://github.com/alexb-joat/ninshubur/security/advisories/new) ([SECURITY.md](SECURITY.md)).
-Include the User-Agent, the time and your host. Ninshubur is open source, so a modified copy can change any of the
+Include the User-Agent, the time and your host. Ninshubur's code is public, so a modified copy can change any of the
 above, and this project can act only on its own code.
 
-License: [GNU AGPL-3.0-or-later](LICENSE). Copyright (C) 2026 Alex Bubnov.
+License: [Functional Source License 1.1, with the Apache License 2.0 as its future licence (FSL-1.1-ALv2)](LICENSE).
+Copyright 2026 Alex Bubnov.
 
-Ninshubur can run as a service, so the AGPL's network clause applies: a modified version offered to others over a network must ship its modified source under the same licence. The commits before the change of licence on 23 November 2026 (953e08b) remain under their original MIT terms; every release, from v0.2.0 on, is under the AGPL.
+You may use, change and share Ninshubur for any purpose except a Competing Use: offering it to others in a commercial
+product or service that competes with it ([LICENSE](LICENSE) has the exact terms). Use inside a company is allowed. Two
+years after a version is released, that version is also yours under the Apache License 2.0. The FSL is
+source-available, not open source by the OSI definition. Releases v0.2.0 to v0.3.1 came out under the GNU
+AGPL-3.0-or-later and keep it; the commits before the first change of licence on 23 November 2026 (953e08b)
+remain under MIT.
 
-**Name:** a modified version must use a name other than "Ninshubur" and must not imply endorsement by or affiliation with this project, and the licence grants no rights to the name. These are additional terms under section 7 of the AGPL, written out in [NOTICE](NOTICE).
+**Name:** the licence's Trademarks section grants no right to the name "Ninshubur". If you distribute a modified
+version, give it a name of its own and don't present it as the original or as endorsed by this project; you may still
+say it is based on Ninshubur. [NOTICE](NOTICE) says the same.

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The learning loop, proposals only: what your own recorded decisions suggest a learnable setting should be.
 
 Reads, never writes. The only input is the ``feedback`` table (every accept, dismiss and done you recorded, joined to the

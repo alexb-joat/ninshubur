@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The two small files that say what the crawler is doing right now: the global STOP file and the daemon's heartbeat.
 
 ``STOP`` (in the data folder, beside ``config.yaml``) is the switch for *all* fetching. It mirrors the explorer's own

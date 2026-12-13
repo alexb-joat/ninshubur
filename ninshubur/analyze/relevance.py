@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Relevance of an item to a profile. Phase 1 is lexical + recency + source reputation.
 
 When embeddings are unavailable the weights renormalise so a strong lexical match can still

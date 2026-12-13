@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur demo``: the page on a throwaway data home with invented companies, the real pipeline, no network.
 
     ninshubur demo                 # build a demo home in a temp folder, serve the page, open it; Ctrl+C removes the folder

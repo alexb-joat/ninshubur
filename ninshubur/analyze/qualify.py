@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Qualifier: one question about one subject, answered by a model from numbered evidence lines, then checked.
 
 The question, the rules and the allowed answers come from the profile's ``qualify:`` block. Nothing in this

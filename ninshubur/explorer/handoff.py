@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The one-way handoff from the explorer to main Ninshubur: capped JSONL files, and nothing else.
 
 The explorer *writes* records (events and jobs from sites in trial or admitted) to

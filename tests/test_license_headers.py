@@ -1,11 +1,10 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
-"""Every source file of the project's own code points to NOTICE, as section 7 of the AGPL asks.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Every source file of the project's own code names the licence and the copyright holder.
 
-The licence says whoever adds terms "must place, in the relevant source files, a
-statement of the additional terms ... or a notice indicating where to find the
-applicable terms". Third-party files (vendor/) and test or demo data are not ours
-and carry no header. A new file without the two lines fails here.
+Third-party files (vendor/) and test or demo data are not ours and carry no header. A new
+file without the two SPDX lines fails here, and so does a pyproject.toml or LICENSE that
+names a different licence from the headers.
 """
 
 import subprocess
@@ -14,8 +13,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-SPDX = "SPDX-License-Identifier: AGPL-3.0-or-later"
-POINTER = "Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE."
+LICENSE_ID = "FSL-1.1-ALv2"
+SPDX = f"SPDX-License-Identifier: {LICENSE_ID}"
+COPYRIGHT = "SPDX-FileCopyrightText: 2026 Alex Bubnov"
 SUFFIXES = (".py", ".sh", ".ps1", ".js", ".css", ".html")
 SKIP = ("/vendor/", "tests/samples/", "tests/malicious/", "/data/demo/")
 
@@ -35,18 +35,28 @@ def _own_source_files() -> list[str]:
     return keep
 
 
-def test_every_own_source_file_points_to_notice():
+def test_every_own_source_file_has_the_licence_header():
     files = _own_source_files()
     assert files, "git ls-files found no source files"
     missing = [rel for rel in files
                if not (SPDX in (head := "\n".join((ROOT / rel).read_text(encoding="utf-8").splitlines()[:4]))
-                       and POINTER in head)]
-    assert not missing, (f"{len(missing)} source file(s) lack the SPDX line and the NOTICE pointer "
-                         f"in their first lines: {missing[:10]}")
+                       and COPYRIGHT in head)]
+    assert not missing, (f"{len(missing)} source file(s) lack the two header lines; put {SPDX!r} and "
+                         f"{COPYRIGHT!r} as comments in the first 4 lines: {missing[:10]}")
 
 
 def test_vendored_files_carry_no_header_of_ours():
     vendored = [rel for rel in subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True,
                                               text=True, check=True).stdout.split() if "/vendor/" in rel]
     for rel in vendored:
-        assert POINTER not in (ROOT / rel).read_text(encoding="utf-8", errors="replace")[:2000], rel
+        assert COPYRIGHT not in (ROOT / rel).read_text(encoding="utf-8", errors="replace")[:2000], rel
+
+
+def test_package_metadata_names_the_same_licence():
+    assert f'license = "{LICENSE_ID}"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+
+
+def test_license_file_is_the_named_licence():
+    text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+    assert text.startswith("# Functional Source License, Version 1.1, ALv2 Future License\n")
+    assert f"\n{LICENSE_ID}\n" in text and "Copyright 2026 Alex Bubnov" in text

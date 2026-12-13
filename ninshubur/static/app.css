@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE. */
+/* SPDX-License-Identifier: FSL-1.1-ALv2 */
+/* SPDX-FileCopyrightText: 2026 Alex Bubnov */
 /* Ninshubur's page. The colours, type and shapes are the Lunete tokens, so the page looks the same on its own and inside Lunete's frame.
    Light and dark; ?theme=light|dark wins over the system setting. State is shown by shape, colour and word, never by colour alone. */
 :root{--bg:#f6f6f4;--surface:#fff;--panel:#efefec;--ink:#1d1d1b;--ink2:#5d5d5a;--line:#dcdcd9;--accent:#3b5bdb;--accentbg:#e9edfc;

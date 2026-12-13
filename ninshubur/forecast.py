@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The forecast of an order (docs/design/orders/SPEC.md section 6): what it would read and find in a day, from stored data.
 
 * **Pages a day** is the smallest of four limits: the order's own quota; its share of the byte budget divided by the median size of

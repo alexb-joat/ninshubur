@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Pause and resume one source: what ``ninshubur sources enable|disable`` does, shared with the web page.
 
 Two things change together: the ``enabled`` flag in ``config.yaml`` (so the next start agrees) and the source's row (through the

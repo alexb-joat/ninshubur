@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Crawler screen: every step of a fetch as it happens, and the page text the crawler parsed, read from GET /api/live.
    Crawled text goes in as text nodes only, never as markup. URLs found in it stay plain text: nothing here links to them or
    fetches them. Invisible and direction-changing characters are drawn as visible codes, so text can't hide or reorder itself.

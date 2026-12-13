@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The learning loop proposes and never applies. Proposals come only from the feedback table, stay inside each key's bounds
 and within 25% of the current value, need 5 decisions, never name a guardrail key, and the command writes nothing."""
 from __future__ import annotations

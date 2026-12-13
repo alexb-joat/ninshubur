@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the kill switch. The STOP file's existence is the switch, whatever it holds; the gate refuses every request
 while it exists, a running cycle halts at its next request, and only ``resume`` (or deleting the file) undoes it."""
 from __future__ import annotations

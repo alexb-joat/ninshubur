@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Settings engine (command line only): which settings a person may change by command, and how.
 
 Two classes of key. A **learnable** key changes how suggestions are valued and ranked and nothing else: what a kind of

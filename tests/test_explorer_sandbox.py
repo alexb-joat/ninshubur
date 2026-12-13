@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the explorer's parser and its bwrap sandbox. Extraction is tested in-process; the fences (no home, no
 network, no secrets, bounded cost) are tested through the real sandbox and skipped where bwrap can't run."""
 from __future__ import annotations

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's record caps hold on both sides of the hand-off: a record at every cap the explorer allows reaches
 main Ninshubur, and one character more is refused by the sandbox's output check and by main's ``check_line`` alike.
 If the two sides drift apart, these fail before the explorer hands off lines main refuses."""

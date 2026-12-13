@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Lever public postings API (Tier 0): public, unauthenticated, documented at
 https://github.com/lever/postings-api. Job sites are identifiers from config, never URLs from content.
 

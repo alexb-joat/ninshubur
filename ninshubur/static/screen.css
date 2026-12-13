@@ -1,5 +1,5 @@
-/* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE. */
+/* SPDX-License-Identifier: FSL-1.1-ALv2 */
+/* SPDX-FileCopyrightText: 2026 Alex Bubnov */
 /* The Crawler screen (screen.js). Only the page's own colour variables (app.css), so Lunete's theme reaches it unchanged.
    State is shape + colour + word: a filled circle with a tick is done, a diamond with ! needs a look, a square is refused. */
 .crawler{margin:14px 20px 0}

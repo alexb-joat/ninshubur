@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A small record per daemon tick and per explorer run: was the machine awake and online, was something due, did the
 work happen, and if not, why not. ``ninshubur uptime`` counts these; ``ninshubur health`` reads the same folder.
 

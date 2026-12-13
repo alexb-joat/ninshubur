@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Performance page: the daily table and the ranked loss list from `ninshubur score`. Every count carries its n; a share of
    fewer than `min_n` requests says that it has no interval. Counts and stop codes only: there is no page text and no URL in what
    this draws, and it draws it as text nodes. */

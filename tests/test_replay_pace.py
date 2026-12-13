@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A replay reads local files, so it skips the per-host pause and books nothing on the shared clock; the demo keeps both.
 
 Before this, a replay of the shipped samples waited about 11 s (12 pages from one host at one request a second), and

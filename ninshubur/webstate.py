@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One JSON builder for the web page and ``ninshubur status --json``, so the two always agree.
 
 Everything here reads. The page opens the main database read-only (``db.connect_readonly``) and so does the explorer's;

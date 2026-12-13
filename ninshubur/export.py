@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Exports for the operating team: a per-profile digest (Markdown, printable HTML) and flat CSV
 files of suggestions or items. Everything is written with 0600 under the data directory; nothing
 is sent anywhere. Audience is internal, so formulas, held reasons and tiers stay visible."""

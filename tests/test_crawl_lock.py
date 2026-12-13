@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One crawl at a time per data folder (schedule.CRAWL_LOCK, G45).
 
 Before this, the daemon's tick and a manual `ninshubur run` could crawl the same sources at once."""

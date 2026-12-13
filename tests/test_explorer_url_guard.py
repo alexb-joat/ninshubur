@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer cycle's guard for each URL: an exception the cycle doesn't expect, at any step of one URL, ends that
 URL only. Before it, one bad page ended the whole cycle with a traceback, the rest of the batch was never fetched,
 and the URL that broke it stayed queued, so the next timer run hit it first and broke again.

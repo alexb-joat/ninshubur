@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/private_words.py: a listed word is found by hash in a file body, a file name, a pair, an accented or
 full-width variant; a clean tree passes; and the output never carries the word. Synthetic repositories and made-up
 words only; the words are built from parts so that this file itself holds none of them."""

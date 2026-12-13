@@ -1,5 +1,5 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-// Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* Ninshubur's page. One JSON (GET /api/state) holds every number; this file only draws it.
    Every string that came from a crawl goes in with textContent or a text node, never as markup: there is no innerHTML here.
    The page reads and, when asked, changes things through POSTs that carry the per-start token from the page's own <meta>. */

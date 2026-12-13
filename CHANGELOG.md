@@ -46,8 +46,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
 - The admission check H3 (`sources add`, `sources test`) counts the hosts a source's own params name (the feed adapter's listed URLs) as its fixed hosts. Every other adapter is unchanged.
 - The test that no adapter fetches a URL taken from content now runs for every registered adapter, not five named ones.
-- The naming rule is now part of the licence: [NOTICE](NOTICE) states it as two additional terms under section 7 of the AGPL (a modified version takes a name other than "Ninshubur"; no trademark rights to the name). Before, it was only a request in the README.
-- Every source file of the project's own code now starts with two comment lines: the SPDX licence identifier and a pointer to [NOTICE](NOTICE), as section 7 of the AGPL asks for added terms; a test keeps new files covered.
+- Ninshubur is now under the Functional Source License 1.1 with the Apache License 2.0 as its future licence (FSL-1.1-ALv2), from this version on: anyone, companies included, may use, change and share it, except to offer it to others as a competing commercial product or service, and each version becomes Apache-2.0 two years after its release. Releases v0.2.0 to v0.3.1 stay under the GNU AGPL-3.0-or-later. Every source file of the project's own code starts with two SPDX lines, the licence and the copyright holder, and a test keeps new files covered. The licence grants no right to the name, so [NOTICE](NOTICE) asks that a modified version take a name of its own.
 - Contributions need the contributor agreement in [CLA.md](CLA.md), ticked once in the first pull request; it covers later ones too.
 
 ### Fixed
@@ -68,7 +67,6 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `sources add` no longer overwrites a source of the same name without a word: it refuses unless you pass `--replace`, and it first copies `config.yaml` to `config.yaml.bak-<date-time>`. It says that comments in `config.yaml` are not kept.
 - A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
 - A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
-- The README no longer says the public commits are under MIT: only the commits from before the change of licence are, and every release is under the AGPL.
 
 ## 0.3.1 - 2026-11-29
 

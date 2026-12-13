@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Configuration: ``config.yaml`` (sources with trust blocks, budgets, LLM endpoints, sinks).
 
 Secrets never live here, only the names of environment variables. Loading validates the

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A one-off reader that rebuilds the explorer's uptime history from ``explorer_frontier.fetched_at``, for the days before
 the first real heartbeat (``heartbeat.py``). ``ninshubur uptime-backfill --write`` runs it once.
 

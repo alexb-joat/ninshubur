@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What the explorer reads from a page. This module runs *inside* the bwrap sandbox (``sandbox.py``), so it imports
 only the standard library, the bounded HTML parser and the record caps table (``caps.py``, plain constants): no
 network client, no policy file, no database, no YAML.

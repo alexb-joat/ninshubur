@@ -4,7 +4,7 @@ This page lists what Ninshubur promises it will not do, or will always do, and w
 
 **What the guardrails cover.** The behaviour of the code as it ships in this repository. When this page was written, each row was broken once on purpose with a one-line change to the enforcing code, and its test failed every time. None of them is a setting: `config.yaml`, `policy.yaml`, the `settings` commands, the local page and the learning loop can make Ninshubur stricter, never looser, on every row here.
 
-**What they do not cover.** Ninshubur is AGPL code that is already public. Anyone can fork it and remove any row on this page by editing the code; a fork must use another name ([README](../README.md#what-it-will-not-do)). The guardrails also can't judge what a site's terms allow: a person reviews that before a source is admitted (row G20). And the content detectors match known patterns, so a hostile page that uses none of them is not flagged (README, Known limits).
+**What they do not cover.** Ninshubur's code is already public. Anyone can fork it and remove any row on this page by editing the code; a fork must use another name ([README](../README.md#what-it-will-not-do)). The guardrails also can't judge what a site's terms allow: a person reviews that before a source is admitted (row G20). And the content detectors match known patterns, so a hostile page that uses none of them is not flagged (README, Known limits).
 
 How to read a row: **Promise** is the rule in plain words. **Enforced in** names the file and function (`file::Class.method`). **Test** names the test that fails without the rule; the first one listed is the one the mutation pass ran. `tests/test_guardrails_doc.py` checks that every function and test named here exists.
 

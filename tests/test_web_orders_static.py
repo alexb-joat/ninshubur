@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The Orders tab's files under ``static/``: the section and script are in the page, the script draws text only, a state is told by shape,
 colour and word, and the keys the spec names are bound. What the page looks like is checked by rendering it (see TESTING.md), not here."""
 from __future__ import annotations

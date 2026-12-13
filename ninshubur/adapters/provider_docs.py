@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """LLM provider documentation (Tier 0): the providers' own model pages, read as Markdown.
 
 Gives Euboulia the facts behind its suggestions (prices, context windows, status, effort levels) with a

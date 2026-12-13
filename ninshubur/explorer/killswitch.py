@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's kill switch: a ``STOP`` file in its folder, outside every other part of the app.
 
 The gate checks the file before *every* request (robots.txt, probes and redirect hops included), so a cycle that

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The page's writes. Each is a POST that runs the code the command line runs, logs where the command line logs, and comes in two
 steps: with ``"confirm": false`` (or no ``confirm``) it only says what would change and writes nothing; with ``"confirm": true`` it does it.
 

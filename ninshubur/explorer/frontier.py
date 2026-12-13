@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's frontier: which URLs may be asked for, in what order, and when a site is stopped.
 
 ``offer`` is the only way in, for candidates, links and redirect targets alike (the CaMeL rule: text from a page

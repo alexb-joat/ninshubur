@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer is Linux only. This file runs on every system: it stands on another one by changing
 ``ninshubur.explorer.PLATFORM`` and checks that every ``explore`` command refuses there, with the reason, before it
 touches anything. (tests/test_explorer_*.py are skipped off Linux; see conftest.py.)"""

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The score counts the explorer's soft-404 probes on their own line, not as requests and not as lost pages (7 Dec).
 
 A probe is a request for ``/ninshubur-probe-<16 hex>`` that the explorer makes once per site (``explorer/gate.py``). A 404 on

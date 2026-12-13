@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What an order's ``how`` block reads out of a page (``extract.mapped``): JSON-LD objects of the listed types, then
 microdata, through dotted paths; raw capped strings and string lists; a Person never entered; a bounded walk.
 

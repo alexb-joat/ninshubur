@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Event websites (Tier 2, batch-admitted): the homepage of each conference in an admitted Tier 1
 dataset and up to a few same-host pages that list speakers, sponsors, exhibitors or partners.
 

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Evaluation: a rater is scored only on the evidence the person labelled, missing answers count against it, and the
 numbers match ones worked out by hand (the textbook kappa table from test_stats, laid out as a 50-row sheet)."""
 from __future__ import annotations

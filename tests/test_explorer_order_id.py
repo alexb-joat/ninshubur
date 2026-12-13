@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The nullable ``order_id`` column on the explorer's frontier and candidates tables: a database made before it keeps every
 row and gets null; an offer or candidate for an order stores its id; an id that is no short string fails loudly."""
 from __future__ import annotations

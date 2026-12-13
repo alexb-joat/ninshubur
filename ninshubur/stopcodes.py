@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The stop table: every code that stops the explorer, a site or a source, classed once.
 
 ``safety``      the code is about what was sent or asked, or it is Alex's own call. Nothing in Ninshubur clears it or tries

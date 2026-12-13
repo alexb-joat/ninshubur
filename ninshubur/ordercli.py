@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order``: the lifecycle of an order from the command line (docs/design/orders/SPEC.md section 3).
 
 ``new``, ``edit``, ``pause``, ``resume`` and ``undo`` change the order's file; ``apply`` also queues its sites; ``preview``, ``list`` and

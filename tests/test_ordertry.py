@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order try ID URL`` (ninshubur/ordertry.py, G59): one page of one host in memory through the explorer's fetcher, the
 page's fields shown and nothing stored. Pages are invented and sit on reserved example hosts; every request goes to a mock
 transport, so no test touches the network."""

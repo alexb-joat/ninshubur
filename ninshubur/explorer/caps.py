@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: AGPL-3.0-or-later
-# Part of Ninshubur; additional terms under section 7 of the licence are in NOTICE.
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's record caps: the longest each record field may be, in characters. This is the one table for the
 parser inside the sandbox (``extract.py`` clips to it), the parent's output check and clean step (``sandbox.py``)
 and main Ninshubur's hand-off check (``handoff.py``, which adds its own keys), so the three can't drift apart and
