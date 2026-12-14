@@ -1086,6 +1086,7 @@ exports are.
 | a source shows `review_overdue` | update `reviewed_at` in its trust block after re-checking its terms |
 | refused with `robots.txt on <host> answers 401` | the host hides robots.txt behind a login; after reading its terms, set `robots_reviewed_status` in the source's trust block (section 6) |
 | refused with `robots.txt on <host> disallows <path>; if you have read the site's terms ...` | the site disallows that path for every crawler; only if its terms invite programs to use it, record `robots_reviewed_paths` and `robots_reviewed_terms_url` in the source's trust block (section 6). The line is not shown when robots.txt names Ninshubur or the host is not one of the adapter's own |
+| refused with `robots.txt on <host> disallows <path>` for a URL an older version fetched | robots.txt is now matched as RFC 9309 says (the longest matching rule decides, `*` and a closing `$` are wildcards, the query counts), so a rule the old reading missed now applies; the site's file decides and there is nothing to set |
 | a source shows `broken` | it answered 401/403/404/410 five times in a row; the URL or the service changed, or the site said no |
 | nothing fetched | `ninshubur run --force`; check `~/.ninshubur/logs/fetch.jsonl`, where a network error carries its reason in `detail` |
 | something was refused | `~/.ninshubur/logs/policy.jsonl` has the reason and the rule |

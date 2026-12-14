@@ -10,14 +10,16 @@ follows a URL that came out of content; adapters template URLs from identifiers.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import socket
 import sqlite3
+import string
 import time
-import urllib.robotparser
 import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -323,6 +325,164 @@ def reviewed_prefix(path: str, prefixes: tuple[str, ...]) -> str | None:
     return None
 
 
+@dataclass
+class RobotsGroup:
+    """One group of a robots.txt: its user-agent names (lower case), its rules as (allow, pattern) in file order, and
+    its Crawl-delay in seconds, if it gives a usable one."""
+    agents: list[str] = field(default_factory=list)
+    rules: list[tuple[bool, str]] = field(default_factory=list)
+    delay: float | None = None
+
+
+def robots_groups(body: str) -> list[RobotsGroup]:
+    """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
+    blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
+    ``User-agent`` line belong to no group. Keys are read in any case and with or without ``-``, ``_`` or a space
+    (``Useragent``, ``User agent``), as Google's parser reads them; a Crawl-delay that is not a finite number of seconds
+    of 0 or more is ignored. Parsed once per body: the same robots.txt is asked about every URL of its host."""
+    return list(_parsed_groups(body))
+
+
+@functools.lru_cache(maxsize=32)
+def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
+    groups: list[RobotsGroup] = []
+    cur: RobotsGroup | None = None
+    in_names = False
+    for raw in body.lstrip("﻿").splitlines():
+        key, sep, value = raw.split("#", 1)[0].partition(":")
+        if not sep:
+            continue
+        key = key.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+        value = value.strip()
+        if key == "useragent":
+            if not in_names or cur is None:
+                cur = RobotsGroup()
+                groups.append(cur)
+            cur.agents.append(unquote(value).lower())
+            in_names = True
+            continue
+        in_names = False
+        if cur is None:
+            continue
+        if key in ("allow", "disallow"):
+            cur.rules.append((key == "allow", value))
+        elif key == "crawldelay":
+            try:
+                d = float(value)
+            except ValueError:
+                continue
+            if math.isfinite(d) and d >= 0 and (cur.delay is None or d > cur.delay):
+                cur.delay = d
+    return tuple(groups)
+
+
+_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+_RESERVED = frozenset(":/?#[]@!$&'()*+,;=")
+_HEX = frozenset(string.hexdigits)
+
+
+def robots_encode(text: str) -> str:
+    """``text`` in the form RFC 9309 2.2.2 compares: an encoded unreserved character is decoded, other encodings keep
+    upper-case hex, non-ASCII is percent-encoded as UTF-8, and so is any ASCII character that is neither reserved nor
+    unreserved (a space, a quote). A ``%`` that starts no encoding becomes ``%25``."""
+    out: list[str] = []
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if c == "%" and i + 2 < len(text) and text[i + 1] in _HEX and text[i + 2] in _HEX:
+            ch = chr(int(text[i + 1:i + 3], 16))
+            out.append(ch if ch in _UNRESERVED else "%" + text[i + 1:i + 3].upper())
+            i += 3
+            continue
+        if c in _UNRESERVED or c in _RESERVED:
+            out.append(c)
+        else:
+            out.append("".join(f"%{b:02X}" for b in c.encode("utf-8")))
+        i += 1
+    return "".join(out)
+
+
+def _robots_match(pattern: str, path: str) -> bool:
+    """Whether an encoded rule ``pattern`` matches the encoded ``path`` from its start: ``*`` matches any run of
+    characters, a closing ``$`` the end of the path. Leftmost matching of each literal piece is exact for patterns with
+    ``*`` only, and costs one ``str.find`` per piece, so no pattern can make it slow."""
+    anchored = pattern.endswith("$")
+    if anchored:
+        pattern = pattern[:-1]
+    pieces = pattern.split("*")
+    if len(pieces) == 1:
+        return path == pattern if anchored else path.startswith(pattern)
+    if not path.startswith(pieces[0]):
+        return False
+    pos = len(pieces[0])
+    for piece in pieces[1:-1]:
+        if piece:
+            pos = path.find(piece, pos)
+            if pos < 0:
+                return False
+            pos += len(piece)
+    last = pieces[-1]
+    if anchored:
+        return len(path) - len(last) >= pos and path.endswith(last)
+    return path.find(last, pos) >= 0
+
+
+@functools.lru_cache(maxsize=65536)
+def _rule_forms(raw: str, allow: bool) -> tuple[int, tuple[str, ...]]:
+    """A rule's length in octets (its encoded form) and the forms it is matched in. A disallow rule that carries an
+    encoded reserved character (``/a%2Fb``) is matched decoded too, as many servers read it; an allow rule only as
+    written, so the second reading can only refuse more."""
+    pattern = robots_encode(raw)
+    forms = (pattern,)
+    if not allow and "%" in pattern:
+        plain = robots_encode(unquote(pattern))
+        if plain != pattern:
+            forms = (pattern, plain)
+    return len(pattern), forms
+
+
+@functools.lru_cache(maxsize=64)
+def _ranked(rules: tuple[tuple[bool, str], ...]) -> tuple[tuple[bool, tuple[tuple[str, str], ...]], ...]:
+    """The non-empty rules (an empty one matches nothing: ``Disallow:`` alone disallows nothing), longest first and
+    allow first at equal length, each with its forms and the literal start a path must have to match each form."""
+    ranked = []
+    for i, (allow, raw) in enumerate(rules):
+        if raw:
+            length, forms = _rule_forms(raw, allow)
+            pairs = tuple((f.split("*", 1)[0].removesuffix("$"), f) for f in forms)
+            ranked.append((-length, not allow, i, allow, pairs))
+    ranked.sort()
+    return tuple((allow, pairs) for _, _, _, allow, pairs in ranked)
+
+
+def _robots_verdict(rules: list[tuple[bool, str]], path: str) -> bool:
+    """The first matching rule in ``_ranked`` order decides: the longest, and allow at equal length."""
+    for allow, pairs in _ranked(tuple(rules)):
+        if any(path.startswith(start) and _robots_match(form, path) for start, form in pairs):
+            return allow
+    return True
+
+
+def robots_allows(rules: list[tuple[bool, str]], url: str) -> bool:
+    """Whether ``rules`` allow ``url`` (RFC 9309 2.2.2): its path and query, compared in ``robots_encode``'s form; the
+    longest matching rule decides and ``allow`` wins a tie; no matching rule allows. A URL that carries an encoded
+    reserved character (``%2F``) is also read with it decoded, as many servers do, and must be allowed both ways."""
+    parts = urlsplit(url)
+    path = robots_encode((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
+    allowed = _robots_verdict(rules, path)
+    if allowed and "%" in path:
+        plain = robots_encode(unquote(path))
+        if plain != path:
+            allowed = _robots_verdict(rules, plain)
+    return allowed
+
+
+@functools.lru_cache(maxsize=32)
+def _named_rules_once(body: str, token: str) -> tuple[str, ...] | None:
+    named = RobotsCache.named_rules(body, token)
+    return None if named is None else tuple(named)
+
+
 class RobotsCache:
     """robots.txt answers per host. ``persist=False`` (a look) keeps new answers in memory: the database is only read."""
 
@@ -393,34 +553,32 @@ class RobotsCache:
 
     @staticmethod
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
-        """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``, then ``*``."""
+        """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``,
+        then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``)."""
         if RobotsCache.unreachable(status) or status in (401, 403):
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
-        rp = urllib.robotparser.RobotFileParser()
-        rp.parse(body.splitlines())
         token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
-        allowed = rp.can_fetch(token, url) and rp.can_fetch("*", url) if not rp.can_fetch(token, url) else rp.can_fetch(token, url)
-        delay = rp.crawl_delay(token) or rp.crawl_delay("*")
-        try:
-            delay_f = float(delay) if delay is not None else None
-        except (TypeError, ValueError):
-            delay_f = None
-        # The parser matches a group's name only as part of our token, so it reads past ``Ninshubur/0.3.1`` and past a
-        # name listed with a second ``*`` group. Those groups are read again here and can only refuse or slow down.
-        named = RobotsCache.named_rules(body, token)
+        groups = robots_groups(body)
+        me = token.lower()
+        star = [g for g in groups if "*" in g.agents]
+        mine = [g for g in groups if me in g.agents]  # the product token exactly (RFC 9309 2.2.1)
+        allowed = robots_allows([r for g in (mine or star) for r in g.rules], url)
+        star_delay = max((g.delay for g in star if g.delay is not None), default=None)
+        mine_delay = max((g.delay for g in mine if g.delay is not None), default=None)
+        delay = (mine_delay or star_delay) if mine else star_delay  # a zero or missing delay for us keeps the * one
+        # Only a group named exactly ``Ninshubur`` replaces the ``*`` groups. ``named_rules`` reads every other way
+        # of naming us (``Ninshubur/0.3.1``, ``NinshuburBot``, part of the name); those rules are read again here and
+        # can only refuse or slow down.
+        named = _named_rules_once(body, token)
         if named is not None:
-            mine = urllib.robotparser.RobotFileParser()
-            mine.parse([f"User-agent: {token}", *named])
-            allowed = allowed and mine.can_fetch(token, url)
-            try:
-                own = float(mine.crawl_delay(token) or 0)
-            except (TypeError, ValueError):
-                own = 0.0
-            if own > (delay_f or 0.0):
-                delay_f = own
-        return allowed, delay_f
+            own = robots_groups("\n".join([f"User-agent: {token}", *named]))
+            allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
+            own_delay = max((g.delay for g in own if g.delay is not None), default=0.0)
+            if own_delay > (delay or 0.0):
+                delay = own_delay
+        return allowed, delay
 
 
 def _log_time(ts) -> float | None:
