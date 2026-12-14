@@ -430,8 +430,9 @@ def _line_text(r: dict) -> str:
     return " ".join(str(x) for x in (r.get("url"), r.get("final_url"), *vals) if x)
 
 
-# measured 12 Dec 2026 on 59 900 words in 479 KB, median of 5: 0.14 s; 0.25 s when every other word starts a forgotten name;
-# 0.59 s while the list holds a name an older version wrote (``Forgotten._legacy``)
+# measured 14 Dec 2026 on 59 900 words in 479 KB, median of 5: 0.12-0.15 s; 0.22-0.28 s when every other word starts a
+# forgotten name; 0.14 s when every word starts one of 24 names of 2 to 25 words (0.99 s before the "pre:" marks); 0.55-0.58 s
+# while the list holds a name an older version wrote (``Forgotten._legacy``)
 NAME_CHECK_MAX_WORDS = 60_000
 NAME_CHECK_MAX_BYTES = 1_000_000  # measured 10 Dec 2026: the word count reads ~4 MB of text a second, so 1 MB costs ~0.26 s
 

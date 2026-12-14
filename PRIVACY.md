@@ -27,8 +27,11 @@ lawful reading is the only reading the code can take.
   show what they would remove, ask, and then delete it: the record and its page links; for a
   company also its stored postings, signals, aliases and qualify answers, and its own suggestions
   are emptied and marked `redacted`. The name is replaced with `[removed]` in the texts Ninshubur
-  wrote. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
-  again (for a person that includes namesakes); `--lift` takes it off. Deleted rows are overwritten
+  wrote, by the names as stored and as typed only: forgetting "Quillfeather Ltd" leaves "the
+  quillfeather summit" in a note (saved evaluation pages, below, also go by the name without its
+  legal form). A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
+  again (for a person that includes namesakes); `--lift` takes it off (for a company also the name
+  with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
   **Limits, each shown in the preview:** your own files (exported digests, CSVs, label sheets,
   config and profiles) are listed, not changed; crawled text that mentions a person's name (a
@@ -46,7 +49,9 @@ lawful reading is the only reading the code can take.
   page address or API values name it, a failed fetch too, keeping no hash of the address. When it can't read a
   page, a folder or a line of a `pairs.jsonl`, or another gold command holds the lock for more than 30 s, it
   says `NOT CHECKED`, that those pages may show the name and what to do, and exits 1. A page that shows a
-  forgotten name (at any number of words: the names `forget` deletes by) is not saved again, and a record
+  forgotten name (at any number of words, found by the same code that `forget` deletes by: a company's
+  name also without its legal form, "GmbH & Co. KG" too, and an address with the name's words written
+  together, `obrien-works`) is not saved again, and a record
   whose address or API values name it is not asked for at all; while a name is forgotten, a page whose text is
   over 1 MB or 60 000 words is not saved either, because the check is not made on it. The check reads the
   page's raw text too, so a name only inside a tag (a `title` or `alt` attribute, a `meta` content) holds the
