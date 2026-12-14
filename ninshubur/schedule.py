@@ -40,6 +40,7 @@ BROKEN_AFTER = 5
 MAX_FOLLOWUP_ROUNDS = 2
 ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-address streaks
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
+OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
@@ -142,7 +143,7 @@ class Addresses:
         self.planned: set[str] = set()
         self.pending: list[dict] = []  # ``address_gone`` lines, written by ``flush`` once the state that holds them is saved
         self.kept_planned = 0  # how many addresses the record said the source planned, when its params are unchanged
-        self.held_back = False  # a planned address with a standing streak was left out of this run (gone, or still waiting)
+        self.held_back = False  # a planned address that is still waiting out its own wait was left out of this run (not a gone one)
         streaks, planned, follow, bad = read_records(state)
         if bad:  # a record not in the shape this code writes: keep what is good, drop the rest, say so once (no text of it)
             state.pop(ADDRESSES, None)
@@ -206,12 +207,14 @@ class Addresses:
                 if int(rec["n"]) >= BROKEN_AFTER:
                     self._event("left_config", address, rec)
         ask = [p for p in queue if not self.is_gone(self.key(p)) and not self.waiting(self.key(p))]
-        self.held_back = len(ask) < len(queue)
+        # only an address that still waits stands for a refusal ``main`` would have had again: a gone address is not asked and
+        # answers nothing, and ``main`` would have had it refused on every run only until the source was broken
+        self.held_back = any(self.waiting(self.key(p)) and not self.is_gone(self.key(p)) for p in queue)
         return ask
 
     def standing_status(self) -> int:
-        """The status of the latest streak of an address planned in this run, or 0."""
-        recs = [r for a, r in self.streaks.items() if a in self.planned]
+        """The status of the latest streak of an address planned in this run that is still waiting (not a gone one), or 0."""
+        recs = [r for a, r in self.streaks.items() if a in self.planned and not self.is_gone(a)]
         return int(max(recs, key=lambda r: float(r["at"]))["status"]) if recs else 0
 
     def answer(self, plan: FetchPlan, status: int | None) -> None:
@@ -281,16 +284,35 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
         state.pop(FOLLOWUPS, None)
 
 
+def note_other_run(state: dict, fail_count: int, other: bool) -> None:
+    """How many of the runs in the source's current streak of failed runs (``fail_count``) had a failure that is not a
+    401/403/404/410 (a network error, another status, a finding), kept in ``state["other_failed_runs"]`` while the streak
+    lasts, so that the floor can say whether the streak was all refusals."""
+    if fail_count <= 0:
+        state.pop(OTHER_RUNS, None)
+    elif other:
+        state[OTHER_RUNS] = min(int(state.get(OTHER_RUNS) or 0) + 1, fail_count)
+
+
 def note_floor(state: dict, status: int, fail: int, now: float) -> None:
-    """The floor (``main``'s rule, kept under the per-address rules): the source is broken. Kept in ``state["floor"]`` as
-    ``{"n", "status", "since", "at"}`` so that ``health`` can say why; ``sources review --clear`` forgets it."""
-    state[FLOOR] = {"n": fail, "status": status, "since": now, "at": now}
+    """The floor (the old rule, kept under the per-address rules): the source is broken. Kept in ``state["floor"]`` as
+    ``{"n", "status", "since", "at"}`` (plus ``"other"``, how many of those runs had a failure that is no refusal) so that
+    ``health`` can say why; ``sources review --clear`` forgets it."""
+    other = state.pop(OTHER_RUNS, None)
+    state[FLOOR] = {"n": fail, "status": status, "since": now, "at": now,
+                    **({"other": min(other, fail)} if isinstance(other, int) and not isinstance(other, bool) and other > 0 else {})}
 
 
 def floor_text(state) -> str | None:
-    """``5 consecutive 401/403/404/410 responses`` (``main``'s wording) when the floor made the source broken, else None."""
+    """When the floor made the source broken, else None: ``5 consecutive 401/403/404/410 responses`` if no run of the streak
+    had another failure, else ``5 failed runs in a row, 4 with errors other than 401/403/404/410 (the latest refusal 403)``."""
     rec = state.get(FLOOR) if isinstance(state, dict) else None
-    return f"{rec['n']} consecutive 401/403/404/410 responses" if _good_streak(rec) else None
+    if not _good_streak(rec):
+        return None
+    other = rec.get("other")
+    if not (isinstance(other, int) and not isinstance(other, bool)) or other <= 0:
+        return f"{rec['n']} consecutive 401/403/404/410 responses"
+    return f"{rec['n']} failed runs in a row, {other} with errors other than 401/403/404/410 (the latest refusal {rec['status']})"
 
 
 def followups_text(state: dict) -> str | None:
@@ -569,6 +591,7 @@ class Scheduler:
         note_followups(state, report, now, integrity=integrity)
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
+        note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)
         if addrs.all_gone():  # broken follows from the streaks alone: every address the source plans is gone
             self.ingestor.set_health(name, "broken", f"all {len(addrs.planned)} addresses answered 401/403/404/410 {BROKEN_AFTER} times in a row")
         elif (text := followups_text(state)):  # as on main: five runs in a row with a refused follow-up link
@@ -599,8 +622,13 @@ class Scheduler:
         its standing refusal counts as this run's: ``main`` would have asked it and had it refused again. These rules can
         only make a source broken sooner, never later."""
         row = self.ingestor.source(name)
-        refused = report.own_refusals + report.followup_refusals > 0 or addrs.held_back
-        return bool(row) and refused and int(row["fail_count"]) >= BROKEN_AFTER
+        return bool(row) and self._refused(report, addrs) and int(row["fail_count"]) >= BROKEN_AFTER
+
+    @staticmethod
+    def _refused(report: RunReport, addrs: Addresses) -> bool:
+        """The run had a refusal ``main`` would have counted: an answer 401/403/404/410 from a planned address or a follow-up
+        link, or an address that still waits (``main`` would have asked it and been refused again). A gone one is not one."""
+        return report.own_refusals + report.followup_refusals > 0 or addrs.held_back
 
     async def _crawl(self, src: SourceConfig, adapter, spec, state: dict, queue: list[FetchPlan], extra_hosts: set[str],
                      report: RunReport, boosted: bool, now: float, *, dry_run: bool = False, collect: list | None = None,

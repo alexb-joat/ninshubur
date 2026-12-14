@@ -248,7 +248,7 @@ def test_a_source_made_broken_by_the_floor_says_why_in_status_health_and_the_pag
     from ninshubur.webstate import build_state
     rig = Rig(home, names=["solo"])
     assert run_until_broken(rig, {"solo": MIXED["4x502-then-403"]}) == 5
-    line = "5 consecutive 401/403/404/410 responses"
+    line = "5 failed runs in a row, 4 with errors other than 401/403/404/410 (the latest refusal 403)"
     assert rig.row["health_reason"] == line
     assert json.loads(rig.row["state"])["floor"]["status"] == 403
     assert main(["status"]) == 0
