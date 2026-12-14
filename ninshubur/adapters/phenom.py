@@ -22,7 +22,7 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
-from .careers import query_string, text_param, trust_hosts
+from .careers import query_string, text_param, trust_hosts, unread_note
 
 PAGE = 100
 MAX_BYTES = 4_000_000
@@ -64,6 +64,8 @@ class Phenom:
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, self.spec.schema, now, spec=self.spec)
         res = ParseResult(projection=proj)
+        if (note := unread_note(fetched, ("totalCount",), ("jobs",))):
+            res.notes.append(note)
         host = host_of(fetched.plan.url)
         meta = src.params.get("company")
         meta = meta if isinstance(meta, dict) else {}

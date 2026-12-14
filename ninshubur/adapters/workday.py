@@ -25,7 +25,7 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
-from .careers import MAX_REQUESTS, SITE_RE, text_param, trust_hosts, workday_host_problem, workday_tenant
+from .careers import MAX_REQUESTS, SITE_RE, text_param, trust_hosts, unread_note, workday_host_problem, workday_tenant
 
 PAGE = 20
 MAX_BYTES = 1_000_000
@@ -106,6 +106,8 @@ class Workday:
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, self.spec.schema, now, spec=self.spec)
         res = ParseResult(projection=proj)
+        if (note := unread_note(fetched, ("total",), ("jobPostings",))):
+            res.notes.append(note)
         host = host_of(fetched.plan.url)
         _, _, site = fetched.plan.key.split(":")
         meta = next((b for b in self._boards(src)[0] if b["host"] == host and b["site"] == site), {})

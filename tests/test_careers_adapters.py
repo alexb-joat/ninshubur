@@ -507,3 +507,39 @@ def test_google_careers_a_page_whose_rows_are_all_the_wrong_shape_is_a_structure
     page = b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[[{\"a\":1},5,null,[]]], sideChannel: {}});</script>"
     res = a.parse(gg_src(), html_fetched(plan, page), NOW)
     assert res.items == [] and [f.code for f in res.findings] == ["structure_changed"]
+
+
+# ---------------------------------------------------------------------------------------------------- unread postings
+def _with_total(sample: str, total) -> bytes:
+    """The fixture with its total set: Workday ``total``, Eightfold ``data.count``, Phenom ``totalCount``."""
+    d = json.loads(load_sample(sample))
+    if "jobPostings" in d:
+        d["total"] = total
+    elif "jobs" in d:
+        d["totalCount"] = total
+    else:
+        d["data"]["count"] = total
+    return json.dumps(d).encode()
+
+
+_UNREAD = [("workday", wd_src, "workday/jobs.json", 6), ("eightfold", ef_src, "eightfold/search.json", 4),
+           ("phenom", ph_src, "phenom/jobs.json", 4)]
+
+
+@pytest.mark.parametrize("adapter, make_src, sample, page", _UNREAD)
+def test_a_search_with_more_postings_than_its_one_page_says_how_many_were_not_read(adapter, make_src, sample, page):
+    """One page per board or query is all these adapters ask for; a site that reports more must not look complete."""
+    a = get_adapter(adapter)
+    plan = a.plan(make_src(), {}, NOW)[0]
+    res = a.parse(make_src(), fetched(plan, _with_total(sample, page + 50)), NOW)
+    assert any(f"{page + 50} postings" in n and "50 were not read" in n for n in res.notes), res.notes
+
+
+@pytest.mark.parametrize("total", [None, "500", True, -1, 2.5, 10**12])
+@pytest.mark.parametrize("adapter, make_src, sample, page", _UNREAD)
+def test_a_total_that_is_missing_equal_or_not_a_count_adds_no_note(adapter, make_src, sample, page, total):
+    a = get_adapter(adapter)
+    plan = a.plan(make_src(), {}, NOW)[0]
+    for t in (total, page):
+        res = a.parse(make_src(), fetched(plan, _with_total(sample, t)), NOW)
+        assert not any("not read" in n for n in res.notes), (t, res.notes)

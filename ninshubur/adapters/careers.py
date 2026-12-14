@@ -95,3 +95,23 @@ def text_param(value: object, name: str, problems: list[str]) -> str:
 
 def query_string(pairs: list[tuple[str, str]]) -> str:
     return urlencode([(k, v) for k, v in pairs if v != ""])
+
+
+def unread_note(fetched, total_key: tuple[str, ...], rows_key: tuple[str, ...]) -> str | None:
+    """A note when the site's own count of postings (``total_key``, a path of keys) is larger than the rows on the one page
+    these adapters read (``rows_key``), so a cut-off list never looks complete. Only a plain whole number is a count;
+    anything else, or a body that is not JSON, gives no note (the projection reports a body it cannot read)."""
+    try:
+        data = fetched.json()
+    except (ValueError, UnicodeDecodeError):
+        return None
+    total, rows = data, data
+    for k in total_key:
+        total = total.get(k) if isinstance(total, dict) else None
+    for k in rows_key:
+        rows = rows.get(k) if isinstance(rows, dict) else None
+    if not isinstance(total, int) or isinstance(total, bool) or not 0 <= total < 10**9 or not isinstance(rows, list):
+        return None
+    if total <= len(rows):
+        return None
+    return f"the site reports {total} postings; this run read the first page of {len(rows)} and {total - len(rows)} were not read"
