@@ -294,3 +294,19 @@ def test_gold_r4_a_list_written_before_the_start_of_name_marks_still_finds_a_lon
         assert not pages.shows_forgotten_name(fg, b"<p>Maria de los Angeles Brightwater</p>")
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("text", ["https://x.example/quillfeather-labs/jobs/1", "Quillfeather Labs replied", "quillfeather"])
+def test_gold_r4_a_text_with_only_the_first_word_of_a_long_name_is_no_match_when_joined_forms_are_searched_too(home, text):
+    # the joined search set the name lengths, so the word-run search skipped the line that set its other helpers and the
+    # first text whose word starts a forgotten name (but holds no joined form of one) raised UnboundLocalError
+    assert erase.Names(["Quillfeather Works"]).in_text(text, joined=True) is False
+    conn = connect(home)
+    try:
+        erase.forget(conn, erase.find(conn, "company", "Quillfeather Works"), NOW)
+        fg = erase.Forgotten(conn)
+        assert fg.names_in(text, joined=True) is False
+        assert fg.names_in("https://x.example/quillfeather-works/jobs/1", joined=True) is True
+        assert fg.names_in("https://x.example/quillfeatherworks-group", joined=True) is True
+    finally:
+        conn.close()

@@ -140,6 +140,8 @@ def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None, prefix=N
                             return True
     leads: dict[str, bool] = {}
     seen: set[str] = set()
+    kset: set[int] | None = None
+    starts: dict = {}
     for words in split:
         for i, w in enumerate(words):
             if (hit := leads.get(w)) is None:
@@ -148,6 +150,7 @@ def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None, prefix=N
                 continue
             if ks is None:
                 ks = lens()
+            if kset is None:  # set here, not with ``ks``: the joined search above may have set ``ks`` already
                 kset, starts = set(ks), {}
             if prefix is None:
                 for k in ks:
