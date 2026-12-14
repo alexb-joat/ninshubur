@@ -28,8 +28,8 @@ TEXT_MAX = 80  # a search text or a location
 _DNS = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,23}$")
 _WORKDAY = re.compile(r"^(?P<tenant>[a-z0-9][a-z0-9-]{0,62})\.wd(?P<n>\d{1,3})\.myworkdayjobs\.com$")
 _SAFE_TEXT = re.compile(rf"^[^\x00-\x1f\x7f]{{0,{TEXT_MAX}}}$")
-SITE_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
-DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,78}[a-z0-9]$")
+SITE_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}\Z")
+DOMAIN_RE = re.compile(r"^[a-z0-9][a-z0-9.-]{1,78}[a-z0-9]\Z")
 
 
 def exact_host_problem(host: object) -> str | None:

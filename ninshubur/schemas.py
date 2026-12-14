@@ -28,6 +28,9 @@ THREE_YEARS = 3 * 365.25 * 86400
 # (omit for a top-level list; a dict at the root is treated as a single record). ``path`` on a
 # field reads a nested value. Nothing outside ``fields`` is ever read into a row.
 # ---------------------------------------------------------------------------------------------
+# A Workday posting path: /job/ then segments of URL-safe characters, none of them only dots or %2e (no "." or ".." step).
+_WD_SEG = r"(?!(?:\.|%2[eE])+(?:/|$))[A-Za-z0-9_.~%+-]+"
+_WD_PATH = rf"^/job/{_WD_SEG}(?:/{_WD_SEG})*$"
 SCHEMAS: dict[str, dict] = {
     "provider_model.v1": {
         "max_items": 200,
@@ -154,7 +157,7 @@ SCHEMAS: dict[str, dict] = {
         "required": ["title", "externalPath"],
         "fields": {
             "title": {"type": "str", "max": 200, "text": True},
-            "externalPath": {"type": "str", "max": 300, "pattern": r"^/job/[A-Za-z0-9_.~%+-]+(?:/[A-Za-z0-9_.~%+-]+)*$"},
+            "externalPath": {"type": "str", "max": 300, "pattern": _WD_PATH},
             "locationsText": {"type": "str", "max": 120, "text": True},
             "postedOn": {"type": "str", "max": 40, "pattern": r"^Posted [A-Za-z0-9+ ]{1,30}$"},
             "bulletFields": {"type": "list_str", "max": 40, "max_items": 3},

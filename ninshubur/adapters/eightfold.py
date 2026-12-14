@@ -37,13 +37,13 @@ class Eightfold:
     def source_hosts(self, src: SourceConfig) -> frozenset[str]:
         allowed, _ = trust_hosts(src)
         host = src.params.get("host")
-        return frozenset({host}) if host in allowed else frozenset()
+        return frozenset({host}) if isinstance(host, str) and host in allowed else frozenset()
 
     def _setup(self, src: SourceConfig) -> tuple[str | None, str, list[str], str, list[str]]:
         """(host or None, domain, queries, location, problems)."""
         allowed, problems = trust_hosts(src)
         host, domain = src.params.get("host"), src.params.get("domain")
-        if host not in allowed:
+        if not isinstance(host, str) or host not in allowed:
             problems.append(f"params.host {str(host)[:60]!r} is not in trust.hosts (or fails the host rule), so it is not read")
             host = None
         if not isinstance(domain, str) or not DOMAIN_RE.match(domain):
@@ -85,7 +85,7 @@ class Eightfold:
         meta = src.params.get("company")
         meta = meta if isinstance(meta, dict) else {}
         name = str(meta.get("name") or host)
-        domain = meta.get("domain")
+        domain = meta.get("domain") if isinstance(meta.get("domain"), str) else None
         entity = EntityRef(type="company", name=name, key=f"company:{domain or host}", domain=domain)
         for row in proj.rows:
             posted = row.get("postedTs")

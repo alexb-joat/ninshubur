@@ -469,3 +469,41 @@ def test_each_careers_adapter_stores_items_on_one_tick_and_nothing_new_on_the_ne
     assert second.stored == 0 and second.errors == 0 and second.refused == 0, second
     assert rows(env.conn, "SELECT uid, kind, url FROM items ORDER BY uid") == stored
     assert env.source(f"{adapter}-src")["health"] == "ok"
+
+
+# ------------------------------------------------------------------------------------ found by the independent review
+def test_a_trailing_newline_in_a_site_or_domain_is_refused():
+    wd = get_adapter("workday")
+    assert wd.plan(wd_src({"boards": [{"host": WD_HOST, "site": "Abc\n"}]}), {}, NOW) == []
+    ef = get_adapter("eightfold")
+    assert ef.plan(ef_src({**EF_PARAMS, "domain": "example.com\n"}), {}, NOW) == []
+
+
+@pytest.mark.parametrize("adapter,mk", [("eightfold", ef_src), ("phenom", ph_src)])
+@pytest.mark.parametrize("host", [["careers.example.com"], {"a": 1}, 5, None])
+def test_a_host_param_that_is_not_text_is_a_plain_refusal_not_an_exception(adapter, mk, host):
+    a = get_adapter(adapter)
+    src = mk({"host": host, "domain": "example.com"}, hosts=["careers.example.com"])
+    assert a.plan(src, {}, NOW) == [] and a.plan_problems(src) and source_hosts(a, src) == frozenset()
+
+
+@pytest.mark.parametrize("path", ["/job/../../x", "/job/./x", "/job/a/../b", "/job/%2e%2e/x", "/job/a/%2E/b", "/job/.."])
+def test_workday_a_dot_segment_in_a_path_is_dropped(path):
+    a = get_adapter("workday")
+    (plan,) = a.plan(wd_src(), {}, NOW)
+    body = json.dumps({"jobPostings": [{"title": "T", "externalPath": path}]}).encode()
+    res = a.parse(wd_src(), fetched(plan, body), NOW)
+    assert res.items == [], path
+
+
+def test_workday_a_date_far_in_the_past_is_not_a_date():
+    from ninshubur.adapters.workday import posted_day
+    assert posted_day("Posted 999 Days Ago", NOW) is None and posted_day("Posted 3 Days Ago", NOW) is not None
+
+
+def test_google_careers_a_page_whose_rows_are_all_the_wrong_shape_is_a_structure_finding():
+    a = get_adapter("google_careers")
+    (plan,) = a.plan(gg_src(), {}, NOW)
+    page = b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[[{\"a\":1},5,null,[]]], sideChannel: {}});</script>"
+    res = a.parse(gg_src(), html_fetched(plan, page), NOW)
+    assert res.items == [] and [f.code for f in res.findings] == ["structure_changed"]

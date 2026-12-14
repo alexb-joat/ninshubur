@@ -99,6 +99,8 @@ class GoogleCareers:
             proj.findings.append(Finding("high", "structure_changed", why))
             return ParseResult(projection=proj)
         proj = project(rows, get_schema(self.spec.schema), now, allowlisted_hosts=(HOST,))
+        if rows and not proj.rows and proj.dropped_rows == len(rows) and not proj.findings:
+            proj.findings.append(Finding("high", "structure_changed", "no row had the expected shape"))
         res = ParseResult(projection=proj)
         entity = EntityRef(type="company", name="Google", key="company:google.com", domain="google.com")
         for row in proj.rows:

@@ -30,7 +30,7 @@ from .careers import MAX_REQUESTS, SITE_RE, text_param, trust_hosts, workday_hos
 PAGE = 20
 MAX_BYTES = 1_000_000
 _AGO = re.compile(r"^Posted (\d{1,3}) Days? Ago$")
-_REQ = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+_REQ = re.compile(r"^[A-Za-z0-9_-]{1,40}\Z")
 
 
 def posted_day(text: str | None, now: float) -> float | None:
@@ -43,7 +43,8 @@ def posted_day(text: str | None, now: float) -> float | None:
     if text == "Posted Yesterday":
         return (today - timedelta(days=1)).timestamp()
     m = _AGO.match(text)
-    return (today - timedelta(days=int(m.group(1)))).timestamp() if m else None
+    ts = (today - timedelta(days=int(m.group(1)))).timestamp() if m else None
+    return ts if ts is not None and int(m.group(1)) <= 30 else None  # Workday says "30+" beyond a month
 
 
 @register
@@ -83,7 +84,7 @@ class Workday:
             elif any(x["host"] == host and x["site"] == site for x in boards):
                 continue
             else:
-                boards.append({"host": host, "site": site, "name": b.get("name"), "domain": b.get("domain")})
+                boards.append({"host": host, "site": site, "name": b.get("name"), "domain": b.get("domain") if isinstance(b.get("domain"), str) else None})
         return boards, problems
 
     def plan_problems(self, src: SourceConfig) -> list[str]:
