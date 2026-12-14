@@ -22,15 +22,21 @@ def test_unreleased_uses_only_standard_headings():
         assert (unreleased.unknown, unreleased.loose) == ([], 0)
 
 
-def test_0_3_1_needed_a_minor():
-    """0.3.1 shipped as a patch with Added and Changed entries: the case this check exists for."""
+def test_before_1_0_added_and_changed_ship_as_a_patch():
+    """0.3.1 shipped as a patch with Added and Changed entries; since 14 Dec 2026 that is the rule before 1.0."""
     _, want, _ = rg.judge(sections()["0.3.1"], (0, 3, 0), (0, 3, 1), [], need_grade_line=False)
-    assert want == "minor"
+    assert want == "patch"
 
 
-def test_before_1_0_a_breaking_change_bumps_the_middle_number():
-    s = rg.parse_changelog("## 0.4.0 - 2026-12-04\n\nMinor: renames a flag.\n\n### Breaking\n\n- `--x` is `--y`\n")["0.4.0"]
-    assert rg.judge(s, (0, 3, 1), (0, 4, 0), [])[0] == []
+def test_before_1_0_the_middle_number_needs_a_named_milestone():
+    def judge(first: str, heading: str) -> list[str]:
+        s = rg.parse_changelog(f"## 0.4.0 - 2026-12-14\n\n{first}\n\n### {heading}\n\n- x\n")["0.4.0"]
+        return rg.judge(s, (0, 3, 1), (0, 4, 0), [])[0]
+
+    assert any("name the milestone" in p for p in judge("Minor: adds x.", "Added"))
+    assert judge("Minor (milestone: Recipes): adds x.", "Added") == []
+    assert any("Breaking entry before 1.0" in p for p in judge("Minor: renames a flag.", "Breaking"))
+    assert judge("Minor (milestone: Recipes): renames a flag.", "Breaking") == []
 
 
 def test_the_release_build_runs_the_grade_check_with_the_tags_it_needs():
