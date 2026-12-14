@@ -160,6 +160,24 @@ SCHEMAS: dict[str, dict] = {
             "bulletFields": {"type": "list_str", "max": 40, "max_items": 3},
         },
     },
+    # An Eightfold careers site's position search (`/api/pcsx/search`, adapter eightfold): `data.positions` of one page.
+    # `postedTs` is epoch seconds. The position link is a path on the site's own host, so only that shape is kept.
+    # Scores, facets and filter definitions in the answer are not declared, so never stored.
+    "eightfold_positions.v1": {
+        "root": "data.positions",
+        "max_items": 100,
+        "required": ["id", "name", "positionUrl"],
+        "fields": {
+            "id": {"type": "str", "max": 20, "pattern": r"^[0-9]{1,20}$"},
+            "name": {"type": "str", "max": 200, "text": True},
+            "locations": {"type": "list_str", "max": 120, "max_items": 10},
+            "postedTs": {"type": "datetime"},
+            "positionUrl": {"type": "str", "max": 80, "pattern": r"^/careers/job/[0-9]{1,20}$"},
+            "department": {"type": "str", "max": 120, "text": True},
+            "displayJobId": {"type": "str", "max": 40, "pattern": r"^[A-Za-z0-9_-]{1,40}$"},
+            "workLocationOption": {"type": "str", "max": 20, "pattern": r"^[A-Za-z_-]{1,20}$"},
+        },
+    },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it
     # goes through the same projection: only these three fields are read and the reason is taint-scanned.
     "llm_qualify.v1": {

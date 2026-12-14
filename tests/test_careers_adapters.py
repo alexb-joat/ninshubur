@@ -15,6 +15,7 @@ from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter, source_host
 from ninshubur.config import SourceConfig, load_config
 from ninshubur.db import connect
 from ninshubur.fetch import Fetcher
+from ninshubur.policy import host_of
 from tests.conftest import NOW, Seen, load_sample, make_transport, public_resolver, trust
 
 
@@ -140,3 +141,85 @@ def test_workday_is_post_only_and_a_get_with_a_body_is_refused(home, policy):
     both = dataclasses.replace(a.spec, methods=frozenset({"GET", "POST"}))  # even where GET is allowed, a body on it is not
     assert asyncio.run(f.fetch(body_on_get, src, both, extra_hosts=hosts)).error == "refused:body_on_get"
     assert seen.calls == []
+
+
+# ---------------------------------------------------------------------------------------------------- eightfold
+EF_HOST = "careers.example.com"
+EF_PARAMS = {"host": EF_HOST, "domain": "example.com", "query": "software engineer", "location": "Serbia",
+             "company": {"name": "Example Corp", "domain": "example.com"}}
+ROBOTS_ALLOW = {"body": "User-agent: *\nAllow: /\n", "headers": {"Content-Type": "text/plain"}}
+
+
+def ef_src(params: dict | None = None, hosts: list[str] | None = None) -> SourceConfig:
+    return src_for("eightfold", "eightfold_positions.v1", params if params is not None else EF_PARAMS, [EF_HOST] if hosts is None else hosts)
+
+
+def test_eightfold_turns_its_fixture_into_hiring_items():
+    a = get_adapter("eightfold")
+    (plan,) = a.plan(ef_src(), {}, NOW)
+    assert plan.method == "GET" and plan.body is None
+    assert plan.url == f"https://{EF_HOST}/api/pcsx/search?domain=example.com&query=software+engineer&location=Serbia&start=0"
+    res = a.parse(ef_src(), fetched(plan, load_sample("eightfold/search.json")), NOW)
+    assert [i.title for i in res.items] == ["Software Engineer II, Platform", "Applied Scientist (student)", "Program Manager"]
+    assert all(i.kind == "hiring" and i.url.startswith(f"https://{EF_HOST}/careers/job/") for i in res.items)
+    first = res.items[0]
+    assert first.url == f"https://{EF_HOST}/careers/job/1000000000001" and first.attrs["job_id"] == "300001"
+    assert first.attrs["location"] == "Serbia, Multiple Locations; Ireland, Dublin" and first.attrs["department"] == "Engineering"
+    assert first.published_at == 1796653968 and first.entities[0].key == "company:example.com"
+    assert res.items[2].published_at is None and res.items[2].attrs["location"] is None  # "soon" is not a date; no guess
+    assert res.projection.dropped_rows == 1  # a position link on another site
+    assert "RECRUITER-MARKER" not in json.dumps([i.__dict__ for i in res.items], default=str)
+
+
+@pytest.mark.parametrize("host", [
+    "https://careers.example.com", "careers.example.com:8443", "user@careers.example.com", "*.example.com", "Careers.Example.com",
+    "careers.example.com.", "10.0.0.5", "[::1]", "localhost", "careers.example.com/api", "xn--e1afmkfd.example.com", "",
+])
+def test_eightfold_refuses_a_host_that_is_not_a_plain_exact_name(host):
+    a = get_adapter("eightfold")
+    src = ef_src({**EF_PARAMS, "host": host}, hosts=[host])
+    assert a.plan(src, {}, NOW) == [] and a.plan_problems(src)
+    assert source_hosts(a, src) == frozenset()
+
+
+def test_eightfold_reads_only_a_host_the_trust_block_lists():
+    a = get_adapter("eightfold")
+    assert a.plan(ef_src(hosts=["other.example.com"]), {}, NOW) == []
+    assert a.plan(ef_src(hosts=[]), {}, NOW) == []
+    src = SourceConfig(name="x", adapter="eightfold", params=EF_PARAMS, trust=trust(1, "eightfold_positions.v1"))  # no trust.hosts at all
+    assert a.plan(src, {}, NOW) == [] and any("trust.hosts is missing" in p for p in a.plan_problems(src))
+    # the path is the adapter's, whatever the params say
+    assert all(host_of(p.url) == EF_HOST and p.url.split("?")[0].endswith("/api/pcsx/search") for p in a.plan(ef_src(), {}, NOW))
+
+
+def test_eightfold_one_query_by_default_and_never_more_than_five():
+    a = get_adapter("eightfold")
+    assert len(a.plan(ef_src(), {}, NOW)) == 1
+    assert len(a.plan(ef_src({**EF_PARAMS, "queries": ["a", "b", "c"]}), {}, NOW)) == 3
+    many = a.plan(ef_src({**EF_PARAMS, "queries": [f"q{i}" for i in range(9)]}), {}, NOW)
+    assert len(many) == 5 and all("start=0" in p.url and "page" not in p.url for p in many)
+    # query text is encoded, so it cannot add a parameter or change the path
+    (p,) = a.plan(ef_src({**EF_PARAMS, "query": "x&start=50#/../y"}), {}, NOW)
+    assert p.url.count("start=") == 1 and "start=0" in p.url and p.url.split("?")[0].endswith("/api/pcsx/search")
+    assert a.plan(ef_src({**EF_PARAMS, "query": "line\nbreak"}), {}, NOW) == []
+
+
+def _env_source(home, adapter: str, schema: str, params: dict, hosts: list[str]):
+    from tests.conftest import write_config
+    write_config(home, {f"{adapter}-src": {"adapter": adapter, "params": params, "trust": trust(1, schema, hosts=hosts)}})
+
+
+def test_eightfold_a_429_leaves_no_items_and_is_recorded_without_a_retry(home):
+    from tests.conftest import Env
+    _env_source(home, "eightfold", "eightfold_positions.v1", EF_PARAMS, [EF_HOST])
+    routes = {(EF_HOST, "/robots.txt"): ROBOTS_ALLOW,
+              (EF_HOST, "/api/pcsx/search"): {"status": 429, "body": {"error": "slow down"}, "headers": {"Retry-After": "120"}}}
+    env = Env(home, routes)
+    (report,) = env.run_once()
+    assert report.fetched == 1 and report.errors == 1 and report.stored == 0
+    assert [c for c in env.seen.calls if c[1] == "/api/pcsx/search"] == [(EF_HOST, "/api/pcsx/search", "GET", False)]  # one request
+    from ninshubur.db import rows
+    assert rows(env.conn, "SELECT * FROM items") == []
+    from ninshubur.logs import read_jsonl
+    log = [r for r in read_jsonl(home / "logs" / "fetch.jsonl") if r.get("url", "").startswith(f"https://{EF_HOST}/api")]
+    assert log and log[-1]["status"] == 429  # the fetcher's own log carries it

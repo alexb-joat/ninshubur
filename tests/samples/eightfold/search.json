@@ -1,0 +1,16 @@
+{
+  "status": 200,
+  "error": {"message": "", "body": ""},
+  "data": {
+    "positions": [
+      {"id": "1000000000001", "displayJobId": "300001", "name": "Software Engineer II, Platform", "locations": ["Serbia, Multiple Locations", "Ireland, Dublin"], "postedTs": 1796653968, "solrScore": 12.5, "department": "Engineering", "workLocationOption": "onsite", "positionUrl": "/careers/job/1000000000001", "recruiterNote": "RECRUITER-MARKER"},
+      {"id": "1000000000002", "displayJobId": "300002", "name": "Applied Scientist (student)", "locations": ["Serbia, Belgrade"], "postedTs": 1796000000, "department": "Research", "workLocationOption": "hybrid", "positionUrl": "/careers/job/1000000000002"},
+      {"id": "1000000000003", "name": "Program Manager", "locations": [], "postedTs": "soon", "positionUrl": "/careers/job/1000000000003"},
+      {"id": "1000000000004", "name": "Link to another site", "locations": ["Remote"], "postedTs": 1796000000, "positionUrl": "https://elsewhere.example/careers/job/1000000000004"}
+    ],
+    "count": 4,
+    "sortBy": "distance",
+    "filterDef": {"facets": {}, "smartFilters": []}
+  },
+  "metadata": null
+}

@@ -215,6 +215,7 @@ PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "ant
 # Adapters whose hosts come from the source's reviewed trust block (careers sites) need that block to plan anything:
 # name -> (params, trust.hosts). Hosts are the ones each platform's rule allows.
 CAREERS_PLAN = {
+    "eightfold": ({"host": "careers.example.com", "domain": "example.com", "query": "engineer"}, ["careers.example.com"]),
     "workday": ({"boards": [{"host": "acme.wd5.myworkdayjobs.com", "site": "AcmeCareers"}]}, ["acme.wd5.myworkdayjobs.com"]),
 }
 
