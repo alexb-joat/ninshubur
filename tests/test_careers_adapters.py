@@ -428,3 +428,44 @@ def test_microsoft_plan_url_is_allowed_by_its_recorded_robots_file():
                  hosts=["apply.careers.microsoft.com"])
     (plan,) = a.plan(src, {}, NOW)
     assert RobotsCache.evaluate(sample("apply.careers.microsoft.com"), 200, plan.url)[0], plan.url
+
+
+# ------------------------------------------------------------------------------------ end to end, through the Scheduler
+HTML_CT = {"Content-Type": "text/html; charset=utf-8"}
+E2E = {
+    # adapter: (schema, content type, params, trust.hosts, host, api path, fixture, content-type header, items stored)
+    "workday": ("workday_postings.v1", "application/json", WD_PARAMS, [WD_HOST], WD_HOST, "/wday/cxs/acme/AcmeCareers/jobs",
+                "workday/jobs.json", {}, 5),
+    "eightfold": ("eightfold_positions.v1", "application/json", EF_PARAMS, [EF_HOST], EF_HOST, "/api/pcsx/search",
+                  "eightfold/search.json", {}, 3),
+    "phenom": ("phenom_jobs.v1", "application/json", PH_PARAMS, [PH_HOST], PH_HOST, "/api/jobs", "phenom/jobs.json", {}, 3),
+    "atlassian": ("atlassian_listings.v1", "application/json", {}, None, "www.atlassian.com", "/endpoint/careers/listings",
+                  "atlassian/listings.json", {}, 3),
+    "google_careers": ("google_careers.v1", "text/html", GG_PARAMS, None, "www.google.com",
+                       "/about/careers/applications/jobs/results/", "google_careers/results.html", HTML_CT, 3),
+}
+
+
+@pytest.mark.parametrize("adapter", sorted(E2E))
+def test_each_careers_adapter_stores_items_on_one_tick_and_nothing_new_on_the_next(home, adapter):
+    from ninshubur.db import rows
+    from tests.conftest import Env, write_config
+    schema, ct, params, hosts, host, path, fixture, headers, expected = E2E[adapter]
+    t = trust(1, schema, ct)
+    if hosts is not None:
+        t["hosts"] = hosts
+    write_config(home, {f"{adapter}-src": {"adapter": adapter, "params": params, "trust": t}})
+    routes = {(host, "/robots.txt"): ROBOTS_ALLOW, (host, path): {"body": load_sample(fixture), "headers": headers}}
+    env = Env(home, routes)
+    (first,) = env.run_once()
+    assert first.fetched == 1 and first.refused == 0 and first.errors == 0, first
+    assert first.stored == expected
+    stored = rows(env.conn, "SELECT uid, kind, url FROM items ORDER BY uid")
+    assert len(stored) == expected and {r["kind"] for r in stored} == {"hiring"}
+    assert [c for c in env.seen.calls if c[1] == path][0][2] == ("POST" if adapter == "workday" else "GET")
+    assert sum(1 for c in env.seen.calls if c[1] == path) == 1  # one request for the run, no paging
+    env.clock.advance(2 * 86400)
+    (second,) = env.run_once(force=True)
+    assert second.stored == 0 and second.errors == 0 and second.refused == 0, second
+    assert rows(env.conn, "SELECT uid, kind, url FROM items ORDER BY uid") == stored
+    assert env.source(f"{adapter}-src")["health"] == "ok"
