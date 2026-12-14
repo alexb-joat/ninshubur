@@ -289,3 +289,53 @@ def test_phenom_a_crawl_delay_of_five_seconds_is_kept(home, policy):
     second = asyncio.run(f.fetch(plan, src, spec, extra_hosts=hosts, unconditional=True))
     assert second.status == 200 and clock.t - before >= 5.0 - 1e-6  # the fake clock was slept forward by the delay
     assert max(clock.sleeps) == pytest.approx(5.0, abs=0.01), clock.sleeps
+
+
+# ---------------------------------------------------------------------------------------------------- atlassian
+def at_src() -> SourceConfig:
+    return src_for("atlassian", "atlassian_listings.v1", {})
+
+
+def test_atlassian_turns_its_fixture_into_hiring_items():
+    a = get_adapter("atlassian")
+    (plan,) = a.plan(at_src(), {}, NOW)
+    assert plan.url == "https://www.atlassian.com/endpoint/careers/listings" and plan.method == "GET" and plan.max_bytes < 8_000_000
+    res = a.parse(at_src(), fetched(plan, load_sample("atlassian/listings.json")), NOW)
+    assert [i.title for i in res.items] == ["Backend Engineer, Platform", "Support Engineer", "Product Designer"]
+    assert all(i.kind == "hiring" and i.url == f"https://www.atlassian.com/company/careers/details/{i.attrs['job_id']}" for i in res.items)
+    first = res.items[0]
+    assert first.attrs["location"] == "Remote - Serbia; Remote - Poland" and first.attrs["department"] == "Engineering"
+    assert first.text.startswith("Working here Build services & tools.") and "<" not in first.text
+    assert first.published_at is None and first.dates == []  # no posting date in the listing, so none is made up
+    assert res.items[2].attrs["location"] is None
+    assert res.projection.dropped_rows == 1  # the role without an id
+    dump = json.dumps([i.__dict__ for i in res.items], default=str)
+    assert "RESPONSIBILITIES-MARKER" not in dump and "QUALIFICATIONS-MARKER" not in dump and "ats.example.org" not in dump
+
+
+def test_atlassian_host_and_path_are_fixed_whatever_the_params_say():
+    a = get_adapter("atlassian")
+    src = src_for("atlassian", "atlassian_listings.v1", {"host": "evil.example", "url": "https://evil.example/x", "path": "/x"},
+                  hosts=["evil.example"])
+    assert [p.url for p in a.plan(src, {}, NOW)] == ["https://www.atlassian.com/endpoint/careers/listings"]
+    assert a.spec.hosts == frozenset({"www.atlassian.com"}) and not hasattr(a, "source_hosts")
+
+
+def test_atlassian_rows_beyond_the_cap_are_dropped_and_counted():
+    a = get_adapter("atlassian")
+    (plan,) = a.plan(at_src(), {}, NOW)
+    cap = 400
+    body = json.dumps([{"id": i, "title": f"Role {i}", "locations": ["Remote"], "category": "Eng"} for i in range(1, cap + 38)]).encode()
+    res = a.parse(at_src(), fetched(plan, body), NOW)
+    assert len(res.items) == cap and res.items[-1].title == f"Role {cap}"
+    assert res.notes == [f"the listing has {cap + 37} roles; the first {cap} were read and 37 were not (the schema's cap)"]
+    assert not any(f.code == "too_many_items" for f in res.findings)
+    exact = json.dumps([{"id": i, "title": f"Role {i}"} for i in range(1, cap + 1)]).encode()
+    assert len(a.parse(at_src(), fetched(plan, exact), NOW).items) == cap
+
+
+def test_atlassian_something_that_is_not_json_is_a_structure_finding_and_no_items():
+    a = get_adapter("atlassian")
+    (plan,) = a.plan(at_src(), {}, NOW)
+    res = a.parse(at_src(), fetched(plan, b"<html>maintenance</html>"), NOW)
+    assert res.items == [] and [f.code for f in res.findings] == ["not_json"]

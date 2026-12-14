@@ -194,6 +194,22 @@ SCHEMAS: dict[str, dict] = {
             "description": {"type": "str", "max": 2000, "text": True, "path": "data.description"},
         },
     },
+    # Atlassian's careers listings (`/endpoint/careers/listings`, adapter atlassian): one top-level list of every open role
+    # (202 on 13 Dec 2026), so the cap sits well above it; the adapter hands over at most `max_items` and says how many it left.
+    # The listing gives no posted date, only an update time, which is not declared. `overview` is HTML, reduced to text and cut
+    # at 2000 characters. Responsibilities, qualifications (pay text included), the portal block and the apply link are not
+    # declared, so never stored.
+    "atlassian_listings.v1": {
+        "max_items": 400,
+        "required": ["id", "title"],
+        "fields": {
+            "id": {"type": "int", "min": 1, "max": 10**9, "whole": True},
+            "title": {"type": "str", "max": 200, "text": True},
+            "locations": {"type": "list_str", "max": 120, "max_items": 10},
+            "category": {"type": "str", "max": 80, "text": True},
+            "overview": {"type": "str", "max": 2000, "text": True},
+        },
+    },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it
     # goes through the same projection: only these three fields are read and the reason is taint-scanned.
     "llm_qualify.v1": {

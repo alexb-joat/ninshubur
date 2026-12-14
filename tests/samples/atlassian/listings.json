@@ -1,0 +1,6 @@
+[
+  {"portalJobPost": {"portalId": 1, "portalUrl": "https://ats.example.org/jobs/9001", "id": 9001, "updatedDate": "2026-12-14 07:12 AM"}, "id": 9001, "portalId": 1, "title": "Backend Engineer, Platform", "locations": ["Remote - Serbia", "Remote - Poland"], "category": "Engineering", "overview": "<p><strong>Working here</strong></p><p>Build services &amp; tools.</p><ul><li>Python</li></ul>", "responsibilities": "<p>RESPONSIBILITIES-MARKER</p>", "qualifications": "<p>QUALIFICATIONS-MARKER, pay range 100</p>", "applyUrl": "https://ats.example.org/jobs/9001"},
+  {"portalJobPost": {"portalId": 1, "id": 9002}, "id": 9002, "portalId": 1, "title": "Support Engineer", "locations": ["Sydney - Australia"], "category": "Customer Support", "overview": "<p>Help customers.</p>", "applyUrl": "https://ats.example.org/jobs/9002"},
+  {"id": 9003, "title": "Product Designer", "locations": [], "category": "Design"},
+  {"title": "A role without an id", "locations": ["Nowhere"], "category": "Design"}
+]
