@@ -34,7 +34,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import lockfile
-from ..erase import person_norm
+from ..erase import Names, person_norm
 
 PAIRS_VERSION = 1
 GOLD, PAGES, PAIRS, LOCK = "gold", "pages", "pairs.jsonl", ".lock"
@@ -381,12 +381,6 @@ def visible_texts(body: bytes) -> list[str]:
             " ".join(html.unescape(_TAG.sub("", _BLOCK.sub(" ", raw))).split())]
 
 
-def shows(rx: re.Pattern[str], body: bytes) -> bool:
-    """Whether the name pattern matches the page's raw text or either reading of its visible text."""
-    raw = body.decode("utf-8", errors="replace")
-    return bool(rx.search(raw)) or any(rx.search(t) for t in visible_texts(body))
-
-
 def name_check_texts(body: bytes) -> list[str]:
     """What the forgotten-name check reads: the raw text with its entities decoded and spaces collapsed (tags, attribute
     values and addresses included, as ``forget`` reads the raw text, so a name only in a ``title`` or ``alt`` attribute or
@@ -418,7 +412,8 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
 def slug_re(names: list[str]) -> re.Pattern[str] | None:
     """A name as an address or a value writes it: its words in order, joined by anything that is not a letter or digit, or
     by nothing ("Quillfeather Works" matches quillfeather-works, quillfeather_works and QuillfeatherWorks, not
-    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._name_re`` leaves them out."""
+    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._name_re`` leaves them out. Used to
+    list your own files that show a name (``erase.exported_mentions``); gold itself is searched by ``erase.Names``."""
     alts = set()
     for n in names:
         words = re.findall(r"[^\W_]+", str(n).strip())
@@ -447,12 +442,12 @@ class CheckTooLarge(Exception):
 
 # ------------------------------------------------------------------------------------------------------ forget, retention
 
-def count_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tuple[str, ...] = ()) -> dict[str, int]:
+def count_showing(home: Path, names: list[str] | tuple[str, ...]) -> dict[str, int]:
     """For the preview: what ``remove_showing`` would delete and mark now, counted by the same code without the lock or any
     change (``pages`` and ``pairs``; ``unreadable``: files it could not read)."""
     done = {"pages": 0, "pairs": 0, "unreadable": 0}
-    if rx is not None:
-        _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, [], {}, apply=False)
+    if found := Names(names):
+        _remove_showing_locked(home, found, done, [], {}, apply=False)
     return done
 
 
@@ -476,12 +471,14 @@ def _remove(run: Path, gone: list[Path], by: str) -> int:
     return n
 
 
-def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tuple[str, ...] = (),
-                   unreadable: list[str] | None = None, pairs_not_read: list[tuple[str, list[int] | None]] | None = None,
-                   ) -> dict[str, int]:
-    """``forget``: delete every saved page that shows the name and mark its pair lines removed by forget. A pair line whose
-    address or API values name it (a job board's address holds the company as a slug: ``slug_re(names)``) is marked too,
-    with or without a page, and its page is deleted with it. The gold lock is held from listing the pages until the marks
+def remove_showing(home: Path, names: list[str] | tuple[str, ...], unreadable: list[str] | None = None,
+                   pairs_not_read: list[tuple[str, list[int] | None]] | None = None) -> dict[str, int]:
+    """``forget``: delete every saved page that shows one of ``names`` (the list already widened, ``Target.wide``) and mark
+    its pair lines removed by forget. A page shows a name when ``gold build`` would withhold it for that name: the same
+    words of the same texts, searched the same way (``erase.Names``, ``name_check_texts``). A pair line whose address or
+    API values name it, as a run of words or with some of them written together (a job board's address holds the company
+    as a slug: quillfeather-works, quillfeatherworks-group) is marked too, with or without a page, and its page is deleted
+    with it; ``gold build`` does not ask for such a record. The gold lock is held from listing the pages until the marks
     are written, so a ``gold build`` that checked a page before the name was listed has saved it and written its line
     before the pages are listed here. A page that can't be read can't be judged: it stays and is counted as
     ``unreadable``; a folder that can't be listed is counted as ``unreadable_folders`` and put on ``unreadable``. A pairs
@@ -491,13 +488,13 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tu
     or marked, ``locked_out`` is 1 (also when no page is saved yet: the holder may be a build about to save one) and every
     saved file is counted as ``busy`` (not checked; it may show the name)."""
     done = {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0, "pairs_unreadable": 0}
-    if rx is None:
+    if not (found := Names(names)):
         return done
     folders: list[str] = []
     problems: dict[str, list[int] | None] = {}
     try:
         with locked(home, renew_s=RENEW_S):
-            _remove_showing_locked(home, rx, slug_re(list(names)) or rx, done, folders, problems)
+            _remove_showing_locked(home, found, done, folders, problems)
     except Busy:                # can't be done now: nothing is deleted or marked, and the person is told (``forget`` exits 1)
         done["locked_out"] = 1
         done["busy"] = sum(len(page_files(run)) for run in runs(home)) + len(disagreement_files(home))
@@ -511,17 +508,17 @@ def remove_showing(home: Path, rx: re.Pattern[str] | None, names: list[str] | tu
     return done
 
 
-def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[str], done: dict[str, int],
-                           folders: list[str], problems: dict[str, list[int] | None], *, apply: bool = True) -> None:
-    """Find, and with ``apply`` delete and mark, what ``forget`` removes: pages that show the name (``rx``), pair lines that
-    name it by address or value (``line_rx``) or name a page that goes, and disagreements files that show it."""
+def _remove_showing_locked(home: Path, names: Names, done: dict[str, int], folders: list[str],
+                           problems: dict[str, list[int] | None], *, apply: bool = True) -> None:
+    """Find, and with ``apply`` delete and mark, what ``forget`` removes: pages that show a name, pair lines that name it by
+    address or value or name a page that goes, and disagreements files that show it."""
     for run in runs(home, folders):
         gone: list[Path] = []
         for p in page_files(run, folders):
             try:
                 if p.stat().st_size > _PAGE_MAX_READ:
                     done["unreadable"] += 1
-                elif shows(rx, p.read_bytes()):
+                elif names.in_text(*name_check_texts(p.read_bytes())):
                     gone.append(p)
             except OSError:
                 done["unreadable"] += 1
@@ -530,7 +527,7 @@ def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[
             problems[str(Path(run) / PAIRS)] = None if read is None else read[1]
         lines = read[0] if read is not None else []
         pairs = [r for r in lines if isinstance(r, dict) and r.get("removed") != "forget"]
-        named = {id(r) for r in pairs if line_rx.search(_line_text(r))}
+        named = {id(r) for r in pairs if names.in_text(_line_text(r), joined=True)}
         shown = {_sha_of(p) for p in gone}
         by_line = {r["sha256"] for r in pairs if id(r) in named and r.get("sha256")} - shown
         gone += [p for p in (snapshot_path(run, s) for s in sorted(by_line)) if p.is_file() and not p.is_symlink()]
@@ -549,7 +546,7 @@ def _remove_showing_locked(home: Path, rx: re.Pattern[str], line_rx: re.Pattern[
         try:
             if p.stat().st_size > _PAGE_MAX_READ:
                 done["unreadable"] += 1
-            elif shows(rx, data := p.read_bytes()) or line_rx.search(data.decode("utf-8", errors="replace")):
+            elif names.in_text(*name_check_texts(p.read_bytes()), joined=True):
                 if apply:
                     p.unlink()
                 done["pages"] += 1

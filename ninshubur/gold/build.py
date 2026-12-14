@@ -227,8 +227,9 @@ def record_text(r: A.Record) -> str:
 
 def names_forgotten(fg: Forgotten, r: A.Record) -> bool:
     """True when the record's address or one of its API values names someone on the forgotten list: a forgotten name as a
-    run of words (Quillfeather Works, quillfeather-works) or as one word (quillfeatherworks), the matches ``forget`` makes
-    in a pair line (``pages.slug_re``) and in text (``erase.match_names``). Such a record is never asked for."""
+    run of words (Quillfeather Works, quillfeather-works, obrien-works) or with some of its words written together
+    (quillfeatherworks, quillfeatherworks-group), the match ``forget`` makes in a pair line (``erase.Names``, the same
+    search). Such a record is never asked for."""
     return fg.names_in(record_text(r), joined=True)
 
 

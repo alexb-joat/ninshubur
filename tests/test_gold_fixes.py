@@ -55,7 +55,7 @@ def test_gold_the_sweep_and_forget_reach_pages_under_a_folder_named_pages_made_b
     assert len(list((out / "pages").iterdir())) == 2
     assert pages.sweep(home, 90, NOW) == 1
     assert pair_lines(out)["2001.00002"]["removed"] == "retention"
-    assert pages.remove_showing(home, erase._name_re([NAME])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0,
+    assert pages.remove_showing(home, [NAME]) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0, "unreadable_folders": 0, "locked_out": 0,
                                                                      "pairs_unreadable": 0}
     assert list((out / "pages").iterdir()) == [] and pair_lines(out)["2001.00001"]["removed"] == "forget"
     assert (out / "pairs.jsonl").exists()                                       # the run's own file is never taken for a page
@@ -75,7 +75,7 @@ def test_gold_the_sweep_and_forget_reach_every_regular_file_under_any_pages_fold
     for p in (left_by_a_kill, old):
         os.utime(p, (NOW - 200 * DAY, NOW - 200 * DAY))
     os.utime(named, (NOW, NOW))
-    assert pages.remove_showing(home, erase._name_re([NAME]))["pages"] == 1 and not named.exists()
+    assert pages.remove_showing(home, [NAME])["pages"] == 1 and not named.exists()
     assert pages.sweep(home, 90, NOW) == 2
     assert not left_by_a_kill.exists() and not old.exists() and (out / "pairs.jsonl").exists()
 
@@ -87,7 +87,7 @@ def test_gold_a_link_inside_a_pages_folder_is_never_followed_or_removed(home, tm
     outside.write_text(NAME)
     (out / "pages").mkdir(exist_ok=True)
     (out / "pages" / "link.html").symlink_to(outside)
-    assert pages.remove_showing(home, erase._name_re([NAME]))["pages"] == 0 and outside.exists()
+    assert pages.remove_showing(home, [NAME])["pages"] == 0 and outside.exists()
     assert pages.sweep(home, 0, NOW + 400 * DAY) == 0 and outside.exists()
 
 
@@ -220,17 +220,17 @@ def test_gold_the_lock_is_one_file_in_the_gold_folder_released_after_each_write_
             with pages.locked(home, wait_s=0.1):
                 pass
         # forget meeting a held lock deletes and marks nothing, and says the page was not checked
-        done = pages.remove_showing(home, erase._name_re([NAME]))
+        done = pages.remove_showing(home, [NAME])
         assert done["busy"] == 1 and done["pages"] == 0 and len(pages.page_files(out)) == 1
     assert not lock.exists()
-    assert pages.remove_showing(home, erase._name_re([NAME]))["pages"] == 1     # and once it is let go, forget reaches the page
+    assert pages.remove_showing(home, [NAME])["pages"] == 1     # and once it is let go, forget reaches the page
 
 
 def test_gold_forget_meeting_a_held_lock_changes_nothing_and_counts_the_page_as_not_checked(home, monkeypatch):
     out = seed(home, {"2001.00001": f"<html>{NAME}</html>"})
     monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
     with pages.locked(home):
-        done = pages.remove_showing(home, erase._name_re([NAME]))
+        done = pages.remove_showing(home, [NAME])
         with pytest.raises(pages.Busy):          # the sweep says so (F7): its callers print it and don't stamp it as made
             pages.sweep(home, 0, NOW + 400 * DAY)
     assert done == {"pages": 0, "pairs": 0, "unreadable": 0, "busy": 1, "unreadable_folders": 0, "locked_out": 1,
@@ -252,7 +252,7 @@ def test_gold_a_line_removed_by_forget_names_nothing_that_was_forgotten_and_the_
     r = board_record()
     sha = pages.store(out, f"<html><h1>{COMPANY}</h1></html>".encode())
     pages.write_pairs(out / "pairs.jsonl", [B._pair(r, status=200, final_url=BOARD_URL, sha256=sha, fetched_at=pages.iso(NOW))])
-    assert pages.remove_showing(home, erase._name_re([COMPANY])) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0,
+    assert pages.remove_showing(home, [COMPANY]) == {"pages": 1, "pairs": 1, "unreadable": 0, "busy": 0,
                                                                      "unreadable_folders": 0, "locked_out": 0,
                                                                      "pairs_unreadable": 0}
     text = (out / "pairs.jsonl").read_text()

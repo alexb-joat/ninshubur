@@ -130,7 +130,7 @@ def test_gold_forget_lists_the_pages_only_once_it_holds_the_gold_lock(home, monk
     seen = []
     real = pages.page_files
     monkeypatch.setattr(pages, "page_files", lambda run, *a: seen.append(lock.exists()) or real(run, *a))
-    done = pages.remove_showing(home, erase._name_re([NAME]))
+    done = pages.remove_showing(home, [NAME])
     assert done["pages"] == 1 and seen and all(seen)
 
 
@@ -138,7 +138,7 @@ def test_gold_forget_and_the_sweep_never_wait_for_a_running_build(home, monkeypa
     out = seed(home, {"2001.00001": f"<html>{NAME}</html>", "2001.00002": "<html>old</html>"}, age_days=120)
     (out / ".build.lock").write_text(f"pid {os.getpid()}\n")       # a live build holds the folder
     monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
-    assert pages.remove_showing(home, erase._name_re([NAME]))["pages"] == 1
+    assert pages.remove_showing(home, [NAME])["pages"] == 1
     assert pages.sweep(home, 90, NOW) == 1
 
 
@@ -163,7 +163,7 @@ def test_gold_forget_counts_pages_behind_a_busy_lock_apart_from_unreadable_ones(
     out = seed(home, {"2001.00001": f"<html>{NAME}</html>", "2001.00002": "<html>other</html>"})
     monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
     with pages.locked(home):
-        done = pages.remove_showing(home, erase._name_re([NAME]))
+        done = pages.remove_showing(home, [NAME])
     assert (done["busy"], done["unreadable"], done["pages"], done["pairs"]) == (2, 0, 0, 0)
     assert len(list((out / "pages").iterdir())) == 2 and pair_lines(out)["2001.00001"]["sha256"]
 
@@ -175,7 +175,7 @@ def test_gold_forget_meeting_a_busy_lock_with_no_page_saved_yet_still_says_so_an
     pages.make_private_dirs(home, home / "gold" / "set1")
     monkeypatch.setattr(pages, "LOCK_WAIT_S", 0.1)
     with pages.locked(home):
-        done = pages.remove_showing(home, erase._name_re([NAME]))
+        done = pages.remove_showing(home, [NAME])
         code = main(["forget", "person", NAME, "--yes"])
     err = capsys.readouterr().err
     assert done["locked_out"] == 1 and done["busy"] == 0

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .companies import _DOTTED_FORM, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
+from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
 from .db import j, one, rows, uj
 from .logs import JsonlLog
 
@@ -44,6 +44,7 @@ _TEXTS = (("suggestions", "title", False), ("suggestions", "steps", True), ("sug
 _CRAWLED = (("items", "title"), ("items", "text"), ("items", "attrs"), ("item_changes", "old"), ("item_changes", "new"),
             ("snapshots", "items_json"))
 _EXPORT_SCAN_MAX = 20_000_000
+SWEEP_BUSY_RETRY_S = 300.0      # a sweep whose gold part met a busy gold lock is tried again after this long, not every tick
 
 
 @contextmanager
@@ -81,17 +82,104 @@ def person_norm(name: object) -> str:
     return " ".join(s.translate(_SEPARATORS).split())
 
 
+def _form_kind(word: str) -> str | None:
+    """"sure" for a legal form ("Inc", "Ltd.", "S.A."), "maybe" for a word that is one only beside a sure one ("Co", "KG",
+    "AG", and the "&" of "GmbH & Co. KG"), else None."""
+    w = unicodedata.normalize("NFKC", word).casefold().strip(",;")
+    if _clean(w) in LEGAL_FORMS or _DOTTED_FORM.match(w):
+        return "sure"
+    if _clean(w) in AMBIGUOUS_FORMS or w == "&":
+        return "maybe"
+    return None
+
+
 def without_legal_form(name: str) -> str:
-    """The name as typed with its trailing legal forms taken off, as ``normalise_name`` takes them off ("Quillfeather Works,
-    Inc." gives "Quillfeather Works"); the name itself when it has none, and never empty."""
+    """The name as typed with its trailing legal form taken off ("Quillfeather Works, Inc." gives "Quillfeather Works"); the
+    name itself when it has none, and never empty. The form is the run of last words that are each a legal form, "&", or a
+    word that is one only beside a sure one, when the run holds a sure one: "GmbH & Co. KG" and "Co., Ltd." go, while
+    "Quillfeather & Co" keeps its "& Co", as "Co" alone is no sure legal form."""
     words = str(name or "").split()
-    while len(words) > 1:
-        last = unicodedata.normalize("NFKC", words[-1]).casefold().strip(",;")
-        if _clean(last) in LEGAL_FORMS or _DOTTED_FORM.match(last):
-            words.pop()
-        else:
-            break
+    start, sure = len(words), False
+    while start > 1 and (kind := _form_kind(words[start - 1])) is not None:
+        start -= 1
+        sure = sure or kind == "sure"
+    if sure:
+        words = words[:start]
     return " ".join(words).rstrip(",;")
+
+
+def match_norm(text: object) -> str:
+    """The one normalisation ``forget`` and ``gold build`` find a name in text by (row G64): ``person_norm``, with a dotted
+    capital I's casefold (i and U+0307) read as a plain i, so "İnci" is also found written "Inci" or "inci"."""
+    return person_norm(text).replace("i\u0307", "i")
+
+
+def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None) -> bool:
+    """The one search of row G64, made by ``forget`` on clear names (``Names``) and by ``gold build`` on salted hashes
+    (``Forgotten.names_in``), so the two find the same: True when a run of consecutive words of one of ``split`` (word
+    lists of ``match_norm``), of a listed number of words, is a name. ``lead(w)``: a name starts with the word ``w``;
+    ``lens()``: the listed numbers of words, ascending, asked for once; ``name(run)``: the run is a name. With
+    ``joined(s)``, also True when 1 to max(lens) consecutive words written together are a name's words written together,
+    as an address can write them (quillfeatherworks, quillfeatherworks-group, obrien-works). Each distinct run or joined
+    string is looked up once."""
+    ks: list[int] | None = None
+    if joined is not None:
+        ks = lens()
+        span = ks[-1] if ks else 0
+        tried: set[str] = set()
+        for words in split:
+            for i in range(len(words)):
+                s = ""
+                for w in words[i:i + span]:
+                    s += w
+                    if s not in tried:
+                        tried.add(s)
+                        if joined(s):
+                            return True
+    leads: dict[str, bool] = {}
+    seen: set[str] = set()
+    for words in split:
+        for i, w in enumerate(words):
+            if (hit := leads.get(w)) is None:
+                hit = leads[w] = lead(w)
+            if not hit:
+                continue
+            if ks is None:
+                ks = lens()
+            for k in ks:
+                if i + k > len(words):
+                    break
+                run = " ".join(words[i:i + k])
+                if run not in seen:
+                    seen.add(run)
+                    if name(run):
+                        return True
+    return False
+
+
+class Names:
+    """Clear names searched the way ``gold build`` searches their salted hashes (``_runs_hit`` on ``match_norm`` words):
+    what ``forget`` deletes and marks in gold, so it never removes what the build would keep, or the other way round.
+    ``names`` is the list already widened (``Target.wide``); a name under 3 characters, or with no letter or digit, is
+    left out, as ``Forgotten.add_names`` leaves it out."""
+
+    def __init__(self, names: Any):
+        runs = [w for w in (match_norm(n).split() for n in match_names("person", names)) if w]
+        self.runs = {" ".join(w) for w in runs}
+        self.leads = {w[0] for w in runs}
+        self.lens = sorted({len(w) for w in runs})
+        self.joined = {"".join(w) for w in runs}
+
+    def __bool__(self) -> bool:
+        return bool(self.runs)
+
+    def in_text(self, *texts: str, joined: bool = False) -> bool:
+        """``Forgotten.names_in`` for these names: a run of words of a text is one, or with ``joined`` also a few
+        consecutive words written together are one's words written together."""
+        if not self.runs:
+            return False
+        return _runs_hit([match_norm(t).split() for t in texts], lead=self.leads.__contains__, name=self.runs.__contains__,
+                         lens=lambda: self.lens, joined=self.joined.__contains__ if joined else None)
 
 
 def _gram_norm(gram: str) -> str:
@@ -168,30 +256,62 @@ class Forgotten:
                    for e in getattr(item, "entities", ()))
 
     # --- the text check of ``gold build`` (row G64): any forgotten name, at any number of words ---------------------------
-    # ``add_names`` puts three kinds of salted hash on the list for each name ``match_names`` gives, under the type
-    # "<type>-seq" (``counts`` leaves them out): the name's words (``person_norm``), its first word, and its number of
-    # words. ``names_in`` looks up each word of the text as a first word and, only where one is, each listed number of
-    # words from there, so it hashes each distinct word once instead of every run of words.
+    # ``add_names`` puts four kinds of salted hash on the list for each name ``match_names`` gives, under the type
+    # "<type>-seq" (``counts`` leaves them out): the name's words (``match_norm``), the same written together, its first
+    # word, and its number of words. ``names_in`` looks up each word of the text as a first word and, only where one is,
+    # each listed number of words from there, so it hashes each distinct word once instead of every run of words. For a
+    # company name with a legal form it also lists links from the name without it to the name's marks (``lift``).
 
     def add_names(self, etype: str, names: Any, now: float) -> int:
-        """List the text marks of ``match_names(etype, names)``. Returns how many were new."""
+        """List the text marks of ``match_names(etype, names)``, and for each company name with a legal form the links
+        ``linked`` follows. Returns how many marks were new."""
         marks = set()
         for n in match_names(etype, names):
-            words = person_norm(n).split()
+            words = match_norm(n).split()
             if words:
                 marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
                           self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
+        links = set()
+        for n in (names if etype == "company" else ()):
+            n = " ".join(str(n or "").split())
+            stem = " ".join(match_norm(without_legal_form(n)).split())
+            if stem and stem != " ".join(match_norm(n).split()):
+                key = self._stem_key(stem)
+                own = self.seq_marks(etype, [n], exact=True)
+                links |= {f"{key}>n>{own[0]}", *(f"{key}>x>{m}" for m in own[1:])}
+                nn = normalise_name(n)
+                links |= {f"{key}>x>{m}" for m in self.marks("company", [n], keys=[name_key(nn)] if nn else ())}
+        self.add(f"{etype}-seq", sorted(links), now)
         return self.add(f"{etype}-seq", sorted(marks), now)
 
-    def seq_marks(self, etype: str, names: Any) -> list[str]:
+    def _stem_key(self, stem: str) -> str:
+        return self._mark("seq", f"stem:{stem}")
+
+    def seq_marks(self, etype: str, names: Any, *, exact: bool = False) -> list[str]:
         """The name marks ``add_names`` lists for ``names`` (what ``lift`` takes off; first-word and length marks stay,
-        as other names may share them, and only make the check look a little further)."""
+        as other names may share them, and only make the check look a little further). With ``exact``, for the one name
+        as given: its name mark first, then its joined mark."""
+        if exact:
+            words = match_norm(" ".join(names)).split()
+            return [self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")] if words else []
         out = set()
         for n in match_names(etype, names):
-            if words := person_norm(n).split():
+            if words := match_norm(n).split():
                 out |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
         return sorted(out)
+
+    def linked(self, name: str) -> tuple[list[str], list[str], list[str]]:
+        """What ``add_names`` linked to the company name ``name`` without its legal form: (link rows, the name marks of
+        the forgotten names with a legal form, every other mark of theirs)."""
+        stem = " ".join(match_norm(without_legal_form(name)).split())
+        if not stem:
+            return [], [], []
+        key = self._stem_key(stem)
+        found = [str(r["mark"]) for r in rows(self.conn, "SELECT mark FROM forgotten WHERE substr(mark, 1, ?) = ?",
+                                               (len(key) + 1, key + ">"))]
+        return (found, [m.split(">", 2)[2] for m in found if m.split(">", 2)[1] == "n"],
+                [m.split(">", 2)[2] for m in found if m.split(">", 2)[1] != "n"])
 
     def _legacy(self) -> bool:
         """True when the list holds a name forgotten before the text marks existed (no ``add_names`` for it): such a name
@@ -204,38 +324,24 @@ class Forgotten:
         return one(self.conn, sql + " AND at < ? LIMIT 1", (float(since["value"]),)) is not None
 
     def names_in(self, *texts: str, joined: bool = False) -> bool:
-        """True when a run of consecutive words of one of ``texts`` (``person_norm``), of any length, is a name ``forget``
-        looks for (``match_names``): a one-word name, a five-word name and "H&M" (the words "h m") alike. With ``joined``,
-        also one word that is a name's words written together, as an address can write them (quillfeatherworks): with the
-        runs, the address match ``forget`` makes (``gold.pages.slug_re``). Reads the list once and compares salted hashes;
-        a run met in an earlier text is not hashed again. The words are written nowhere."""
+        """True when a run of consecutive words of one of ``texts`` (``match_norm``), of any length, is a name gold is
+        searched by (``match_names``): a one-word name, a five-word name and "H&M" (the words "h m") alike. With
+        ``joined``, also a few consecutive words written together that are a name's words written together, as an address
+        can write them (quillfeatherworks-group, obrien-works). The same search as ``Names.in_text``, which ``forget`` makes
+        (``_runs_hit``). Reads the list once and compares salted hashes; a run met in an earlier text is not hashed again.
+        The words are written nowhere."""
         listed = {r["mark"]: r["type"] for r in rows(self.conn, "SELECT mark, type FROM forgotten")}
         if not listed:
             return False
-        split = [person_norm(t).split() for t in texts]
         if any(t.endswith("-seq") for t in listed.values()):
-            lens: list[int] | None = None       # looked up at the first first-word met: most texts meet none
-            leads: dict[str, bool] = {}
-            seen: set[str] = set()
-            for words in split:
-                for i, w in enumerate(words):
-                    if (lead := leads.get(w)) is None:
-                        lead = leads[w] = self._mark("seq", f"lead:{w}") in listed
-                        if joined and self._mark("seq", f"joined:{w}") in listed:
-                            return True
-                    if not lead:
-                        continue
-                    if lens is None:
-                        lens = [k for k in range(1, max(map(len, split)) + 1) if self._mark("seq", f"len:{k}") in listed]
-                    for k in lens:
-                        if i + k > len(words):
-                            break
-                        gram = " ".join(words[i:i + k])
-                        if gram not in seen:
-                            seen.add(gram)
-                            if self._mark("seq", f"name:{gram}") in listed:
-                                return True
-        return self._legacy() and self._legacy_names_in(split, listed)
+            split = [match_norm(t).split() for t in texts]
+            top, mark = max(map(len, split), default=0), self._mark
+            if _runs_hit(split, lead=lambda w: mark("seq", f"lead:{w}") in listed,
+                         name=lambda run: mark("seq", f"name:{run}") in listed,
+                         lens=lambda: [k for k in range(1, top + 1) if mark("seq", f"len:{k}") in listed],
+                         joined=(lambda s: mark("seq", f"joined:{s}") in listed) if joined else None):
+                return True
+        return self._legacy() and self._legacy_names_in([person_norm(t).split() for t in texts], listed)
 
     def _legacy_names_in(self, split: list[list[str]], listed: dict[str, str]) -> bool:
         """The check made before the text marks: a run of 2 to 4 words, or one word of 3 letters or more, compared with the
@@ -427,7 +533,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     t.texts = len(_named_texts(conn, t.names, set(t.suggestions)))
     if home is not None:
         from .gold import pages
-        seen = pages.count_showing(home, _name_re(t.wide), t.wide)
+        seen = pages.count_showing(home, t.wide)
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
     if etype == "person":
         rx = _name_re(t.names)
@@ -504,7 +610,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     pairs_not_read: list[tuple[str, list[int] | None]] = []
     if home is not None:
         from .gold import pages
-        gone = pages.remove_showing(home, _name_re(t.wide), t.wide, unreadable=not_read, pairs_not_read=pairs_not_read)
+        gone = pages.remove_showing(home, t.wide, unreadable=not_read, pairs_not_read=pairs_not_read)
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
         done["gold_pairs_unreadable"] = gone["pairs_unreadable"]     # a pairs file with lines forget could not read (exit 1)
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
@@ -520,8 +626,17 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     return done
 
 
-def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None = None) -> int:
-    """Take a name off the forgotten list (a typing mistake). Restores nothing; the next crawl may collect it again."""
+# Legal forms ``lift`` can name back when it lifts "<name> <form>" by "<name>" (the list holds hashes only; a form not here
+# is lifted all the same, by its link, and counted as "other form").
+_LIFT_FORMS = sorted(LEGAL_FORMS | AMBIGUOUS_FORMS | {"gmbh co kg", "co ltd", "co inc", "s a", "s p a", "b v", "n v"})
+
+
+def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None = None, lifted: list[str] | None = None) -> int:
+    """Take a name off the forgotten list (a typing mistake). Restores nothing; the next crawl may collect it again. A
+    company is matched with its legal form taken off on both sides: lifting "Quillfeather Works" also lifts a forgotten
+    "Quillfeather Works Inc" or "Quillfeather Works GmbH & Co. KG", and lifting "Quillfeather Works Inc" a forgotten
+    "Quillfeather Works". Returns the number of marks removed; ``lifted`` (when given) gets the forgotten names it took
+    off, as the check writes them ("quillfeather works inc"), for the person to read, never logged."""
     fg = Forgotten(conn)
     query = " ".join(str(query or "").split())
     marks = fg.marks(etype, [query], [query] if etype == "company" else (),
@@ -529,9 +644,23 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
                                   domain_key(company_domain(query)) if company_domain(query) else None, query) if k]
                      if etype == "company" else ())
     with _tx(conn):
-        n = fg.lift(marks)
-        fg.lift(fg.seq_marks(etype, [query]))
-    if n and log is not None:
+        listed = {str(r["mark"]) for r in rows(conn, "SELECT mark FROM forgotten")}
+        names = match_names(etype, [query])
+        if etype == "company" and (stem := " ".join(match_norm(without_legal_form(query)).split())):
+            names += [f"{stem} {form}" for form in _LIFT_FORMS]
+        found = {}      # name mark -> (the name as the check writes it, all its text marks), for each name on the list
+        for x in names:
+            if (own := fg.seq_marks(etype, [x], exact=True)) and own[0] in listed:
+                found[own[0]] = (" ".join(match_norm(x).split()), own)
+        links, link_names, link_other = fg.linked(query) if etype == "company" else ([], [], [])
+        took = sorted({name for name, _ in found.values()})
+        others = len({m for m in link_names if m in listed and m not in found})
+        n = fg.lift(sorted(set(marks) | set(link_other)))
+        fg.lift(sorted({m for _, own in found.values() for m in own} | set(link_names) | set(fg.seq_marks(etype, [query]))
+                       | set(links)))
+    if lifted is not None:
+        lifted.extend(took + ([f"{others} other form(s) with a legal form"] if others else []))
+    if (n or took or others) and log is not None:
         log.write({"event": "forget_lifted", "type": etype, "mark": (fg.marks(etype, [query]) or [None])[0], "marks": n})
     return n
 
@@ -563,7 +692,12 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
 # --- retention sweep ---------------------------------------------------------------------------------
 def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
     """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``. With ``home``, saved
-    evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64)."""
+    evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64).
+
+    When the gold part meets a busy gold lock the rest is still made, but the sweep is not stamped as made: what it deleted
+    is kept in ``meta`` (``sweep_pending``) and added to the report of the next sweep that is (``last_sweep``), the busy
+    lock is logged once per run of busy sweeps (``sweep_busy_since``), and ``sweep_if_due`` tries again after
+    ``SWEEP_BUSY_RETRY_S`` (``sweep_busy_at``), not at every daemon tick. Returns what this pass deleted."""
     snap_days = int(policy.get("retention", "snapshots_days", default=30))
     quar_days = int(policy.get("retention", "quarantine_days", default=90))
     gold_days = int(policy.get("retention", "gold_pages_days", default=90))
@@ -588,12 +722,22 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
             report["gold_pages"] = gold
         # the stored report holds what was removed only: `status` and the page list every key of it as removed. A sweep
-        # whose gold part met a busy lock is not stamped, so the next call (``sweep_if_due``) makes it again
-        if not gold_busy:
+        # whose gold part met a busy lock is not stamped, so a later call (``sweep_if_due``) makes it again
+        pending = _meta_counts(conn, "sweep_pending")
+        total = {k: pending.get(k, 0) + report.get(k, 0) for k in {**pending, **report}}
+        first_busy = gold_busy and one(conn, "SELECT 1 AS x FROM meta WHERE key='sweep_busy_since'") is None
+        if gold_busy:
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('sweep_pending', ?)",
+                         (j({k: v for k, v in total.items() if v}),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('sweep_busy_at', ?)", (repr(float(now)),))
+            if first_busy:
+                conn.execute("INSERT INTO meta(key, value) VALUES ('sweep_busy_since', ?)", (repr(float(now)),))
+        else:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(report),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(total),))
+            conn.execute("DELETE FROM meta WHERE key IN ('sweep_pending', 'sweep_busy_at', 'sweep_busy_since')")
     logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {}),   # a count, no name
-              **({"gold_busy": 1} if gold_busy else {})}
+              **({"gold_busy": 1} if first_busy else {})}       # once per run of busy sweeps
     if any(logged.values()):
         _flush(conn)
         if log is not None:
@@ -603,6 +747,15 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
     if gold_not_read:   # named to the person (``run`` prints them), never logged or stored: a folder's name could be anything
         return {**report, "gold_folders_not_read": gold_not_read}
     return report
+
+
+def _meta_counts(conn: sqlite3.Connection, key: str) -> dict[str, int]:
+    row = one(conn, "SELECT value FROM meta WHERE key=?", (key,))
+    try:
+        got = uj(row["value"]) if row else {}
+    except ValueError:
+        return {}
+    return {str(k): int(v) for k, v in got.items() if isinstance(v, int)} if isinstance(got, dict) else {}
 
 
 def last_sweep(conn: sqlite3.Connection) -> tuple[float | None, dict]:
@@ -616,9 +769,16 @@ def last_sweep(conn: sqlite3.Connection) -> tuple[float | None, dict]:
 
 def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,
                  home: Path | None = None) -> dict | None:
-    """Run :func:`sweep` when ``retention.sweep_every_s`` (default one hour) has passed since the last one."""
+    """Run :func:`sweep` when ``retention.sweep_every_s`` (default one hour) has passed since the last one, and, after a
+    sweep that met a busy gold lock, ``SWEEP_BUSY_RETRY_S`` since that one."""
     every = float(policy.get("retention", "sweep_every_s", default=3600))
     at, _ = last_sweep(conn)
     if at is not None and 0 <= now - at < every:
         return None
+    busy = one(conn, "SELECT value FROM meta WHERE key='sweep_busy_at'")
+    try:
+        if busy is not None and 0 <= now - float(busy["value"]) < SWEEP_BUSY_RETRY_S:
+            return None
+    except ValueError:
+        pass
     return sweep(conn, policy, now, log, home)

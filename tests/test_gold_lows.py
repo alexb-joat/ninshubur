@@ -48,7 +48,7 @@ def test_gold_a_line_removed_by_forget_keeps_no_hash_of_its_address(home):
     r = board_record()
     sha = pages.store(out, f"<html><h1>{COMPANY}</h1></html>".encode())
     pages.write_pairs(out / "pairs.jsonl", [B._pair(r, status=200, sha256=sha, fetched_at=pages.iso(NOW))])
-    assert pages.remove_showing(home, erase._name_re([COMPANY]))["pages"] == 1
+    assert pages.remove_showing(home, [COMPANY])["pages"] == 1
     line = pair_lines(out)[r.id]
     assert "url_sha256" not in line and line["removed"] == "forget"
     assert B.plan([r], out, None, None)[0] == {}                        # still never asked for again
@@ -92,7 +92,7 @@ def test_gold_eval_extract_writes_nothing_from_a_page_forget_removed_while_it_ra
     def evaluate(pairs, folder):
         got = real(pairs, folder)
         if not ran:     # forget runs to its end after eval-extract read the page and before it writes
-            ran.append(pages.remove_showing(home, erase._name_re([NAME])))
+            ran.append(pages.remove_showing(home, [NAME]))
         return got
     monkeypatch.setattr(evalx, "evaluate", evaluate)
     assert main(["eval-extract", "--pairs", str(out / "pairs.jsonl")]) == 0
@@ -178,7 +178,7 @@ def test_gold_the_build_withholds_a_page_showing_a_forgotten_one_word_name_as_fo
     conn = connect(home)
     erase.forget(conn, erase.find(conn, etype, word), NOW)
     conn.close()
-    assert pages.shows(erase._name_re([word]), page.encode())            # what forget deletes by
+    assert erase.Names([word]).in_text(*pages.name_check_texts(page.encode()))      # what forget deletes by
     s = build(f, recs(), out)
     line = pair_lines(out)["2001.00001"]
     assert line["sha256"] is None and line["removed"] == "forget" and s["hosts"]["arxiv.org"]["loaded"] == 1

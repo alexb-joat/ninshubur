@@ -598,10 +598,19 @@ def cmd_forget(args, app: App) -> int:
     from . import erase
     log = app.ingestor.policy_log
     if args.lift:
-        n = erase.lift(app.conn, args.type, args.name, log)
-        print(f"{args.name!r} is off the forgotten list ({n} mark(s) removed). Nothing is restored; the next crawl may collect it again."
-              if n else f"{args.name!r} is not on the forgotten list; nothing changed")
-        return 0 if n else 1
+        lifted: list[str] = []
+        n = erase.lift(app.conn, args.type, args.name, log, lifted=lifted)
+        if not (n or lifted):
+            print(f"{args.name!r} is not on the forgotten list; nothing changed")
+            return 1
+        print(f"{args.name!r} is off the forgotten list ({n} mark(s) removed"
+              + (f"; forgotten names lifted, as the check writes them: {', '.join(lifted)}" if lifted else "")
+              + "). Nothing is restored; the next crawl may collect it again.")
+        return 0
+    if (args.name or "").strip() and not any(ch.isalnum() for ch in args.name):
+        print("forget needs a name with a letter or digit in it: a name of symbols alone can't be found the same way in "
+              "pages and in text, so nothing was changed", file=sys.stderr)
+        return 2
     from .companies import Resolver
     resolver = Resolver.load(app.cfg, app.profiles, app.home) if args.type == "company" else None
     t = erase.find(app.conn, args.type, args.name, resolver, home=app.home)

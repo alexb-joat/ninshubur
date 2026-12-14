@@ -262,3 +262,13 @@ def test_gold_r4_forget_of_a_gmbh_and_co_kg_reaches_the_bare_name_on_both_sides(
     out = seed(home, {"2001.00001": "<html><h1>Quillfeather Works</h1></html>"})
     _forget(home, "company", "Quillfeather Works GmbH & Co. KG")
     assert pages.page_files(out) == [] and _withheld(home, b"<p>Quillfeather Works</p>")
+
+
+def test_gold_r4_lift_takes_off_a_form_it_cannot_name_back_and_counts_it(home, capsys):
+    write_config(home, sources={})
+    assert main(["forget", "company", "Quillfeather Works S.A.R.L.", "--yes"]) == 0
+    page = b"<html><p>Quillfeather Works S.A.R.L.</p></html>"
+    assert _withheld(home, page)
+    capsys.readouterr()
+    assert main(["forget", "company", "Quillfeather Works", "--lift"]) == 0
+    assert "1 other form(s) with a legal form" in capsys.readouterr().out and not _withheld(home, page)
