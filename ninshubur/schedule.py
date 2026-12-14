@@ -80,6 +80,9 @@ def _int(v) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 10**9
 
 
+FORGET_AFTER_S = 30 * 86400  # a record of an address that is neither gone nor waiting, and was not planned for this long, goes
+
+
 def _stamp(v) -> bool:
     """A time as the records hold it: a number that ``time.gmtime`` can show."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v < 10**11
@@ -206,6 +209,11 @@ class Addresses:
                 rec = self.streaks.pop(address)
                 if int(rec["n"]) >= BROKEN_AFTER:
                     self._event("left_config", address, rec)
+        for address, rec in list(self.streaks.items()):
+            if address in self.planned:
+                rec["seen"] = self.now  # planned in this run: the record is live
+            elif not self.is_gone(address) and not self.waiting(address) and self.now - float(rec.get("seen", rec["at"])) > FORGET_AFTER_S:
+                del self.streaks[address]  # an address that stopped being planned (an event site's moves on) and has nothing to wait for
         ask = [p for p in queue if not self.is_gone(self.key(p)) and not self.waiting(self.key(p))]
         # only an address that still waits stands for a refusal ``main`` would have had again: a gone address is not asked and
         # answers nothing, and ``main`` would have had it refused on every run only until the source was broken
