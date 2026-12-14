@@ -108,9 +108,10 @@ def _gram_norm(gram: str) -> str:
 
 
 def match_names(etype: str, names: Any) -> list[str]:
-    """The names ``forget`` looks for in text, as typed, the same list on both sides of row G64 (``_name_re`` for what forget
-    deletes, ``Forgotten.add_names`` for what ``gold build`` withholds): each name of 3 characters or more, and a company's
-    name also without its legal form ("Quillfeather Works Inc" also as "Quillfeather Works")."""
+    """The names gold is searched by, the same list on both sides of row G64 (``Target.wide`` for the pages and pair lines
+    forget removes, ``Forgotten.add_names`` for what ``gold build`` withholds and does not ask for): each name of 3
+    characters or more, and a company's name also without its legal form ("Quillfeather Works Inc" also as "Quillfeather
+    Works"). The texts Ninshubur wrote for you are searched by the names alone (``Target.names``)."""
     out = set()
     for n in names:
         n = " ".join(str(n or "").split())
@@ -284,7 +285,7 @@ class Target:
     """What one ``forget`` would remove. Built by :func:`find`, shown as the preview, applied by :func:`forget`."""
     etype: str
     query: str
-    names: list[str] = field(default_factory=list)          # every stored spelling, plus the query
+    names: list[str] = field(default_factory=list)          # every stored spelling, plus the query: what your texts lose
     entities: list[dict] = field(default_factory=list)
     keys: list[str] = field(default_factory=list)           # company keys (canonical and per entity)
     domains: list[str] = field(default_factory=list)
@@ -301,6 +302,13 @@ class Target:
     crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
+
+    @property
+    def wide(self) -> list[str]:
+        """The names gold is searched by (``match_names``): ``names``, and a company's names also without their legal form.
+        Saved pages, pair lines and ``gold build`` use this list; the texts Ninshubur wrote for you use ``names`` alone, so
+        forgetting "Quillfeather Ltd" takes "Quillfeather" out of gold but leaves "the quillfeather summit" in a note."""
+        return match_names(self.etype, self.names)
 
     @property
     def stored(self) -> bool:
@@ -401,7 +409,6 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.entities = list(hit_ents.values())
         t.item_ids = sorted(hit_items)
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})
-        names |= {without_legal_form(n) for n in names}     # "Quillfeather Works Inc" is also "Quillfeather Works" in text
         t.keys, t.domains, t.names = sorted(keys), sorted(domains), sorted(n for n in names if n)
         ph = ",".join("?" * len(t.keys))
         t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -420,7 +427,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     t.texts = len(_named_texts(conn, t.names, set(t.suggestions)))
     if home is not None:
         from .gold import pages
-        seen = pages.count_showing(home, _name_re(t.names), t.names)
+        seen = pages.count_showing(home, _name_re(t.wide), t.wide)
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
     if etype == "person":
         rx = _name_re(t.names)
@@ -497,7 +504,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     pairs_not_read: list[tuple[str, list[int] | None]] = []
     if home is not None:
         from .gold import pages
-        gone = pages.remove_showing(home, _name_re(t.names), t.names, unreadable=not_read, pairs_not_read=pairs_not_read)
+        gone = pages.remove_showing(home, _name_re(t.wide), t.wide, unreadable=not_read, pairs_not_read=pairs_not_read)
         done["gold_pages"], done["gold_pairs"], done["gold_unreadable"] = gone["pages"], gone["pairs"], gone["unreadable"]
         done["gold_pairs_unreadable"] = gone["pairs_unreadable"]     # a pairs file with lines forget could not read (exit 1)
         done["gold_busy"] = gone["busy"]       # not checked: another gold command held the gold lock (``forget`` exits 1)
