@@ -272,3 +272,25 @@ def test_gold_r4_lift_takes_off_a_form_it_cannot_name_back_and_counts_it(home, c
     capsys.readouterr()
     assert main(["forget", "company", "Quillfeather Works", "--lift"]) == 0
     assert "1 other form(s) with a legal form" in capsys.readouterr().out and not _withheld(home, page)
+
+
+# ---------------------------------------------------------------------------------------- 4: the start-of-name marks
+
+def test_gold_r4_a_list_written_before_the_start_of_name_marks_still_finds_a_long_name_and_forget_again_renews_it(home):
+    name = "Maria de los Angeles Quillfeather"
+    page = f"<html><p>Contact person: {name}</p></html>".encode()
+    conn = connect(home)
+    try:
+        erase.forget(conn, erase.find(conn, "person", name), NOW)
+        fg = erase.Forgotten(conn)
+        words = erase.match_norm(name).split()
+        with conn:      # the list as the round-3 version wrote it: no "pre:" marks, no forget_pre_since
+            for k in range(2, len(words)):
+                conn.execute("DELETE FROM forgotten WHERE mark=?", (fg._mark("seq", f"pre:{' '.join(words[:k])}"),))
+            conn.execute("DELETE FROM meta WHERE key='forget_pre_since'")
+        assert not fg._prefixed() and pages.shows_forgotten_name(fg, page)
+        erase.forget(conn, erase.find(conn, "person", name), NOW + 60)
+        assert fg._prefixed() and pages.shows_forgotten_name(fg, page)
+        assert not pages.shows_forgotten_name(fg, b"<p>Maria de los Angeles Brightwater</p>")
+    finally:
+        conn.close()

@@ -114,14 +114,16 @@ def match_norm(text: object) -> str:
     return person_norm(text).replace("i\u0307", "i")
 
 
-def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None) -> bool:
+def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None, prefix=None) -> bool:
     """The one search of row G64, made by ``forget`` on clear names (``Names``) and by ``gold build`` on salted hashes
     (``Forgotten.names_in``), so the two find the same: True when a run of consecutive words of one of ``split`` (word
     lists of ``match_norm``), of a listed number of words, is a name. ``lead(w)``: a name starts with the word ``w``;
     ``lens()``: the listed numbers of words, ascending, asked for once; ``name(run)``: the run is a name. With
     ``joined(s)``, also True when 1 to max(lens) consecutive words written together are a name's words written together,
-    as an address can write them (quillfeatherworks, quillfeatherworks-group, obrien-works). Each distinct run or joined
-    string is looked up once."""
+    as an address can write them (quillfeatherworks, quillfeatherworks-group, obrien-works). With ``prefix(run)`` (the
+    run of 2 or more words starts a longer name), a run is not made longer once it starts no name, so a text where many
+    words start a forgotten name costs about the same whatever the number of name lengths listed. Each distinct run or
+    joined string is looked up once."""
     ks: list[int] | None = None
     if joined is not None:
         ks = lens()
@@ -146,14 +148,32 @@ def _runs_hit(split: list[list[str]], *, lead, name, lens, joined=None) -> bool:
                 continue
             if ks is None:
                 ks = lens()
-            for k in ks:
-                if i + k > len(words):
-                    break
-                run = " ".join(words[i:i + k])
-                if run not in seen:
+                kset, starts = set(ks), {}
+            if prefix is None:
+                for k in ks:
+                    if i + k > len(words):
+                        break
+                    run = " ".join(words[i:i + k])
+                    if run not in seen:
+                        seen.add(run)
+                        if name(run):
+                            return True
+                continue
+            run = w
+            for k in range(1, (ks[-1] if ks else 0) + 1):
+                if k > 1:
+                    if i + k > len(words):
+                        break
+                    run = f"{run} {words[i + k - 1]}"
+                if k in kset and run not in seen:
                     seen.add(run)
                     if name(run):
                         return True
+                if k > 1:
+                    if (more := starts.get(run)) is None:
+                        more = starts[run] = prefix(run)
+                    if not more:
+                        break
     return False
 
 
@@ -169,6 +189,7 @@ class Names:
         self.leads = {w[0] for w in runs}
         self.lens = sorted({len(w) for w in runs})
         self.joined = {"".join(w) for w in runs}
+        self.starts = {" ".join(w[:k]) for w in runs for k in range(2, len(w))}
 
     def __bool__(self) -> bool:
         return bool(self.runs)
@@ -179,7 +200,8 @@ class Names:
         if not self.runs:
             return False
         return _runs_hit([match_norm(t).split() for t in texts], lead=self.leads.__contains__, name=self.runs.__contains__,
-                         lens=lambda: self.lens, joined=self.joined.__contains__ if joined else None)
+                         lens=lambda: self.lens, joined=self.joined.__contains__ if joined else None,
+                         prefix=self.starts.__contains__)
 
 
 def _gram_norm(gram: str) -> str:
@@ -256,11 +278,12 @@ class Forgotten:
                    for e in getattr(item, "entities", ()))
 
     # --- the text check of ``gold build`` (row G64): any forgotten name, at any number of words ---------------------------
-    # ``add_names`` puts four kinds of salted hash on the list for each name ``match_names`` gives, under the type
+    # ``add_names`` puts five kinds of salted hash on the list for each name ``match_names`` gives, under the type
     # "<type>-seq" (``counts`` leaves them out): the name's words (``match_norm``), the same written together, its first
-    # word, and its number of words. ``names_in`` looks up each word of the text as a first word and, only where one is,
-    # each listed number of words from there, so it hashes each distinct word once instead of every run of words. For a
-    # company name with a legal form it also lists links from the name without it to the name's marks (``lift``).
+    # word, each longer start of it ("pre:"), and its number of words. ``names_in`` looks up each word of the text as a
+    # first word and, only where one is, makes the run longer while it is the start of a name, checking each listed
+    # number of words, so it hashes each distinct word once instead of every run of words. For a company name with a legal
+    # form it also lists links from the name without it to the name's marks (``lift``).
 
     def add_names(self, etype: str, names: Any, now: float) -> int:
         """List the text marks of ``match_names(etype, names)``, and for each company name with a legal form the links
@@ -270,8 +293,10 @@ class Forgotten:
             words = match_norm(n).split()
             if words:
                 marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
-                          self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
+                          self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}"),
+                          *(self._mark("seq", f"pre:{' '.join(words[:k])}") for k in range(2, len(words)))}
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
+        self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_pre_since', ?)", (repr(float(now)),))
         links = set()
         for n in (names if etype == "company" else ()):
             n = " ".join(str(n or "").split())
@@ -283,7 +308,20 @@ class Forgotten:
                 nn = normalise_name(n)
                 links |= {f"{key}>x>{m}" for m in self.marks("company", [n], keys=[name_key(nn)] if nn else ())}
         self.add(f"{etype}-seq", sorted(links), now)
-        return self.add(f"{etype}-seq", sorted(marks), now)
+        new = self.add(f"{etype}-seq", sorted(marks), now)
+        self.renew(sorted(marks), now)      # a name listed before the "pre:" marks has them now (``_prefixed``)
+        return new
+
+    def _prefixed(self) -> bool:
+        """True when every text mark on the list was written with the "pre:" marks (``forget_pre_since``): only then may
+        ``names_in`` stop making a run longer where no name starts with it. A list with a name from before keeps the
+        slower search until that name is forgotten again; the first-word and length marks a lifted name leaves behind keep
+        it too (slower, never less found)."""
+        since = one(self.conn, "SELECT value FROM meta WHERE key='forget_pre_since'")
+        if since is None:
+            return False
+        return one(self.conn, "SELECT 1 AS x FROM forgotten WHERE type LIKE '%-seq' AND at < ? LIMIT 1",
+                   (float(since["value"]),)) is None
 
     def _stem_key(self, stem: str) -> str:
         return self._mark("seq", f"stem:{stem}")
@@ -339,7 +377,8 @@ class Forgotten:
             if _runs_hit(split, lead=lambda w: mark("seq", f"lead:{w}") in listed,
                          name=lambda run: mark("seq", f"name:{run}") in listed,
                          lens=lambda: [k for k in range(1, top + 1) if mark("seq", f"len:{k}") in listed],
-                         joined=(lambda s: mark("seq", f"joined:{s}") in listed) if joined else None):
+                         joined=(lambda s: mark("seq", f"joined:{s}") in listed) if joined else None,
+                         prefix=(lambda run: mark("seq", f"pre:{run}") in listed) if self._prefixed() else None):
                 return True
         return self._legacy() and self._legacy_names_in([person_norm(t).split() for t in texts], listed)
 
