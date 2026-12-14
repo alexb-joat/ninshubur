@@ -216,6 +216,7 @@ PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "ant
 # name -> (params, trust.hosts). Hosts are the ones each platform's rule allows.
 CAREERS_PLAN = {
     "eightfold": ({"host": "careers.example.com", "domain": "example.com", "query": "engineer"}, ["careers.example.com"]),
+    "phenom": ({"host": "careers.example.org", "location": "Serbia"}, ["careers.example.org"]),
     "workday": ({"boards": [{"host": "acme.wd5.myworkdayjobs.com", "site": "AcmeCareers"}]}, ["acme.wd5.myworkdayjobs.com"]),
 }
 

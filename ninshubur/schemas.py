@@ -178,6 +178,22 @@ SCHEMAS: dict[str, dict] = {
             "workLocationOption": {"type": "str", "max": 20, "pattern": r"^[A-Za-z_-]{1,20}$"},
         },
     },
+    # A Phenom careers site's job list (`/api/jobs`, adapter phenom): `jobs[].data` of one page of 100. `posted_date` is ISO 8601.
+    # The description is the one HTML field kept: reduced to text and cut at 2000 characters. Coordinates, ATS codes,
+    # salary tags, the apply link, logos and the rest of `data` are not declared, so never stored.
+    "phenom_jobs.v1": {
+        "root": "jobs",
+        "max_items": 100,
+        "required": ["slug", "title"],
+        "fields": {
+            "slug": {"type": "str", "max": 64, "pattern": r"^[A-Za-z0-9_-]{1,64}$", "path": "data.slug"},
+            "req_id": {"type": "str", "max": 40, "pattern": r"^[A-Za-z0-9_-]{1,40}$", "path": "data.req_id"},
+            "title": {"type": "str", "max": 200, "text": True, "path": "data.title"},
+            "full_location": {"type": "str", "max": 120, "text": True, "path": "data.full_location"},
+            "posted_date": {"type": "datetime", "path": "data.posted_date"},
+            "description": {"type": "str", "max": 2000, "text": True, "path": "data.description"},
+        },
+    },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it
     # goes through the same projection: only these three fields are read and the reason is taint-scanned.
     "llm_qualify.v1": {

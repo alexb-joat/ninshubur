@@ -223,3 +223,69 @@ def test_eightfold_a_429_leaves_no_items_and_is_recorded_without_a_retry(home):
     from ninshubur.logs import read_jsonl
     log = [r for r in read_jsonl(home / "logs" / "fetch.jsonl") if r.get("url", "").startswith(f"https://{EF_HOST}/api")]
     assert log and log[-1]["status"] == 429  # the fetcher's own log carries it
+
+
+# ---------------------------------------------------------------------------------------------------- phenom
+PH_HOST = "careers.example.org"
+PH_PARAMS = {"host": PH_HOST, "location": "Serbia", "company": {"name": "Example Org", "domain": "example.org"}}
+
+
+def ph_src(params: dict | None = None, hosts: list[str] | None = None) -> SourceConfig:
+    return src_for("phenom", "phenom_jobs.v1", params if params is not None else PH_PARAMS, [PH_HOST] if hosts is None else hosts)
+
+
+def test_phenom_turns_its_fixture_into_hiring_items_with_a_text_description():
+    a = get_adapter("phenom")
+    (plan,) = a.plan(ph_src(), {}, NOW)
+    assert plan.url == f"https://{PH_HOST}/api/jobs?limit=100&location=Serbia&page=1" and plan.method == "GET"
+    res = a.parse(ph_src(), fetched(plan, load_sample("phenom/jobs.json")), NOW)
+    assert [i.title for i in res.items] == ["Firmware Engineer", "Software Development Engineer", "Infrastructure Engineer"]
+    assert all(i.kind == "hiring" and i.url == f"https://{PH_HOST}/careers-home/jobs/{i.attrs['job_id']}" for i in res.items)
+    first = res.items[0]
+    assert first.attrs["location"] == "Belgrade, Serbia" and first.published_at == datetime(2026, 10, 14, 14, 40, tzinfo=UTC).timestamp()
+    # HTML reduced to text: no tag survives, entities are decoded, whitespace is folded
+    assert "<" not in first.text and ">" not in first.text and first.text.startswith("WHAT YOU DO & WHY")
+    assert "Write drivers" in first.text and "Review code" in first.text
+    assert res.items[1].published_at is None  # "last week" is not a date; no guess
+    assert res.projection.dropped_rows == 1  # a slug that is a path
+    assert "RECRUITER-MARKER" not in json.dumps([i.__dict__ for i in res.items], default=str)
+    assert "ats.example.org" not in json.dumps([i.__dict__ for i in res.items], default=str)  # the apply link is not read
+
+
+def test_phenom_description_is_cut_at_the_schemas_cap():
+    a = get_adapter("phenom")
+    (plan,) = a.plan(ph_src(), {}, NOW)
+    body = json.dumps({"jobs": [{"data": {"slug": "1", "title": "T", "description": "<p>" + "word " * 2000 + "</p>"}}]}).encode()
+    (item,) = a.parse(ph_src(), fetched(plan, body), NOW).items
+    assert 0 < len(item.text) <= 2000
+
+
+@pytest.mark.parametrize("host", ["https://careers.example.org", "careers.example.org:443", "u@careers.example.org", "*.example.org",
+                                  "CAREERS.example.org", "192.168.1.1", "careers.example.org/api/jobs", ""])
+def test_phenom_refuses_a_host_that_is_not_a_plain_exact_name(host):
+    a = get_adapter("phenom")
+    src = ph_src({**PH_PARAMS, "host": host}, hosts=[host])
+    assert a.plan(src, {}, NOW) == [] and a.plan_problems(src) and source_hosts(a, src) == frozenset()
+    assert a.plan(ph_src(hosts=["other.example.org"]), {}, NOW) == []
+
+
+def test_phenom_asks_once_per_run_for_page_one_only():
+    a = get_adapter("phenom")
+    plans = a.plan(ph_src({**PH_PARAMS, "location": "x&page=2"}), {}, NOW)
+    assert len(plans) == 1 and plans[0].url.count("page=") == 1 and plans[0].url.endswith("&page=1")
+
+
+def test_phenom_a_crawl_delay_of_five_seconds_is_kept(home, policy):
+    a = get_adapter("phenom")
+    (plan,) = a.plan(ph_src(), {}, NOW)
+    routes = {(PH_HOST, "/robots.txt"): {"body": "User-agent: *\nAllow: /\nCrawl-delay: 5\n", "headers": {"Content-Type": "text/plain"}},
+              (PH_HOST, "/api/jobs"): {"body": load_sample("phenom/jobs.json")}}
+    f, seen, clock = make_fetcher(home, policy, routes)
+    spec = dataclasses.replace(a.spec, min_delay_s=0.0)  # only the robots.txt delay is in play
+    src, hosts = ph_src(), source_hosts(a, ph_src())
+    first = asyncio.run(f.fetch(plan, src, spec, extra_hosts=hosts, unconditional=True))
+    assert first.status == 200
+    before = clock.t
+    second = asyncio.run(f.fetch(plan, src, spec, extra_hosts=hosts, unconditional=True))
+    assert second.status == 200 and clock.t - before >= 5.0 - 1e-6  # the fake clock was slept forward by the delay
+    assert max(clock.sleeps) == pytest.approx(5.0, abs=0.01), clock.sleeps
