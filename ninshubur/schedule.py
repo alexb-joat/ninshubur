@@ -88,6 +88,13 @@ def _stamp(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v < 10**11
 
 
+def _seen(rec: dict) -> float:
+    """When the address was last planned: ``rec["seen"]`` when it is a time, else the streak's own time (a record from
+    before round 4, or one not in the shape the crawler writes, which must never raise)."""
+    seen = rec.get("seen")
+    return float(seen if _stamp(seen) else rec["at"])
+
+
 def _good_streak(r) -> bool:
     return isinstance(r, dict) and _int(r.get("n")) and _int(r.get("status")) and _stamp(r.get("since")) and _stamp(r.get("at"))
 
@@ -212,7 +219,7 @@ class Addresses:
         for address, rec in list(self.streaks.items()):
             if address in self.planned:
                 rec["seen"] = self.now  # planned in this run: the record is live
-            elif not self.is_gone(address) and not self.waiting(address) and self.now - float(rec.get("seen", rec["at"])) > FORGET_AFTER_S:
+            elif not self.is_gone(address) and not self.waiting(address) and self.now - _seen(rec) > FORGET_AFTER_S:
                 del self.streaks[address]  # an address that stopped being planned (an event site's moves on) and has nothing to wait for
         ask = [p for p in queue if not self.is_gone(self.key(p)) and not self.waiting(self.key(p))]
         # only an address that still waits stands for a refusal ``main`` would have had again: a gone address is not asked and

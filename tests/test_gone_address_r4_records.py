@@ -4,6 +4,8 @@
 keep a record for each address it ever planned. Every name is made up; time is a number moved by hand."""
 from __future__ import annotations
 
+import pytest
+
 from ninshubur.adapters.base import FetchPlan
 from ninshubur.schedule import ADDRESSES, Addresses
 
@@ -105,3 +107,18 @@ def test_a_param_edit_writes_left_config_only_for_a_gone_address_that_is_not_pla
     addrs.finish()
     addrs.flush()
     assert [(x["change"], x["address"]) for x in log.lines] == [("left_config", gone)]
+
+
+@pytest.mark.parametrize("seen", [None, "x", [1], -5, True, float("inf")])
+def test_a_record_whose_seen_stamp_is_not_a_time_is_read_by_its_own_time_and_never_raises(home, seen):
+    """``seen`` is new in round 4 and no reader checked it: a record not in the shape the crawler writes must never raise
+    (``read_records``). A bad ``seen`` falls back to the record's own time, so an old record still goes after 30 days."""
+    state: dict = {}
+    now = 1_700_000_000.0
+    _run(state, now, ["https://events.example/a"], {"https://events.example/a": 404})
+    state[ADDRESSES]["streaks"]["https://events.example/a"]["seen"] = seen
+    _run(state, now + 3 * DAY, ["https://events.example/b"])  # within 30 days: kept
+    assert "https://events.example/a" in state[ADDRESSES]["streaks"]
+    state[ADDRESSES]["streaks"]["https://events.example/a"]["seen"] = seen
+    _run(state, now + 40 * DAY, ["https://events.example/b"])  # past 30 days by its own time: gone
+    assert "https://events.example/a" not in (state.get(ADDRESSES) or {}).get("streaks", {})
