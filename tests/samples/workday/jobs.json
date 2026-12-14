@@ -1,0 +1,13 @@
+{
+  "total": 6,
+  "jobPostings": [
+    {"title": "Software Engineer, Platform", "externalPath": "/job/Remote---Serbia/Software-Engineer-Platform_JR100001", "locationsText": "Remote - Serbia", "postedOn": "Posted Today", "bulletFields": ["JR100001"]},
+    {"title": "Data Engineer", "externalPath": "/job/Ireland---Dublin/Data-Engineer_JR100002", "locationsText": "Ireland - Dublin", "postedOn": "Posted Yesterday", "bulletFields": ["JR100002"], "recruiterName": "RECRUITER-MARKER"},
+    {"title": "Site Reliability Engineer", "externalPath": "/job/Germany---Berlin/Site-Reliability-Engineer_JR100003", "locationsText": "Germany - Berlin", "postedOn": "Posted 3 Days Ago", "bulletFields": ["JR100003"]},
+    {"title": "Technical Writer", "externalPath": "/job/Poland---Warsaw/Technical-Writer_JR100004", "locationsText": "Poland - Warsaw", "postedOn": "Posted 30+ Days Ago", "bulletFields": ["JR100004"]},
+    {"title": "Locations Roll-up", "externalPath": "/job/2-Locations/Support-Engineer_JR100005", "locationsText": "2 Locations", "postedOn": "Posted 1 Day Ago", "bulletFields": ["JR100005"]},
+    {"title": "Entry without a usable path", "externalPath": "https://elsewhere.example/job/1", "locationsText": "Nowhere", "postedOn": "Posted Today", "bulletFields": ["JR100006"]}
+  ],
+  "facets": [{"facetParameter": "locationCountry", "descriptor": "Country", "values": [{"descriptor": "Serbia", "id": "abc", "count": 1}]}],
+  "userAuthenticated": false
+}

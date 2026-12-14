@@ -212,6 +212,13 @@ PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "ant
                "feeds": ["https://blog.example.com/feed.xml"]}
 
 
+# Adapters whose hosts come from the source's reviewed trust block (careers sites) need that block to plan anything:
+# name -> (params, trust.hosts). Hosts are the ones each platform's rule allows.
+CAREERS_PLAN = {
+    "workday": ({"boards": [{"host": "acme.wd5.myworkdayjobs.com", "site": "AcmeCareers"}]}, ["acme.wd5.myworkdayjobs.com"]),
+}
+
+
 @pytest.mark.parametrize("name", sorted(all_adapters()))
 def test_adapter_never_fetches_urls_from_content(name):
     """Every adapter in the registry plans fetches only on hosts that did not come from page content: its own fixed
@@ -220,7 +227,8 @@ def test_adapter_never_fetches_urls_from_content(name):
     from ninshubur.adapters.base import source_hosts
     from ninshubur.policy import host_of
     a = get_adapter(name)
-    src = SourceConfig(name=name, adapter=name, params=dict(PLAN_PARAMS))
+    params, hosts = CAREERS_PLAN.get(name, (dict(PLAN_PARAMS), None))
+    src = SourceConfig(name=name, adapter=name, params=params, trust={} if hosts is None else {"hosts": hosts})
     state: dict = {}
     allowed = set(a.spec.hosts) | set(source_hosts(a, src))
     if a.spec.dynamic_hosts:  # event_sites: the one named exception

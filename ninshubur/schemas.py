@@ -145,6 +145,21 @@ SCHEMAS: dict[str, dict] = {
             "hostedUrl": {"type": "url"},
         },
     },
+    # A Workday careers site's job search (`/wday/cxs/{tenant}/{site}/jobs`, adapter workday), one page of 20. `postedOn` is
+    # relative text ("Posted 3 Days Ago"); the adapter turns the exact forms into a day and drops "30+ Days Ago".
+    # Facets, the requisition list and anything else in the answer are not declared, so never stored.
+    "workday_postings.v1": {
+        "root": "jobPostings",
+        "max_items": 20,
+        "required": ["title", "externalPath"],
+        "fields": {
+            "title": {"type": "str", "max": 200, "text": True},
+            "externalPath": {"type": "str", "max": 300, "pattern": r"^/job/[A-Za-z0-9_.~%+-]+(?:/[A-Za-z0-9_.~%+-]+)*$"},
+            "locationsText": {"type": "str", "max": 120, "text": True},
+            "postedOn": {"type": "str", "max": 40, "pattern": r"^Posted [A-Za-z0-9+ ]{1,30}$"},
+            "bulletFields": {"type": "list_str", "max": 40, "max_items": 3},
+        },
+    },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it
     # goes through the same projection: only these three fields are read and the reason is taint-scanned.
     "llm_qualify.v1": {
