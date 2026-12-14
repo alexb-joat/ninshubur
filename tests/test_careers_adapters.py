@@ -339,3 +339,92 @@ def test_atlassian_something_that_is_not_json_is_a_structure_finding_and_no_item
     (plan,) = a.plan(at_src(), {}, NOW)
     res = a.parse(at_src(), fetched(plan, b"<html>maintenance</html>"), NOW)
     assert res.items == [] and [f.code for f in res.findings] == ["not_json"]
+
+
+# ---------------------------------------------------------------------------------------------------- google_careers
+GG_PARAMS = {"query": "software engineer", "location": "Serbia"}
+GG_BASE = "https://www.google.com/about/careers/applications/jobs/results/"
+
+
+def gg_src(params: dict | None = None) -> SourceConfig:
+    return src_for("google_careers", "google_careers.v1", GG_PARAMS if params is None else params)
+
+
+def html_fetched(plan: FetchPlan, body: bytes) -> Fetched:
+    return Fetched(plan=plan, status=200, body=body, headers={"content-type": "text/html"}, changed=True, fetched_at=NOW)
+
+
+def test_google_careers_turns_its_fixture_into_hiring_items():
+    a = get_adapter("google_careers")
+    (plan,) = a.plan(gg_src(), {}, NOW)
+    assert plan.url == GG_BASE + "?q=software+engineer&location=Serbia" and plan.method == "GET"
+    res = a.parse(gg_src(), html_fetched(plan, load_sample("google_careers/results.html")), NOW)
+    assert [i.title for i in res.items] == ["Software Engineer, Infrastructure", "Technical Program Manager", "Role with no places"]
+    first = res.items[0]
+    assert first.kind == "hiring" and first.url == GG_BASE + "100000000000000001-software-engineer-infrastructure"
+    assert first.attrs["location"] == "Belgrade, Serbia; Dublin, Ireland" and first.attrs["job_id"] == "100000000000000001"
+    assert res.items[2].attrs["location"] is None and res.projection.dropped_rows == 1
+    dump = json.dumps([i.__dict__ for i in res.items], default=str)
+    for marker in ("DESCRIPTION-MARKER", "DESCRIPTION-LINK-MARKER", "DECOY-MARKER", "HTML-MARKER"):
+        assert marker not in dump  # only the ds:1 block's three named positions are read
+
+
+@pytest.mark.parametrize("page,why", [
+    (b"<html><body><h1>Results</h1><li>Staff Engineer</li></body></html>", "no block at all"),
+    (b"<script>AF_initDataCallback({key: 'ds:0', hash: '1', data:[[[\"1\",\"T\"]]], sideChannel: {}});</script>", "only another block"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[[[\"1\",\"T\"]], sideChannel: {}});</script>", "not JSON"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:{\"a\": 1}, sideChannel: {}});</script>", "not a list of rows"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[null,null,0,20], sideChannel: {}});</script>", "no rows list first"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[[]], sideChannel: {}});" * 2 + b"</script>", "two blocks"),
+    (b"\xff\xfe not utf-8", "bytes that are not text"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:" + b"[" * 5000 + b"]" * 5000 + b", sideChannel: {}});</script>", "nested too deep"),
+])
+def test_google_careers_a_missing_or_malformed_block_is_a_structure_finding_and_no_items(page, why):
+    a = get_adapter("google_careers")
+    (plan,) = a.plan(gg_src(), {}, NOW)
+    res = a.parse(gg_src(), html_fetched(plan, page), NOW)
+    assert res.items == [] and [f.code for f in res.findings] in (["structure_changed"], ["depth_exceeded"]), why
+    assert (why == "nested too deep") == bool(res.findings and res.findings[0].code == "depth_exceeded")
+
+
+def test_google_careers_no_plan_url_carries_a_page_parameter():
+    from urllib.parse import parse_qs, urlsplit
+    a = get_adapter("google_careers")
+    for params in (GG_PARAMS, {}, {"query": "x&page=2"}, {"location": "Serbia&page=3"}, {"query": "page=2", "location": "?*&page="},
+                   {"query": "a#b", "location": "c d/e"}):
+        for plan in a.plan(gg_src(params), {}, NOW):
+            parts = urlsplit(plan.url)
+            assert parts.scheme == "https" and parts.netloc == "www.google.com" and parts.path == GG_BASE.removeprefix("https://www.google.com")
+            assert "page" not in parse_qs(parts.query) and "&page=" not in plan.url and "?page=" not in plan.url, plan.url
+            assert set(parse_qs(parts.query)) <= {"q", "location"}
+
+
+def test_google_careers_the_rfc_9309_matcher_allows_each_plan_url_and_refuses_paging():
+    from ninshubur.fetch import RobotsCache
+    from tests.test_robots_rfc9309 import sample
+    body = sample("www.google.com")
+    a = get_adapter("google_careers")
+    plans = [p for params in (GG_PARAMS, {}, {"query": "ai engineer"}, {"location": "Remote"}) for p in a.plan(gg_src(params), {}, NOW)]
+    assert len(plans) == 4
+    for p in plans:
+        assert RobotsCache.evaluate(body, 200, p.url)[0], p.url
+    assert not RobotsCache.evaluate(body, 200, plans[0].url + "&page=2")[0]
+
+
+def test_google_careers_host_and_path_are_fixed_and_a_bad_param_gives_no_request():
+    a = get_adapter("google_careers")
+    assert a.spec.hosts == frozenset({"www.google.com"}) and not hasattr(a, "source_hosts")
+    src = gg_src({"host": "evil.example", "url": "https://evil.example/", "path": "/x", "query": "ok"})
+    assert [p.url for p in a.plan(src, {}, NOW)] == [GG_BASE + "?q=ok"]
+    for bad in ({"query": "a\nb"}, {"location": 5}, {"query": "x" * 200}):
+        assert a.plan(gg_src(bad), {}, NOW) == [] and a.plan_problems(gg_src(bad))
+
+
+def test_microsoft_plan_url_is_allowed_by_its_recorded_robots_file():
+    from ninshubur.fetch import RobotsCache
+    from tests.test_robots_rfc9309 import sample
+    a = get_adapter("eightfold")
+    src = ef_src({"host": "apply.careers.microsoft.com", "domain": "microsoft.com", "query": "software engineer", "location": "Serbia"},
+                 hosts=["apply.careers.microsoft.com"])
+    (plan,) = a.plan(src, {}, NOW)
+    assert RobotsCache.evaluate(sample("apply.careers.microsoft.com"), 200, plan.url)[0], plan.url

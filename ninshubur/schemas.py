@@ -210,6 +210,19 @@ SCHEMAS: dict[str, dict] = {
             "overview": {"type": "str", "max": 2000, "text": True},
         },
     },
+    # One row of Google's careers results page (adapter google_careers). The page carries its rows as arrays inside the
+    # `AF_initDataCallback({key: 'ds:1', ...})` block; the adapter names three positions of each (0 id, 1 title, 9 places)
+    # and hands them over as these fields. Every other position (descriptions, apply link, timestamps) is never read.
+    # One page is 20 rows (13 Dec 2026); the cap leaves room for a change of page size without ever reading a second page.
+    "google_careers.v1": {
+        "max_items": 50,
+        "required": ["id", "title"],
+        "fields": {
+            "id": {"type": "str", "max": 24, "pattern": r"^[0-9]{1,24}$"},
+            "title": {"type": "str", "max": 200, "text": True},
+            "places": {"type": "list_str", "max": 120, "max_items": 10},
+        },
+    },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it
     # goes through the same projection: only these three fields are read and the reason is taint-scanned.
     "llm_qualify.v1": {
