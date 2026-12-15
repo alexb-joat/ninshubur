@@ -169,6 +169,7 @@ def test_a_recipe_too_large_for_the_line_at_run_time_is_left_out_and_logged(home
     e = env(home, policy)
     imported(home)
     e.fr.offer("https://fund.harlow.example/", order_id="grant-calls")
+    read = OrderRead.of(the_order("on"))  # parsed first: the order's own fit check reads MAX_HEADER too
     from ninshubur.explorer import sandbox as sbm
     monkeypatch.setattr(sbm, "MAX_HEADER", 400)  # the order's how fits, the recipe with it does not
 
@@ -176,10 +177,11 @@ def test_a_recipe_too_large_for_the_line_at_run_time_is_left_out_and_logged(home
         def parse(self, body, url, content_type, how=None):
             head = json.dumps({"url": url, "content_type": content_type, "max_bytes": len(body), "how": how}).encode()
             if how is not None and len(head) + 1 > sbm.MAX_HEADER:
+                self.hows.append(how)  # asked, then refused as Sandbox.parse refuses it
                 raise sbm.SandboxError("how_too_large", "test")
             return super().parse(body, url, content_type, how)
     sb = Real()
-    rep, _ = go(e, sb, OrderRead.of(the_order("on")))
+    rep, _ = go(e, sb, read)
     assert "recipe" in sb.hows[0] and "recipe" not in sb.hows[1]
     events = [x.get("event") for p in sorted(home.rglob("*.jsonl")) for x in read_jsonl(p) if isinstance(x, dict)]
     assert "recipe_too_large" in events

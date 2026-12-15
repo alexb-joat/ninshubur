@@ -14,19 +14,27 @@ with it, only the SHA-256 of the pages it was checked on.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import html
 import json
+import os
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import orders
+from . import lockfile, orders
 from .explorer import extract as ex
+from .home import data_home
+from .logs import now_iso, read_jsonl
+from .profilewrites import _next_id, _private_write, history
 from .schemas import ORDER_ID
+from .settings import _append_audit
 
 MAX_STEPS = ex.RECIPE_CAPS["steps"]
 MAX_FIELDS = ex.RECIPE_CAPS["fields"]
@@ -328,3 +336,255 @@ def validate(recipe: Recipe, order, pages: list[PageIn], *, read: Reader | None 
         v.refusals.append(f"the recipe gave a record with every field it maps on {k} of {n} pages")
     v.refusals = list(dict.fromkeys(v.refusals))
     return v
+
+
+# --- the store ------------------------------------------------------------------------------------------------------------
+# <data folder>/recipes/<id>.json, one file a recipe. Writes go the way order writes go (orders.apply): the file a change replaces is
+# kept in backups/recipes/<change>.json, one line goes to logs/recipes.jsonl first (no page text: ids, hashes, a version), then the
+# file is renamed into place; recipes.lock keeps two writers apart, and ``undo`` puts a change back.
+RECIPES_DIR = "recipes"
+AUDIT = "logs/recipes.jsonl"
+BACKUPS = "backups/recipes"
+LOCK = "recipes.lock"
+
+
+class Busy(Exception):
+    """Another recipe write holds the lock file."""
+
+
+@dataclass
+class Outcome:
+    """What ``apply``, ``retire`` or ``undo`` found or did. ``code``: 0 done, 1 the write failed, 2 refused or only previewed."""
+    code: int = 2
+    refusals: list[str] = field(default_factory=list)
+    path: Any = None
+    before: str = ""
+    after: str = ""
+    record: dict | None = None
+    error: str = ""
+    target: int | None = None
+    recipe: Recipe | None = None
+
+
+def _now() -> float:
+    return time.time()
+
+
+def path_for(home, recipe_id: str):
+    """Where a recipe's file lives. Raises RecipeError for an id that is not a recipe id (so no path escapes the folder)."""
+    if not isinstance(recipe_id, str) or not ex.RECIPE_ID.match(recipe_id):
+        raise RecipeError(f"{recipe_id!r} is not a recipe id")
+    return Path(home) / RECIPES_DIR / f"{recipe_id}.json"
+
+
+def read_file(path) -> bytes:
+    """A recipe file's bytes: a regular file only (never a link, a pipe or a device), at most ``MAX_BYTES``."""
+    try:
+        raw = orders.read_file(path)
+    except orders.OrderError as e:
+        raise RecipeError(str(e)) from None
+    if len(raw) > MAX_BYTES:
+        raise RecipeError(f"{path.name} is over {MAX_BYTES:,} bytes")
+    return raw
+
+
+def render(recipe: Recipe) -> bytes:
+    return (json.dumps(recipe.to_data(), ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def load(home, recipe_id: str) -> Recipe:
+    """The stored recipe ``<home>/recipes/<id>.json``, checked. Raises RecipeError."""
+    p = path_for(home, recipe_id)
+    try:
+        r = parse(read_file(p).decode("utf-8"))
+    except UnicodeDecodeError:
+        raise RecipeError(f"{p.name} is not UTF-8 text") from None
+    if r.id != recipe_id:
+        raise RecipeError(f"{p.name} holds the recipe {r.id!r}")
+    return r
+
+
+def scan(home) -> tuple[list[Recipe], dict[str, str]]:
+    """Every stored recipe that loads, by id, and each file that does not, with why."""
+    d = Path(home) / RECIPES_DIR
+    if not d.is_dir() or d.is_symlink():
+        return [], {}
+    good, bad = [], {}
+    for p in sorted(d.glob("*.json")):
+        try:
+            good.append(load(home, p.name[:-5]))
+        except RecipeError as e:
+            bad[p.name] = str(e)
+    return good, bad
+
+
+def load_all(home) -> list[Recipe]:
+    return scan(home)[0]
+
+
+def current(home, order_id: str, site: str, shape: str) -> Recipe | None:
+    """The recipe that reads ``order_id`` on ``site`` for pages of ``shape``, or None. A file that does not load is no recipe."""
+    return next((r for r in load_all(home) if (r.order, r.site, r.shape) == (order_id, site, shape)), None)
+
+
+def read_audit(home) -> list[dict]:
+    return [r for r in read_jsonl(Path(home) / AUDIT) if isinstance(r, dict)]
+
+
+def _exclusive(home):
+    return lockfile.held(Path(home) / LOCK, Busy)
+
+
+def _current_bytes(p) -> bytes | None:
+    return read_file(p) if os.path.lexists(p) else None
+
+
+def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
+    """Write ``new`` beside ``p`` (None: the file is to go), keep ``keep`` as the backup of this change, log ``rec``, then rename
+    into place: a change never happens without its line, and a rename that fails is withdrawn by a ``failed`` line. Raises OSError."""
+    home = Path(home)
+    tmp = p.with_name(p.name + ".tmp")
+    p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        if new is not None:
+            _private_write(tmp, new)
+        if keep is not None:
+            _private_write(home / BACKUPS / f"{rec['id']}.json", keep)
+        _append_audit(home / AUDIT, rec)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
+        if new is not None:
+            os.replace(tmp, p)
+        else:
+            p.unlink(missing_ok=True)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            _append_audit(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
+        raise
+
+
+def _sha(b: bytes | None) -> str:
+    return hashlib.sha256(b).hexdigest() if b is not None else ""
+
+
+def _write(home, out: Outcome, p, new: bytes | None, keep: bytes | None, rec: dict) -> Outcome:
+    try:
+        _commit(home, p, new, keep, rec)
+    except OSError as e:
+        out.code, out.error = 1, f"could not write {p.name}, its backup or {AUDIT} ({e.strerror or type(e).__name__}); nothing was changed"
+        return out
+    out.code, out.record = 0, rec
+    return out
+
+
+def apply(recipe: Recipe, *, home=None, now: float, verb: str = "import", write: bool = True) -> Outcome:
+    """Store ``recipe`` as the current recipe of its id. Refused when its version is not above the stored one, or another stored
+    recipe already reads the same order, site and shape. With ``write`` False, only says what it would write."""
+    home = Path(home or data_home())
+    out = Outcome(recipe=recipe)
+    try:
+        with _exclusive(home):
+            try:
+                out.path = p = path_for(home, recipe.id)
+                raw = _current_bytes(p)
+                old = parse(raw.decode("utf-8")) if raw is not None else None
+            except (RecipeError, UnicodeDecodeError) as e:
+                out.refusals.append(f"the stored recipe cannot be read ({e}); retire or fix it first")
+                return out
+            if old is not None and recipe.version <= old.version:
+                out.refusals.append(f"version {recipe.version} is not above the current version {old.version}; raise it to import a change")
+            for other in load_all(home):
+                if other.id != recipe.id and (other.order, other.site, other.shape) == (recipe.order, recipe.site, recipe.shape):
+                    out.refusals.append(f"{other.id} already reads {recipe.order} on {recipe.site}, shape {recipe.shape}; retire it "
+                                        f"first, or import this as a new version of {other.id}")
+            new = render(recipe)
+            out.before, out.after = _sha(raw), _sha(new)
+            if out.refusals or not write:
+                return out
+            rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "apply", "verb": verb, "recipe": recipe.id,
+                   "order": recipe.order, "file": p.name, "version": recipe.version, "before": out.before or None, "after": out.after}
+            return _write(home, out, p, new, raw, rec)
+    except Busy as e:
+        out.refusals.append(f"another recipe write is running ({e}); try again in a moment")
+        return out
+
+
+def retire(recipe_id: str, *, home=None, now: float, write: bool = True) -> Outcome:
+    """Remove a stored recipe: its file goes to the backups, one audit line says so, and its order reads that shape as before."""
+    home = Path(home or data_home())
+    out = Outcome()
+    try:
+        with _exclusive(home):
+            try:
+                out.path = p = path_for(home, recipe_id)
+                raw = _current_bytes(p)
+            except RecipeError as e:
+                out.refusals.append(str(e))
+                return out
+            if raw is None:
+                out.refusals.append(f"there is no recipe {recipe_id} to retire (see `ninshubur recipe list`)")
+                return out
+            try:
+                out.recipe = parse(raw.decode("utf-8"))
+            except (RecipeError, UnicodeDecodeError):
+                out.recipe = None
+            out.before = _sha(raw)
+            if not write:
+                return out
+            rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "apply", "verb": "retire", "recipe": recipe_id,
+                   "order": out.recipe.order if out.recipe else None, "file": p.name,
+                   "version": out.recipe.version if out.recipe else None, "before": out.before, "after": None}
+            return _write(home, out, p, None, raw, rec)
+    except Busy as e:
+        out.refusals.append(f"another recipe write is running ({e}); try again in a moment")
+        return out
+
+
+def undo(change: int | None = None, *, home=None, now: float, write: bool = True) -> Outcome:
+    """Put back what the change ``change`` replaced (default: the latest not undone yet): the earlier file, or no file if that
+    change made it. Refused if the file changed since that change, or its backup is missing or altered."""
+    home = Path(home or data_home())
+    out = Outcome()
+    try:
+        with _exclusive(home):
+            acts, undone = history(read_audit(home))
+            pending = [r for r in acts if r["event"] == "apply" and r["id"] not in undone]
+            target = (next((r for r in pending if r["id"] == change), None) if change is not None else (pending[-1] if pending else None))
+            if target is None:
+                out.refusals.append(f"nothing to undo: change #{change} is not logged in {AUDIT} or is already undone"
+                                    if change is not None else f"nothing to undo: no recipe change is logged in {AUDIT}")
+                return out
+            out.target = target["id"]
+            try:
+                p = path_for(home, str(target.get("recipe")))
+                raw = _current_bytes(p)
+            except RecipeError as e:
+                out.refusals.append(str(e))
+                return out
+            out.path, out.before = p, _sha(raw)
+            if out.before != (target.get("after") or ""):
+                out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put back")
+                return out
+            keep: bytes | None = None
+            if target.get("before"):
+                try:
+                    keep = (home / BACKUPS / f"{target['id']}.json").read_bytes()
+                except OSError:
+                    out.refusals.append(f"the backup of change #{target['id']} is missing from {BACKUPS}; nothing can be put back")
+                    return out
+                if _sha(keep) != target["before"]:
+                    out.refusals.append(f"the backup of change #{target['id']} does not match its logged hash; nothing is put back")
+                    return out
+            out.after = target.get("before") or ""
+            if not write:
+                return out
+            rec = {"id": _next_id(read_audit(home)), "ts": now_iso(now), "event": "undo", "undoes": target["id"],
+                   "recipe": target.get("recipe"), "order": target.get("order"), "file": p.name,
+                   "before": out.before or None, "after": out.after or None}
+            return _write(home, out, p, keep, None, rec)
+    except Busy as e:
+        out.refusals.append(f"another recipe write is running ({e}); try again in a moment")
+        return out

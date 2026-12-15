@@ -27,7 +27,7 @@ def run(capsys):
     def go(*argv: str) -> tuple[int, str, str]:
         code = main(["recipe", *argv])
         cap = capsys.readouterr()
-        return code, cap.out, cap.err
+        return code, cap.out + cap.err, cap.err  # a refusal goes to stderr, as for every verb; --json puts it on stdout
     return go
 
 
