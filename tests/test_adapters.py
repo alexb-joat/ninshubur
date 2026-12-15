@@ -230,6 +230,8 @@ def test_adapter_never_fetches_urls_from_content(name):
     from ninshubur.policy import host_of
     a = get_adapter(name)
     params, hosts = CAREERS_PLAN.get(name, (dict(PLAN_PARAMS), None))
+    if a.spec.on_demand:   # a page source plans the one probe page a person names, on its own host
+        params["probe_url"] = f"https://{sorted(a.spec.hosts)[0]}/a-page"
     src = SourceConfig(name=name, adapter=name, params=params, trust={} if hosts is None else {"hosts": hosts})
     state: dict = {}
     allowed = set(a.spec.hosts) | set(source_hosts(a, src))

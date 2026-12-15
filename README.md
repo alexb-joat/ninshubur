@@ -5,7 +5,7 @@
   <img alt="Ninshubur: trusted sources in, declared fields out, timed suggestions" src="docs/img/banner-light.svg" width="720">
 </picture>
 
-**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored, and hostile input quarantined while the last good data keeps serving.**
+**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and hostile input quarantined while the last good data keeps serving.**
 
 What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 
@@ -85,7 +85,7 @@ $ ninshubur suggest --top 1
 
 | Source trust policy | Declared extraction | Fail closed, degrade gracefully |
 |---|---|---|
-| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, never fetch targets. | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. Raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
+| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, never fetch targets. | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
 These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
 
@@ -124,7 +124,7 @@ ninshubur serve                     # its own page at http://127.0.0.1:8790/ (th
 
 New in 0.3.0. `ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (this machine only, port 8790): the crawler on or off, the two lines the data travels (admitted sources to suggestions, and the explorer's trial ladder with its breaker), every source with its health and why it is paused, the day's budgets, and the settings. It changes nothing until you press a button and confirm a preview: **Stop all fetching** (also `ninshubur stop "reason"` and `ninshubur resume`, a `STOP` file that every fetch checks), pause or resume a source, close the explorer's breaker, apply or undo a setting. The page opens the database read-only and uses only the standard library. How it is secured, the JSON it draws from (`ninshubur status --json`) and the contract for framing it inside another page are in docs/USAGE.md, section 8b.
 
-Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c).
+Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c). One command does keep pages: `ninshubur gold build` saves the pages of an evaluation set you ask for, only under `gold/` in your data folder, readable by your user only, for at most 90 days, and `ninshubur forget NAME` deletes the ones that show the name (docs/USAGE.md, section 8g).
 
 The page has four tabs, Overview · Crawler · Prompts · Results, picked at the top or by the address (`#crawler`, `#prompts`, `#results`):
 

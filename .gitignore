@@ -6,6 +6,7 @@ config.yaml
 profiles.yaml
 .env
 logs/
+/gold/
 *.egg-info/
 build/
 dist/

@@ -371,8 +371,16 @@ def cmd_run(args, app: App) -> int:
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
               + (f" | {r.note}" if r.note else ""))
-    swept = app.scheduler.retention_sweep()
-    if swept and any(swept.values()):
+    swept = app.scheduler.retention_sweep() or {}
+    if swept.pop("gold_busy", None):      # row G64: not stamped, so the next sweep makes it again
+        from .gold import pages
+        print(f"NOT SWEPT: another gold command held {app.home / 'gold' / pages.LOCK} for more than {pages.LOCK_WAIT_S:g} s, so "
+              "saved pages older than retention.gold_pages_days were not deleted; the next sweep tries again", file=sys.stderr)
+    if not_read := swept.pop("gold_folders_not_read", None):     # row G64: the person is told, by name; the log has a count
+        print(f"NOT SWEPT: {len(not_read)} folder(s) under {app.home / 'gold'} could not be read, so saved pages in them may "
+              f"be older than retention.gold_pages_days: {', '.join(not_read)}. Make them readable, or delete them by hand",
+              file=sys.stderr)
+    if any(swept.values()):
         print("retention sweep: removed " + ", ".join(f"{v} {k}" for k, v in swept.items() if v))
     built = app.suggester.build_all()
     for s in app.sinks:
@@ -590,13 +598,22 @@ def cmd_forget(args, app: App) -> int:
     from . import erase
     log = app.ingestor.policy_log
     if args.lift:
-        n = erase.lift(app.conn, args.type, args.name, log)
-        print(f"{args.name!r} is off the forgotten list ({n} mark(s) removed). Nothing is restored; the next crawl may collect it again."
-              if n else f"{args.name!r} is not on the forgotten list; nothing changed")
-        return 0 if n else 1
+        lifted: list[str] = []
+        n = erase.lift(app.conn, args.type, args.name, log, lifted=lifted)
+        if not (n or lifted):
+            print(f"{args.name!r} is not on the forgotten list; nothing changed")
+            return 1
+        print(f"{args.name!r} is off the forgotten list ({n} mark(s) removed"
+              + (f"; forgotten names lifted, as the check writes them: {', '.join(lifted)}" if lifted else "")
+              + "). Nothing is restored; the next crawl may collect it again.")
+        return 0
+    if (args.name or "").strip() and not any(ch.isalnum() for ch in args.name):
+        print("forget needs a name with a letter or digit in it: a name of symbols alone can't be found the same way in "
+              "pages and in text, so nothing was changed", file=sys.stderr)
+        return 2
     from .companies import Resolver
     resolver = Resolver.load(app.cfg, app.profiles, app.home) if args.type == "company" else None
-    t = erase.find(app.conn, args.type, args.name, resolver)
+    t = erase.find(app.conn, args.type, args.name, resolver, home=app.home)
     if not t.query:
         print("forget needs a name", file=sys.stderr)
         return 2
@@ -619,6 +636,10 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
             print(f"  the name in {t.texts} suggestion, feedback or qualify text(s): replaced with {erase.REMOVED}")
+        if t.gold_pages or t.gold_lines:
+            print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it, or whose record's address or values "
+                  f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
+                  "out), and `gold build` will not ask for those records again")
     else:
         print(f"nothing stored matches {t.etype} {t.query!r}" + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
@@ -628,7 +649,12 @@ def cmd_forget(args, app: App) -> int:
               "forget does not edit crawled text")
     if t.staff_rows:
         print(f"not changed: {t.staff_rows} person record(s) that name it as their employer; forget a person by name")
-    if files:
+    from .gold.audit import is_sample
+    samples = [p for p in files if is_sample(p)]
+    for p in samples:      # louder than the list below: a sample keeps every API value of its records, not only declared fields
+        print(f"WARNING: the gold sample {p} shows the name and keeps all of those records' API values; it is your own "
+              "input and forget does not edit it: remove those lines, or the file, yourself")
+    if files := [p for p in files if p not in samples]:
         print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
         for p in files[:20]:
             print(f"  {p}")
@@ -646,16 +672,42 @@ def cmd_forget(args, app: App) -> int:
         if input("This cannot be undone. Erase? [y/N] ").strip().lower() not in ("y", "yes"):
             print("nothing changed")
             return 1
-    done = erase.forget(app.conn, t, app.now(), log)
+    done = erase.forget(app.conn, t, app.now(), log, home=app.home)
     for sink in app.sinks:  # the calendar feed is rebuilt, so it no longer shows the name
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed"}
+             "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")
-    return 0
+    gold = app.home / "gold"
+    if done.get("gold_locked_out"):      # fail closed: the pages could not be checked, so the person is told and the exit is 1
+        from .gold import pages
+        held = (f"because another gold command held the gold folder's lock ({gold / pages.LOCK}) for more than "
+                f"{pages.LOCK_WAIT_S:g} s")
+        if n := done.get("gold_busy"):
+            print(f"NOT CHECKED: {n} saved page(s) under {gold} were not read, {held}; they may show the name, and none of "
+                  f"them was deleted. Run the same forget again when that command ends, or delete {gold} by hand", file=sys.stderr)
+        else:     # the holder may be a build about to save a page it checked before the name was listed
+            print(f"NOT CHECKED: no saved page under {gold} was read, {held}; a page that command saves may show the name. "
+                  f"Run the same forget again when that command ends, or delete {gold} by hand", file=sys.stderr)
+    if done.get("gold_unreadable"):
+        print(f"NOT CHECKED: {done['gold_unreadable']} saved page(s) under {gold} could not be read, so they may show the "
+              "name; delete them yourself if they do", file=sys.stderr)
+    if folders := done.get("gold_folders_not_read"):
+        print(f"NOT CHECKED: {len(folders)} folder(s) under {gold} could not be read, so the pages in them may show the name: "
+              f"{', '.join(folders)}. Make them readable and run the same forget again, or delete them by hand", file=sys.stderr)
+    for f, bad in done.get("gold_pairs_not_read", []):
+        if bad is None:
+            print(f"NOT CHECKED: {f} could not be read, so its lines may still name it with their addresses and values. Make "
+                  "it readable and run the same forget again, or delete it by hand", file=sys.stderr)
+        else:
+            print(f"NOT CHECKED: {f}, lines {', '.join(map(str, bad))}, are not pair lines this version reads; the other lines "
+                  "were checked, these were left as they are and may name it. Fix or delete them and run the same forget "
+                  "again", file=sys.stderr)
+    return 1 if (done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders")
+                 or done.get("gold_pairs_unreadable")) else 0
 
 
 def cmd_budget(args, app: App) -> int:
@@ -1534,6 +1586,8 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("--json", action="store_true", help="everything the web page shows, as one JSON document")
     st.set_defaults(fn=cmd_status)
     sub.add_parser("budget", help="daily budgets and per-source stats").set_defaults(fn=cmd_budget)
+    from .gold.cli import add_parsers as add_gold_parsers
+    add_gold_parsers(sub)
     return p
 
 

@@ -57,6 +57,11 @@ shipped floor) is a separate file that `settings` never reads or writes; `ninshu
 outside its key's range, and says when a fraction was rounded down (USAGE.md, "Your own policy"). To change a guardrail
 key, edit `config.yaml` by hand; its comments are yours.
 
+One policy key is worth naming here because it decides how long a kind of file stays: `retention.gold_pages_days`
+(shipped 90) is the number of days a page saved by `ninshubur gold build` stays under `gold/` in the data folder. It
+lives in `policy.yaml`, not in `config.yaml`, so `settings` never touches it; your own `policy.yaml` can set it lower
+(0 or more whole days), and a higher number is ignored with a note (guardrails row G64).
+
 `user_agent` must start with `Ninshubur/`: write `Ninshubur/<anything>` on one line, at most 300 characters, for example
 `Ninshubur/<version> (+https://example.org/contact)` with your own contact URL. Any other value stops every command at load
 with exit code 3 and a line that says so, and `settings` refuses it the same way. A site must be able to identify the

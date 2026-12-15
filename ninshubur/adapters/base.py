@@ -37,6 +37,9 @@ class AdapterSpec:
     # must put into ``state`` before ``plan`` (e.g. "events").
     dynamic_hosts: bool = False
     needs: tuple[str, ...] = ()
+    # On-demand adapters are asked for pages by a command (``gold build``), never by the daemon or ``ninshubur run``: the
+    # scheduler neither plans nor fetches a source of one, and its hosts are not pinged when it decides whether the network is up.
+    on_demand: bool = False
 
 
 @dataclass(frozen=True)

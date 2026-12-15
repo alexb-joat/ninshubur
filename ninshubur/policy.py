@@ -116,6 +116,7 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("retention", "sweep_every_s"): "min",
     ("retention", "snapshots_days"): "min",
     ("retention", "quarantine_days"): "min",
+    ("retention", "gold_pages_days"): "min",
     ("corroboration", "value_usd"): "min",
 }
 
@@ -234,6 +235,7 @@ RANGES: dict[tuple[str, ...], Range] = {
                                                   "minute it would run on almost every tick"),
     ("retention", "snapshots_days"): Range(0, whole=True, why=_DAYS),
     ("retention", "quarantine_days"): Range(0, whole=True, why=_DAYS),
+    ("retention", "gold_pages_days"): Range(0, whole=True, why=_DAYS),
     ("corroboration", "value_usd"): Range(0, why="dollars: 0 is the strictest, and a negative value means nothing"),
 }
 # Booleans that are "safe" when true: the user may set them true, never false.
