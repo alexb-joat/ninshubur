@@ -85,8 +85,8 @@ class Order:
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,
                 "fields": {n: dict(s) for n, s in self.fields.items()},
                 "where": {k: list(v) for k, v in self.where.items()},
-                "how": {"structured": self.how["structured"], "recipes": "off", "person_fields": "off"}
-                if self.how["structured"] else {"recipes": "off", "person_fields": "off"},
+                "how": {"structured": self.how["structured"], "recipes": self.how["recipes"], "person_fields": "off"}
+                if self.how["structured"] else {"recipes": self.how["recipes"], "person_fields": "off"},
                 "much": {k: (dict(v) if isinstance(v, dict) else v) for k, v in self.much.items() if v is not None}}
 
 
@@ -245,6 +245,18 @@ def _switch(how: dict, key: str) -> None:
         raise OrderError(f"how.{key} must be off (it is not built yet), got {v!r}")
 
 
+def _recipes(how: dict) -> str:
+    """``how.recipes`` as "on" or "off". YAML reads a bare on as true and a bare off as false; a missing key is off. With it on, the
+    cycle reads a page with the current recipe for the page's order, site and shape (``recipes.py``), when structured data gave no
+    record; with it off, as before."""
+    v = how.get("recipes", False)
+    if v is True or v == "on":
+        return "on"
+    if v is False or v == "off" or v is None:
+        return "off"
+    raise OrderError(f"how.recipes must be on or off, got {v!r}")
+
+
 # --- what has to fit: one hand-off line, and the sandbox's request line --------------------------------------------------
 # ON (Alex, 4 Dec): an order whose declared fields could not go out on one hand-off line is refused at load. The bound counts each value
 # at 1 byte a character and sizes the line's envelope from the frontier's ``max_url_len`` (a queued page's URL is never longer), so
@@ -376,11 +388,11 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     how = _map(data.get("how", {}) if data.get("how") is not None else {}, "how")
     _only(how, ("structured", "recipes", "person_fields"), "how")
     structured = _structured(how.get("structured"), fields)
-    _switch(how, "recipes")
+    switch = _recipes(how)
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
-    sent_how = {"structured": structured, "recipes": "off", "person_fields": "off"}
+    sent_how = {"structured": structured, "recipes": switch, "person_fields": "off"}
     for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(sent_how) if structured else None):
         if refusal:
             raise OrderError(refusal)
@@ -639,7 +651,7 @@ HEADER = "# An order for Ninshubur: written by `ninshubur order apply`. See docs
 def render(order: Order) -> str:
     """The order as file text, laid out as section 1 of the spec shows it (fields and lists on one line each)."""
     d = order.to_data()
-    d["how"] = {**d["how"], "recipes": _Bare("off"), "person_fields": _Bare("off")}
+    d["how"] = {**d["how"], "recipes": _Bare(order.how["recipes"]), "person_fields": _Bare("off")}
     body = yaml.dump(d, Dumper=_Dumper, sort_keys=False, default_flow_style=None, allow_unicode=True, width=110)
     return HEADER + body
 

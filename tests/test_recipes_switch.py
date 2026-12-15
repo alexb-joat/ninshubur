@@ -70,7 +70,7 @@ def test_recipes_on_is_a_value_an_order_may_hold_and_it_reads_back():
 
 
 def test_recipes_takes_on_or_off_and_nothing_else():
-    for bad in ("maybe", 1, "yes"):
+    for bad in ("maybe", 1, "'yes'"):  # a bare yes is YAML 1.1 for true, as a bare on is
         with pytest.raises(orders.OrderError, match="how.recipes must be on or off"):
             orders.parse(ORDER.replace("recipes: on", f"recipes: {bad}"))
 

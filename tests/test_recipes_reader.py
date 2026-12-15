@@ -194,8 +194,9 @@ def test_every_value_any_recipe_gives_is_a_contiguous_piece_of_one_visible_node_
 
 # -- cost ---------------------------------------------------------------------------------------------------------------------
 def _worst_page() -> bytes:
-    """About 1 MB: 30,000 nested-and-flat divs, the shape that makes a descendant step after a descendant step costly."""
-    flat = "<div class='a'><div class='a'><div class='a'><span class='b'>x</span></div></div></div>" * 10_000
+    """1 MB: 11,500 blocks of three nested divs and a span (46,000 nodes), the shape that makes a descendant step after a
+    descendant step costly."""
+    flat = "<div class='a'><div class='a'><div class='a'><span class='b'>x</span></div></div></div>" * 11_500
     return (f"<html><body>{flat}</body></html>").encode()[: 1_000_000]
 
 

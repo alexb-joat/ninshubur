@@ -55,6 +55,7 @@ RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})
 TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
 # What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
 # are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
+RECIPE_KEYS = frozenset({"id", "v", "used", "roots", "records"})
 MAPPED_CHECK = {"records": 50, "keys": 40, "name": 40, "value": 500, "items": 20, "notes": 4}
 MAX_HEADER = 4096  # the bytes the sandbox reads for its request line (``extract.MAX_HEADER``, kept equal by a test)
 
@@ -182,7 +183,8 @@ class Sandbox:
             raise SandboxError("how_too_large", "the order's how block is not plain JSON") from None
         if len(header) + 1 > MAX_HEADER:  # the newline that ends it counts: the sandbox reads at most MAX_HEADER bytes
             raise SandboxError("how_too_large", f"the request line is {len(header) + 1:,} bytes; the sandbox reads {MAX_HEADER:,}")
-        return check_output(self.run(BOOT, header + b"\n" + body), self.limits.max_output, mapped=how is not None)
+        return check_output(self.run(BOOT, header + b"\n" + body), self.limits.max_output, mapped=how is not None,
+                            recipe=isinstance(how, dict) and "recipe" in how)
 
     def self_test(self, paths: list[Path]) -> dict:
         """Prove the fences, with a control: the same probe runs inside the sandbox and as a plain child process.
@@ -312,10 +314,23 @@ def _check_mapped(m) -> None:
                 _str(v, c["value"], "a mapped value")
 
 
-def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
+def _check_recipe(r) -> None:
+    """The answer's ``recipe`` key: the recipe's id and version, whether it was used, and two counts. Nothing else."""
+    if not isinstance(r, dict) or set(r) != RECIPE_KEYS:
+        raise SandboxError("parser_output_invalid", "recipe has unexpected keys")
+    _str(r["id"], 40, "the recipe's id")
+    if type(r["used"]) is not bool:
+        raise SandboxError("parser_output_invalid", "recipe used is not true/false")
+    for k, top in (("v", 10**9), ("roots", MAPPED_CHECK["records"]), ("records", MAPPED_CHECK["records"])):
+        if type(r[k]) is not int or not 0 <= r[k] <= top:
+            raise SandboxError("parser_output_invalid", f"recipe {k} is not a count")
+
+
+def check_output(raw: bytes, max_output: int, *, mapped: bool = False, recipe: bool = False) -> dict:
     """The sandbox's answer, re-checked field by field: exact keys, types and caps. Anything else is refused. ``mapped``
     says the call carried an order's ``how`` block: only then must the answer have a ``mapped`` key (and then it must be
-    well formed); otherwise that key is one more the answer may not have."""
+    well formed); otherwise that key is one more the answer may not have. ``recipe`` says the block carried a recipe: only
+    then must the answer have a ``recipe`` key of counts (``_check_recipe``)."""
     if len(raw) > max_output:
         raise SandboxError("parser_output_too_large", f"{len(raw):,} bytes")
     try:
@@ -325,6 +340,8 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
     want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes"}
     if mapped:
         want |= {"mapped", "mapped_notes"}
+    if mapped and recipe:
+        want |= {"recipe"}
     if not isinstance(o, dict) or set(o) != want or o["v"] != 1:
         raise SandboxError("parser_output_invalid", "unexpected keys or version")
     for k, cap in TEXT_CAPS.items():
@@ -350,6 +367,8 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False) -> dict:
             raise SandboxError("parser_output_invalid", f"mapped_notes is not a list of at most {MAPPED_CHECK['notes']}")
         for t in o["mapped_notes"]:
             _str(t, 300, "a mapped note")
+        if recipe:
+            _check_recipe(o["recipe"])
     for k in ("hidden_links", "nodes"):
         if type(o[k]) is not int or o[k] < 0:
             raise SandboxError("parser_output_invalid", f"{k} is not a count")
@@ -377,6 +396,7 @@ class Page:
     texts_scanned: int = 0
     notes: list[str] = field(default_factory=list)
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
+    recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
 
 
 def record_url(url: str) -> str:
@@ -463,4 +483,5 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
                 limited=o["limited"],
                 useful=useful, texts_scanned=len(texts), mapped=mapped,
-                notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n])
+                notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
+                recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)
