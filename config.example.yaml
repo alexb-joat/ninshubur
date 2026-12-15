@@ -252,3 +252,96 @@ sources:
   #     reviewed_by: alex
   #     reviewed_at: 2026-11-18
   #     review_every_days: 180
+
+  # Workday careers sites: the host must be {tenant}.wd{digits}.myworkdayjobs.com and be listed in trust.hosts; one page of 20 per board.
+  # example-workday:
+  #   adapter: workday
+  #   params: {query: software engineer, boards: [{host: acme.wd5.myworkdayjobs.com, site: <site name in the careers page URL>, name: Acme Inc, domain: acme.example}]}
+  #   trust:
+  #     tier: 1
+  #     owner: "Workday careers site of the company"
+  #     owner_url: https://<the company's own site>/
+  #     terms_url: https://<the terms page you read>/
+  #     licence: "what that page allows, in your words"
+  #     legal_basis: public_business_info
+  #     rate_limit: "one POST per board per run, 1 run a day, at most 5 boards; robots.txt Crawl-delay honoured; backs off on 429"
+  #     expected_content_type: application/json
+  #     schema: workday_postings.v1
+  #     hosts: [acme.wd5.myworkdayjobs.com]
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
+
+  # Eightfold careers sites run on the company's domain: the exact host is listed in trust.hosts and params.host is one of them. One query a day by default.
+  # example-eightfold:
+  #   adapter: eightfold
+  #   params: {host: apply.careers.microsoft.com, domain: microsoft.com, query: software engineer, location: Serbia, company: {name: Microsoft, domain: microsoft.com}}
+  #   trust:
+  #     tier: 1
+  #     owner: "Eightfold careers site of the company"
+  #     owner_url: https://<the company's own site>/
+  #     terms_url: https://<the terms page you read>/
+  #     licence: "what that page allows, in your words"
+  #     legal_basis: public_business_info
+  #     rate_limit: "one GET a day, page 1, 90 s between requests; backs off on 429; robots.txt honoured"
+  #     expected_content_type: application/json
+  #     schema: eightfold_positions.v1
+  #     hosts: [apply.careers.microsoft.com]
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
+
+  # Phenom careers sites run on the company's domain: the exact host is listed in trust.hosts and params.host is one of them.
+  # example-phenom:
+  #   adapter: phenom
+  #   params: {host: careers.amd.com, location: Serbia, company: {name: AMD, domain: amd.com}}
+  #   trust:
+  #     tier: 1
+  #     owner: "Phenom careers site of the company"
+  #     owner_url: https://<the company's own site>/
+  #     terms_url: https://<the terms page you read>/
+  #     licence: "what that page allows, in your words"
+  #     legal_basis: public_business_info
+  #     rate_limit: "one GET a day, page 1 of 100; robots.txt Crawl-delay honoured (at least 5 s)"
+  #     expected_content_type: application/json
+  #     schema: phenom_jobs.v1
+  #     hosts: [careers.amd.com]
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
+
+  # Atlassian careers listing: fixed host www.atlassian.com, nothing to set in params.
+  # example-atlassian:
+  #   adapter: atlassian
+  #   params: {}
+  #   trust:
+  #     tier: 1
+  #     owner: "Atlassian careers listing"
+  #     owner_url: https://<the company's own site>/
+  #     terms_url: https://<the terms page you read>/
+  #     licence: "what that page allows, in your words"
+  #     legal_basis: public_business_info
+  #     rate_limit: "one GET a day for every open role; robots.txt honoured"
+  #     expected_content_type: application/json
+  #     schema: atlassian_listings.v1
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
+
+  # Google careers results: fixed host www.google.com, page 1 only.
+  # example-google:
+  #   adapter: google_careers
+  #   params: {query: software engineer, location: Serbia}
+  #   trust:
+  #     tier: 1
+  #     owner: "Google careers results page"
+  #     owner_url: https://<the company's own site>/
+  #     terms_url: https://<the terms page you read>/
+  #     licence: "what that page allows, in your words"
+  #     legal_basis: public_business_info
+  #     rate_limit: "one GET a day, page 1 only (never a page parameter); robots.txt honoured"
+  #     expected_content_type: text/html
+  #     schema: google_careers.v1
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-14
+  #     review_every_days: 60

@@ -28,6 +28,9 @@ THREE_YEARS = 3 * 365.25 * 86400
 # (omit for a top-level list; a dict at the root is treated as a single record). ``path`` on a
 # field reads a nested value. Nothing outside ``fields`` is ever read into a row.
 # ---------------------------------------------------------------------------------------------
+# A Workday posting path: /job/ then segments of URL-safe characters, none of them only dots or %2e (no "." or ".." step).
+_WD_SEG = r"(?!(?:\.|%2[eE])+(?:/|$))[A-Za-z0-9_.~%+-]+"
+_WD_PATH = rf"^/job/{_WD_SEG}(?:/{_WD_SEG})*$"
 SCHEMAS: dict[str, dict] = {
     "provider_model.v1": {
         "max_items": 200,
@@ -143,6 +146,84 @@ SCHEMAS: dict[str, dict] = {
             "workplaceType": {"type": "str", "max": 20, "pattern": r"^[A-Za-z-]{1,20}$"},
             "country": {"type": "str", "max": 2, "pattern": r"^[A-Z]{2}$"},
             "hostedUrl": {"type": "url"},
+        },
+    },
+    # A Workday careers site's job search (`/wday/cxs/{tenant}/{site}/jobs`, adapter workday), one page of 20. `postedOn` is
+    # relative text ("Posted 3 Days Ago"); the adapter turns the exact forms into a day and drops "30+ Days Ago".
+    # Facets, the requisition list and anything else in the answer are not declared, so never stored.
+    "workday_postings.v1": {
+        "root": "jobPostings",
+        "max_items": 20,
+        "required": ["title", "externalPath"],
+        "fields": {
+            "title": {"type": "str", "max": 200, "text": True},
+            "externalPath": {"type": "str", "max": 300, "pattern": _WD_PATH},
+            "locationsText": {"type": "str", "max": 120, "text": True},
+            "postedOn": {"type": "str", "max": 40, "pattern": r"^Posted [A-Za-z0-9+ ]{1,30}$"},
+            "bulletFields": {"type": "list_str", "max": 40, "max_items": 3},
+        },
+    },
+    # An Eightfold careers site's position search (`/api/pcsx/search`, adapter eightfold): `data.positions` of one page.
+    # `postedTs` is epoch seconds. The position link is a path on the site's own host, so only that shape is kept.
+    # Scores, facets and filter definitions in the answer are not declared, so never stored.
+    "eightfold_positions.v1": {
+        "root": "data.positions",
+        "max_items": 100,
+        "required": ["id", "name", "positionUrl"],
+        "fields": {
+            "id": {"type": "str", "max": 20, "pattern": r"^[0-9]{1,20}$"},
+            "name": {"type": "str", "max": 200, "text": True},
+            "locations": {"type": "list_str", "max": 120, "max_items": 10},
+            "postedTs": {"type": "datetime"},
+            "positionUrl": {"type": "str", "max": 80, "pattern": r"^/careers/job/[0-9]{1,20}$"},
+            "department": {"type": "str", "max": 120, "text": True},
+            "displayJobId": {"type": "str", "max": 40, "pattern": r"^[A-Za-z0-9_-]{1,40}$"},
+            "workLocationOption": {"type": "str", "max": 20, "pattern": r"^[A-Za-z_-]{1,20}$"},
+        },
+    },
+    # A Phenom careers site's job list (`/api/jobs`, adapter phenom): `jobs[].data` of one page of 100. `posted_date` is ISO 8601.
+    # The description is the one HTML field kept: reduced to text and cut at 2000 characters. Coordinates, ATS codes,
+    # salary tags, the apply link, logos and the rest of `data` are not declared, so never stored.
+    "phenom_jobs.v1": {
+        "root": "jobs",
+        "max_items": 100,
+        "required": ["slug", "title"],
+        "fields": {
+            "slug": {"type": "str", "max": 64, "pattern": r"^[A-Za-z0-9_-]{1,64}$", "path": "data.slug"},
+            "req_id": {"type": "str", "max": 40, "pattern": r"^[A-Za-z0-9_-]{1,40}$", "path": "data.req_id"},
+            "title": {"type": "str", "max": 200, "text": True, "path": "data.title"},
+            "full_location": {"type": "str", "max": 120, "text": True, "path": "data.full_location"},
+            "posted_date": {"type": "datetime", "path": "data.posted_date"},
+            "description": {"type": "str", "max": 2000, "text": True, "path": "data.description"},
+        },
+    },
+    # Atlassian's careers listings (`/endpoint/careers/listings`, adapter atlassian): one top-level list of every open role
+    # (202 on 13 Dec 2026), so the cap sits well above it; the adapter hands over at most `max_items` and says how many it left.
+    # The listing gives no posted date, only an update time, which is not declared. `overview` is HTML, reduced to text and cut
+    # at 2000 characters. Responsibilities, qualifications (pay text included), the portal block and the apply link are not
+    # declared, so never stored.
+    "atlassian_listings.v1": {
+        "max_items": 400,
+        "required": ["id", "title"],
+        "fields": {
+            "id": {"type": "int", "min": 1, "max": 10**9, "whole": True},
+            "title": {"type": "str", "max": 200, "text": True},
+            "locations": {"type": "list_str", "max": 120, "max_items": 10},
+            "category": {"type": "str", "max": 80, "text": True},
+            "overview": {"type": "str", "max": 2000, "text": True},
+        },
+    },
+    # One row of Google's careers results page (adapter google_careers). The page carries its rows as arrays inside the
+    # `AF_initDataCallback({key: 'ds:1', ...})` block; the adapter names three positions of each (0 id, 1 title, 9 places)
+    # and hands them over as these fields. Every other position (descriptions, apply link, timestamps) is never read.
+    # One page is 20 rows (13 Dec 2026); the cap leaves room for a change of page size without ever reading a second page.
+    "google_careers.v1": {
+        "max_items": 50,
+        "required": ["id", "title"],
+        "fields": {
+            "id": {"type": "str", "max": 24, "pattern": r"^[0-9]{1,24}$"},
+            "title": {"type": "str", "max": 200, "text": True},
+            "places": {"type": "list_str", "max": 120, "max_items": 10},
         },
     },
     # A model's reply to `ninshubur qualify`. Not a crawled payload, but untrusted text all the same, so it

@@ -213,6 +213,29 @@ Ninshubur drops it at projection, and reads each site in pages of 200 so no answ
 For a bigger site set `--param max_postings=1000` (at most 2000); a run whose last page comes back full says
 so in its notes. Sites on Lever's EU instance (`jobs.eu.lever.co`) are not read yet.
 
+Five adapters read a company's own careers site, one per platform, under the same three rules as the job boards above:
+a fixed extraction (only the fields the adapter's schema names are kept), a host the code checks, and no retry. Each
+reads one page a day and says so in its source block; `config.example.yaml` has a commented source for each, with the
+trust block filled in. Write the block into `config.yaml` by hand, fill in the trust fields from the terms page you read
+yourself, then `ninshubur sources test <name>` shows the admission checks. (`sources add` has no flag for `trust.hosts` yet,
+so the three adapters that need it cannot be added with it.)
+
+| Adapter | Platform | What you write | Host rule |
+|---|---|---|---|
+| `workday` | Workday careers sites | `params.boards: [{host, site, name, domain}]` (up to 5), `params.query`; `trust.hosts` lists each board's host | `{tenant}.wd{digits}.myworkdayjobs.com`; the tenant in the URL path is the host's |
+| `eightfold` | Eightfold careers sites | `params.host`, `params.domain`, `params.query` (or up to 5 in `params.queries`), `params.location`; `trust.hosts: [that host]` | exact host in `trust.hosts`; the path `/api/pcsx/search` is fixed |
+| `phenom` | Phenom careers sites | `params.host`, `params.location`; `trust.hosts: [that host]` | exact host in `trust.hosts`; the path `/api/jobs` is fixed |
+| `atlassian` | Atlassian's careers listing | nothing | `www.atlassian.com`, fixed |
+| `google_careers` | Google's careers results | `params.query`, `params.location` | `www.google.com`, fixed; page 1 only |
+
+Eightfold and Phenom sites run on the company's own domain, so no pattern fits them: the host has to be written in
+`trust.hosts` exactly (lower case, no wildcard, no `https://`, no user name, no port) and a host that is not there gets no
+request. The run's note names what was refused. The items are `hiring` items with a title, a place, a link on the
+platform's own host and, where the platform gives one, the posted date; Workday gives only "3 days ago" and "30+ days ago",
+so the first becomes a day and the second is left without a date. Phenom and Atlassian descriptions are reduced to text and
+cut at 2000 characters; the others give none. A 429 from a site leaves that run without items from the request and
+the fetcher backs the host off; nothing is retried in the same run.
+
 A site with no adapter of its own but an RSS 2.0 or Atom 1.0 feed is read with `--adapter feed`. List the
 feed's https URLs in `feeds` (up to 5 per source) and give the site's own owner and terms links:
 
