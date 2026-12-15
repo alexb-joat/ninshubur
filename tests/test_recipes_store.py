@@ -207,7 +207,9 @@ def test_the_bench_recipes_import_against_the_bench_orders(home, run):
     for name in ("grant-calls", "papers"):
         text = (BENCH / "orders" / f"{name}.yaml").read_text().replace("recipes: off", "recipes: on")
         (home / "orders" / f"{name}.yaml").write_text(text)
+    pages = {"harlow-open-calls": "fund.harlow.example", "quenby-latest": "journal.quenby.example"}  # each checked on its page
     for p in sorted((BENCH / "recipes").glob("*.yaml")):
-        code, out, err = run("import", str(p), "--yes")
+        host = pages[p.stem]
+        code, out, err = run("import", str(p), "--page", str(BENCH / host / "index.html"), "--url", f"https://{host}/", "--yes")
         assert code == 0, out + err
-    assert {r.id for r in recipes.load_all(home)} == {"harlow-open-calls", "quenby-latest"}
+    assert {r.id: r.provenance["agreement"] for r in recipes.load_all(home)} == {"harlow-open-calls": "1/1", "quenby-latest": "1/1"}

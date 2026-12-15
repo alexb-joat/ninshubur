@@ -223,9 +223,10 @@ save or apply a form that would turn a file's `recipes: on` off, with a message 
 
 ## 7. The bench
 
-The bench imports hand-written recipes for its two recipe-only sites (`tests/samples/bench/recipes/`) into its own temporary home,
-with the sites' saved pages as their check pages, and turns `recipes: on` for the orders they read for. Two traps are added and
-scored:
+The bench stores hand-written recipes for its two recipe-only sites (`tests/samples/bench/recipes/`) in its own temporary home, as
+`recipe import --yes` stores them, and the two orders they read for say `recipes: on` in their files. Each recipe is checked on its
+site's page by `tests/test_recipes_store.py::test_the_bench_recipes_import_against_the_bench_orders` (agreement 1/1). Two traps are
+added and scored:
 
 - **A page whose layout differs**: `archive.harlow.example` is on the site `harlow.example` and its root page has the shape `/` of
   the Harlow recipe, but lists old calls in another layout. It must end as `recipe_no_match` with no record.
@@ -234,19 +235,13 @@ scored:
 
 The text output says how many pages a recipe matched nothing on.
 
-## 8. Guardrail rows (as worded in `docs/guardrails.md`)
+## 8. Guardrail rows
 
-- A recipe is data, and it is followed only inside the parser sandbox: the parent checks the file and sends it on the request
-  line; the code that walks a page with it is in `extract.py` and runs only there.
-- Every value a recipe gives is one contiguous piece of one node's visible text or of one kept attribute, or the page's own address:
-  no constants, joins, templates or replacements; `recipe import` and `recipe check` check each value against the page again.
-- A recipe names no URL and causes no fetch: a string with `://` is refused, the reader gives no links, and `recipe check` reads a
-  saved page.
-- A recipe fits the sandbox's request line together with its order's `how` block, or `recipe import` refuses it with both sizes;
-  the 4,096-byte line is not raised.
-- Structured data comes first: on a page where the order's JSON-LD or microdata mapping found a record, the recipe is not used.
-- Recipe commands change files only under `recipes/`, each change with a backup and one audit line, and undo puts it back.
-- An order with person fields on never runs a recipe: the cycle does not attach one and the sandbox does not run one.
+Rows G68 to G74 of [docs/guardrails.md](../../guardrails.md), each with the function that enforces it and its tests; the wording
+there is the one that holds. In short: a recipe is data followed only inside the parser sandbox (G68); every value is a piece of
+one visible node or kept attribute, or the page's address (G69); a recipe names no URL and causes no fetch (G70); it fits the
+4,096-byte request line with its order's `how` block (G71); structured data comes first (G72); the commands change files only
+with a backup and one audit line (G73); an order with person fields on, or with `recipes: off`, runs no recipe (G74).
 
 ## 9. The writer (next run)
 

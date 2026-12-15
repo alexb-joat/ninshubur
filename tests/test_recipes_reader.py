@@ -101,6 +101,34 @@ def test_a_page_the_recipe_does_not_match_gives_no_record_and_says_so():
     assert o["recipe"] == {"id": "t-recipe", "v": 3, "used": True, "roots": 0, "records": 0}
 
 
+WALK = ("recipe_records", "_by_recipe", "_field_value", "_visible_text")
+
+
+def test_the_recipe_walk_lives_only_in_the_sandboxed_extract_module():
+    """A recipe is data: the code that walks a page with it is in explorer/extract.py, which runs only inside the parser sandbox.
+    No other module of the package names that code, so the parent checks a recipe and sends it, and never follows one itself."""
+    import ast
+    from pathlib import Path
+    pkg = Path(ex.__file__).resolve().parents[1]
+    named = []
+    for f in sorted(pkg.rglob("*.py")):
+        if f == Path(ex.__file__).resolve():
+            continue
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            name = n.attr if isinstance(n, ast.Attribute) else n.id if isinstance(n, ast.Name) else None
+            names = [a.name for a in n.names] if isinstance(n, ast.ImportFrom) and n.module and n.module.endswith("extract") else []
+            named += [f"{f.relative_to(pkg)}: {x}" for x in [name, *names] if x in WALK]
+    assert named == []
+
+
+def test_a_recipe_adds_no_link_to_follow_and_the_page_is_otherwise_read_the_same():
+    """A recipe names no URL and causes no fetch: the links the page offers the frontier are the same with and without it."""
+    plain = extract(LIST.encode(), URL, "text/html", None)
+    with_recipe = extract(LIST.encode(), URL, "text/html", how(LIST_RECIPE))
+    assert with_recipe["mapped"] and with_recipe["links"] == plain["links"]
+    assert with_recipe["hidden_links"] == plain["hidden_links"]
+
+
 def test_structured_data_wins_and_the_recipe_is_not_used():
     ld = json.dumps({"@type": "Product", "name": "From JSON-LD"})
     body = LIST.replace("<body>", f"<body><script type='application/ld+json'>{ld}</script>")

@@ -30,7 +30,7 @@ how:
     types: [Course]
     map: {name: name, provider: provider.name, starts: hasCourseInstance.startDate,
           price: offers.price, language: inLanguage, url: url}
-  recipes: off                # step 5; the switch is shown but stays off until recipes exist
+  recipes: off                # on: read pages without structured data with a stored recipe (docs/design/recipes/SPEC.md)
   person_fields: off          # on only when every source is allowed person data (policy person_data)
 much:
   pages_per_day: 40           # inside the explorer's caps, never above them
@@ -178,4 +178,4 @@ Every new guardrail row and its test is drafted by the run that needs it and wai
 
 ## 10. Not in this round
 
-Recipes (step 5), recipe writing through Claude, a server, paid search, rewriting the hiring and events code.
+Recipe writing through Claude (recipes themselves, written by hand, are in docs/design/recipes/SPEC.md), a server, paid search, rewriting the hiring and events code.
