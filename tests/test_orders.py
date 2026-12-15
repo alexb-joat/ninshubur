@@ -153,9 +153,10 @@ def test_person_fields_on_is_refused_as_not_built_yet():
         "how.person_fields must be off (it is not built yet), got 'maybe'")
 
 
-def test_recipes_on_is_refused_as_not_built_yet():
-    assert refusal(lambda d: d["how"].update(recipes=True)) == "how.recipes: on is not built yet; leave it off"
+def test_recipes_takes_on_or_off_and_a_bare_off_is_still_off():
+    assert refusal(lambda d: d["how"].update(recipes="maybe")) == "how.recipes must be on or off, got 'maybe'"
     assert "recipes: off" in COURSES and parse(COURSES).how["recipes"] == "off"  # YAML reads a bare off as false: still off
+    assert parse(COURSES.replace("recipes: off", "recipes: on")).how["recipes"] == "on"  # and a bare on as true: on
 
 
 @pytest.mark.parametrize("n", [0, -5, 241, 10_000, 40.5, True, "40", None])

@@ -1,0 +1,17 @@
+# A recipe written by hand for the bench (docs/design/recipes/SPEC.md): the Harlow Fund's open calls are a table, one row a call.
+recipe: 1
+id: harlow-open-calls
+order: grant-calls
+site: harlow.example
+shape: /
+version: 1
+record:
+  - {tag: table}
+  - {tag: tr, in: child}
+fields:
+  name:     {path: [{tag: td, in: child, nth: 1}]}
+  funder:   {path: [{tag: td, in: child, nth: 2}]}
+  amount:   {path: [{tag: td, in: child, nth: 3}]}
+  deadline: {path: [{tag: td, in: child, nth: 4}]}
+  url:      {take: page}
+provenance: {by: hand, date: "2026-12-15", pages: [], n: 0, agreement: "0/0"}

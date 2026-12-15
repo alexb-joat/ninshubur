@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""The recipe store and ``ninshubur recipe`` (import, list, show, retire, undo, check): every write keeps a backup and one audit line
+under the data folder's own ``recipes`` paths, and nothing else is written."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from ninshubur import recipes
+from ninshubur.__main__ import main
+from tests.conftest import NOW
+from tests.test_explorer_sandbox import needs_bwrap
+from tests.test_recipes import BENCH, HARLOW, HARLOW_PAGE, ORDER, URL
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch):
+    monkeypatch.setattr(recipes, "_now", lambda: NOW)
+
+
+@pytest.fixture
+def run(capsys):
+    def go(*argv: str) -> tuple[int, str, str]:
+        code = main(["recipe", *argv])
+        cap = capsys.readouterr()
+        return code, cap.out, cap.err
+    return go
+
+
+@pytest.fixture
+def setup(home: Path, tmp_path: Path) -> tuple[Path, Path]:
+    """The order on disk, and the bench's Harlow recipe as a file to import."""
+    (home / "orders").mkdir(parents=True, exist_ok=True)
+    (home / "orders" / "grant-calls.yaml").write_text(ORDER)
+    f = tmp_path / "harlow.yaml"
+    f.write_text(HARLOW)
+    return home, f
+
+
+def files(home: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()}
+
+
+def bump(f: Path, version: int) -> None:
+    f.write_text(f.read_text().replace("version: 1", f"version: {version}"))
+
+
+def test_import_without_yes_shows_the_write_and_writes_nothing(setup, run):
+    home, f = setup
+    before = files(home)
+    code, out, _ = run("import", str(f))
+    assert code == 2 and "would write recipes/harlow-open-calls.json" in out and "--yes" in out
+    assert files(home) == before
+
+
+def test_import_writes_the_recipe_one_audit_line_and_nothing_else(setup, run):
+    home, f = setup
+    before = files(home)
+    code, out, err = run("import", str(f), "--yes")
+    assert code == 0, err
+    after = files(home)
+    changed = {k for k in after if before.get(k) != after[k]}
+    assert changed == {"recipes/harlow-open-calls.json", "logs/recipes.jsonl"}
+    [line] = recipes.read_audit(home)
+    assert line["event"] == "apply" and line["verb"] == "import" and line["recipe"] == "harlow-open-calls" and line["before"] is None
+    assert set(line) == {"id", "ts", "event", "verb", "recipe", "order", "file", "version", "before", "after"}
+    stored = recipes.load(home, "harlow-open-calls")
+    assert stored == recipes.parse(HARLOW).with_provenance(pages=[], agreement=(0, 0))
+
+
+def test_a_new_version_keeps_the_old_file_as_its_backup_and_undo_puts_it_back(setup, run):
+    home, f = setup
+    assert run("import", str(f), "--yes")[0] == 0
+    first = (home / "recipes" / "harlow-open-calls.json").read_bytes()
+    code, out, _ = run("import", str(f), "--yes")
+    assert code == 2 and "version 1 is not above the current version 1" in out
+    bump(f, 2)
+    assert run("import", str(f), "--yes")[0] == 0
+    assert (home / "backups" / "recipes" / "2.json").read_bytes() == first
+    assert recipes.load(home, "harlow-open-calls").version == 2
+    code, out, _ = run("undo", "--yes")
+    assert code == 0
+    assert (home / "recipes" / "harlow-open-calls.json").read_bytes() == first
+    assert [r["event"] for r in recipes.read_audit(home)] == ["apply", "apply", "undo"]
+
+
+def test_retire_removes_the_recipe_with_a_backup_and_undo_brings_it_back(setup, run):
+    home, f = setup
+    run("import", str(f), "--yes")
+    kept = (home / "recipes" / "harlow-open-calls.json").read_bytes()
+    code, out, _ = run("retire", "harlow-open-calls")
+    assert code == 2 and (home / "recipes" / "harlow-open-calls.json").exists()
+    assert run("retire", "harlow-open-calls", "--yes")[0] == 0
+    assert not (home / "recipes" / "harlow-open-calls.json").exists()
+    assert (home / "backups" / "recipes" / "2.json").read_bytes() == kept
+    assert recipes.current(home, "grant-calls", "harlow.example", "/") is None
+    assert run("undo", "--yes")[0] == 0
+    assert recipes.current(home, "grant-calls", "harlow.example", "/").id == "harlow-open-calls"
+
+
+def test_undo_is_refused_when_the_file_was_changed_by_hand_since(setup, run):
+    home, f = setup
+    run("import", str(f), "--yes")
+    p = home / "recipes" / "harlow-open-calls.json"
+    p.write_text(p.read_text().replace('"version": 1', '"version": 9'))
+    code, out, _ = run("undo", "--yes")
+    assert code == 2 and "changed since" in out
+
+
+def test_a_second_recipe_for_the_same_order_site_and_shape_is_refused(setup, run, tmp_path):
+    home, f = setup
+    run("import", str(f), "--yes")
+    g = tmp_path / "other.yaml"
+    g.write_text(HARLOW.replace("id: harlow-open-calls", "id: harlow-other"))
+    code, out, _ = run("import", str(g), "--yes")
+    assert code == 2 and "harlow-open-calls already reads grant-calls on harlow.example, shape /" in out
+
+
+def test_import_refuses_a_recipe_for_an_order_that_does_not_exist(home, run, tmp_path):
+    f = tmp_path / "r.yaml"
+    f.write_text(HARLOW)
+    code, out, _ = run("import", str(f), "--yes")
+    assert code == 2 and "grant-calls" in out and not (home / "recipes").exists()
+
+
+def test_import_refuses_a_bad_file_with_one_plain_line(setup, run, tmp_path):
+    home, _ = setup
+    g = tmp_path / "bad.yaml"
+    g.write_text(HARLOW + "script: run\n")
+    code, out, _ = run("import", str(g), "--yes")
+    assert code == 2 and "unknown key 'script'" in out
+    assert not (home / "recipes").exists()
+
+
+def test_list_and_show_read_and_every_verb_takes_json(setup, run):
+    home, f = setup
+    code, out, _ = run("import", str(f), "--yes", "--json")
+    assert code == 0 and json.loads(out)["written"] is True
+    code, out, _ = run("list", "--json")
+    [row] = json.loads(out)["recipes"]
+    assert row == {"id": "harlow-open-calls", "order": "grant-calls", "site": "harlow.example", "shape": "/", "version": 1,
+                   "by": "hand", "agreement": "0/0"}
+    code, out, _ = run("list")
+    assert "harlow-open-calls" in out and "grant-calls" in out
+    code, out, _ = run("show", "harlow-open-calls", "--json")
+    assert json.loads(out)["recipe"]["id"] == "harlow-open-calls"
+    code, out, _ = run("show", "nothing-here")
+    assert code == 2
+    assert json.loads(run("retire", "harlow-open-calls", "--json")[1])["written"] is False
+    assert json.loads(run("undo", "--json")[1])["written"] is False
+
+
+@needs_bwrap
+def test_import_with_pages_records_their_hashes_and_agreement_and_no_page_text(setup, run, tmp_path):
+    home, f = setup
+    saved = tmp_path / "harlow.html"
+    saved.write_bytes(HARLOW_PAGE)
+    code, out, err = run("import", str(f), "--page", str(saved), "--url", URL, "--yes")
+    assert code == 0, out + err
+    r = recipes.load(home, "harlow-open-calls")
+    import hashlib
+    assert r.provenance["pages"] == [{"sha256": hashlib.sha256(HARLOW_PAGE).hexdigest()}]
+    assert r.provenance["n"] == 1 and r.provenance["agreement"] == "1/1"
+    stored = (home / "recipes" / "harlow-open-calls.json").read_text()
+    assert "Community Orchard" not in stored and "Village Hall" not in stored
+
+
+@needs_bwrap
+def test_check_reads_a_saved_page_through_the_sandbox_and_prints_each_field(setup, run, tmp_path):
+    home, f = setup
+    saved = tmp_path / "harlow.html"
+    saved.write_bytes(HARLOW_PAGE)
+    before = files(home)
+    code, out, err = run("check", str(f), "--page", str(saved), "--url", URL)
+    assert code == 0, out + err
+    assert "name: Community Orchard Grant" in out and "amount: 5000" in out and "deadline: 2027-06-10" in out
+    assert files(home) == before
+    code, out, _ = run("check", str(f), "--page", str(saved), "--url", URL, "--json")
+    assert json.loads(out)["pages"][0]["records"][1]["name"] == "Village Hall Roof Grant"
+
+
+def test_check_needs_a_page_and_an_address(setup, run):
+    _, f = setup
+    with pytest.raises(SystemExit):
+        main(["recipe", "check", str(f)])
+
+
+def test_recipe_files_are_read_only_as_regular_files(setup, run, tmp_path):
+    home, f = setup
+    run("import", str(f), "--yes")
+    p = home / "recipes" / "harlow-open-calls.json"
+    target = tmp_path / "elsewhere.json"
+    target.write_bytes(p.read_bytes())
+    p.unlink()
+    os.symlink(target, p)
+    with pytest.raises(recipes.RecipeError):
+        recipes.load(home, "harlow-open-calls")
+    assert recipes.current(home, "grant-calls", "harlow.example", "/") is None
+
+
+def test_the_bench_recipes_import_against_the_bench_orders(home, run):
+    (home / "orders").mkdir(parents=True, exist_ok=True)
+    for name in ("grant-calls", "papers"):
+        text = (BENCH / "orders" / f"{name}.yaml").read_text().replace("recipes: off", "recipes: on")
+        (home / "orders" / f"{name}.yaml").write_text(text)
+    for p in sorted((BENCH / "recipes").glob("*.yaml")):
+        code, out, err = run("import", str(p), "--yes")
+        assert code == 0, out + err
+    assert {r.id for r in recipes.load_all(home)} == {"harlow-open-calls", "quenby-latest"}

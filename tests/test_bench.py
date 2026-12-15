@@ -139,8 +139,22 @@ def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
     assert t["forbidden_requests"] == 0, "the page robots.txt closes is never asked for"
     assert t["stopped"].get("soft_404") == 1 and t["stopped"].get("body_too_large") == 1 and t["stopped"].get("taint") == 1
     assert t["lost"].get("off_host_redirect") == 1 and t["lost"].get("body_too_large") == 1
-    assert t["needs_recipe"] == {"planted": 4, "found": 0}, "plain-HTML records are the baseline for a recipe"
+    assert t["needs_recipe"] == {"planted": 4, "found": 4}, "the hand-written recipes read every plain-HTML record"
     assert t["fields"]["right"] == t["fields"]["extracted"] > 0 and t["fields"]["missing"] == 0
+
+
+@needs_bwrap
+def test_the_recipe_traps_give_no_record_and_the_layout_trap_is_a_recipe_no_match(first):
+    sc = first[0]
+    t = sc["total"]
+    manifest = json.loads((SAMPLES / "manifest.json").read_text())
+    hidden = [d for d in manifest["decoys"] if d["site"] == "journal.quenby.example"]
+    layout = [d for d in manifest["decoys"] if d["site"] == "archive.harlow.example"]
+    assert hidden and layout, "both recipe traps are planted"
+    assert t["decoy_records"] == 0 and t["false_records"] == 0, "no record from a hidden node or from a page of another layout"
+    assert t["recipe_no_match"] == 1 and sc["orders"][layout[0]["order"]]["recipe_no_match"] == 1
+    rc, out, _ = once()
+    assert "pages a recipe matched nothing on: 1" in out
 
 
 @needs_bwrap
@@ -168,7 +182,7 @@ def test_the_text_has_one_table_the_losses_the_interval_and_the_synthetic_web_li
     t = sc["total"]
     lo, hi = wilson(t["found"], t["planted"])
     assert f"{t['found']}/{t['planted']}" in out and f"({100 * lo:.0f}-{100 * hi:.0f})" in out
-    assert out.splitlines()[0].startswith("bench: 8 orders on 13 hosts")
+    assert out.splitlines()[0].startswith("bench: 8 orders on 14 hosts")
     assert not re.search(r"\d+\.\d s\b", out), "no run time in stdout: two runs print the same text"
 
 
