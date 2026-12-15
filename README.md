@@ -264,7 +264,9 @@ again after ten minutes (G4, G7).
   and the terms URL for a source; it then holds only on the fixed hosts its adapter names. A group that names
   `Ninshubur` always stands, with or without a version after the name, so the block above ends it (G3).
 - A page answering 401, 403, 404 or 410: the source waits longer before each new try, and after five such answers in
-  a row it stops until its operator clears it by hand (G43).
+- A page answering 401, 403, 404 or 410: that address waits longer before each new try, and after five such answers
+  in a row it is not asked again until its operator clears it by hand (G43). A link found inside a page that answers
+  so is counted against the whole source, which stops after five runs in a row.
 - 429 or 503: a `Retry-After` given in seconds is honoured for your host, up to one hour. A missing one, or one given
   as a date, counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
 

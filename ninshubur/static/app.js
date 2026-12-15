@@ -245,14 +245,14 @@
     if (/^quarantined/.test(r.health)) return 'Quarantined' + (r.reason ? ': ' + r.reason : '') + '.' + (r.review_due_at ? ' Review due ' + dayOf(r.review_due_at) + '.' : '');
     if (!r.enabled || r.health === 'disabled') return 'Paused: nothing is fetched from it.' + (r.reason ? ' ' + r.reason : '');
     if (r.health === 'suspect') return 'Suspect' + (r.reason ? ': ' + r.reason : '') + '.';
-    return r.reason || '';
+    return [r.reason, r.gone ? r.gone + '.' : ''].filter(Boolean).join(' ');
   };
   const open_ = new Set(); // sources whose "Why" is open: kept across refreshes
 
   function whyRow(r, d) {
     const row = (k, v) => [h('dt', null, k), h('dd', null, v)];
     return h('tr', { class: 'sub2 why', 'data-why': r.name }, h('td'), h('td', { colspan: 8 },
-      h('dl', null, row('health', r.label), row('reason', r.reason || 'none recorded'), row('last run', r.last_run_at ? when(r.last_run_at, d.generated_at) : 'never'),
+      h('dl', null, row('health', r.label), row('reason', r.reason || 'none recorded'), r.gone ? row('addresses', r.gone) : null, row('last run', r.last_run_at ? when(r.last_run_at, d.generated_at) : 'never'),
         row('review due', r.review_due_at ? dayOf(r.review_due_at) : 'not set'), row('in config.yaml', r.in_config ? 'yes' : 'no: it was removed from the config'),
         row('a quarantine', 'stays until `ninshubur review --clear`; resuming a source does not lift it'))));
   }
@@ -283,7 +283,8 @@
       body.push(h('tr', { class: hot ? 'hot' : null },
         h('td', { class: 'stc', 'data-label': 'State' }, st(k, label)), h('td', { class: 'mono', 'data-label': 'Source' }, r.name), cell('Tier', 'T' + r.tier), cell('Rep', r.reputation === null ? '—' : Number(r.reputation).toFixed(2), 'n'),
         cell('Next fetch', next), cell('Bytes today', n0(r.bytes_today), 'n'), cell('Parse ok/fail', r.parse_ok + ' / ' + r.parse_fail, 'n'), cell('Taint', n0(r.taint_events), 'n'), actionCell(r, d)));
-      if (hot && note) body.push(h('tr', { class: 'hot sub2' }, h('td'), h('td', { colspan: 8, class: 'w dim' }, note)));
+      const goneNote = !hot && r.gone ? r.gone + '.' : ''; // a source that is still ok but has an address gone
+      if ((hot && note) || goneNote) body.push(h('tr', { class: 'hot sub2' }, h('td'), h('td', { colspan: 8, class: 'w dim' }, hot ? note : goneNote)));
       if (open_.has(r.name)) { const w = whyRow(r, d); w.id = 'why-' + r.name; body.push(w); }
     }
     const t = d.totals;

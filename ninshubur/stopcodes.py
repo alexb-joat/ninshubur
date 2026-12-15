@@ -123,7 +123,8 @@ _ROWS = (
        "the hand-off file could not be written (disk full, a capped file); the run goes on and the next run tries again.", (HOUR,), None),
     # -- main daemon: a source's health ------------------------------------------------------------------------
     _s("quarantined", "ingest", "a source broke the integrity rules, its reputation fell, or it tainted too many items; `sources review --clear` only."),
-    _s("broken", "schedule", "five answers in a row of 401/403/404/410: the address or its access is gone."),
+    _s("broken", "schedule", "every address the source plans is gone (five answers in a row of 401/403/404/410 each), "
+                              "or five runs in a row with a refused follow-up link."),
     _s("review_overdue", "schedule", "the trust review is overdue; Alex's review ends it."),
     _s("disabled", "schedule", "paused by Alex or removed from config."),
     _s("suspect", "ingest", "a source fetched but its items are held (high-taint item, schema drift, low reputation)."),

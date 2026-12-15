@@ -570,6 +570,8 @@ def cmd_status(args, app: App) -> int:
         reason = f"  ({src['health_reason']})" if src["health_reason"] and src["health"] != "ok" else ""
         print(f"  {src['name']:<20} {src['adapter']:<12} T{src['tier']} rep {src['reputation']:.2f} {health_label(src):<20} "
               f"next {app.local(src['next_due_at']):<16} review {app.day(due)}{reason}")
+        if src["gone"]:
+            print(f"    {src['gone']}; `ninshubur sources review {src['name']} --clear` asks again")
     from . import control
     from .explorer import killswitch
     if control.read_stop(app.home):

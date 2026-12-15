@@ -90,9 +90,19 @@ def test_errors_back_off_and_break(home, status):
               ("raw.githubusercontent.com", "*"): {"status": status, "body": "no"}}
     env = Env(home, routes)
     intervals = []
-    for _ in range(5):
+    asked = 0
+    for _ in range(12):
+        row = env.source("confs")
+        if row and row["health"] == "broken":
+            break
+        if row:  # the address waits out its own wait before it is asked again, forced or not: go to the day the source is due
+            env.clock.t = max(env.clock.t, float(row["next_due_at"]) + 1)
+        before = len(env.seen.calls)
         env.run_once(force=True)
-        intervals.append(env.source("confs")["interval_s"])
+        if len(env.seen.calls) > before:
+            asked += 1
+            intervals.append(env.source("confs")["interval_s"])
+    assert asked == 5  # five answers, as before
     assert intervals == sorted(intervals) and intervals[-1] > intervals[0]
     assert env.source("confs")["health"] == "broken"
     assert env.run_once(force=True) == []  # broken sources are not run

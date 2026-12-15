@@ -455,8 +455,25 @@ class Ingestor:
         self.conn.execute("DELETE FROM taint_events WHERE source=?", (name,))
         self.set_health(name, "ok", "cleared by review")
         self.conn.execute("UPDATE items SET held=0 WHERE source=? AND tainted=0", (name,))
+        self._forget_addresses(row)
         self.policy_log.write({"event": "review_clear", "source": name, "reputation": new})
         return self.source(name)
+
+    def _forget_addresses(self, row: dict) -> None:
+        """A review clears the per-address streaks, the streak of refused follow-up links and the floor's mark too (schedule): every address is
+        asked again, and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
+        from .schedule import ADDRESSES, FLOOR, FOLLOWUPS, gone_addresses  # schedule imports this module
+        state = uj(row["state"])
+        if ADDRESSES not in state and FOLLOWUPS not in state and FLOOR not in state:
+            return
+        _, gone = gone_addresses(state)
+        state.pop(ADDRESSES, None)
+        state.pop(FOLLOWUPS, None)
+        state.pop(FLOOR, None)
+        self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), row["name"]))
+        for g in gone:
+            self.policy_log.write({"event": "address_gone", "change": "cleared", "source": row["name"], "address": g["address"],
+                                   "status": g["status"], "since": g["since"]})
 
     def decay(self) -> int:
         """Weekly: reputation moves 10 % toward the tier default. Returns sources touched."""
