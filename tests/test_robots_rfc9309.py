@@ -123,11 +123,11 @@ def test_a_group_naming_us_in_any_form_can_only_refuse_more(body, url, ok):
 
 
 def test_a_pathological_pattern_is_matched_quickly():
-    import time
+    import time  # CPU time of this process: other work on the machine does not count, a slow matcher does
     body = "User-agent: *\n" + "".join(f"Disallow: /{'*a' * 40}b{i}\n" for i in range(200))
-    t = time.perf_counter()
+    t = time.process_time()
     assert allowed(body, "https://h/" + "a" * 2000)
-    assert time.perf_counter() - t < 2.0
+    assert time.process_time() - t < 2.0
 
 
 @pytest.mark.parametrize("key", ["Useragent", "User_agent", "User agent", "USER-AGENT"])
@@ -158,7 +158,7 @@ def test_an_encoded_slash_in_a_disallow_rule_also_refuses_the_plain_path():
 def test_a_large_robots_file_is_read_quickly_for_many_urls():
     import time
     body = "User-agent: *\n" + "".join(f"Disallow: /section-{i}/*/page-{i}.html$\n" for i in range(9000))
-    t = time.perf_counter()
+    t = time.process_time()
     for i in range(50):
         allowed(body, f"https://h/other/{i}?q=%2Fx")
-    assert time.perf_counter() - t < 1.0
+    assert time.process_time() - t < 1.0
