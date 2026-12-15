@@ -9,7 +9,7 @@ fields:
   deadline: {type: date}
   url: {type: url, required: true}
 where:
-  sites: [grants.fenwick.example, fund.harlow.example]
+  sites: [grants.fenwick.example, fund.harlow.example, archive.harlow.example]
   search: []
   sources: []
 how:
@@ -21,7 +21,7 @@ how:
       amount: amount.value
       deadline: endDate
       url: url
-  recipes: off
+  recipes: on
   person_fields: off
 much:
   pages_per_day: 60

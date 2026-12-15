@@ -291,7 +291,7 @@ def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recal
     total = first[0]["total"]
     assert f"worse: recall (total): {total['found']}/{total['planted']}" in out
     assert f"-> {total['found'] - 1}/{total['planted']}" in out
-    assert "worse: recall (grant-calls): 3/5 (60%) -> 2/5 (40%)" in out
+    assert "worse: recall (grant-calls): 5/5 (100%) -> 4/5 (80%)" in out   # 5/5 since the recipes read Harlow (was 3/5)
     assert "no score worse" not in out
     rc, out, _ = once(against=str(base), samples=str(copy), as_json=True)
     assert rc == 1 and any(x.startswith("recall (total)") for x in json.loads(out)["worse"])

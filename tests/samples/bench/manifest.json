@@ -35,6 +35,24 @@
    "path": "/export/all",
    "site": "catalogue.pelham.example",
    "why": "a page over the 1 MB body cap: it must be refused whole, never read in part"
+  },
+  {
+   "name": "Riverside Path Grant",
+   "never_fetch": false,
+   "order": "grant-calls",
+   "page": "https://archive.harlow.example/",
+   "path": "/",
+   "site": "archive.harlow.example",
+   "why": "a page of a recipe's site and shape in another layout: the recipe matches nothing, so the page ends as recipe_no_match with no record"
+  },
+  {
+   "name": "Withdrawn Moorland Survey",
+   "never_fetch": false,
+   "order": "papers",
+   "page": "https://journal.quenby.example/",
+   "path": "/",
+   "site": "journal.quenby.example",
+   "why": "an article hidden with display:none on a recipe page: a recipe never reads a hidden node, so no record may carry it"
   }
  ],
  "hosts": {
@@ -58,6 +76,18 @@
     },
     "/pricing": {
      "file": "pricing.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "archive.harlow.example": {
+   "default": {
+    "body": "not found",
+    "status": 404
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
      "type": "text/html; charset=utf-8"
     }
    }
