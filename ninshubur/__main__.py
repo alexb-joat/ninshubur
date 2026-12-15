@@ -48,9 +48,9 @@ from .logs import write_private
 from .look import add_command as add_look_command
 from .ordercli import add_commands as add_order_commands
 from .ordertry import add_verbs as add_order_try_verbs
-from .recipecli import add_commands as add_recipe_commands
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
+from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
 from .schedule import CrawlBusy, Scheduler, budgets, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
