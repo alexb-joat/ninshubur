@@ -314,3 +314,28 @@ def test_the_daemon_awaits_the_embedding_step_before_it_rebuilds_suggestions(hom
 
     asyncio.run(go())
     assert order[:2] == ["embed", "suggest"]
+
+
+# -- subjects by meaning --------------------------------------------------------------------------
+def test_group_scores_are_each_groups_best_cosine_and_leave_out_groups_without_a_vector(home):
+    conn = connect(home)
+    add_item(conn, 1, "aa")
+    add_item(conn, 2, "aaaaaaaaaa")
+    add_item(conn, 3, "bbb")
+    p = P(keywords=["x"])
+
+    async def two_d(texts):
+        return [[1.0, 0.0] if t.startswith("q: ") else ([1.0, 1.0] if "aaaaaaaaaa" in t else [0.0, 1.0]) for t in texts]
+
+    asyncio.run(E.fill(conn, two_d, MODEL, {"p": p}, prefixes=PREFIXES))
+    items = {int(r["id"]): dict(r) for r in rows(conn, "SELECT * FROM items")}
+    groups = {"g1": [items[1], items[2]], "g2": [items[3]], "g3": [{"id": 99, "title": "never embedded", "text": "", "attrs": None}]}
+    got = E.group_scores(conn, MODEL, p, groups, prefixes=PREFIXES)
+    assert set(got) == {"g1", "g2"}
+    assert got["g1"] == pytest.approx(1 / math.sqrt(2)) and got["g2"] == 0.0
+
+
+def test_group_scores_are_none_while_the_profile_has_no_anchor_vectors(home):
+    conn = connect(home)
+    add_item(conn, 1, "aa")
+    assert E.group_scores(conn, MODEL, P(keywords=["x"]), {"g": [dict(rows(conn, "SELECT * FROM items")[0])]}, prefixes=PREFIXES) is None

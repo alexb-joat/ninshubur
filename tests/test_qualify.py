@@ -495,3 +495,61 @@ def test_cli_rank_asks_for_fit_under_its_own_prompt_hash_and_shows_it(cli):
     assert "fit" in json.loads(cli.server.requests[-1].content)["response_format"]["json_schema"]["schema"]["required"]
     code, out = cli("qualify", "--profile", "agency-eu", "--limit", "1", "--dry-run")
     assert code == 0 and "to ask: 1" in out and "unchanged since their last good answer: 0" in out  # P0 is a separate prompt
+
+
+# -- order by meaning -----------------------------------------------------------------------------
+def test_subjects_are_ordered_by_score_and_those_without_one_follow_in_key_order():
+    subs = [subject("company:a"), subject("company:b"), subject("company:c"), subject("company:d")]
+    got = Q.order_subjects(subs, {"company:c": 0.9, "company:a": 0.4, "company:d": 0.4})
+    assert [s.key for s in got] == ["company:c", "company:a", "company:d", "company:b"]  # ties: key order
+    assert [s.key for s in subs] == ["company:a", "company:b", "company:c", "company:d"]  # the input is left alone
+
+
+def _meaning_cli(cli, home, *, enabled: bool):
+    """Replay the samples, then give every item and anchor a vector, the items of the last subject in key order
+    pointing the anchors' way and every other item at right angles to them."""
+    from ninshubur.__main__ import App, qualify_subjects
+    from ninshubur.analyze import embed as E
+    write_config(home, extra={"llm": {"local": {"base_url": LOCAL, "model": "qwen"}},
+                              "relevance": {"embeddings": {"enabled": enabled}}})
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    app = App()
+    app.conn.execute("INSERT INTO items(uid, source, kind, title, text, attrs, url, first_seen_at, last_seen_at, legal_basis) "
+                     "VALUES ('zeta-1', 'zeta', 'hiring', 'Outbound SDR', 'B2B outbound role.', ?, 'https://zeta.example/jobs/1', ?, ?, 'test')",
+                     (json.dumps({"company": "Zeta Works", "domain": "zeta.example"}), NOW, NOW))
+    subjects = qualify_subjects(app, app.profiles["agency-eu"])
+    assert len(subjects) >= 2 and subjects[-1].key == "company:zeta.example"
+    query, _ = E.prefixes(app.cfg)
+
+    async def vectors(texts):
+        return [[1.0, 0.0] if t.startswith(query) else [0.0, 1.0] for t in texts]
+
+    asyncio.run(E.fill(app.conn, vectors, "nomic-embed-text", app.profiles, prefixes=E.prefixes(app.cfg)))
+    target = subjects[-1]
+    app.conn.executemany("UPDATE embeddings SET vec=? WHERE item_id=?", [(E.pack([1.0, 0.0]), i) for i in target.item_ids])
+    app.conn.close()
+    return subjects, target
+
+
+def test_qualify_asks_the_subject_closest_in_meaning_first_when_embeddings_are_on(cli, home):
+    subjects, target = _meaning_cli(cli, home, enabled=True)
+    code, out = cli("qualify", "--profile", "agency-eu", "--limit", "1")
+    assert code == 0 and f"order: closest in meaning to the profile first ({len(subjects)} of {len(subjects)} with a vector" in out
+    user = json.loads(cli.server.requests[-1].content)["messages"][1]["content"]
+    assert target.lines[0] in user
+
+
+def test_qualify_keeps_key_order_when_embeddings_are_off(cli, home):
+    subjects, _ = _meaning_cli(cli, home, enabled=False)
+    code, out = cli("qualify", "--profile", "agency-eu", "--limit", "1")
+    assert code == 0 and "order: key order" in out
+    user = json.loads(cli.server.requests[-1].content)["messages"][1]["content"]
+    assert subjects[0].lines[0] in user
+
+
+def test_label_sheets_draw_in_key_order_whatever_the_switch(home):
+    """A seed must draw the same sheet with embeddings on or off, so the sheet's subjects are never reordered."""
+    import inspect
+
+    from ninshubur import __main__ as M
+    assert "order_subjects" not in inspect.getsource(M.qualify_subjects)

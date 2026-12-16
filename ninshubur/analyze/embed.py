@@ -210,6 +210,25 @@ def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile
     return fitted
 
 
+def group_scores(conn: sqlite3.Connection, model: str, profile: Profile, groups: dict[str, list[dict]], *,
+                 prefixes: tuple[str, str]) -> dict[str, float] | None:
+    """Each group's best raw cosine to the profile's anchors over its items with a current vector, for ordering
+    groups (the qualifier's subjects); a group with no such item is left out. None while no anchor has a vector.
+    Raw, not rescaled: the order is the same, and the rescale's clamps would only add ties."""
+    query, document = prefixes
+    anc = [_unit(a) for a in anchor_vectors(conn, model, profile, prefix=query)]
+    if not anc:
+        return None
+    vecs = cached(conn, model, [it for g in groups.values() for it in g], prefix=document)
+    out: dict[str, float] = {}
+    for key, g in groups.items():
+        sims = [max(0.0, max(sum(x * y for x, y in zip(u, a, strict=True)) for a in anc))
+                for it in g if int(it["id"]) in vecs and (u := _unit(vecs[int(it["id"])]))]
+        if sims:
+            out[key] = max(sims)
+    return out
+
+
 def _unit(v: Sequence[float]) -> list[float]:
     n = math.sqrt(sum(x * x for x in v))
     return [x / n for x in v] if n else []

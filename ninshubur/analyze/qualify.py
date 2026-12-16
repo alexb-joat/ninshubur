@@ -199,6 +199,12 @@ def build_subjects(groups: dict[str, list[dict]], names: dict[str, str], profile
     return out
 
 
+def order_subjects(subjects: list[Subject], scores: dict[str, float]) -> list[Subject]:
+    """Highest score first, ties in key order; subjects without a score after them, in key order. A run under
+    ``--limit`` or a money cap then asks the most promising subjects first. Returns a new list."""
+    return sorted(subjects, key=lambda s: (s.key not in scores, -scores.get(s.key, 0.0), s.key))
+
+
 # --- prompt --------------------------------------------------------------------------------------
 def build_messages(q: Qualify, s: Subject) -> list[dict]:
     user = [f"Question: {q.question}"]
