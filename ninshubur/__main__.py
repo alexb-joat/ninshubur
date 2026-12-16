@@ -328,6 +328,21 @@ def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     app.scheduler.reachable = lambda host: True
 
 
+def per_tick_limit(value, default: int = 256) -> int:
+    """``relevance.embeddings.per_tick`` as a count: a whole number, 0 (embed nothing) or more; a negative number is 0.
+    Anything that is not a number (text, a list, nothing) is the default, so one bad line in the config does not stop
+    the daemon's embedding step."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return default
+    if isinstance(value, int):
+        return max(0, value)
+    try:
+        n = int(float(value))
+    except (ValueError, OverflowError):
+        return default
+    return max(0, n)
+
+
 async def embed_new_items(app: App) -> None:
     """The daemon's step before suggestions, when relevance.embeddings.enabled: embed up to ``per_tick`` new items
     (newest first) on the local slot and refit the scales that are due. A failure is logged to policy.jsonl and the
@@ -335,11 +350,11 @@ async def embed_new_items(app: App) -> None:
     from .analyze import embed
 
     model = str(app.cfg.get("llm", "local", "embed_model", default="") or "")
-    per_tick = int(app.cfg.get("relevance", "embeddings", "per_tick", default=256))
+    per_tick = per_tick_limit(app.cfg.get("relevance", "embeddings", "per_tick", default=256))
     try:
         async with LLMClient(app.conn, app.policy, app.cfg, app.home, now=app.now) as client:
             await embed.fill(app.conn, client.embed, model, app.profiles, prefixes=embed.prefixes(app.cfg), limit=per_tick)
-    except (LLMError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - whatever goes wrong here, the tick still rebuilds suggestions and sinks
         app.scheduler.ingestor.policy_log.write({"event": "embed_error", "error": getattr(e, "code", type(e).__name__),
                                                  "detail": str(e)[:200]})
 
