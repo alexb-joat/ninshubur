@@ -187,9 +187,12 @@ def scale(conn: sqlite3.Connection, model: str, profile: Profile, *, prefix: str
     return (lo, hi) if math.isfinite(lo) and math.isfinite(hi) and hi > lo else None
 
 
-def store_scale(conn: sqlite3.Connection, model: str, profile: Profile, fitted: tuple[float, float], *, n: int,
+def store_scale(conn: sqlite3.Connection, model: str, profile: Profile, fitted: tuple[float, float] | None, *, n: int,
                 prefix: str) -> None:
-    value = json.dumps({"lo": fitted[0], "hi": fitted[1], "n": n, "anchors": _anchors_sha(profile, prefix)})
+    """Keep the scale. ``None`` keeps "tried at ``n`` vectors and none fits", which is no scale but is not tried again
+    until the vectors have moved by ``REFIT_GROWTH`` or the anchors changed."""
+    lo, hi = fitted if fitted else (None, None)
+    value = json.dumps({"lo": lo, "hi": hi, "n": n, "anchors": _anchors_sha(profile, prefix)})
     with conn:
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (_scale_key(model, profile), value))
 
@@ -237,12 +240,13 @@ def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile
     for p in due:
         anc = [_unit(a) for a in anchor_vectors(conn, model, p, prefix=query)]
         if not anc:
+            if not anchors(p):  # nothing to fit and nothing to wait for: remember it, so each tick does not read every vector
+                store_scale(conn, model, p, None, n=n_now, prefix=query)
             continue
         raws = [r for v in unit if (r := _best_raw(v, anc)) is not None]
         f = fit_scale(raws)
-        if f is not None:
-            store_scale(conn, model, p, f, n=n_now, prefix=query)
-            fitted += 1
+        store_scale(conn, model, p, f, n=n_now, prefix=query)  # None too: too few items or no spread, tried at this n
+        fitted += f is not None
     return fitted
 
 

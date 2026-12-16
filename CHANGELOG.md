@@ -64,6 +64,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The daemon no longer reads every stored vector on each tick for a profile that has no anchor text, too few items or no spread to fit a scale on: that try is remembered until the stored vectors have moved by more than 10% or the anchors change.
 - A model that answers an embedding request with an empty, NaN, infinite or odd-sized vector no longer leaves a vector the relevance code chokes on: such a vector is not stored (the fill counts it as skipped and asks again), vectors of another length than the anchors are ignored instead of raising, a NaN anchor no longer hides a good one, and a damaged or flat scale row is fitted again instead of crashing the suggestion build.
 - The page no longer shows an enabled source with no current admission record as ok. The crawler refuses such a source, so the page now says "not admitted" with the `ninshubur sources test NAME` fix, keeps its Pause button, counts it on the line map apart from paused sources, and leaves its due time out of the header's "next fetch". Before, a source switched back on after its admission lapsed showed as ok, with a "next fetch" 43 days in the past. `status --json` carries the same new `admitted` field. A long line under the first or last stop of the line map is now moved back inside the map instead of losing its first characters at the edge.
 
