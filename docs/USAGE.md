@@ -768,9 +768,10 @@ page 1: 2 records, every mapped field
 
 `import` refuses a recipe whose order does not exist or does not declare its fields, which leaves out a field the order requires,
 whose values are not pieces of the pages or do not pass the order's line check, or which does not fit the sandbox's
-4,096-byte request line with the order's `how` block (it prints both sizes). With `--page`, it keeps only each page's SHA-256
-and on how many pages the recipe gave a record with every field it maps. Up to five pages; the address is the one the page was
-saved from, and nothing is fetched.
+4,096-byte request line with the order's `how` block (it prints both sizes). It needs at least one saved page (`--page` with its
+`--url`), and keeps only each page's SHA-256 and on how many pages the recipe gave a record with every field it maps. One to five
+pages, each a regular file no larger than the explorer's `max_body_bytes` (1,000,000 bytes unless your policy lowers it); the
+address is the one the page was saved from, and nothing is fetched.
 
 `recipe list` and `recipe show ID` read. `recipe retire ID --yes` removes one, and `recipe undo --yes` puts back what the
 latest import or retire replaced (`recipe undo N --yes` for change N). Each write keeps a backup in `backups/recipes/` and

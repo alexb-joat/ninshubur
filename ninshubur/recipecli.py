@@ -46,31 +46,44 @@ def _read_recipe(path: str) -> recipes.Recipe:
         raise recipes.RecipeError(f"{p.name} is not UTF-8 text") from None
 
 
-def _pages(args) -> list[recipes.PageIn]:
+def _pages(args, home: Path) -> list[recipes.PageIn]:
     pages, urls = args.page or [], args.url or []
+    if not pages:
+        raise recipes.RecipeError("give at least one --page SAVED.html with its --url URL: a recipe is stored only after it read "
+                                  "a saved page of its site (`ninshubur recipe check` shows what it reads)")
     if len(pages) != len(urls):
         raise recipes.RecipeError("give one --url for each --page: the address the page was saved from")
     if len(pages) > recipes.MAX_PAGES:
         raise recipes.RecipeError(f"at most {recipes.MAX_PAGES} pages")
-    out = []
+    out, cap = [], page_cap(home)
     for f, u in zip(pages, urls, strict=True):
         try:
-            body = Path(f).read_bytes()
-        except OSError as e:
-            raise recipes.RecipeError(f"{Path(f).name} cannot be read ({e.strerror or type(e).__name__})") from None
+            body = orders.read_file(Path(f), cap=cap)  # a regular file only, at most what the explorer would fetch
+        except orders.OrderError as e:
+            raise recipes.RecipeError(f"--page {e}") from None
         if not u.startswith(("https://", "http://")):
             raise recipes.RecipeError(f"--url {u[:80]!r} must be the page's http(s) address")
         out.append(recipes.PageIn(u, body, "text/html"))
     return out
 
 
-def _reader(home: Path):
+def _policy(home: Path):
     from .policy import Policy, PolicyError
     try:
-        policy = Policy.load(home)
+        return Policy.load(home)
     except (PolicyError, OSError):
-        policy = None
-    return recipes.sandbox_reader(policy)
+        return None
+
+
+def page_cap(home: Path) -> int:
+    """The largest saved page a recipe is checked on: the explorer's ``max_body_bytes``, as the cycle would fetch it."""
+    from .explorer.frontier import Limits
+    policy = _policy(home)
+    return Limits.from_policy(policy).max_body_bytes if policy is not None else Limits().max_body_bytes
+
+
+def _reader(home: Path):
+    return recipes.sandbox_reader(_policy(home))
 
 
 def _verdict(home: Path, r: recipes.Recipe, pages: list[recipes.PageIn]) -> tuple[orders.Order, recipes.Verdict]:
@@ -102,7 +115,7 @@ def cmd_import(args, _app) -> int:
     home = data_home()
     try:
         r = _read_recipe(args.file)
-        pages = _pages(args)
+        pages = _pages(args, home)
         order, v = _verdict(home, r, pages)
     except recipes.RecipeError as e:
         return _fail(args, str(e))
@@ -184,7 +197,7 @@ def cmd_check(args, _app) -> int:
     home = data_home()
     try:
         r = _read_recipe(args.file)
-        _, v = _verdict(home, r, _pages(args))
+        _, v = _verdict(home, r, _pages(args, home))
     except recipes.RecipeError as e:
         return _fail(args, str(e))
     k, n = v.agreement

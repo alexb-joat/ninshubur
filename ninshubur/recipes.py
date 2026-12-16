@@ -404,18 +404,38 @@ def load(home, recipe_id: str) -> Recipe:
     return r
 
 
+_SCANNED: dict[str, tuple[tuple, list[Recipe], dict[str, str]]] = {}  # recipes/ folder -> (its files' stat, good, bad)
+
+
+def _stat_key(d: Path) -> tuple | None:
+    """What says a file under ``d`` changed: each name with its inode, type, size and times (a link's own, never its target's)."""
+    try:
+        with os.scandir(d) as it:
+            return tuple(sorted((e.name, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+                                for e in it for st in (e.stat(follow_symlinks=False),)))
+    except OSError:
+        return None
+
+
 def scan(home) -> tuple[list[Recipe], dict[str, str]]:
-    """Every stored recipe that loads, by id, and each file that does not, with why."""
+    """Every stored recipe that loads, by id, and each file that does not, with why. The cycle asks on every page it reads, so the
+    files are parsed again only when one of them changed (``_stat_key``) or this process wrote the store (``_write``)."""
     d = Path(home) / RECIPES_DIR
     if not d.is_dir() or d.is_symlink():
         return [], {}
+    key = _stat_key(d)
+    hit = _SCANNED.get(str(d))
+    if key is not None and hit is not None and hit[0] == key:
+        return list(hit[1]), dict(hit[2])
     good, bad = [], {}
     for p in sorted(d.glob("*.json")):
         try:
             good.append(load(home, p.name[:-5]))
         except RecipeError as e:
             bad[p.name] = str(e)
-    return good, bad
+    if key is not None:
+        _SCANNED[str(d)] = (key, good, bad)
+    return list(good), dict(bad)
 
 
 def load_all(home) -> list[Recipe]:
@@ -471,6 +491,7 @@ def _sha(b: bytes | None) -> str:
 
 
 def _write(home, out: Outcome, p, new: bytes | None, keep: bytes | None, rec: dict) -> Outcome:
+    _SCANNED.pop(str(Path(home) / RECIPES_DIR), None)
     try:
         _commit(home, p, new, keep, rec)
     except OSError as e:

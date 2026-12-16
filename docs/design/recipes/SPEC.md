@@ -190,7 +190,7 @@ before and after: no page text), and `recipe undo` puts the last change back. A 
 
 | Command | What it does |
 |---|---|
-| `ninshubur recipe import FILE [--page SAVED.html --url URL]... [--yes]` | Checks the recipe against its order (which must exist) and the pages given, through the sandbox; shows what it would write; writes with `--yes`. Refused: an unknown key, a cap passed, a field the order does not declare, a required field the recipe and the order's structured map both leave out, a line that does not fit, a version not above the current one, another current recipe for the same order, site and shape. |
+| `ninshubur recipe import FILE --page SAVED.html --url URL [--page SAVED.html --url URL]... [--yes]` | Checks the recipe against its order (which must exist) and the pages given (at least one), through the sandbox; shows what it would write; writes with `--yes`. Refused: no saved page, a page that is not a regular file or is larger than the explorer's `max_body_bytes`, an unknown key, a cap passed, a field the order does not declare, a required field the recipe and the order's structured map both leave out, a line that does not fit, a version not above the current one, another current recipe for the same order, site and shape. |
 | `ninshubur recipe list` | Every current recipe: id, order, site, shape, version, who wrote it, agreement. |
 | `ninshubur recipe show ID` | One recipe, as stored. |
 | `ninshubur recipe retire ID [--yes]` | Removes the recipe (its file goes to the backups, one audit line); its order reads that shape as before. |

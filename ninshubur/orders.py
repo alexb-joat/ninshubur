@@ -433,8 +433,8 @@ def path_for(home: Path, order_id: str) -> Path:
     return home / ORDERS_DIR / f"{order_id}.yaml"
 
 
-def read_file(path: Path) -> bytes:
-    """The bytes of an order file: a regular file only (never a link, a pipe or a device), at most 64 KB."""
+def read_file(path: Path, cap: int = MAX_BYTES) -> bytes:
+    """The bytes of an order file: a regular file only (never a link, a pipe or a device), at most 64 KB (or ``cap`` bytes)."""
     try:
         if not hasattr(os, "O_NOFOLLOW") and os.path.islink(path):  # Windows has no O_NOFOLLOW: look before opening
             raise OSError(errno.ELOOP, "it is a link")
@@ -445,10 +445,10 @@ def read_file(path: Path) -> bytes:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise OrderError(f"{path.name} is not a regular file")
-        if st.st_size > MAX_BYTES:
-            raise OrderError(f"{path.name} is over {MAX_BYTES:,} bytes")
+        if st.st_size > cap:
+            raise OrderError(f"{path.name} is over {cap:,} bytes")
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read(MAX_BYTES + 1)
+            return f.read(cap + 1)
     finally:
         os.close(fd)
 
