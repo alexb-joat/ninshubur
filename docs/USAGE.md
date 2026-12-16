@@ -780,8 +780,9 @@ one line in `logs/recipes.jsonl`. Without `--yes`, each says what it would write
 and URL shape, if one is stored. A page the recipe matched nothing on ends as `recipe_no_match` and gives no record. Each page
 read with a recipe leaves one `recipe_read` line of counts in the explorer's log. If a later edit of the order makes the two too
 large for the request line, the page is read without the recipe and `recipe_too_large` is logged. With the switch off, a page
-is read exactly as without recipes. The Orders tab does not show the switch yet, so it refuses to save or apply its form over
-a file that says `recipes: on`; change such an order with `ninshubur order edit`.
+is read exactly as without recipes. The switch changes only with `ninshubur order edit ID how.recipes=on` (or `=off`): the
+Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
+when you edit other keys there.
 
 ## 7. Tuning before real work starts
 

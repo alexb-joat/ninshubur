@@ -217,9 +217,9 @@ for the URL's order, site and shape when there is one; with `off`, or no recipe,
 stays off in code: an order cannot say `on`, and the cycle and the sandbox both refuse to run a recipe for a `how` block that does
 not say `person_fields: off`.
 
-The Orders tab does not show the switch yet and keeps its wording. Its form always sends `recipes: off`, so the page's API refuses to
-save or apply a form that would turn a file's `recipes: on` off, with a message that says to change it in the file or with
-`ninshubur order edit`. Pause, resume and undo keep the file's value.
+The switch changes only with `ninshubur order edit ID how.recipes=on|off` or in the file (Alex, 16 Dec). The Orders tab does not
+show it and keeps its wording; its form always sends `recipes: off`. So the page's API refuses (409) to save or apply a form whose
+switch differs from the file's, either way, and a new order whose form says `on`, with a message that names the `order edit` line. Pause, resume and undo keep the file's value.
 
 ## 7. The bench
 

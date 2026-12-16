@@ -211,6 +211,30 @@ def test_the_page_refuses_to_apply_such_a_form_too_and_applies_the_file_as_it_st
     assert orders.load(home, "grant-calls").how["recipes"] == "on" and p.exists()
 
 
+@pytest.mark.parametrize("route", ["/api/order/save", "/api/order/apply"])
+def test_the_page_refuses_a_form_that_would_turn_a_files_recipes_on(page, home, route):
+    """The switch changes only with ``ninshubur order edit`` (Alex, 16 Dec): the page's API turns it neither off nor on."""
+    off = ORDER.replace("recipes: on", "recipes: off")
+    p = put(home, off, name="grant-calls")
+    before = p.read_bytes()
+    edit = form(off)
+    edit["how"]["recipes"] = "on"
+    s, got = post(page, route, {"order": edit})
+    assert s == 409 and "recipes: off" in got["error"] and "order edit grant-calls how.recipes=on" in got["error"]
+    s, got = post(page, route, {"order": edit, "confirm": True, "expect": "x"})
+    assert s == 409 and p.read_bytes() == before
+
+
+def test_the_page_refuses_a_new_order_with_recipes_on(page, home):
+    new = form(ORDER)
+    s, got = post(page, "/api/order/save", {"order": new, "new": True})
+    assert s == 409 and "recipes" in got["error"] and "order edit" in got["error"]
+    assert not (home / "orders" / "grant-calls.yaml").exists()
+    new["how"]["recipes"] = "off"
+    s, got = post(page, "/api/order/save", {"order": new, "new": True})
+    assert s == 200, got
+
+
 def test_a_form_that_keeps_recipes_on_is_saved_with_it(page, home):
     put(home, ORDER, name="grant-calls")
     edit = form(ORDER)
