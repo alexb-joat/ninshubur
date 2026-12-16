@@ -233,7 +233,8 @@ added and scored:
 - **A hidden node**: the Quenby page carries one more `<article>` with `display:none`. Its title is a decoy; no record may come
   from it.
 
-The text output says how many pages a recipe matched nothing on.
+The text output says how many pages a recipe matched nothing on, and `bench --against` counts a rise in that number as worse (Alex,
+16 Dec): it is the first sign of a recipe that stopped matching its site. A run from before recipes counts none.
 
 ## 8. Guardrail rows
 

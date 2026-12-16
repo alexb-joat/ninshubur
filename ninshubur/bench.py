@@ -421,8 +421,9 @@ def _per_record_text(s: dict) -> str:
 
 def compare(new: dict, old: dict) -> list[Change]:
     """Every score of ``new`` that differs from ``old``, worse or better: recall, fields right, fields missing, records not planted,
-    decoy records, person names in records, requests to pages robots.txt closes, pages read per record found, and each loss, held URL
-    and stopped site by cause (a count that went up). Scores are compared as shares, so a changed manifest does not hide a change."""
+    decoy records, person names in records, requests to pages robots.txt closes, pages a recipe matched nothing on, pages read per
+    record found, and each loss, held URL and stopped site by cause (a count that went up). Scores are compared as shares, so a
+    changed manifest does not hide a change."""
     out: list[Change] = []
     scopes = [("total", new["total"], old["total"])] + [(oid, new["orders"][oid], old["orders"][oid])
                                                         for oid in sorted(new["orders"]) if oid in old["orders"]]
@@ -443,6 +444,10 @@ def compare(new: dict, old: dict) -> list[Change]:
                            ("forbidden_requests", "requests to pages robots.txt closes")):
             if a[key] != b[key]:
                 add(label, str(b[key]), str(a[key]), a[key] > b[key])
+        # a recipe that stops matching its site shows here first (Alex, 16 Dec); a run from before recipes counts none
+        x, y = a.get("recipe_no_match", 0), b.get("recipe_no_match", 0)
+        if x != y:
+            add("pages a recipe matched nothing on", str(y), str(x), x > y)
         pa, pb = _per_record(a), _per_record(b)
         if pa != pb:
             was_worse = (pa is None and pb is not None and a["pages"] > 0) or (pa is not None and pb is not None and pa > pb)

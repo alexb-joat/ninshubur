@@ -197,7 +197,7 @@ def test_the_sample_folder_names_no_topic_in_the_bench_code():
 def scope(**kw) -> dict:
     s = {"planted": 10, "found": 8, "needs_recipe": {"planted": 2, "found": 0}, "fields": {"extracted": 40, "right": 40, "missing": 0},
          "false_records": 0, "decoy_records": 0, "person_values": 0, "forbidden_requests": 0,
-         "pages": 20, "pages_without_records": 5, "bytes": 1000, "requests": 22, "lost": {}, "held": {}, "stopped": {}}
+         "pages": 20, "pages_without_records": 5, "recipe_no_match": 0, "bytes": 1000, "requests": 22, "lost": {}, "held": {}, "stopped": {}}
     s.update(kw)
     return s
 
@@ -218,6 +218,7 @@ def run_of(**kw) -> dict:
     ({"lost": {"http_404": 1}}, "requests lost, http_404 (total): 0 -> 1"),
     ({"held": {"soft_404": 2}}, "URLs held, soft_404 (total): 0 -> 2"),
     ({"stopped": {"taint": 1}}, "sites stopped, taint (total): 0 -> 1"),
+    ({"recipe_no_match": 1}, "pages a recipe matched nothing on (total): 0 -> 1"),
 ])
 def test_each_score_that_gets_worse_is_named(change, says):
     changes = bench.compare(run_of(**change), run_of())
@@ -233,6 +234,15 @@ def test_a_score_that_gets_better_or_is_only_a_cost_is_not_worse(change):
     changes = bench.compare(run_of(**change), run_of())
     assert not any(c.worse for c in changes)
     assert bench.verdict(changes)[0] == "no score worse"
+
+
+def test_a_run_from_before_recipes_compares_as_no_recipe_no_match():
+    old = run_of()
+    for s in (old["total"], *old["orders"].values()):
+        del s["recipe_no_match"]
+    assert bench.compare(run_of(), old) == []
+    assert [c.text() for c in bench.compare(run_of(recipe_no_match=2), old) if c.worse][0] == \
+        "pages a recipe matched nothing on (total): 0 -> 2"
 
 
 def test_the_same_run_has_no_change_at_all():
