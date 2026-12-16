@@ -65,7 +65,7 @@ def test_an_evidence_line_holds_declared_fields_only_and_no_contact_details():
         "location": "Lisbon", "department": "Platform", "remote": True, "roles": ["engineer", "ops"], "author": "sam_dev",
         "job_id": 77, "board": "acme", "company": "Acme"},
         text="Acme | Remote (EU)\nWrite to sam@acme.example or see https://acme.example/jobs <b>now</b>"))
-    assert line == ("Automation Engineer | location: Lisbon | department: Platform | remote: yes | roles: engineer, ops | "
+    assert line == ("Automation Engineer | location: Lisbon | department: Platform | remote: yes | keywords: engineer, ops | "
                     "Acme | Remote (EU) Write to [email] or see [link] now")
     assert taken == 2 and "sam_dev" not in line and "77" not in line
 
@@ -136,7 +136,7 @@ def test_the_prompt_hash_moves_with_any_rule():
 
 
 def test_rank_mode_adds_fit_and_leaves_the_p0_prompt_and_hash_as_they_were():
-    assert Q.prompt_hash(QUAL) == "60d7b47d5a32e77e"  # P0's hash on 30 Nov 2026, before rank mode existed
+    assert Q.prompt_hash(QUAL) == "06016aa492f90c5f"  # the unranked prompt's hash of 17 Dec 2026 (keywords shown once); it was 60d7b47d5a32e77e
     assert "fit" not in Q.build_messages(QUAL, subject())[0]["content"]
     assert set(Q.response_format(QUAL)["json_schema"]["schema"]["properties"]) == {"label", "evidence", "reason"}
     assert Q.prompt_hash(RANKED) not in (Q.prompt_hash(QUAL), "")
