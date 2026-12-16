@@ -328,6 +328,22 @@ def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     app.scheduler.reachable = lambda host: True
 
 
+async def embed_new_items(app: App) -> None:
+    """The daemon's step before suggestions, when relevance.embeddings.enabled: embed up to ``per_tick`` new items
+    (newest first) on the local slot and refit the scales that are due. A failure is logged to policy.jsonl and the
+    tick goes on; items without a vector are scored by the lexical formula until a later tick embeds them."""
+    from .analyze import embed
+
+    model = str(app.cfg.get("llm", "local", "embed_model", default="") or "")
+    per_tick = int(app.cfg.get("relevance", "embeddings", "per_tick", default=256))
+    try:
+        async with LLMClient(app.conn, app.policy, app.cfg, app.home, now=app.now) as client:
+            await embed.fill(app.conn, client.embed, model, app.profiles, prefixes=embed.prefixes(app.cfg), limit=per_tick)
+    except (LLMError, ValueError) as e:
+        app.scheduler.ingestor.policy_log.write({"event": "embed_error", "error": getattr(e, "code", type(e).__name__),
+                                                 "detail": str(e)[:200]})
+
+
 def prepare_daemon(app: App) -> None:
     """What the daemon does after each tick (rebuild suggestions, write the sinks and weekly digests) and its profile watch."""
     def after_tick() -> None:
@@ -339,6 +355,8 @@ def prepare_daemon(app: App) -> None:
         for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
             print(f"weekly digest written: {path}")
     app.scheduler.after_tick = after_tick
+    if app.cfg.get("relevance", "embeddings", "enabled", default=False):
+        app.scheduler.before_suggest = lambda: embed_new_items(app)
     app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
 
 

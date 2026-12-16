@@ -10,6 +10,13 @@ in the ``embeddings`` table with a hash of the exact text they came from; a chan
 until then it gets no embedding rather than an old one. Anchor vectors are kept in ``meta`` the same way.
 Suggestions read the cache and never call a model, so a missing vector only means the lexical formula is used.
 
+A raw cosine says little on its own: nomic-embed-text puts almost every item between about 0.5 and 0.75 of any anchor,
+so fed straight into the formula it lifts everything past the threshold. Each profile's score is therefore rescaled
+against that profile's own spread over the stored items: its median maps to 0 and its 99th percentile to 1, clamped.
+``fill`` fits the scale (``fit_scale``) and keeps it in ``meta`` with a hash of the anchors it came from; it fits again
+when the anchors change or the stored vectors grew by more than ``REFIT_GROWTH`` since. A profile without a scale gets
+no embedding, so the lexical formula applies. The scale is fitted on unlabelled items only, never on a person's labels.
+
 Defaults suit nomic-embed-text, which expects a task prefix: ``search_query: `` for anchors and
 ``search_document: `` for items (``llm.local.embed_query_prefix`` and ``embed_document_prefix``).
 """
@@ -17,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import math
 import sqlite3
 from array import array
@@ -29,6 +37,10 @@ from ..profiles import Profile
 MAX_CHARS = 2000  # about 500 tokens: a title, the attributes and the start of the text
 BATCH = 32
 ANCHOR_KEY = "embed_anchor:"
+SCALE_KEY = "embed_scale:"
+MIN_SCALE_ITEMS = 50  # fewer stored vectors than this fit no scale
+SCALE_LOW, SCALE_HIGH = 0.50, 0.99  # the quantiles that map to 0 and 1
+REFIT_GROWTH = 0.10  # refit once the stored vectors grew (or shrank) by more than this share
 
 Embedder = Callable[[list[str]], Awaitable[list[list[float]]]]
 
@@ -57,6 +69,28 @@ def similarity(vec: Sequence[float] | None, anchors: Sequence[Sequence[float]]) 
     if vec is None or not anchors:
         return None
     return max(0.0, max(cosine(vec, a) for a in anchors))
+
+
+def _quantile(xs: Sequence[float], q: float) -> float:
+    """Nearest-rank quantile of sorted ``xs``."""
+    return xs[min(len(xs) - 1, int(q * (len(xs) - 1) + 0.5))]
+
+
+def fit_scale(raws: Sequence[float]) -> tuple[float, float] | None:
+    """(low, high): the median and 99th percentile of a profile's raw similarities; None for too few or no spread."""
+    if len(raws) < MIN_SCALE_ITEMS:
+        return None
+    xs = sorted(raws)
+    lo, hi = _quantile(xs, SCALE_LOW), _quantile(xs, SCALE_HIGH)
+    return (lo, hi) if hi - lo > 1e-6 else None
+
+
+def rescale(raw: float | None, scale: tuple[float, float] | None) -> float | None:
+    """``raw`` placed on the profile's own spread: low and below 0, high and above 1. None without either."""
+    if raw is None or scale is None:
+        return None
+    lo, hi = scale
+    return max(0.0, min(1.0, (raw - lo) / (hi - lo)))
 
 
 # -- texts ------------------------------------------------------------------------------------------
@@ -113,6 +147,74 @@ def anchor_vectors(conn: sqlite3.Connection, model: str, profile: Profile, *, pr
     return out
 
 
+def _scale_key(model: str, profile: Profile) -> str:
+    return f"{SCALE_KEY}{model}:{profile.name}"
+
+
+def _anchors_sha(profile: Profile, prefix: str) -> str:
+    return text_sha("\n".join(prefix + a for a in anchors(profile)))
+
+
+def _scale_row(conn: sqlite3.Connection, model: str, profile: Profile) -> dict | None:
+    r = conn.execute("SELECT value FROM meta WHERE key=?", (_scale_key(model, profile),)).fetchone()
+    return json.loads(r["value"]) if r else None
+
+
+def scale(conn: sqlite3.Connection, model: str, profile: Profile, *, prefix: str) -> tuple[float, float] | None:
+    """The profile's stored (low, high), or None when there is none or it came from other anchors."""
+    row = _scale_row(conn, model, profile)
+    if not row or row.get("anchors") != _anchors_sha(profile, prefix):
+        return None
+    return float(row["lo"]), float(row["hi"])
+
+
+def store_scale(conn: sqlite3.Connection, model: str, profile: Profile, fitted: tuple[float, float], *, n: int,
+                prefix: str) -> None:
+    value = json.dumps({"lo": fitted[0], "hi": fitted[1], "n": n, "anchors": _anchors_sha(profile, prefix)})
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (_scale_key(model, profile), value))
+
+
+def _stored_count(conn: sqlite3.Connection, model: str) -> int:
+    return int(conn.execute("SELECT COUNT(*) FROM embeddings WHERE model=?", (model,)).fetchone()[0])
+
+
+def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile], *, prefixes: tuple[str, str],
+               force: bool = False) -> int:
+    """Fit the scale of each profile whose scale is missing, from other anchors, or older than ``REFIT_GROWTH``
+    worth of stored vectors. Returns how many were (re)fitted."""
+    query, document = prefixes
+    n_now = _stored_count(conn, model)
+    due = []
+    for p in profiles.values():
+        row = _scale_row(conn, model, p)
+        stale = (not row or row.get("anchors") != _anchors_sha(p, query)
+                 or abs(n_now - int(row.get("n") or 0)) > REFIT_GROWTH * max(1, int(row.get("n") or 0)))
+        if force or stale:
+            due.append(p)
+    if not due:
+        return 0
+    items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0")]
+    vecs = list(cached(conn, model, items, prefix=document).values())
+    unit = [_unit(v) for v in vecs]
+    fitted = 0
+    for p in due:
+        anc = [_unit(a) for a in anchor_vectors(conn, model, p, prefix=query)]
+        if not anc:
+            continue
+        raws = [max(0.0, max(sum(x * y for x, y in zip(v, a, strict=True)) for a in anc)) for v in unit if v]
+        f = fit_scale(raws)
+        if f is not None:
+            store_scale(conn, model, p, f, n=n_now, prefix=query)
+            fitted += 1
+    return fitted
+
+
+def _unit(v: Sequence[float]) -> list[float]:
+    n = math.sqrt(sum(x * x for x in v))
+    return [x / n for x in v] if n else []
+
+
 def _anchor_key(model: str, text: str) -> str:
     return f"{ANCHOR_KEY}{model}:{text_sha(text)}"
 
@@ -129,14 +231,19 @@ async def _embed(embedder: Embedder, texts: list[str], batch: int) -> list[list[
 
 
 async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profiles: dict[str, Profile], *,
-               prefixes: tuple[str, str], batch: int = BATCH, dry_run: bool = False) -> dict[str, int]:
-    """Embed every untainted item and every profile anchor that has no vector for its current text.
+               prefixes: tuple[str, str], batch: int = BATCH, dry_run: bool = False,
+               limit: int | None = None) -> dict[str, int]:
+    """Embed every untainted item and every profile anchor that has no vector for its current text, then fit the
+    profiles' scales that are due (``fit_scales``).
 
-    Writes each batch as it comes back, so an interrupted run keeps what it finished. ``dry_run`` counts only."""
+    ``limit`` embeds at most that many items, newest first; the rest wait for the next fill. Writes each batch as it
+    comes back, so an interrupted run keeps what it finished. ``dry_run`` counts only and fits nothing (no ``scales``)."""
     query, document = prefixes
-    items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id")]
+    items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id DESC")]
     have = cached(conn, model, items, prefix=document)
     todo = [it for it in items if int(it["id"]) not in have]
+    if limit is not None:
+        todo = todo[:max(0, limit)]
     texts = sorted({query + a for p in profiles.values() for a in anchors(p)})
     new_anchors = [t for t in texts if not conn.execute("SELECT 1 FROM meta WHERE key=?", (_anchor_key(model, t),)).fetchone()]
     counts = {"items": len(todo), "items_cached": len(have), "anchors": len(new_anchors),
@@ -155,4 +262,5 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
         with conn:
             conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                              [(_anchor_key(model, t), base64.b64encode(pack(v)).decode("ascii")) for t, v in zip(new_anchors, vecs, strict=True)])
+    counts["scales"] = fit_scales(conn, model, profiles, prefixes=prefixes)
     return counts

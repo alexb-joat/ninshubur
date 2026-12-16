@@ -6,6 +6,7 @@ Every test runs on a fake embedder; nothing here needs a model."""
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import math
 
@@ -89,11 +90,11 @@ def test_fill_embeds_items_and_anchors_once_with_their_prefixes(home):
     add_item(conn, 3, "tainted", tainted=1)
     fake = Fake()
     out = fill(conn, fake, {"p": P(titles=["AI Engineer"])}, batch=1)
-    assert out == {"items": 2, "items_cached": 0, "anchors": 1, "anchors_cached": 0}
+    assert out == {"items": 2, "items_cached": 0, "anchors": 1, "anchors_cached": 0, "scales": 0}  # 2 items fit no scale
     assert sorted(fake.sent) == ["d: alpha", "d: beta body", "q: Roles: AI Engineer"]
     assert all(len(c) == 1 for c in fake.calls)  # batch size held
     fake.calls.clear()
-    assert fill(conn, fake, {"p": P(titles=["AI Engineer"])}) == {"items": 0, "items_cached": 2, "anchors": 0, "anchors_cached": 1}
+    assert fill(conn, fake, {"p": P(titles=["AI Engineer"])}) == {"items": 0, "items_cached": 2, "anchors": 0, "anchors_cached": 1, "scales": 0}
     assert fake.calls == []
 
 
@@ -145,10 +146,21 @@ def _suggester(home, enabled: bool):
     return Suggester(conn, policy, cfg, {"p": profile}, now=lambda: NOW), profile
 
 
-def test_suggestions_use_the_cached_embedding_when_switched_on(home):
+def test_suggestions_use_the_rescaled_embedding_when_switched_on(home):
+    sug, profile = _suggester(home, enabled=True)
+    query, document = E.prefixes(sug.cfg)
+    item = dict(rows(sug.conn, "SELECT * FROM items WHERE id=1")[0])
+    raw = E.similarity(E.cached(sug.conn, MODEL, [item], prefix=document)[1], E.anchor_vectors(sug.conn, MODEL, profile, prefix=query))
+    E.store_scale(sug.conn, MODEL, profile, (raw - 0.1, raw + 0.1), n=100, prefix=query)
+    [(_, r)] = sug._profile_items("service_request", profile, None)
+    assert r.embedding == pytest.approx(0.5)  # the profile's own spread, not the raw cosine
+
+
+def test_suggestions_fall_back_to_keywords_while_the_profile_has_no_scale(home):
+    """A raw cosine sits in a narrow band (nomic: about 0.5-0.75 for everything), so it never enters the formula."""
     sug, profile = _suggester(home, enabled=True)
     [(_, r)] = sug._profile_items("service_request", profile, None)
-    assert r.embedding is not None and 0.0 < r.embedding <= 1.0
+    assert r.embedding is None
 
 
 def test_suggestions_ignore_embeddings_when_switched_off(home):
@@ -184,3 +196,121 @@ def test_an_old_database_gains_the_text_hash_column(home):
     conn.close()
     conn = connect(home)
     assert "text_sha" in [r["name"] for r in conn.execute("PRAGMA table_info(embeddings)")]
+
+
+# -- per-profile scale ----------------------------------------------------------------------------
+class Spread(Fake):
+    """An embedder whose unit vectors point in directions spread by the text's hash, so cosines to an anchor vary."""
+
+    async def __call__(self, texts: list[str]) -> list[list[float]]:
+        self.calls.append(list(texts))
+        out = []
+        for t in texts:
+            a = int(hashlib.sha256(t.encode()).hexdigest()[:8], 16) / 0xFFFFFFFF * math.pi / 2
+            out.append([math.cos(a), math.sin(a)])
+        return out
+
+
+def _many(conn, n: int, start: int = 1) -> None:
+    for i in range(start, start + n):
+        add_item(conn, i, f"item number {i}")
+
+
+def test_the_scale_maps_the_profiles_median_to_0_and_its_99th_percentile_to_1():
+    raws = [i / 100 for i in range(100)]
+    lo, hi = E.fit_scale(raws)
+    assert (lo, hi) == (0.5, 0.98)
+    assert E.rescale(0.2, (lo, hi)) == 0.0 and E.rescale(0.99, (lo, hi)) == 1.0
+    assert E.rescale(0.74, (lo, hi)) == pytest.approx(0.5)
+    assert E.rescale(None, (lo, hi)) is None and E.rescale(0.7, None) is None
+
+
+def test_too_few_items_or_no_spread_fit_no_scale():
+    assert E.fit_scale([0.6] * 500) is None
+    n = E.MIN_SCALE_ITEMS - 1
+    assert E.fit_scale([i / n for i in range(n)]) is None
+
+
+def test_fill_fits_one_scale_per_profile_and_refits_only_when_anchors_change_or_items_grow(home):
+    conn = connect(home)
+    _many(conn, 60)
+    p = P(keywords=["alpha"])
+    emb = Spread()
+    assert fill(conn, emb, {"p": p})["scales"] == 1
+    s = E.scale(conn, MODEL, p, prefix="q: ")
+    assert s is not None and s[0] < s[1]
+    assert fill(conn, emb, {"p": p})["scales"] == 0  # nothing changed
+    _many(conn, 3, start=61)  # 5% more items than at the fit: the scale stands
+    assert fill(conn, emb, {"p": p})["scales"] == 0
+    _many(conn, 7, start=64)  # 17% more: refit
+    assert fill(conn, emb, {"p": p})["scales"] == 1
+    p2 = P(keywords=["beta"])  # other anchors: the old scale no longer applies
+    assert E.scale(conn, MODEL, p2, prefix="q: ") is None
+    assert fill(conn, emb, {"p": p2})["scales"] == 1 and E.scale(conn, MODEL, p2, prefix="q: ") is not None
+
+
+def test_a_limit_embeds_the_newest_items_first_and_leaves_the_rest_for_the_next_fill(home):
+    conn = connect(home)
+    _many(conn, 5)
+    fake = Fake()
+    assert fill(conn, fake, {}, limit=2)["items"] == 2
+    assert fake.sent == ["d: item number 5", "d: item number 4"]
+    assert fill(conn, fake, {})["items"] == 3
+
+
+# -- the daemon -----------------------------------------------------------------------------------
+def _daemon_app(home, monkeypatch, enabled: bool, embed_fn=None, **extra):
+    from ninshubur.__main__ import App, prepare_daemon
+    from ninshubur.llm import LLMClient
+    write_config(home, extra={"relevance": {"embeddings": {"enabled": enabled, **extra}}})
+    if embed_fn:
+        monkeypatch.setattr(LLMClient, "embed", embed_fn)
+    app = App()
+    app.conn.execute("DELETE FROM items")
+    add_item(app.conn, 1, "alpha")
+    add_item(app.conn, 2, "beta")
+    prepare_daemon(app)
+    return app
+
+
+def test_the_daemon_embeds_new_items_each_tick_only_when_switched_on(home, monkeypatch):
+    async def fake_embed(self, texts, *, ref=None):
+        return [[1.0, float(len(t))] for t in texts]
+
+    assert _daemon_app(home, monkeypatch, False).scheduler.before_suggest is None
+    app = _daemon_app(home, monkeypatch, True, fake_embed, per_tick=1)
+    asyncio.run(app.scheduler.before_suggest())
+    assert len(rows(app.conn, "SELECT * FROM embeddings")) == 1  # per_tick caps one tick's work
+
+
+def test_a_failed_embedding_step_is_logged_and_does_not_stop_the_tick(home, monkeypatch):
+    from ninshubur.llm import LLMError
+
+    async def down(self, texts, *, ref=None):
+        raise LLMError("unreachable", "the local model is not running")
+
+    app = _daemon_app(home, monkeypatch, True, down)
+    asyncio.run(app.scheduler.before_suggest())  # does not raise
+    log = [json.loads(line) for line in (home / "logs" / "policy.jsonl").read_text().splitlines()]
+    assert any(e.get("event") == "embed_error" and e.get("error") == "unreachable" for e in log)
+
+
+def test_the_daemon_awaits_the_embedding_step_before_it_rebuilds_suggestions(home):
+    from tests.conftest import Env
+    write_config(home)
+    env = Env(home, {})
+    env.scheduler.reachable = lambda host: False
+    order: list[str] = []
+
+    async def go():
+        stop = asyncio.Event()
+
+        async def before():
+            order.append("embed")
+
+        env.scheduler.before_suggest = before
+        env.scheduler.after_tick = lambda: (order.append("suggest"), stop.set())
+        await env.scheduler.daemon(stop=stop, tick_s=0.01)
+
+    asyncio.run(go())
+    assert order[:2] == ["embed", "suggest"]

@@ -381,6 +381,7 @@ class Scheduler:
         self.max_concurrent = int(cfg.get("scheduler", "max_concurrent_sources", default=4))
         self.adapters: dict[str, Adapter] = {}
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._config_stamp = self._stamp()
@@ -994,6 +995,8 @@ class Scheduler:
                 self.ingestor.decay()
                 self.read_explorer_inbox()
                 self.retention_sweep()
+                if self.before_suggest:
+                    await self.before_suggest()
                 if self.after_tick:
                     self.after_tick()
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick

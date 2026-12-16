@@ -198,15 +198,17 @@ class Suggester:
         items = self._items(kind, since)
         vecs: dict[int, list[float]] = {}
         anchors: list[list[float]] = []
+        scale = None
         if self.cfg.get("relevance", "embeddings", "enabled", default=False):
             model = str(self.cfg.get("llm", "local", "embed_model", default="") or "")
             query, document = embed.prefixes(self.cfg)
-            anchors = embed.anchor_vectors(self.conn, model, profile, prefix=query)
+            scale = embed.scale(self.conn, model, profile, prefix=query)  # no scale: the lexical formula, never a raw cosine
+            anchors = embed.anchor_vectors(self.conn, model, profile, prefix=query) if scale else []
             vecs = embed.cached(self.conn, model, items, prefix=document) if anchors else {}
         for it in items:
             text = f"{it['title']} {it.get('text') or ''} {' '.join(str(v) for v in uj(it.get('attrs')).values() if isinstance(v, str))}"
             r = rel.score(text, it["kind"], it.get("published_at"), self._reputation(it), profile, now,
-                          embedding=embed.similarity(vecs.get(int(it["id"])), anchors))
+                          embedding=embed.rescale(embed.similarity(vecs.get(int(it["id"])), anchors), scale))
             if r.score >= profile.thresholds.get(threshold_key, 0.55):
                 out.append((it, r))
         return out

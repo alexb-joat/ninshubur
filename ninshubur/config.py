@@ -46,7 +46,7 @@ DEFAULTS: dict[str, Any] = {
     "budgets": {"daily_bytes": 200_000_000, "daily_human_minutes": 45, "hourly_rate_usd": 60},
     "scheduler": {"tick_s": 30, "max_concurrent_sources": 4, "per_host_rps": 1.0, "boost_cooldown_s": 600, "jitter": 0.10},
     # Phase 2 relevance: add the cached embedding (`ninshubur embed`) to the score. Off until it is measured on labels.
-    "relevance": {"embeddings": {"enabled": False}},
+    "relevance": {"embeddings": {"enabled": False, "per_tick": 256}},
     "retention_months": 12,
     "corroboration_value_usd": 300,
     "exploration_share": 0.1,
