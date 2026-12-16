@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import errno
 import hashlib
 import html
 import json
@@ -31,10 +32,9 @@ from urllib.parse import urlsplit
 from . import lockfile, orders
 from .explorer import extract as ex
 from .home import data_home
-from .logs import now_iso, read_jsonl
+from .logs import now_iso
 from .profilewrites import _next_id, _private_write, history
 from .schemas import ORDER_ID
-from .settings import _append_audit
 
 MAX_STEPS = ex.RECIPE_CAPS["steps"]
 MAX_FIELDS = ex.RECIPE_CAPS["fields"]
@@ -42,15 +42,16 @@ MAX_CLASSES = ex.RECIPE_CAPS["classes"]
 MAX_NTH = ex.RECIPE_CAPS["nth"]
 MAX_CUT = ex.RECIPE_CAPS["cut"]
 MAX_BYTES = 16 * 1024
+RETIRE_CAP = 1024 * 1024   # the largest stored file ``retire`` takes to the backups, whatever it holds
 MAX_PAGES = 5           # pages one import or check reads, and hashes the provenance keeps
 FORMAT = 1
 TOP_KEYS = ("recipe", "id", "order", "site", "shape", "version", "record", "fields", "provenance")
 PROVENANCE_KEYS = ("by", "date", "pages", "n", "agreement")
 _SITE = re.compile(r"^(?=.{4,253}\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 _SHAPE = re.compile(r"^/[^\s\x00-\x1f\x7f]{0,199}\Z")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z", re.ASCII)
 _HEX = re.compile(r"^[0-9a-f]{64}\Z")
-_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})\Z")
+_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})\Z", re.ASCII)
 
 
 class RecipeError(ValueError):
@@ -123,6 +124,14 @@ def _plain(v: Any) -> Any:
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
+def _is_date(text: str) -> bool:
+    try:
+        dt.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _provenance(p: Any) -> dict:
     if not isinstance(p, dict):
         raise RecipeError(f"provenance must be a mapping of {', '.join(PROVENANCE_KEYS)}")
@@ -132,8 +141,8 @@ def _provenance(p: Any) -> dict:
     by, date = p.get("by"), _plain(p.get("date"))
     if not isinstance(by, str) or not 1 <= len(by) <= 60 or not by.isprintable():
         raise RecipeError(f"provenance.by must be hand or a model's name, 1 to 60 characters on one line, got {by!r}")
-    if not isinstance(date, str) or not _DATE.match(date):
-        raise RecipeError(f"provenance.date must be YYYY-MM-DD, got {date!r}")
+    if not isinstance(date, str) or not _DATE.match(date) or not _is_date(date):
+        raise RecipeError(f"provenance.date must be a real date as YYYY-MM-DD, got {date!r}")
     pages = p.get("pages", [])
     if (not isinstance(pages, list) or len(pages) > MAX_PAGES
             or not all(isinstance(x, dict) and set(x) == {"sha256"} and isinstance(x["sha256"], str) and _HEX.match(x["sha256"])
@@ -377,14 +386,14 @@ def path_for(home, recipe_id: str):
     return Path(home) / RECIPES_DIR / f"{recipe_id}.json"
 
 
-def read_file(path) -> bytes:
-    """A recipe file's bytes: a regular file only (never a link, a pipe or a device), at most ``MAX_BYTES``."""
+def read_file(path, cap: int = MAX_BYTES) -> bytes:
+    """A recipe file's bytes: a regular file only (never a link, a pipe or a device), at most ``MAX_BYTES`` (or ``cap``)."""
     try:
-        raw = orders.read_file(path)
+        raw = orders.read_file(path, cap=cap)
     except orders.OrderError as e:
         raise RecipeError(str(e)) from None
-    if len(raw) > MAX_BYTES:
-        raise RecipeError(f"{path.name} is over {MAX_BYTES:,} bytes")
+    if len(raw) > cap:
+        raise RecipeError(f"{path.name} is over {cap:,} bytes")
     return raw
 
 
@@ -448,15 +457,42 @@ def current(home, order_id: str, site: str, shape: str) -> Recipe | None:
 
 
 def read_audit(home) -> list[dict]:
-    return [r for r in read_jsonl(Path(home) / AUDIT) if isinstance(r, dict)]
+    """The audit lines that read as a mapping. A line that is cut off or is not UTF-8 text is skipped, not a failure."""
+    out: list[dict] = []
+    try:
+        with open(Path(home) / AUDIT, "rb") as f:
+            for raw in f:
+                try:
+                    rec = json.loads(raw.decode("utf-8"))
+                except ValueError:  # includes UnicodeDecodeError
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+    except OSError:
+        return []
+    return out
+
+
+def _append_line(path: Path, rec: dict) -> None:
+    """Append one audit line. A file whose last line was cut off (no newline) gets one first, so the new line stands alone."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = (json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line
+        os.write(fd, line)
+    finally:
+        os.close(fd)
 
 
 def _exclusive(home):
     return lockfile.held(Path(home) / LOCK, Busy)
 
 
-def _current_bytes(p) -> bytes | None:
-    return read_file(p) if os.path.lexists(p) else None
+def _current_bytes(p, cap: int = MAX_BYTES) -> bytes | None:
+    return read_file(p, cap) if os.path.lexists(p) else None
 
 
 def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
@@ -464,13 +500,15 @@ def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
     into place: a change never happens without its line, and a rename that fails is withdrawn by a ``failed`` line. Raises OSError."""
     home = Path(home)
     tmp = p.with_name(p.name + ".tmp")
+    if p.parent.is_symlink():  # ``scan`` reads no recipe through a link, so a file written through one would never be read
+        raise OSError(errno.ELOOP, "the recipes folder is a link")
     p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         if new is not None:
             _private_write(tmp, new)
         if keep is not None:
             _private_write(home / BACKUPS / f"{rec['id']}.json", keep)
-        _append_audit(home / AUDIT, rec)
+        _append_line(home / AUDIT, rec)
     except OSError:
         tmp.unlink(missing_ok=True)
         raise
@@ -482,7 +520,7 @@ def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
     except OSError:
         tmp.unlink(missing_ok=True)
         with contextlib.suppress(OSError):
-            _append_audit(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
+            _append_line(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
         raise
 
 
@@ -541,9 +579,9 @@ def retire(recipe_id: str, *, home=None, now: float, write: bool = True) -> Outc
         with _exclusive(home):
             try:
                 out.path = p = path_for(home, recipe_id)
-                raw = _current_bytes(p)
+                raw = _current_bytes(p, RETIRE_CAP)  # a file too large to be a recipe can still be retired: it is the way out
             except RecipeError as e:
-                out.refusals.append(str(e))
+                out.refusals.append(f"{e}; remove it from {RECIPES_DIR}/ by hand")
                 return out
             if raw is None:
                 out.refusals.append(f"there is no recipe {recipe_id} to retire (see `ninshubur recipe list`)")

@@ -121,6 +121,8 @@ def _yaml(text: str) -> Any:
         line = getattr(getattr(e, "problem_mark", None), "line", None)
         what = str(getattr(e, "problem", None) or "not valid YAML")
         raise OrderError(f"the file is not valid YAML{f' (line {line + 1})' if line is not None else ''}: {what}") from None
+    except RecursionError:
+        raise OrderError("the file nests too deeply to read") from None
 
 
 def _only(block: dict, allowed: tuple[str, ...], where: str) -> None:
