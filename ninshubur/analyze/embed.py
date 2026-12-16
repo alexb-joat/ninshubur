@@ -57,18 +57,25 @@ def unpack(blob: bytes) -> list[float]:
 
 
 def cosine(a: Sequence[float], b: Sequence[float]) -> float:
+    """0.0 for a zero, non-finite or differently long vector: such a pair is no evidence of closeness."""
+    if len(a) != len(b):
+        return 0.0
     na = math.sqrt(sum(x * x for x in a))
     nb = math.sqrt(sum(x * x for x in b))
-    if not na or not nb:
+    if not (na > 0 and nb > 0 and math.isfinite(na) and math.isfinite(nb)):
         return 0.0
-    return sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)
+    c = sum(x * y for x, y in zip(a, b, strict=True)) / (na * nb)
+    return c if math.isfinite(c) else 0.0
 
 
 def similarity(vec: Sequence[float] | None, anchors: Sequence[Sequence[float]]) -> float | None:
-    """The best cosine to any anchor, clamped at 0; None without a vector or without anchors."""
-    if vec is None or not anchors:
+    """The best cosine to any anchor of the same length, clamped at 0; None without a vector or without such an anchor."""
+    if vec is None:
         return None
-    return max(0.0, max(cosine(vec, a) for a in anchors))
+    same = [a for a in anchors if len(a) == len(vec)]
+    if not same:
+        return None
+    return max(0.0, max(cosine(vec, a) for a in same))
 
 
 def _quantile(xs: Sequence[float], q: float) -> float:
@@ -87,9 +94,11 @@ def fit_scale(raws: Sequence[float]) -> tuple[float, float] | None:
 
 def rescale(raw: float | None, scale: tuple[float, float] | None) -> float | None:
     """``raw`` placed on the profile's own spread: low and below 0, high and above 1. None without either."""
-    if raw is None or scale is None:
+    if raw is None or scale is None or not math.isfinite(raw):
         return None
     lo, hi = scale
+    if not (math.isfinite(lo) and math.isfinite(hi) and hi > lo):
+        return None
     return max(0.0, min(1.0, (raw - lo) / (hi - lo)))
 
 
@@ -157,7 +166,13 @@ def _anchors_sha(profile: Profile, prefix: str) -> str:
 
 def _scale_row(conn: sqlite3.Connection, model: str, profile: Profile) -> dict | None:
     r = conn.execute("SELECT value FROM meta WHERE key=?", (_scale_key(model, profile),)).fetchone()
-    return json.loads(r["value"]) if r else None
+    if not r:
+        return None
+    try:
+        row = json.loads(r["value"])
+    except (ValueError, TypeError):
+        return None  # a damaged row counts as no scale: it is fitted again
+    return row if isinstance(row, dict) else None
 
 
 def scale(conn: sqlite3.Connection, model: str, profile: Profile, *, prefix: str) -> tuple[float, float] | None:
@@ -165,18 +180,42 @@ def scale(conn: sqlite3.Connection, model: str, profile: Profile, *, prefix: str
     row = _scale_row(conn, model, profile)
     if not row or row.get("anchors") != _anchors_sha(profile, prefix):
         return None
-    return float(row["lo"]), float(row["hi"])
+    try:
+        lo, hi = float(row["lo"]), float(row["hi"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (lo, hi) if math.isfinite(lo) and math.isfinite(hi) and hi > lo else None
 
 
-def store_scale(conn: sqlite3.Connection, model: str, profile: Profile, fitted: tuple[float, float], *, n: int,
+def store_scale(conn: sqlite3.Connection, model: str, profile: Profile, fitted: tuple[float, float] | None, *, n: int,
                 prefix: str) -> None:
-    value = json.dumps({"lo": fitted[0], "hi": fitted[1], "n": n, "anchors": _anchors_sha(profile, prefix)})
+    """Keep the scale. ``None`` keeps "tried at ``n`` vectors and none fits", which is no scale but is not tried again
+    until the vectors have moved by ``REFIT_GROWTH`` or the anchors changed."""
+    lo, hi = fitted if fitted else (None, None)
+    value = json.dumps({"lo": lo, "hi": hi, "n": n, "anchors": _anchors_sha(profile, prefix)})
     with conn:
         conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (_scale_key(model, profile), value))
 
 
 def _stored_count(conn: sqlite3.Connection, model: str) -> int:
     return int(conn.execute("SELECT COUNT(*) FROM embeddings WHERE model=?", (model,)).fetchone()[0])
+
+
+def _count(row: dict) -> int:
+    try:
+        return int(row.get("n") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _best_raw(u: Sequence[float], anc: Sequence[Sequence[float]]) -> float | None:
+    """The best dot product of unit vector ``u`` with the unit anchors of its own length, at least 0; None when no
+    anchor has its length or ``u`` is not usable."""
+    same = [a for a in anc if len(a) == len(u)]
+    if not u or not same:
+        return None
+    best = max(sum(x * y for x, y in zip(u, a, strict=True)) for a in same)
+    return max(0.0, best) if math.isfinite(best) else None
 
 
 def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile], *, prefixes: tuple[str, str],
@@ -189,7 +228,7 @@ def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile
     for p in profiles.values():
         row = _scale_row(conn, model, p)
         stale = (not row or row.get("anchors") != _anchors_sha(p, query)
-                 or abs(n_now - int(row.get("n") or 0)) > REFIT_GROWTH * max(1, int(row.get("n") or 0)))
+                 or abs(n_now - _count(row)) > REFIT_GROWTH * max(1, _count(row)))
         if force or stale:
             due.append(p)
     if not due:
@@ -201,12 +240,13 @@ def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile
     for p in due:
         anc = [_unit(a) for a in anchor_vectors(conn, model, p, prefix=query)]
         if not anc:
+            if not anchors(p):  # nothing to fit and nothing to wait for: remember it, so each tick does not read every vector
+                store_scale(conn, model, p, None, n=n_now, prefix=query)
             continue
-        raws = [max(0.0, max(sum(x * y for x, y in zip(v, a, strict=True)) for a in anc)) for v in unit if v]
+        raws = [r for v in unit if (r := _best_raw(v, anc)) is not None]
         f = fit_scale(raws)
-        if f is not None:
-            store_scale(conn, model, p, f, n=n_now, prefix=query)
-            fitted += 1
+        store_scale(conn, model, p, f, n=n_now, prefix=query)  # None too: too few items or no spread, tried at this n
+        fitted += f is not None
     return fitted
 
 
@@ -222,8 +262,8 @@ def group_scores(conn: sqlite3.Connection, model: str, profile: Profile, groups:
     vecs = cached(conn, model, [it for g in groups.values() for it in g], prefix=document)
     out: dict[str, float] = {}
     for key, g in groups.items():
-        sims = [max(0.0, max(sum(x * y for x, y in zip(u, a, strict=True)) for a in anc))
-                for it in g if int(it["id"]) in vecs and (u := _unit(vecs[int(it["id"])]))]
+        sims = [r for it in g if int(it["id"]) in vecs
+                and (r := _best_raw(_unit(vecs[int(it["id"])]), anc)) is not None]
         if sims:
             out[key] = max(sims)
     return out
@@ -231,7 +271,7 @@ def group_scores(conn: sqlite3.Connection, model: str, profile: Profile, groups:
 
 def _unit(v: Sequence[float]) -> list[float]:
     n = math.sqrt(sum(x * x for x in v))
-    return [x / n for x in v] if n else []
+    return [x / n for x in v] if n > 0 and math.isfinite(n) else []
 
 
 def _anchor_key(model: str, text: str) -> str:
@@ -249,6 +289,17 @@ async def _embed(embedder: Embedder, texts: list[str], batch: int) -> list[list[
     return out
 
 
+def _usable(vecs: Sequence[Sequence[float]]) -> list[bool]:
+    """Which vectors of one reply are worth storing: finite numbers only, and as long as the most common length of the
+    reply (the first of them on a tie). A model that answers with an empty, NaN, infinite or odd-sized vector is not
+    served from the cache as if it had answered; the item is asked again by a later fill."""
+    clean = [len(v) for v in vecs if v and all(math.isfinite(x) for x in v)]
+    if not clean:
+        return [False] * len(vecs)
+    dim = max(dict.fromkeys(clean), key=clean.count)
+    return [len(v) == dim and all(math.isfinite(x) for x in v) for v in vecs]
+
+
 async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profiles: dict[str, Profile], *,
                prefixes: tuple[str, str], batch: int = BATCH, dry_run: bool = False,
                limit: int | None = None) -> dict[str, int]:
@@ -256,7 +307,9 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
     profiles' scales that are due (``fit_scales``).
 
     ``limit`` embeds at most that many items, newest first; the rest wait for the next fill. Writes each batch as it
-    comes back, so an interrupted run keeps what it finished. ``dry_run`` counts only and fits nothing (no ``scales``)."""
+    comes back, so an interrupted run keeps what it finished. A vector that is empty, not finite or of another length than
+    the rest of its reply is not stored (``skipped`` in the counts, only when there are some); a later fill asks again.
+    ``dry_run`` counts only and fits nothing (no ``scales``)."""
     query, document = prefixes
     items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id DESC")]
     have = cached(conn, model, items, prefix=document)
@@ -269,17 +322,26 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
               "anchors_cached": len(texts) - len(new_anchors)}
     if dry_run:
         return counts
+    skipped = 0
     for i in range(0, len(todo), batch):
         chunk = todo[i:i + batch]
         docs = [document + item_text(it) for it in chunk]
         vecs = await _embed(embedder, docs, batch)
+        good = _usable(vecs)
+        skipped += good.count(False)
         with conn:
             conn.executemany("INSERT OR REPLACE INTO embeddings(item_id, model, vec, text_sha) VALUES (?, ?, ?, ?)",
-                             [(int(it["id"]), model, pack(v), text_sha(d)) for it, d, v in zip(chunk, docs, vecs, strict=True)])
+                             [(int(it["id"]), model, pack(v), text_sha(d))
+                              for it, d, v, ok in zip(chunk, docs, vecs, good, strict=True) if ok])
     if new_anchors:
         vecs = await _embed(embedder, new_anchors, batch)
+        good = _usable(vecs)
+        skipped += good.count(False)
         with conn:
             conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
-                             [(_anchor_key(model, t), base64.b64encode(pack(v)).decode("ascii")) for t, v in zip(new_anchors, vecs, strict=True)])
+                             [(_anchor_key(model, t), base64.b64encode(pack(v)).decode("ascii"))
+                              for t, v, ok in zip(new_anchors, vecs, good, strict=True) if ok])
+    if skipped:
+        counts["skipped"] = skipped
     counts["scales"] = fit_scales(conn, model, profiles, prefixes=prefixes)
     return counts

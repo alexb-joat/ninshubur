@@ -328,6 +328,21 @@ def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     app.scheduler.reachable = lambda host: True
 
 
+def per_tick_limit(value, default: int = 256) -> int:
+    """``relevance.embeddings.per_tick`` as a count: a whole number, 0 (embed nothing) or more; a negative number is 0.
+    Anything that is not a number (text, a list, nothing) is the default, so one bad line in the config does not stop
+    the daemon's embedding step."""
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return default
+    if isinstance(value, int):
+        return max(0, value)
+    try:
+        n = int(float(value))
+    except (ValueError, OverflowError):
+        return default
+    return max(0, n)
+
+
 async def embed_new_items(app: App) -> None:
     """The daemon's step before suggestions, when relevance.embeddings.enabled: embed up to ``per_tick`` new items
     (newest first) on the local slot and refit the scales that are due. A failure is logged to policy.jsonl and the
@@ -335,11 +350,11 @@ async def embed_new_items(app: App) -> None:
     from .analyze import embed
 
     model = str(app.cfg.get("llm", "local", "embed_model", default="") or "")
-    per_tick = int(app.cfg.get("relevance", "embeddings", "per_tick", default=256))
+    per_tick = per_tick_limit(app.cfg.get("relevance", "embeddings", "per_tick", default=256))
     try:
         async with LLMClient(app.conn, app.policy, app.cfg, app.home, now=app.now) as client:
             await embed.fill(app.conn, client.embed, model, app.profiles, prefixes=embed.prefixes(app.cfg), limit=per_tick)
-    except (LLMError, ValueError) as e:
+    except Exception as e:  # noqa: BLE001 - whatever goes wrong here, the tick still rebuilds suggestions and sinks
         app.scheduler.ingestor.policy_log.write({"event": "embed_error", "error": getattr(e, "code", type(e).__name__),
                                                  "detail": str(e)[:200]})
 
@@ -1316,12 +1331,17 @@ def cmd_embed(args, app: App) -> int:
     except LLMError as e:
         print(f"stopped: {e.message}; vectors made before the stop are kept", file=sys.stderr)
         return 1
+    except ValueError as e:  # the model answered with the wrong number of vectors
+        print(f"stopped: {e}; vectors made before the stop are kept", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps({"model": model, "dry_run": args.dry_run, **counts}, indent=2))
         return 0
     verb = "would embed" if args.dry_run else "embedded"
     print(f"{verb} {counts['items']} items and {counts['anchors']} profile anchors with {model} on the local slot; "
-          f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current. Use in suggestions: {on}")
+          f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current."
+          + (f" {counts['skipped']} vectors were empty, not finite or of odd length and were not kept." if counts.get("skipped") else "")
+          + f" Use in suggestions: {on}")
     return 0
 
 

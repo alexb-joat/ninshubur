@@ -213,9 +213,13 @@ def build_subjects(groups: dict[str, list[dict]], names: dict[str, str], profile
 
 
 def order_subjects(subjects: list[Subject], scores: dict[str, float]) -> list[Subject]:
-    """Highest score first, ties in key order; subjects without a score after them, in key order. A run under
+    """Highest score first, ties in key order; subjects without a score (or with a NaN) after them, in key order. A run under
     ``--limit`` or a money cap then asks the most promising subjects first. Returns a new list."""
-    return sorted(subjects, key=lambda s: (s.key not in scores, -scores.get(s.key, 0.0), s.key))
+    def score(s: Subject) -> float | None:
+        v = scores.get(s.key)
+        return v if v is not None and v == v else None  # a NaN score is no score: it would break the order
+
+    return sorted(subjects, key=lambda s: (score(s) is None, -(score(s) or 0.0), s.key))
 
 
 # --- prompt --------------------------------------------------------------------------------------
