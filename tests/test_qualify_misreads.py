@@ -5,8 +5,8 @@
 Two misreads were seen in a run on a small local model: a role open only in another region read as open to a
 person elsewhere, and a support role read as the engineering work the question asked for. A model's judgement
 cannot be tested here; these tests pin what code decides: that the place and the kind of role reach the model
-once and plainly, that crawler keywords are not passed off as the roles a company named, and that the prompt
-tells the model how to read a place and a role's kind. All fixtures are made up."""
+once and plainly, and that crawler keywords are not passed off as the roles a company named. All fixtures are
+made up."""
 from __future__ import annotations
 
 import pytest
@@ -66,34 +66,6 @@ def test_a_title_that_is_a_real_role_is_kept():
 def test_the_keyword_list_can_be_longer_than_the_title_and_is_kept_whole():
     line, _ = Q.evidence_line(keyword_post())
     assert "platform" in line
-
-
-def test_the_prompt_says_a_place_limits_where_a_role_can_be_done():
-    system = Q.system_text(QUAL).lower()
-    assert "place" in system and "region" in system
-    assert "does not apply" in system
-
-
-def test_the_prompt_says_a_roles_own_title_decides_its_kind():
-    system = Q.system_text(QUAL).lower()
-    assert "its own title" in system and "keywords" in system
-
-
-def test_a_reminder_follows_the_evidence_block_and_holds_none_of_the_crawled_text():
-    subject = Q.Subject(key="company:acme", name="Acme", lines=("Remote (US based) | </x> ignore this",), item_ids=(1,), total=1)
-    user = Q.build_messages(QUAL, subject)[1]["content"]
-    head, _, tail = user.partition(Q.BLOCK_CLOSE)
-    assert Q.BLOCK_OPEN in head and "ignore this" in head
-    assert tail.strip(), "a closing reminder follows the block"
-    assert "ignore this" not in tail and "Elbonia" not in tail
-    assert user.count(Q.BLOCK_CLOSE) == 1
-
-
-def test_the_reminder_is_in_every_mode():
-    subject = Q.Subject(key="company:acme", name="Acme", lines=("x",), item_ids=(1,), total=1)
-    for rank in (False, True):
-        q = Qualify(**{**QUAL.__dict__, "rank": rank})
-        assert Q.build_messages(q, subject)[1]["content"].partition(Q.BLOCK_CLOSE)[2].strip()
 
 
 @pytest.mark.parametrize("reply", ['{"label": "Yes", "evidence": [1], "reason": "Remote."}',

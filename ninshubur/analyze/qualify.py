@@ -77,11 +77,7 @@ SYSTEM = (
     '{{"label": "<one allowed answer>", "evidence": [<numbers of the lines your answer rests on>], '
     '"reason": "<one sentence, 40 words at most>"}}\n'
     "Cite at least one line, and only numbers that appear in the evidence. When the evidence does not settle "
-    "the question, give the allowed answer that says so if there is one, and cite the lines you weighed.\n"
-    "Read each line literally. A place or region a line names is where it applies: the line does not apply to a "
-    "place outside it (a line limited to 'US' or 'EU' does not apply to somewhere else), unless the line says "
-    "otherwise. What a line is about is given by its own title or department, not by a related word inside it "
-    "('support engineer' is support work, not engineering). A line that only lists keywords names no role."
+    "the question, give the allowed answer that says so if there is one, and cite the lines you weighed."
 )
 
 # Rank mode: the same prompt with fit added to the shape and one rule about it. P0's text above stays byte for
@@ -237,7 +233,6 @@ def build_messages(q: Qualify, s: Subject) -> list[dict]:
     user.append(f"name: {s.name}")
     user.extend(f"[{i}] {line}" for i, line in enumerate(s.lines, 1))
     user.append(BLOCK_CLOSE)
-    user.append("Check each rule against the lines: the place each line names, and what its own title says it is.")
     return [{"role": "system", "content": system_text(q)}, {"role": "user", "content": "\n".join(user)}]
 
 
