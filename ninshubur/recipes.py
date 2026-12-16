@@ -48,9 +48,9 @@ TOP_KEYS = ("recipe", "id", "order", "site", "shape", "version", "record", "fiel
 PROVENANCE_KEYS = ("by", "date", "pages", "n", "agreement")
 _SITE = re.compile(r"^(?=.{4,253}\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
 _SHAPE = re.compile(r"^/[^\s\x00-\x1f\x7f]{0,199}\Z")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z", re.ASCII)
 _HEX = re.compile(r"^[0-9a-f]{64}\Z")
-_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})\Z")
+_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})\Z", re.ASCII)
 
 
 class RecipeError(ValueError):
@@ -123,6 +123,14 @@ def _plain(v: Any) -> Any:
     return v.isoformat() if isinstance(v, dt.date) else v
 
 
+def _is_date(text: str) -> bool:
+    try:
+        dt.date.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
 def _provenance(p: Any) -> dict:
     if not isinstance(p, dict):
         raise RecipeError(f"provenance must be a mapping of {', '.join(PROVENANCE_KEYS)}")
@@ -132,8 +140,8 @@ def _provenance(p: Any) -> dict:
     by, date = p.get("by"), _plain(p.get("date"))
     if not isinstance(by, str) or not 1 <= len(by) <= 60 or not by.isprintable():
         raise RecipeError(f"provenance.by must be hand or a model's name, 1 to 60 characters on one line, got {by!r}")
-    if not isinstance(date, str) or not _DATE.match(date):
-        raise RecipeError(f"provenance.date must be YYYY-MM-DD, got {date!r}")
+    if not isinstance(date, str) or not _DATE.match(date) or not _is_date(date):
+        raise RecipeError(f"provenance.date must be a real date as YYYY-MM-DD, got {date!r}")
     pages = p.get("pages", [])
     if (not isinstance(pages, list) or len(pages) > MAX_PAGES
             or not all(isinstance(x, dict) and set(x) == {"sha256"} and isinstance(x["sha256"], str) and _HEX.match(x["sha256"])

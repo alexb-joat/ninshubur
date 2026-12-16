@@ -64,6 +64,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+
+- A recipe or order file nested hundreds of levels deep is refused in one plain line instead of ending `ninshubur recipe import`, `check` or any order command in a traceback; and a recipe's `provenance.date` must be a real calendar date written with ASCII digits (`2026-13-45` and Arabic-Indic digits were taken), as must the digits of its `agreement`.
 - `ninshubur recipe import`, `retire` and `undo` keep working when the recipes audit file is damaged: a last line that was cut off no longer swallows the next change's line (it was lost from `undo`'s view), and a line that is not UTF-8 text is skipped instead of ending the command with a traceback. A recipes folder that is a link is refused for a write, as it is for a read, instead of taking a recipe `list` and the cycle would never see.
 
 - The page no longer shows an enabled source with no current admission record as ok. The crawler refuses such a source, so the page now says "not admitted" with the `ninshubur sources test NAME` fix, keeps its Pause button, counts it on the line map apart from paused sources, and leaves its due time out of the header's "next fetch". Before, a source switched back on after its admission lapsed showed as ok, with a "next fetch" 43 days in the past. `status --json` carries the same new `admitted` field. A long line under the first or last stop of the line map is now moved back inside the map instead of losing its first characters at the edge.
