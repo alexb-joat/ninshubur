@@ -153,6 +153,23 @@ def test_the_format_version_the_id_and_the_version_are_checked():
     assert "site" in refusal(data(site="Harlow.Example"))
 
 
+def test_a_name_with_a_trailing_newline_is_refused():
+    """``$`` in a pattern also matches before a final newline: every name a recipe or its order carries is matched to its very end,
+    so ``harlow-open-calls\\n`` is not an id (and never a file name under recipes/)."""
+    assert "id" in refusal(data(id="harlow-open-calls\n"))
+    assert "site" in refusal(data(site="harlow.example\n"))
+    assert "shape" in refusal(data(shape="/\n"))
+    assert "order" in refusal(data(order="grant-calls\n"))
+    d = data()
+    d["fields"] = {**d["fields"], "name\n": d["fields"]["name"]}
+    assert "name" in refusal(d)
+    d = data()
+    d["provenance"] = {**d["provenance"], "date": "2026-12-15\n"}
+    assert "date" in refusal(d)
+    with pytest.raises(orders.OrderError, match="id"):
+        orders.parse(ORDER.replace("id: grant-calls", 'id: "grant-calls\\n"'))
+
+
 def test_a_yaml_alias_or_a_repeated_key_or_an_oversized_file_is_refused():
     with pytest.raises(recipes.RecipeError, match="alias"):
         recipes.parse("a: &x 1\nb: *x\n")

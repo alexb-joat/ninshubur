@@ -46,11 +46,11 @@ MAX_PAGES = 5           # pages one import or check reads, and hashes the proven
 FORMAT = 1
 TOP_KEYS = ("recipe", "id", "order", "site", "shape", "version", "record", "fields", "provenance")
 PROVENANCE_KEYS = ("by", "date", "pages", "n", "agreement")
-_SITE = re.compile(r"^(?=.{4,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")
-_SHAPE = re.compile(r"^/[^\s\x00-\x1f\x7f]{0,199}$")
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_HEX = re.compile(r"^[0-9a-f]{64}$")
-_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})$")
+_SITE = re.compile(r"^(?=.{4,253}\Z)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+\Z")
+_SHAPE = re.compile(r"^/[^\s\x00-\x1f\x7f]{0,199}\Z")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_HEX = re.compile(r"^[0-9a-f]{64}\Z")
+_AGREEMENT = re.compile(r"^(\d{1,2})/(\d{1,2})\Z")
 
 
 class RecipeError(ValueError):

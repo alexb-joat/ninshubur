@@ -501,9 +501,9 @@ RECIPE_STEP_KEYS = ("tag", "class", "attr", "nth", "in")
 RECIPE_FIELD_KEYS = ("path", "take", "after", "before")
 RECIPE_ATTRS = ("itemprop", "name", "property", "rel", "type", "title", "alt")
 RECIPE_TAKES = ("text", "href", "content", "datetime", "title", "alt", "page")
-RECIPE_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")       # as an order id (schemas.ORDER_ID)
-RECIPE_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,31}$")    # as an order's field name (orders.FIELD_NAME)
-_RECIPE_TAG = re.compile(r"^(\*|[a-z][a-z0-9-]{0,31})$")
+RECIPE_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")       # as an order id (schemas.ORDER_ID); \Z: $ lets a final newline through
+RECIPE_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")    # as an order's field name (orders.FIELD_NAME)
+_RECIPE_TAG = re.compile(r"^(\*|[a-z][a-z0-9-]{0,31})\Z")
 
 
 def _unknown(d: dict, allowed: tuple[str, ...], where: str) -> str | None:
