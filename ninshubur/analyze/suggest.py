@@ -25,8 +25,8 @@ from ..home import data_home
 from ..logs import JsonlLog
 from ..policy import Policy
 from ..profiles import Profile
+from . import embed, timing, value
 from . import relevance as rel
-from . import timing, value
 
 DAY = 86400.0
 TOP = 20              # `ninshubur suggest`'s list length; the exports and the page mark exploring against the same cut
@@ -195,9 +195,18 @@ class Suggester:
     def _profile_items(self, kind: str, profile: Profile, since: float | None, threshold_key: str = "relevance") -> list[tuple[dict, rel.Relevance]]:
         out = []
         now = self.now()
-        for it in self._items(kind, since):
+        items = self._items(kind, since)
+        vecs: dict[int, list[float]] = {}
+        anchors: list[list[float]] = []
+        if self.cfg.get("relevance", "embeddings", "enabled", default=False):
+            model = str(self.cfg.get("llm", "local", "embed_model", default="") or "")
+            query, document = embed.prefixes(self.cfg)
+            anchors = embed.anchor_vectors(self.conn, model, profile, prefix=query)
+            vecs = embed.cached(self.conn, model, items, prefix=document) if anchors else {}
+        for it in items:
             text = f"{it['title']} {it.get('text') or ''} {' '.join(str(v) for v in uj(it.get('attrs')).values() if isinstance(v, str))}"
-            r = rel.score(text, it["kind"], it.get("published_at"), self._reputation(it), profile, now)
+            r = rel.score(text, it["kind"], it.get("published_at"), self._reputation(it), profile, now,
+                          embedding=embed.similarity(vecs.get(int(it["id"])), anchors))
             if r.score >= profile.thresholds.get(threshold_key, 0.55):
                 out.append((it, r))
         return out

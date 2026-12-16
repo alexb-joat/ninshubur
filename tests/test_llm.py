@@ -267,3 +267,47 @@ def test_router_concurrency_limit_holds(home):
 
     run(many())
     assert in_flight["max"] == 2
+
+
+# -- embeddings -------------------------------------------------------------------------------------
+def embed_ok(n: int, tin: int = 12) -> httpx.Response:
+    # Out of order on purpose: the client must put each vector back at its input's place.
+    return httpx.Response(200, json={"model": "nomic-embed-text", "usage": {"prompt_tokens": tin, "total_tokens": tin},
+                                     "data": [{"index": i, "embedding": [float(i), 1.0]} for i in reversed(range(n))]})
+
+
+def test_embed_goes_to_the_local_slot_with_the_embed_model_and_counts_local_tokens(home):
+    write_cfg(home)
+    server = Server(embed_ok(2))
+    client, conn, _ = make(home, server)
+
+    async def go():
+        try:
+            return await client.embed(["first text", "second text"])
+        finally:
+            await client.aclose()
+
+    assert run(go()) == [[0.0, 1.0], [1.0, 1.0]]
+    [req] = server.requests
+    assert str(req.url) == f"{LOCAL}/embeddings"
+    assert json.loads(req.content) == {"model": "nomic-embed-text", "input": ["first text", "second text"]}
+    assert ledger_sum(conn, "llm_tokens_local", 0) == 12 and ledger_sum(conn, "llm_usd", 0) == 0
+    log = (home / "logs" / "llm.jsonl").read_text(encoding="utf-8")
+    assert "first text" not in log and '"model":"nomic-embed-text"' in log
+
+
+def test_embed_refuses_a_local_slot_that_answers_as_trioditis(home):
+    write_cfg(home)
+    server = Server(embed_ok(1), models_owner="trioditis")
+    client, _, _ = make(home, server)
+    with pytest.raises(Refused) as e:
+        run(client.embed(["text"]))
+    assert e.value.code == "local_is_router" and server.requests == []
+
+
+def test_embed_rejects_a_reply_with_the_wrong_number_of_vectors(home):
+    write_cfg(home)
+    client, _, _ = make(home, Server(embed_ok(1)))
+    with pytest.raises(LLMError) as e:
+        run(client.embed(["one", "two"]))
+    assert e.value.code == "bad_response"

@@ -415,7 +415,7 @@ def test_a_database_from_before_rank_mode_gains_the_fit_column_and_keeps_its_ans
     conn = connect(home)
     assert "fit" in {r["name"] for r in rows(conn, "PRAGMA table_info(qualifications)")}
     assert [(r["label"], r["fit"]) for r in rows(conn, "SELECT label, fit FROM qualifications")] == [("yes", None)]
-    assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == "7"
+    assert one(conn, "SELECT value FROM meta WHERE key='schema_version'")["value"] == str(SCHEMA_VERSION)
 
 
 # -- command line -----------------------------------------------------------------------------------
