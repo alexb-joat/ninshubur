@@ -50,6 +50,7 @@ from .ordercli import add_commands as add_order_commands
 from .ordertry import add_verbs as add_order_try_verbs
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
+from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
 from .schedule import CrawlBusy, Scheduler, budgets, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
@@ -1571,6 +1572,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_explore_commands(sub)
     add_settings_commands(sub)
     order_verbs = add_order_commands(sub)  # `order`: new, edit, preview, apply, pause, resume, list, log, undo (ordercli.py)
+    add_recipe_commands(sub)  # `recipe`: import, list, show, retire, undo, check (recipecli.py)
     add_order_try_verbs(order_verbs)  # `order try`, `order results` (ordertry.py)
     add_look_command(sub)
     evp = sub.add_parser("evaluate", help="score stored qualify answers (and filled sheet copies) against a labelled sheet")

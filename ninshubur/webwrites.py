@@ -311,6 +311,15 @@ def _order_target(site: Site, body: dict, state: str | None = None) -> tuple[ord
         order, why = _form_order(data, state or (cur.state if cur else "draft"))
         if why:
             return None, cur, digest, _refuse(why, 422)
+        was, now = (cur.how.get("recipes") if cur is not None else "off"), order.how.get("recipes")
+        if now != was:
+            # The switch changes only with `ninshubur order edit` (Alex, 16 Dec): the Orders tab has no recipes switch and always
+            # sends off, so a form that changes it would either turn a file's recipes off without a word or turn them on from a
+            # request the tab never makes. Refused both ways (docs/design/recipes/SPEC.md, the switch).
+            where = f"{oid}.yaml says recipes: {was}" if cur is not None else "a new order starts with recipes: off"
+            return None, cur, digest, _refuse(
+                f"{where} and this form would turn it {now}; change the switch with "
+                f"`ninshubur order edit {oid} how.recipes={now}`, or edit other keys there", 409)
         return order, cur, digest, None
     if cur is None:
         return None, None, "", _refuse(f"there is no order {clean(oid, 60)!r}", 404)

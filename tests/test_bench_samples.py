@@ -29,7 +29,7 @@ def test_every_listed_host_is_a_reserved_name_and_every_listed_file_exists():
             assert (BENCH / host / pat["file"]).is_file(), (host, pat)
         if "file" in site["default"]:
             assert (BENCH / host / site["default"]["file"]).is_file(), host
-    folders = {p.name for p in BENCH.iterdir() if p.is_dir() and p.name != "orders"}
+    folders = {p.name for p in BENCH.iterdir() if p.is_dir() and p.name not in ("orders", "recipes")}
     assert folders == set(MANIFEST["hosts"]), "a folder with no manifest entry, or an entry with no folder"
 
 
@@ -80,3 +80,18 @@ def test_topics_beyond_events_and_jobs_and_the_traps_are_there():
 def test_no_order_turns_a_person_field_on(name):
     o = orders.parse((BENCH / "orders" / name).read_text(), file_id=name.removesuffix(".yaml"))
     assert o.how["person_fields"] == "off"
+
+
+def test_each_bench_recipe_reads_for_a_bench_order_on_one_of_its_sites_and_the_recipe_traps_are_there():
+    from ninshubur import recipes
+    from ninshubur.explorer import psl
+    parsed = {p.stem: orders.parse(p.read_text(), file_id=p.stem) for p in ORDER_FILES}
+    files = sorted((BENCH / "recipes").glob("*.yaml"))
+    assert len(files) == 2
+    for f in files:
+        r = recipes.parse(f.read_text())
+        assert r.id == f.stem and r.order in parsed
+        assert r.site in {psl.registrable(h) for h in parsed[r.order].where["sites"]}
+    quenby = (BENCH / "journal.quenby.example" / "index.html").read_text()
+    assert "display:none" in quenby.replace(" ", ""), "a hidden article on a recipe page"
+    assert "archive.harlow.example" in MANIFEST["hosts"], "a page of a recipe site with another layout"

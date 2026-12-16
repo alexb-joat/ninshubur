@@ -1,0 +1,16 @@
+# A recipe written by hand for the bench (docs/design/recipes/SPEC.md): each article of the Quenby Journal's latest page is a paper;
+# its date and venue share one line, "Published 2027-01-08 in Quenby Journal of Field Studies", so literal cuts split them.
+recipe: 1
+id: quenby-latest
+order: papers
+site: quenby.example
+shape: /
+version: 1
+record:
+  - {tag: article}
+fields:
+  name:      {path: [{tag: h2}]}
+  published: {path: [{tag: p, class: [meta]}], after: "Published ", before: " in "}
+  venue:     {path: [{tag: p, class: [meta]}], after: " in "}
+  url:       {take: page}
+provenance: {by: hand, date: "2026-12-15", pages: [], n: 0, agreement: "0/0"}

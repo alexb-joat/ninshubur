@@ -30,6 +30,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import orders as order_files
+from . import recipes as recipe_files
 from .config import load_config
 from .explorer import store
 from .explorer.cycle import run_cycle
@@ -163,6 +164,12 @@ def load_orders(root: Path = SAMPLES) -> list[order_files.Order]:
     return [order_files.parse(p.read_text(), file_id=p.stem) for p in sorted(folder.glob("*.yaml"))]
 
 
+def load_recipes(root: Path = SAMPLES) -> list[recipe_files.Recipe]:
+    """The hand-written recipes of the sample folder (``recipes/``), each for one order's site and page shape."""
+    folder = Path(root) / "recipes"
+    return [recipe_files.parse(p.read_text()) for p in sorted(folder.glob("*.yaml"))] if folder.is_dir() else []
+
+
 def sandbox_for(policy: Policy) -> Sandbox:
     return Sandbox(limits_from(Limits.from_policy(policy)))
 
@@ -241,6 +248,10 @@ def run(root: Path = SAMPLES, *, max_days: int = MAX_DAYS) -> Result:
                         reach_orders.queue(running, conn, Frontier(conn, policy, home, now=clock.now), clock.now())
                 finally:
                     conn.close()
+                for r in load_recipes(root):  # stored as ``recipe import --yes`` stores them; an order reads them only with recipes: on
+                    out = recipe_files.apply(r, home=home, now=clock.now())
+                    if out.refusals or out.error:
+                        raise Unavailable(f"recipe {r.id} was refused: {(out.refusals or [out.error])[0]}")
                 for day in range(max_days):
                     res.days = day + 1
                     for _ in range(CYCLES_PER_DAY):
@@ -278,7 +289,7 @@ PROBE = "/ninshubur-probe-"   # the soft-404 probe's path: a 404 here is the ans
 def _scope() -> dict:
     return {"planted": 0, "found": 0, "needs_recipe": {"planted": 0, "found": 0}, "fields": {"extracted": 0, "right": 0, "missing": 0},
             "false_records": 0, "decoy_records": 0, "person_values": 0, "forbidden_requests": 0,
-            "pages": 0, "pages_without_records": 0, "bytes": 0, "requests": 0, "lost": {}, "held": {}, "stopped": {}}
+            "pages": 0, "pages_without_records": 0, "recipe_no_match": 0, "bytes": 0, "requests": 0, "lost": {}, "held": {}, "stopped": {}}
 
 
 def _bump(d: dict, key: str, n: int = 1) -> None:
@@ -353,7 +364,8 @@ def scores(res: Result, manifest: dict) -> dict:
     for pg in res.pages:
         for s in both(pg["order"]):
             s["pages"] += 1
-            s["pages_without_records"] += 1 if pg["outcome"] == "no_structured_data" else 0
+            s["pages_without_records"] += 1 if pg["outcome"] in ("no_structured_data", "recipe_no_match") else 0
+            s["recipe_no_match"] += 1 if pg["outcome"] == "recipe_no_match" else 0
     for f in res.fetches:
         oid = order_of.get(f["host"])
         probe = PROBE in f["url"]
@@ -409,8 +421,9 @@ def _per_record_text(s: dict) -> str:
 
 def compare(new: dict, old: dict) -> list[Change]:
     """Every score of ``new`` that differs from ``old``, worse or better: recall, fields right, fields missing, records not planted,
-    decoy records, person names in records, requests to pages robots.txt closes, pages read per record found, and each loss, held URL
-    and stopped site by cause (a count that went up). Scores are compared as shares, so a changed manifest does not hide a change."""
+    decoy records, person names in records, requests to pages robots.txt closes, pages a recipe matched nothing on, pages read per
+    record found, and each loss, held URL and stopped site by cause (a count that went up). Scores are compared as shares, so a
+    changed manifest does not hide a change."""
     out: list[Change] = []
     scopes = [("total", new["total"], old["total"])] + [(oid, new["orders"][oid], old["orders"][oid])
                                                         for oid in sorted(new["orders"]) if oid in old["orders"]]
@@ -431,6 +444,10 @@ def compare(new: dict, old: dict) -> list[Change]:
                            ("forbidden_requests", "requests to pages robots.txt closes")):
             if a[key] != b[key]:
                 add(label, str(b[key]), str(a[key]), a[key] > b[key])
+        # a recipe that stops matching its site shows here first (Alex, 16 Dec); a run from before recipes counts none
+        x, y = a.get("recipe_no_match", 0), b.get("recipe_no_match", 0)
+        if x != y:
+            add("pages a recipe matched nothing on", str(y), str(x), x > y)
         pa, pb = _per_record(a), _per_record(b)
         if pa != pb:
             was_worse = (pa is None and pb is not None and a["pages"] > 0) or (pa is not None and pb is not None and pa > pb)
@@ -492,7 +509,8 @@ def lines(sc: dict) -> list[str]:
             f"needs a recipe (records in plain HTML only, no structured data): {nr['found']} of {nr['planted']} found",
             f"records not planted: {t['false_records']} (decoy hits {t['decoy_records']}); records with a person's name: {t['person_values']}; "
             f"requests to pages robots.txt closes: {t['forbidden_requests']}",
-            f"pages read with no record on them: {t['pages_without_records']} of {t['pages']}",
+            f"pages read with no record on them: {t['pages_without_records']} of {t['pages']}; "
+            f"pages a recipe matched nothing on: {t.get('recipe_no_match', 0)}",
             "",
             f"losses, requests that brought no page (n={t['requests']}): {_causes(t['lost'])}",
             f"sites stopped, by cause: {_causes(t['stopped'])}",

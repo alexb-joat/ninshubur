@@ -17,6 +17,9 @@ It returns links and a few declared fields, nothing else:
   and microdata items, as raw capped strings and string lists (``mapped()`` below). Person objects are not entered there
   either, and ``mapped_notes``, what was dropped for size (``fit_mapped``). Without a ``how`` block the answer has the
   keys it has always had;
+- ``recipe`` (only when the ``how`` block carries a recipe): when structured data gave no record, the switch is on and person
+  fields are off, ``mapped`` holds what the recipe read (``recipe_records`` below: every value one piece of one visible node's
+  text or kept attribute), and this key says so in counts: the recipe's id and version, whether it was used, roots and records;
 - ``title``, ``description``, ``lang``, the visible ``text`` (first 20,000 characters) and ``attr_texts`` (alt,
   title, aria-label and meta text), so the parent can scan the page and its hidden channels for injection. The text
   is scanned and then dropped: it is never stored.
@@ -32,7 +35,7 @@ import re
 import sys
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from ..parse.htmltree import KEEP_ATTRS, Doc, Node, parse_html
+from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
 from .caps import RECORD_CAPS
 
 VERSION = 1
@@ -481,6 +484,302 @@ def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
     return keep, notes
 
 
+# --- recipes ------------------------------------------------------------------------------------------------------------------
+# A recipe (``ninshubur/recipes.py``, docs/design/recipes/SPEC.md) says where each field of one order sits on one site's pages of one
+# URL shape. It reaches this module as data, in the ``how`` block (``how["recipe"]``, its wire form), and is checked again here
+# against the closed set below before a node is visited: one this side does not accept is not used. ``recipes.from_data`` runs the
+# same checks (it imports them from here), so a recipe the store took is one the sandbox takes.
+#
+# What a recipe can do is follow steps (a tag, classes, one kept attribute, a position, child or descendant) and take one node's
+# visible text or one kept attribute, cut by two literal texts. There is no expression, no constant, no join and no URL in it:
+# every value is one contiguous piece of one visible node's text or attribute, or the page's own address.
+RECIPE_CAPS = {"steps": 6, "fields": 30, "classes": 4, "nth": 50, "cut": 40, "token": 80, "attr": 200}
+RECIPE_VISITS = 200_000   # nodes one page's recipe may visit, the walks and the text reads together
+RECIPE_TEXT = 4_000       # characters of one node's visible text read for a value (a value is at most MAPPED_CAPS["value"])
+RECIPE_WIRE_KEYS = ("id", "v", "record", "fields", "need")
+RECIPE_STEP_KEYS = ("tag", "class", "attr", "nth", "in")
+RECIPE_FIELD_KEYS = ("path", "take", "after", "before")
+RECIPE_ATTRS = ("itemprop", "name", "property", "rel", "type", "title", "alt")
+RECIPE_TAKES = ("text", "href", "content", "datetime", "title", "alt", "page")
+RECIPE_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")       # as an order id (schemas.ORDER_ID); \Z: $ lets a final newline through
+RECIPE_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")    # as an order's field name (orders.FIELD_NAME)
+_RECIPE_TAG = re.compile(r"^(\*|[a-z][a-z0-9-]{0,31})\Z")
+
+
+def _unknown(d: dict, allowed: tuple[str, ...], where: str) -> str | None:
+    extra = sorted(str(k) for k in d if k not in allowed)
+    return f"{where}: unknown key {extra[0]!r} (allowed: {', '.join(allowed)})" if extra else None
+
+
+def recipe_url_problem(obj, where: str = "the recipe") -> str | None:
+    """A recipe names no URL: no key or text anywhere in it may hold ``://``."""
+    stack, seen = [obj], 0
+    while stack:
+        x = stack.pop()
+        seen += 1
+        if seen > 10_000:
+            return f"{where} is too large to check"
+        if isinstance(x, str):
+            if "://" in x:
+                return f"{where} names no URL, but holds {x[:60]!r}"
+        elif isinstance(x, dict):
+            stack += list(x.keys()) + list(x.values())
+        elif isinstance(x, list):
+            stack += x
+    return None
+
+
+def recipe_step_problem(s, where: str) -> str | None:
+    c = RECIPE_CAPS
+    if not isinstance(s, dict):
+        return f"{where} is not a mapping of {', '.join(RECIPE_STEP_KEYS)}"
+    if p := _unknown(s, RECIPE_STEP_KEYS, where):
+        return p
+    tag = s.get("tag")
+    if not isinstance(tag, str) or not _RECIPE_TAG.match(tag):
+        return f"{where}: tag must be * or a tag name in lower case, got {tag!r}"
+    if "class" in s:
+        cl = s["class"]
+        if (not isinstance(cl, list) or not 1 <= len(cl) <= c["classes"]
+                or not all(isinstance(x, str) and 0 < len(x) <= c["token"] and not any(ch.isspace() for ch in x) for x in cl)):
+            return f"{where}: class must list 1 to {c['classes']} class names, each one word of at most {c['token']} characters"
+    if "attr" in s:
+        a = s["attr"]
+        if not isinstance(a, dict) or len(a) != 1:
+            return f"{where}: attr must hold exactly one name: value pair"
+        [(k, v)] = a.items()
+        if k not in RECIPE_ATTRS:
+            return f"{where}: attr {k!r} cannot be matched (allowed: {', '.join(RECIPE_ATTRS)})"
+        if not isinstance(v, str) or not 0 < len(v) <= c["attr"]:
+            return f"{where}: attr {k} must be a text of 1 to {c['attr']} characters"
+    if "nth" in s and (type(s["nth"]) is not int or not 1 <= s["nth"] <= c["nth"]):
+        return f"{where}: nth must be a whole number from 1 to {c['nth']}, got {s['nth']!r}"
+    if "in" in s and s["in"] not in ("child", "any"):
+        return f"{where}: in must be child or any, got {s['in']!r}"
+    return None
+
+
+def recipe_path_problem(path, where: str) -> str | None:
+    if not isinstance(path, list) or len(path) > RECIPE_CAPS["steps"]:
+        return f"{where} must be a list of at most {RECIPE_CAPS['steps']} steps"
+    for i, s in enumerate(path, 1):
+        if p := recipe_step_problem(s, f"{where} step {i}"):
+            return p
+    return None
+
+
+def recipe_field_problem(name, rule) -> str | None:
+    if not isinstance(name, str) or not RECIPE_FIELD.match(name):
+        return f"field name {name!r} must be a lower-case letter, then lower-case letters, digits or underscores (at most 32)"
+    where = f"fields.{name}"
+    if not isinstance(rule, dict):
+        return f"{where} is not a mapping of {', '.join(RECIPE_FIELD_KEYS)}"
+    if p := _unknown(rule, RECIPE_FIELD_KEYS, where):
+        return p
+    take = rule.get("take", "text")
+    if take not in RECIPE_TAKES:
+        return f"{where}: take must be one of {', '.join(RECIPE_TAKES)}, got {take!r}"
+    if take == "page":
+        if rule.get("path") or "after" in rule or "before" in rule:
+            return f"{where}: take page is the page's own address, with no path and no after or before"
+        return recipe_path_problem(rule.get("path", []), f"{where}.path")
+    if p := recipe_path_problem(rule.get("path", []), f"{where}.path"):
+        return p
+    for cut in ("after", "before"):
+        if cut in rule and (not isinstance(rule[cut], str) or not 0 < len(rule[cut]) <= RECIPE_CAPS["cut"]):
+            return f"{where}: {cut} must be a text of 1 to {RECIPE_CAPS['cut']} characters, got {rule[cut]!r}"
+    return None
+
+
+def recipe_fields_problem(fields) -> str | None:
+    if not isinstance(fields, dict) or not 1 <= len(fields) <= RECIPE_CAPS["fields"]:
+        return f"fields must map 1 to {RECIPE_CAPS['fields']} field names to field rules"
+    for name, rule in fields.items():
+        if p := recipe_field_problem(name, rule):
+            return p
+    return None
+
+
+def recipe_problem(w) -> str | None:
+    """None when ``w`` is a recipe's wire form this module runs, else one plain line. The parent's import checks the same."""
+    if not isinstance(w, dict) or set(w) != set(RECIPE_WIRE_KEYS):
+        return f"the recipe is not a mapping of {', '.join(RECIPE_WIRE_KEYS)}"
+    if not isinstance(w["id"], str) or not RECIPE_ID.match(w["id"]):
+        return "the recipe's id is not a recipe id"
+    if type(w["v"]) is not int or w["v"] < 1:
+        return "the recipe's version is not a whole number from 1"
+    if p := recipe_url_problem(w):
+        return p
+    if p := recipe_path_problem(w["record"], "record"):
+        return p
+    if p := recipe_fields_problem(w["fields"]):
+        return p
+    need = w["need"]
+    if (not isinstance(need, list) or len(need) > RECIPE_CAPS["fields"]
+            or not all(isinstance(n, str) and RECIPE_FIELD.match(n) for n in need)):
+        return "need must list field names"
+    return None
+
+
+def _hides(n: Node) -> bool:
+    """The node itself is hidden from people (``_hidden`` without its ancestors: the walks below never enter a hidden node, so
+    every node they reach has visible ancestors)."""
+    a = n.attrs
+    return "hidden" in a or a.get("aria-hidden", "").strip().lower() == "true" or bool(_HIDING_STYLE.search(a.get("style", "")))
+
+
+def _below(node: Node, child: bool, budget: list[int]):
+    """The visible nodes below ``node`` in page order: its children, or all its descendants. Each node looked at costs one visit;
+    a hidden one is skipped with everything under it."""
+    if child:
+        for n in node.children:
+            if budget[0] <= 0:
+                return
+            budget[0] -= 1
+            if not _hides(n):
+                yield n
+        return
+    stack = list(reversed(node.children))
+    while stack and budget[0] > 0:
+        n = stack.pop()
+        budget[0] -= 1
+        if _hides(n):
+            continue
+        yield n
+        stack.extend(reversed(n.children))
+
+
+def _matches(n: Node, s: dict) -> bool:
+    if n.tag.startswith("#") or (s["tag"] != "*" and n.tag != s["tag"]):
+        return False
+    if "class" in s and not set(s["class"]) <= set(n.classes):
+        return False
+    if "attr" in s:
+        [(k, v)] = s["attr"].items()
+        return n.attrs.get(k) == v
+    return True
+
+
+def _follow(starts: list[Node], path: list[dict], budget: list[int], *, first: bool = False) -> list[Node]:
+    """The nodes a path picks from ``starts``: each step keeps its matches under each node the step before kept (the nth only,
+    with ``nth``), in page order, each node once. With ``first``, the last step stops at its first match."""
+    cur = starts
+    for i, s in enumerate(path):
+        last = i == len(path) - 1
+        nxt: list[Node] = []
+        seen: set[int] = set()
+        for c in cur:
+            k = 0
+            for n in _below(c, s.get("in") == "child", budget):
+                if not _matches(n, s):
+                    continue
+                k += 1
+                if "nth" in s and k != s["nth"]:
+                    continue
+                if id(n) not in seen:
+                    seen.add(id(n))
+                    nxt.append(n)
+                if "nth" in s or (first and last):
+                    break
+            if (first and last and nxt) or budget[0] <= 0:
+                break
+        cur = nxt
+        if not cur:
+            break
+    return cur
+
+
+def _visible_text(node: Node, budget: list[int]) -> str | None:
+    """The node's text without the text of hidden descendants, whitespace collapsed, at most ``RECIPE_TEXT`` characters. None
+    when the visit budget ran out before the text was read (a text cut short there would be a wrong value)."""
+    parts, total, stack = [], 0, [node]
+    while stack and total < RECIPE_TEXT:
+        n = stack.pop()
+        if isinstance(n, str):
+            parts.append(n)
+            total += len(n)
+            continue
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
+        if not _hides(n):
+            stack.extend(reversed(in_page_order(n)))
+    return _WS.sub(" ", " ".join(parts)).strip()[:RECIPE_TEXT]
+
+
+def _cut(v: str, rule: dict) -> str | None:
+    if "after" in rule:
+        i = v.find(rule["after"])
+        if i < 0:
+            return None
+        v = v[i + len(rule["after"]):]
+    if "before" in rule:
+        i = v.find(rule["before"])
+        if i < 0:
+            return None
+        v = v[:i]
+    return v.strip() or None
+
+
+def _field_value(node: Node, rule: dict, base: str, budget: list[int]) -> str | None:
+    take = rule.get("take", "text")
+    raw = _visible_text(node, budget) if take == "text" else node.attrs.get(take)
+    v = _cut(raw, rule) if raw else None
+    if v and take == "href":
+        v = _link(base, v)
+    return v if v and len(v) <= MAPPED_CAPS["value"] else None
+
+
+def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[list[dict], int]:
+    """The records a recipe (its checked wire form) gives on a page, and how many roots it found. Each root gives a record when it
+    has a value for every field in ``need`` and at least one value read from the page; repeats are dropped; at most ``MAX_RECORDS``."""
+    roots = _follow([doc.root], w["record"], budget) if w["record"] else [doc.root]
+    roots = roots[:MAX_RECORDS]
+    page = _link(base, base)
+    out: list[dict] = []
+    for r in roots:
+        rec: dict[str, str] = {}
+        read = False
+        for name, rule in w["fields"].items():
+            if rule.get("take") == "page":
+                if page and len(page) <= MAPPED_CAPS["value"]:
+                    rec[name] = page
+                continue
+            if budget[0] <= 0:
+                break
+            nodes = _follow([r], rule.get("path", []), budget, first=True) if rule.get("path") else [r]
+            v = _field_value(nodes[0], rule, base, budget) if nodes else None
+            if v:
+                rec[name] = v
+                read = True
+        if read and all(k in rec for k in w["need"]) and rec not in out:
+            out.append(rec)
+    return out, len(roots)
+
+
+def _recipe_info(how: dict) -> dict:
+    """The ``recipe`` key of the answer before the recipe is used: its id and version as sent (or empty), no counts."""
+    w = how.get("recipe")
+    rid = w.get("id") if isinstance(w, dict) and isinstance(w.get("id"), str) and RECIPE_ID.match(w["id"]) else ""
+    v = w.get("v") if isinstance(w, dict) and type(w.get("v")) is int and w["v"] >= 0 else 0
+    return {"id": rid, "v": v, "used": False, "roots": 0, "records": 0}
+
+
+def _by_recipe(doc: Doc, base: str, how: dict, structured: list[dict]) -> tuple[list[dict], dict, list[str]]:
+    """The page's mapped records with the order's recipe: the structured ones when there are any (structured data first), else
+    what the recipe gives, when the switch is on, person fields are off and the recipe passes the checks above. Then the
+    ``recipe`` key of the answer (counts only) and a note when the visit budget ran out."""
+    w = how.get("recipe")
+    info = _recipe_info(how)
+    if structured or how.get("recipes") != "on" or how.get("person_fields") != "off" or recipe_problem(w) is not None:
+        return structured, info, []
+    budget = [RECIPE_VISITS]
+    recs, roots = recipe_records(doc, base, w, budget)
+    info.update(used=True, roots=roots)
+    notes = [f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes"] if budget[0] <= 0 else []
+    return recs, info, notes
+
+
 def attr_texts(doc: Doc) -> list[str]:
     out: list[str] = []
     for n in doc.find_all():
@@ -505,7 +804,8 @@ def _meta(doc: Doc, *names: str) -> str:
 
 def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
     """The page's answer. With an order's ``how`` block the answer also carries ``mapped`` (see ``mapped``); without one
-    it is exactly what it has always been, so a caller that never asks gets the shape it already checks."""
+    it is exactly what it has always been, so a caller that never asks gets the shape it already checks. A ``how`` block with a
+    ``recipe`` in it adds the ``recipe`` key (``_by_recipe``); one without stays as it was."""
     out = {"v": VERSION, "title": "", "description": "", "lang": "", "links": [], "hidden_links": 0, "records": [],
            "attr_texts": [], "text": "", "limited": False, "nodes": 0}
     if how is not None:
@@ -514,6 +814,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         data = _load(body.decode("utf-8", errors="replace"))
         out["records"] = records([data], url) if data is not None else []
         out["limited"] = data is None
+        if isinstance(how, dict) and "recipe" in how:
+            out["recipe"] = _recipe_info(how)  # a recipe reads HTML only: on JSON it is unused, and the answer still says so
         return out
     doc = parse_html(body, keep_attrs=KEEP)
     titles = doc.find_all("title")
@@ -526,7 +828,14 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
     if how is not None:
-        out["mapped"], out["mapped_notes"] = fit_mapped(mapped(doc, url, how), out)
+        recs, info, notes = mapped(doc, url, how), None, []
+        if isinstance(how, dict) and "recipe" in how:
+            recs, info, notes = _by_recipe(doc, url, how, recs)
+        out["mapped"], fit_notes = fit_mapped(recs, out)
+        out["mapped_notes"] = (fit_notes + notes)[:4]
+        if info is not None:
+            info["records"] = len(out["mapped"]) if info["used"] else 0
+            out["recipe"] = info
     return out
 
 

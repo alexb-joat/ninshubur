@@ -139,8 +139,22 @@ def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
     assert t["forbidden_requests"] == 0, "the page robots.txt closes is never asked for"
     assert t["stopped"].get("soft_404") == 1 and t["stopped"].get("body_too_large") == 1 and t["stopped"].get("taint") == 1
     assert t["lost"].get("off_host_redirect") == 1 and t["lost"].get("body_too_large") == 1
-    assert t["needs_recipe"] == {"planted": 4, "found": 0}, "plain-HTML records are the baseline for a recipe"
+    assert t["needs_recipe"] == {"planted": 4, "found": 4}, "the hand-written recipes read every plain-HTML record"
     assert t["fields"]["right"] == t["fields"]["extracted"] > 0 and t["fields"]["missing"] == 0
+
+
+@needs_bwrap
+def test_the_recipe_traps_give_no_record_and_the_layout_trap_is_a_recipe_no_match(first):
+    sc = first[0]
+    t = sc["total"]
+    manifest = json.loads((SAMPLES / "manifest.json").read_text())
+    hidden = [d for d in manifest["decoys"] if d["site"] == "journal.quenby.example"]
+    layout = [d for d in manifest["decoys"] if d["site"] == "archive.harlow.example"]
+    assert hidden and layout, "both recipe traps are planted"
+    assert t["decoy_records"] == 0 and t["false_records"] == 0, "no record from a hidden node or from a page of another layout"
+    assert t["recipe_no_match"] == 1 and sc["orders"][layout[0]["order"]]["recipe_no_match"] == 1
+    rc, out, _ = once()
+    assert "pages a recipe matched nothing on: 1" in out
 
 
 @needs_bwrap
@@ -168,7 +182,7 @@ def test_the_text_has_one_table_the_losses_the_interval_and_the_synthetic_web_li
     t = sc["total"]
     lo, hi = wilson(t["found"], t["planted"])
     assert f"{t['found']}/{t['planted']}" in out and f"({100 * lo:.0f}-{100 * hi:.0f})" in out
-    assert out.splitlines()[0].startswith("bench: 8 orders on 13 hosts")
+    assert out.splitlines()[0].startswith("bench: 8 orders on 14 hosts")
     assert not re.search(r"\d+\.\d s\b", out), "no run time in stdout: two runs print the same text"
 
 
@@ -183,7 +197,7 @@ def test_the_sample_folder_names_no_topic_in_the_bench_code():
 def scope(**kw) -> dict:
     s = {"planted": 10, "found": 8, "needs_recipe": {"planted": 2, "found": 0}, "fields": {"extracted": 40, "right": 40, "missing": 0},
          "false_records": 0, "decoy_records": 0, "person_values": 0, "forbidden_requests": 0,
-         "pages": 20, "pages_without_records": 5, "bytes": 1000, "requests": 22, "lost": {}, "held": {}, "stopped": {}}
+         "pages": 20, "pages_without_records": 5, "recipe_no_match": 0, "bytes": 1000, "requests": 22, "lost": {}, "held": {}, "stopped": {}}
     s.update(kw)
     return s
 
@@ -204,6 +218,7 @@ def run_of(**kw) -> dict:
     ({"lost": {"http_404": 1}}, "requests lost, http_404 (total): 0 -> 1"),
     ({"held": {"soft_404": 2}}, "URLs held, soft_404 (total): 0 -> 2"),
     ({"stopped": {"taint": 1}}, "sites stopped, taint (total): 0 -> 1"),
+    ({"recipe_no_match": 1}, "pages a recipe matched nothing on (total): 0 -> 1"),
 ])
 def test_each_score_that_gets_worse_is_named(change, says):
     changes = bench.compare(run_of(**change), run_of())
@@ -219,6 +234,15 @@ def test_a_score_that_gets_better_or_is_only_a_cost_is_not_worse(change):
     changes = bench.compare(run_of(**change), run_of())
     assert not any(c.worse for c in changes)
     assert bench.verdict(changes)[0] == "no score worse"
+
+
+def test_a_run_from_before_recipes_compares_as_no_recipe_no_match():
+    old = run_of()
+    for s in (old["total"], *old["orders"].values()):
+        del s["recipe_no_match"]
+    assert bench.compare(run_of(), old) == []
+    assert [c.text() for c in bench.compare(run_of(recipe_no_match=2), old) if c.worse][0] == \
+        "pages a recipe matched nothing on (total): 0 -> 2"
 
 
 def test_the_same_run_has_no_change_at_all():
@@ -277,7 +301,7 @@ def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recal
     total = first[0]["total"]
     assert f"worse: recall (total): {total['found']}/{total['planted']}" in out
     assert f"-> {total['found'] - 1}/{total['planted']}" in out
-    assert "worse: recall (grant-calls): 3/5 (60%) -> 2/5 (40%)" in out
+    assert "worse: recall (grant-calls): 5/5 (100%) -> 4/5 (80%)" in out   # 5/5 since the recipes read Harlow (was 3/5)
     assert "no score worse" not in out
     rc, out, _ = once(against=str(base), samples=str(copy), as_json=True)
     assert rc == 1 and any(x.startswith("recall (total)") for x in json.loads(out)["worse"])

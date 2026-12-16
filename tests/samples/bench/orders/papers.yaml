@@ -19,7 +19,7 @@ how:
       published: datePublished
       venue: isPartOf.name
       url: url
-  recipes: off
+  recipes: on
   person_fields: off
 much:
   pages_per_day: 60

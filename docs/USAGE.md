@@ -735,6 +735,56 @@ capabilities and is capped at 1.5 GB, half a CPU and 64 tasks. It allows the nam
 `bwrap` needs, and nothing else beyond the main unit's set. Before it installs, the script runs `explore check`
 inside a transient unit with those same limits, and installs nothing if the sandbox isn't fenced there.
 
+## 6g. Recipes: pages without structured data
+
+An order reads the fields it maps from a page's JSON-LD or microdata. A page that has neither can be read with a **recipe**: a
+small data file that says where each of the order's fields sits on one site's pages of one URL shape
+([docs/design/recipes/SPEC.md](design/recipes/SPEC.md) has the format and its limits). The bench's two recipes are in
+`tests/samples/bench/recipes/`. A recipe holds no page text and names no URL; it runs only inside the parser sandbox, and only
+when the page's structured data found nothing (rows G68 to G74 of [guardrails.md](guardrails.md)).
+
+Check a recipe on a page you saved, then store it:
+
+```
+ninshubur recipe check harlow-open-calls.yaml --page saved.html --url https://fund.harlow.example/
+ninshubur recipe import harlow-open-calls.yaml --page saved.html --url https://fund.harlow.example/        # shows the write
+ninshubur recipe import harlow-open-calls.yaml --page saved.html --url https://fund.harlow.example/ --yes  # writes it
+ninshubur order edit grant-calls how.recipes=on --yes                                                 # the order's switch
+```
+
+`check` reads each saved page through the sandbox and prints every record and field it gives, writes nothing and exits 2 when
+the recipe is refused:
+
+```
+check: harlow-open-calls v1 on 1 page; agreement 1/1
+page 1: 2 records, every mapped field
+  record 1
+    name: Community Orchard Grant
+    funder: Harlow Fund
+    amount: 5000
+    deadline: 2027-05-20
+    url: https://fund.harlow.example/
+```
+
+`import` refuses a recipe whose order does not exist or does not declare its fields, which leaves out a field the order requires,
+whose values are not pieces of the pages or do not pass the order's line check, or which does not fit the sandbox's
+4,096-byte request line with the order's `how` block (it prints both sizes). It needs at least one saved page (`--page` with its
+`--url`), and keeps only each page's SHA-256 and on how many pages the recipe gave a record with every field it maps. One to five
+pages, each a regular file no larger than the explorer's `max_body_bytes` (1,000,000 bytes unless your policy lowers it); the
+address is the one the page was saved from, and nothing is fetched.
+
+`recipe list` and `recipe show ID` read. `recipe retire ID --yes` removes one, and `recipe undo --yes` puts back what the
+latest import or retire replaced (`recipe undo N --yes` for change N). Each write keeps a backup in `backups/recipes/` and
+one line in `logs/recipes.jsonl`. Without `--yes`, each says what it would write. Every verb takes `--json`.
+
+**In the cycle.** With `how.recipes: on` and person fields off, a queued URL of the order is read with the recipe of its site
+and URL shape, if one is stored. A page the recipe matched nothing on ends as `recipe_no_match` and gives no record. Each page
+read with a recipe leaves one `recipe_read` line of counts in the explorer's log. If a later edit of the order makes the two too
+large for the request line, the page is read without the recipe and `recipe_too_large` is logged. With the switch off, a page
+is read exactly as without recipes. The switch changes only with `ninshubur order edit ID how.recipes=on` (or `=off`): the
+Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
+when you edit other keys there.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then

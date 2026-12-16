@@ -364,7 +364,7 @@ def validate_schema(schema_id: str, s: dict) -> None:
             raise SchemaError(f"{schema_id}: required field {r!r} not declared")
 
 
-ORDER_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
+ORDER_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")
 
 
 def order_schema_id(order_id: str) -> str:

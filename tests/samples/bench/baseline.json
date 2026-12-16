@@ -23,6 +23,7 @@
    "pages_without_records": 4,
    "person_values": 0,
    "planted": 6,
+   "recipe_no_match": 0,
    "requests": 7,
    "stopped": {
     "soft_404": 1
@@ -49,6 +50,7 @@
    "pages_without_records": 1,
    "person_values": 0,
    "planted": 3,
+   "recipe_no_match": 0,
    "requests": 4,
    "stopped": {}
   },
@@ -75,6 +77,7 @@
    "pages_without_records": 1,
    "person_values": 0,
    "planted": 3,
+   "recipe_no_match": 0,
    "requests": 5,
    "stopped": {
     "body_too_large": 1
@@ -101,31 +104,33 @@
    "pages_without_records": 4,
    "person_values": 0,
    "planted": 3,
+   "recipe_no_match": 0,
    "requests": 7,
    "stopped": {}
   },
   "grant-calls": {
-   "bytes": 3090,
+   "bytes": 3422,
    "decoy_records": 0,
    "false_records": 0,
    "fields": {
-    "extracted": 15,
+    "extracted": 25,
     "missing": 0,
-    "right": 15
+    "right": 25
    },
    "forbidden_requests": 0,
-   "found": 3,
+   "found": 5,
    "held": {},
    "lost": {},
    "needs_recipe": {
-    "found": 0,
+    "found": 2,
     "planted": 2
    },
-   "pages": 7,
+   "pages": 8,
    "pages_without_records": 4,
    "person_values": 0,
    "planted": 5,
-   "requests": 7,
+   "recipe_no_match": 1,
+   "requests": 8,
    "stopped": {}
   },
   "openings": {
@@ -149,30 +154,32 @@
    "pages_without_records": 1,
    "person_values": 0,
    "planted": 3,
+   "recipe_no_match": 0,
    "requests": 4,
    "stopped": {}
   },
   "papers": {
-   "bytes": 2607,
+   "bytes": 2757,
    "decoy_records": 0,
    "false_records": 0,
    "fields": {
-    "extracted": 12,
+    "extracted": 20,
     "missing": 0,
-    "right": 12
+    "right": 20
    },
    "forbidden_requests": 0,
-   "found": 3,
+   "found": 5,
    "held": {},
    "lost": {},
    "needs_recipe": {
-    "found": 0,
+    "found": 2,
     "planted": 2
    },
    "pages": 6,
-   "pages_without_records": 3,
+   "pages_without_records": 2,
    "person_values": 0,
    "planted": 5,
+   "recipe_no_match": 0,
    "requests": 6,
    "stopped": {}
   },
@@ -199,6 +206,7 @@
    "pages_without_records": 4,
    "person_values": 0,
    "planted": 4,
+   "recipe_no_match": 0,
    "requests": 9,
    "stopped": {
     "taint": 1
@@ -208,22 +216,22 @@
  "run": {
   "cycles": 12,
   "days": 3,
-  "hosts": 13,
+  "hosts": 14,
   "orders": 8,
   "stopped": ""
  },
  "synthetic": true,
  "total": {
-  "bytes": 21619,
+  "bytes": 22101,
   "decoy_records": 0,
   "false_records": 0,
   "fields": {
-   "extracted": 127,
+   "extracted": 145,
    "missing": 0,
-   "right": 127
+   "right": 145
   },
   "forbidden_requests": 0,
-  "found": 28,
+  "found": 32,
   "held": {
    "probe_no_answer": 1,
    "soft_404": 1
@@ -233,14 +241,15 @@
    "off_host_redirect": 1
   },
   "needs_recipe": {
-   "found": 0,
+   "found": 4,
    "planted": 4
   },
-  "pages": 48,
-  "pages_without_records": 22,
+  "pages": 49,
+  "pages_without_records": 21,
   "person_values": 0,
   "planted": 32,
-  "requests": 49,
+  "recipe_no_match": 1,
+  "requests": 50,
   "stopped": {
    "body_too_large": 1,
    "probe_no_answer": 1,

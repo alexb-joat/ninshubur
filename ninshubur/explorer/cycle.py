@@ -64,19 +64,50 @@ class Line:
 
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
 HOW_TOO_LARGE = "how_too_large"       # the order's ``how`` block does not fit the request line: its URLs are read as plain pages
+RECIPE_NO_MATCH = "recipe_no_match"   # the page was read with the order's recipe (no structured data) and the recipe gave no record
 
 
 @dataclass(frozen=True)
 class OrderRead:
     """What the cycle needs of a running order to read its pages: the ``how`` block the sandbox is asked with, and the names of
-    the fields the order declares as links (type ``url``), whose values must pass the URL policy. ``of`` takes both from a loaded
-    order (anything with ``how`` and ``fields``), so the cycle imports nothing from ``orders.py``."""
+    the fields the order declares as links (type ``url``), whose values must pass the URL policy, and the fields a record must
+    have (sent with a recipe as its ``need``). ``of`` takes them from a loaded order (anything with ``how``, ``fields`` and
+    ``required``), so the cycle imports nothing from ``orders.py``."""
     how: dict
     links: frozenset[str] = frozenset()
+    required: tuple[str, ...] = ()
 
     @classmethod
     def of(cls, order) -> OrderRead:
-        return cls(order.how, frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"))
+        return cls(order.how, frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"),
+                   tuple(getattr(order, "required", ()) or ()))
+
+
+@dataclass
+class _Recipe:
+    """The recipe the page was asked with: its id and version for the trace, and whether it went with the request."""
+    id: str
+    version: int
+    sent: bool = True
+
+
+def _recipe_for(home, spec: OrderRead | None, row: dict, final: str) -> tuple[dict | None, _Recipe | None]:
+    """The order's ``how`` block with the current recipe for this page's site and shape added, when the order's switch is on and
+    person fields are off; else ``(None, None)`` and the page is read exactly as without recipes. A recipe file that does not
+    load is no recipe (``recipes.current``)."""
+    if spec is None or home is None or spec.how.get("recipes") != "on" or spec.how.get("person_fields") != "off":
+        return None, None
+    from urllib.parse import urlsplit
+
+    from .. import recipes  # here, not at the top: only an order with recipes on reads the store
+    from . import psl
+    site = row.get("site") or ""
+    if psl.registrable((urlsplit(final).hostname or "").lower()) != site:
+        return None, None
+    r = recipes.current(home, row.get("order_id") or "", site, traps.shape(final))
+    if r is None:
+        return None, None
+    return {**spec.how, "recipe": r.wire(need=spec.required)}, _Recipe(r.id, r.version)
 
 
 def _order_read(orders: Mapping[str, OrderRead | dict] | None, row: dict) -> OrderRead | None:
@@ -86,12 +117,22 @@ def _order_read(orders: Mapping[str, OrderRead | dict] | None, row: dict) -> Ord
     return OrderRead(spec) if isinstance(spec, dict) else spec
 
 
-def _parse(sandbox: Sandbox, out, url: str, spec: OrderRead | None) -> tuple[Page, bool]:
+def _parse(sandbox: Sandbox, out, url: str, spec: OrderRead | None, recipe: tuple[dict | None, _Recipe | None] = (None, None)
+           ) -> tuple[Page, bool]:
     """The page, read once; with an order, asked for its mapped records too. The flag says the order's ``how`` block was too
-    large for the request, so the page was read without it: its links and events are as good as ever."""
+    large for the request, so the page was read without it: its links and events are as good as ever. With a recipe, ``how``
+    carries it; if that no longer fits the request line, the page is asked again without it (``sent`` turns False)."""
     final = out.final_url or url
     if spec is None:
         return read_page(sandbox.parse(out.body, final, out.content_type)), False
+    with_recipe, r = recipe
+    if with_recipe is not None and r is not None:
+        try:
+            return read_page(sandbox.parse(out.body, final, out.content_type, how=with_recipe), spec.links), False
+        except SandboxError as e:
+            if e.code != HOW_TOO_LARGE:
+                raise
+        r.sent = False
     try:
         return read_page(sandbox.parse(out.body, final, out.content_type, how=spec.how), spec.links), False
     except SandboxError as e:
@@ -337,10 +378,12 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             _mark(fr, row, "rejected", gone)
         return None
     code, page, spec, how_refused = out.code, None, _order_read(orders, row), False
+    with_recipe, recipe = (None, None)
     if out.body:
         at.step = "parse"
+        with_recipe, recipe = _recipe_for(getattr(gate, "app_home", None), spec, row, out.final_url or url)
         try:
-            page, how_refused = _parse(sandbox, out, url, spec)
+            page, how_refused = _parse(sandbox, out, url, spec, (with_recipe, recipe))
         except SandboxError as e:
             code = e.code
     if code == "sandbox_unavailable":  # ours, not the page's: nothing is recorded, so the page is read once it works
@@ -353,11 +396,23 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     outcome, useful = code, bool(page and page.useful)
     if spec is not None and page is not None:
         useful = bool(_order_fields(page))
+        read_by_recipe = bool(page.recipe and page.recipe.get("used"))
         if how_refused:
             outcome = HOW_TOO_LARGE
+        elif code == "ok" and not useful and page.taint is None and not page.limited and read_by_recipe:
+            outcome = RECIPE_NO_MATCH
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp)
+    if recipe is not None and not recipe.sent:
+        fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
+                      "recipe": recipe.id, "version": recipe.version})
+    elif recipe is not None and page is not None:  # the trace: one line of counts a page read with a recipe, never its text
+        got = page.recipe or {}
+        fr.log.write({"event": "recipe_read", "url": url[:300], "site": site, "order": row.get("order_id"),
+                      "recipe": recipe.id, "version": recipe.version, "used": bool(got.get("used")),
+                      "roots": int(got.get("roots") or 0), "records": int(got.get("records") or 0),
+                      "kept": len(_order_fields(page)) if got.get("used") else 0})
     clean = code == "ok" and page is not None and page.taint is None and not page.limited
     worst = page.taint_worst if page and page.taint else ()
     tainted = (*worst, *(c for c in page.taint_codes if c not in worst)) if worst else ()
