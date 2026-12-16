@@ -33,6 +33,7 @@ class Node:
     depth: int
     children: list[Node] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
+    text_at: list[int] = field(default_factory=list)  # for each text, how many children came before it on the page
 
     @property
     def classes(self) -> tuple[str, ...]:
@@ -86,6 +87,22 @@ class Node:
 
 BLOCK = frozenset({"p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "span", "a", "td", "th", "dt", "dd", "figcaption",
                    "small", "strong", "em", "b", "i", "label", "section", "article", "header", "footer", "cite", "blockquote"})
+
+
+def in_page_order(node: Node) -> list[Node | str]:
+    """The node's own non-blank texts and its children, in the order they stand on the page: in ``<p>Deadline: <b>1 March</b>
+    2027</p>``, "Deadline: ", the ``b`` node, then " 2027". A node built without positions puts its texts first."""
+    at = node.text_at if len(node.text_at) == len(node.texts) else [0] * len(node.texts)
+    texts = [(i, t) for i, t in zip(at, node.texts, strict=True) if t.strip()]
+    out: list[Node | str] = []
+    k = 0
+    for i, c in enumerate(node.children):
+        while k < len(texts) and texts[k][0] <= i:
+            out.append(texts[k][1])
+            k += 1
+        out.append(c)
+    out.extend(t for _, t in texts[k:])
+    return out
 
 
 def iter_nodes(root: Node) -> Iterator[Node]:
@@ -205,6 +222,7 @@ class _Parser(HTMLParser):
         node = self.stack[-1]
         if sum(len(t) for t in node.texts) < MAX_TEXT:
             node.texts.append(data[:MAX_TEXT])
+            node.text_at.append(len(node.children))
 
     def handle_comment(self, data):
         self.doc.comments += 1

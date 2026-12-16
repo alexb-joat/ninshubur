@@ -35,7 +35,7 @@ import re
 import sys
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from ..parse.htmltree import KEEP_ATTRS, Doc, Node, parse_html
+from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
 from .caps import RECORD_CAPS
 
 VERSION = 1
@@ -694,17 +694,16 @@ def _visible_text(node: Node, budget: list[int]) -> str | None:
     when the visit budget ran out before the text was read (a text cut short there would be a wrong value)."""
     parts, total, stack = [], 0, [node]
     while stack and total < RECIPE_TEXT:
+        n = stack.pop()
+        if isinstance(n, str):
+            parts.append(n)
+            total += len(n)
+            continue
         if budget[0] <= 0:
             return None
-        n = stack.pop()
         budget[0] -= 1
-        if _hides(n):
-            continue
-        for t in n.texts:
-            if t.strip():
-                parts.append(t)
-                total += len(t)
-        stack.extend(reversed(n.children))
+        if not _hides(n):
+            stack.extend(reversed(in_page_order(n)))
     return _WS.sub(" ", " ".join(parts)).strip()[:RECIPE_TEXT]
 
 
@@ -758,14 +757,20 @@ def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[lis
     return out, len(roots)
 
 
+def _recipe_info(how: dict) -> dict:
+    """The ``recipe`` key of the answer before the recipe is used: its id and version as sent (or empty), no counts."""
+    w = how.get("recipe")
+    rid = w.get("id") if isinstance(w, dict) and isinstance(w.get("id"), str) and RECIPE_ID.match(w["id"]) else ""
+    v = w.get("v") if isinstance(w, dict) and type(w.get("v")) is int and w["v"] >= 0 else 0
+    return {"id": rid, "v": v, "used": False, "roots": 0, "records": 0}
+
+
 def _by_recipe(doc: Doc, base: str, how: dict, structured: list[dict]) -> tuple[list[dict], dict, list[str]]:
     """The page's mapped records with the order's recipe: the structured ones when there are any (structured data first), else
     what the recipe gives, when the switch is on, person fields are off and the recipe passes the checks above. Then the
     ``recipe`` key of the answer (counts only) and a note when the visit budget ran out."""
     w = how.get("recipe")
-    rid = w.get("id") if isinstance(w, dict) and isinstance(w.get("id"), str) and RECIPE_ID.match(w["id"]) else ""
-    v = w.get("v") if isinstance(w, dict) and type(w.get("v")) is int and w["v"] >= 0 else 0
-    info = {"id": rid, "v": v, "used": False, "roots": 0, "records": 0}
+    info = _recipe_info(how)
     if structured or how.get("recipes") != "on" or how.get("person_fields") != "off" or recipe_problem(w) is not None:
         return structured, info, []
     budget = [RECIPE_VISITS]
@@ -809,6 +814,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         data = _load(body.decode("utf-8", errors="replace"))
         out["records"] = records([data], url) if data is not None else []
         out["limited"] = data is None
+        if isinstance(how, dict) and "recipe" in how:
+            out["recipe"] = _recipe_info(how)  # a recipe reads HTML only: on JSON it is unused, and the answer still says so
         return out
     doc = parse_html(body, keep_attrs=KEEP)
     titles = doc.find_all("title")

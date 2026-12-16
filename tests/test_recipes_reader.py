@@ -101,7 +101,25 @@ def test_a_page_the_recipe_does_not_match_gives_no_record_and_says_so():
     assert o["recipe"] == {"id": "t-recipe", "v": 3, "used": True, "roots": 0, "records": 0}
 
 
-WALK = ("recipe_records", "_by_recipe", "_field_value", "_visible_text")
+def test_a_json_page_read_with_a_recipe_answers_with_the_recipe_unused_and_is_not_refused():
+    """A site can answer a recipe's shape with JSON. The answer still carries the ``recipe`` key the parent asks for (unused, no
+    counts), so the parent's check passes and the site is not stopped as ``parser_output_invalid``."""
+    body = json.dumps({"@type": "Event", "name": "Lamp Fair"}).encode()
+    o = extract(body, URL, "application/json", how(LIST_RECIPE))
+    checked = check_output(json.dumps(o).encode(), 2_000_000, mapped=True, recipe=True)
+    assert checked["recipe"] == {"id": "t-recipe", "v": 3, "used": False, "roots": 0, "records": 0}
+    assert checked["mapped"] == []
+
+
+def test_a_value_keeps_the_page_order_of_a_nodes_own_text_and_its_childrens_text():
+    body = "<html><body><p class='d'>Deadline: <b>1 March</b> 2027</p><p class='n'>The <i>Big</i> Lamp <b>Fair</b>!</p></body></html>"
+    r = {"record": [], "fields": {"name": {"path": [{"tag": "p", "class": ["n"]}]},
+                                  "when": {"path": [{"tag": "p", "class": ["d"]}], "after": "Deadline: "}}}
+    o = read(body, how(r))
+    assert o["mapped"] == [{"name": "The Big Lamp Fair !", "when": "1 March 2027"}]
+
+
+WALK =("recipe_records", "_by_recipe", "_field_value", "_visible_text")
 
 
 def test_the_recipe_walk_lives_only_in_the_sandboxed_extract_module():
