@@ -681,3 +681,16 @@ def test_the_page_never_sets_a_browser_user_agent(page, data):
     status, out = act(page, "/api/settings", {"changes": {"user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, "confirm": True})
     assert status == 422 and "a guardrail key" in out["error"] and "must start with `Ninshubur/`" in out["error"]
     assert not (data / "settings.yaml").exists()
+
+
+def test_an_enabled_source_that_is_not_admitted_keeps_its_pause_button():
+    # Not admitted means not fetchable, but the source is still switched on, and pausing it is the way to say "keep it off".
+    writes = (STATIC / "writes.js").read_text(encoding="utf-8")
+    assert "if ((r.fetchable || r.admitted === false) && !r.hand_off_only) return [act('pause', 'Pause…')];" in writes
+
+
+def test_a_long_line_under_an_end_stop_is_moved_back_inside_the_map():
+    # "7 ok · 0 paused · 1 not admitted" under S1 (x=90 of 1200) lost its first character at the map's left edge.
+    app = (STATIC / "app.js").read_text(encoding="utf-8")
+    assert "svg.querySelectorAll('text.s').forEach(keepInside)" in app
+    assert "if (!b.width) return;" in app  # a map drawn while hidden measures 0 wide: leave it where it is

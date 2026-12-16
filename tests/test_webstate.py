@@ -151,6 +151,40 @@ def test_a_crawled_reason_with_markup_arrives_as_plain_text(cli, home):
     assert hn["label"].startswith("quarantined") and not hn["fetchable"]
 
 
+def test_a_source_without_a_current_admission_record_is_not_fetchable_and_says_why(cli, home):
+    # The daemon refuses an enabled source with no current admission record every tick, so the page must not show it as
+    # ok, and its stale due time must not become the header's "next fetch" (seen live: a source due 43 days earlier).
+    import sqlite3
+    conn = sqlite3.connect(home / "ninshubur.db")
+    conn.execute("DELETE FROM admissions WHERE source='hn'")
+    conn.execute("UPDATE sources SET next_due_at=? WHERE name='hn'", (NOW - 43 * 86400,))
+    conn.commit()
+    conn.close()
+    s = built(home)
+    hn = next(x for x in s["sources"] if x["name"] == "hn")
+    assert hn["admitted"] is False and not hn["fetchable"]
+    assert hn["label"] == "not admitted"
+    assert "`ninshubur sources test hn`" in hn["reason"]
+    others = [x for x in s["sources"] if x["name"] != "hn" and x["in_config"]]
+    assert others and all(x["admitted"] is True for x in others)
+    due = [x["next_due_at"] for x in s["sources"] if x["fetchable"] and x["next_due_at"]]
+    assert s["crawler"]["next_fetch_at"] == (min(due) if due else None) != NOW - 43 * 86400
+    s1 = next(x for x in s["stops"] if x["code"] == "S1")["lens"]["state"]
+    assert s1.endswith(" · 1 not admitted") and " · 0 paused" in s1  # switched on, so not counted as paused
+
+
+def test_a_paused_source_without_an_admission_record_stays_paused(cli, home):
+    # Pausing outranks the missing record: the source is off by choice, so its label says that, not "not admitted".
+    import sqlite3
+    conn = sqlite3.connect(home / "ninshubur.db")
+    conn.execute("DELETE FROM admissions WHERE source='hn'")
+    conn.execute("UPDATE sources SET enabled=0 WHERE name='hn'")
+    conn.commit()
+    conn.close()
+    hn = next(x for x in built(home)["sources"] if x["name"] == "hn")
+    assert hn["label"] != "not admitted" and not hn["fetchable"]
+
+
 def test_the_json_leaves_out_guardrail_values_urls_and_emails(cli, home):
     state = built(home)
     text = json.dumps(state)

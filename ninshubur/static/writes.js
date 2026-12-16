@@ -108,7 +108,7 @@
       return b;
     };
     if (!r.enabled) return [act('resume', 'Resume…')];
-    if (r.fetchable && !r.hand_off_only) return [act('pause', 'Pause…')];
+    if ((r.fetchable || r.admitted === false) && !r.hand_off_only) return [act('pause', 'Pause…')];
     return [];
   }
 

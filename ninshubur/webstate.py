@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import __version__, control, learn
+from . import __version__, admission, control, learn
 from .analyze.suggest import TOP, exploration_share, todays_list
 from .config import Config
 from .db import connect_readonly
@@ -124,12 +124,18 @@ def _sources(conn: sqlite3.Connection, cfg: Config, now: float, stats: dict[str,
         src = cfg.sources.get(name)
         st = stats.get(name, {})
         label = health_label(r)
+        reason = clean(r["health_reason"]) if r["health_reason"] else None
         due = src.review_due_at() if src else None
+        fetchable = bool(r["enabled"]) and r["health"] in ("ok", "suspect")
+        # The daemon refuses a configured source with no current admission record (Scheduler.admission_refusal), so
+        # the page must not call it fetchable; a paused or held source keeps its own label, which says more.
+        admitted = None if src is None else admission.current(conn, src) is not None
+        if admitted is False and fetchable:
+            fetchable, label, reason = False, "not admitted", clean(admission.refusal(name))
         out.append({
             "name": name, "adapter": r["adapter"], "tier": r["tier"], "reputation": r["reputation"],
-            "enabled": bool(r["enabled"]), "health": r["health"], "label": label,
-            "reason": clean(r["health_reason"]) if r["health_reason"] else None,
-            "fetchable": bool(r["enabled"]) and r["health"] in ("ok", "suspect"), "in_config": src is not None,
+            "enabled": bool(r["enabled"]), "health": r["health"], "label": label, "reason": reason,
+            "fetchable": fetchable, "admitted": admitted, "in_config": src is not None,
             "next_due_at": r["next_due_at"] or None, "last_run_at": r["last_run_at"] or None,
             "review_due_at": due, "bytes_today": st.get("bytes", 0), "parse_ok": st.get("parse_ok", 0),
             "parse_fail": st.get("parse_fail", 0), "taint_events": st.get("taint_events", 0),
@@ -139,7 +145,8 @@ def _sources(conn: sqlite3.Connection, cfg: Config, now: float, stats: dict[str,
     for name, src in cfg.sources.items():  # in config.yaml but never registered: no run has seen it yet
         if name not in seen:
             out.append({"name": name, "adapter": src.adapter, "tier": src.tier, "reputation": None, "enabled": src.enabled,
-                        "health": "new", "label": "not run yet", "reason": None, "fetchable": False, "in_config": True,
+                        "health": "new", "label": "not run yet", "reason": None, "fetchable": False,
+                        "admitted": admission.current(conn, src) is not None, "in_config": True,
                         "next_due_at": None, "last_run_at": None, "review_due_at": src.review_due_at(), "bytes_today": 0,
                         "parse_ok": 0, "parse_fail": 0, "taint_events": 0, "hand_off_only": False, "gone": None})
     return out, summary
@@ -274,7 +281,8 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
         return "—" if x is None else f"{x:,}"
 
     rows_ = sources or []
-    paused = sum(1 for s in rows_ if not s["fetchable"] and not s["hand_off_only"])
+    unadmitted = sum(1 for s in rows_ if s["label"] == "not admitted")  # switched on but refused by the crawler
+    paused = sum(1 for s in rows_ if not s["fetchable"] and not s["hand_off_only"]) - unadmitted
     ok = sum(1 for s in rows_ if s["fetchable"])
     parsed = sum(s["parse_ok"] for s in rows_)
     failed = sum(s["parse_fail"] for s in rows_)
@@ -292,7 +300,8 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
     ex_cap = (explorer or {}).get("bytes_cap")
     dash = "—"
     s_line = [
-        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" if have_db else "cannot be read",
+        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" + (f" · {unadmitted} not admitted" if unadmitted else "")
+                                               if have_db else "cannot be read",
                                       "bytes": f"{fetching} fetched today" if have_db else dash,
                                       "taint": f"{tainted_src} with taint events" if have_db else dash,
                                       "settings": "set in config.yaml"}),

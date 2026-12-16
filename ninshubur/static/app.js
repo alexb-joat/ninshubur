@@ -232,6 +232,15 @@
       kids.push(...stopNode(stop, i, d, y, x, isS ? 102 : 218, kindOf(stop.code, d)));
     });
     put(svg, kids);
+    svg.querySelectorAll('text.s').forEach(keepInside);
+  }
+
+  /* A long line under the first or last stop would be cut at the map's edge (viewBox 0..1200): move it back inside. */
+  function keepInside(t) {
+    const b = t.getBBox();
+    if (!b.width) return;
+    const shift = b.x < 4 ? 4 - b.x : b.x + b.width > 1196 ? 1196 - b.x - b.width : 0;
+    if (shift) t.setAttribute('x', Number(t.getAttribute('x')) + shift);
   }
 
   /* ---- S1: the register ---- */
