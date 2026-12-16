@@ -70,13 +70,13 @@ def test_the_keyword_list_can_be_longer_than_the_title_and_is_kept_whole():
 
 def test_the_prompt_says_a_place_limits_where_a_role_can_be_done():
     system = Q.system_text(QUAL).lower()
-    assert "place" in system and "remote" in system
-    assert "only" in system and "unless" in system
+    assert "place" in system and "region" in system
+    assert "does not apply" in system
 
 
 def test_the_prompt_says_a_roles_own_title_decides_its_kind():
     system = Q.system_text(QUAL).lower()
-    assert "title" in system and "support" in system and "sales" in system
+    assert "its own title" in system and "keywords" in system
 
 
 def test_a_reminder_follows_the_evidence_block_and_holds_none_of_the_crawled_text():
