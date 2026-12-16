@@ -2,6 +2,11 @@
 user_agent: "Ninshubur/0.3.1 (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)"
 timezone: Europe/Lisbon
 
+# Add meaning-based similarity to the relevance score of suggestions. Run `ninshubur embed` first; it uses
+# llm.local.embed_model only. Off by default.
+relevance:
+  embeddings: {enabled: false}
+
 llm:
   local: {base_url: http://127.0.0.1:11434/v1, model: qwen2.5:7b, embed_model: nomic-embed-text}
   # An OpenAI-compatible router (for example Trioditis). Off by default. It may forward to a cloud model, so it always

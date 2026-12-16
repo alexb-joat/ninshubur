@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "timezone": "Europe/Lisbon",
     "llm": {
         "local": {"base_url": "http://127.0.0.1:11434/v1", "model": "qwen2.5:7b", "embed_model": "nomic-embed-text",
+                  "embed_query_prefix": "search_query: ", "embed_document_prefix": "search_document: ",
                   "timeout_s": 60, "concurrency": 1},
         # An OpenAI-compatible router (e.g. Trioditis). It may forward to cloud models, so it always counts as remote.
         "router": {"enabled": False, "base_url": "http://127.0.0.1:8787/v1", "api_key_env": "NINSHUBUR_ROUTER_KEY",
@@ -44,6 +45,8 @@ DEFAULTS: dict[str, Any] = {
     },
     "budgets": {"daily_bytes": 200_000_000, "daily_human_minutes": 45, "hourly_rate_usd": 60},
     "scheduler": {"tick_s": 30, "max_concurrent_sources": 4, "per_host_rps": 1.0, "boost_cooldown_s": 600, "jitter": 0.10},
+    # Phase 2 relevance: add the cached embedding (`ninshubur embed`) to the score. Off until it is measured on labels.
+    "relevance": {"embeddings": {"enabled": False}},
     "retention_months": 12,
     "corroboration_value_usd": 300,
     "exploration_share": 0.1,

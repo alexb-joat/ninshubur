@@ -1252,6 +1252,34 @@ def cmd_qualify(args, app: App) -> int:
     return 0
 
 
+def cmd_embed(args, app: App) -> int:
+    from .analyze import embed
+
+    model = str(app.cfg.get("llm", "local", "embed_model", default="") or "")
+    if not model:
+        print("llm.local.embed_model is empty: name an embedding model the local slot serves", file=sys.stderr)
+        return 2
+    on = "on" if app.cfg.get("relevance", "embeddings", "enabled", default=False) else "off (relevance.embeddings.enabled)"
+
+    async def go(dry_run: bool):
+        async with LLMClient(app.conn, app.policy, app.cfg, app.home, now=app.now) as client:
+            return await embed.fill(app.conn, client.embed, model, app.profiles, prefixes=embed.prefixes(app.cfg),
+                                    batch=args.batch, dry_run=dry_run)
+
+    try:
+        counts = asyncio.run(go(args.dry_run))
+    except LLMError as e:
+        print(f"stopped: {e.message}; vectors made before the stop are kept", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"model": model, "dry_run": args.dry_run, **counts}, indent=2))
+        return 0
+    verb = "would embed" if args.dry_run else "embedded"
+    print(f"{verb} {counts['items']} items and {counts['anchors']} profile anchors with {model} on the local slot; "
+          f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current. Use in suggestions: {on}")
+    return 0
+
+
 def cmd_evaluate(args, app: App) -> int:
     """Score stored answers and filled sheet copies against a person's labels. Sends nothing; reads the database read-only."""
     from . import evaluate as ev
@@ -1501,6 +1529,11 @@ def build_parser() -> argparse.ArgumentParser:
                          "writes nothing")
     co.add_argument("--json", action="store_true")
     co.set_defaults(fn=cmd_companies)
+    em = sub.add_parser("embed", help="make the relevance embeddings of stored items and profile anchors on the local model")
+    em.add_argument("--dry-run", action="store_true", help="count what would be embedded; send nothing, write nothing")
+    em.add_argument("--batch", type=int, default=32, metavar="N", help="texts per request (default: 32)")
+    em.add_argument("--json", action="store_true")
+    em.set_defaults(fn=cmd_embed)
     ql = sub.add_parser("qualify", help="ask a model the profile's qualify question about each company, from stored evidence")
     ql.add_argument("--profile", required=True)
     ql.add_argument("--slot", choices=["local", "router", "cloud"], default="local",

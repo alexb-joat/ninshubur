@@ -14,12 +14,16 @@ Every call goes: ``policy.allow_llm`` -> daily caps (spend so far plus this call
 limit per slot -> POST ``/chat/completions`` without redirects or proxy variables -> retries -> cost into the
 budget ledger -> one line in ``logs/llm.jsonl``. The log never holds prompt or completion text.
 
+``embed`` goes to the ``local`` slot only, whatever the text holds: POST ``/embeddings`` with
+``llm.local.embed_model``, the same router check, retries and log, and its tokens into ``llm_tokens_local``.
+
 Retries: a 429 with ``Retry-After`` up to 60 s waits and tries again; a 429 that says the budget is spent stops.
 Server errors and dropped connections back off (1, 2, 4 s) for 4 tries in all. 400/401/403/404/422 and redirects stop.
 """
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import email.utils
 import time
 from collections.abc import Awaitable, Callable
@@ -232,8 +236,27 @@ class LLMClient:
         async with limit:
             return await self._send(slot, body, headers, ref, session_id)
 
-    async def _send(self, slot: Slot, body: dict, headers: dict, ref: str | None, session_id: str | None) -> Reply:
-        url = f"{slot.base_url}/chat/completions"
+    async def embed(self, texts: list[str], *, ref: str | None = None) -> list[list[float]]:
+        """One vector per text, in the texts' order, from ``llm.local.embed_model``. Local only, so any text may go."""
+        local = slot_from_config(self.cfg, "local")
+        model = str(self.cfg.get("llm", "local", "embed_model", default="") or "")
+        if not model:
+            raise LLMError("no_model", "llm.local.embed_model is empty", fatal=True)
+        slot = dataclasses.replace(local, model=model)
+        refusal = self.policy.allow_llm(person_data=True, local=True)
+        if refusal:
+            self._log(slot, ref, None, error=f"refused:{refusal.code}")
+            raise Refused(refusal.code, refusal.reason)
+        await self.verify_local()
+        limit = self._limits.setdefault(slot.name, asyncio.Semaphore(slot.concurrency))
+        async with limit:
+            return await self._send(slot, {"model": model, "input": list(texts)}, {"Content-Type": "application/json"}, ref,
+                                    None, path="/embeddings", accept=lambda *a: self._accept_embed(len(texts), *a))
+
+    async def _send(self, slot: Slot, body: dict, headers: dict, ref: str | None, session_id: str | None, *,
+                    path: str = "/chat/completions", accept: Callable[..., Any] | None = None) -> Any:
+        url = f"{slot.base_url}{path}"
+        accept = accept or self._accept
         started = self.now()
         last: LLMError | None = None
         for attempt in range(1, MAX_TRIES + 1):
@@ -245,7 +268,7 @@ class LLMClient:
                 continue
             status = resp.status_code
             if status == 200:
-                return self._accept(slot, resp, started, attempt, ref, session_id)
+                return accept(slot, resp, started, attempt, ref, session_id)
             msg = _error_message(resp)
             if status == 429:
                 if "budget" in msg.lower():
@@ -297,6 +320,24 @@ class LLMClient:
         self._log(slot, ref, session_id, status=200, attempts=attempt, tokens_in=tin, tokens_out=tout, usd=round(usd, 6),
                   latency_ms=latency, model_reported=reported)
         return Reply(text=text, model=reported, input_tokens=tin, output_tokens=tout, usd=usd, latency_ms=latency, attempts=attempt)
+
+    def _accept_embed(self, n: int, slot: Slot, resp: httpx.Response, started: float, attempt: int, ref: str | None,
+                      session_id: str | None) -> list[list[float]]:
+        try:
+            data = resp.json()
+            got = sorted(data["data"], key=lambda d: int(d["index"]))
+            vecs = [[float(x) for x in d["embedding"]] for d in got]
+            tin = int((data.get("usage") or {}).get("prompt_tokens") or 0)
+        except (ValueError, KeyError, TypeError) as e:
+            self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response")
+            raise LLMError("bad_response", f"not an OpenAI embeddings reply ({type(e).__name__})") from e
+        if len(vecs) != n or [int(d["index"]) for d in got] != list(range(n)):
+            self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response")
+            raise LLMError("bad_response", f"asked for {n} vectors, got {len(vecs)}")
+        ledger_add(self.conn, "llm_tokens_local", tin, ref or f"embed:{slot.model}")
+        self._log(slot, ref, session_id, status=200, attempts=attempt, tokens_in=tin, texts=n,
+                  latency_ms=int((self.now() - started) * 1000))
+        return vecs
 
     def _log(self, slot: Slot, ref: str | None, session_id: str | None, **fields: Any) -> None:
         # Never the prompt, never the completion: only what is needed to audit cost and failures.
