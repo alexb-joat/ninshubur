@@ -17,7 +17,6 @@ from tests.conftest import NOW
 from tests.test_explorer_sandbox import needs_bwrap
 from tests.test_recipes import BENCH, HARLOW, HARLOW_PAGE, ORDER, URL, in_process
 
-
 PAGE = ("--page", str(BENCH / "fund.harlow.example" / "index.html"), "--url", URL)  # the saved page every import is checked on
 
 
