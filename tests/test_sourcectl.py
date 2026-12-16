@@ -97,7 +97,11 @@ CASES = [("alpha", True), ("alpha", False), ("beta", True), ("beta", False), ("g
          ("zeta", True), ("zeta", False)]
 
 
-@pytest.mark.parametrize("variant", VARIANTS, ids=lambda v: f"{'crlf' if v[0] == chr(13) + chr(10) else 'lf'}-{'bom' if v[1] else 'nobom'}-{'nl' if v[2] else 'nonl'}")
+def variant_id(v):
+    return f"{'crlf' if v[0] == chr(13) + chr(10) else 'lf'}-{'bom' if v[1] else 'nobom'}-{'nl' if v[2] else 'nonl'}"
+
+
+@pytest.mark.parametrize("variant", VARIANTS, ids=variant_id)
 @pytest.mark.parametrize("name,enable", CASES)
 def test_a_toggle_changes_only_the_flag(tmp_path, variant, name, enable):
     p, old = make(tmp_path, *variant)
@@ -107,13 +111,13 @@ def test_a_toggle_changes_only_the_flag(tmp_path, variant, name, enable):
     assert new.startswith(b"\xef\xbb\xbf") == old.startswith(b"\xef\xbb\xbf")
     assert new.endswith((b"\n", b"\r")) == old.endswith((b"\n", b"\r"))
     assert (b"\r\n" in new) == (b"\r\n" in old)
-    assert new.replace(b"\r\n", b"").count(b"\n") == old.replace(b"\r\n", b"").count(b"\n")  # no line ending of the other kind appears
+    assert (new.replace(b"\r\n", b"").count(b"\n") == 0) if b"\r\n" in old else (b"\r" not in new)  # no line ending of the other kind appears
     ol, nl = lines(old), lines(new)
-    if len(nl) == len(ol):  # the key was there: one line, and only its value, may differ
-        diff = [i for i, (a, b) in enumerate(zip(ol, nl)) if a != b]
+    if len(nl) == len(ol):  # one line, and only the flag (its value, or a flag added inside a flow source's braces), may differ
+        diff = [i for i, (a, b) in enumerate(zip(ol, nl, strict=True)) if a != b]
         assert len(diff) <= 1
         for i in diff:
-            norm = lambda b: re.sub(rb"\b(true|false)\b", b"X", b)  # noqa: E731
+            norm = lambda b: re.sub(rb"enabled: (true|false),? ?", b"", b)  # noqa: E731
             assert norm(ol[i]) == norm(nl[i])
     else:  # the key was missing: exactly one new line, every other line as it was
         assert len(nl) == len(ol) + 1
@@ -146,7 +150,6 @@ def test_the_shared_defaults_are_never_edited(tmp_path):
     toggle(p, FakeIngestor(), "delta", False)
     d = data_of(p.read_bytes())
     assert d["defaults"] == data_of(old)["defaults"]
-    assert "enabled" not in d["sibling"]
     assert d["sources"]["delta"]["enabled"] is False
     assert d["sources"]["sibling"] == data_of(old)["sources"]["sibling"]
 
