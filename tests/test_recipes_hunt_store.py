@@ -351,3 +351,28 @@ def test_the_order_loader_and_the_store_agree_on_a_recipe_for_a_real_order(home,
     (home / "orders" / "grant-calls.yaml").write_text(ORDER)
     order = orders.load(home, "grant-calls")
     assert recipes.validate(r1, order, [recipes.PageIn("https://fund.harlow.example/", b"<p>x</p>")], read=in_process).refusals
+
+
+def test_a_stored_file_too_large_to_be_a_recipe_can_be_retired_and_put_back(home, r1):
+    p = home / "recipes" / f"{r1.id}.json"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"x" * 20_000)
+    out = recipes.apply(r1, home=home, now=NOW)
+    assert out.code == 2 and "retire or fix it first" in out.refusals[0]  # ... so retire must work on it
+    out = recipes.retire(r1.id, home=home, now=NOW)
+    assert out.code == 0 and not p.exists()
+    assert recipes.apply(r1, home=home, now=NOW).code == 0
+    assert recipes.undo(home=home, now=NOW).code == 0 and not p.exists()
+    assert recipes.undo(home=home, now=NOW).code == 0 and p.read_bytes() == b"x" * 20_000
+
+
+def test_a_stored_link_is_refused_with_where_to_look_and_a_file_over_a_megabyte_too(home, r1):
+    d = home / "recipes"
+    d.mkdir(parents=True)
+    (d / f"{r1.id}.json").symlink_to(home / "nowhere")
+    out = recipes.retire(r1.id, home=home, now=NOW)
+    assert out.code == 2 and "by hand" in out.refusals[0]
+    (d / f"{r1.id}.json").unlink()
+    (d / f"{r1.id}.json").write_bytes(b"x" * (recipes.RETIRE_CAP + 1))
+    out = recipes.retire(r1.id, home=home, now=NOW)
+    assert out.code == 2 and "by hand" in out.refusals[0]

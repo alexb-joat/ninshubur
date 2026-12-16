@@ -42,6 +42,7 @@ MAX_CLASSES = ex.RECIPE_CAPS["classes"]
 MAX_NTH = ex.RECIPE_CAPS["nth"]
 MAX_CUT = ex.RECIPE_CAPS["cut"]
 MAX_BYTES = 16 * 1024
+RETIRE_CAP = 1024 * 1024   # the largest stored file ``retire`` takes to the backups, whatever it holds
 MAX_PAGES = 5           # pages one import or check reads, and hashes the provenance keeps
 FORMAT = 1
 TOP_KEYS = ("recipe", "id", "order", "site", "shape", "version", "record", "fields", "provenance")
@@ -385,14 +386,14 @@ def path_for(home, recipe_id: str):
     return Path(home) / RECIPES_DIR / f"{recipe_id}.json"
 
 
-def read_file(path) -> bytes:
-    """A recipe file's bytes: a regular file only (never a link, a pipe or a device), at most ``MAX_BYTES``."""
+def read_file(path, cap: int = MAX_BYTES) -> bytes:
+    """A recipe file's bytes: a regular file only (never a link, a pipe or a device), at most ``MAX_BYTES`` (or ``cap``)."""
     try:
-        raw = orders.read_file(path)
+        raw = orders.read_file(path, cap=cap)
     except orders.OrderError as e:
         raise RecipeError(str(e)) from None
-    if len(raw) > MAX_BYTES:
-        raise RecipeError(f"{path.name} is over {MAX_BYTES:,} bytes")
+    if len(raw) > cap:
+        raise RecipeError(f"{path.name} is over {cap:,} bytes")
     return raw
 
 
@@ -490,8 +491,8 @@ def _exclusive(home):
     return lockfile.held(Path(home) / LOCK, Busy)
 
 
-def _current_bytes(p) -> bytes | None:
-    return read_file(p) if os.path.lexists(p) else None
+def _current_bytes(p, cap: int = MAX_BYTES) -> bytes | None:
+    return read_file(p, cap) if os.path.lexists(p) else None
 
 
 def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
@@ -578,9 +579,9 @@ def retire(recipe_id: str, *, home=None, now: float, write: bool = True) -> Outc
         with _exclusive(home):
             try:
                 out.path = p = path_for(home, recipe_id)
-                raw = _current_bytes(p)
+                raw = _current_bytes(p, RETIRE_CAP)  # a file too large to be a recipe can still be retired: it is the way out
             except RecipeError as e:
-                out.refusals.append(str(e))
+                out.refusals.append(f"{e}; remove it from {RECIPES_DIR}/ by hand")
                 return out
             if raw is None:
                 out.refusals.append(f"there is no recipe {recipe_id} to retire (see `ninshubur recipe list`)")
