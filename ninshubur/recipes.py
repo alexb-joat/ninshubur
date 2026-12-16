@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import errno
 import hashlib
 import html
 import json
@@ -31,10 +32,9 @@ from urllib.parse import urlsplit
 from . import lockfile, orders
 from .explorer import extract as ex
 from .home import data_home
-from .logs import now_iso, read_jsonl
+from .logs import now_iso
 from .profilewrites import _next_id, _private_write, history
 from .schemas import ORDER_ID
-from .settings import _append_audit
 
 MAX_STEPS = ex.RECIPE_CAPS["steps"]
 MAX_FIELDS = ex.RECIPE_CAPS["fields"]
@@ -448,7 +448,34 @@ def current(home, order_id: str, site: str, shape: str) -> Recipe | None:
 
 
 def read_audit(home) -> list[dict]:
-    return [r for r in read_jsonl(Path(home) / AUDIT) if isinstance(r, dict)]
+    """The audit lines that read as a mapping. A line that is cut off or is not UTF-8 text is skipped, not a failure."""
+    out: list[dict] = []
+    try:
+        with open(Path(home) / AUDIT, "rb") as f:
+            for raw in f:
+                try:
+                    rec = json.loads(raw.decode("utf-8"))
+                except ValueError:  # includes UnicodeDecodeError
+                    continue
+                if isinstance(rec, dict):
+                    out.append(rec)
+    except OSError:
+        return []
+    return out
+
+
+def _append_line(path: Path, rec: dict) -> None:
+    """Append one audit line. A file whose last line was cut off (no newline) gets one first, so the new line stands alone."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = (json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line
+        os.write(fd, line)
+    finally:
+        os.close(fd)
 
 
 def _exclusive(home):
@@ -464,13 +491,15 @@ def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
     into place: a change never happens without its line, and a rename that fails is withdrawn by a ``failed`` line. Raises OSError."""
     home = Path(home)
     tmp = p.with_name(p.name + ".tmp")
+    if p.parent.is_symlink():  # ``scan`` reads no recipe through a link, so a file written through one would never be read
+        raise OSError(errno.ELOOP, "the recipes folder is a link")
     p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     try:
         if new is not None:
             _private_write(tmp, new)
         if keep is not None:
             _private_write(home / BACKUPS / f"{rec['id']}.json", keep)
-        _append_audit(home / AUDIT, rec)
+        _append_line(home / AUDIT, rec)
     except OSError:
         tmp.unlink(missing_ok=True)
         raise
@@ -482,7 +511,7 @@ def _commit(home, p, new: bytes | None, keep: bytes | None, rec: dict) -> None:
     except OSError:
         tmp.unlink(missing_ok=True)
         with contextlib.suppress(OSError):
-            _append_audit(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
+            _append_line(home / AUDIT, {"id": rec["id"], "ts": rec["ts"], "event": "failed", "of": rec["event"]})
         raise
 
 
