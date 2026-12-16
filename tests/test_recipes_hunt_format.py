@@ -11,8 +11,8 @@ import random
 import pytest
 
 from ninshubur import orders, recipes
-from ninshubur.schemas import sanitize_str
 from ninshubur.explorer.extract import extract, recipe_records
+from ninshubur.schemas import sanitize_str
 from tests.test_recipes import HARLOW, ORDER, data
 
 
@@ -71,22 +71,22 @@ ODD = ["", " ", "\x00", "\u202e", "\u2028", "\ufeff", "é", "ש", "😀", "0", "
        "true", "\n", "\\", "\"", "://", "a" * 300, "x" * 5000, "\u0663", "٣"]
 
 
+def spots_of(d) -> list[tuple[object, object]]:
+    spots: list[tuple[object, object]] = []
+    stack = [d]
+    while stack:
+        x = stack.pop()
+        items = list(x.items()) if isinstance(x, dict) else list(enumerate(x)) if isinstance(x, list) else []
+        for k, v in items:
+            spots.append((x, k))
+            stack.append(v)
+    return spots
+
+
 def mutate(rng: random.Random, d):
     d = copy.deepcopy(d)
     for _ in range(rng.randint(1, 3)):
-        spots: list[tuple[object, object]] = []
-
-        def walk(x):
-            if isinstance(x, dict):
-                for k in list(x):
-                    spots.append((x, k))
-                    walk(x[k])
-            elif isinstance(x, list):
-                for i in range(len(x)):
-                    spots.append((x, i))
-                    walk(x[i])
-        walk(d)
-        parent, key = rng.choice(spots)
+        parent, key = rng.choice(spots_of(d))
         how = rng.choice(["swap", "drop", "dupe", "type", "nest"])
         if how == "swap":
             parent[key] = rng.choice(ODD)
