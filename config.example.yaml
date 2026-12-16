@@ -2,10 +2,11 @@
 user_agent: "Ninshubur/0.3.1 (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)"
 timezone: Europe/Lisbon
 
-# Add meaning-based similarity to the relevance score of suggestions. Run `ninshubur embed` first; it uses
-# llm.local.embed_model only. Off by default.
+# Add meaning-based similarity to the relevance score of suggestions. Run `ninshubur embed` first: it uses
+# llm.local.embed_model only and fits each profile's spread, without which the profile keeps the keyword score.
+# When on, the daemon embeds up to per_tick new items before each rebuild of suggestions. Off by default.
 relevance:
-  embeddings: {enabled: false}
+  embeddings: {enabled: false, per_tick: 256}
 
 llm:
   local: {base_url: http://127.0.0.1:11434/v1, model: qwen2.5:7b, embed_model: nomic-embed-text}
