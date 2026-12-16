@@ -1109,11 +1109,34 @@ def cmd_companies(args, app: App) -> int:
     return 0
 
 
-def qualify_subjects(app: App, profile) -> list:
-    """The subjects a profile's question is asked about: every company with usable evidence."""
+def _qualify_evidence(app: App) -> tuple[dict, dict]:
+    """(hiring items grouped by company key, display names by key)."""
     resolver = app.suggester.refresh_resolver()
     names = {c.key: c.name for c in company_list(app.conn, resolver)}
-    return qualifier.build_subjects(evidence_items(app.conn, resolver), names, profile)
+    return evidence_items(app.conn, resolver), names
+
+
+def qualify_subjects(app: App, profile) -> list:
+    """The subjects a profile's question is asked about: every company with usable evidence, in key order. Label
+    sheets draw from this list with a seed, so it is never reordered here; ``qualify`` orders its own copy."""
+    groups, names = _qualify_evidence(app)
+    return qualifier.build_subjects(groups, names, profile)
+
+
+def _by_meaning(app: App, profile, subjects: list, groups: dict) -> tuple[list, str]:
+    """``subjects`` closest in meaning to the profile first when relevance.embeddings.enabled, and a line saying so."""
+    if not app.cfg.get("relevance", "embeddings", "enabled", default=False):
+        return subjects, "key order (relevance.embeddings.enabled is off)"
+    from .analyze import embed
+
+    model = str(app.cfg.get("llm", "local", "embed_model", default="") or "")
+    scores = embed.group_scores(app.conn, model, profile, groups, prefixes=embed.prefixes(app.cfg))
+    if scores is None:
+        return subjects, "key order (the profile's anchors have no vectors yet: run `ninshubur embed`)"
+    have = sum(s.key in scores for s in subjects)
+    rest = "" if have == len(subjects) else "; the rest after them, in key order"
+    return (qualifier.order_subjects(subjects, scores),
+            f"closest in meaning to the profile first ({have} of {len(subjects)} with a vector{rest})")
 
 
 def _money(usd: float) -> str:
@@ -1212,7 +1235,8 @@ def cmd_qualify(args, app: App) -> int:
         print(f"from sheet {sheet.path.name} (sha256 {sheet.sha256[:16]}): {len(subjects)} subject(s), evidence exactly as drawn; "
               f"prompt {phash} {how}")
     else:
-        subjects = qualify_subjects(app, profile)
+        groups, names = _qualify_evidence(app)
+        subjects, order = _by_meaning(app, profile, qualifier.build_subjects(groups, names, profile), groups)
     try:
         plan = qualifier.plan(app.conn, app.cfg, profile, subjects, slot_name=args.slot, model=args.model,
                               again=args.again, limit=args.limit)
@@ -1228,6 +1252,8 @@ def cmd_qualify(args, app: App) -> int:
           + ("; with fit 0-100 (--rank)" if q.rank else ""))
     print(f"to ask: {len(plan.todo)}; unchanged since their last good answer: {plan.unchanged}"
           + (f"; --limit {args.limit}" if args.limit is not None else ""))
+    if not args.from_sheet:
+        print(f"order: {order}")
     cost = "no charge (local model)" if plan.slot.local else (
         f"about {_money(plan.usd)}, at most about {_money(plan.worst_usd)} if every answer needs its one retry")
     print(f"estimate: about {plan.input_tokens} input tokens, up to {plan.output_tokens} output tokens; {cost}")
@@ -1560,7 +1586,9 @@ def build_parser() -> argparse.ArgumentParser:
     ql.add_argument("--model", help="model name; on the router slot one of llm.router.models (default: the slot's model)")
     ql.add_argument("--dry-run", action="store_true", help="show what would be asked and the cost estimate; send nothing")
     ql.add_argument("--max-usd", type=float, metavar="AMOUNT", help="stop before this much is spent; required for a remote slot")
-    ql.add_argument("--limit", type=int, metavar="N", help="ask at most N subjects (in key order)")
+    ql.add_argument("--limit", type=int, metavar="N",
+                    help="ask at most N subjects: the closest in meaning to the profile first when relevance.embeddings.enabled, "
+                         "else in key order")
     ql.add_argument("--again", action="store_true", help="also ask subjects whose last good answer is still current")
     ql.add_argument("--show", action="store_true", help="list the stored answers and send nothing")
     ql.add_argument("--from-sheet", metavar="SHEET", help="ask on a label sheet's subjects and evidence exactly as drawn, "
