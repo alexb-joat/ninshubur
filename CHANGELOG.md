@@ -64,6 +64,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur embed` prints one plain line and exits 1 when the model answers with the wrong number of vectors (it printed a traceback), and says how many vectors it did not keep. `ninshubur qualify` no longer misorders its subjects when a score is NaN: such a subject is asked after the scored ones.
 - A bad `relevance.embeddings.per_tick` (text, a list, empty) or any failure of the local embedding model no longer stops the daemon's suggestions and sinks from being rebuilt after its tick: a bad setting uses 256, and any failure of the embedding step is logged to `policy.jsonl` as `embed_error` and the tick goes on.
 - The daemon no longer reads every stored vector on each tick for a profile that has no anchor text, too few items or no spread to fit a scale on: that try is remembered until the stored vectors have moved by more than 10% or the anchors change.
 - A model that answers an embedding request with an empty, NaN, infinite or odd-sized vector no longer leaves a vector the relevance code chokes on: such a vector is not stored (the fill counts it as skipped and asks again), vectors of another length than the anchors are ignored instead of raising, a NaN anchor no longer hides a good one, and a damaged or flat scale row is fitted again instead of crashing the suggestion build.

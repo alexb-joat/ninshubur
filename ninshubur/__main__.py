@@ -1331,12 +1331,17 @@ def cmd_embed(args, app: App) -> int:
     except LLMError as e:
         print(f"stopped: {e.message}; vectors made before the stop are kept", file=sys.stderr)
         return 1
+    except ValueError as e:  # the model answered with the wrong number of vectors
+        print(f"stopped: {e}; vectors made before the stop are kept", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps({"model": model, "dry_run": args.dry_run, **counts}, indent=2))
         return 0
     verb = "would embed" if args.dry_run else "embedded"
     print(f"{verb} {counts['items']} items and {counts['anchors']} profile anchors with {model} on the local slot; "
-          f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current. Use in suggestions: {on}")
+          f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current."
+          + (f" {counts['skipped']} vectors were empty, not finite or of odd length and were not kept." if counts.get("skipped") else "")
+          + f" Use in suggestions: {on}")
     return 0
 
 
