@@ -208,3 +208,14 @@ def test_an_edit_that_would_change_anything_else_is_refused(tmp_path):
     with pytest.raises(SourceError):
         toggle(p, ing, "a", False)
     assert p.read_bytes() == old and ing.calls == []
+
+
+@pytest.mark.parametrize("name", ["a", "b"])
+def test_a_source_that_shares_its_entry_with_another_through_an_alias_is_refused(tmp_path, name):
+    # b is written as *x, so a and b are one mapping: flipping either one would flip both
+    text = "sources:\n  a: &x\n    adapter: rss\n    enabled: true\n  b: *x\n"
+    p, old = make(tmp_path, text=text)
+    ing = FakeIngestor()
+    with pytest.raises(SourceError):
+        toggle(p, ing, name, False)
+    assert p.read_bytes() == old and ing.calls == []

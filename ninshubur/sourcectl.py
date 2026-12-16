@@ -38,6 +38,22 @@ def _value(node, key: str):
     return found
 
 
+def _uses(root, target) -> int:
+    """How many places in the composed file reach ``target``: more than one means an alias shares it."""
+    seen, uses, stack = set(), 0, [root]
+    while stack:
+        node = stack.pop()
+        uses += node is target
+        if id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            stack.extend(part for pair in node.value for part in pair)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+    return uses
+
+
 def _edit(text: str, name: str, flag: str) -> str:
     """``text`` with ``sources.<name>.enabled`` set to ``flag`` (``true`` or ``false``) and every other character as it was."""
     try:
@@ -48,6 +64,8 @@ def _edit(text: str, name: str, flag: str) -> str:
     node = _value(sources, name) if isinstance(sources, yaml.MappingNode) else None
     if not isinstance(node, yaml.MappingNode) or not (node.value or node.flow_style):
         raise SourceError(f"cannot edit {name!r}: its entry in config.yaml is not a mapping with keys of its own")
+    if _uses(root, node) > 1:  # the deep-copied data shares it too, so the check after the edit would not see the other source flip
+        raise SourceError(f"cannot edit {name!r}: its entry in config.yaml is shared with another key through an alias; nothing was written")
     old = _value(node, "enabled")
     if old is not None:  # replace the value's own text
         start, end = old.start_mark.index, old.end_mark.index
