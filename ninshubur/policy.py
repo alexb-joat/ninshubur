@@ -405,6 +405,8 @@ def _bound(path: tuple[str, ...], rule: str, sval: Any, uval: Any) -> str | None
         u = float(uval)
     except ValueError:
         return f"{uval!r} is not a number"
+    except OverflowError:  # a whole number too big for a float: 10**400
+        return f"{str(uval)[:20]}... is not a finite number"
     if not math.isfinite(u):
         return f"{uval!r} is not a finite number"
     if rule == "min" and u > float(sval) or rule == "max" and u < float(sval):
