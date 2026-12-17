@@ -100,7 +100,7 @@ profile's own question about each company and keeps only answers that cite evide
 
 ## Quick start
 
-`pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository:
+`pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository, and `score` and `bench` need a release after 0.3.1 or the clone:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
