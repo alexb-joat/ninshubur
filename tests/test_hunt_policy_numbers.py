@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A number too big for a float in a user policy, found by the policy hunt of 9 Dec 2026: it raised OverflowError out of
 ``Policy.load`` instead of becoming a note, as ``.inf`` and ``nan`` already did."""
 from __future__ import annotations

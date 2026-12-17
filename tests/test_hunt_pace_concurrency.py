@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Many requests to one host at once, and the book kept by several fetchers on one data folder. Written by the policy hunt of
 9 Dec 2026; these hold today."""
 from __future__ import annotations

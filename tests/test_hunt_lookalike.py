@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Look-alike hosts under a shared suffix, found by the policy hunt of 9 Dec 2026: every host under ``co.uk`` counted as a
 copy of every other one, because the last two labels were taken as the name, so a link to an unrelated UK site was a
 high finding that dropped the item and made its source suspect."""

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Retry-After as RFC 9110 10.2.3 reads it, found by the policy hunt of 9 Dec 2026: a date was read as 60 s, and "nan" was
 stored as the time to wait."""
 from __future__ import annotations

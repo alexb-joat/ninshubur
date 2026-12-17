@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Behaviour the policy hunt of 9 Dec 2026 found and left for Alex to decide (see the questions in its REVIEW.md). Each test
 says what a sensible rule would make true; it is a strict xfail, so the day the rule is chosen and built the test fails
 until the marker is removed."""
