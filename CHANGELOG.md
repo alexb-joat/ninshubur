@@ -65,6 +65,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A robots.txt line now ends only at LF, CRLF or a lone CR. A comment line holding a form feed, U+2028 or a similar character went on as a live rule after it, so `# note<FF>Allow: /private` let Ninshubur fetch a path the file disallows.
 - `ninshubur sources enable|disable` and the page's pause button change only the one `enabled` value in `config.yaml` and leave every other byte alone (comments, quotes, blank lines, key order, line endings, a byte order mark, the final newline); they used to rewrite the whole file and drop all of those. A source with no `enabled` key gets one line (or a key inside its braces); a shared `<<:` default is never edited. The new text is parsed again and written only if it equals the old data with that one flag changed, otherwise nothing is written.
 
 - `ninshubur recipe retire` can remove a stored recipe file that is too large to be a recipe (up to 1 MB), which `import` told you to do first and `retire` itself refused; a link or a larger file is refused with a line saying to remove it by hand.

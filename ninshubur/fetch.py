@@ -334,6 +334,13 @@ class RobotsGroup:
     delay: float | None = None
 
 
+def _robots_lines(body: str) -> list[str]:
+    """The lines of a robots.txt after a leading byte order mark. A line ends at LF, CRLF or a lone CR only:
+    ``str.splitlines`` also ends one at a form feed, U+2028 and six other characters, which turned the rest of a comment
+    line into a live rule (``# note<FF>Allow: /private`` allowed a disallowed path)."""
+    return body.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def robots_groups(body: str) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
@@ -348,7 +355,7 @@ def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
     groups: list[RobotsGroup] = []
     cur: RobotsGroup | None = None
     in_names = False
-    for raw in body.lstrip("﻿").splitlines():
+    for raw in _robots_lines(body):
         key, sep, value = raw.split("#", 1)[0].partition(":")
         if not sep:
             continue
@@ -525,7 +532,7 @@ class RobotsCache:
         me = token.split("/")[0].strip().lower()
         rules: list[str] = []
         found = named = in_names = False
-        for raw in body.lstrip("\ufeff").splitlines():
+        for raw in _robots_lines(body):
             key, sep, value = raw.split("#", 1)[0].partition(":")
             if not sep:
                 continue
