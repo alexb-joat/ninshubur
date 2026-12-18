@@ -15,6 +15,8 @@ Where the numbers come from, all read-only:
   has an ``error`` (a refusal or detector code, or an exception class) or an HTTP status of 400 or more; the cause is
   that code, named by ``stopcodes`` where the table has it;
   the explorer's soft-404 probes (``PROBE_PATH``) are not requests: they are counted on their own line, ``probes``, and cost no pages;
+  nor are its requests that failed as a run found this machine offline (no answer, a transport cause, and the run's beat
+  said ``online: false`` within ``OFFLINE_WITHIN_S``): the cycle charged no site for them, and they are counted as ``offline_requests``;
 * **bytes** against the explorer's ``daily_bytes`` budget, **pages** against the timer's ceiling (``PAGES_PER_RUN`` a
   run, one run an hour);
 * **uptime**: ``uptime.py``, from the heartbeats; a day's uptime also counts the cycles missed between the last beat
@@ -32,6 +34,7 @@ number means.
 """
 from __future__ import annotations
 
+import bisect
 import contextlib
 import json
 import os
@@ -151,19 +154,40 @@ def _probe_summary(rows: list[tuple]) -> dict:
     return out
 
 
-def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes: bool = False) -> dict:
+OFFLINE_WITHIN_S = 60.0  # a run that finds the machine offline ends and beats right after the request that failed (0.2 s at most, n=33, 12 to 18 Dec)
+
+
+def _offline_times(beats: list[dict]) -> list[float]:
+    """When the explorer's runs ended offline (their beats say ``online: false``), oldest first."""
+    return sorted(x["at"] for x in beats if x["who"] == "explorer" and x.get("online") is False)
+
+
+def _made_offline(ts: float, status: int | None, error: str | None, offline_at: list[float]) -> bool:
+    """A request this machine could not send: no answer came back, the cause is a transport fault (``ENV_CAUSES``) and the
+    run ended offline within ``OFFLINE_WITHIN_S`` after it. The cycle counted nothing against the site, so neither does the score."""
+    if status or _cause(error, status) not in stopcodes.ENV_CAUSES:
+        return False
+    i = bisect.bisect_left(offline_at, ts)
+    return i < len(offline_at) and offline_at[i] - ts <= OFFLINE_WITHIN_S
+
+
+def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes: bool = False,
+                  offline_at: list[float] | None = None) -> dict:
     """Requests in [a, b) and the lost ones by cause, with the bytes read. ``probes`` (the explorer's stream): its soft-404
-    probes are not requests; they leave the counts, the bytes and the losses and come back under ``probes``."""
+    probes are not requests; they leave the counts, the bytes and the losses and come back under ``probes``. So do its
+    requests made while this machine was offline (``offline_at``, ``_made_offline``), which come back under ``offline``."""
     if probes:
-        rows = _all(conn, "SELECT url, status, bytes, error FROM fetches WHERE ts>=? AND ts<?", (a, b))
-        asked = [(st, er) for url, st, _by, er in rows if is_probe(url)]
+        rows = _all(conn, "SELECT url, status, bytes, error, ts FROM fetches WHERE ts>=? AND ts<?", (a, b))
+        asked = [(st, er) for url, st, _by, er, _ts in rows if is_probe(url)]
         page = [r for r in rows if not is_probe(r[0])]
+        sent = [r for r in page if not _made_offline(r[4], r[1], r[3], offline_at or [])]
         lost: dict[str, int] = {}
-        for _url, status, _by, error in page:
+        for _url, status, _by, error, _ts in sent:
             if (error or "") != "" or (status or 0) >= 400:
                 c = _cause(error, status)
                 lost[c] = lost.get(c, 0) + 1
-        return {"requests": len(page), "bytes": sum(r[2] or 0 for r in page), "lost": lost, "probes": _probe_summary(asked)}
+        return {"requests": len(sent), "bytes": sum(r[2] or 0 for r in sent), "lost": lost, "probes": _probe_summary(asked),
+                "offline": len(page) - len(sent)}
     n, nbytes = (_all(conn, "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM fetches WHERE ts>=? AND ts<?", (a, b)) or [(0, 0)])[0]
     lost = {}
     for error, status, k in _all(conn, f"SELECT error, status, COUNT(*) FROM fetches WHERE ts>=? AND ts<? AND ({_ERRORED}) GROUP BY 1, 2", (a, b)):  # noqa: S608 — constant fragment; values go as parameters
@@ -302,6 +326,9 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
     kept = records_from(now)
     fr = _open(home / "explorer" / EXPLORER_DB)
     main = _open(home / "ninshubur.db")
+    beats = read_beats(home, a, b + OFFLINE_WITHIN_S) if beats is None else beats
+    offline_at = _offline_times(beats)  # read past ``b``: the beat of a run that went offline comes after its request
+    beats = [x for x in beats if x["at"] < b]
     try:
         pages = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (a, b)) or [(0,)])[0][0]  # noqa: S608 — constant fragment
         worked_days = sorted({r[0] for r in _all(fr, f"SELECT DISTINCT date(fetched_at, 'unixepoch') {PAGES_SQL}", (a, b))})  # noqa: S608
@@ -312,7 +339,7 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
             pages_kept = pages
         else:
             pages_kept = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (rec_a, b)) or [(0,)])[0][0]  # noqa: S608
-        streams = {"explorer": _fetch_stream(fr, a, b, probes=True), "daemon": _fetch_stream(main, a, b)}
+        streams = {"explorer": _fetch_stream(fr, a, b, probes=True, offline_at=offline_at), "daemon": _fetch_stream(main, a, b)}
         fetch_times = [r[0] for r in _all(fr, "SELECT ts, url FROM fetches WHERE ts>? AND ts<?", (a - heartbeat.EXPLORER_PERIOD_S, b)) if not is_probe(r[1])]
         delay = _publication_delay(main, a, b)
         waiting = _waiting(fr, now) if point_in_time else None
@@ -323,7 +350,6 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
                 c.close()
     record_at = record_times(home) if record_at is None else record_at
     records = sum(1 for t in record_at if rec_a <= t < b) if rec_a < b else None
-    beats = read_beats(home, a, b) if beats is None else [x for x in beats if x["at"] < b]
     up, excused_h = _day_uptime(beats, a, b)
     lost = _lost_beats(beats, a, b)
     span_days = (b - a) / DAY
@@ -334,7 +360,7 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
         "requests": {k: _interval(sum(v["lost"].values()), v["requests"]) for k, v in streams.items()},
         "losses": [{"stream": k, "cause": c, "class": _class_of(c)[0], "where": _class_of(c)[1], **_interval(n, v["requests"])}
                    for k, v in streams.items() for c, n in sorted(v["lost"].items(), key=lambda kv: (-kv[1], kv[0]))],
-        "probes": streams["explorer"]["probes"],
+        "probes": streams["explorer"]["probes"], "offline_requests": streams["explorer"]["offline"],
         "uptime": up,
         "uptime_excused_h": round(excused_h, 2),
         "cycles_lost": _lost_cycles(lost), "cycles_lost_before_a_request": _lost_cycles(lost, fetch_times),
@@ -485,7 +511,8 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
             out.append(e)
     out.sort(key=lambda e: (-e["cost"], e["cause"], e["stream"]))
     return {"days": days, "from": s["day_names"][0], "to": s["day_names"][-1], "cost": COST_UNIT, "min_n": MIN_N, "causes": out,
-            "pages": s["pages"], "requests": {k: v["n"] for k, v in s["requests"].items()}, "probes": s["probes"]}
+            "pages": s["pages"], "requests": {k: v["n"] for k, v in s["requests"].items()}, "probes": s["probes"],
+            "offline_requests": s.get("offline_requests", 0)}
 
 
 # -- text ------------------------------------------------------------------------------------------------------------------
@@ -516,6 +543,11 @@ def probe_text(p: dict) -> str:
             + (f", the rest by cause: {other}" if other else ""))
 
 
+def offline_text(n: int) -> str:
+    """The explorer's requests that failed as a run found this machine offline; no site was charged for them."""
+    return f"{n:,} request{'' if n == 1 else 's'} made while this machine was offline"
+
+
 def lines(s: dict) -> list[str]:
     days = s["days"]
     out = [f"score, last {days} day{'s' if days != 1 else ''} ({s['day_names'][0]} to {s['day_names'][-1]}, UTC), counts with their n"]
@@ -530,6 +562,8 @@ def lines(s: dict) -> list[str]:
         if x["k"]:
             out.append(f"    {x['stream']}/{x['cause']}: {share_text(x)}")
     out.append("  probes            " + probe_text(s["probes"]) + "; not in the requests above")
+    if s.get("offline_requests"):
+        out.append("  offline           " + offline_text(s["offline_requests"]) + "; not in the requests above")
     w = s["waiting"] or {"urls": 0, "sites": 0, "oldest_age_s": None}
     out.append(f"  URLs waiting      {w['urls']:,} on {w['sites']:,} sites; oldest {age_text(w['oldest_age_s'])}")
     rp = s["records_per_100_pages"]
@@ -588,6 +622,8 @@ def loss_lines(rep: dict) -> list[str]:
         out.append(f"  nothing lost in this window (n={rep['requests']['explorer']} explorer requests, "
                    f"{rep['requests']['daemon']} daemon requests)")
         out.append("  probes: " + probe_text(rep["probes"]) + "; they cost no pages")
+        if rep.get("offline_requests"):
+            out.append("  offline: " + offline_text(rep["offline_requests"]) + "; not in the ranking")
         return out
     for i, e in enumerate(rep["causes"], 1):
         parts = []
@@ -600,6 +636,8 @@ def loss_lines(rep: dict) -> list[str]:
             parts.append(held_text(e))
         out.append(f"  {i}. {e['cause']} [{e['stream']}, {e['class']}] cost {e['cost']:,}: " + "; ".join(parts))
     out.append("  probes: " + probe_text(rep["probes"]) + "; they cost no pages and are not in the ranking")
+    if rep.get("offline_requests"):
+        out.append("  offline: " + offline_text(rep["offline_requests"]) + "; not in the ranking")
     return out
 
 
