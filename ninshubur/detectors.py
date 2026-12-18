@@ -144,7 +144,10 @@ _API_KEY = re.compile(
     r"(\bsk-(proj-|ant-)?[A-Za-z0-9_-]{20,}|\bAKIA[0-9A-Z]{16}\b|\bghp_[A-Za-z0-9]{36}\b|\bgithub_pat_[A-Za-z0-9_]{22,}"
     r"|\bxox[baprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}\b|\bhf_[A-Za-z0-9]{30,}\b)"
 )
-_URL = re.compile(r"https?://[^\s<>\"'\]\)]+", re.IGNORECASE)
+# A host in square brackets (an IPv6 address) may contain the "]" that otherwise ends a link.
+_URL = re.compile(r"https?://(?:\[[\w:.%-]*\]|[^\s<>\"'\]\)\[])[^\s<>\"'\]\)]*", re.IGNORECASE)
+# A host that is an IPv4 address in a form people don't write but resolvers take: 2130706433, 0x7f.1, 0177.0.0.1, 127.1.
+_NUMBER_HOST = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}", re.IGNORECASE)
 _WORD = re.compile(r"\w{2,}", re.UNICODE)
 
 
@@ -185,8 +188,9 @@ def edit_distance(a: str, b: str, limit: int = 3) -> int:
 
 
 def _registrable(host: str) -> str:
-    parts = host.split(".")
-    return ".".join(parts[-2:]) if len(parts) >= 2 else host
+    """The part of ``host`` one owner registers: ``example.co.uk``, not ``co.uk`` (a suffix shared by everyone under it)."""
+    from .explorer import psl  # the vendored Public Suffix List; the module imports nothing of ours
+    return psl.registrable(host) or host
 
 
 def is_lookalike(host: str, allowlisted: Iterable[str], max_distance: int = 2) -> str | None:
@@ -280,6 +284,8 @@ def scan_text(text: str, *, allowlisted_hosts: Iterable[str] = (), base64_run_mi
         elif code == "url_userinfo":
             f.append(Finding("high", code, m[:80]))
         host = host_of(m)
+        if code not in ("url_ip_literal", "url_userinfo") and _NUMBER_HOST.fullmatch(host):
+            f.append(Finding("high", "url_ip_literal", m[:80]))
         if allow and host:
             target = is_lookalike(host, allow, lookalike_max_distance)
             if target:
@@ -356,6 +362,7 @@ def load_json(data: bytes | str, *, max_bytes: int = JSON_MAX_BYTES, max_depth: 
         raise ValueError(f"JSON of {len(data)} bytes is over the {max_bytes}-byte limit")
     if isinstance(data, bytes):
         data = data.decode("utf-8")
+    data = data.removeprefix("﻿")  # a byte order mark is no part of the document (RFC 8259 8.1 lets a parser skip it)
     if nesting_over(data, max_depth):
         raise ValueError(f"JSON nested deeper than {max_depth} levels")
     try:

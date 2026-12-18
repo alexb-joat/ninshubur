@@ -162,3 +162,21 @@ def test_a_large_robots_file_is_read_quickly_for_many_urls():
     for i in range(50):
         allowed(body, f"https://h/other/{i}?q=%2Fx")
     assert time.process_time() - t < 1.0
+
+
+# str.splitlines() also ends a line at \v, \f, \x1c-\x1e, \x85, U+2028 and U+2029; robots.txt lines end at LF, CRLF or a
+# lone CR only, so the text after one of those characters stays part of its line (a comment stays a comment).
+OTHER_BREAKS = ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", " ", " "]
+
+
+@pytest.mark.parametrize("brk", OTHER_BREAKS, ids=[f"U+{ord(c):04X}" for c in OTHER_BREAKS])
+def test_a_comment_line_with_another_break_character_adds_no_rule(brk):
+    body = f"User-agent: *\nDisallow: /private\n# old note{brk}Allow: /private\n"
+    assert not allowed(body, "https://h.example/private/x")
+
+
+@pytest.mark.parametrize("brk", OTHER_BREAKS, ids=[f"U+{ord(c):04X}" for c in OTHER_BREAKS])
+def test_a_comment_line_with_another_break_character_names_nobody(brk):
+    body = f"User-agent: *\nAllow: /\n# old note{brk}User-agent: Ninshubur\nDisallow: /\n"
+    assert RobotsCache.named_rules(body, "Ninshubur") is None
+    assert allowed(body, "https://h.example/private/x")

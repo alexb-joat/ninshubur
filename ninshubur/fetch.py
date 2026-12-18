@@ -24,7 +24,8 @@ import zlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -79,6 +80,28 @@ def reachable(host: str) -> bool:
         except OSError:
             continue
     return False
+
+
+RETRY_AFTER_DEFAULT_S = 60.0
+
+
+def retry_after_s(value: str | None, now: float) -> float:
+    """Seconds a ``Retry-After`` header asks for (RFC 9110 10.2.3: a number of seconds or an HTTP date), 60 when it is
+    absent or cannot be read. A date in the past, or a negative number, asks for none."""
+    value = (value or "").strip()
+    if not value:
+        return RETRY_AFTER_DEFAULT_S
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return RETRY_AFTER_DEFAULT_S
+        seconds = at.replace(tzinfo=at.tzinfo or UTC).timestamp() - now
+    if math.isnan(seconds):
+        return RETRY_AFTER_DEFAULT_S
+    return max(0.0, seconds)
 
 
 def _ms(seconds: float) -> int:
@@ -231,6 +254,7 @@ class BoundedDecoder:
 
     def __init__(self, content_encoding: str | None):
         enc = (content_encoding or "").strip().lower()
+        self._fed = False
         if enc in ("", "identity"):
             self._z = None
         elif enc in ("gzip", "x-gzip"):
@@ -243,11 +267,20 @@ class BoundedDecoder:
             if data:
                 yield data
             return
-        while data and not self._z.eof:
+        self._fed = self._fed or bool(data)
+        while data:
+            if self._z.eof:  # a gzip body may be several members one after another (RFC 1952 2.2); other bytes after one are ignored
+                if data[:2] != b"\x1f\x8b" and data != b"\x1f":
+                    return
+                self._z = zlib.decompressobj(16 + zlib.MAX_WBITS)
             out = self._z.decompress(data, DECODE_STEP)
-            data = self._z.unconsumed_tail
+            data = self._z.unused_data if self._z.eof else self._z.unconsumed_tail
             if out:
                 yield out
+
+    def complete(self) -> bool:
+        """False when gzip bytes came and the last member never ended: the body was cut short."""
+        return self._z is None or not self._fed or self._z.eof
 
 
 class HostGate:
@@ -334,6 +367,13 @@ class RobotsGroup:
     delay: float | None = None
 
 
+def _robots_lines(body: str) -> list[str]:
+    """The lines of a robots.txt after a leading byte order mark. A line ends at LF, CRLF or a lone CR only:
+    ``str.splitlines`` also ends one at a form feed, U+2028 and six other characters, which turned the rest of a comment
+    line into a live rule (``# note<FF>Allow: /private`` allowed a disallowed path)."""
+    return body.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def robots_groups(body: str) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
@@ -348,7 +388,7 @@ def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
     groups: list[RobotsGroup] = []
     cur: RobotsGroup | None = None
     in_names = False
-    for raw in body.lstrip("﻿").splitlines():
+    for raw in _robots_lines(body):
         key, sep, value = raw.split("#", 1)[0].partition(":")
         if not sep:
             continue
@@ -525,7 +565,7 @@ class RobotsCache:
         me = token.split("/")[0].strip().lower()
         rules: list[str] = []
         found = named = in_names = False
-        for raw in body.lstrip("\ufeff").splitlines():
+        for raw in _robots_lines(body):
             key, sep, value = raw.split("#", 1)[0].partition(":")
             if not sep:
                 continue
@@ -886,11 +926,7 @@ class Fetcher:
                 result.final_url = url
                 continue
             if resp.status_code == 429 or resp.status_code == 503:
-                ra = resp.headers.get("retry-after")
-                try:
-                    self.gate.note_retry_after(host, float(ra) if ra else 60.0)
-                except ValueError:
-                    self.gate.note_retry_after(host, 60.0)
+                self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
             if resp.status_code >= 500:
                 self.gate.note_error(host)
             result.body = body
@@ -1012,6 +1048,9 @@ class Fetcher:
                         chunks.append(chunk)
                     if finding or stop:
                         break
+                else:
+                    if not decoder.complete():
+                        finding = detectors.Finding("integrity", "bad_encoding", "gzip body cut short")
             except zlib.error as e:
                 finding = detectors.Finding("integrity", "bad_encoding", str(e)[:60])
         finally:
