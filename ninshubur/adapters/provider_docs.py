@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """LLM provider documentation (Tier 0): the providers' own model pages, read as Markdown.
 
-Gives Euboulia the facts behind its suggestions (prices, context windows, status, effort levels) with a
+Gives model choices facts instead of guesses (prices, context windows, status, effort levels), with a
 source on every figure. Only the pages listed in KNOWN_PAGES are ever fetched; adding one is a reviewed
 code change. Links found in the pages are never followed. Each page is parsed into rows that go through
 the ``provider_model.v1`` schema like any other source, so undeclared fields are dropped and tainted
@@ -41,7 +41,7 @@ class ProviderDocs:
         name="provider_docs", kind="tooling", hosts=HOSTS, schema=SCHEMA, schemas=(SCHEMA,),
         expected_content_type="text/markdown|text/plain", base_interval_s=86_400, max_interval_s=7 * 86_400,
         default_tier=0, legal_basis="public_business_info", min_delay_s=2.0,
-        questions=("What does each LLM provider currently charge and offer, so Euboulia suggests models from facts, not guesses?",
+        questions=("What does each LLM provider currently charge and offer, so models are chosen from facts, not guesses?",
                    "Which models were deprecated, retired or repriced since we last looked?"),
     )
 

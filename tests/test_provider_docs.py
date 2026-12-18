@@ -15,7 +15,7 @@ from ninshubur.adapters.provider_docs import (
     parse_openai_model_page,
 )
 from ninshubur.config import SourceConfig
-from ninshubur.export_facts import build_provider_facts, euboulia_id
+from ninshubur.export_facts import build_provider_facts, facts_key
 from tests.conftest import NOW, load_sample
 
 
@@ -89,12 +89,12 @@ def test_chatgpt_retirement_notice():
     assert r == {"model_id": "gpt-5.5", "name": "GPT-5.5", "status": "retired", "retires_at": "October 14, 2026"}
 
 
-def test_slugs_and_euboulia_ids():
+def test_slugs_and_facts_keys():
     assert claude_slug("Claude Opus 5.5") == "claude-opus-5-5"
     assert claude_slug("Claude Mythos 5.1 ([limited availability](https://x))") == "claude-mythos-5-1"
-    assert euboulia_id("anthropic", "claude-sonnet-4-5-20250929") == "anthropic/claude-sonnet-4.5"
-    assert euboulia_id("anthropic", "claude-haiku-5-5") == "anthropic/claude-haiku-5.5"
-    assert euboulia_id("openai", "gpt-6.1-sol") == "openai/gpt-6.1-sol"
+    assert facts_key("anthropic", "claude-sonnet-4-5-20250929") == "anthropic/claude-sonnet-4.5"
+    assert facts_key("anthropic", "claude-haiku-5-5") == "anthropic/claude-haiku-5.5"
+    assert facts_key("openai", "gpt-6.1-sol") == "openai/gpt-6.1-sol"
 
 
 def test_adapter_plans_only_known_pages():

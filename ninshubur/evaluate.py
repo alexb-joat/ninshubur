@@ -30,7 +30,7 @@ neither a tie nor a failure can raise the number.
 
 Tokens: each rater's input and output token totals over the rows it was scored on, as each call reported them
 (a sheet copy's ``input_tokens``/``output_tokens`` columns; ``ninshubur qualify``'s stored counts), and the median
-latency per row. With a provider-facts file (``ninshubur export euboulia-facts``, read by ``load_prices``), each
+latency per row. With a provider-facts file (``ninshubur export provider-facts``, read by ``load_prices``), each
 rater also gets its list-price cost: input and output priced separately at the file's USD per million tokens, a row
 whose input is over the model's ``longContext.threshold`` at the long-context rates. That is what the same calls
 would cost at the published prices on the file's date, not what was paid. A model run on this machine costs 0 at
@@ -193,7 +193,7 @@ def load_prices(path: Path) -> dict:
     except (OSError, ValueError) as e:
         raise ValueError(f"cannot read the prices file {path}: {e}") from None
     if not isinstance(facts, dict) or not isinstance(facts.get("providers"), dict):
-        raise ValueError(f"{path.name} has no \"providers\" object; pass a file from `ninshubur export euboulia-facts`")
+        raise ValueError(f"{path.name} has no \"providers\" object; pass a file from `ninshubur export provider-facts`")
     index: dict[str, dict] = {}
     for prov, pdata in facts["providers"].items():
         pdata = pdata if isinstance(pdata, dict) else {}
@@ -439,7 +439,7 @@ def render_markdown(rep: dict) -> str:
         if notes:
             out += ["", "No cost for " + "; ".join(notes) + "."]
     else:
-        out += ["", "Cost: not computed; pass `--prices` with a provider-facts file (`ninshubur export euboulia-facts`)."]
+        out += ["", "Cost: not computed; pass `--prices` with a provider-facts file (`ninshubur export provider-facts`)."]
     if not sh["totals_recorded"]:
         out += ["", "Note: this sheet's meta file has no per-row line totals (drawn before 23 Nov 2026), so the prompt rebuilt from it "
                     "says \"N of N lines\" where the original prompt may have said more lines existed."]

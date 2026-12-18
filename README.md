@@ -94,7 +94,7 @@ These are tested invariants: over 1,700 tests, including a malicious-input corpu
 This README describes the milestone Ninshubur is heading for. [docs/milestone.md](docs/milestone.md) lists where the code is still short of it.
 
 Phase 1 (policy core, rules-only analysis): `confs_tech`, `greenhouse`, `ashby`, `lever`, `workday`, `eightfold`, `phenom`, `atlassian`, `google_careers`, `hn`, `statuspage`, `feed`
-(any RSS or Atom feed you list) adapters, plus `provider_docs` (LLM providers' model documentation, exported with `ninshubur export euboulia-facts` for the Euboulia extension); builders `cfp_submit`, `conference_prospecting`, `service_request_lead`,
+(any RSS or Atom feed you list) adapters, plus `provider_docs` (LLM providers' model documentation, exported as a provider-facts file with `ninshubur export provider-facts`); builders `cfp_submit`, `conference_prospecting`, `service_request_lead`,
 `hiring_signal_outreach`, `tool_outage`; ICS calendar sink; Markdown/HTML/CSV exports; CLI. One LLM call, run by hand: `ninshubur qualify` asks a model the
 profile's own question about each company and keeps only answers that cite evidence lines it was shown (local model by default; see docs/USAGE.md, 6c).
 

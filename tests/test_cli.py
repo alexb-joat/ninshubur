@@ -151,8 +151,8 @@ def test_package_has_no_subprocess_eval_pickle():
             assert "subprocess" not in text, py
 
 
-def test_export_euboulia_facts(cli, home):
-    code, out = cli("export", "euboulia-facts")
+def test_export_provider_facts(cli, home):
+    code, out = cli("export", "provider-facts")
     assert code == 0 and "provider-facts.json" in out
     data = json.loads((home / "feeds" / "provider-facts.json").read_text())
     assert data["$schema"] == "provider-facts.v1" and data["providers"] == {}

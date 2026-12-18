@@ -112,7 +112,7 @@ sources:
       reviewed_at: 2026-10-12
       review_every_days: 90
 
-  # LLM provider documentation (Tier 0): feeds Euboulia's catalog. Only the pages hard-coded in the adapter
+  # LLM provider documentation (Tier 0): `ninshubur export provider-facts` writes it as a provider-facts file. Only the pages hard-coded in the adapter
   # are fetched; the ChatGPT help centre blocks automated readers and is left out on purpose.
   provider-docs-anthropic:
     adapter: provider_docs

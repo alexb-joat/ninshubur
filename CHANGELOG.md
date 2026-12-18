@@ -6,6 +6,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ## Unreleased
 
+### Breaking
+
+- The provider-facts export is now `ninshubur export provider-facts`. A script that still uses the export's old name stops with an error that lists the export names.
+
 ### Added
 
 - `ninshubur embed` makes a vector for every stored item and profile anchor on the local model (`llm.local.embed_model`, nomic-embed-text by default, with its `search_query: ` and `search_document: ` prefixes) and keeps it with a hash of its text, so a changed item is embedded again and never scored with an old vector; `--dry-run` counts and sends nothing. With `relevance: {embeddings: {enabled: true}}` (off by default) suggestions add the embedding to their relevance score with the Phase 2 weights, and the daemon embeds up to `per_tick` new items (256 by default, newest first) before each rebuild of suggestions; an item without a current vector keeps the lexical formula. The embedding is placed on each profile's own spread first (its median 0, its 99th percentile 1), which `ninshubur embed` fits on the stored items, because a raw nomic cosine sits between about 0.5 and 0.75 for almost everything and would lift nearly every item past the threshold; a profile without a fitted spread keeps the lexical formula. Texts never go to the router or the cloud. `scripts/relevance_eval.py` measures lexical, embedding, hybrid and rescaled ranking on filled label sheets.
@@ -197,7 +201,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Exports: `ninshubur export digest`, `suggestions` and `items` as Markdown, printable HTML or CSV, and one Markdown digest per profile each ISO week from the daemon; a profile can set its home country, costs come from config, and `profiles check` says which suggestion kinds each profile can feed.
 - Hacker News "Who is hiring?" comments become hiring items (the company is read from the post's first line); "Who wants to be hired?" is skipped.
 - An operator guide, `docs/USAGE.md`.
-- A `provider_docs` adapter that reads LLM providers' own model documentation (prices, context windows, status, retirement dates, effort levels), and `ninshubur export euboulia-facts`, which writes those facts with a source on every figure.
+- A `provider_docs` adapter that reads LLM providers' own model documentation (prices, context windows, status, retirement dates, effort levels), and an export that writes those facts as a provider-facts file, with a source on every figure.
 - Event pages: the `event_sites` adapter crawls event home pages from the confs.tech list plus a few same-site speaker, sponsor and exhibitor pages and builds conference-prospecting suggestions; `ninshubur lookup` crawls one event now (`--dry-run` stores nothing), `show` prints the prospect table, and `export prospects` writes a CSV with the page each person or organisation came from.
 - Ashby and Lever adapters read public job boards as hiring items; descriptions are never stored.
 - `ninshubur companies` lists hiring companies, one row per company key; `--dupes` lists near-miss names of different companies and the alias line that merges each pair.

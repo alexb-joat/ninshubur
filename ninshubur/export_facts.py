@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: FSL-1.1-ALv2
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Export the ``market_model`` items into Euboulia's ``provider-facts.v1`` file.
+"""Export the ``market_model`` items as a ``provider-facts.v1`` file.
 
-Euboulia (the browser extension) consumes this file to build its catalog; every figure carries the page
-it was read from and the date it was fetched. Rows that were tainted or held never get here."""
+Every figure carries the page it was read from and the date it was fetched; a router or catalog reads the
+file for prices, status, retirement dates and effort levels. Rows that were tainted or held never get here."""
 from __future__ import annotations
 
 import json
@@ -45,8 +45,8 @@ def iso_date_text(s: str) -> str:
     return f"not before {iso}" if re.search(r"not sooner than|not before", s, re.I) else iso
 
 
-def euboulia_id(provider: str, model_id: str) -> str:
-    """Map a provider id to Euboulia's OpenRouter-style key: claude-opus-5-5 -> anthropic/claude-opus-5.5."""
+def facts_key(provider: str, model_id: str) -> str:
+    """Map a provider id to the file's OpenRouter-style key: claude-opus-5-5 -> anthropic/claude-opus-5.5."""
     if provider == "openai":
         return f"openai/{model_id}"
     mid = strip_snapshot(model_id)
@@ -110,12 +110,12 @@ def build_provider_facts(rows: list[dict], fetched_at: dict[tuple[str, str], flo
         if "name" not in model:
             model["name"] = mid
         if "price" not in model or "status" not in model:
-            continue  # Euboulia requires a priced model with a known status; partial rows wait for the other pages
+            continue  # the file lists only priced models with a known status; partial rows wait for the other pages
         if "efforts" in model and "defaultEffort" in model and model["defaultEffort"] not in model["efforts"]:
             del model["defaultEffort"]
         if prov == "openai" and pages.get("chatgpt-models") and pages.get("model-pages"):
             model["note"] = "retired from ChatGPT (learn.chatgpt.com); still on the API"
-        providers[prov]["models"][euboulia_id(prov, mid)] = model
+        providers[prov]["models"][facts_key(prov, mid)] = model
     return {
         "$schema": "provider-facts.v1", "schemaVersion": 1, "generatedAt": day(now),
         "generatedBy": "ninshubur provider_docs adapter",
