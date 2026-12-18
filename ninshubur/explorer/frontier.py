@@ -191,6 +191,9 @@ class Frontier:
                               year_min=lim.year_min, year_max=year_max)
         if code:
             return refuse(url, site, code)
+        img = traps.image_type(url)  # an image comes back as content_type_mismatch, a lost request
+        if img and not any(c.split(";")[0].strip().lower() in (img, "image/*") for c in lim.content_types):
+            return refuse(url, site, "not_a_page", img)
         s = one(self.conn, "SELECT status, hosts FROM explorer_sites WHERE site=?", (site,)) or {"status": "open", "hosts": "[]"}
         if s["status"] != "open":
             return Offer(False, f"site_{s['status']}", url, site)

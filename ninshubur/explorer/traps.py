@@ -73,6 +73,16 @@ def _years(url: str) -> list[int]:
     return out
 
 
+_IMAGE_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png", "gif": "image/gif", "webp": "image/webp",
+                "svg": "image/svg+xml", "ico": "image/x-icon", "avif": "image/avif", "bmp": "image/bmp"}
+
+
+def image_type(url: str) -> str | None:
+    """The image type a URL's path names by its extension (``.jpg``, ``.png`` ...), or None. The query is not read."""
+    name = urlsplit(url).path.rsplit("/", 1)[-1]
+    return _IMAGE_TYPES.get(name.rsplit(".", 1)[-1].lower()) if "." in name else None
+
+
 def url_trap(url: str, *, max_len: int, max_depth: int, max_query_params: int, year_min: int, year_max: int) -> str | None:
     """A refusal code for a URL whose shape alone marks it as a trap, or None."""
     if len(url) > max_len:
