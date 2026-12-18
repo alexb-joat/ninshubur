@@ -79,6 +79,13 @@
       + (other ? ', the rest by cause: ' + other : '') + '.');
   }
 
+  /* Requests that failed as a run found this machine offline, on their own line: no site was charged for them. */
+  function offlineNote(n) {
+    if (!n) return null;
+    return h('p', { class: 'small dim pf-probes' }, 'Offline: ' + n0(n) + (n === 1 ? ' request' : ' requests')
+      + ' made while this machine was offline (not counted as requests, not in the ranking).');
+  }
+
   function lossTable(d) {
     const l = d.losses;
     if (!l.causes.length) return h('p', { class: 'empty' }, 'Nothing lost in this window (n=' + n0(l.requests.explorer) + ' explorer requests, ' + n0(l.requests.daemon) + ' daemon requests).');
@@ -122,7 +129,7 @@
       d ? h('section', { class: 'panel full', 'aria-labelledby': 'pf2-h' },
         h('h2', { id: 'pf2-h' }, h('span', { class: 'code' }, 'P2'), 'What it costs · causes ranked'),
         h('p', { class: 'small dim pf-cost' }, 'Cost is ' + d.losses.cost + '. Cause names come from the stop table; “no_heartbeat” is not a stop code.'),
-        lossTable(d), probeNote(d.losses.probes)) : null);
+        lossTable(d), probeNote(d.losses.probes), offlineNote(d.losses.offline_requests)) : null);
   }
 
   function visible(page) {
