@@ -7,6 +7,8 @@ import argparse
 import asyncio
 import functools
 import sys
+import time
+from collections.abc import Callable
 
 from ..db import one, rows
 from . import store
@@ -168,6 +170,29 @@ def _online(app):
     return (lambda: any(reachable(h) for h in hosts)) if hosts else None
 
 
+# A laptop's timer fires the missed run as the machine wakes, before Wi-Fi is back: 10 of 115 runs over 11 to 18 Dec 2026 ended
+# "offline" with the daemon fetching again 5 to 99 s after the halt. Two minutes covers all ten; `--network-wait` changes it.
+NETWORK_WAIT_S = 120.0
+NETWORK_ASK_EVERY_S = 10.0
+_sleep = time.sleep
+_clock = time.monotonic
+
+
+def wait_for_network(online: Callable[[], bool] | None, *, wait_s: float, every_s: float,
+                     sleep: Callable[[float], None], clock: Callable[[], float]) -> float | None:
+    """Wait until this machine has a network, asking ``online`` (the cycle's own check: nothing is sent) every ``every_s``
+    for at most ``wait_s``. Returns the seconds waited (0 when it was online at once, or there is no check or no wait);
+    None when it was still offline at the end, so the cycle finds that out itself and ends as it always did."""
+    if online is None or wait_s <= 0 or online():
+        return 0.0
+    start = clock()
+    while (left := wait_s - (clock() - start)) > 0:
+        sleep(min(every_s, left))
+        if online():
+            return clock() - start
+    return None
+
+
 def run_exit(rep) -> int:
     """`explore run`'s exit code: 2 when the cycle was halted by one of the explorer's own stops (STOP file, byte
     budget, sandbox), except for a machine that is offline or whose clock jumped (a suspend): waiting is no failure,
@@ -299,8 +324,14 @@ def cmd_run(args, app) -> int:
             return 0
         from .handoff import Writer, out_dir
         writer = Writer(app.home, gate.frontier.log, now=app.now)
+        online = _online(app)
+        wait_s = NETWORK_WAIT_S if args.network_wait is None else args.network_wait
+        waited = wait_for_network(online, wait_s=wait_s, every_s=NETWORK_ASK_EVERY_S, sleep=_sleep, clock=_clock)
+        if waited:
+            gate.frontier.log.write({"event": "online", "waited_s": round(waited)})
+            print(f"explore run: this machine had no network at the start; it came back after {round(waited)} s")
         live = reach_orders.running(app.home, conn, app.now())  # the running orders whose stop rule is not met; their rows only
-        rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=_online(app), orders=live.reads,
+        rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=online, orders=live.reads,
                                     only_listed_orders=True, order_pages_left=live.left))
         for x in rep.lines:
             print(run_line(x))
@@ -597,6 +628,9 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     ck.set_defaults(fn=cmd_check, main_db=False)
     rn = xs.add_parser("run", help="one cycle: probe, fetch, parse in the sandbox, follow links, move sites on the ladder")
     rn.add_argument("--limit", type=int, default=10, help="pages at most, one per site (default 10)")
+    rn.add_argument("--network-wait", type=float, default=None, metavar="SECONDS",
+                    help="when this machine is offline at the start, wait up to this long for the network before the cycle "
+                         f"(default {NETWORK_WAIT_S:g}; 0: do not wait; nothing is sent while waiting)")
     rn.add_argument("--dry-run", action="store_true", help="list the pages it would fetch; send nothing")
     rn.set_defaults(fn=cmd_run, main_db=False)
     si = xs.add_parser("sites", help="the trial ladder: sites per rung, and each site's rung, clean pages and trial age")
