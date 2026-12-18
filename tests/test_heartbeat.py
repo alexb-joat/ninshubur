@@ -108,6 +108,77 @@ def test_sleep_meter_ignores_a_small_clock_step():
     assert m.lap() == 0.0
 
 
+def _fake_clocks(monkeypatch, *, boot_clock: bool):
+    """The three clocks the meter may read, as one-item lists a test moves by hand."""
+    wall, mono, boot = [T0], [1000.0], [5000.0]
+    monkeypatch.setattr(heartbeat.time, "time", lambda: wall[0])
+    monkeypatch.setattr(heartbeat.time, "monotonic", lambda: mono[0])
+    if boot_clock:
+        monkeypatch.setattr(heartbeat.time, "CLOCK_BOOTTIME", 7, raising=False)
+        monkeypatch.setattr(heartbeat.time, "clock_gettime", lambda clk: boot[0] if clk == 7 else mono[0], raising=False)
+    else:
+        monkeypatch.delattr(heartbeat.time, "CLOCK_BOOTTIME", raising=False)
+    return wall, mono, boot
+
+
+@pytest.mark.parametrize("slept", [15, 45, 53, 58])
+def test_a_suspend_shorter_than_a_minute_is_still_a_suspend(monkeypatch, slept):
+    """On 12, 15 and 16 Dec 2026 the laptop slept 45 to 58 s four times; each read as 0 and cost the daemon two cycles."""
+    wall, mono, boot = _fake_clocks(monkeypatch, boot_clock=True)
+    m = heartbeat.SleepMeter()
+    assert m.lap() == 0.0
+    for clock in (wall, boot):
+        clock[0] += 30 + slept
+    mono[0] += 30
+    assert m.lap() == slept
+
+
+def test_a_clock_correction_is_no_suspend_where_the_boot_clock_exists(monkeypatch):
+    wall, mono, boot = _fake_clocks(monkeypatch, boot_clock=True)
+    m = heartbeat.SleepMeter()
+    m.lap()
+    wall[0] += 30 + 900  # the wall clock was set forward by a quarter of an hour; the machine never slept
+    mono[0] += 30
+    boot[0] += 30
+    assert m.lap() == 0.0
+
+
+def test_two_clock_reads_apart_are_no_suspend(monkeypatch):
+    wall, mono, boot = _fake_clocks(monkeypatch, boot_clock=True)
+    m = heartbeat.SleepMeter()
+    m.lap()
+    mono[0] += 30
+    boot[0] += 30.4
+    assert m.lap() == 0.0
+
+
+def test_without_a_boot_clock_the_meter_falls_back_to_the_wall_clock_and_its_minute(monkeypatch):
+    wall, mono, _ = _fake_clocks(monkeypatch, boot_clock=False)
+    m = heartbeat.SleepMeter()
+    m.lap()
+    wall[0] += 30 + 53  # may be a clock correction: the wall clock can't tell
+    mono[0] += 30
+    assert m.lap() == 0.0
+    wall[0] += 30 + 4743
+    mono[0] += 30
+    assert m.lap() == 4743
+
+
+def test_four_short_suspends_cost_the_daemon_no_cycle():
+    """The week to 18 Dec 2026 read 94 of 102 (92.2%) for the daemon; all 8 lost cycles were these four gaps."""
+    from ninshubur import uptime
+    beats, at = [], T0
+    for slept in (53, 53, 58, 45):
+        for _ in range(3):
+            at += 30
+            beats.append({"at": at, "who": "daemon", "awake": True, "online": True, "due": True, "worked": True,
+                          "why": "", "period_s": 30.0, "slept_s": 0.0, "boot": T0 - 100})
+        at += 30 + slept
+        beats.append({**beats[-1], "at": at, "slept_s": float(slept)})
+    rep = uptime.compute(beats, at + 1, 7)
+    assert (rep.streams["daemon"].worked, rep.streams["daemon"].lost) == (16, 0)
+
+
 # -- the daemon's tick writes one beat ---------------------------------------------------------------------------------
 ONE_TICK = 30.0  # the real period. The stop event ends the tick's sleep at once; a short period would let a crawl slower
 #                  than 0.4 of it (4 ms of a 10 ms tick, on a slow runner) write a crawl beat beside the tick's one

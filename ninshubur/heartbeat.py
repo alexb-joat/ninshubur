@@ -29,7 +29,8 @@ KEEP_DAYS = 35
 WHO = ("daemon", "explorer")
 WHY_MAX = 40
 EXPLORER_PERIOD_S = 3600.0  # the explorer's timer fires hourly (deploy/linux/install-explorer.sh)
-MIN_SLEEP_S = 60.0  # less than this between the wall and the monotonic clock is a clock correction, not a suspend
+MIN_SLEEP_S = 60.0  # wall-clock fallback only: less than this over the monotonic clock is a clock correction, not a suspend
+BOOT_MIN_SLEEP_S = 1.0  # with the boot clock: less than this is the moment between two clock reads, not a suspend
 _WHY_BAD = re.compile(r"[^a-z0-9_:\-]+")
 
 
@@ -174,11 +175,17 @@ def read(home: Path, since: float, until: float | None = None) -> list[dict]:
 
 
 class SleepMeter:
-    """How long the machine was suspended between two laps of one process. The wall clock runs through a suspend and the
-    monotonic clock (on Linux) does not, so the difference of their advances is the sleep. The first lap says 0."""
+    """How long the machine was suspended between two laps of one process: what a clock that runs through a suspend
+    gained over the monotonic one, which (on Linux) stops. Linux has such a clock that no time correction moves
+    (``CLOCK_BOOTTIME``), so there any suspend of ``BOOT_MIN_SLEEP_S`` or longer is read exactly. Elsewhere the wall
+    clock stands in, and a gain under ``MIN_SLEEP_S`` may be a correction and reads as 0. The first lap says 0."""
 
-    def __init__(self, wall: Callable[[], float] = time.time, mono: Callable[[], float] = time.monotonic):
-        self.wall, self.mono = wall, mono
+    def __init__(self, wall: Callable[[], float] | None = None, mono: Callable[[], float] | None = None):
+        boot_clock = getattr(time, "CLOCK_BOOTTIME", None)
+        self.floor = MIN_SLEEP_S
+        if wall is None and boot_clock is not None:
+            wall, self.floor = (lambda: time.clock_gettime(boot_clock)), BOOT_MIN_SLEEP_S
+        self.wall, self.mono = wall or time.time, mono or time.monotonic
         self._last: tuple[float, float] | None = None
 
     def lap(self) -> float:
@@ -187,4 +194,4 @@ class SleepMeter:
         if last is None:
             return 0.0
         gap = (w - last[0]) - (m - last[1])
-        return float(gap) if gap >= MIN_SLEEP_S else 0.0
+        return float(gap) if gap >= self.floor else 0.0
