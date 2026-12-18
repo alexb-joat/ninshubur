@@ -109,3 +109,23 @@ def test_a_window_with_no_offline_request_prints_no_offline_line(tmp_path, capsy
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
     assert main(["score", "--days", "1", "--no-store"]) == 0
     assert "offline" not in capsys.readouterr().out
+
+
+def test_a_run_that_went_offline_on_robots_txt_is_an_offline_request_too(tmp_path):
+    """The fetcher writes a robots.txt that did not answer as a refusal, ``refused:robots_unreachable``; the cycle reads it
+    as a transport fault and ends offline all the same (found by the review of 18 Dec)."""
+    _put(tmp_path, [(HOUR, "https://b.example/jobs/1", None, "refused:robots_unreachable")])
+    _offline_beat(tmp_path, HOUR + 0.2)
+    s = score.summary(tmp_path, NOW, 1)
+    assert s["offline_requests"] == 1 and s["requests"]["explorer"]["n"] == 0 and s["losses"] == []
+
+
+def test_one_offline_run_takes_one_request_out_the_last_before_its_beat(tmp_path):
+    """A cycle ends on the first request that finds the machine offline, so an earlier unanswered request of the same
+    minute was asked while the machine was online: that one is the site's."""
+    _put(tmp_path, [(HOUR - 30, "https://slow.example/1", None, "ReadTimeout"),
+                    (HOUR, "https://b.example/1", None, "NameNotResolved")])
+    _offline_beat(tmp_path, HOUR + 0.2)
+    s = score.summary(tmp_path, NOW, 1)
+    assert s["offline_requests"] == 1
+    assert {x["cause"]: x["k"] for x in s["losses"]} == {"ReadTimeout": 1}

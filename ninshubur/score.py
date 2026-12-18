@@ -162,25 +162,34 @@ def _offline_times(beats: list[dict]) -> list[float]:
     return sorted(x["at"] for x in beats if x["who"] == "explorer" and x.get("online") is False)
 
 
-def _made_offline(ts: float, status: int | None, error: str | None, offline_at: list[float]) -> bool:
-    """A request this machine could not send: no answer came back, the cause is a transport fault (``ENV_CAUSES``) and the
-    run ended offline within ``OFFLINE_WITHIN_S`` after it. The cycle counted nothing against the site, so neither does the score."""
-    if status or _cause(error, status) not in stopcodes.ENV_CAUSES:
-        return False
-    i = bisect.bisect_left(offline_at, ts)
-    return i < len(offline_at) and offline_at[i] - ts <= OFFLINE_WITHIN_S
+def _offline_rows(page: list[tuple], offline_at: list[float]) -> set[int]:
+    """Which requests (indexes into ``page``) this machine could not send: no answer came back, the cause is a transport
+    fault (``ENV_CAUSES``; a robots.txt that did not answer is written as a refusal and is one too) and the run ended
+    offline within ``OFFLINE_WITHIN_S`` after it. A cycle ends on the first request that finds the machine offline, so each
+    offline run takes out one request, the last before its beat: an earlier one was asked while the machine was online.
+    The cycle counted nothing against the site, so neither does the score."""
+    last: dict[float, tuple[float, int]] = {}
+    for i, (_url, status, _by, error, ts) in enumerate(page):
+        cause = _cause(error, status)
+        if status or cause.removeprefix(REFUSED) not in stopcodes.ENV_CAUSES:
+            continue
+        j = bisect.bisect_left(offline_at, ts)
+        if j < len(offline_at) and offline_at[j] - ts <= OFFLINE_WITHIN_S and (offline_at[j] not in last or ts >= last[offline_at[j]][0]):
+            last[offline_at[j]] = (ts, i)
+    return {i for _ts, i in last.values()}
 
 
 def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes: bool = False,
                   offline_at: list[float] | None = None) -> dict:
     """Requests in [a, b) and the lost ones by cause, with the bytes read. ``probes`` (the explorer's stream): its soft-404
     probes are not requests; they leave the counts, the bytes and the losses and come back under ``probes``. So do its
-    requests made while this machine was offline (``offline_at``, ``_made_offline``), which come back under ``offline``."""
+    requests made while this machine was offline (``offline_at``, ``_offline_rows``), which come back under ``offline``."""
     if probes:
         rows = _all(conn, "SELECT url, status, bytes, error, ts FROM fetches WHERE ts>=? AND ts<?", (a, b))
         asked = [(st, er) for url, st, _by, er, _ts in rows if is_probe(url)]
         page = [r for r in rows if not is_probe(r[0])]
-        sent = [r for r in page if not _made_offline(r[4], r[1], r[3], offline_at or [])]
+        offline = _offline_rows(page, offline_at or [])
+        sent = [r for i, r in enumerate(page) if i not in offline]
         lost: dict[str, int] = {}
         for _url, status, _by, error, _ts in sent:
             if (error or "") != "" or (status or 0) >= 400:
