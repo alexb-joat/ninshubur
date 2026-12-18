@@ -14,6 +14,11 @@ the next request wait a little longer.
 The file lives in the explorer's folder (``<data folder>/explorer/pace.db``) because that is the one folder every process
 can write: the explorer's systemd unit may only write there, and the crawler may write anywhere in the data folder.
 
+Each booking also keeps the wall-clock time it was made (``made_at``). A booking made more than ``FUTURE_MAX_S`` ahead of
+the clock now was made before the clock went back, and is ignored; how far ahead its start lies does not matter, so a
+queue of bookings for a long gap (a Crawl-delay of ten minutes, several processes waiting) is kept whole. A file from
+before ``made_at`` existed gets the column on first use; its old rows are judged by their start, as they were.
+
 What is shared is the start of each request. Retry-After answers and the error breaker stay with the process that saw them.
 When the file can't be used (a read-only folder, or a lock held past the timeout), the process keeps its own pace, as
 before, and reports the error once."""
@@ -28,7 +33,7 @@ from pathlib import Path
 FILE = "pace.db"
 BUSY_S = 2.0            # a booking holds the write lock for well under a millisecond; this long means something is wrong
 FORGET_S = 86400.0      # a host not asked for a day needs no booking: its row goes
-FUTURE_MAX_S = 3600.0   # a booking further ahead than this was made before the wall clock went back: it is ignored
+FUTURE_MAX_S = 3600.0   # a booking made further ahead of the clock than this was made before it went back: it is ignored
 
 
 def pace_path(data_home: Path) -> Path:
@@ -45,13 +50,23 @@ class SharedPace:
         self.on_error = on_error
         self.error: str | None = None
         self._pruned = False
+        self._upgraded = False
 
     def _connect(self) -> sqlite3.Connection:
         self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         with contextlib.suppress(FileExistsError):  # made 0600 before SQLite opens it, so it is never readable by others
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         conn = sqlite3.connect(self.path, timeout=BUSY_S, isolation_level=None)
-        conn.execute("CREATE TABLE IF NOT EXISTS pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL, made_at REAL)")
+        if not self._upgraded:
+            if "made_at" not in [r[1] for r in conn.execute("PRAGMA table_info(pace)")]:
+                try:
+                    conn.execute("ALTER TABLE pace ADD COLUMN made_at REAL")
+                except sqlite3.OperationalError as e:  # another process added it between our look and our change
+                    if "duplicate column" not in str(e):
+                        conn.close()
+                        raise
+            self._upgraded = True
         return conn
 
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
@@ -65,13 +80,14 @@ class SharedPace:
             now = self.now()
             conn.execute("BEGIN IMMEDIATE")
             if not self._pruned:
-                conn.execute("DELETE FROM pace WHERE last_at < ? OR last_at > ?", (now - FORGET_S, now + FUTURE_MAX_S))
+                conn.execute("DELETE FROM pace WHERE last_at < ? OR COALESCE(made_at, last_at) > ?",
+                             (now - FORGET_S, now + FUTURE_MAX_S))
                 self._pruned = True
-            row = conn.execute("SELECT last_at FROM pace WHERE host = ?", (host,)).fetchone()
-            last = row[0] if row and row[0] <= now + FUTURE_MAX_S else None
+            row = conn.execute("SELECT last_at, COALESCE(made_at, last_at) FROM pace WHERE host = ?", (host,)).fetchone()
+            last = row[0] if row and row[1] <= now + FUTURE_MAX_S else None
             start = max(now, not_before, (last + gap) if last is not None else now)
-            conn.execute("INSERT INTO pace (host, last_at) VALUES (?, ?) ON CONFLICT(host) DO UPDATE SET last_at = excluded.last_at",
-                         (host, start))
+            conn.execute("INSERT INTO pace (host, last_at, made_at) VALUES (?, ?, ?) ON CONFLICT(host) DO UPDATE SET "
+                         "last_at = excluded.last_at, made_at = excluded.made_at", (host, start, now))
             conn.execute("COMMIT")
             return start
         except sqlite3.Error as e:

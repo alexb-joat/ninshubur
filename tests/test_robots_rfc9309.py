@@ -156,12 +156,22 @@ def test_an_encoded_slash_in_a_disallow_rule_also_refuses_the_plain_path():
 
 
 def test_a_large_robots_file_is_read_quickly_for_many_urls():
+    # This thread's CPU time with the collector paused: process_time also counted other threads and collections over the
+    # whole suite's objects, and failed at 1.06-1.37 s in full runs while the loop itself takes about 0.4 s.
+    import gc
     import time
     body = "User-agent: *\n" + "".join(f"Disallow: /section-{i}/*/page-{i}.html$\n" for i in range(9000))
-    t = time.process_time()
-    for i in range(50):
-        allowed(body, f"https://h/other/{i}?q=%2Fx")
-    assert time.process_time() - t < 1.0
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        t = time.thread_time()
+        for i in range(50):
+            allowed(body, f"https://h/other/{i}?q=%2Fx")
+        spent = time.thread_time() - t
+    finally:
+        if was:
+            gc.enable()
+    assert spent < 1.0
 
 
 # str.splitlines() also ends a line at \v, \f, \x1c-\x1e, \x85, U+2028 and U+2029; robots.txt lines end at LF, CRLF or a

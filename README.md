@@ -252,9 +252,9 @@ Disallow: /
 robots.txt is read for the token `Ninshubur`, whatever the rest of the User-Agent says, and the `*` group applies
 when there is no `Ninshubur` group (G2, G3). Rules are matched as RFC 9309 says: the longest matching rule decides,
 `Allow` wins a tie, and `*` and a closing `$` are wildcards (G3). A new rule takes effect the next time Ninshubur reads your robots.txt,
-at most a day after its last read (G2). It honours `Crawl-delay` (G8). If your robots.txt can't be read (a server
-error, a timeout, a redirect off your site), your whole host is off limits until it can be read, and Ninshubur asks
-again after ten minutes (G4, G7).
+at most a day after its last read (G2). It honours a `Crawl-delay` of up to ten minutes; a longer one means it doesn't
+crawl your host (G8). If your robots.txt can't be read (a server error, a 429, a timeout, a redirect off your site), your
+whole host is off limits until it can be read, and Ninshubur asks again after ten minutes (G4, G7).
 
 **What it does with your answers.**
 - robots.txt answering 401 or 403: your whole host is off limits. The one exception: the person running it has read

@@ -44,6 +44,7 @@ HARD_CAP = 8_000_000
 ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB; this is exactly that
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
+CRAWL_DELAY_MAX_S = 600.0  # a robots.txt Crawl-delay longer than this refuses the host's requests (robots_crawl_delay): it is not waited out
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 HEADERS_AT = "ninshubur_headers_at"  # set on a response while someone watches: when its headers arrived
 DECODE_STEP = 65_536  # most bytes one gzip step may produce: a bomb is caught 64 KB past the cap, not 64 MB
@@ -543,10 +544,12 @@ class RobotsCache:
 
     @staticmethod
     def unreachable(status: int | None) -> bool:
-        """A network error or a 5xx answer: robots.txt could not be read (RFC 9309 2.3.1.4). Everything on the
-        host is disallowed until it can be, and it is asked again after ten minutes, not a day. A 3xx stored by an
-        older version (which read a redirect as "no rules") counts as unreadable too, so it is asked again soon."""
-        return status is None or status >= 500 or 300 <= status < 400
+        """A network error, a 5xx or a 429 answer: robots.txt could not be read (RFC 9309 2.3.1.4). Everything on the
+        host is disallowed until it can be, and it is asked again after ten minutes, not a day. A 429 is the host
+        asking for fewer requests, not a file that is missing, so it is not read as "no rules" like other 4xx answers
+        (Alex, 18 Dec 2026). A 3xx stored by an older version (which read a redirect as "no rules") counts as
+        unreadable too, so it is asked again soon."""
+        return status is None or status >= 500 or status == 429 or 300 <= status < 400
 
     def store(self, host: str, body: str, status: int | None, crawl_delay: float | None) -> None:
         if not self.persist:
@@ -1062,6 +1065,12 @@ class Fetcher:
         """robots.txt's verdict on one URL: (the refusal, or None to go ahead; the host's crawl delay). ``followed`` says
         the URL is a link found on a fetched page, not one the adapter planned itself."""
         refusal, crawl_delay, excepted = await self._robots_verdict(host, url, spec, src, followed=followed)
+        if refusal is None and crawl_delay is not None and crawl_delay > CRAWL_DELAY_MAX_S:
+            # Waiting it out would hold this host's slot, and the run, for that long (Alex, 18 Dec 2026: refuse instead).
+            refusal, excepted = Refusal(
+                "robots_crawl_delay", f"robots.txt on {host} asks for a Crawl-delay of {crawl_delay:g} s, more than the "
+                f"{CRAWL_DELAY_MAX_S:g} s Ninshubur waits between two requests; asked again when its robots.txt is next "
+                f"read, at most a day from its last read"), None
         if HUB.on:
             # A request let through by a reviewed exception says so in the live view: never a plain "allowed".
             passed = "; ".join(x for x in (excepted, f"crawl delay {crawl_delay:g} s" if crawl_delay else None) if x)

@@ -841,7 +841,7 @@ def _probe_plan(app: App, src: SourceConfig, adapter, plan, probe_hosts: set[str
     codes = [x.code for x in f.findings]
     test.update(status=f.status, size=len(f.body), tls_ok="cert_error" not in codes, off_host_redirect="off_host_redirect" in codes,
                 content_type=f.headers.get("content-type"),
-                robots_allowed=f.error not in ("refused:robots_disallow", "refused:robots_unreachable"),
+                robots_allowed=f.error not in ("refused:robots_disallow", "refused:robots_unreachable", "refused:robots_crawl_delay"),
                 unauthenticated=spec.needs_key_env is None, max_bytes=plan.max_bytes, error=f.error, codes=codes)
     robots = app.fetcher.robots.cached(host_of(plan.url))
     if (robots and robots["status"] in (401, 403) and robots["status"] == src.robots_reviewed_status
