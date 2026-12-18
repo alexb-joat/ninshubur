@@ -325,7 +325,7 @@ def test_unknown_host_in_transport_is_599(home, policy):
 
 
 @pytest.mark.parametrize("addr", ["127.0.0.1", "10.0.0.5", "192.168.1.9", "172.16.0.1", "169.254.169.254", "100.64.0.1", "::1", "fd00::1",
-                                  "::ffff:10.0.0.5", "0.0.0.0", "10.47.83.1", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+                                  "::ffff:10.0.0.5", "0.0.0.0", "10.255.255.254", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
                                   "64:ff9b::a9fe:a9fe", "64:ff9b:1::1", "2002:7f00:1::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2",
                                   "fec0::1", "::7f00:1", "192.0.0.8", "198.18.0.1", "fe80::1%eth0"])
 def test_private_addresses_are_never_contacted(home, policy, addr):
@@ -1121,3 +1121,13 @@ def test_the_refusal_says_what_a_person_may_do_on_a_star_group_and_nothing_where
     assert reason.startswith(f"robots.txt on {HOST} disallows /other; ")
     assert "read the site's terms" in reason and "robots_reviewed_paths" in reason and "robots_reviewed_terms_url" in reason
     assert "source t-src" in reason
+
+
+def test_the_denied_list_names_no_range_inside_a_private_one():
+    """10/8, 172.16/12 and 192.168/16 are refused as private addresses already. An entry inside one of them adds no
+    protection and puts one machine's own network into public code (one was there from 14 to 18 Dec)."""
+    import ipaddress
+
+    from ninshubur.fetch import DENIED_NETWORKS
+    private = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+    assert [str(n) for n in DENIED_NETWORKS if n.version == 4 and any(n.subnet_of(p) for p in private)] == []

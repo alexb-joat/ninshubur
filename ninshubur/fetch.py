@@ -149,7 +149,6 @@ DENIED_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "100.64.0.0/10",    # carrier-grade NAT
     "192.0.0.0/24",     # IETF protocol assignments
     "198.18.0.0/15",    # benchmarking
-    "10.47.83.0/24",    # this machine's WireGuard tunnel (inside 10/8 already; named so a change here is deliberate)
     "64:ff9b::/96",     # NAT64: a public-looking v6 address that a gateway turns into any v4 one, 127.0.0.1 included
     "64:ff9b:1::/48",   # local-use NAT64
     "2002::/16",        # 6to4: embeds a v4 address

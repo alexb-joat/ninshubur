@@ -22,7 +22,7 @@ from tests.conftest import NOW, Seen, make_transport, public_resolver
 
 HTML = {"Content-Type": "text/html; charset=utf-8"}
 NO_ROBOTS = {"status": 404, "body": ""}
-DENIED_ADDRESSES = ["127.0.0.1", "::1", "10.47.83.1", "169.254.169.254", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
+DENIED_ADDRESSES = ["127.0.0.1", "::1", "10.255.255.254", "169.254.169.254", "::ffff:127.0.0.1", "64:ff9b::7f00:1",
                     "192.168.1.1", "100.64.0.1", "fd00::1", "2002:7f00:1::1"]
 
 
@@ -75,7 +75,7 @@ def test_a_name_resolving_to_a_denied_address_is_never_contacted(home, policy, a
 @pytest.mark.parametrize("target", ["https://127.0.0.1/admin", "https://[::1]/", "https://169.254.169.254/latest/meta-data/",
                                     "https://[::ffff:127.0.0.1]/", "https://[64:ff9b::7f00:1]/", "https://2130706433/",
                                     "https://ex.example:22/", "https://ex.example:6379/",
-                                    "https://localhost:11434/api/tags", "http://10.47.83.1/"])
+                                    "https://localhost:11434/api/tags", "http://10.255.255.254/"])
 def test_a_redirect_to_an_internal_target_is_offered_never_followed_and_refused(home, policy, target):
     routes = {("site.example", "/robots.txt"): NO_ROBOTS,
               ("site.example", "/go"): {"status": 302, "body": "", "headers": {"Location": target}}}
