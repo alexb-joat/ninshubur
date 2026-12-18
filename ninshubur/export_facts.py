@@ -6,6 +6,7 @@ Every figure carries the page it was read from and the date it was fetched; a ro
 file for prices, status, retirement dates and effort levels. Rows that were tainted or held never get here."""
 from __future__ import annotations
 
+import copy
 import json
 import re
 import sqlite3
@@ -27,6 +28,7 @@ FIELD_SOURCES: dict[str, dict[str, list[str]]] = {
         "efforts": ["model-pages"], "defaultEffort": ["model-pages"], "name": ["model-pages", "chatgpt-models"],
     },
 }
+HANDMADE = Path(__file__).parent / "data" / "provider-facts-handmade.json"
 _FIELD_MAP = {  # facts field -> row key(s)
     "context": "context", "maxOutput": "max_output", "status": "status", "retiresAt": "retires_at",
     "efforts": "efforts", "defaultEffort": "default_effort", "name": "name",
@@ -123,6 +125,39 @@ def build_provider_facts(rows: list[dict], fetched_at: dict[tuple[str, str], flo
     }
 
 
+def add_handmade(facts: dict, handmade: dict) -> dict:
+    """Fill what the crawl can't read from facts read by hand (``data/provider-facts-handmade.json``).
+
+    A value is added only where the crawled model has none, and only to a model the crawl lists: the crawl
+    decides which models exist. A provider the crawl never reads comes in whole. Each copied figure cites a
+    source whose key ends in the day it was read (``release-notes@2026-10-14``), so its age stays visible."""
+    for prov, hm in handmade.get("providers", {}).items():
+        have = facts["providers"].get(prov)
+        if have is None:
+            if prov not in FIELD_SOURCES:
+                facts["providers"][prov] = copy.deepcopy(hm)
+            continue
+        cited: set[str] = set()
+        for key in ("effortLevels", "effortGuidance"):
+            if key in hm and key not in have:
+                have[key] = copy.deepcopy(hm[key])
+                cited.add(hm[key].get("source"))
+        for mkey, hmodel in hm.get("models", {}).items():
+            model = have["models"].get(mkey)
+            if model is None:
+                continue
+            for field, val in hmodel.items():
+                if field == "sources" or field in model:
+                    continue
+                model[field] = copy.deepcopy(val)
+                if ref := hmodel.get("sources", {}).get(field):
+                    model.setdefault("sources", {})[field] = ref
+                    cited.add(ref)
+        for ref in sorted(r for r in cited if r and r in hm.get("sources", {})):
+            have["sources"].setdefault(ref, hm["sources"][ref])
+    return facts
+
+
 def rows_from_db(conn: sqlite3.Connection) -> tuple[list[dict], dict[tuple[str, str], float]]:
     rows, fetched = [], {}
     cur = conn.execute("SELECT attrs, last_seen_at FROM items WHERE kind='market_model' AND tainted=0 AND held=0")
@@ -136,7 +171,8 @@ def rows_from_db(conn: sqlite3.Connection) -> tuple[list[dict], dict[tuple[str, 
 
 def export_provider_facts(conn: sqlite3.Connection, home: Path, now: float, out: Path | None = None) -> Path:
     rows, fetched = rows_from_db(conn)
-    facts = build_provider_facts(rows, fetched, now)
+    facts = add_handmade(build_provider_facts(rows, fetched, now), json.loads(HANDMADE.read_text(encoding="utf-8")))
+    facts["generatedBy"] += ", plus facts read by hand (each source keeps the day it was read)"
     path = out or (home / "feeds" / "provider-facts.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")

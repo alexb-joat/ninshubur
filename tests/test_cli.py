@@ -155,7 +155,8 @@ def test_export_provider_facts(cli, home):
     code, out = cli("export", "provider-facts")
     assert code == 0 and "provider-facts.json" in out
     data = json.loads((home / "feeds" / "provider-facts.json").read_text())
-    assert data["$schema"] == "provider-facts.v1" and data["providers"] == {}
+    assert data["$schema"] == "provider-facts.v1"
+    assert set(data["providers"]) == {"google"}  # nothing crawled yet: only the provider read by hand alone
 
 
 def test_crawled_text_reaches_the_terminal_without_control_sequences(cli, home):

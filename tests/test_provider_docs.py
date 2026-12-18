@@ -15,7 +15,7 @@ from ninshubur.adapters.provider_docs import (
     parse_openai_model_page,
 )
 from ninshubur.config import SourceConfig
-from ninshubur.export_facts import build_provider_facts, facts_key
+from ninshubur.export_facts import HANDMADE, add_handmade, build_provider_facts, facts_key
 from tests.conftest import NOW, load_sample
 
 
@@ -163,6 +163,52 @@ def test_export_merges_pages_into_provider_facts():
     assert o["openai/gpt-6.1-sol"]["defaultEffort"] == "medium"
     assert "openai/gpt-5.5" not in o  # only a retirement notice, no price page: waits for the model page
     json.dumps(facts)  # serialisable
+
+
+def _crawled() -> dict:
+    return {"providers": {"anthropic": {
+        "sources": {"pricing": {"url": "https://example.test/pricing", "fetched": "2026-12-18"}},
+        "models": {"anthropic/claude-opus-5.5": {"apiId": "claude-opus-5-5", "status": "active",
+                                                  "price": {"input": 5, "output": 25}, "sources": {"price": "pricing"}}}}}}
+
+
+def _handmade() -> dict:
+    return {"providers": {
+        "anthropic": {
+            "sources": {"release-notes@2026-10-14": {"url": "https://example.test/notes", "fetched": "2026-10-14"},
+                        "effort@2026-11-08": {"url": "https://example.test/effort", "fetched": "2026-11-08"}},
+            "effortLevels": {"ids": ["low", "high"], "source": "effort@2026-11-08"},
+            "models": {"anthropic/claude-opus-5.5": {"released": "2026-09-22", "status": "legacy",
+                                                      "sources": {"released": "release-notes@2026-10-14",
+                                                                  "status": "release-notes@2026-10-14"}},
+                       "anthropic/claude-opus-3": {"released": "2024-03-04", "sources": {}}}},
+        "google": {"sources": {"pricing@2026-10-14": {"url": "https://example.test/g", "fetched": "2026-10-14"}},
+                   "models": {"google/gemini-x": {"apiId": "gemini-x", "status": "active", "price": {"input": 2, "output": 10},
+                                                  "sources": {"price": "pricing@2026-10-14"}}}},
+        "openai": {"sources": {}, "models": {"openai/gpt-x": {"released": "2026-01-01", "sources": {}}}}}}
+
+
+def test_hand_read_facts_fill_gaps_but_never_override_the_crawl():
+    facts = add_handmade(_crawled(), _handmade())
+    a = facts["providers"]["anthropic"]
+    opus = a["models"]["anthropic/claude-opus-5.5"]
+    assert opus["status"] == "active" and "status" not in opus["sources"]
+    assert opus["released"] == "2026-09-22" and opus["sources"]["released"] == "release-notes@2026-10-14"
+    assert a["sources"]["release-notes@2026-10-14"]["fetched"] == "2026-10-14"  # a copied figure keeps the day it was read
+    assert a["sources"]["pricing"]["fetched"] == "2026-12-18"
+    assert a["effortLevels"]["source"] == "effort@2026-11-08" and "effort@2026-11-08" in a["sources"]
+    assert "anthropic/claude-opus-3" not in a["models"]  # the crawl decides which models exist
+    assert facts["providers"]["google"]["models"]["google/gemini-x"]["price"] == {"input": 2, "output": 10}
+    assert "openai" not in facts["providers"]  # a crawled provider the crawl found nothing for gets no half models
+
+
+def test_hand_read_facts_file_ships_with_dated_sources():
+    data = json.loads(HANDMADE.read_text(encoding="utf-8"))
+    for prov in data["providers"].values():
+        cited = {s for m in prov["models"].values() for s in m.get("sources", {}).values()}
+        cited |= {prov[k]["source"] for k in ("effortLevels", "effortGuidance") if k in prov}
+        assert cited <= set(prov["sources"])
+        assert all(k.endswith("@" + v["fetched"]) and v["url"].startswith("https://") for k, v in prov["sources"].items())
 
 
 def test_admission_probe_leaves_no_fetch_state(home, now):
