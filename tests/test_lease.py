@@ -132,10 +132,11 @@ def test_two_real_processes_never_hold_one_source(tmp_path):
             "print(won, bad, flush=True)\n")
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     path = lease_path(tmp_path)
-    procs = [subprocess.Popen([sys.executable, "-c", code, str(path), str(marker), str(i)], stdout=subprocess.PIPE, text=True,
-                              env=env, cwd=ROOT) for i in (1, 2)]
-    results = [p.communicate(timeout=120)[0].split() for p in procs]
-    assert all(p.returncode == 0 for p in procs), results
+    procs = [subprocess.Popen([sys.executable, "-c", code, str(path), str(marker), str(i)], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, env=env, cwd=ROOT) for i in (1, 2)]
+    ended = [p.communicate(timeout=120) for p in procs]
+    results = [out.split() for out, _ in ended]
+    assert all(p.returncode == 0 for p in procs), [(p.returncode, out, err[-600:]) for p, (out, err) in zip(procs, ended, strict=True)]
     won = sum(int(r[0]) for r in results)
     assert sum(int(r[1]) for r in results) == 0, "two processes held the name at one moment"
     assert won >= 10, "the processes did claim it (otherwise the test proves nothing)"
