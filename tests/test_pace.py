@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -119,9 +120,35 @@ def test_an_unusable_file_keeps_the_own_pace_and_says_so_once(tmp_path):
 def test_a_booking_from_before_the_clock_went_back_is_ignored(tmp_path):
     clock = Clock()
     a = SharedPace(tmp_path / "pace.db", clock.now)
-    a.claim("x.example", 1.0, clock.t + FUTURE_MAX_S + 500)  # booked with a clock that was then set back
+    clock.t += FUTURE_MAX_S + 500
+    a.claim("x.example", 1.0, clock.t)  # booked with a clock that was then set back
+    clock.t -= FUTURE_MAX_S + 500
     b = SharedPace(tmp_path / "pace.db", clock.now)
     assert b.claim("x.example", 1.0, clock.t) == clock.t
+
+
+def test_a_booking_made_now_for_later_is_kept_however_far_ahead(tmp_path):
+    clock = Clock()
+    a = SharedPace(tmp_path / "pace.db", clock.now)
+    a.claim("x.example", 1.0, clock.t + FUTURE_MAX_S + 500)  # a long wait asked for now, on a clock that stayed put
+    b = SharedPace(tmp_path / "pace.db", clock.now)
+    assert b.claim("x.example", 1.0, clock.t) == clock.t + FUTURE_MAX_S + 501
+
+
+def test_a_pace_file_from_before_the_booking_time_was_kept_is_read_and_upgraded(tmp_path):
+    clock = Clock()
+    path = tmp_path / "pace.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL)")
+    old.execute("INSERT INTO pace VALUES ('x.example', ?), ('y.example', ?)", (clock.t + 10, clock.t + FUTURE_MAX_S + 500))
+    old.commit()
+    old.close()
+    book = SharedPace(path, clock.now)
+    assert book.claim("x.example", 5.0, clock.t) == clock.t + 15  # an old row near enough ahead still counts
+    assert book.claim("y.example", 5.0, clock.t) == clock.t  # an old row too far ahead is read as before: a set-back clock
+    assert book.error is None
+    cols = [r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(pace)")]
+    assert cols == ["host", "last_at", "made_at"]
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX file modes")

@@ -73,6 +73,9 @@ _ROWS = (
        "three probes got no answer: the site was down, or this machine could not reach it (a failed lookup, a robots.txt that did not answer). "
        "It is reopened after 1, 3, then 7 days, only when the cause was a transport fault; a refusal (robots disallow, a denied address) never is.",
        (DAY, 3 * DAY, 7 * DAY), 3),
+    _s("robots_crawl_delay", "fetch",
+       "robots.txt asks for a Crawl-delay over 600 s, more than Ninshubur waits between two requests: the site's own answer, "
+       "like a Disallow, so each request is refused and a site the explorer stopped for it is not reopened by itself."),
     _s("resume_cap", "stopcodes", "a site was reopened up to its cap and stopped again for the same reason: Alex decides."),
     _s("ssrf_connect", "explorer/gate", "a site's name resolved to a private or reserved address at connect time."),
     _s("ssrf_redirect", "explorer/gate", "a redirect pointed at a private address or a port other than 443."),
