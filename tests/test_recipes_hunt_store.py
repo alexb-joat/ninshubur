@@ -101,12 +101,12 @@ def test_one_bad_file_never_hides_the_good_ones(home, r1):
     os.symlink(home / "elsewhere", d / "dangling.json")
     (d / "bom.json").write_bytes(b"\xef\xbb\xbf" + recipes.render(r1))
     (d / "mismatch.json").write_bytes(recipes.render(r1))
-    fifo = d / "pipe.json"
-    os.mkfifo(fifo)
+    if hasattr(os, "mkfifo"):  # named pipes are a POSIX notion
+        os.mkfifo(d / "pipe.json")
     good, bad = recipes.scan(home)
     assert [r.id for r in good] == [r1.id]
     assert {"big.json", "latin.json", "UPPER.json", ".json", "dir.json", "link.json", "dangling.json", "bom.json", "mismatch.json",
-            "pipe.json"} <= set(bad)
+            *(["pipe.json"] if hasattr(os, "mkfifo") else [])} <= set(bad)
     assert recipes.current(home, r1.order, r1.site, r1.shape) == r1
 
 

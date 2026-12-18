@@ -477,11 +477,13 @@ def _append_line(path: Path, rec: dict) -> None:
     """Append one audit line. A file whose last line was cut off (no newline) gets one first, so the new line stands alone."""
     path.parent.mkdir(parents=True, exist_ok=True)
     line = (json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)  # binary: Windows adds no \r
     try:
         size = os.fstat(fd).st_size
-        if size and os.pread(fd, 1, size - 1) != b"\n":
-            line = b"\n" + line
+        if size:
+            os.lseek(fd, size - 1, os.SEEK_SET)  # not os.pread, which Windows lacks; the append still lands at the end
+            if os.read(fd, 1) != b"\n":
+                line = b"\n" + line
         os.write(fd, line)
     finally:
         os.close(fd)

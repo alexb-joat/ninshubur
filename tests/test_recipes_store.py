@@ -56,7 +56,7 @@ def setup(home: Path, tmp_path: Path) -> tuple[Path, Path]:
 
 
 def files(home: Path) -> dict[str, bytes]:
-    return {str(p.relative_to(home)): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()}
+    return {p.relative_to(home).as_posix(): p.read_bytes() for p in sorted(home.rglob("*")) if p.is_file()}
 
 
 def bump(f: Path, version: int) -> None:
@@ -268,3 +268,15 @@ def test_the_store_is_parsed_once_until_a_file_in_it_changes(setup, run, monkeyp
     p = home / "recipes" / "harlow-open-calls.json"
     p.write_text(p.read_text().replace('"version": 2', '"version": 12'))  # by hand
     assert recipes.current(home, "grant-calls", "harlow.example", "/").version == 12
+
+
+def test_audit_lines_are_appended_where_the_system_has_no_pread(tmp_path, monkeypatch):
+    """Windows has no ``os.pread``: the look at the file's last byte must not need it, or no second change is ever logged there."""
+    monkeypatch.delattr(os, "pread", raising=False)
+    p = tmp_path / "logs" / "recipes.jsonl"
+    recipes._append_line(p, {"n": 1})
+    recipes._append_line(p, {"n": 2})
+    with open(p, "ab") as f:
+        f.write(b'{"n":')  # a line cut off by a kill
+    recipes._append_line(p, {"n": 3})
+    assert p.read_bytes() == b'{"n":1}\n{"n":2}\n{"n":\n{"n":3}\n'

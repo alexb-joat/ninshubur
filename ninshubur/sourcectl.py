@@ -109,6 +109,6 @@ def toggle(cfg_path: Path | None, ingestor, name: str, enable: bool) -> str:
     if not same:
         raise SourceError(f"cannot change {name!r} without altering something else in config.yaml; nothing was written")
     if new != text:
-        write_private(Path(cfg_path), new)
+        write_private(Path(cfg_path), new, newline="")  # the file's own line endings, on Windows too
     ingestor.set_enabled(name, enable, f"{verb}d by operator")
     return f"{name} {verb}d" + held_note(name, verb, ingestor.source(name))

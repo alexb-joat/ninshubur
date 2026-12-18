@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import copy
+import os
 import re
 import stat
 
@@ -168,6 +169,7 @@ def test_the_row_is_changed_after_the_file(tmp_path):
     assert ing.calls == [("beta", False, "disabled by operator")]
 
 
+@pytest.mark.skipif(os.name != "posix", reason="file modes are a POSIX notion")
 def test_the_file_is_written_private(tmp_path):
     p, _ = make(tmp_path)
     toggle(p, FakeIngestor(), "beta", False)
