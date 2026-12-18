@@ -678,7 +678,11 @@ day and stopped after three tries (`probe_tries`), so it can't hold up the queue
 **Offline.** A laptop's timer fires the moment it wakes, often before the network is back. When a request gets no
 answer, `explore run` first asks whether this machine is online (a fixed host of an enabled source resolves and has a
 route; nothing is sent). If not, the cycle ends there: nothing is counted against any site, the queue stays as it
-was, the log gets an `offline` line and the exit code is 0.
+was, the log gets an `offline` line and the exit code is 0. Before its cycle, `explore run` asks the same question once: when
+the machine is offline at the start (a laptop's timer fires the missed run as it wakes, before Wi-Fi is back), it asks
+again every 10 seconds for up to `--network-wait SECONDS` (default 120; 0: no wait) and starts the cycle as soon as the
+network is there, with an `online` line and the seconds waited in the log. Nothing is sent while it waits. Still offline
+after the wait, the cycle runs and ends as described above.
 
 **A page that hits a bug.** An exception the cycle doesn't expect, at any step of one page (probe, fetch, parse,
 record, ladder, follow, hand-off), ends that page only; the rest of the batch goes on. The page leaves the queue with

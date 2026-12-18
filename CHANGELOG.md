@@ -69,6 +69,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur explore run` waits up to two minutes for the network when the machine is offline at its start, asking every 10 seconds and sending nothing, then reads as usual. A laptop's timer fires the missed run as the machine wakes, before Wi-Fi is back, so the run ended offline and the hour's pages were lost: 10 of 115 runs over 11 to 18 Dec, each with the network back 5 to 99 seconds after the halt. `--network-wait SECONDS` changes the wait and 0 turns it off.
 - The pace shared by every process on one data folder keeps a queue of bookings for a long gap: a booking that lay more than an hour ahead was read as left by a clock that went back and dropped, so the next process went at once. A booking now keeps the time it was made, and only one made ahead of the clock is dropped. A `pace.db` from an older version gets the new column on first use.
 - A robots.txt line now ends only at LF, CRLF or a lone CR. A comment line holding a form feed, U+2028 or a similar character went on as a live rule after it, so `# note<FF>Allow: /private` let Ninshubur fetch a path the file disallows.
 - A `Retry-After` given as an HTTP date is waited for as long as it asks; it was read as 60 seconds. `Retry-After: nan` counts as 60 seconds instead of being stored.

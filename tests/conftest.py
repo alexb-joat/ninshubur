@@ -49,6 +49,13 @@ def now() -> float:
     return NOW
 
 
+@pytest.fixture(autouse=True)
+def _no_network_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`explore run` waits up to two minutes for the network when the machine is offline at its start. A test run must
+    neither ask the real network nor sleep, so the default is no wait; tests/test_explorer_network_wait.py turns it on."""
+    monkeypatch.setattr("ninshubur.explorer.cli.NETWORK_WAIT_S", 0.0)
+
+
 @pytest.fixture
 def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     h = tmp_path / "home"
