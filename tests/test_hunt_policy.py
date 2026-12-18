@@ -117,6 +117,25 @@ def test_these_addresses_are_public(addr):
     assert is_public_address(addr) is True
 
 
+def test_addresses_are_judged_the_same_under_an_older_address_table(monkeypatch):
+    """Python 3.11.9 (the macOS CI job of 18 Dec 2026) calls every v4-mapped address private and does not know the
+    documentation range 3fff::/20, where 3.11.18 judges a mapped address by its v4 form and knows the range. The older
+    answers are put back here, so the check is run against them on any Python."""
+    import ipaddress
+    real = ipaddress.IPv6Address.is_private.fget
+
+    def older(self):
+        if self in ipaddress.ip_network("::ffff:0:0/96"):
+            return True
+        if self in ipaddress.ip_network("3fff::/20"):
+            return False
+        return real(self)
+
+    monkeypatch.setattr(ipaddress.IPv6Address, "is_private", property(older))
+    assert is_public_address("::ffff:8.8.8.8") is True
+    assert [is_public_address(a) for a in ("::ffff:10.0.0.1", "::ffff:127.0.0.1", "::ffff:100.64.0.1", "3fff::1", "3fff:fff::1")] == [False] * 5
+
+
 # --- redirects ---------------------------------------------------------------------------------------------------
 def _redirect(to: str, status: int = 302):
     return {"status": status, "headers": {"Location": to}, "body": ""}

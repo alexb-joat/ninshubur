@@ -155,6 +155,7 @@ DENIED_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "2001::/32",        # Teredo: embeds a v4 address
     "fec0::/10",        # site-local (deprecated, still routed on some networks)
     "::/96",            # v4-compatible (deprecated)
+    "3fff::/20",        # documentation (RFC 9637); Python 3.11.9's address tables don't list it
 ))
 
 
@@ -163,11 +164,11 @@ def is_public_address(addr: str) -> bool:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return is_public_address(str(ip.ipv4_mapped))  # by its v4 form: Python 3.11.9 calls every mapped address private
     if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
         return False
     if any(ip.version == n.version and ip in n for n in DENIED_NETWORKS):
-        return False
-    if isinstance(ip, ipaddress.IPv6Address) and (ip.ipv4_mapped is not None and not is_public_address(str(ip.ipv4_mapped))):
         return False
     return True
 
