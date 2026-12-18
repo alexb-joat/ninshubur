@@ -32,6 +32,7 @@ PATH = "/about/careers/applications/jobs/results/"
 MAX_BYTES = 4_000_000
 _BLOCK = "AF_initDataCallback({key: 'ds:1', hash: '"
 _HEAD = re.compile(r"[0-9A-Za-z_-]{1,16}', data:")
+TOO_DEEP = "the ds:1 data is nested deeper than the parser reads"
 
 
 def rows_of(page: str) -> tuple[list[dict] | None, str]:
@@ -44,7 +45,9 @@ def rows_of(page: str) -> tuple[list[dict] | None, str]:
         return None, "the ds:1 block does not start the way it did"
     try:
         data, _ = json.JSONDecoder().raw_decode(page, head.end())
-    except (ValueError, RecursionError):
+    except RecursionError:  # where the parser gives up depends on the Python: near 1,000 levels on 3.11, past 50,000 on 3.14
+        return None, TOO_DEEP
+    except ValueError:
         return None, "the ds:1 data is not JSON"
     if not isinstance(data, list) or not data or not isinstance(data[0], list):
         return None, "the ds:1 data has no list of rows first"
@@ -96,7 +99,7 @@ class GoogleCareers:
         rows, why = rows_of(page)
         if rows is None:
             proj = Projection()
-            proj.findings.append(Finding("high", "structure_changed", why))
+            proj.findings.append(Finding("high", "depth_exceeded" if why == TOO_DEEP else "structure_changed", why))
             return ParseResult(projection=proj)
         proj = project(rows, get_schema(self.spec.schema), now, allowlisted_hosts=(HOST,))
         if rows and not proj.rows and proj.dropped_rows == len(rows) and not proj.findings:

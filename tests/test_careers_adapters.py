@@ -378,13 +378,15 @@ def test_google_careers_turns_its_fixture_into_hiring_items():
     (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:[[]], sideChannel: {}});" * 2 + b"</script>", "two blocks"),
     (b"\xff\xfe not utf-8", "bytes that are not text"),
     (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:" + b"[" * 5000 + b"]" * 5000 + b", sideChannel: {}});</script>", "nested too deep"),
+    (b"<script>AF_initDataCallback({key: 'ds:1', hash: '2', data:" + b"[" * 200_000 + b"]" * 200_000 + b", sideChannel: {}});</script>",
+     "nested too deep for the parser"),  # every Python gives up somewhere: 3.11 near 1,000 levels, 3.14 past 50,000
 ])
 def test_google_careers_a_missing_or_malformed_block_is_a_structure_finding_and_no_items(page, why):
     a = get_adapter("google_careers")
     (plan,) = a.plan(gg_src(), {}, NOW)
     res = a.parse(gg_src(), html_fetched(plan, page), NOW)
     assert res.items == [] and [f.code for f in res.findings] in (["structure_changed"], ["depth_exceeded"]), why
-    assert (why == "nested too deep") == bool(res.findings and res.findings[0].code == "depth_exceeded")
+    assert why.startswith("nested too deep") == bool(res.findings and res.findings[0].code == "depth_exceeded")
 
 
 def test_google_careers_no_plan_url_carries_a_page_parameter():
