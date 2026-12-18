@@ -215,6 +215,7 @@ def test_recipe_files_are_read_only_as_regular_files(setup, run, tmp_path):
     assert recipes.current(home, "grant-calls", "harlow.example", "/") is None
 
 
+@needs_bwrap
 def test_the_bench_recipes_import_against_the_bench_orders(home, run, real_sandbox):
     (home / "orders").mkdir(parents=True, exist_ok=True)
     for name in ("grant-calls", "papers"):
