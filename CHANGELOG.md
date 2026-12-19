@@ -42,6 +42,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Changed
 
+- The explorer reads up to 20 pages a run, up from 10: `explore run`'s default and the hourly timer's `--limit` (set `NINSHUBUR_EXPLORE_LIMIT` before `deploy/linux/install-explorer.sh` to choose another). An order may now ask for up to 480 pages a day, and `score` and the order forecast count 20 pages a run. Rerun the install script to move an installed timer.
 - Renamed: the provider-facts export is now `ninshubur export provider-facts`. A script that still uses the export's old name stops with an error that lists the export names.
 - A robots.txt `Crawl-delay` longer than 600 s refuses the host's requests (`refused:robots_crawl_delay`, a new row in the stop table) instead of being waited out, which held the host and the run for as long as the site asked, a day or more. Up to 600 s it is waited out as before. The host is asked again when its robots.txt is next read, at most a day later.
 - A robots.txt that answers 429 makes the host off limits and is asked again after ten minutes, as a 5xx does; it was read as "no rules" and kept for a day.

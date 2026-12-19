@@ -163,7 +163,7 @@ def test_a_running_order_is_edited_only_with_yes(home, run):
 
 
 @pytest.mark.parametrize("argv, words", [
-    (["much.pages_per_day=100000"], "much.pages_per_day must be a whole number from 1 to 240"),
+    (["much.pages_per_day=100000"], "much.pages_per_day must be a whole number from 1 to 480"),
     (["much.nothing=1"], None),
     (["id=other"], "id cannot be edited"),
     (["state=running"], "state cannot be edited"),

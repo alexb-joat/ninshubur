@@ -159,15 +159,15 @@ def test_recipes_takes_on_or_off_and_a_bare_off_is_still_off():
     assert parse(COURSES.replace("recipes: off", "recipes: on")).how["recipes"] == "on"  # and a bare on as true: on
 
 
-@pytest.mark.parametrize("n", [0, -5, 241, 10_000, 40.5, True, "40", None])
+@pytest.mark.parametrize("n", [0, -5, 481, 10_000, 40.5, True, "40", None])
 def test_pages_per_day_stays_inside_the_explorers_ceiling(n):
     assert refusal(lambda d: d["much"].update(pages_per_day=n)) == (
-        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), "
+        "much.pages_per_day must be a whole number from 1 to 480 (the explorer reads at most 20 pages a run, once an hour), "
         f"got {n!r}")
 
 
 def test_pages_per_day_of_one_and_of_the_ceiling_pass_and_the_ceiling_is_the_explorers_own():
-    for n in (1, 240):
+    for n in (1, 480):
         d = data()
         d["much"]["pages_per_day"] = n
         assert parse(dump(d)).much["pages_per_day"] == n
@@ -277,7 +277,7 @@ def test_title_and_question_are_required_text():
 
 def test_much_must_be_there():
     assert refusal(lambda d: d.pop("much")) == (
-        "much.pages_per_day must be a whole number from 1 to 240 (the explorer reads at most 10 pages a run, once an hour), got None")
+        "much.pages_per_day must be a whole number from 1 to 480 (the explorer reads at most 20 pages a run, once an hour), got None")
 
 
 # --- the file itself ------------------------------------------------------------------------------------------------
@@ -365,7 +365,7 @@ def test_a_big_file_is_never_read(tmp_path):
 
 def test_load_all_lists_the_good_and_names_the_refused_without_hiding_the_good(tmp_path):
     put(tmp_path, "courses-ml", COURSES)
-    put(tmp_path, "broken-one", COURSES.replace("id: courses-ml", "id: broken-one").replace("40", "400"))
+    put(tmp_path, "broken-one", COURSES.replace("id: courses-ml", "id: broken-one").replace("40", "4000"))
     put(tmp_path, "wrong-name", COURSES)
     good, bad = orders.load_all(tmp_path)
     assert [o.id for o in good] == ["courses-ml"]

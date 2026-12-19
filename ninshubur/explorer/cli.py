@@ -627,7 +627,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     ck = xs.add_parser("check", help="prove the parser sandbox has no home, network or secrets (with a control)")
     ck.set_defaults(fn=cmd_check, main_db=False)
     rn = xs.add_parser("run", help="one cycle: probe, fetch, parse in the sandbox, follow links, move sites on the ladder")
-    rn.add_argument("--limit", type=int, default=10, help="pages at most, one per site (default 10)")
+    rn.add_argument("--limit", type=int, default=20, help="pages at most, one per site (default 20)")
     rn.add_argument("--network-wait", type=float, default=None, metavar="SECONDS",
                     help="when this machine is offline at the start, wait up to this long for the network before the cycle "
                          f"(default {NETWORK_WAIT_S:g}; 0: do not wait; nothing is sent while waiting)")

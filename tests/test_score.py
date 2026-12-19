@@ -218,7 +218,7 @@ def test_each_refusal_code_is_its_own_cause(tmp_path):
 
 
 def test_a_run_whose_requests_failed_is_counted_once(tmp_path):
-    # hourly beats; the 08:00 run made 10 requests that all timed out, then beat cycle_error; the 09:00 run beat
+    # hourly beats (a run lost before any request costs PAGES_PER_RUN = 20 pages); the 08:00 run made 10 requests that all timed out, then beat cycle_error; the 09:00 run beat
     # tripwire before any request
     for h in range(6, 12):
         why = {8: "cycle_error", 9: "tripwire"}.get(h, "")
@@ -226,7 +226,7 @@ def test_a_run_whose_requests_failed_is_counted_once(tmp_path):
     _fetches(tmp_path, [(at(0, 7.5 + i * 0.01), "ConnectTimeout") for i in range(10)])
     rep = score.losses(tmp_path, at(0, 11.5), 1)
     cost = {e["cause"]: e["cost"] for e in rep["causes"]}
-    assert cost == {"ConnectTimeout": 10, "tripwire": 10, "cycle_error": 0}
+    assert cost == {"ConnectTimeout": 10, "tripwire": 20, "cycle_error": 0}
     line = next(x for x in score.loss_lines(rep) if "cycle_error" in x)
     assert "1 after requests, counted as requests" in line
 
@@ -335,8 +335,8 @@ def _stop_site(home, site, reason, dropped, at_ts):
 
 
 def test_the_losses_are_ranked_by_what_they_cost_in_pages(home):
-    # 84 requests to the page cap + 40 URLs dropped with a stopped site = 124; 10 timeouts + 3 probe stops of 10 pages = 40;
-    # a tripwire that lost 5 runs = 50; the order is the arithmetic, not the share
+    # 84 requests to the page cap + 40 URLs dropped with a stopped site = 124; 10 timeouts + 3 probe stops of 20 pages = 70;
+    # a tripwire that lost 5 runs = 100; the order is the arithmetic, not the share
     _stop_site(home, "capped.example", "body_too_large: a page was bigger than the cap", 40, at(2))
     now = at(7, 9.5)
     for i in range(28):  # hourly from 06:00 on day 6: five tripwire refusals, three probe stops, then work, no gap between
@@ -344,7 +344,7 @@ def test_the_losses_are_ranked_by_what_they_cost_in_pages(home):
         heartbeat.beat(home, "explorer", now=at(6, 6 + i), due=True, worked=not why, why=why, period_s=3600)
     rep = score.losses(home, now, 8)
     assert [(e["cause"], e["cost"]) for e in rep["causes"]] == [
-        ("body_too_large", 124), ("tripwire", 50), ("probe_no_answer", 30), ("ConnectTimeout", 10)]
+        ("body_too_large", 124), ("tripwire", 100), ("probe_no_answer", 60), ("ConnectTimeout", 10)]
     top = rep["causes"][0]
     assert (top["requests_lost"], top["requests"], top["urls_held"], top["sites_held"]) == (84, 464, 40, 1)
     assert top["lo"] == pytest.approx(0.1487, abs=5e-4) and top["hi"] == pytest.approx(0.2186, abs=5e-4)

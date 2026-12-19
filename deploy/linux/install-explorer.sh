@@ -15,7 +15,7 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 HOME_DIR="${NINSHUBUR_HOME:-$HOME/.ninshubur}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PY="${NINSHUBUR_PYTHON:-$ROOT/.venv/bin/python}"
-LIMIT="${NINSHUBUR_EXPLORE_LIMIT:-10}"
+LIMIT="${NINSHUBUR_EXPLORE_LIMIT:-20}"
 
 service() {
   cat <<EOF
