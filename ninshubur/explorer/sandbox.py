@@ -42,8 +42,8 @@ except ImportError:  # Windows has no such module; ``unavailable()`` refuses the
 
 from .. import detectors
 from ..policy import check_url
-from ..schemas import sanitize_str
-from .caps import RECORD_CAPS
+from ..schemas import parse_when, sanitize_str
+from .caps import OPTIONAL_KEYS, RECORD_CAPS
 from .frontier import to_https
 
 INSIDE = "/opt/ninshubur"
@@ -51,7 +51,7 @@ BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
         "from ninshubur.explorer.extract import sandbox_main; sandbox_main()")
 # Set by bwrap (PWD) and by Python's locale coercion (LC_CTYPE, PEP 538); everything else is cleared.
 HARMLESS_ENV = frozenset({"PWD", "LC_CTYPE"})
-RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})
+RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})  # and, when the page states one, "published"
 TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
 # What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
 # are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
@@ -357,10 +357,11 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False, recipe: b
     if not isinstance(o["records"], list) or len(o["records"]) > 50:
         raise SandboxError("parser_output_invalid", "records is not a list of at most 50")
     for r in o["records"]:
-        if not isinstance(r, dict) or set(r) != RECORD_KEYS or r["type"] not in ("event", "hiring"):
+        if not isinstance(r, dict) or set(r) - OPTIONAL_KEYS != RECORD_KEYS or r["type"] not in ("event", "hiring"):
             raise SandboxError("parser_output_invalid", "a record has unexpected keys or type")
         for k, cap in RECORD_CAPS.items():
-            _str(r[k], cap, f"record {k}")
+            if k in r:
+                _str(r[k], cap, f"record {k}")
     if mapped:
         _check_mapped(o["mapped"])
         if not isinstance(o["mapped_notes"], list) or len(o["mapped_notes"]) > MAPPED_CHECK["notes"]:
@@ -473,6 +474,8 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     if taint != "high":
         for r in o["records"]:
             clean = {k: (sanitize_str(v, RECORD_CAPS.get(k, 200)) or "") for k, v in r.items()}
+            if "published" in clean and parse_when(clean["published"]) is None:
+                del clean["published"]  # a date that does not parse is no date: the field is optional and never guessed
             if clean["name"]:
                 clean["url"] = record_url(clean["url"]) if clean["url"] else ""
                 records.append(clean)

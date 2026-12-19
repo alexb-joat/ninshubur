@@ -9,4 +9,7 @@ Plain constants that import nothing: ``extract.py`` loads this module inside the
 here changes all three at once; ``tests/test_explorer_record_caps.py`` pins today's numbers so that is deliberate.
 """
 
-RECORD_CAPS = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160}
+RECORD_CAPS = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160, "published": 40}
+# The keys a record may leave out: ``published`` (the date the page states it was published) is there only when the page
+# says one, so a record without it is exactly what it was before the field existed.
+OPTIONAL_KEYS = frozenset({"published"})
