@@ -43,6 +43,7 @@ def test_the_timer_the_cli_the_quotas_and_the_score_agree_on_20_pages_a_run(tmp_
     """One number: what the hourly timer asks for, `explore run`'s default, the order quota's ceiling and the score's
     page budget all read 20 pages a run (Alex, 19 Dec 2026: raised from 10)."""
     import argparse
+
     from ninshubur import orders, score
     from ninshubur.explorer import cli
     p = argparse.ArgumentParser()

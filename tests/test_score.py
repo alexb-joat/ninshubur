@@ -218,7 +218,7 @@ def test_each_refusal_code_is_its_own_cause(tmp_path):
 
 
 def test_a_run_whose_requests_failed_is_counted_once(tmp_path):
-    # hourly beats (a run lost before any request costs PAGES_PER_RUN = 20 pages); the 08:00 run made 10 requests that all timed out, then beat cycle_error; the 09:00 run beat
+    # hourly beats (a run lost before any request costs 20 pages); the 08:00 run made 10 requests that all timed out, then beat cycle_error; the 09:00 run beat
     # tripwire before any request
     for h in range(6, 12):
         why = {8: "cycle_error", 9: "tripwire"}.get(h, "")
