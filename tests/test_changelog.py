@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """CHANGELOG.md in its released form: Keep a Changelog layout, one `## Unreleased` section on top, then one dated heading per
 release (`## 0.2.0 - 2026-11-26`), newest first, the newest being the version the package declares. Each section uses the
-four sub-headings in order, each once and none empty. Every `ninshubur <command>` a bullet names is a command the parser
-has, so the file cannot describe a command ahead of its code. Commit hashes and branch names stay out of the file."""
+four sub-headings in order, each once and none empty; a release may open with one grade line (`Patch: adds ...`).
+Every `ninshubur <command>` a bullet names is a command the parser has, so the file cannot describe a command ahead
+of its code. Commit hashes and branch names stay out of the file."""
 from __future__ import annotations
 
 import datetime
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TEXT = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 ALLOWED = ["Added", "Changed", "Fixed", "Security"]
 RELEASE = re.compile(r"^## (\d+)\.(\d+)\.(\d+) - (\d{4}-\d{2}-\d{2})$")
+GRADE_LINE = re.compile(r"^(Major|Minor|Patch)(?: \(milestone: [^)]+\))?: \S")
 DATE_LIKE = [
     r"\b\d{4}-\d{2}-\d{2}\b", r"\b\d{1,2}/\d{1,2}/\d{2,4}\b", r"\b\d{1,2}\.\d{1,2}\.\d{2,4}\b",
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:st|nd|rd|th)?,? \d{4}\b",
@@ -91,8 +93,11 @@ def test_each_bullet_is_one_plain_line_and_commit_hashes_stay_out():
         assert len(b) > 20 and b.rstrip().endswith((".", ")")), b[:60]
         for word in re.findall(r"\b[0-9a-f]{7,40}\b", b):
             assert not (re.search(r"\d", word) and re.search(r"[a-f]", word)), f"looks like a commit hash: {word}"
-    for _, body in sections():
-        assert [x for x in body.splitlines() if x.strip() and not x.startswith(("- ", "#"))] == []
+    for i, (_, body) in enumerate(sections()):
+        prose = [x for x in body.splitlines() if x.strip() and not x.startswith(("- ", "#"))]
+        if i > 0 and prose and GRADE_LINE.match(prose[0]) and body.lstrip().startswith(prose[0]):
+            prose = prose[1:]                                     # a release may open with its grade line (RELEASING.md)
+        assert prose == []
 
 
 def test_every_command_a_bullet_names_exists_and_no_branch_name_is_in_the_file():
