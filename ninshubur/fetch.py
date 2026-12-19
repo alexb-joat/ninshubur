@@ -715,6 +715,11 @@ class LookLedger:
         return max((at for at, s, _ in self.entries if s == source), default=None)
 
 
+# check_url's codes for a URL that is only badly formed: on a same-host redirect they make a refused request, not an
+# integrity finding (every other code is about where the URL points, and stays one).
+MALFORMED_URL_CODES = frozenset({"url_empty", "url_too_long", "url_control_chars", "url_unparseable"})
+
+
 class Fetcher:
     offline = False  # True only on a replay fetcher (__main__.use_replay): it serves local files and opens no connection
 
@@ -905,7 +910,18 @@ class Fetcher:
                 hops += 1
                 loc = resp.headers.get("location", "")
                 target = urljoin(url, loc)
-                if hops > self.max_hops or check_url(target) or not same_site(host_of(target), host):
+                bad_url = check_url(target)
+                if bad_url in MALFORMED_URL_CODES and hops <= self.max_hops and same_site(host_of(target), host):
+                    # The site's own page points at a malformed URL on its own host (a Location with raw '<' and '>' from
+                    # its own bug): a refused request, as robots.txt refuses one, not an integrity finding that would
+                    # quarantine the source as if it had sent us off its host. A downgrade to http, a userinfo part, an
+                    # IP literal and the like still are integrity findings below.
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target[:300],
+                                           "code": bad_url, "reason": "redirect to a URL the rules refuse",
+                                           **({"look": True} if self.look else {})})
+                    result.error = f"refused:{bad_url}"
+                    break
+                if hops > self.max_hops or bad_url or not same_site(host_of(target), host):
                     result.findings.append(detectors.Finding("integrity", "off_host_redirect", host_of(target) or loc[:60]))
                     break
                 if host_of(target) != host:  # www. <-> apex twin: re-check the gate for the twin, then continue there
