@@ -3,8 +3,6 @@
 """A redirect to a page on the same host that the URL rules refuse is not an off-host redirect."""
 from __future__ import annotations
 
-import pytest
-
 from ninshubur.adapters.base import FetchPlan
 from tests.test_fetch import HOST, SPEC, SRC, make, run
 
