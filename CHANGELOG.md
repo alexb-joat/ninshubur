@@ -6,6 +6,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ## Unreleased
 
+## 0.3.2 - 2026-12-19
+
+Patch: adds `ninshubur score`, `health` and `bench`, orders and their tab, recipes for pages without structured data, careers-site adapters and gold sets; fixes 40 problems; makes the rule that a source is fetched only after it was admitted hold for sources written into `config.yaml` by hand (run `ninshubur sources test --all` once after upgrading); and renames one export, the one break this patch carries (under Changed).
+
 ### Added
 
 - The Linux daemon has a watchdog: after 20 ticks in a row that lost their cycle (failed or stalled, not offline), or once it hangs, systemd kills it and starts it again, and the journal gets where it was stuck. Rerun `deploy/linux/install.sh` to add it to an installed unit (docs/USAGE.md, section 8e).
@@ -45,7 +49,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Changed
 
 - The explorer reads up to 20 pages a run, up from 10: `explore run`'s default and the hourly timer's `--limit` (set `NINSHUBUR_EXPLORE_LIMIT` before `deploy/linux/install-explorer.sh` to choose another). An order may now ask for up to 480 pages a day, and `score` and the order forecast count 20 pages a run. Rerun the install script to move an installed timer.
-- Renamed: the provider-facts export is now `ninshubur export provider-facts`. A script that still uses the export's old name stops with an error that lists the export names.
+- Renamed: the provider-facts export is now `ninshubur export provider-facts`. A script that still uses the export's old name stops with an error that lists the export names. This is the one break in this patch: a script pinned to 0.3.x that uses the old name (`euboulia-facts`) stops there. It ships in a patch by the maintainer's call, because that name was tied to Euboulia, which is retired.
 - A robots.txt `Crawl-delay` longer than 600 s refuses the host's requests (`refused:robots_crawl_delay`, a new row in the stop table) instead of being waited out, which held the host and the run for as long as the site asked, a day or more. Up to 600 s it is waited out as before. The host is asked again when its robots.txt is next read, at most a day later.
 - A robots.txt that answers 429 makes the host off limits and is asked again after ten minutes, as a 5xx does; it was read as "no rules" and kept for a day.
 - `ninshubur qualify` shows the crawler's matched words once, as `keywords:` and no longer as the company's `roles:`. The prompt hash changes, so earlier answers are asked again and a sheet drawn before prints "differs from the sheet's ..."; the profile's question and rules are untouched.
@@ -58,10 +62,6 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Explorer stop follow-up: `explore run` exits 0 after a jumped clock (as when offline), a run without a sandbox counts toward its cap of six, a run over the disk quota writes the STOP file at its first refusal, a run says when its halt wrote the STOP file, and three pages failing in one cycle now retry on the next timer run: only three such halted cycles in a row write the STOP file (an answered cycle starts the count again); the drill also checks the uptime count.
 - The explorer separates stops that wait for you from stops that end on their own (`docs/guardrails.md`, "Stops"). A site that did not answer three probes because of a failed lookup, a timeout or a robots.txt that did not answer is reopened after 1, then 3, then 7 days, at most three times, with its URLs back in the queue; a site stopped for what it sent, or that refused, stays stopped. A request cut by a suspend (the clock moved more than 10 minutes during it) ends the cycle and costs its site nothing; a page whose host did not answer stays queued instead of counting as a page without yield. Six runs in a row that cannot start the sandbox, or whose tripwire log cannot be read, and three jumped clocks in a row, write the STOP file; so do three unexpected errors in one cycle. A site's three tries count requests without an answer in a row: an answered request starts the count again.
 - The explorer's timer is installed with `Persistent=true`: a run missed during a sleep fires once after the wake. A timer installed earlier keeps its old text until you run `deploy/linux/install-explorer.sh` again.
-- **Upgrading: run `ninshubur sources test --all` once.** A source is now fetched only while it has an admission record and none exist yet, so until you do every source stops fetching (the daemon, `run`, `lookup` and Look now say `has no current admission record` and name the fix).
-- A source written into `config.yaml` by hand is no longer fetched until `sources test` has passed for it, and changing its trust block (including renewing `reviewed_at`) means testing it again. This makes the README rule "fetched only after a named reviewer admitted it through the H1–H8 checklist" true.
-- `ninshubur demo` writes its own admission records, so it streams as before.
-- A replay (`run --replay`, `lookup --replay`) needs no admission record, since it opens no connection, and stores none. The README's offline lines work in a fresh data folder.
 - `sources test` for an `event_sites` source fetches one stored event page (the one its next run would ask first) instead of nothing, so it can be admitted. With no stored event it is refused and says why.
 - `explore reach --only boards` finds boards with the same extractor as `sources boards`: it now reads Greenhouse's embedded board links (`embed/job_board?for=NAME`) and skips names HN cut short with "...".
 - An HN hiring thread is read to its end: one request per 200 comments, up to 5, where it used to read the newest 200 only. The September to November 2026 threads had 377 to 387 comments each, so a fresh thread now costs two or three requests per fetch instead of one.
@@ -116,6 +116,13 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `sources add` no longer overwrites a source of the same name without a word: it refuses unless you pass `--replace`, and it first copies `config.yaml` to `config.yaml.bak-<date-time>`. It says that comments in `config.yaml` are not kept.
 - A company named with its link in a "Who is hiring?" comment ("Acme ( https://acme.example ) | ...") is now Acme, not the name with the address in it.
 - A record fetched again now takes the kind the adapter gives it this time (logged in its change history), where it used to keep the first one: after adding a role term, a comment stored as a plain comment becomes a hiring item on its next fetch.
+
+### Security
+
+- **Upgrading: run `ninshubur sources test --all` once.** A source is now fetched only while it has an admission record and none exist yet, so until you do every source stops fetching (the daemon, `run`, `lookup` and Look now say `has no current admission record` and name the fix).
+- A source written into `config.yaml` by hand is no longer fetched until `sources test` has passed for it, and changing its trust block (including renewing `reviewed_at`) means testing it again. This makes the README rule "fetched only after a named reviewer admitted it through the H1–H8 checklist" true.
+- `ninshubur demo` writes its own admission records, so it streams as before.
+- A replay (`run --replay`, `lookup --replay`) needs no admission record, since it opens no connection, and stores none. The README's offline lines work in a fresh data folder.
 
 ## 0.3.1 - 2026-11-29
 

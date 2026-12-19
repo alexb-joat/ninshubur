@@ -9,4 +9,4 @@ Three rules shape every module:
    holds affected suggestions and keeps serving from the last good snapshot.
 """
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"
