@@ -11,7 +11,9 @@ It returns links and a few declared fields, nothing else:
   ``display:none``, ``visibility:hidden`` on the link or an ancestor: honeypots) and without ``rel`` nofollow, ugc
   or sponsored (the site says not to vouch for them);
 - ``records``: schema.org ``Event`` (and its subtypes) and ``JobPosting`` objects from JSON-LD, reduced to name, url,
-  dates, place and organisation. Person objects are dropped wherever they appear: the explorer stores no person
+  dates, place and organisation, and for an event, when the page states one, ``published``: the date the page says it was
+  published (see ``page_published``). Not the event's own dates, not ``dateModified``.
+  Person objects are dropped wherever they appear: the explorer stores no person
   fields;
 - ``mapped`` (only when an order's ``how`` block is passed in): the fields an order maps from its listed JSON-LD types
   and microdata items, as raw capped strings and string lists (``mapped()`` below). Person objects are not entered there
@@ -156,7 +158,10 @@ def _record(obj: dict, base: str) -> dict | None:
     url = _link(base, url) if isinstance(url, str) else None
     if url and len(url) > RECORD_CAPS["url"]:
         url = None  # a tracking link without end: the record goes on without it, as links() drops such a link
-    return {"type": kind, "name": name, "url": url or "", "start": start, "end": end, "place": place, "org": org}
+    rec = {"type": kind, "name": name, "url": url or "", "start": start, "end": end, "place": place, "org": org}
+    if kind == "event" and (published := _clip(obj.get("datePublished"), RECORD_CAPS["published"])):
+        rec["published"] = published  # the event's own statement of when it was published, as the page wrote it
+    return rec
 
 
 def _walk(obj, budget: int = 20_000, *, ordered: bool = False):
@@ -194,6 +199,61 @@ def records(blobs: list, base: str) -> list[dict]:
                 if len(out) >= MAX_RECORDS:
                     return out
     return out
+
+
+# -- published: the date the page says it was published -----------------------------------------------------------------
+#
+# An event's own ``datePublished`` is read in ``_record``. When the event has none, the page's own statement is used, but only
+# when the page declares exactly one event (on a list of events a page date says nothing about any one of them), only from the
+# page's own markup (a JSON-LD page or article object at the top of a block, a microdata ``datePublished`` of a page, article or
+# event item, ``<meta property="article:published_time">``) and only when those statements agree. A review's or a comment's
+# ``datePublished`` is theirs. Nothing is parsed here: the text is clipped as the other dates are, and the parent and main
+# read it (``schemas.parse_when``), drop what does not parse and what lies in the future.
+_PAGE_TYPES = ("Page", "Article", "BlogPosting")
+
+
+def _page_like(types: set[str]) -> bool:
+    return any(t.endswith(_PAGE_TYPES) or t.endswith("Event") or t in _EXTRA_EVENT_TYPES for t in types)
+
+
+def _ld_page_dates(blobs: list) -> list[str]:
+    out: list[str] = []
+    for blob in blobs:
+        roots = blob if isinstance(blob, list) else [blob]
+        roots = [x for x in roots if isinstance(x, dict)]
+        roots += [g for r in roots if isinstance(r.get("@graph"), list) for g in r["@graph"] if isinstance(g, dict)]
+        for r in roots[:MAX_RECORDS]:
+            if _is_person(r) or not _page_like(_types(r)) or any(t.endswith("Event") for t in _types(r)):
+                continue  # an event's own date is read in ``_record``
+            if v := _clip(r.get("datePublished"), RECORD_CAPS["published"]):
+                out.append(v)
+    return out
+
+
+def _md_page_dates(doc: Doc) -> list[str]:
+    out: list[str] = []
+    budget = [MD_VISITS]
+    for n in doc.find_all(pred=lambda x: "datepublished" in x.attrs.get("itemprop", "").lower().split()):
+        scope = next((a for a in n.ancestors() if "itemscope" in a.attrs), None)
+        types = {_bare(t) for t in _md_tokens(scope)} if scope is not None else set()
+        if not _page_like(types) or "Person" in types:
+            continue
+        if "itemscope" in n.attrs:
+            continue
+        if v := _clip(_md_value(n, budget), RECORD_CAPS["published"]):
+            out.append(v)
+        if len(out) >= MAPPED_CAPS["items"]:
+            break
+    return out
+
+
+def page_published(doc: Doc, blobs: list) -> str:
+    """The one publication date the page's markup states, or empty when it states none or two that differ."""
+    found = _ld_page_dates(blobs) + _md_page_dates(doc)
+    if v := _meta(doc, "article:published_time"):
+        found.append(_clip(v, RECORD_CAPS["published"]))
+    found = [v for v in found if v]
+    return found[0] if found and len(set(found)) == 1 else ""
 
 
 # -- mapped: what an order's ``how`` block reads out of a page --------------------------------------------------------
@@ -820,13 +880,17 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
     doc = parse_html(body, keep_attrs=KEEP)
     titles = doc.find_all("title")
     html = doc.find_all("html")
+    blobs = [b for b in (_load(raw) for raw in doc.ld_blocks) if b is not None]
     out.update(
         title=_clip(titles[0].own_text(), 300) if titles else "",
         description=_clip(_meta(doc, "description", "og:description"), 500),
         lang=_clip(html[0].attrs.get("lang", ""), 20) if html else "",
-        records=records([b for b in (_load(raw) for raw in doc.ld_blocks) if b is not None], url),
+        records=records(blobs, url),
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
+    events = [r for r in out["records"] if r["type"] == "event"]
+    if len(events) == 1 and "published" not in events[0] and (page_date := page_published(doc, blobs)):
+        events[0]["published"] = page_date
     if how is not None:
         recs, info, notes = mapped(doc, url, how), None, []
         if isinstance(how, dict) and "recipe" in how:

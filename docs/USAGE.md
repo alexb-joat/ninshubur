@@ -703,7 +703,13 @@ it takes is one `explorer_inbox` line in `logs/policy.jsonl` (stored, updated, r
 far it read each file, and the file's first line: if the explorer's folder is cleared and today's file is written
 again, main sees a new file under the old name (shorter, starting with another line, or no line end where it stopped),
 reads it from the start and logs one `explorer_inbox_reset` line (the file, the old offset and why). A record it already
-had is updated, not stored twice. Neither side opens the other's database. `explorer: {read_inbox: false}` in
+had is updated, not stored twice. An event line may carry one more field, `published`: the date the page itself says it
+was published (the event's JSON-LD `datePublished`; or, when the page declares exactly one event, the `datePublished` of
+the page's own JSON-LD page or article object or microdata item, or `<meta property="article:published_time">`, if the page
+gives only one such date). It is never the event's start or end date, `dateModified` or the fetch time. The explorer writes
+it only when it parses as a date and is not more than a day after the fetch; main checks that again and stores it as the
+item's publication time, which `ninshubur score` counts under "publication to stored". With no such date the line has no
+`published` key, as every line had before. Neither side opens the other's database. `explorer: {read_inbox: false}` in
 `config.yaml` stops reading.
 
 **Two switches stop it.** `explore stop` writes `explorer/STOP`: the gate checks it before every request, so a

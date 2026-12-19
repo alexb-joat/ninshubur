@@ -13,6 +13,10 @@ again, and stores what passes as a Tier 3 item of the source ``explorer``, alway
 explorer"; the explorer's own taint codes travel with it. A line that fails any check is counted and skipped, never
 stored. One flag stops reading: ``explorer: {read_inbox: false}`` in config.yaml.
 
+A version 1 event line may also carry ``published``, the date the page itself states it was published (text, at most its cap,
+only when it parses and is no later than a day after the fetch): the reader keeps it as the item's publication time and
+takes lines without it as before. Version 2 lines are described next.
+
 Line version 2 carries a record of an *order* (``orders.py``): ``{v, id, order, fields, site, page, stage, taint,
 found_at}``. The reader accepts it only for an order that is running now, only with the fields that order declares (every
 required one present, each of its declared type and inside its size: a wrong one refuses the whole line, nothing is
@@ -43,7 +47,7 @@ from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str
-from .caps import RECORD_CAPS
+from .caps import OPTIONAL_KEYS, RECORD_CAPS
 
 VERSION = 1
 ORDER_VERSION = 2
@@ -55,6 +59,9 @@ FILE_NAME = re.compile(r"^\d{4}-\d{2}-\d{2}\.jsonl$")
 MAX_TIME = 4_102_444_800  # 2100-01-01: no hand-off line is from later
 KEYS = frozenset({"v", "id", "type", "name", "url", "start", "end", "place", "org", "site", "page", "stage", "taint",
                   "found_at"})
+# A line may also carry ``published`` (OPTIONAL_KEYS): the date the page states it was published, text of at most its cap. It is
+# there only when it parses and is not in the future; lines written before the field existed lack it and are still read.
+SKEW = 86400  # a publication date up to a day after the fetch (or after main's clock) is clock skew and kept; later is not
 ORDER_KEYS = frozenset({"v", "id", "order", "fields", "site", "page", "stage", "taint", "found_at"})
 CAPS = {"id": 24, **RECORD_CAPS, "site": 253, "page": 2048}  # the explorer's record caps, so the two can't drift
 SOURCE = SourceConfig(name="explorer", adapter="explorer", trust={"tier": 3, "owner": "Ninshubur explorer",
@@ -76,6 +83,12 @@ def first_line_print(start_of_file: bytes) -> str | None:
     None while that line isn't whole. Beside the offset it tells today's file from a new one under the same name."""
     n = start_of_file.find(b"\n", 0, MAX_LINE + 1)
     return hashlib.sha256(start_of_file[:n + 1]).hexdigest()[:32] if n >= 0 else None
+
+
+def published_time(value, now: float) -> float | None:
+    """The time a ``published`` text names, or None when it is no text, does not parse, or is later than ``now`` plus ``SKEW``."""
+    at = parse_when(value) if isinstance(value, str) and value else None
+    return at if at is not None and at <= now + SKEW else None
 
 
 def record_id(r: dict) -> str:
@@ -110,6 +123,7 @@ class Writer:
 
     def write(self, records: list[dict]) -> None:
         self._append([{"v": VERSION, "id": record_id(r), **{k: r[k] for k in KEYS - {"v", "id", "found_at"}},
+                       **({"published": r["published"]} if published_time(r.get("published"), self.now()) is not None else {}),
                        "found_at": round(self.now(), 3)} for r in records])
 
     def order_record(self, order: order_files.Order, fields: dict, *, site: str, page: str, stage: str,
@@ -278,11 +292,11 @@ def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
         return None, "not_json"
     if isinstance(r, dict) and type(r.get("v")) is int and r["v"] == ORDER_VERSION:
         return _check_order_line(r, orders)
-    if not isinstance(r, dict) or set(r) != KEYS:
+    if not isinstance(r, dict) or set(r) - OPTIONAL_KEYS != KEYS:
         return None, "wrong_keys"
     if r["v"] != VERSION or r["type"] not in ("event", "hiring") or r["stage"] not in ("trial", "admitted"):
         return None, "wrong_version_type_or_stage"
-    if not all(_str(r[k], cap) for k, cap in CAPS.items()) or not r["name"].strip():
+    if not all(_str(r[k], cap) for k, cap in CAPS.items() if k in r) or not r["name"].strip():
         return None, "bad_field"
     if not isinstance(r["taint"], list) or len(r["taint"]) > 20 or not all(_str(c, 40) for c in r["taint"]):
         return None, "bad_taint"
@@ -298,15 +312,17 @@ def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
     return r, ""
 
 
-def _item(r: dict, codes: tuple[str, ...]) -> Item:
+def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     name = sanitize_str(r["name"], CAPS["name"]) or ""
     at = parse_when(r["start"]) if r["start"] else None
     end = parse_when(r["end"]) if r["end"] else None
+    # the publication time of an event is the page's own statement, never later than the fetch (or main's clock) plus a day
+    published = at if r["type"] == "hiring" else published_time(r.get("published"), min(float(r["found_at"]), now))
     dates = []
     if at is not None:
         dates.append(DateRef("event_start" if r["type"] == "event" else "posted", at, end if r["type"] == "event" else None))
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
-                text="", published_at=at if r["type"] == "hiring" else None, dates=dates, tier=3,
+                text="", published_at=published, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
                        "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or ""},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
@@ -490,7 +506,7 @@ class Inbox:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)
                     source_ready = True
-                item = _order_item(r, order, row, codes) if order is not None else _item(r, codes)
+                item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
                 created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
                 rep.stored += int(created)
                 rep.updated += int(not created)

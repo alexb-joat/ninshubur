@@ -21,7 +21,7 @@ from ninshubur.explorer.sandbox import SandboxError, check_output, read_page
 from ninshubur.logs import JsonlLog
 
 # Today's numbers, written out: changing a cap is a deliberate change that shows here in the diff.
-PINNED = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160}
+PINNED = {"name": 200, "url": 2048, "start": 40, "end": 40, "place": 160, "org": 160, "published": 40}
 SITE = "one.example"
 PAGE = f"https://{SITE}/"
 
@@ -76,14 +76,15 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
     body = f"<html><head><script type='application/ld+json'>{json.dumps(event)}</script></head></html>".encode()
     page = read_page(check_output(json.dumps(extract(body, PAGE, "text/html")).encode(), 2_000_000))
     (rec,) = page.records
-    assert {k: len(rec[k]) for k in PINNED} == PINNED
+    assert {k: len(rec[k]) for k in PINNED if k != "published"} == {k: v for k, v in PINNED.items() if k != "published"}
+    assert "published" not in rec  # an overlong text is no date (tests/test_explorer_published.py)
 
     writer = Writer(tmp_path, JsonlLog(tmp_path / "explorer.jsonl"), now=lambda: 1_800_000_000)
     writer.write([{**rec, "site": SITE, "page": PAGE, "stage": "trial", "taint": []}])
     assert (writer.written, writer.refused) == (1, 0)
     (line,) = next(out_dir(tmp_path).iterdir()).read_bytes().splitlines()
     r, why = check_line(line)
-    assert why == "" and {k: len(r[k]) for k in PINNED} == PINNED
+    assert why == "" and {k: len(r[k]) for k in PINNED if k != "published"} == {k: v for k, v in PINNED.items() if k != "published"}
 
 
 # -- the caps table is safe to load inside the sandbox ------------------------------------------------------------------
