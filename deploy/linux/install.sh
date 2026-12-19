@@ -33,6 +33,11 @@ Environment=NINSHUBUR_HOME=$HOME_DIR
 ExecStart=$PY -m ninshubur run --daemon
 Restart=on-failure
 RestartSec=30
+# The dead-daemon guardrail: the daemon pings after each tick that is not a lost cycle; 600 s (20 ticks of 30 s) without
+# a ping and systemd kills it, Restart= starts it again, and the fault handler prints where it was stuck to the journal.
+WatchdogSec=600
+NotifyAccess=main
+Environment=PYTHONFAULTHANDLER=1
 # Hardening (F5 in the plan): the process can write only its own data directory.
 NoNewPrivileges=yes
 PrivateTmp=yes

@@ -44,6 +44,7 @@ ALLOWED = {
     "replay.py": "a MockTransport that reads saved files; nothing leaves the machine",
     "live.py": "a Unix socket on this machine for the live page",
     "webscreen.py": "a Unix socket on this machine for the live page",
+    "sdnotify.py": "systemd's notify socket on this machine (a Unix datagram socket only), never a website",
     "explorer/sandbox.py": "a loopback self-test proving the parser sandbox has no network",
     "demo.py": "loopback only: the stand-in model's server, a free-port probe, the page's own address, and a slow wrapper "
                "around replay.py's MockTransport; tests/test_demo.py fails it on any other address",
