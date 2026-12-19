@@ -50,7 +50,7 @@ A map path is dotted property names; a list takes its first item that has the pr
 3. **First ten minutes.** The empty tab shows one sentence and two buttons: "Start from an example" (the courses
    order above, filled in) and "New order". Within a minute of typing a site and a type, "Try on a page" shows which
    fields that page would fill. The first records arrive on the next explorer run after apply (today: at most one hour,
-   10 pages a run), and the order's row says when that run is due.
+   20 pages a run), and the order's row says when that run is due.
 4. **Density.** The list is a dense table like Results. The editor is sparse: four blocks, each folded to one line once
    filled.
 5. **Standing calls.** Lunete's tokens, light and dark, state by shape + colour + word. No new colours, no new fonts.
@@ -97,7 +97,7 @@ next look. Bundled orders (Hiring, Events) sit below a rule, marked "made in cod
   is shown "new: starts in trial" (the existing ladder, `explorer/ladder.py`).
 - *How*: structured data types (Course, Product, …, typed or picked from what "Try on a page" found), the map, the
   recipe switch (off, labelled "recipes: not built yet"), person fields (off; on only where policy allows).
-- *How much*: pages a day, budget share, stop rule, look again. Each shows the cap it lives under ("of 240 a day").
+- *How much*: pages a day, budget share, stop rule, look again. Each shows the cap it lives under ("of 480 a day").
 - *Preview*: the schema the order will register (YAML), the forecast (§6), the exact writes ("1 file, 1 schema,
   12 URLs queued on 2 sites"), and what the order cannot do (§7) in one line each.
 - *Try on a page*: one URL; shows each field with the value that page gives, or "not on this page"; and the other
@@ -133,7 +133,7 @@ Shown in the preview and on apply. Every number comes from stored data or says i
 
 - **Pages a day** = the smallest of: the order's quota; its budget share ÷ the median page size measured on its sites
   (all explorer pages where a site has no history); the explorer's run capacity left after other running orders
-  (10 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included); the pages a
+  (20 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included); the pages a
   day its sites give on their rungs of the trial ladder (a new site 1, on trial 5, admitted 20, stopped 0).
 - **Records a day** = pages a day × records per page measured on those sites for this map, with its Wilson interval;
   "no history" for new sites, with the line "the first 20 pages measure it".

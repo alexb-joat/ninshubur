@@ -55,7 +55,7 @@ from .logs import read_jsonl
 from .stats import wilson
 
 MIN_N = 20             # under this many requests or cycles a share gets no interval: Wilson is defined, but says too little
-PAGES_PER_RUN = 10     # `explore run --limit` default; the timer fires hourly (heartbeat.EXPLORER_PERIOD_S)
+PAGES_PER_RUN = 20     # `explore run --limit` default; the timer fires hourly (heartbeat.EXPLORER_PERIOD_S)
 DEFAULT_DAILY_BYTES = 50_000_000
 DAY = 86400.0
 STORE = "score/daily.jsonl"

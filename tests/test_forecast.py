@@ -76,10 +76,10 @@ def limit(f, name):
 
 def test_pages_a_day_is_the_order_s_quota_when_it_is_the_smallest_of_the_three(home):
     seed_pages(home, 5, size=100_000)                     # budget: 10,000,000 bytes / 100,000 = 100 pages
-    seed_beats(home)                                      # capacity: 10 pages a run x 24 runs = 240
+    seed_beats(home)                                      # capacity: 20 pages a run x 24 runs = 480
     admit_sites(home)                                     # sites: 2 admitted at 20 a day = 40
     f = forecast.forecast(order(pages_per_day=40), home, NOW)
-    assert (limit(f, "quota").pages, limit(f, "budget").pages, limit(f, "capacity").pages) == (40, 100, 240)
+    assert (limit(f, "quota").pages, limit(f, "budget").pages, limit(f, "capacity").pages) == (40, 100, 480)
     assert (f.pages_per_day, f.limited_by) == (40, "quota")
 
 
@@ -99,13 +99,13 @@ def test_pages_a_day_is_the_capacity_left_after_the_other_running_orders_when_th
     seed_beats(home)
     admit_sites(home)
     other = parse(yaml.safe_dump({**yaml.safe_load(COURSES), "id": "other-order", "state": "running",
-                                  "much": {**yaml.safe_load(COURSES)["much"], "pages_per_day": 215}}, sort_keys=False))
+                                  "much": {**yaml.safe_load(COURSES)["much"], "pages_per_day": 455}}, sort_keys=False))
     f = forecast.forecast(order(pages_per_day=40), home, NOW, others=[other])
-    assert limit(f, "capacity").pages == 25                # 240 - 215
+    assert limit(f, "capacity").pages == 25                # 480 - 455
     assert (f.pages_per_day, f.limited_by) == (25, "capacity")
     # the order itself, if it is in the list of running orders, takes nothing from its own capacity
     mine = order(pages_per_day=40)
-    assert limit(forecast.forecast(mine, home, NOW, others=[mine]), "capacity").pages == 240
+    assert limit(forecast.forecast(mine, home, NOW, others=[mine]), "capacity").pages == 480
 
 
 def test_a_limit_with_no_data_is_left_out_of_the_minimum_and_says_so(home):

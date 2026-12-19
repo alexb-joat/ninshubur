@@ -4,7 +4,7 @@
 
 * **Pages a day** is the smallest of four limits: the order's own quota; its share of the byte budget divided by the median size of
   the pages the explorer read on the order's sites (on all its pages where those sites have none); the explorer's capacity left
-  after the other running orders (10 pages a run times the runs it made a calendar day, from the heartbeat, sleep included); and
+  after the other running orders (20 pages a run times the runs it made a calendar day, from the heartbeat, sleep included); and
   what the order's sites give on their rungs of the trial ladder (``frontier.stage_day_cap``: a new site starts at one a day).
   A limit with no data behind it is left out of the minimum and says so.
 * **Records a day** is pages a day times the order's measured yield, with a Wilson 95% interval from ``stats.wilson``. The yield is

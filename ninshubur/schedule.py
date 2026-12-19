@@ -18,6 +18,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 import random
 import sqlite3
 import time
@@ -25,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import admission, control, heartbeat, lockfile
+from . import admission, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, get_adapter, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
@@ -340,6 +341,41 @@ def followups_text(state: dict) -> str | None:
 def followups(state) -> dict | None:
     """The source's streak of runs with a refused follow-up link (``n``, ``status``, ``since``, ``at``), or None."""
     return read_records(state)[2]
+
+
+# The dead-daemon guardrail (Alex, 19 Dec 2026): under systemd (deploy/linux/install.sh: WatchdogSec=600) the daemon pings
+# the watchdog after every tick that is not a lost cycle. This many lost ticks in a row, or a daemon that hangs and beats
+# nothing, and systemd kills it (SIGABRT; PYTHONFAULTHANDLER prints each thread's stack) and Restart=on-failure starts it.
+WATCHDOG_LOST_TICKS = 20
+# Due and not worked, but not the daemon's fault, so a restart would not help: the machine is offline, or another
+# process holds the crawl (a manual `run`). ``uptime`` counts crawl_busy as lost; the watchdog does not.
+WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy"})
+
+
+def feeds_watchdog(*, due: bool, worked: bool, why: str) -> bool:
+    """Whether a tick pings the watchdog: it worked, or it did not fail and nothing was due, or what stopped it is in
+    ``WATCHDOG_EXCUSED``. A tick that failed before it knew what was due counts as lost here, though ``uptime`` skips it."""
+    if worked:
+        return True
+    if why.startswith("tick_error"):
+        return False
+    return not due or why in WATCHDOG_EXCUSED
+
+
+def watchdog_usec(tick: float) -> int:
+    return int(round(WATCHDOG_LOST_TICKS * tick * 1_000_000))
+
+
+def watchdog_retune(tick: float) -> str | None:
+    """Under a watchdog whose wait is not ``WATCHDOG_LOST_TICKS`` ticks (``scheduler.tick_s`` changed from 30), ask
+    systemd for that wait and return the message sent; else None. Outside a watchdog nothing is sent."""
+    have = os.environ.get("WATCHDOG_USEC", "")
+    want = watchdog_usec(tick)
+    if not have.isdigit() or int(have) == want:
+        return None
+    msg = f"WATCHDOG_USEC={want}"
+    sdnotify.notify(msg)
+    return msg
 
 
 CRAWL_LOCK = "crawl.lock"  # in the data folder: one crawl at a time, whichever process starts it
@@ -953,6 +989,8 @@ class Scheduler:
                 heartbeat.beat(self.home, "daemon", now=self.now(), due=True, worked=bool(moved),
                                why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
                                boot=heartbeat.boot_time(self.now()))
+                if moved:
+                    sdnotify.notify("WATCHDOG=1")
         finally:
             if not crawl.done():
                 crawl.cancel()
@@ -963,6 +1001,7 @@ class Scheduler:
         was_stopped = False
         sleep = heartbeat.SleepMeter()
         beat_at = None  # time.monotonic() of this loop's last beat: a crawl counts its first beat from it
+        watchdog_retune(tick)
         while not stop.is_set():
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
@@ -1005,6 +1044,8 @@ class Scheduler:
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,
                            online=online, slept_s=sleep.lap(), period_s=tick, boot=heartbeat.boot_time(self.now()))
             beat_at = time.monotonic()
+            if feeds_watchdog(due=bool(due), worked=bool(worked), why=why):
+                sdnotify.notify("WATCHDOG=1")
             if HUB.on:
                 try:
                     ev = self.idle_event()

@@ -36,7 +36,21 @@ def test_print_shows_a_fenced_oneshot_that_writes_only_its_folder(tmp_path):
     assert {"Type=oneshot", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "MemoryMax=1536M", "CPUQuota=50%",
             "TasksMax=64", "SystemCallFilter=@system-service @mount"} <= lines
     assert "RestrictNamespaces=yes" not in lines  # bwrap needs them; see the comment in the script
-    assert "explore run --limit 10" in out and "OnCalendar=hourly" in out
+    assert "explore run --limit 20" in out and "OnCalendar=hourly" in out
+
+
+def test_the_timer_the_cli_the_quotas_and_the_score_agree_on_20_pages_a_run(tmp_path):
+    """One number: what the hourly timer asks for, `explore run`'s default, the order quota's ceiling and the score's
+    page budget all read 20 pages a run (Alex, 19 Dec 2026: raised from 10)."""
+    import argparse
+
+    from ninshubur import orders, score
+    from ninshubur.explorer import cli
+    p = argparse.ArgumentParser()
+    cli.add_commands(p.add_subparsers(dest="cmd"))
+    assert p.parse_args(["explore", "run"]).limit == orders.PAGES_PER_RUN == score.PAGES_PER_RUN == 20
+    assert orders.MAX_PAGES_PER_DAY == 480
+    assert f"explore run --limit {orders.PAGES_PER_RUN}" in printed(tmp_path)
 
 
 def test_the_explorer_heartbeat_folder_is_inside_what_the_unit_may_write(tmp_path):
