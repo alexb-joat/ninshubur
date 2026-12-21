@@ -49,14 +49,19 @@ def clean_why(why: str) -> str:
 
 
 def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s: float, why: str = "",
-         online: bool | None = None, awake: bool = True, slept_s: float = 0.0, boot: float | None = None) -> None:
+         online: bool | None = None, awake: bool = True, slept_s: float = 0.0, boot: float | None = None,
+         took_s: float | None = None, slow: str = "", slow_s: float = 0.0) -> None:
     """Append one beat. ``online`` is None when the process did not ask. ``period_s`` is how often this process expects
-    to beat (the daemon's tick; the explorer's timer), which is how ``uptime`` knows how many beats are missing."""
+    to beat (the daemon's tick; the explorer's timer), which is how ``uptime`` knows how many beats are missing.
+    ``took_s`` (the daemon's: how long its tick ran before this beat) and ``slow``/``slow_s`` (the tick's slowest step and
+    its seconds, a ``StepClock``'s) are written only when ``took_s`` is given: ``uptime`` names a pause's cause by them."""
     if who not in WHO:
         raise ValueError(f"who must be one of {WHO}")
     rec = {"at": round(float(now), 3), "who": who, "awake": bool(awake), "online": online, "due": bool(due),
            "worked": bool(worked), "why": clean_why(why), "period_s": float(period_s), "slept_s": round(float(slept_s), 1),
            "boot": None if boot is None else round(float(boot))}
+    if took_s is not None:
+        rec.update(took_s=round(float(took_s), 1), slow=clean_why(slow), slow_s=round(float(slow_s), 1))
     try:
         path = day_file(home, now, who)
         new_day = not path.exists()
@@ -195,3 +200,22 @@ class SleepMeter:
             return 0.0
         gap = (w - last[0]) - (m - last[1])
         return float(gap) if gap >= self.floor else 0.0
+
+
+class StepClock:
+    """How long one daemon tick took and which of its steps took longest: ``mark(name)`` after each step charges it the
+    time since the previous mark (or the start). The clock is a parameter (``time.monotonic`` by default)."""
+
+    def __init__(self, clock: Callable[[], float] | None = None):
+        self.clock = clock or time.monotonic
+        self.start = self.last = self.clock()
+        self.slow, self.slow_s = "", 0.0
+
+    def mark(self, name: str) -> None:
+        now = self.clock()
+        spent, self.last = now - self.last, now
+        if spent > self.slow_s or not self.slow:
+            self.slow, self.slow_s = name, spent
+
+    def took(self) -> float:
+        return self.clock() - self.start

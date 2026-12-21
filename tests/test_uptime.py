@@ -152,6 +152,51 @@ def test_the_daemon_stream_counts_a_dead_daemon_as_lost_ticks(tmp_path):
     assert (st.worked, st.lost) == (11, 9)
 
 
+def test_a_short_gap_with_nothing_due_after_it_is_a_pause_not_lost_cycles(tmp_path):
+    """15 to 20 Dec: five gaps of 48 to 89 s between daemon beats, each followed by a beat with nothing due, counted as
+    8 lost due cycles though every cycle where work waited ran."""
+    put(tmp_path, "daemon", T0)
+    put(tmp_path, "daemon", T0 + 30, due=False, worked=False)
+    put(tmp_path, "daemon", T0 + 114, due=False, worked=False, took_s=53.8, slow="suggest", slow_s=51.2)  # 84 s gap
+    put(tmp_path, "daemon", T0 + 144)
+    put(tmp_path, "daemon", T0 + 200, due=False, worked=False)  # 56 s gap, from a version that did not time its steps
+    put(tmp_path, "daemon", T0 + 230)
+    r = report(tmp_path, T0 + 235)
+    st = r.streams["daemon"]
+    assert (st.worked, st.lost, st.n, st.share, st.paused) == (3, 0, 3, 1.0, 3)
+    assert [(p.cycles, round(p.gap_s), p.cause, p.cause_s) for p in r.pauses] == [(2, 84, "suggest", 51.2),
+                                                                                (1, 56, "not recorded", None)]
+    assert r.why_lost == {}
+    out = "\n".join(uptime.lines(r))
+    assert "paused    3 ticks in 2 pauses of 56 to 84 s" in out and "slowest step: suggest 1, not recorded 1" in out
+    assert r.as_json()["streams"]["daemon"]["paused"] == 3 and len(r.as_json()["pauses"]) == 2
+
+
+def test_a_pause_the_tick_does_not_explain_says_the_wait_overran(tmp_path):
+    put(tmp_path, "daemon", T0, due=False, worked=False)
+    put(tmp_path, "daemon", T0 + 80, due=False, worked=False, took_s=1.2, slow="reload", slow_s=0.9)
+    (p,) = report(tmp_path, T0 + 85).pauses
+    assert p.cause == "between ticks"
+
+
+def test_a_gap_before_due_work_or_longer_than_the_watchdog_stays_lost(tmp_path):
+    from ninshubur import schedule
+    assert uptime.PAUSE_MAX_S == schedule.WATCHDOG_LOST_TICKS * 30  # longer, and systemd would have restarted it
+    put(tmp_path, "daemon", T0, due=False, worked=False)
+    put(tmp_path, "daemon", T0 + 84)  # something waited after the gap: its ticks were lost
+    r = report(tmp_path, T0 + 90)
+    assert (r.streams["daemon"].lost, r.streams["daemon"].paused, r.pauses) == (2, 0, [])
+    assert r.why_lost == {"no_beat": 2}
+    long = tmp_path / "long"
+    put(long, "daemon", T0, due=False, worked=False)
+    put(long, "daemon", T0 + 700, due=False, worked=False)
+    assert report(long, T0 + 705).streams["daemon"].lost == 22
+    stopped = tmp_path / "stopped"  # a beat after the gap that did not look (the STOP file): nothing says nothing waited
+    put(stopped, "daemon", T0, due=False, worked=False)
+    put(stopped, "daemon", T0 + 84, due=False, worked=False, why="stop_file")
+    assert report(stopped, T0 + 90).streams["daemon"].lost == 2
+
+
 def test_only_the_beats_inside_the_window_count(tmp_path):
     hourly(tmp_path, range(0, 100))
     r = uptime.read(tmp_path, T0 + 99.5 * H, 1)
@@ -179,7 +224,7 @@ def test_the_json_form_carries_the_same_numbers(tmp_path):
     hourly(tmp_path, range(0, 4))
     j = report(tmp_path, T0 + 3.5 * H).as_json()
     assert j["streams"]["explorer"] == {"share": 1.0, "n": 4, "worked": 4, "lost": 0, "credited": 0, "idle": 0,
-                                       "excused": 0}
+                                       "excused": 0, "paused": 0}
     assert j["excused_hours"] == 0 and j["days"] == 1
 
 
@@ -189,7 +234,7 @@ def test_with_no_reconstruction_the_output_is_the_real_report_alone(tmp_path):
     rep = report(tmp_path, T0 + 3.5 * H)
     assert rep.reconstructed is None
     assert "reconstructed" not in json.dumps(rep.as_json()) and "RECONSTRUCTED" not in "\n".join(uptime.lines(rep))
-    assert list(rep.as_json()) == ["days", "since", "until", "excused_hours", "streams", "why_lost"]
+    assert list(rep.as_json()) == ["days", "since", "until", "excused_hours", "streams", "why_lost", "pauses"]
 
 
 def test_the_command_prints_the_report_and_refuses_a_bad_day_count(home, capsys, monkeypatch):

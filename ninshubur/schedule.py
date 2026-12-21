@@ -1005,6 +1005,7 @@ class Scheduler:
         while not stop.is_set():
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
+            steps = heartbeat.StepClock()  # the beat names the tick's slowest step, so a long gap between beats has a cause
             control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
             try:
                 self.reload_sources()
@@ -1014,10 +1015,12 @@ class Scheduler:
                 if stopped != was_stopped:  # one line per change, not one per tick
                     was_stopped = stopped
                     self.ingestor.policy_log.write({"event": "daemon_fetching_stopped" if stopped else "daemon_fetching_resumed"})
+                steps.mark("reload")
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
                 due = not stopped and bool(self.due(admitted_only=True))
                 why = "stop_file" if stopped else ""
+                steps.mark("due")
                 if not stopped and (not due or (online := await self.network_ready())):
                     try:
                         await self._crawl_with_beats(tick, sleep, online,
@@ -1031,18 +1034,26 @@ class Scheduler:
                         why = "crawl_busy"
                 elif online is False:
                     why = "offline"
+                steps.mark("crawl")
                 self.ingestor.decay()
+                steps.mark("decay")
                 self.read_explorer_inbox()
+                steps.mark("explorer_inbox")
                 self.retention_sweep()
+                steps.mark("sweep")
                 if self.before_suggest:
                     await self.before_suggest()
+                    steps.mark("embed")
                 if self.after_tick:
                     self.after_tick()
+                    steps.mark("suggest")
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
                 why = why or "tick_error:" + type(e).__name__
+                steps.mark("error")
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,
-                           online=online, slept_s=sleep.lap(), period_s=tick, boot=heartbeat.boot_time(self.now()))
+                           online=online, slept_s=sleep.lap(), period_s=tick, boot=heartbeat.boot_time(self.now()),
+                           took_s=steps.took(), slow=steps.slow, slow_s=steps.slow_s)
             beat_at = time.monotonic()
             if feeds_watchdog(due=bool(due), worked=bool(worked), why=why):
                 sdnotify.notify("WATCHDOG=1")

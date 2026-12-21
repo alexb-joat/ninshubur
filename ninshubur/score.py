@@ -295,6 +295,8 @@ def _day_uptime(beats: list[dict], a: float, b: float) -> tuple[dict, float]:
         anchor = before[-1]
         period = float(anchor.get("period_s") or 0) or 1.0
         excused = heartbeat.excused([anchor, *inside], b)
+        if mine and uptime.is_pause(float(anchor["at"]), mine[0]):  # across midnight, and nothing was due after it
+            continue
         if mine:
             gap = max(0, int(heartbeat.awake_s(excused, a, mine[0]["at"]) / period + 0.5) - 1)
         else:

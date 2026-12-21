@@ -6,6 +6,14 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ## Unreleased
 
+### Added
+
+- Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
+
+### Fixed
+
+- `ninshubur uptime` and `ninshubur score` no longer count a short pause as lost cycles: a stretch of at most 10 minutes with no daemon beat, after which the next beat found nothing due. Such pauses get their own `paused` line with their cause, and stay out of the share. On 15 to 20 Dec, five pauses of 48 to 89 s had been counted as 8 lost due cycles (91.3%) while every tick with work waiting ran (100%). Lost cycles from a stretch with no beat now carry the reason `no_beat`.
+
 ## 0.3.2 - 2026-12-19
 
 Patch: adds `ninshubur score`, `health` and `bench`, orders and their tab, recipes for pages without structured data, careers-site adapters and gold sets; fixes 40 problems; makes the rule that a source is fetched only after it was admitted hold for sources written into `config.yaml` by hand (run `ninshubur sources test --all` once after upgrading); and renames one export, the one break this patch carries (under Changed).

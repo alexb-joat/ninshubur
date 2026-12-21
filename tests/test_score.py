@@ -260,6 +260,16 @@ def test_the_day_after_a_dead_stretch_is_not_100_percent(tmp_path):
     assert s["rows"][0]["uptime"]["explorer"]["since"] is None  # 00:30 is within the first period: no partial-day note
 
 
+def test_a_daemon_pause_across_midnight_is_not_lost_on_the_new_day():
+    a = at(1, 0)
+    beat = lambda t, due: {"at": t, "who": "daemon", "due": due, "worked": due, "why": "", "period_s": 30.0}  # noqa: E731
+    paused = [beat(a - 20, False), beat(a + 64, False), beat(a + 94, True)]  # 84 s with no beat, nothing due after it
+    out, _ = score._day_uptime(paused, a, a + 100)
+    assert (out["daemon"]["lost"], out["daemon"]["worked"]) == (0, 1)
+    waited = [beat(a - 20, False), beat(a + 64, True), beat(a + 94, True)]  # work waited after the gap: its tick was lost
+    assert score._day_uptime(waited, a, a + 100)[0]["daemon"]["lost"] == 1
+
+
 def test_a_day_the_heartbeats_began_on_says_so(tmp_path):
     for h in range(15, 24):
         heartbeat.beat(tmp_path, "explorer", now=at(0, h + 0.5), due=True, worked=True, period_s=3600)

@@ -11,7 +11,13 @@ Counted per stream (``daemon``: one cycle per tick; ``explorer``: one per timer 
 * a beat with nothing due is not counted, and neither is a beat that found the machine offline (excused);
 * a stretch with no beat at all, longer than one and a half periods, is as many lost cycles as fit into its awake
   time: the process that should have run was not there. Time the machine was suspended, offline or off is excused
-  (``heartbeat.excused``), so it is not lost and not worked; it is printed beside the number.
+  (``heartbeat.excused``), so it is not lost and not worked; it is printed beside the number. Its lost cycles carry the
+  reason ``no_beat``;
+* except a pause: a stretch of at most ``PAUSE_MAX_S`` (the systemd watchdog's limit, so the daemon was alive) whose next
+  beat looked and found nothing due. Nothing waited, so no due cycle was lost: its cycles are counted in
+  ``Stream.paused`` and listed in ``Report.pauses`` with a cause, the slowest step of the tick that ended it (beats from
+  21 Dec 2026 on carry it), and never in the share. 15 to 20 Dec 2026 showed five such gaps of 48 to 89 s, counted as
+  8 lost due cycles while every cycle with work waiting ran.
 
 Before 9 Dec 2026 the daemon beat once per tick, after the crawl, so a crawl longer than a tick and a half left a
 stretch with no beat. From then on it beats once per period while it crawls (``schedule._crawl_with_beats``). For the
@@ -34,6 +40,7 @@ from . import heartbeat, uptime_backfill
 
 MAX_CREDIT_S = 600.0   # a stretch with no beat longer than this is never credited from the fetch log
 CREDITED_WHO = "daemon"
+PAUSE_MAX_S = 600.0    # schedule.WATCHDOG_LOST_TICKS * 30 s: a daemon still silent after this is killed and restarted
 
 
 @dataclass
@@ -44,6 +51,7 @@ class Stream:
     credited: int = 0  # cycles in stretches with no beat that the fetch log shows were crawled (never in ``worked``)
     idle: int = 0      # beats with nothing due
     excused: int = 0   # beats that found the machine offline
+    paused: int = 0    # missing cycles in pauses: short stretches with no beat and nothing due after them (in neither count)
 
     @property
     def n(self) -> int:
@@ -55,6 +63,18 @@ class Stream:
 
 
 @dataclass
+class Pause:
+    who: str
+    at: float               # the beat before the stretch
+    gap_s: float            # from it to the beat after
+    cycles: int             # the cycles that stretch is missing
+    # The slowest step of the tick that ended the stretch; "between ticks" when that tick was quick (the wait itself
+    # overran); "not recorded" for a beat without step times. ``cause_s``: that step's seconds, None for the other two.
+    cause: str
+    cause_s: float | None
+
+
+@dataclass
 class Report:
     days: float
     since: float | None = None      # the first heartbeat in the window (None: there is none)
@@ -62,6 +82,7 @@ class Report:
     excused_h: float = 0.0
     streams: dict[str, Stream] = field(default_factory=dict)
     why_lost: dict[str, int] = field(default_factory=dict)  # codes of the beats that were due and did not work
+    pauses: list[Pause] = field(default_factory=list)
     # The part of the window before the first real explorer heartbeat, rebuilt by ``uptime_backfill`` from the explorer's
     # frontier. Counted on its own, never added to the real streams above. None when no reconstruction was made.
     reconstructed: Report | None = None
@@ -70,8 +91,10 @@ class Report:
         out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
                "streams": {k: {"share": None if s.share is None else round(s.share, 4), "n": s.n, "worked": s.worked,
                                "lost": s.lost, "credited": s.credited, "idle": s.idle,
-                               "excused": s.excused} for k, s in self.streams.items()},
-               "why_lost": dict(self.why_lost)}
+                               "excused": s.excused, "paused": s.paused} for k, s in self.streams.items()},
+               "why_lost": dict(self.why_lost),
+               "pauses": [{"who": p.who, "at": p.at, "gap_s": round(p.gap_s, 1), "cycles": p.cycles, "cause": p.cause,
+                           "cause_s": p.cause_s} for p in self.pauses]}
         if self.reconstructed is not None:
             out["reconstructed"] = {"source": uptime_backfill.SOURCE, "awake_known": False, **self.reconstructed.as_json()}
         return out
@@ -103,13 +126,39 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
             else:
                 st.lost += 1
                 rep.why_lost[b.get("why") or "unknown"] = rep.why_lost.get(b.get("why") or "unknown", 0) + 1
-            nxt = mine[i + 1]["at"] if i + 1 < len(mine) else now
+            after = mine[i + 1] if i + 1 < len(mine) else None
+            nxt = after["at"] if after else now
             period = float(b["period_s"]) or 1.0
             gone = _missing(excused, b["at"], nxt, period)
             got = _credit(fetch_at, b["at"], nxt, period, gone) if who == CREDITED_WHO and gone else 0
             st.credited += got
-            st.lost += gone - got
+            if gone - got and is_pause(b["at"], after):
+                st.paused += gone - got
+                rep.pauses.append(_pause(who, b["at"], after, gone - got))
+            elif gone - got:
+                st.lost += gone - got
+                rep.why_lost["no_beat"] = rep.why_lost.get("no_beat", 0) + gone - got
     return rep
+
+
+def is_pause(at: float, after: dict | None) -> bool:
+    """Whether the stretch from a beat at ``at`` to the beat ``after`` is a pause, not lost cycles: at most
+    ``PAUSE_MAX_S`` long, and ``after`` looked (awake, online, no reason code such as ``stop_file``) and found nothing due.
+    The stretch after the last beat (``after`` None) is never a pause: nothing says the process came back."""
+    return (after is not None and float(after["at"]) - at <= PAUSE_MAX_S and not after.get("due")
+            and after.get("awake") is not False and after.get("online") is not False and not after.get("why"))
+
+
+def _pause(who: str, at: float, after: dict, cycles: int) -> Pause:
+    gap, period = float(after["at"]) - at, float(after["period_s"]) or 1.0
+    took = after.get("took_s")
+    if type(took) not in (int, float):
+        cause, cause_s = "not recorded", None
+    elif took >= gap - 1.5 * period:  # the tick ran long enough to make the gap: its slowest step is the cause
+        cause, cause_s = str(after.get("slow") or "unknown"), float(after.get("slow_s") or 0.0)
+    else:
+        cause, cause_s = "between ticks", None
+    return Pause(who, at, gap, cycles, cause, cause_s)
 
 
 def _credit(fetch_at: list[float] | None, a: float, b: float, period: float, missing: int) -> int:
@@ -207,6 +256,15 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
             out.append(f"  {who:<9} {st.share * 100:5.1f}%  worked {st.worked + st.credited} of {st.n} due cycles "
                        f"(n={st.n}, lost {st.lost}"
                        + (f"; includes {st.credited} credited from the fetch log, below" if st.credited else "") + ")")
+    if rep.pauses:
+        gaps = [p.gap_s for p in rep.pauses]
+        causes: dict[str, int] = {}
+        for p in rep.pauses:
+            causes[p.cause] = causes.get(p.cause, 0) + 1
+        n = len(rep.pauses)
+        out.append(f"  paused    {sum(p.cycles for p in rep.pauses)} ticks in {n} pause{'s' if n != 1 else ''} of "
+                   f"{min(gaps):.0f} to {max(gaps):.0f} s, nothing due after them (in neither count); slowest step: "
+                   + ", ".join(f"{k} {v}" for k, v in sorted(causes.items(), key=lambda kv: -kv[1])))
     for who in heartbeat.WHO:
         st = rep.streams.get(who)
         if st is not None and st.credited:

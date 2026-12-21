@@ -241,6 +241,23 @@ def test_a_tick_that_waits_for_another_crawl_beats_crawl_busy(home):
     assert (b["due"], b["worked"], b["why"]) == (True, False, "crawl_busy")
 
 
+def test_a_tick_beats_how_long_it_took_and_its_slowest_step(home, monkeypatch):
+    import time
+    env = _daemon_env(home)
+    monkeypatch.setattr(env.scheduler, "retention_sweep", lambda: time.sleep(0.3))
+    _tick(env)
+    (b,) = _beats(home)
+    assert (b["slow"], b["slow_s"] >= 0.3, b["took_s"] >= b["slow_s"]) == ("sweep", True, True)
+
+
+def test_the_step_clock_names_the_slowest_step():
+    t = iter([0.0, 1.0, 5.0, 5.5, 6.0])
+    clock = heartbeat.StepClock(lambda: next(t))
+    for name in ("reload", "crawl", "sweep"):
+        clock.mark(name)
+    assert (clock.slow, clock.slow_s, clock.took()) == ("crawl", 4.0, 6.0)
+
+
 def test_a_failing_tick_beats_the_error_type_and_the_daemon_goes_on(home, monkeypatch):
     import asyncio
     env = _daemon_env(home)
