@@ -22,6 +22,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A Hacker News hiring post that opens with a job title or says it is closed no longer gives a company of that name, and `*`, `Apply here:` and a trailing colon are dropped from the name.
 - `ninshubur score` counts a soft-404 probe that was answered 404 as a 404 also when its page was too large to read; those stood among the causes as `body_too_large`.
 - `ninshubur health` says why the explorer is idle when its download budget for 24 hours is used up: how much of it, and when the first room comes. It named only the hours without a page.
 - The page's "Parse ok/fail" counts a thread as failed once for a post it drops, not again at every visit while the post stays up: Hacker News showed 101 failures, 99 of them the same few posts seen again. Earlier counts stay as they are.
