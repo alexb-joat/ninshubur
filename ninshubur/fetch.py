@@ -875,7 +875,7 @@ class Fetcher:
                     if HUB.on:  # the screen splits the time: the polite pause before sending, then the server's part
                         t_sent = self.now()
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
-                                                                     expected=expected)
+                                                                     expected=expected, into=result)
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
             # build a request from (mailto:, an app link), and a header must never end the caller's run
             except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
@@ -1011,20 +1011,21 @@ class Fetcher:
 
     # -- internals ------------------------------------------------------------------------------
     async def _request(self, method: str, url: str, headers: dict, body: bytes | None, max_bytes: int, *,
-                       expected: str | None = None, truncate: bool = False):
+                       expected: str | None = None, truncate: bool = False, into: Fetched | None = None):
         """Stream the response under the cap and the deadline. Returns (response, body, raw_bytes, finding|None).
         With ``expected`` (``a/b|c/d``), a 200 whose Content-Type doesn't match is refused before its body is read.
-        With ``truncate``, a body over the cap is cut at the cap instead of refused (robots.txt: parse the first 500 KiB)."""
+        With ``truncate``, a body over the cap is cut at the cap instead of refused (robots.txt: parse the first 500 KiB).
+        ``into.wire`` counts the body's bytes as they arrive, so an answer given up half way is still charged."""
         try:
             async with asyncio.timeout(self.deadline_s) as cm:
-                return await self._stream(method, url, headers, body, max_bytes, expected, truncate)
+                return await self._stream(method, url, headers, body, max_bytes, expected, truncate, into)
         except TimeoutError:
             if not cm.expired():
                 raise
             raise DeadlineExceeded(f"no complete answer within {self.deadline_s:g} s") from None
 
     async def _stream(self, method: str, url: str, headers: dict, body: bytes | None, max_bytes: int,
-                      expected: str | None = None, truncate: bool = False):
+                      expected: str | None = None, truncate: bool = False, into: Fetched | None = None):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
         if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
@@ -1048,8 +1049,10 @@ class Fetcher:
                 return resp, b"", 0, detectors.Finding("integrity", "unsupported_encoding", str(e))
             try:
                 async for raw_chunk in resp.aiter_raw():
+                    self.received += len(raw_chunk)
+                    if into is not None:
+                        into.wire += len(raw_chunk)
                     for chunk in decoder.steps(raw_chunk):
-                        self.received += len(chunk)
                         raw = resp.num_bytes_downloaded
                         seen_total = total + len(chunk)
                         if raw and seen_total / max(raw, 1) > self.ratio_max and seen_total > 65536:
@@ -1205,7 +1208,7 @@ class Fetcher:
         plan = r.plan
         if self.look:  # one fetch-log line and nothing else: no fetch_state, no ledger, no fetches row
             self.fetch_log.write({"ts": now_iso(r.fetched_at), "source": src.name, "url": plan.log_url or plan.url,
-                                  "status": r.status, "bytes": len(r.body), "changed": False, "duration_ms": r.duration_ms,
+                                  "status": r.status, "bytes": r.wire, "changed": False, "duration_ms": r.duration_ms,
                                   "conditional": False, "boosted": False,
                                   "error": r.error or (",".join(detectors.codes(r.findings)) if r.findings else None),
                                   **({"detail": r.error_detail} if r.error_detail else {}), "look": True})
@@ -1228,7 +1231,7 @@ class Fetcher:
         elif r.status == 304 and state:
             self.conn.execute("UPDATE fetch_state SET last_fetched_at=? WHERE key=?", (r.fetched_at, plan.key))
         r.changed = changed
-        nbytes = len(r.body)
+        nbytes = r.wire  # what was downloaded, not what it unpacked to
         if nbytes:
             ledger_add(self.conn, "bytes", nbytes, src.name, r.fetched_at)
         error = r.error or (",".join(detectors.codes(r.findings)) if r.findings else None)

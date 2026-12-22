@@ -76,6 +76,7 @@ class Fetched:
     error_detail: str | None = None  # the underlying reason for a network error, for the fetch log
     findings: list[Finding] = field(default_factory=list)
     fetched_at: float = 0.0
+    wire: int = 0  # body bytes that came over the network (packed when gzip), whatever became of them
 
     @property
     def ok(self) -> bool:
