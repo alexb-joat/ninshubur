@@ -409,13 +409,15 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
     mapped = _order_fields(page) if spec is not None and page is not None else []
+    past: set[str] = set()  # of ``ids``, the events that are already over: kept and handed on, but not new
     if page is None:
         ids = []
     elif spec is not None:
         ids = [yields.order_key(row["order_id"], spec.required, f, site) for f in mapped]
     else:
         ids = [record_id({**r, "site": site}) for r in page.records]
-    new = yields.remember(fr.conn, site, url, ids, fr.now()) > 0
+        past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
+    new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),

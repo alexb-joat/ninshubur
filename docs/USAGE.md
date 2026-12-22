@@ -605,7 +605,7 @@ crawler (section 6f).
 ninshubur explore offer --dry-run https://example.org/events/   # the verdict, nothing written
 ninshubur explore queue --dry-run          # how the reach candidates would fare
 ninshubur explore frontier                 # queued/fetched/refused, stopped sites and why, the caps in force
-ninshubur explore yield --days 7           # per day: pages read, new records, how many were events already over, new per 100 pages, pages on barren sites
+ninshubur explore yield --days 7           # per day: pages read, new records, events already over (not in new), new per 100 pages, pages on barren sites
 ninshubur explore step --dry-run           # the next requests, one per site; drop --dry-run to send them
 touch ~/.ninshubur/explorer/STOP           # kill switch: no request leaves while this file exists
 ```

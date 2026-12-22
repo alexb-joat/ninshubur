@@ -10,7 +10,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse, Ashby or Lever board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. A Lever board of 100 jobs or more arrives in pages and is not marked, and the jobs of a board no longer in the config keep the state they had.
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
-- `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only. The `over` column says how many of the new records are events that had already ended when found (a site's page about an earlier edition).
+- `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only. Events that had already ended when found (a site's page about an earlier edition) have their own column, `over`, and are not in `new`.
 
 ### Changed
 
@@ -18,6 +18,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Ninshubur is now under the Apache License 2.0, from this version on: anyone, companies included, may use, change, share and sell it, as long as the licence and NOTICE stay with it. Earlier releases keep the licence they came out under; the README lists them.
 - The explorer reads the sites that bring new records first, then sites it has never read, then sites that were read and brought nothing lately; it used to read the oldest link first. Day caps and one page per site in a run are as before, and a page read for an order never waits behind the sites never read.
 - Of a page's links the explorer follows the site's own first, those shaped like a page that brought a new record there before the rest, and links it already knows last. It used to take the first 20 on the page, mostly the menu. The cap of 20 is as before.
+- An event that is already over when the explorer finds it is stored and handed on as before, but it is no new record: it doesn't move its site or that page's links up the reading order, gives no extra hop, and doesn't put off the `no_yield` stop. The first open after the upgrade sorts the records it already has by the dates in the main database.
 - A page at the 2-hop limit that brought a new record is followed one hop further, to links of its own site only (`explorer.yield_hops: 1` in the shipped policy). Set `yield_hops: 0` in your policy to keep 2 hops everywhere; a policy that already lowers `max_hops` gets no extra hop.
 
 ### Fixed

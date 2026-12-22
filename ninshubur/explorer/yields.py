@@ -4,7 +4,10 @@
 
 A conference site often shows its own event on every page, so "this page holds a record" says little. Here a record counts
 once, the first time its key (site, type, name, start, url: ``handoff.record_id``) is seen. The keys are kept in the
-explorer's own database (``explorer_records``), which outlives the 14 handoff files; the first open fills it from those files."""
+explorer's own database (``explorer_records``), which outlives the 14 handoff files; the first open fills it from those files.
+
+An event that had already ended when it was found (a site's page about its 2018 edition) is a category of its own, ``over``: it
+is kept and handed to main like the others, but it is not a new record, so it earns its site no further reading."""
 from __future__ import annotations
 
 import hashlib
@@ -17,12 +20,15 @@ from pathlib import Path
 
 from ..db import connect_readonly, one, rows
 from ..items import item_uid
+from ..schemas import parse_when
 from .handoff import FILE_NAME, MAX_FILE, out_dir
 
 DAY = 86400
 # ``handed``: the record was handed to main. One seen before its site was in trial is known but not handed yet.
+# ``over``: an event that had ended before ``found_at`` (``is_over``).
 SCHEMA = ["""CREATE TABLE IF NOT EXISTS explorer_records (
-    id TEXT PRIMARY KEY, site TEXT NOT NULL, page TEXT NOT NULL, found_at REAL NOT NULL, handed INTEGER NOT NULL DEFAULT 0)""",
+    id TEXT PRIMARY KEY, site TEXT NOT NULL, page TEXT NOT NULL, found_at REAL NOT NULL, handed INTEGER NOT NULL DEFAULT 0,
+    over INTEGER NOT NULL DEFAULT 0)""",
           "CREATE INDEX IF NOT EXISTS explorer_records_page ON explorer_records(page)"]
 
 
@@ -33,6 +39,16 @@ class Seen:
     site: str
     page: str
     at: float
+    over: bool = False
+
+
+def is_over(r: dict, at: float) -> bool:
+    """Whether record ``r`` is an event whose last date is a day or more before ``at``. One without a date that reads is not
+    judged, and a job never is: its ``start`` is the day it was posted."""
+    if r.get("type") != "event":
+        return False
+    last = max((t for t in (parse_when(r.get("start")), parse_when(r.get("end"))) if t is not None), default=at)
+    return last < at - DAY
 
 
 def from_files(home: Path) -> list[Seen]:
@@ -46,7 +62,8 @@ def from_files(home: Path) -> list[Seen]:
             for raw in f.read(MAX_FILE).splitlines():
                 try:
                     r = json.loads(raw)
-                    s = Seen(str(r["id"]), str(r["site"]), str(r["page"]), float(r["found_at"]))
+                    at = float(r["found_at"])
+                    s = Seen(str(r["id"]), str(r["site"]), str(r["page"]), at, is_over(r, at))
                 except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
                     continue
                 first.setdefault(s.id, s)
@@ -57,17 +74,38 @@ def _has_table(conn: sqlite3.Connection) -> bool:
     return one(conn, "SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='explorer_records'") is not None
 
 
+def _has_over(conn: sqlite3.Connection) -> bool:
+    return one(conn, "SELECT 1 AS x FROM pragma_table_info('explorer_records') WHERE name='over'") is not None
+
+
 def ensure(conn: sqlite3.Connection, home: Path) -> None:
-    """Make the table and fill it from the handoff files, both or neither; nothing to do when it is there."""
+    """Make the table and fill it from the handoff files, both or neither; nothing to do when it is there. A table from before
+    22 Dec 2026 gets its ``over`` column, filled from the dates main keeps."""
     if _has_table(conn):
+        if not _has_over(conn):
+            _add_over(conn, home)
         return
     seen = from_files(home)
     conn.execute("BEGIN IMMEDIATE")
     try:
         for stmt in SCHEMA:
             conn.execute(stmt)
-        conn.executemany("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at, handed) VALUES (?,?,?,?,1)",
-                         [(s.id, s.site, s.page, s.at) for s in seen])
+        conn.executemany("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at, handed, over) VALUES (?,?,?,?,1,?)",
+                         [(s.id, s.site, s.page, s.at, int(s.over)) for s in seen])
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _add_over(conn: sqlite3.Connection, home: Path) -> None:
+    """Both the column and its values, or neither: main that can't be read raises, and the next open tries again."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        if not _has_over(conn):  # another process may have added it while this one waited for the lock
+            over = _over_in_main(home, [(r["id"], r["found_at"]) for r in rows(conn, "SELECT id, found_at FROM explorer_records")])
+            conn.execute("ALTER TABLE explorer_records ADD COLUMN over INTEGER NOT NULL DEFAULT 0")
+            conn.executemany("UPDATE explorer_records SET over=1 WHERE id=?", [(i,) for i in over])
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
@@ -81,12 +119,13 @@ def order_key(order_id: str, required: Collection[str], fields: dict, site: str)
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
-def remember(conn: sqlite3.Connection, site: str, page: str, ids: Iterable[str], at: float) -> int:
-    """Keep the keys of a page's records; returns how many had never been seen."""
+def remember(conn: sqlite3.Connection, site: str, page: str, ids: Iterable[str], at: float, over: Collection[str] = ()) -> int:
+    """Keep the keys of a page's records; returns how many are new: never seen, and not in ``over`` (events already over)."""
     n = 0
     for i in ids:
-        n += conn.execute("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at) VALUES (?,?,?,?)",
-                          (i, site, page, at)).rowcount
+        added = conn.execute("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at, over) VALUES (?,?,?,?,?)",
+                             (i, site, page, at, int(i in over))).rowcount
+        n += added if i not in over else 0
     return n
 
 
@@ -103,44 +142,47 @@ def mark_handed(conn: sqlite3.Connection, ids: Iterable[str]) -> None:
 class Day:
     day: str      # UTC, as the explorer's own day caps
     pages: int    # pages that were read (answered 200)
-    new: int      # records seen for the first time that day
+    new: int      # records seen for the first time that day, events already over left out
     barren: int   # of the pages, those on a site that never gave a record
-    over: int = 0  # of the new records, events that main's date says had ended before they were found
+    over: int = 0  # events seen for the first time that day that had already ended
 
 
 def _utc(at: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(at))
 
 
-def _over(home: Path, found: list[tuple[str, float]]) -> list[float]:
-    """When the events that had already ended were found, of (record id, found at): the last date main keeps for the event is
-    a day or more before that. A record main does not have, or has without a date, is not judged; no main database, none is."""
+def _over_in_main(home: Path, found: list[tuple[str, float]]) -> set[str]:
+    """The ids of the events that had already ended when found, of (record id, found at), by the last date main keeps: for
+    records kept before ``over`` was. One main does not have, or has without a date, is not judged; no main database, none is."""
     try:
         main = connect_readonly(home)
-    except (FileNotFoundError, sqlite3.Error):
-        return []
+    except FileNotFoundError:
+        return set()
     try:
         ends = {r["uid"]: r["at"] for r in rows(main, """
-            SELECT i.uid, MAX(COALESCE(d.end_at, d.at)) AS at FROM items i JOIN item_dates d ON d.item_id = i.id
+            SELECT i.uid, MAX(MAX(d.at, COALESCE(d.end_at, d.at))) AS at FROM items i JOIN item_dates d ON d.item_id = i.id
             WHERE i.source = 'explorer' AND d.kind = 'event_start' GROUP BY i.uid""")}
-    except sqlite3.Error:
-        return []
     finally:
         main.close()
-    return [at for i, at in found if ends.get(item_uid("explorer", i), at) < at - DAY]
+    return {i for i, at in found if ends.get(item_uid("explorer", i), at) < at - DAY}
 
 
 def report(conn: sqlite3.Connection, home: Path, now: float, days: int) -> list[Day]:
     """The last ``days`` UTC days, today included, oldest first. Only reads."""
     names = [_utc(now - DAY * i) for i in range(days - 1, -1, -1)]
     new, over = dict.fromkeys(names, 0), dict.fromkeys(names, 0)
-    # a database no run has opened since the table was added is counted from the files
-    found = [(r["id"], r["found_at"]) for r in rows(conn, "SELECT id, found_at FROM explorer_records")] if _has_table(conn) else [
-        (s.id, s.at) for s in from_files(home)]
-    for at in (at for _, at in found if _utc(at) in new):
-        new[_utc(at)] += 1
-    for at in (at for at in _over(home, found) if _utc(at) in over):
-        over[_utc(at)] += 1
+    # a database no run has opened since the table was added is counted from the files, one from before the column by main's dates
+    if not _has_table(conn):
+        found = [(s.at, s.over) for s in from_files(home)]
+    elif _has_over(conn):
+        found = [(r["found_at"], bool(r["over"])) for r in rows(conn, "SELECT found_at, over FROM explorer_records")]
+    else:
+        kept = [(r["id"], r["found_at"]) for r in rows(conn, "SELECT id, found_at FROM explorer_records")]
+        past = _over_in_main(home, kept)
+        found = [(at, i in past) for i, at in kept]
+    for at, is_past in found:
+        if _utc(at) in new:
+            (over if is_past else new)[_utc(at)] += 1
     got = {r["day"]: r for r in rows(conn, """
         SELECT date(f.fetched_at, 'unixepoch') AS day, COUNT(*) AS pages, SUM(COALESCE(s.useful_total, 0) = 0) AS barren
         FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site

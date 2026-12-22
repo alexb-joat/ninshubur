@@ -3,6 +3,8 @@
 """What the explorer's pages bring: a record counts once, however many pages repeat it."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ninshubur.db import connect as connect_main
@@ -53,9 +55,26 @@ def test_the_report_counts_a_repeated_record_once_and_pages_on_sites_that_never_
     assert [r[1:] for r in table] == [["4", "1", "0", "25.0", "25%"], ["1", "1", "0", "100.0", "0%"], ["5", "2", "0", "40.0", "20%"]]
 
 
-def test_the_report_says_how_many_new_events_were_already_over_when_found(cli, home, policy):  # noqa: F811
-    """90 of the 240 events stored by 22 Dec 2026 were over when found (a site's page about its 2018 edition): they count as new
-    records, so the report says how many. The date is main's; a record main doesn't have is not judged."""
+def over_ld(name: str, start: str = "2018-05-01", kind: str = "Event") -> str:
+    key = "startDate" if kind == "Event" else "datePosted"
+    title = "name" if kind == "Event" else "title"
+    return f"<script type='application/ld+json'>{json.dumps({'@type': kind, title: name, key: start})}</script>"
+
+
+@pytest.mark.parametrize("start,end,want", [
+    ("2018-05-01", "", True), ("2026-10-11", "", True), ("2026-10-12", "", False), ("2027-05-01", "", False),
+    ("2026-10-08", "2026-10-13", False), ("2026-10-05", "2026-10-08", True),   # one that is running is not over
+    ("2027-05-01", "2018-05-02", False),                                       # an end before its start: the later one counts
+    ("", "", False), ("next spring", "", False), ("", "2018-05-02", True)])
+def test_an_event_is_over_when_its_last_date_is_a_day_or_more_before_it_was_found(start, end, want):
+    assert yields.is_over({"type": "event", "start": start, "end": end}, NOW) is want
+    assert yields.is_over({"type": "hiring", "start": start, "end": end}, NOW) is False  # its start is the day it was posted
+
+
+@pytest.mark.parametrize("migrated", [False, True])  # False: a database no run has opened since the column was added
+def test_events_already_over_when_found_are_counted_apart_from_new_records(cli, home, policy, migrated):  # noqa: F811
+    """90 of the 240 events stored by 22 Dec 2026 were over when found (a site's page about its 2018 edition). For records kept
+    before the column was there, the date is main's; a record main doesn't have is not judged."""
     f = Frontier(connect(home), policy, home, now=lambda: NOW)
     page = "https://conf.example/all"
     f.offer(page)
@@ -72,12 +91,28 @@ def test_the_report_says_how_many_new_events_were_already_over_when_found(cli, h
             main_db.execute("INSERT INTO item_dates(item_id, kind, at, end_at) VALUES (?,'event_start',?,?)", (cur.lastrowid, *when))
     main_db.commit()
     main_db.close()
+    f.conn.execute("ALTER TABLE explorer_records DROP COLUMN over")
+    if migrated:
+        yields.ensure(f.conn, home)
+        yields.ensure(f.conn, home)  # a second open changes nothing
+        assert [r[0] for r in f.conn.execute("SELECT id FROM explorer_records WHERE over=1")] == ["past"]
     f.conn.close()
     code, out = cli("explore", "yield", "--days", "1")
     assert code == 0
     assert out.splitlines()[0].split() == ["day", "(UTC)", "pages", "new", "over", "per", "100", "barren"]
-    assert out.splitlines()[1].split()[1:] == ["1", "5", "1", "500.0", "0%"]
+    assert out.splitlines()[1].split()[1:] == ["1", "4", "1", "400.0", "0%"]
     assert "over:" in out
+
+
+def test_events_already_over_are_told_apart_in_the_handoff_files_too(cli, home, policy):  # noqa: F811
+    w = Writer(home, JsonlLog(home / "x.jsonl"), now=lambda: NOW)
+    w.write([rec("Tide Conf", "https://conf.example/a"), {**rec("Tide Conf 2018", "https://conf.example/a"), "start": "2018-03-04"}])
+    f = Frontier(connect(home), policy, home, now=lambda: NOW)
+    read(f, "https://conf.example/a", useful=True)
+    assert [r[0] for r in f.conn.execute("SELECT over FROM explorer_records ORDER BY over")] == [0, 1]
+    f.conn.execute("DROP TABLE explorer_records")
+    f.conn.close()
+    assert cli("explore", "yield", "--days", "1")[1].splitlines()[1].split()[1:] == ["1", "1", "1", "100.0", "0%"]
 
 
 def test_the_report_makes_no_database_and_refuses_no_days(cli, home):  # noqa: F811
@@ -206,3 +241,41 @@ def test_a_page_that_only_repeats_a_known_record_gets_no_extra_hop(home, policy)
     e.fr.offer("https://conf.example/p", depth=2)
     line = e.cycle().lines[0]
     assert (line.records, line.links_offered) == (1, 0)
+
+
+def test_a_site_with_only_past_editions_hands_them_off_but_stops_for_no_yield(home, policy):
+    pages = {f"/p{i}x": html("Tide Conf", extra=over_ld(f"Tide Conf {1990 + i}", f"{1990 + i}-05-01")) for i in range(16)}
+    e, got = Env(home, policy, {("conf.example", "*"): site(pages)}, trial_pages_per_day=99, pages_per_site_day=99,
+                 pages_per_shape=99, no_yield_pages=12), []
+    for i in range(16):
+        e.fr.offer(f"https://conf.example/p{i}x")
+    for _ in range(16):
+        e.cycle(on_records=got.extend)
+    s = e.ladder.site("conf.example")
+    assert (s["pages_total"], s["status_reason"]) == (12, "no_yield: nothing new in 12 pages")
+    assert len({r["name"] for r in got}) == len(got) == 11  # main still gets them; the page that stops a site hands nothing on
+
+
+def test_a_page_with_a_past_event_and_a_job_posted_long_ago_still_counts_the_job_as_new(home, policy):
+    old = over_ld("Tide Conf 2018") + over_ld("Reef engineer", "2026-08-01", "JobPosting")
+    e = Env(home, policy, {("conf.example", "*"): site({"/p": html("Conf", extra=old)})})
+    e.fr.offer("https://conf.example/p")
+    e.cycle()
+    assert sorted(r[0] for r in e.fr.conn.execute("SELECT over FROM explorer_records")) == [0, 1]
+    assert e.ladder.site("conf.example")["since_useful"] == 0
+
+
+def test_past_events_do_not_move_a_site_its_links_or_its_hop_limit_forward(home, policy):
+    page = html("Conf", links=["/menu", "/events/2019/tide"], extra=over_ld("Tide Conf 2018"))
+    e = Env(home, policy, {("conf.example", "*"): site({"/events/2018/tide": page})}, trial_pages_per_day=9)
+    assert e.fr.offer("https://conf.example/events/2018/tide", depth=e.fr.limits.max_hops).queued
+    e.cycle()
+    found = "SELECT url FROM explorer_frontier WHERE found_from IS NOT NULL"
+    assert [r[0] for r in e.fr.conn.execute(found)] == []  # no hop past the limit
+    links = ["https://conf.example/menu", "https://conf.example/events/2019/tide"]
+    assert e.fr.choose_links(links, "conf.example", depth=1, n=2) == links  # page order: its shape is not a good one
+    e.clock.t += DAY
+    for u in ("https://conf.example/b", "https://new.example/a"):
+        e.clock.t += 1
+        assert e.fr.offer(u).queued
+    assert [r["site"] for r in e.fr.next_batch(10)] == ["new.example", "conf.example"]  # read before, and brought nothing new

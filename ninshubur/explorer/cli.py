@@ -126,8 +126,8 @@ def cmd_yield(args, app) -> int:
     for d in days:
         print(line(d.day, d.pages, d.new, d.over, d.barren))
     print(line("total", *(sum(getattr(d, k) for d in days) for k in ("pages", "new", "over", "barren"))))
-    print("new: records seen for the first time; over: of those, events that had already ended when found; barren: share of the "
-          "pages on sites that never gave a record")
+    print("new: records seen for the first time; over: events seen for the first time that had already ended, not in new; barren: "
+          "share of the pages on sites that never gave a record")
     return 0
 
 
