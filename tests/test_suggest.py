@@ -481,3 +481,16 @@ def test_a_held_explorer_job_never_holds_a_company_known_from_another_source(hom
     add_explorer_job(env.conn, "Acme Inc")
     both = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
     assert alone.status == "new" and (both.status, both.item_ids, both.confidence) == ("new", [board], alone.confidence)
+
+
+def test_a_closed_job_is_not_an_open_posting(home):
+    """The reasons say "3 open postings": a job that left its board is not one, and a company with none left is not hiring."""
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    ids = [add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", title=f"Account Executive {i}", at=NOW - (i + 1) * DAY)
+           for i in range(4)]
+    env.conn.execute("UPDATE items SET gone_at=? WHERE id=?", (NOW, ids[0]))
+    acme = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
+    assert acme.item_ids == sorted(ids[1:]) and "3 open postings" in acme.reasons[1]
+    env.conn.execute("UPDATE items SET gone_at=?", (NOW,))
+    assert not [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]

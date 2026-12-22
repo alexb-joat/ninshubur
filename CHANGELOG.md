@@ -21,6 +21,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A hiring suggestion counts only jobs still on their board. Its reasons said "8 open postings" while some had closed: 15 of 459 live suggestions named at least one on 22 Dec 2026. One whose jobs have all closed is no longer renewed and runs out on its own date.
 - An answer whose reading failed is read at the next visit. Its hash was saved before its records, so after an error in our own code the next visit called the answer unchanged and its records never arrived, with no error shown. Such an error now backs the source off like any failure and is one `read_error` line in `policy.jsonl`, with the error's type and place but not its text, which can quote the page.
 - A new version of the reading code reads every answer again, once, at its source's next visit, also when the site changed nothing. Until now a new field reached only the answers that changed later. `ninshubur run` shows how many were read again.
 - `boards: acme` on an Ashby, Greenhouse or Lever source, one name without a list, is read as one board. It was read letter by letter, so the boards `a`, `c`, `m` and `e` were asked for.

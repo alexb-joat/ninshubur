@@ -390,6 +390,8 @@ class Suggester:
                 targets.setdefault(k, t)
         groups: dict[str, list[dict]] = {}
         for it in self._items("hiring", now - 30 * DAY):
+            if it["gone_at"] is not None:  # it left its board: not an open posting any more
+                continue
             res = resolver.resolve(it)
             if res is None:
                 continue
