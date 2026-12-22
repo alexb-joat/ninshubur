@@ -9,6 +9,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Added
 
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
+- `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only.
 
 ### Fixed
 

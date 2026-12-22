@@ -12,7 +12,7 @@ from ninshubur.explorer.sandbox import Sandbox, SandboxError
 from tests.conftest import NOW, write_config, write_profiles
 
 COMMANDS = {  # every explore subcommand, with the least it needs to parse
-    "candidates": [], "reach": ["--dry-run"], "offer": ["https://ex.org/a"], "queue": [], "frontier": [], "step": [],
+    "candidates": [], "reach": ["--dry-run"], "offer": ["https://ex.org/a"], "queue": [], "frontier": [], "yield": [], "step": [],
     "check": [], "run": [], "sites": [], "inbox": [], "stop": [], "resume": [], "status": [], "reopen": ["--list"],
 }
 

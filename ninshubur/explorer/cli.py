@@ -99,6 +99,37 @@ def cmd_frontier(args, app) -> int:
         conn.close()
 
 
+def cmd_yield(args, app) -> int:
+    """New records for the pages read, day by day. Opens the explorer's database read-only."""
+    from ..db import connect_readonly
+    from . import yields
+    if args.days < 1:
+        print("explore yield: --days takes 1 or more", file=sys.stderr)
+        return 2
+    try:
+        conn = connect_readonly(path=app.home / "explorer" / store.DB_NAME)
+    except FileNotFoundError:
+        print("the explorer has read nothing yet")
+        return 0
+    try:
+        if not one(conn, "SELECT 1 AS x FROM sqlite_master WHERE name='explorer_frontier'"):
+            print("the explorer has read nothing yet")
+            return 0
+        days = yields.report(conn, app.home, app.now(), args.days)
+    finally:
+        conn.close()
+
+    def line(name: str, pages: int, new: int, barren: int) -> str:
+        per, share = (f"{100 * new / pages:.1f}", f"{100 * barren / pages:.0f}%") if pages else ("-", "-")
+        return f"{name:<12}{pages:>7}{new:>7}{per:>10}{share:>10}"
+    print(f"{'day (UTC)':<12}{'pages':>7}{'new':>7}{'per 100':>10}{'barren':>10}")
+    for d in days:
+        print(line(d.day, d.pages, d.new, d.barren))
+    print(line("total", sum(d.pages for d in days), sum(d.new for d in days), sum(d.barren for d in days)))
+    print("new: records seen for the first time; barren: share of the pages on sites that never gave a record")
+    return 0
+
+
 def cmd_step(args, app) -> int:
     from .gate import ExplorerGate
     conn = store.connect(app.home)
@@ -619,6 +650,9 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     f = xs.add_parser("frontier", help="queued, fetched and refused URLs; stopped sites and why; the caps in force")
     f.add_argument("--limit", type=int, default=20, help="stopped sites to list (default 20)")
     f.set_defaults(fn=cmd_frontier)
+    y = xs.add_parser("yield", help="new records per 100 pages read, by day, and the share of pages on sites that never gave one")
+    y.add_argument("--days", type=int, default=7, help="days to show, today included (default 7)")
+    y.set_defaults(fn=cmd_yield, main_db=False)
     st = xs.add_parser("step", help="fetch up to --limit queued URLs, one per site (needs network; see --dry-run)")
     st.add_argument("--limit", type=int, default=5, help="requests at most (default 5)")
     st.add_argument("--dry-run", action="store_true", help="list the requests it would send; send none")
