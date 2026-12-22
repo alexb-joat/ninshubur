@@ -237,21 +237,32 @@ class Frontier:
         return stage_day_cap(stage, self.limits)
 
     def next_batch(self, n: int, *, skip_orders: Collection[str] = ()) -> list[dict]:
-        """Up to ``n`` queued URLs, at most one per site, oldest first, from open sites with day budget left (the
-        budget depends on the site's rung, ``day_cap``). URLs queued for an order in ``skip_orders`` are left out before the
+        """Up to ``n`` queued URLs, at most one per site, from open sites with day budget left (the budget depends on the
+        site's rung, ``day_cap``). Sites whose last ``RECENT_WINDOW`` pages brought new records go first, the most such pages
+        first; then sites never read; then sites that were read and brought nothing lately. A URL read for an order never
+        waits behind the second group. Oldest first within each. URLs queued for an order in ``skip_orders`` are left out before the
         one-per-site choice, so a paused order's URL never holds up the others of its site."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
         skip = sorted(skip_orders)
         left_out = f"AND (f.order_id IS NULL OR f.order_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""
         return rows(self.conn, f"""
+            WITH last_pages AS (
+              SELECT url, site, ROW_NUMBER() OVER (PARTITION BY site ORDER BY fetched_at DESC, url) AS nth
+              FROM explorer_frontier WHERE status='fetched'),
+            good AS (
+              SELECT p.site, COUNT(DISTINCT p.url) AS n FROM last_pages p JOIN explorer_records r ON r.page = p.url
+              WHERE p.nth <= ? GROUP BY p.site)
             SELECT * FROM (
-              SELECT f.*, s.stage, ROW_NUMBER() OVER (PARTITION BY f.site ORDER BY f.added_at, f.url) AS k
+              SELECT f.*, s.stage, COALESCE(g.n, 0) AS good_pages,
+                     CASE WHEN g.n > 0 THEN 0 WHEN s.pages_total = 0 OR f.order_id IS NOT NULL THEN 1 ELSE 2 END AS turn,
+                     ROW_NUMBER() OVER (PARTITION BY f.site ORDER BY f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
+                LEFT JOIN good g ON g.site = f.site
               WHERE f.status='queued' AND s.status='open' {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
-            WHERE k = 1 ORDER BY added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
-                    (*skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
+            WHERE k = 1 ORDER BY turn, good_pages DESC, added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
+                    (RECENT_WINDOW, *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
 
     def queued_orders(self) -> set[str]:
         """The ids of the orders that have URLs queued."""

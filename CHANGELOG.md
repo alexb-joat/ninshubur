@@ -11,6 +11,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
 - `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only.
 
+### Changed
+
+- The explorer reads the sites that bring new records first, then sites it has never read, then sites that were read and brought nothing lately; it used to read the oldest link first. Day caps and one page per site in a run are as before, and a page read for an order never waits behind the sites never read.
+
 ### Fixed
 
 - The explorer counts a record as a find once. A conference site that shows its own event on every page looked productive for ever and handed that event on again from each page (440 lines for 95 records, 9 to 22 Dec); now a repeat is not handed on, and 30 pages in a row with no new record stop the site (`no_yield`). Records of an order are still handed on again, since a price may have changed. The first open after the upgrade learns the known records from the handoff files.

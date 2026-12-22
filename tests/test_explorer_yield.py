@@ -25,7 +25,8 @@ def rec(name: str, page: str, site: str = "conf.example") -> dict:
 
 def read(f: Frontier, url: str, useful: bool = False, **kw) -> str | None:
     assert f.offer(url).queued
-    return f.record(url, status=200, body=b"<p>x</p>", useful=useful, **kw)
+    body = f"<p>{' '.join(url[-1] * k for k in range(1, 40))}</p>".encode()  # unlike the other pages: no near-duplicate stop
+    return f.record(url, status=200, body=body, useful=useful, **kw)
 
 
 @pytest.mark.parametrize("table", [True, False])  # False: a database no run has opened since the table was added
@@ -101,3 +102,32 @@ def test_records_handed_off_before_the_table_existed_are_known_from_the_files(ho
     assert got == [] and e.ladder.site("conf.example")["since_useful"] == 1
     yields.ensure(e.fr.conn, home)  # a second open changes nothing
     assert e.fr.conn.execute("SELECT COUNT(*) FROM explorer_records").fetchone()[0] == 1
+
+
+def test_a_site_that_yields_goes_first_then_one_never_read_then_one_that_gave_nothing(home, policy):
+    clock = Clock()
+    f = Frontier(connect(home), policy, home, now=clock)
+    read(f, "https://empty.example/a")
+    read(f, "https://conf.example/a", useful=True)
+    yields.remember(f.conn, "conf.example", "https://conf.example/a", ["k1"], NOW)
+    clock.t += DAY
+    for u in ("https://empty.example/b", "https://new.example/a", "https://conf.example/b"):  # the best one is added last
+        clock.t += 1
+        assert f.offer(u).queued
+    assert [r["site"] for r in f.next_batch(10)] == ["conf.example", "new.example", "empty.example"]
+    # what counts is the last pages: ten read since with nothing new, and the site goes last again
+    for c in "cdefghijkl":
+        read(f, f"https://conf.example/{c}")
+    clock.t += DAY
+    assert [r["site"] for r in f.next_batch(10)] == ["new.example", "empty.example", "conf.example"]
+
+
+def test_a_url_read_for_an_order_is_not_put_behind_the_sites_never_read(home, policy):
+    clock = Clock()
+    f = Frontier(connect(home), policy, home, now=clock)
+    read(f, "https://shop.example/a")
+    clock.t += DAY
+    assert f.offer("https://shop.example/b", order_id="tides").queued
+    clock.t += 1
+    assert f.offer("https://new.example/a").queued
+    assert [r["site"] for r in f.next_batch(10)] == ["shop.example", "new.example"]
