@@ -321,7 +321,7 @@ $ ninshubur companies --dupes
 aliases file: /home/you/.ninshubur/company_aliases.yaml
 ```
 
-`CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards); `gone_at` in the items CSV has the day.
+`CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards, and Lever boards under 100 jobs); `gone_at` in the items CSV has the day.
 
 The aliases file maps a name to a company name or a domain, one line each; a value with a dot
 and no spaces is a domain. Paste only the lines you agree with:

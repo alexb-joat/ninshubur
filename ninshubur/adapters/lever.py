@@ -20,11 +20,12 @@ import re
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection, whole_board
 
 BOARD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOBS_HOST = "jobs.lever.co"
 PAGE = 200  # about 4 MB with descriptions, half the fetcher's cap
+WHOLE_BELOW = 100  # a first page this long may have been cut by the site, whatever ``limit`` asked for
 DEFAULT_MAX_POSTINGS = 400
 MAX_POSTINGS = 2000  # the schema's max_items
 MAX_BYTES = 8_000_000
@@ -85,6 +86,8 @@ class Lever:
             apply_taint(item, row)
             res.items.append(item)
         answered = len(proj.rows) + proj.dropped_rows
+        if int(skip) == 0 and answered < WHOLE_BELOW:
+            res.whole_board = whole_board(board, proj, self.spec.schema)
         if answered >= PAGE and int(skip) + PAGE >= self._max_postings(src):
             res.notes.append(f"{board}: the last page read ({int(skip) + 1} to {int(skip) + PAGE}) is full, so the site "
                              f"may list more; raise params.max_postings (now {self._max_postings(src)}, at most {MAX_POSTINGS})")

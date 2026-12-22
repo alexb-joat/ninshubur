@@ -3,8 +3,13 @@
 """Lever end to end: robots.txt on api.lever.co, items, companies, suggestions."""
 from __future__ import annotations
 
+import json
+
+from ninshubur.adapters.base import Fetched
+from ninshubur.adapters.lever import WHOLE_BELOW, Lever
 from ninshubur.analyze.suggest import Suggester
-from ninshubur.db import rows
+from ninshubur.config import load_config
+from ninshubur.db import one, rows
 from ninshubur.profiles import load_profiles
 from tests.conftest import Env, grep_home, load_sample, trust, write_config, write_profiles
 
@@ -42,3 +47,35 @@ def test_lever_stores_jobs_and_groups_them_by_company(home):
     sug = Suggester(env.conn, env.policy, env.cfg, load_profiles(home), now=env.clock.now)
     hiring = sug.build_hiring_signal_outreach(sug.profiles["p"])
     assert len(hiring) == 1 and hiring[0].entity_keys[0] == "company:acme.example" and len(hiring[0].item_ids) == 4
+
+
+def _good_rows() -> list:
+    """The sample's postings that are stored: one of the five is a broken row, and a board with one is not judged whole."""
+    return [r for r in json.loads(load_sample("lever/postings.json")) if r.get("text") and r.get("hostedUrl")][:4]
+
+
+def test_a_lever_job_that_leaves_a_one_page_board_is_marked_closed(home):
+    full = _good_rows()
+    answer = {"body": full}
+    _config(home)
+    env = Env(home, {**ROUTES, ("api.lever.co", "/v0/postings/acme"): answer})
+    assert env.run_once()[0].stored == len(full) == 4
+    answer["body"] = full[1:]
+    env.clock.advance(5 * 86400)
+    env.run_once()
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE gone_at IS NOT NULL")["n"] == 1
+
+
+def test_a_long_lever_answer_is_not_taken_for_the_whole_board(home):
+    _config(home)
+    src, lever = load_config(home).sources["lv-jobs"], Lever()
+    row = _good_rows()[0]
+
+    def board(n: int, skip: int = 0):
+        body = json.dumps([{**row, "id": f"{i:08d}-aaaa-4bbb-8ccc-000000000001"} for i in range(n)]).encode()
+        plan = next(p for p in lever.plan(src, {}, 0.0))
+        plan = type(plan)(url=plan.url, key=f"lever:acme:{skip}")
+        return lever.parse(src, Fetched(plan=plan, status=200, body=body, headers={"content-type": "application/json"}), 0.0).whole_board
+
+    assert board(WHOLE_BELOW - 1) == "acme" and board(WHOLE_BELOW) is None
+    assert board(1, skip=200) is None  # a later page is never the whole board

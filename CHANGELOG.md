@@ -8,7 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse or Ashby board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. Lever boards arrive in pages and are not marked yet, and the jobs of a board no longer in the config keep the state they had.
+- A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse, Ashby or Lever board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. A Lever board of 100 jobs or more arrives in pages and is not marked, and the jobs of a board no longer in the config keep the state they had.
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
 - `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only.
 
