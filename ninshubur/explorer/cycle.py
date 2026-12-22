@@ -11,7 +11,7 @@ For each URL the frontier releases (at most one per site, within the site's day 
    in memory and is never written anywhere;
 4. the frontier records the page (near-duplicates, parked, no yield), the ladder moves the site (``ladder.py``);
 5. links from an untainted page are offered to the frontier, ``links_per_page`` at most (``Frontier.choose_links``) and ``max_hops`` from a
-   candidate: text from a page can only *propose* a URL, the frontier decides;
+   candidate (``yield_hops`` more on the site of a page that brought a new record): text from a page can only *propose* a URL, the frontier decides;
 6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff), each once: a page that
    repeats one already handed off adds nothing. A URL queued for an
    order the caller named (``run_cycle(orders=...)``) is asked of the parser with the order's ``how`` block instead, and its
@@ -467,10 +467,10 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
 def _follow(fr, page: Page, row: dict, line: Line, lim) -> None:
     """Offer the page's links to the frontier, unless anything on the page tripped a taint detector: text flagged as
     a possible injection, at any severity, doesn't get to steer where the explorer goes next."""
-    if page.taint is not None or row["depth"] + 1 > lim.max_hops:
+    if page.taint is not None:
         return
-    depth = row["depth"] + 1
-    for link in fr.choose_links(page.links, row.get("site") or "", depth=depth, n=lim.links_per_page):
+    depth = row["depth"] + 1  # past max_hops only the site's own links, and only from a page that brought a new record
+    for link in fr.choose_links(page.links, row.get("site") or "", depth=depth, n=lim.links_per_page, found_from=row["url"]):
         o = fr.offer(link, depth=depth, found_from=row["url"], order_id=row.get("order_id"))
         line.links_offered += 1
         line.links_queued += int(o.queued)

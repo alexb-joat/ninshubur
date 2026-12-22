@@ -60,7 +60,8 @@ explorer:
   years_ahead: 2
   content_types: [text/html, application/json]
   # Links and the trial ladder a found site climbs (ninshubur/explorer/ladder.py).
-  max_hops: 2               # links followed from a candidate page, then from those pages; no further
+  max_hops: 2               # links followed from a candidate page, then from those pages; no further, except:
+  yield_hops: 1             # one hop more from a page that brought a new record, on its own site (none when max_hops is lowered)
   links_per_page: 20        # links offered from one page
   trial_pages_per_day: 5    # pages a day for a site in trial (an admitted site gets pages_per_site_day)
   trial_days: 7             # a trial site is admitted after trial_clean_fetches clean pages,

@@ -83,6 +83,7 @@ class Limits:
     years_ahead: int = 2
     content_types: tuple[str, ...] = ("text/html", "application/json")
     max_hops: int = 2               # links followed from a candidate page, then from those pages; no further
+    yield_hops: int = 1             # one hop more from a page that brought a new record, on its own site
     links_per_page: int = 20
     trial_pages_per_day: int = 5
     trial_days: int = 7
@@ -185,7 +186,7 @@ class Frontier:
         if one(self.conn, "SELECT 1 AS x FROM explorer_frontier WHERE url=?", (url,)):
             return Offer(False, "already_known", url, site)
         lim = self.limits
-        if depth > lim.max_hops:  # asked here as well as by the callers: a redirect target is a hop like any link
+        if depth > lim.max_hops and not self._extra_hop(depth, site, found_from):  # asked here as well as by the callers: a redirect is a hop like any link
             return refuse(url, site, "max_hops", f"{depth} hops from a candidate")
         year_max = time.gmtime(self.now()).tm_year + lim.years_ahead
         code = traps.url_trap(url, max_len=lim.max_url_len, max_depth=lim.max_depth, max_query_params=lim.max_query_params,
@@ -219,19 +220,29 @@ class Frontier:
                 self.conn.execute("UPDATE explorer_sites SET hosts=? WHERE site=?", (json.dumps(hosts + [host]), site))
         return Offer(True, None, url, site)
 
-    def choose_links(self, links: list[str], site: str, *, depth: int, n: int) -> list[str]:
+    def _extra_hop(self, depth: int, site: str, found_from: str | None) -> bool:
+        """Whether a URL past ``max_hops`` may still be queued: at most ``yield_hops`` further, on the site of the page it was
+        found on, when that page brought a new record (asked of ``explorer_records``, not of the caller). The extra hops stay
+        below ``max_hops`` itself, so a policy that lowers ``max_hops`` to 1 or 0 gets none."""
+        lim = self.limits
+        return (depth <= lim.max_hops + min(lim.yield_hops, lim.max_hops - 1) and found_from is not None
+                and psl.registrable(host_of(found_from) or "") == site
+                and one(self.conn, "SELECT 1 AS x FROM explorer_records WHERE page=? AND site=?", (found_from, site)) is not None)
+
+    def choose_links(self, links: list[str], site: str, *, depth: int, n: int, found_from: str | None = None) -> list[str]:
         """The ``n`` links of a page of ``site`` to offer. Links the frontier would queue come before those it would refuse or
         already knows, so a menu seen before takes no place; then the site's own before other sites'; and of its own, those with
-        the shape of a page that brought a new record there. In page order within each."""
+        the shape of a page that brought a new record there. In page order within each. Links past the hop limit are left out."""
         good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_frontier f
                                                        JOIN explorer_records r ON r.page = f.url WHERE f.site=?""", (site,))}
 
         def rank(link: str) -> int:
-            o = self.offer(link, depth=depth, dry_run=True)
+            o = self.offer(link, depth=depth, found_from=found_from, dry_run=True)
             if not o.queued:
-                return 3
+                return 4 if o.code == "max_hops" else 3
             return 2 if o.site != site else 0 if traps.shape(o.url) in good else 1
-        return sorted(links, key=rank)[:n]  # sorted() keeps the page's order among equals
+        ranked = sorted(((rank(x), i, x) for i, x in enumerate(links)))
+        return [x for r, _, x in ranked if r < 4][:n]
 
     def _site(self, site: str) -> dict:
         self.conn.execute("INSERT OR IGNORE INTO explorer_sites(site, first_seen) VALUES (?,?)", (site, self.now()))

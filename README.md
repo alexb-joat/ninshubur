@@ -227,7 +227,8 @@ same site only (G17). The explorer is the one part that
 follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, or install its hourly timer
 with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
 `mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
-finds, at most 2 hops and 20 links per page. Its pages are parsed in a bubblewrap sandbox. Its requests go through the
+finds, at most 2 hops (3 on a site whose page just brought a new record) and 20 links per page. Its pages are
+parsed in a bubblewrap sandbox. Its requests go through the
 same gate as the crawler's (robots.txt, the User-Agent, private addresses refused, STOP), under tighter limits
 of its own: 5 seconds between requests to a host, at most 20 pages per site a day, 50 MB a day (G42).
 

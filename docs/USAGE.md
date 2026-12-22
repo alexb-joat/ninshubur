@@ -834,7 +834,7 @@ more denied hosts and forbidden fields; fewer allowed fields, sources, adapters 
 deadlines and retention periods; longer delays and higher
 reputation and validity thresholds; a safety switch
 turned on, never off. A tier's `review_every_days` and `confidence_cap` can be lowered. The explorer's
-`max_hops`, `links_per_page` and `trial_pages_per_day` can be lowered, its trial made longer (`trial_days`,
+`max_hops`, `yield_hops`, `links_per_page` and `trial_pages_per_day` can be lowered, its trial made longer (`trial_days`,
 `trial_clean_fetches`, `trial_min_clean` raised), and an admitted site sent back to trial sooner
 (`admitted_stale_days` and `content_shift_bits` lowered). `admission.required_trust_fields` takes more fields:
 with `[contact]` added, a source whose trust block has no `contact` is refused when the config loads, and the

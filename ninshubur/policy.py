@@ -89,6 +89,7 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("explorer", "probe_tries"): "min",
     ("explorer", "disk_quota_bytes"): "min",
     ("explorer", "max_hops"): "min",              # fewer hops from a candidate page
+    ("explorer", "yield_hops"): "min",            # no extra hop from a page that brought a new record
     ("explorer", "links_per_page"): "min",        # fewer links offered from one page
     ("explorer", "trial_pages_per_day"): "min",   # fewer pages a day from a site in trial
     ("explorer", "trial_days"): "max",            # a longer trial before a site can be admitted on time
@@ -197,6 +198,7 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("explorer", "year_min"): Range(whole=True),
     ("explorer", "years_ahead"): Range(whole=True),  # an offset from this year: -1 refuses URLs that name this year
     ("explorer", "max_hops"): Range(0, whole=True, why=_COUNT),
+    ("explorer", "yield_hops"): Range(0, whole=True, why=_COUNT),
     ("explorer", "links_per_page"): Range(0, whole=True, why="a count: 0 is the strictest, and below 0 the code would "
                                                              "follow every link on the page but the last"),
     ("explorer", "trial_pages_per_day"): Range(0, whole=True, why=_COUNT),

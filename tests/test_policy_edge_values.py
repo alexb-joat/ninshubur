@@ -125,6 +125,15 @@ def links_followed(p, home) -> int:
     return line.links_offered
 
 
+def yield_hops_allowed(p, home) -> int:
+    """Hops past ``max_hops`` that a page which brought a new record gets, out of three asked for."""
+    from ninshubur.explorer import yields
+    fr = _frontier(p, home)
+    yields.remember(fr.conn, "ex.org", "https://ex.org/", ["k"], 0)
+    return sum(fr.offer(f"https://ex.org/{d}", depth=fr.limits.max_hops + d, found_from="https://ex.org/", dry_run=True).queued
+               for d in (1, 2, 3))
+
+
 def recents_not_stopped(p, home) -> int:
     """Sets of 10 page fingerprints, from all alike to all far apart: how many the near-duplicate stop lets pass."""
     fr = _frontier(p, home)
@@ -302,6 +311,7 @@ PROBES = {
     ("explorer", "years_ahead"): offered_urls,
     ("explorer", "max_hops"): offered_urls,
     ("explorer", "links_per_page"): links_followed,
+    ("explorer", "yield_hops"): yield_hops_allowed,
     ("explorer", "trial_pages_per_day"): lambda p, h: _frontier(p, h).day_cap("trial"),
     ("explorer", "trial_days"): limit("trial_days", -1),
     ("explorer", "trial_clean_fetches"): limit("trial_clean_fetches", -1),

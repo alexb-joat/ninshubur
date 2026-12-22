@@ -147,3 +147,33 @@ def test_the_links_to_follow_are_new_ones_of_the_site_with_known_good_shapes_fir
     assert (line.url, line.links_offered, line.links_queued) == ("https://conf.example/", 20, 20)
     queued = [r[0] for r in e.fr.conn.execute("SELECT url FROM explorer_frontier WHERE found_from='https://conf.example/' ORDER BY rowid")]
     assert queued == ["https://conf.example/events/2027/tide", *("https://conf.example" + m for m in menu[1:20])]
+
+
+@pytest.mark.parametrize("limits,events,want", [
+    ({}, ["Tide Conf"], ["https://conf.example/next"]),       # a new record: one hop more, on the same site only
+    ({}, [], []),                                              # nothing new: the hop limit as before
+    ({"yield_hops": 0}, ["Tide Conf"], []),
+    ({"max_hops": 1}, ["Tide Conf"], []),                      # a person who lowered max_hops gets no extra hop
+])
+def test_a_page_at_the_hop_limit_is_followed_only_when_it_brought_a_new_record(home, policy, limits, events, want):
+    page = html("Conf", links=["/next", "https://other.example/x"], events=events)
+    last = html("Next", links=["/further"], events=["Reef Conf"])
+    e = Env(home, policy, {("conf.example", "*"): site({"/p": page, "/next": last})}, trial_pages_per_day=9, **limits)
+    assert e.fr.offer("https://conf.example/p", depth=e.fr.limits.max_hops).queued
+    e.cycle()
+    found = "SELECT url FROM explorer_frontier WHERE found_from IS NOT NULL"
+    assert [r[0] for r in e.fr.conn.execute(found)] == want
+    e.cycle()  # the page one hop further also brings a new record, and is the end all the same
+    assert [r[0] for r in e.fr.conn.execute(found)] == want
+    log = home / "explorer" / "logs" / "explorer.jsonl"
+    assert not log.exists() or "max_hops" not in log.read_text()  # links past the limit are left out, not logged as refused
+
+
+def test_a_page_that_only_repeats_a_known_record_gets_no_extra_hop(home, policy):
+    e = Env(home, policy, {("conf.example", "*"): site({"/p": html("Conf", links=["/next"], events=["Tide Conf"])})})
+    from ninshubur.explorer.handoff import record_id
+    known = {"site": "conf.example", "type": "event", "name": "Tide Conf", "start": "2027-05-01", "url": ""}
+    yields.remember(e.fr.conn, "conf.example", "https://conf.example/before", [record_id(known)], NOW)
+    e.fr.offer("https://conf.example/p", depth=2)
+    line = e.cycle().lines[0]
+    assert (line.records, line.links_offered) == (1, 0)

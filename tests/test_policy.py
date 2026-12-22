@@ -378,6 +378,7 @@ def test_a_looser_explorer_limit_is_never_taken(home: Path):
 # The explorer limits the policy-keys run left out of the shipped policy: (key, shipped, tighter, looser).
 EXPLORER_LIMITS = [
     ("max_hops", 2, 1, 3),
+    ("yield_hops", 1, 0, 2),
     ("links_per_page", 20, 5, 50),
     ("trial_pages_per_day", 5, 2, 10),
     ("trial_days", 7, 14, 3),
