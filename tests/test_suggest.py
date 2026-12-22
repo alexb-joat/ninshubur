@@ -494,3 +494,20 @@ def test_a_closed_job_is_not_an_open_posting(home):
     assert acme.item_ids == sorted(ids[1:]) and "3 open postings" in acme.reasons[1]
     env.conn.execute("UPDATE items SET gone_at=?", (NOW,))
     assert not [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+
+
+def test_a_suggestion_ends_when_its_last_job_closes(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    ids = [add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", title=f"Account Executive {i}", at=NOW - DAY) for i in range(2)]
+    sug.build_all()
+    assert len(live_hiring(env.conn)) == 1
+    env.conn.execute("UPDATE items SET gone_at=? WHERE id=?", (NOW, ids[0]))
+    sug.build_all()
+    assert len(live_hiring(env.conn)) == 1
+    env.conn.execute("UPDATE items SET gone_at=?", (NOW,))
+    sug.build_all()
+    assert live_hiring(env.conn) == []
+    env.conn.execute("UPDATE items SET gone_at=NULL")  # a job came back
+    sug.build_all()
+    assert len(live_hiring(env.conn)) == 1

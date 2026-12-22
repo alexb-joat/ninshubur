@@ -800,6 +800,7 @@ class Scheduler:
                     raise
                 except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on
                     report.errors += 1
+                    report.note = f"reading failed: {type(e).__name__} at {raised_at(e)}"
                     # The answer stays unread, so the next visit reads it. The error's own text can quote the page: not logged.
                     self.ingestor.policy_log.write({"event": "read_error", "source": name, "url": plan.log_url or plan.url,
                                                     "error": type(e).__name__, "where": raised_at(e)})

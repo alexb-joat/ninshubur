@@ -105,6 +105,8 @@ class ParseResult:
 
     whole_board: str | None = None  # the board (``attrs.board``) whose every open job is in ``items``: one that is missing has closed
 
+    unlisted: set[str] = field(default_factory=set)  # uids the board names but hides from its list: not known to be closed
+
     @property
     def findings(self) -> list[Finding]:
         return list(self.projection.findings) if self.projection else []
@@ -181,8 +183,9 @@ def _load_all() -> None:
     _LOADED = True
 
 
-# Modules every reader goes through between an answer and its stored fields.
-_SHARED_READERS = ("adapters.base", "schemas", "items", "detectors")
+# The modules that turn an answer into stored fields. Others a reader imports (config, policy, live) don't read answers, and
+# they change often: each change would read every answer again.
+_READS_ANSWERS = ("adapters.", "parse.", "schemas", "items", "detectors", "boards")
 
 
 def source_version(text: str) -> str:
@@ -190,21 +193,49 @@ def source_version(text: str) -> str:
     return hashlib.sha256(ast.dump(ast.parse(text)).encode("utf-8")).hexdigest()
 
 
+def _source(module: str) -> str:
+    return Path(sys.modules[module].__file__).read_text(encoding="utf-8")
+
+
 @functools.cache
 def _module_version(module: str) -> str:
-    return source_version(Path(sys.modules[module].__file__).read_text(encoding="utf-8"))
+    return source_version(_source(module))
+
+
+@functools.cache
+def _reads_with(module: str) -> tuple[str, ...]:
+    """The answer-reading modules of this package that ``module`` imports, at its top or inside a function."""
+    pkg = __package__.rsplit(".", 1)[0]
+    out = set()
+    for node in ast.walk(ast.parse(_source(module))):
+        if isinstance(node, ast.ImportFrom) and node.level:
+            home = module.rsplit(".", node.level)[0]
+            names = [f"{home}.{node.module}"] if node.module else [f"{home}.{a.name}" for a in node.names]
+            out.update(n for n in names if n in sys.modules and n.startswith(f"{pkg}.")
+                       and n.removeprefix(f"{pkg}.").startswith(_READS_ANSWERS))
+    return tuple(sorted(out))
+
+
+def reader_modules(name: str) -> list[str]:
+    """Every module that takes part in reading the answers of adapter ``name``: its own, and what that one imports."""
+    _load_all()
+    todo, seen = [REGISTRY[name].__module__], set()
+    while todo:
+        mod = todo.pop()
+        if mod not in seen:
+            seen.add(mod)
+            todo.extend(_reads_with(mod))
+    return sorted(seen)
 
 
 @functools.cache
 def reader_version(name: str) -> str:
-    """Which version of the code reads the answers of adapter ``name``: its own module and the ones all readers share. The
-    scheduler asks once, when it starts: a daemon keeps running the code it loaded, also after the files changed. Without
-    readable source files it is the program's version, so an upgrade still counts as new code."""
+    """Which version of the code reads the answers of adapter ``name``: a hash of :func:`reader_modules`. The scheduler asks
+    once, when it starts: a daemon keeps running the code it loaded, also after the files changed. Without readable source
+    files it is the program's version, so an upgrade still counts as new code."""
     _load_all()
-    pkg = __package__.rsplit(".", 1)[0]
-    mods = [REGISTRY[name].__module__, *(f"{pkg}.{m}" for m in _SHARED_READERS)]
     try:
-        return hashlib.sha256("".join(map(_module_version, mods)).encode()).hexdigest()[:16]
+        return hashlib.sha256("".join(map(_module_version, reader_modules(name))).encode()).hexdigest()[:16]
     except (OSError, SyntaxError, TypeError, ValueError):
         from .. import __version__
         return f"v{__version__}"

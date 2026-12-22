@@ -1220,6 +1220,7 @@ class Fetcher:
                    VALUES (?,?,?,?,?,?,?,?)
                    ON CONFLICT(key) DO UPDATE SET url=excluded.url, etag=excluded.etag, last_modified=excluded.last_modified,
                      content_hash=excluded.content_hash, last_fetched_at=excluded.last_fetched_at,
+                     read_by=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN NULL ELSE fetch_state.read_by END,
                      last_changed_at=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN excluded.last_changed_at
                                           ELSE fetch_state.last_changed_at END, size=excluded.size""",
                 (plan.key, plan.log_url or plan.url, r.headers.get("etag"), r.headers.get("last-modified"), digest,

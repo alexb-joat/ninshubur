@@ -79,3 +79,21 @@ def test_companies_count_the_closed_jobs_apart(board):
     visit(env)
     c = companies(env.conn, Resolver(env.cfg))[0]
     assert (c.postings, c.closed) == (3, 1) and c.as_dict()["closed"] == 1
+
+
+def test_an_ashby_job_hidden_from_the_list_is_not_called_closed(home):
+    """``isListed: false`` takes a job off the public page while its link may still take applications: not known, so not closed."""
+    from tests.conftest import trust
+    path = ("api.ashbyhq.com", "/posting-api/job-board/acme")
+    full = json.loads(load_sample("ashby/jobs.json"))
+    jobs = [j for j in full["jobs"] if j.get("isListed") is not False and j.get("title") and j.get("jobUrl")][:3]
+    answer = {"body": {**full, "jobs": jobs}}
+    write_config(home, {"a": {"adapter": "ashby", "params": {"boards": ["acme"]}, "trust": trust(0, "ashby_jobs.v1")}})
+    env = Env(home, {("api.ashbyhq.com", "/robots.txt"): {"status": 404, "body": ""}, path: answer})
+    assert env.run_once()[0].stored == len(jobs) >= 2
+    answer["body"] = {**full, "jobs": [{**jobs[0], "isListed": False}, *jobs[1:]]}
+    visit(env)
+    assert gone(env) == []
+    answer["body"] = {**full, "jobs": jobs[1:]}
+    visit(env)
+    assert len(gone(env)) == 1

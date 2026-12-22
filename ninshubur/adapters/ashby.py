@@ -54,6 +54,7 @@ class Ashby:
         for row in proj.rows:
             if row.get("isListed") is False:
                 unlisted += 1
+                res.unlisted.add(item_uid(src.name, f"{board}:{row['id']}"))
                 continue
             # The link shown to a person is always on Ashby's own job host; anything else in the field is replaced.
             url = row["jobUrl"] if host_of(row["jobUrl"]) == JOBS_HOST else f"https://{JOBS_HOST}/{board}/{row['id']}"

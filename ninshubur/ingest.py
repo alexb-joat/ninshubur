@@ -284,7 +284,7 @@ class Ingestor:
             rep.tainted += int(bool(it.tainted))
             rep.held += int(held)
         if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
-            rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items})
+            rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         rep.candidates = self._store_candidates(name, parsed.candidates)

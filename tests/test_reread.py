@@ -11,7 +11,7 @@ from ninshubur.adapters import base
 from ninshubur.adapters.greenhouse import Greenhouse
 from ninshubur.db import one, rows
 from ninshubur.logs import read_jsonl
-from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, write_config
+from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, load_sample, write_config
 
 JOBS = {"acme-jobs": DEFAULT_SOURCES["acme-jobs"]}
 
@@ -78,3 +78,36 @@ def test_the_reader_version_follows_the_code_and_not_its_comments():
     adapters = base.all_adapters()
     assert len({base.reader_version(n) for n in adapters}) == len({cls.__module__ for cls in adapters.values()})
     assert base.reader_version("greenhouse") == base.reader_version("greenhouse")
+
+
+def test_a_changed_answer_whose_reading_failed_is_read_at_the_next_visit(home, monkeypatch):
+    """The answer was read once, then changed, and reading the new one failed: the old mark must not cover the new text."""
+    import json
+    full = json.loads(load_sample("greenhouse/jobs.json"))
+    answer = {"body": full}
+    write_config(home, {k: dict(v) for k, v in JOBS.items()})
+    env = Env(home, {**SAMPLE_ROUTES, ("boards-api.greenhouse.io", "/v1/boards/acme/jobs"): answer})
+    env.run_once()
+    jobs = [dict(j) for j in full["jobs"]]
+    jobs[0]["title"] = "A title only the new answer has"
+    answer["body"] = {**full, "jobs": jobs}
+    with monkeypatch.context() as m:
+        m.setattr(Greenhouse, "parse", lambda *a: 1 / 0)
+        env.clock.advance(5 * 86400)
+        r = env.run_once()[0]
+        assert r.errors == 1 and r.note.startswith("reading failed: ZeroDivisionError at test_reread.py:")
+    env.clock.advance(5 * 86400)
+    r = env.run_once()[0]
+    assert (r.reread, r.errors) == (1, 0)
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE title='A title only the new answer has'")["n"] == 1
+
+
+def test_the_reader_version_covers_the_modules_a_reader_imports():
+    """A fix in a shared helper is new reading code too: careers.py for four career sites, parse/ for pages and feeds."""
+    used = {n: set(base.reader_modules(n)) for n in base.all_adapters()}
+    assert "ninshubur.adapters.careers" in used["workday"] and "ninshubur.adapters.careers" not in used["greenhouse"]
+    assert {"ninshubur.parse.htmltree", "ninshubur.parse.people"} <= used["event_sites"]
+    assert "ninshubur.parse.feedxml" in used["feed"] and "ninshubur.boards" in used["hn"]
+    for mods in used.values():
+        assert {"ninshubur.adapters.base", "ninshubur.schemas", "ninshubur.items", "ninshubur.detectors"} <= mods
+        assert not {"ninshubur.config", "ninshubur.policy", "ninshubur.live"} & mods  # they don't read answers

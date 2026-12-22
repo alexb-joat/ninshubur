@@ -632,6 +632,13 @@ class Suggester:
     def expire(self) -> int:
         now = self.now()
         n = self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') AND expires_at<?", (now, now)).rowcount
+        # a company whose every named job has left its board is not hiring for them any more; a new job brings it back
+        gone = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE gone_at IS NOT NULL")}
+        for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):
+            ids = {int(i) for i in uj(s["item_ids"], [])}
+            if ids and ids <= gone:
+                self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=?", (now, s["id"]))
+                n += 1
         # outages resolve themselves
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage' AND status IN ('new','held','accepted')"):
             ids = uj(s["item_ids"], [])
