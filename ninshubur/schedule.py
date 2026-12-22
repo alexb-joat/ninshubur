@@ -432,6 +432,15 @@ class Scheduler:
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._config_stamp = self._stamp()
 
+    def _reader(self, adapter: Adapter, src: SourceConfig) -> str:
+        """What reads this source's answers: the code's version and, for an adapter that names them (``read_params``), the source's
+        parameters that decide what is made of an answer. Either one changed, and an unchanged answer is read again once."""
+        code = self.readers.get(adapter.spec.name, "")
+        given = {k: src.params[k] for k in getattr(adapter, "read_params", ()) if src.params.get(k) is not None}
+        if not given:
+            return code
+        return f"{code}+{hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()[:8]}"
+
     def adapter(self, name: str) -> Adapter:
         if name not in self.adapters:
             self.adapters[name] = get_adapter(name)
@@ -719,7 +728,7 @@ class Scheduler:
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
                 seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
-                unread = seen is not None and seen["read_by"] != self.readers.get(spec.name, "")
+                unread = seen is not None and seen["read_by"] != self._reader(adapter, src)
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts, unconditional=unread)  # a 304 would bring nothing to read
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
@@ -795,7 +804,7 @@ class Scheduler:
                         ing = self.ingestor.ingest(src, spec, parsed, f)
                         report.ingests.append(ing)
                         codes_after = tuple(ing.codes)
-                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self.readers.get(spec.name, ""), plan.key))
+                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self._reader(adapter, src), plan.key))
                 except sqlite3.Error:  # the database, not this answer: the tick reports it
                     raise
                 except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on

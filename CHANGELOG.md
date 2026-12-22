@@ -22,6 +22,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- When the role list of a Hacker News source (`role_terms`) changes, its current threads are read again with the new list, once. Posts of a thread that had not changed since kept the old verdict.
 - An event the explorer finds that is held both at a venue and online is stored with its venue; it stood as `online`, because only the first location was read. A venue comes with its city and country when its name leaves them out.
 - A Hacker News hiring post that opens with a job title or says it is closed no longer gives a company of that name, and `*`, `Apply here:` and a trailing colon are dropped from the name.
 - `ninshubur score` counts a soft-404 probe that was answered 404 as a 404 also when its page was too large to read; those stood among the causes as `body_too_large`.

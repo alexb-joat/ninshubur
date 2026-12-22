@@ -62,6 +62,8 @@ class HackerNews:
                    "Which new tools or launches match the problems our profiles care about?"),
     )
 
+    read_params = ("role_terms",)  # decides which posts are kept as hiring, so a changed list reads the threads again (schedule.py)
+
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         plans: list[FetchPlan] = []
         if src.params.get("whoishiring", True):
