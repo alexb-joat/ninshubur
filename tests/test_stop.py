@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The global STOP file: while it exists nothing is fetched, by any entry point, and everything works again after `resume`."""
 from __future__ import annotations

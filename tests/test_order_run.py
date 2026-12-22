@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Orders in the explorer's run: reach asks a running order's search terms with its id, the cycle reads only running orders' rows inside
 their pages a day, records go out through ``Writer.order_record``, and a met stop rule sets the order done (explorer/reach/orders.py)."""

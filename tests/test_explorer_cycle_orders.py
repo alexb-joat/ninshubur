@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The cycle reads an order's pages with the order's ``how`` block and hands off mapped records (G58)."""
 from __future__ import annotations

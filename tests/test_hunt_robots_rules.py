@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """robots.txt as RFC 9309 reads it: found by the policy hunt of 9 Dec 2026. Before the fix a byte order mark hid the first
 line, ``*`` and ``$`` were matched as plain characters, the first matching rule decided instead of the longest, and a

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Embeddings bug hunt: the daemon's per-tick step: its setting, big backlogs and every way the embedder can fail."""
 from __future__ import annotations

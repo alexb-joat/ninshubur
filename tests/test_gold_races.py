@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Races between `gold build`, `forget` and the retention sweep (H1, M1, M2, M3), and the bound of the forgotten-name check
 (M4). Two tests run two real processes (``tests/gold_proc.py``) ordered by files the test makes; nothing waits for a clock

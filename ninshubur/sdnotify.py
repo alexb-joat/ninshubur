@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The part of systemd's notify protocol the daemon uses: one datagram to the socket systemd names in ``NOTIFY_SOCKET``
 (``WATCHDOG=1`` after a tick that was not a lost cycle; ``WATCHDOG_USEC=`` to fit the wait to the tick). Outside systemd,

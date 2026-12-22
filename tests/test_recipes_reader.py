@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The recipe reader (``extract.recipe_records``), the code that follows a recipe on a page. It runs only inside the parser sandbox;
 these tests call ``extract`` in-process as the sandbox does, and the fences through the real sandbox where bwrap can run."""

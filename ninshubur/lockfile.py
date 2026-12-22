@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One writer at a time: a lock file made with O_EXCL (atomic on Linux, macOS and Windows), mode 0600, holding the writer's
 pid, and removed when the writer ends, however it ends. ``settings.exclusive`` and ``profilewrites.exclusive`` use it, and

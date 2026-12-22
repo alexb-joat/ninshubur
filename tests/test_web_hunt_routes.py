@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt on the page: every write route, given fields of the wrong type or size, answers with a 4xx and never a 5xx.
 

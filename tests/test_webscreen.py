@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The Crawler screen's routes: ``POST /api/look`` (a write: preview, then confirm) and ``GET /api/live`` (an NDJSON stream)."""
 from __future__ import annotations

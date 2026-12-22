@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Ashby end to end: the robots.txt 401 on api.ashbyhq.com, the reviewed exception, items, companies, suggestions."""
 from __future__ import annotations

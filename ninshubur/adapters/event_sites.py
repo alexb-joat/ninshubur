@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Event websites (Tier 2, batch-admitted): the homepage of each conference in an admitted Tier 1
 dataset and up to a few same-host pages that list speakers, sponsors, exhibitors or partners.

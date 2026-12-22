@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Job boards linked in HN comments: found, stored as board candidates, never fetched until a person watches one."""
 from __future__ import annotations

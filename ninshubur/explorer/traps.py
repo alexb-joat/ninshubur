@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Trap rules, pure functions only: canonical URLs, URL shapes, URL-level traps, near-duplicate fingerprints, parked
 and soft-404 pages. The frontier applies them; nothing here touches the network or the database.

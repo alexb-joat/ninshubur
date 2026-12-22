@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Workday careers sites (``{tenant}.wd{N}.myworkdayjobs.com``): one adapter for every company on the platform.
 

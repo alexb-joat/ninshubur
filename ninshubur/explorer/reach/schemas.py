@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Schemas for the reach APIs, registered into the shared registry on import. Only the fields below are ever read;
 post text, descriptions and account data are not declared, so they are never stored."""

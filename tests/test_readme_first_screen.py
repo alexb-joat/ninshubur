@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What a visitor sees before scrolling README.md: the one-line pitch, the measured result in the case study's own numbers,
 the Crawler screen's picture (light and dark, from the demo data home), and three offline lines that really run. Nothing

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Bug hunt on the page: crawled text on its way to the screen (``clean``, ``_one_line``, ``live``), and the page against ``status --json``."""
 

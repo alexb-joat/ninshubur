@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur gold``: make the blind-check sheet for a frozen sample (a JSONL file of records with their API values, which
 the person who owns the sample made; no command here draws one), score a filled sheet, and fetch each record's page

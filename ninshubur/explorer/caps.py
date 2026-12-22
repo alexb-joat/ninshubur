@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's record caps: the longest each record field may be, in characters. This is the one table for the
 parser inside the sandbox (``extract.py`` clips to it), the parent's output check and clean step (``sandbox.py``)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A link whose path names an image is refused before any request: the explorer asks for pages (text/html,
 application/json), so the request would come back as ``content_type_mismatch`` and count as a lost one."""

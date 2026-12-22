@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order``: the lifecycle of an order from the command line (docs/design/orders/SPEC.md section 3).
 

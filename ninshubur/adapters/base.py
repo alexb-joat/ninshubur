@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Adapter contract. Adapters are synchronous and pure: they build FetchPlans from identifiers
 and parse Fetched bodies through a schema. Only ``fetch.Fetcher`` touches the network."""

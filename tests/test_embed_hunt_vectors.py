@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Embeddings bug hunt: odd, ragged and non-finite vectors, the scale fit and a damaged scale row."""
 from __future__ import annotations

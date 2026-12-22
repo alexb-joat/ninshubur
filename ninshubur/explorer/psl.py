@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Registrable domains from a vendored, dated Public Suffix List snapshot (``ninshubur/data/public_suffix_list.dat``,
 MPL-2.0, from https://publicsuffix.org/list/public_suffix_list.dat). No dependency and no network call: refresh the

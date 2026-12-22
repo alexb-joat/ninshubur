@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Detectors: pure functions that look at transport facts, document structure and text and
 return findings. They never raise on bad input and never store anything.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Crawler screen: every step of a fetch as it happens, and the page text the crawler parsed, read from GET /api/live.
    Crawled text goes in as text nodes only, never as markup. URLs found in it stay plain text: nothing here links to them or

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the one-way handoff. The explorer writes capped JSONL files; main Ninshubur reads them, re-validates every
 line, scans it for taint again and stores it held, Tier 3, "found by explorer". Killing the explorer mid-write, a

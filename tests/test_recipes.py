@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Recipes (ninshubur/recipes.py, docs/design/recipes/SPEC.md): the format, its refusals, the fit on the sandbox's request line, and
 the one validator. The reader itself is tested in ``test_recipes_reader.py``; here a page is read in-process only where a test says so,

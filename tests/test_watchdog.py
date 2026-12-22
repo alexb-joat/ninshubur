@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The dead-daemon guardrail: under systemd the daemon pings the watchdog only after a tick that is not a lost cycle, so
 20 lost ticks in a row (or a daemon that hangs and beats nothing) end with systemd killing and restarting it."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order`` (ninshubur/ordercli.py): the verbs new, edit, preview, apply, pause, resume, list, log and undo, driven through the
 real parser in a temporary data folder. Every write leaves one audit line and ``undo`` puts the earlier file back."""

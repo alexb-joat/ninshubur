@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Embeddings for relevance: vectors pack and compare right, a cached vector is used only for the text it was made
 from, the fill step embeds only what is missing, and suggestions use embeddings only when switched on.

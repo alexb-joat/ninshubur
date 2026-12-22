@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Embeddings bug hunt: `ninshubur embed` failing plainly, and the qualifier's subject order."""
 from __future__ import annotations

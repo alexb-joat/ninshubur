@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Refresh the vendored Public Suffix List snapshot. One request, to the only URL the list's maintainers support.
 # Review the diff, run the tests, then commit the file with the VERSION line in the message.

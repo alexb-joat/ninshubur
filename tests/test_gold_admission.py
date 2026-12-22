@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``gold build`` asks for a page only through a source a person admitted the normal way (rows G16, G20, G21, G22, G47): no
 host, tier or legal basis of its own, no request when no source may ask, and the daemon never plans such a source."""

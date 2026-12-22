@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the explorer's systemd unit. ``--print`` shows it without installing; the unit's limits and fences are the
 ones the installer itself checks with a transient ``systemd-run --user`` before it installs (bwrap starts inside,

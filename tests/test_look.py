@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur look SOURCE``: one fetch now, every step shown, nothing stored but one fetch-log line."""
 from __future__ import annotations

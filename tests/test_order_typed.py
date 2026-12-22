@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The strict typed read of an order's mapped values (explorer/reach/orders.py::typed_fields): a page gives text, so an int, float or
 bool field is filled only from a string that reads cleanly; anything else is left out, never guessed. The hand-off reader (G57) still

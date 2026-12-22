@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Gzip bodies that are odd but valid or cut short, found by the policy hunt of 9 Dec 2026: only the first member of a
 multi-member body was read, and a stream that never ended was handed on as a whole body."""

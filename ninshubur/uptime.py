@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur uptime --days N``: of the cycles that fell due while the machine was awake and online, the share that
 did their work, how many cycles that was (n), and the hours that were excused.

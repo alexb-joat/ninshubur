@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Exports for the operating team: a per-profile digest (Markdown, printable HTML) and flat CSV
 files of suggestions or items. Everything is written with 0600 under the data directory; nothing

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """ICS calendar feed of accepted suggestions: one VEVENT per deadline and per best window.
 Regenerated in full on every push so the file always mirrors the table (UID = fingerprint)."""

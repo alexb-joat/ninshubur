@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """CHANGELOG.md in its released form: Keep a Changelog layout, one `## Unreleased` section on top, then one dated heading per
 release (`## 0.2.0 - 2026-11-26`), newest first, the newest being the version the package declares. Each section uses the

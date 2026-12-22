@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Orders page (docs/design/orders/SPEC.md sections 2 and 4, screens A to D): the list, one form with its live preview and Try on a
    page, the apply sheet with an Undo toast, and the running order's trace, losses and records. Every write is preview → confirm

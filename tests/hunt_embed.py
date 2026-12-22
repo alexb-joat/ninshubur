@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Shared helpers of the embeddings bug hunt (16 Dec round): run ``fill`` on a fake embedder, put a vector or an anchor in
 the cache by hand."""

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* Ninshubur's page. One JSON (GET /api/state) holds every number; this file only draws it.
    Every string that came from a crawl goes in with textContent or a text node, never as markup: there is no innerHTML here.

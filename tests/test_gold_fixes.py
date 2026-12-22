@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Regression tests for the findings of the review of ``worktree-gold-guardrails`` (F1 to F10, T1, T2, D1 to D5). Synthetic
 pages and names only; every test name holds "gold" so ``-k gold`` runs them."""

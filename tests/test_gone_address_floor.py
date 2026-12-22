@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The floor under the per-address rule (guardrail G43): in every case where one address is not simply a dead one among
 many, the crawler asks a site no more often, and marks the source ``broken`` no later, than the plain rule did before the

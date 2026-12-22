@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Blind check of an answer key: a person reads each record's page and writes down what it shows, without seeing the value the
 source's API gave. Comparing the two measures how often the automatic answer key (the API record) disagrees with the page.

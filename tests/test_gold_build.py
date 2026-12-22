@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The gold builder: pages come through the Fetcher (robots and all), land on disk by hash, pair with the sample's API
 values without anything personal, and a second run asks for nothing that is already there. Synthetic pages only."""

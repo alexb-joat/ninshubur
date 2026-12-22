@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What the explorer reads from a page. This module runs *inside* the bwrap sandbox (``sandbox.py``), so it imports
 only the standard library, the bounded HTML parser and the record caps table (``caps.py``, plain constants): no

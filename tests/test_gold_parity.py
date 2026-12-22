@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Parity of ``gold build`` and ``forget`` (row G64): what ``forget`` would delete, the build never saves, writes or asks for.
 

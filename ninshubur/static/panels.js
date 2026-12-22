@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* What the Prompts and Results pages share: the page switch, GET and POST with the page's token, and the preview → confirm dialog.
    Pages are the <main> children that carry data-page; the address's #name picks one, anything else shows the overview, so the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """README's "What it looks like" block is captured by scripts/readme_sample.py from the replay of the shipped samples:
 every command shown is one the CLI accepts, the note says where the output came from, and the script that rewrites

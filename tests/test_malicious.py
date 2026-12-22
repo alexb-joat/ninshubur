@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The malicious corpus from the plan. Each case asserts: text never stored, quarantine rows
 written with hashes only, health transitions happen, the snapshot still serves."""

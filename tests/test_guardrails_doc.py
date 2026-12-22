@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """docs/guardrails.md names, for each promise, the function that enforces it and the test that fails without it. This
 test reads the tables and fails if a named file, function or test does not exist, so the page can't drift from the code."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/private_words.py: a listed word is found by hash in a file body, a file name, a pair, an accented or
 full-width variant; a clean tree passes; and the output never carries the word. Synthetic repositories and made-up

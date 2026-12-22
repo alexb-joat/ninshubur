@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The Results page: one row per company with the items behind it and a decision on the row, and a scorecard per source in which
    every number carries its n, window and, for shares, its 95% interval. Crawled text goes in as text nodes only, and a link found

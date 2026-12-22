@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's frontier and trap rules: canonical URLs, trap shapes, per-site budgets, stop rules."""
 from __future__ import annotations

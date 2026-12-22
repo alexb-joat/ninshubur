@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Install (or remove with --remove) a hardened systemd *user* unit that runs `ninshubur run --daemon`.
 # Usage: deploy/linux/install.sh [--remove]   (run from the repo root with the venv created)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Shared rules of the careers-site adapters (workday, eightfold, phenom): which hosts a source may name, and how
 its search text and location are written into a URL.

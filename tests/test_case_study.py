@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/case_study.py: every number in the case study comes from the reports, `--check` catches a changed or
 hand-typed number, and the paired verdicts follow the stated rule. Synthetic sheets and raters only."""

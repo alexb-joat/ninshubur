@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The learning loop proposes and never applies. Proposals come only from the feedback table, stay inside each key's bounds
 and within 25% of the current value, need 5 decisions, never name a guardrail key, and the command writes nothing."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The gold builder: for each record of a frozen sample, fetch its page through Ninshubur's own ``Fetcher`` and keep the HTML
 beside the API values, so an extractor can be scored against them.

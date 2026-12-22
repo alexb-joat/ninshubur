@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The fixture pages for an order's ``how`` block (``tests/samples/structured/``): invented content on topics the code
 never names (open datasets in JSON-LD, used cars in microdata), one page with Person objects at every depth, one with no

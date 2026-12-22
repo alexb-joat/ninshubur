@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """E2: the tripwire (plan section 5: three attempts to reach a denied range in 24 h pause the explorer, fail
 closed). Attempts are requests that would have reached one (connect-time refusals, redirects); links a page only

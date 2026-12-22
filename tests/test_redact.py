@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Redaction: contact details go, the rest of the line stays readable, and a second pass changes nothing."""
 from __future__ import annotations

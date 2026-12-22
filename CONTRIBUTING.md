@@ -53,8 +53,7 @@ that proves no follow-up URL comes from content. `ninshubur sources test NAME` m
 
 ## How contributions are licensed
 
-- Ninshubur is under the [Functional Source License 1.1 (FSL-1.1-ALv2)](LICENSE), and your contribution is
-  distributed under it.
+- Ninshubur is under the [Apache License 2.0](LICENSE), and your contribution is distributed under it.
 - Code and documentation also need the [contributor agreement](CLA.md): you keep your copyright and give the maintainer
   a licence to use, distribute and sublicense what you contribute. Read it, then tick its box in your first pull
   request. It covers your later ones too.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``read_page`` and an order's mapped values (G58): they join the taint scan on the raw string, a high finding drops them, a
 link field passes the URL policy, and the real sandbox gives no Person data."""

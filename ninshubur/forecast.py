@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The forecast of an order (docs/design/orders/SPEC.md section 6): what it would read and find in a day, from stored data.
 

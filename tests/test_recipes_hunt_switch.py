@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hunt round on the order's recipes switch (16 Dec): flipped through ``ninshubur order edit`` and by hand in the file, with the
 file on disk, the audit and ``undo`` kept in step, and a running order's page reads after each flip."""

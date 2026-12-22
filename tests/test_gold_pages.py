@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Saved evaluation pages (row G64): written only inside <data folder>/gold, 0600 in 0700 folders, swept by retention, deleted by
 ``forget``, and never saved again when they show a forgotten name. Synthetic names and pages only."""

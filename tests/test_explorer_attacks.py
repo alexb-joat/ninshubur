@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's attack table (plan section 5), the E1 rows: every row goes through the explorer's own path
 (frontier -> gate -> shared Fetcher) and must be blocked *and* logged.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's own SQLite store: the main schema (so the shared ``Fetcher`` can keep its ledger, robots cache and
 fetch log here) plus the explorer's tables. A separate file, so the explorer never holds a lock the main crawler

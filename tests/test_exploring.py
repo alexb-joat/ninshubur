@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The exploration share: a stated share of the ranked list comes from below the cut, the same ones all day, marked
 exploring in ``suggest``, the exports and the page's JSON, so decisions do not only reinforce what already ranks first."""

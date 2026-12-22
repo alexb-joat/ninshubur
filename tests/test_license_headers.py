@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Every source file of the project's own code names the licence and the copyright holder.
 
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-LICENSE_ID = "FSL-1.1-ALv2"
+LICENSE_ID = "Apache-2.0"
 SPDX = f"SPDX-License-Identifier: {LICENSE_ID}"
 COPYRIGHT = "SPDX-FileCopyrightText: 2026 Alex Bubnov"
 SUFFIXES = (".py", ".sh", ".ps1", ".js", ".css", ".html")
@@ -58,5 +58,7 @@ def test_package_metadata_names_the_same_licence():
 
 def test_license_file_is_the_named_licence():
     text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-    assert text.startswith("# Functional Source License, Version 1.1, ALv2 Future License\n")
-    assert f"\n{LICENSE_ID}\n" in text and "Copyright 2026 Alex Bubnov" in text
+    assert text.split()[:4] == ["Apache", "License", "Version", "2.0,"]
+    assert "END OF TERMS AND CONDITIONS" in text
+    notice = (ROOT / "NOTICE").read_text(encoding="utf-8")
+    assert "Copyright 2026 Alex Bubnov" in notice and "Apache License, Version 2.0" in notice

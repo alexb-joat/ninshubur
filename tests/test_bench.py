@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur bench`` (ninshubur/bench.py): an offline web served by host and path, the real explorer path over it, scores with n.
 No test here opens a socket: the transport is a mock, and a test that proves it makes any socket connect or DNS lookup raise."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One real process for the race tests in ``test_gold_races.py``: a ``gold build`` or a ``forget``, run through the real
 command (``ninshubur.__main__.main``) on the data folder ``NINSHUBUR_HOME`` names. It asks nothing of the network: every

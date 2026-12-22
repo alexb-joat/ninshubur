@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order try ID URL`` (ninshubur/ordertry.py, G59): one page of one host in memory through the explorer's fetcher, the
 page's fields shown and nothing stored. Pages are invented and sit on reserved example hosts; every request goes to a mock

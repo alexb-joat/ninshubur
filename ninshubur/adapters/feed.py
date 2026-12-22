@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """RSS 2.0 and Atom 1.0 feeds a person lists in a source's ``params.feeds`` (Tier 2, public content).
 

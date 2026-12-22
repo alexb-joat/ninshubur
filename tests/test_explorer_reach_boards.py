@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Reach adapter 3: board tokens from links the main database holds, each probed alone; config never written."""
 from __future__ import annotations

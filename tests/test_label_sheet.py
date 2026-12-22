@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Label sheet: blind (no model output), stratified in proportion, the same for the same seed, never overwritten by accident."""
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The stop table (ninshubur/stopcodes.py): every code has a row, a code with no row is a stop that waits for Alex."""
 import ast

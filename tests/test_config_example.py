@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """config.example.yaml stays true to the code: its User-Agent names the running version, and its router block loads and,
 once a person fills in its commented model, turns the slot on."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Embeddings bug hunt: refit edges, anchors without text, anchors changing mid-fill, and a seeded random loop over `fill`."""
 from __future__ import annotations

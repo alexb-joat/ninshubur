@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hunt round on the recipe store (16 Dec): a damaged audit file, a damaged recipes folder, a held lock, undo past the start, a
 recipe whose order is gone, and a seeded loop of store operations checked against a model of the folder."""

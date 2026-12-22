@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The bench's hand-written web (tests/samples/bench): every file the manifest lists is there, every order parses, and each
 order's planted records are counted. Everything is invented and sits on reserved example hosts."""

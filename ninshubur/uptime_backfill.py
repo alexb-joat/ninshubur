@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A one-off reader that rebuilds the explorer's uptime history from ``explorer_frontier.fetched_at``, for the days before
 the first real heartbeat (``heartbeat.py``). ``ninshubur uptime-backfill --write`` runs it once.

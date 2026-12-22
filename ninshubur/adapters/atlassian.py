@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Atlassian's careers listings: ``https://www.atlassian.com/endpoint/careers/listings``, one request that answers every
 open role as a JSON list (202 roles, 1.48 MB, on 13 Dec 2026).

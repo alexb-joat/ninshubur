@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Try it and the prompt editor's routes: an unsaved question asked about five sample companies on the local model, streamed one
 line per company, with nothing written to the database; and the qualify block's preview, apply and undo over HTTP.

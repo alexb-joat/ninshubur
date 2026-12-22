@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The size cap on mapped records (G58): one hand-off line each, counted in UTF-8 bytes; and the whole list can never make
 the parent refuse a page's links and events."""

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """JSON that starts with a byte order mark, found by the policy hunt of 9 Dec 2026: ``json.loads`` accepts it as bytes, but
 ``load_json`` decoded it as plain UTF-8 and refused a feed that the standard library reads."""

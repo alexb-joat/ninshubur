@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Company identity: one canonical key for every hiring item, a rollup into ``signals``, and a
 list of near-miss names for a person to judge.

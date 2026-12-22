@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The dated live-run pages under docs/: each is a run report as `ninshubur export run-report` wrote it, linked from the
 README, holding counts only (no link, address or host), with a note that says where it came from and that it is unedited."""

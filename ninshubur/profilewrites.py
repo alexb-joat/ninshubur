@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Rewrite one profile's ``qualify:`` block in ``profiles.yaml``, and nothing else, with a preview, an audit line and undo.
 

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Guardrail G3's reviewed path exception at the command line: `sources add`, `sources test`, `sources`, the checklist's
 robots line and the refusal message. The fetcher's own conditions are tested in test_fetch.py; the two trust fields in

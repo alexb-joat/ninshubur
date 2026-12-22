@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur serve``: the contract with whoever frames the page, and what guards it. Real HTTP over 127.0.0.1 to a test server."""
 from __future__ import annotations

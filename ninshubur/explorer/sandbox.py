@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's parser runs in a bubblewrap (``bwrap``) sandbox, so a parser bug a hostile page can reach gets a
 process with nothing to take:

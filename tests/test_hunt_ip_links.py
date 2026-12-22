@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Addresses written as links in a text field, found by the policy hunt of 9 Dec 2026: an IPv6 address in brackets and an
 IPv4 address in a short, decimal or hex form were not found, where the dotted form was."""

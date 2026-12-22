@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A bug hunt on the policy area (policy.py, fetch.py, pace.py, detectors.py, stopcodes.py): inputs at the edges, and what
 must hold for all of them. No network: every request goes to the mock transport. No Hypothesis (it is not a dependency):

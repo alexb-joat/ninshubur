@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """**Try it**: ask an edited, unsaved ``qualify:`` block about a few sample companies with the local model, before anything is saved;
 and the page's routes for the prompt editor.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur recipe``: import, list, show, retire, undo and check a recipe (docs/design/recipes/SPEC.md, section 5).
 

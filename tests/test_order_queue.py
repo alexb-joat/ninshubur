@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``order apply`` queues the order's sites through the frontier's own door (explorer/reach/orders.py): a site lands as a candidate on the
 trial ladder's first rung with the order's id, naming a site admits nothing, and the gate refuses what it refuses for any URL."""

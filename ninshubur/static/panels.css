@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: FSL-1.1-ALv2 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: 2026 Alex Bubnov */
 /* The Prompts and Results pages, drawn to the round 4 board with the page's own colour tokens (app.css), so Lunete's theme
    reaches them too. Everything here is scoped to .pg (a page other than the overview) or to the page nav. */

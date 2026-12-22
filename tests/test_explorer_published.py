@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The optional ``published`` field of an explorer event record: the publication date the page itself states (JSON-LD
 ``datePublished``, microdata ``itemprop="datePublished"``, ``<meta property="article:published_time">``), carried from the

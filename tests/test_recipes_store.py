@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The recipe store and ``ninshubur recipe`` (import, list, show, retire, undo, check): every write keeps a backup and one audit line
 under the data folder's own ``recipes`` paths, and nothing else is written."""

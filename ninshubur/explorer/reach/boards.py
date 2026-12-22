@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Reach adapter 3: job-board tokens seen in links the main database already holds, each probed alone on the
 platform's own API host.

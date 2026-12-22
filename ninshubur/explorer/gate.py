@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The explorer's fetch gate: the shared hardened ``Fetcher`` (DNS pinned to the checked address, 443 only, total
 deadline, streamed byte cap, bounded gzip steps, MIME check before the body, robots.txt with every fail-open shut,

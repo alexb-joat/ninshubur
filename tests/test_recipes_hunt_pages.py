@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hunt round on pages and the command line of recipes (16 Dec): odd pages through the reader (in this process, and through the real
 sandbox where bwrap runs), the verbs' exit codes and messages on bad input, and the cycle's use of the store."""

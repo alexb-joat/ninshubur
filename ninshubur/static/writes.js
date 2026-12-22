@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
 /* The page's writes. Every one is two steps, and the first writes nothing: the server is asked "what would this change?" (confirm: false),
    the answer is shown, and only the button that says what it does sends confirm: true. Esc or Cancel leaves everything as it was.

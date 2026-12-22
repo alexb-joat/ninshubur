@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """scripts/fresh_clone.py: the plan runs nothing in --dry-run, its install commands are the ones the README, CONTRIBUTING
 and CI write (so the rehearsal cannot drift from the instructions), and it rehearses from a clone of the committed HEAD,

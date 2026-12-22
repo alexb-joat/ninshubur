@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The shared hardened ``Fetcher``, bound to the explorer's database and logs (``~/.ninshubur/explorer/logs``), with
 a fixed-host spec per reach API. The explorer's byte ledger, robots cache and fetch log are its own."""

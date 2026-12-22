@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Smoke test: a temporary home, the shipped samples replayed through the real pipeline, then
 the CLI round trip (check, run --replay, status, suggest, show, accept, done, budget). No network."""

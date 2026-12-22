@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The two robots.txt limits the policy hunt of 9 Dec 2026 asked about, as Alex answered them on 18 Dec 2026: a
 Crawl-delay over ``fetch.CRAWL_DELAY_MAX_S`` refuses the host's requests instead of being waited out, and a robots.txt

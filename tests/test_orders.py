@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Orders (ninshubur/orders.py): the file format of docs/design/orders/SPEC.md section 1, its checks (one test per rule,
 each showing the exact refusal), the write path with its backup, audit line and undo, and the schema an order registers.

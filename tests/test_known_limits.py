@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """README's "Known limits": few, short, and each one ends with a reference that exists. A reference is a path, or
 `path:line`; the file must exist, the line must be inside it and not blank. A limit nobody can point at is not allowed."""

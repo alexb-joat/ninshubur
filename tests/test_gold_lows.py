@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Tests for the low findings of the review of ``worktree-gold-fixes`` (L2 to L11; L4 is fixed in ``test_gold_fixes.py``).
 Synthetic pages and made-up names only; every test name holds "gold" so ``-k gold`` runs them."""

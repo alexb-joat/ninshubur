@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """LLM client: person data never reaches a remote slot, budgets stop runs, retries follow the rules, logs hold no text.
 Every test runs on a mock transport; nothing here needs a model or Trioditis."""

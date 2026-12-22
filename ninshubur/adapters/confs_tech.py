@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """confs.tech conference data (Tier 1): MIT-licensed JSON files on GitHub, one per year and topic."""
 from __future__ import annotations

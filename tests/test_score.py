@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur score``: the table of 1 Dec (234 pages in 12 days, 5 days worked, 84 of 464 requests lost to the page cap,
 2,087 URLs waiting) rebuilt from a hand-written data folder. Fake clock, no network, never ``~/.ninshubur``.

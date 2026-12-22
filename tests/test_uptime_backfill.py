@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The uptime backfill: hourly pseudo-beats from ``explorer_frontier.fetched_at`` (a fake database, a fake clock)."""
 from __future__ import annotations

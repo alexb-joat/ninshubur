@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The forecast of an order (ninshubur/forecast.py, SPEC section 6): pages a day is the smallest of three limits, records a day comes
 from the measured yield with a Wilson interval, and under 20 pages there is "no history". Pages and beats are written by hand."""

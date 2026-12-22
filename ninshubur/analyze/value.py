@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Value, cost and confidence. Every weight comes from config or policy and the formula is
 spelled out in the suggestion's reasons so a human can audit it."""

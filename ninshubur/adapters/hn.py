@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hacker News via the Algolia search API. Stories are Tier 2 (pointers); comments are Tier 3
 user content and arrive taint-scanned.

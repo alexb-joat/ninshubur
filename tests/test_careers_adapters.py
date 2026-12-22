@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The careers-site adapters (workday, eightfold, phenom, atlassian, google_careers): fixtures turn into hiring items,
 a host outside the rule is refused at plan time, and no fetch address is taken from content. No network."""

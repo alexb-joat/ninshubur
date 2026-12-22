@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The settings engine. Learnable keys are a short explicit list; everything else in the configuration is a guardrail key
 that is shown and never set. Preview writes nothing; each refusal exits 2 with its reason. Apply writes the overlay

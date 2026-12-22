@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The blind-check sheet: blind (no API value in the page), repeatable order, strict CSV reading, fair comparison."""
 from __future__ import annotations

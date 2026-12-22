@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """robots.txt is read the way RFC 9309 says: the longest matching rule wins, ``allow`` wins a tie, ``*`` and a
 closing ``$`` are wildcards, every group for the chosen user agent counts, and paths are compared after the RFC's

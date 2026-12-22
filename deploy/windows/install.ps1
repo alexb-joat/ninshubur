@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 # Install (or remove with -Remove) a Scheduled Task that runs `ninshubur run --daemon` at logon.
 # Usage: powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1 [-Remove]

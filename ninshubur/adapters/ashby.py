@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Ashby public job posting API (Tier 0): public, unauthenticated, documented at
 https://developers.ashbyhq.com/docs/public-job-posting-api. Job boards are identifiers from config, never

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A small record per daemon tick and per explorer run: was the machine awake and online, was something due, did the
 work happen, and if not, why not. ``ninshubur uptime`` counts these; ``ninshubur health`` reads the same folder.

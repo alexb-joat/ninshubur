@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Recipes: small data files that say where each declared field of one order sits on one site's pages of one URL shape, so a page
 with no JSON-LD or microdata can still give that order records. The format, its limits and the reader's order of work are in

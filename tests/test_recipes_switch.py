@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The order switch ``how.recipes: on`` and the cycle: with it on and a current recipe for the URL's order, site and shape, the page
 is read with the recipe; with it off or no recipe, exactly as before. A page the recipe matched nothing on ends as ``recipe_no_match``

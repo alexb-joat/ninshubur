@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Round 4 of the per-address rule (guardrail G43), F4: a source whose addresses change on every run (an event site) must not
 keep a record for each address it ever planned. Every name is made up; time is a number moved by hand."""

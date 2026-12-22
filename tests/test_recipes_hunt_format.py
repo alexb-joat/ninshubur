@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Hunt round on the recipe format (16 Dec): the order's ``how.recipes`` switch in every spelling a hand edit can produce, a seeded
 mutation loop over the recipe text, and the cut rules on awkward text."""

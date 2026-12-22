@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: FSL-1.1-ALv2 */
+/* SPDX-License-Identifier: Apache-2.0 */
 /* SPDX-FileCopyrightText: 2026 Alex Bubnov */
 /* The Crawler screen (screen.js). Only the page's own colour variables (app.css), so Lunete's theme reaches it unchanged.
    State is shape + colour + word: a filled circle with a tick is done, a diamond with ! needs a look, a square is refused. */

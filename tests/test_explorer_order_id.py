@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The nullable ``order_id`` column on the explorer's frontier and candidates tables: a database made before it keeps every
 row and gets null; an offer or candidate for an order stores its id; an id that is no short string fails loudly."""

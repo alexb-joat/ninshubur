@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One reach run: gather candidates from the chosen adapters into the explorer database, or (dry run) list what
 would be asked without a single request."""
