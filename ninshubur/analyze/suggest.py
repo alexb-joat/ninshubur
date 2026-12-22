@@ -85,6 +85,12 @@ def _where(attrs: dict) -> str | None:
     return attrs.get("location") or attrs.get("place")
 
 
+def _short_places(where: str | None, most: int = 3) -> str | None:
+    """The first places of a job open in many, for a sentence; the evidence keeps them all."""
+    places = [p for p in (where or "").split("; ") if p]
+    return where if len(places) <= most else f"{'; '.join(places[:most])} and {len(places) - most} more"
+
+
 class Suggester:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, profiles: dict[str, Profile],
                  now: Callable[[], float] = time.time, home: Path | None = None):
@@ -429,7 +435,7 @@ class Suggester:
             name = (company or {}).get("name") or display_name([(x["res"], float(x["it"]["first_seen_at"]), int(x["it"]["id"])) for x in g])
             matched = sorted({m for x in g for m in x["matched"]})
             roles = sorted({r for x in g for r in x["roles"]})
-            where = _where(newest["attrs"]) or "unknown location"
+            where = _short_places(_where(newest["attrs"])) or "unknown location"
             shown = g[:EVIDENCE_CAP]
             weakest = max(g, key=lambda x: (tiers[x["it"]["id"]], x["posted"]))
             if tiers[weakest["it"]["id"]] > max(tiers[x["it"]["id"]] for x in shown):

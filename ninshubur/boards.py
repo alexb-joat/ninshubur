@@ -158,6 +158,7 @@ def merge_watched(data: dict, home: Path) -> tuple[dict, dict[str, list[str]], l
         boards = params.get("boards")
         if boards is None:
             boards = [params["board"]] if params.get("board") else []
+        boards = [boards] if isinstance(boards, str) else boards
         boards = [str(b) for b in boards] if isinstance(boards, list) else []
         have = {b.lower() for b in boards}
         for e in entries:

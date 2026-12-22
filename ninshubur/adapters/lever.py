@@ -20,7 +20,7 @@ import re
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection
 
 BOARD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOBS_HOST = "jobs.lever.co"
@@ -55,8 +55,7 @@ class Lever:
 
     @staticmethod
     def _boards(src: SourceConfig) -> list[str]:
-        raw = src.params.get("boards") or ([src.params["board"]] if src.params.get("board") else [])
-        return [str(b) for b in raw if BOARD_RE.match(str(b))]
+        return [b for b in board_names(src.params) if BOARD_RE.match(b)]
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, self.spec.schema, now, spec=self.spec)
@@ -77,7 +76,7 @@ class Lever:
                 url=url, text="", published_at=created, entities=[entity],
                 dates=[DateRef("posted", created)] if created else [],
                 # Many Lever sites fill `team` and leave `department` empty; the team stands in for it then.
-                attrs={"board": board, "company": company_name, "location": row.get("location"), "job_id": row["id"],
+                attrs={"board": board, "company": company_name, "location": joined_places(row.get("location"), row.get("allLocations")), "job_id": row["id"],
                        "department": row.get("department") or row.get("team"), "team": row.get("team"),
                        "workplace": workplace, "employment": row.get("commitment"), "country": row.get("country"),
                        "remote": None if workplace in (None, "unspecified") else workplace == "remote"},

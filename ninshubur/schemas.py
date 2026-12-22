@@ -120,6 +120,8 @@ SCHEMAS: dict[str, dict] = {
             "title": {"type": "str", "max": 200, "text": True},
             "publishedAt": {"type": "datetime"},
             "location": {"type": "str", "max": 120},
+            # the other places the job is open in; of each only the name, never the address (up to 32 seen, 22 Dec 2026)
+            "secondaryLocations": {"type": "list_str", "max": 120, "max_items": 40, "path": "secondaryLocations[].location"},
             "department": {"type": "str", "max": 120, "text": True},
             "workplaceType": {"type": "str", "max": 20, "pattern": r"^[A-Za-z]{1,20}$"},
             "employmentType": {"type": "str", "max": 20, "pattern": r"^[A-Za-z]{1,20}$"},
@@ -140,6 +142,7 @@ SCHEMAS: dict[str, dict] = {
             "text": {"type": "str", "max": 200, "text": True},
             "createdAt": {"type": "datetime"},
             "location": {"type": "str", "max": 120, "path": "categories.location"},
+            "allLocations": {"type": "list_str", "max": 120, "max_items": 40, "path": "categories.allLocations"},
             "department": {"type": "str", "max": 120, "text": True, "path": "categories.department"},
             "team": {"type": "str", "max": 120, "text": True, "path": "categories.team"},
             "commitment": {"type": "str", "max": 80, "text": True, "path": "categories.commitment"},
@@ -517,7 +520,12 @@ def _walk(obj: Any, path: str | None) -> Any:
     if not path:
         return obj
     cur = obj
-    for part in path.split("."):
+    parts = path.split(".")
+    for i, part in enumerate(parts):
+        if part.endswith("[]"):  # a list of records: the rest of the path is read in each, and the found values are a list
+            got = cur.get(part[:-2]) if isinstance(cur, dict) else None
+            rest = ".".join(parts[i + 1:])
+            return [v for v in (_walk(x, rest) for x in got) if v is not None] if isinstance(got, list) else got
         if isinstance(cur, dict):
             cur = cur.get(part)
         else:

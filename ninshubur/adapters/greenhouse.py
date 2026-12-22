@@ -8,7 +8,7 @@ import re
 
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, register, run_projection
 
 BOARD_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 
@@ -31,8 +31,7 @@ class Greenhouse:
 
     @staticmethod
     def _boards(src: SourceConfig) -> list[str]:
-        raw = src.params.get("boards") or ([src.params["board"]] if src.params.get("board") else [])
-        return [str(b) for b in raw if BOARD_RE.match(str(b))]
+        return [b for b in board_names(src.params) if BOARD_RE.match(b)]
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, self.spec.schema, now, spec=self.spec)

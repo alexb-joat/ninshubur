@@ -115,6 +115,17 @@ class Adapter(Protocol):
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult: ...
 
 
+def board_names(params: dict) -> list[str]:
+    """``boards`` (a list, or one name) or ``board``, as text; a bare name is one board, not a list of its letters."""
+    raw = params.get("boards") or params.get("board") or []
+    return [str(b) for b in (raw if isinstance(raw, list | tuple) else [raw])]
+
+
+def joined_places(first: str | None, more: list[str] | None) -> str | None:
+    """Every place a job is open in, each once, the main one first: ``Lisbon; Serbia; Poland``."""
+    return "; ".join(dict.fromkeys(p for p in [first, *(more or [])] if p)) or None
+
+
 def run_projection(fetched: Fetched, schema_id: str, now: float, *, spec: AdapterSpec,
                    detectors_cfg: dict | None = None) -> Projection:
     """Decode JSON and project it. Any failure is a Projection with a structure finding."""

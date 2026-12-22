@@ -139,6 +139,15 @@ def test_broken_overlay_never_stops_the_config(home):
     assert cfg.sources["acme-jobs"].params["boards"] == ["acme"] and any(OVERLAY in w for w in cfg.warnings)
 
 
+def test_a_watched_board_joins_one_written_without_a_list():
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as d:
+        (Path(d) / OVERLAY).write_text(yaml.safe_dump({"jobs": [{"board": "newco"}]}))
+        data, _, _ = merge_watched({"sources": {"jobs": {"adapter": "greenhouse", "params": {"boards": "acme"}}}}, Path(d))
+    assert data["sources"]["jobs"]["params"]["boards"] == ["acme", "newco"]
+
+
 def test_daemon_follows_boards_yaml(home):
     write_config(home)
     env = Env(home, dict(SAMPLE_ROUTES))

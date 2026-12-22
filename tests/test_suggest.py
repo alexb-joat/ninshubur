@@ -465,6 +465,14 @@ def test_a_job_the_explorer_found_becomes_a_held_suggestion_with_its_employer_an
     assert (s.status, s.held_reason) == ("held", "source_suspect")
 
 
+def test_a_job_open_in_many_places_names_three_and_keeps_all_as_evidence(home):
+    env, sug = company_env(home, {"wide": {"titles": ["Account Executive"]}})
+    add_explorer_job(env.conn, "Zorbit Systems", place="Spain; Serbia; Poland; Turkey; Vietnam")
+    s = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
+    assert s.reasons[1].endswith(" in Spain; Serbia; Poland and 2 more")
+    assert s.evidence[0]["values"]["location"] == "Spain; Serbia; Poland; Turkey; Vietnam"
+
+
 def test_a_held_explorer_job_never_holds_a_company_known_from_another_source(home):
     from tests.test_companies import add_item
     env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})

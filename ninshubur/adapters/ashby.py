@@ -15,7 +15,7 @@ import re
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection
 
 BOARD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOBS_HOST = "jobs.ashbyhq.com"
@@ -39,8 +39,7 @@ class Ashby:
 
     @staticmethod
     def _boards(src: SourceConfig) -> list[str]:
-        raw = src.params.get("boards") or ([src.params["board"]] if src.params.get("board") else [])
-        return [str(b) for b in raw if BOARD_RE.match(str(b))]
+        return [b for b in board_names(src.params) if BOARD_RE.match(b)]
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         proj = run_projection(fetched, self.spec.schema, now, spec=self.spec)
@@ -63,7 +62,8 @@ class Ashby:
                 uid=item_uid(src.name, f"{board}:{row['id']}"), source=src.name, kind="hiring", title=row["title"],
                 url=url, text="", published_at=posted, entities=[entity],
                 dates=[DateRef("posted", posted)] if posted else [],
-                attrs={"board": board, "company": company_name, "location": row.get("location"), "job_id": row["id"],
+                attrs={"board": board, "company": company_name, "job_id": row["id"],
+                       "location": joined_places(row.get("location"), row.get("secondaryLocations")),
                        "department": row.get("department"), "workplace": row.get("workplaceType"),
                        "employment": row.get("employmentType"), "remote": row.get("isRemote")},
                 legal_basis=src.legal_basis,

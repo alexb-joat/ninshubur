@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapter
@@ -62,6 +64,35 @@ def test_greenhouse_plan_and_parse():
     assert sdr.attrs["location"] == "Lisbon, Portugal" and "content" not in sdr.attrs
     assert sdr.dates[0].kind == "posted" and sdr.published_at == sdr.dates[0].at
     assert res.items[2].published_at is not None  # falls back to updated_at
+
+
+def test_a_job_open_in_several_places_keeps_them_all():
+    """Ashby puts the first place in ``location`` and the rest in ``secondaryLocations``; Lever lists all in ``allLocations``."""
+    ashby = json.loads(load_sample("ashby/jobs.json"))
+    ashby["jobs"][0]["secondaryLocations"] = [{"location": "Serbia", "address": {"postalAddress": {"addressLocality": "STREET-MARKER"}}},
+                                              {"location": "Lisbon, Portugal"}, {"address": {}}, {"location": "Poland"}]
+    del ashby["jobs"][1]["secondaryLocations"]
+    a = get_adapter("ashby")
+    src = SourceConfig(name="ab", adapter="ashby", params={"boards": ["acme"]}, trust={"legal_basis": "public_business_info"})
+    res = a.parse(src, fetched(a.plan(src, {}, NOW)[0], json.dumps(ashby)), NOW)
+    assert [i.attrs["location"] for i in res.items[:2]] == ["Lisbon, Portugal; Serbia; Poland", "Remote"]  # each place once
+    assert res.projection.field_validity == 1.0 and "STREET-MARKER" not in repr(res.items)
+
+    lever = json.loads(load_sample("lever/postings.json"))
+    lever[0]["categories"]["allLocations"] = ["Lisbon, Portugal", "Novi Sad"]
+    del lever[1]["categories"]["allLocations"]
+    v = get_adapter("lever")
+    src = SourceConfig(name="lv", adapter="lever", params={"boards": ["acme"]}, trust={"legal_basis": "public_business_info"})
+    res = v.parse(src, fetched(v.plan(src, {}, NOW)[0], json.dumps(lever)), NOW)
+    assert [i.attrs["location"] for i in res.items[:2]] == ["Lisbon, Portugal; Novi Sad", "Remote"]
+
+
+@pytest.mark.parametrize("name", ["ashby", "greenhouse", "lever"])
+def test_one_board_written_without_a_list_is_one_board(name):
+    """``boards: acme`` was read letter by letter, so strangers' boards ``a``, ``c``, ``m`` and ``e`` were asked for."""
+    src = SourceConfig(name="x", adapter=name, params={"boards": "acme", "max_postings": 200}, trust={})
+    (plan,) = get_adapter(name).plan(src, {}, NOW)
+    assert "acme" in plan.url
 
 
 def test_ashby_plan_and_parse():
