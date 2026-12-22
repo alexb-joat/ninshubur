@@ -10,7 +10,7 @@ For each URL the frontier releases (at most one per site, within the site's day 
 3. the body goes to the bwrap parser and its answer is re-checked and taint-scanned (``sandbox.py``); the body stays
    in memory and is never written anywhere;
 4. the frontier records the page (near-duplicates, parked, no yield), the ladder moves the site (``ladder.py``);
-5. links from an untainted page are offered to the frontier, ``links_per_page`` at most and ``max_hops`` from a
+5. links from an untainted page are offered to the frontier, ``links_per_page`` at most (``Frontier.choose_links``) and ``max_hops`` from a
    candidate: text from a page can only *propose* a URL, the frontier decides;
 6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff), each once: a page that
    repeats one already handed off adds nothing. A URL queued for an
@@ -469,8 +469,9 @@ def _follow(fr, page: Page, row: dict, line: Line, lim) -> None:
     a possible injection, at any severity, doesn't get to steer where the explorer goes next."""
     if page.taint is not None or row["depth"] + 1 > lim.max_hops:
         return
-    for link in page.links[: lim.links_per_page]:
-        o = fr.offer(link, depth=row["depth"] + 1, found_from=row["url"], order_id=row.get("order_id"))
+    depth = row["depth"] + 1
+    for link in fr.choose_links(page.links, row.get("site") or "", depth=depth, n=lim.links_per_page):
+        o = fr.offer(link, depth=depth, found_from=row["url"], order_id=row.get("order_id"))
         line.links_offered += 1
         line.links_queued += int(o.queued)
         line.ssrf_links += int(o.code in SSRF_CODES)

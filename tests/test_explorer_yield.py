@@ -131,3 +131,19 @@ def test_a_url_read_for_an_order_is_not_put_behind_the_sites_never_read(home, po
     clock.t += 1
     assert f.offer("https://new.example/a").queued
     assert [r["site"] for r in f.next_batch(10)] == ["shop.example", "new.example"]
+
+
+def test_the_links_to_follow_are_new_ones_of_the_site_with_known_good_shapes_first(home, policy):
+    menu = [f"/menu-{'abcdefghijklmnopqrstuvwxyzabcd'[i]}{'x' * (i // 26)}" for i in range(30)]
+    links = [*(f"https://other{i}.example/" for i in range(5)), *menu, "/events/2027/tide"]
+    e = Env(home, policy, {("conf.example", "*"): site({"/": html("Home", links=links)})}, links_per_page=20)
+    read(e.fr, "https://conf.example/events/2026/tide", useful=True)
+    yields.remember(e.fr.conn, "conf.example", "https://conf.example/events/2026/tide", ["k1"], NOW)
+    assert e.fr.offer("https://conf.example" + menu[0]).queued  # already waiting: it takes no place from a new link
+    e.clock.t += DAY
+    assert e.fr.offer("https://conf.example/").queued
+    e.fr.conn.execute("UPDATE explorer_frontier SET added_at=0 WHERE url='https://conf.example/'")
+    line = e.cycle(limit=1).lines[0]
+    assert (line.url, line.links_offered, line.links_queued) == ("https://conf.example/", 20, 20)
+    queued = [r[0] for r in e.fr.conn.execute("SELECT url FROM explorer_frontier WHERE found_from='https://conf.example/' ORDER BY rowid")]
+    assert queued == ["https://conf.example/events/2027/tide", *("https://conf.example" + m for m in menu[1:20])]

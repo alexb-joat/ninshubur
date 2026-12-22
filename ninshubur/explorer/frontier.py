@@ -219,6 +219,20 @@ class Frontier:
                 self.conn.execute("UPDATE explorer_sites SET hosts=? WHERE site=?", (json.dumps(hosts + [host]), site))
         return Offer(True, None, url, site)
 
+    def choose_links(self, links: list[str], site: str, *, depth: int, n: int) -> list[str]:
+        """The ``n`` links of a page of ``site`` to offer. Links the frontier would queue come before those it would refuse or
+        already knows, so a menu seen before takes no place; then the site's own before other sites'; and of its own, those with
+        the shape of a page that brought a new record there. In page order within each."""
+        good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_frontier f
+                                                       JOIN explorer_records r ON r.page = f.url WHERE f.site=?""", (site,))}
+
+        def rank(link: str) -> int:
+            o = self.offer(link, depth=depth, dry_run=True)
+            if not o.queued:
+                return 3
+            return 2 if o.site != site else 0 if traps.shape(o.url) in good else 1
+        return sorted(links, key=rank)[:n]  # sorted() keeps the page's order among equals
+
     def _site(self, site: str) -> dict:
         self.conn.execute("INSERT OR IGNORE INTO explorer_sites(site, first_seen) VALUES (?,?)", (site, self.now()))
         return one(self.conn, "SELECT * FROM explorer_sites WHERE site=?", (site,)) or {}
