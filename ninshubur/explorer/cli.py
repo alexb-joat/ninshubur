@@ -119,14 +119,15 @@ def cmd_yield(args, app) -> int:
     finally:
         conn.close()
 
-    def line(name: str, pages: int, new: int, barren: int) -> str:
+    def line(name: str, pages: int, new: int, over: int, barren: int) -> str:
         per, share = (f"{100 * new / pages:.1f}", f"{100 * barren / pages:.0f}%") if pages else ("-", "-")
-        return f"{name:<12}{pages:>7}{new:>7}{per:>10}{share:>10}"
-    print(f"{'day (UTC)':<12}{'pages':>7}{'new':>7}{'per 100':>10}{'barren':>10}")
+        return f"{name:<12}{pages:>7}{new:>7}{over:>7}{per:>10}{share:>10}"
+    print(f"{'day (UTC)':<12}{'pages':>7}{'new':>7}{'over':>7}{'per 100':>10}{'barren':>10}")
     for d in days:
-        print(line(d.day, d.pages, d.new, d.barren))
-    print(line("total", sum(d.pages for d in days), sum(d.new for d in days), sum(d.barren for d in days)))
-    print("new: records seen for the first time; barren: share of the pages on sites that never gave a record")
+        print(line(d.day, d.pages, d.new, d.over, d.barren))
+    print(line("total", *(sum(getattr(d, k) for d in days) for k in ("pages", "new", "over", "barren"))))
+    print("new: records seen for the first time; over: of those, events that had already ended when found; barren: share of the "
+          "pages on sites that never gave a record")
     return 0
 
 
