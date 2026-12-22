@@ -256,6 +256,8 @@ class Ingestor:
             if not medium_items:  # a document that carries tainted content earns no credit, on any sighting
                 self.adjust_reputation(name, self.rep.get("parse_ok", 0.01))
             self.conn.execute("UPDATE source_stats SET parse_ok=parse_ok+1 WHERE source=?", (name,))
+        elif not (new_high or doc_high or drift):  # read well; it still holds a post that was dropped, and counted, before
+            self.conn.execute("UPDATE source_stats SET parse_ok=parse_ok+1 WHERE source=?", (name,))
         else:
             self.conn.execute("UPDATE source_stats SET parse_fail=parse_fail+1 WHERE source=?", (name,))
 

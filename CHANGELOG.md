@@ -8,7 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse or Ashby board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. Lever boards arrive in pages and are not marked yet.
+- A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse or Ashby board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. Lever boards arrive in pages and are not marked yet, and the jobs of a board no longer in the config keep the state they had.
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
 - `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only.
 
@@ -21,7 +21,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
-- A hiring suggestion counts only jobs still on their board. Its reasons said "8 open postings" while some had closed: 15 of 459 live suggestions named at least one on 22 Dec 2026. One whose jobs have all closed is no longer renewed and runs out on its own date.
+- The page's "Parse ok/fail" counts a thread as failed once for a post it drops, not again at every visit while the post stays up: Hacker News showed 101 failures, 99 of them the same few posts seen again. Earlier counts stay as they are.
+- A hiring suggestion counts only jobs still on their board. Its reasons said "8 open postings" while some had closed, as 15 of 459 live suggestions did on the machine where this was found. One whose jobs have all closed is no longer renewed and runs out on its own date.
 - An answer whose reading failed is read at the next visit. Its hash was saved before its records, so after an error in our own code the next visit called the answer unchanged and its records never arrived, with no error shown. Such an error now backs the source off like any failure and is one `read_error` line in `policy.jsonl`, with the error's type and place but not its text, which can quote the page.
 - A new version of the reading code reads every answer again, once, at its source's next visit, also when the site changed nothing. Until now a new field reached only the answers that changed later. `ninshubur run` shows how many were read again.
 - `boards: acme` on an Ashby, Greenhouse or Lever source, one name without a list, is read as one board. It was read letter by letter, so the boards `a`, `c`, `m` and `e` were asked for.

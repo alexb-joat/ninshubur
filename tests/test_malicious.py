@@ -271,6 +271,8 @@ def test_same_high_item_in_a_growing_thread_counts_once(home):
     assert [r["action"] for r in rows(env.conn, "SELECT action FROM quarantine WHERE source='hn'")] == ["dropped_item"]
     again = [p for p in read_jsonl(home / "logs" / "policy.jsonl") if p["event"] == "taint_seen_again"]
     assert [p["items"] for p in again] == [1, 1]
+    # the thread itself was read each time: only the first sighting of the post counts against the source's readings
+    assert one(env.conn, "SELECT parse_fail AS n FROM source_stats WHERE source='hn'")["n"] == 1
 
 
 def test_standing_high_item_costs_reputation_once(home):
