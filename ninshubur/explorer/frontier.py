@@ -227,14 +227,15 @@ class Frontier:
         lim = self.limits
         return (depth <= lim.max_hops + min(lim.yield_hops, lim.max_hops - 1) and found_from is not None
                 and psl.registrable(host_of(found_from) or "") == site
-                and one(self.conn, "SELECT 1 AS x FROM explorer_records WHERE page=? AND site=?", (found_from, site)) is not None)
+                and one(self.conn, "SELECT 1 AS x FROM explorer_records WHERE page=? AND site=? AND over=0", (found_from, site)) is not None)
 
     def choose_links(self, links: list[str], site: str, *, depth: int, n: int, found_from: str | None = None) -> list[str]:
         """The ``n`` links of a page of ``site`` to offer. Links the frontier would queue come before those it would refuse or
         already knows, so a menu seen before takes no place; then the site's own before other sites'; and of its own, those with
         the shape of a page that brought a new record there. In page order within each. Links past the hop limit are left out."""
         good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_frontier f
-                                                       JOIN explorer_records r ON r.page = f.url WHERE f.site=?""", (site,))}
+                                                       JOIN explorer_records r ON r.page = f.url AND r.over=0
+                                                       WHERE f.site=?""", (site,))}
 
         def rank(link: str) -> int:
             o = self.offer(link, depth=depth, found_from=found_from, dry_run=True)
@@ -276,7 +277,7 @@ class Frontier:
               SELECT url, site, ROW_NUMBER() OVER (PARTITION BY site ORDER BY fetched_at DESC, url) AS nth
               FROM explorer_frontier WHERE status='fetched'),
             good AS (
-              SELECT p.site, COUNT(DISTINCT p.url) AS n FROM last_pages p JOIN explorer_records r ON r.page = p.url
+              SELECT p.site, COUNT(DISTINCT p.url) AS n FROM last_pages p JOIN explorer_records r ON r.page = p.url AND r.over=0
               WHERE p.nth <= ? GROUP BY p.site)
             SELECT * FROM (
               SELECT f.*, s.stage, COALESCE(g.n, 0) AS good_pages,
@@ -305,8 +306,8 @@ class Frontier:
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
         ``useful`` comes from the parser (session E2); until something says a page was useful it counts as not
-        useful. ``new`` says whether any of the page's records had never been seen (without it, ``useful`` stands for
-        it): a site stops after ``no_yield_pages`` pages in a row with nothing new, also when each of them repeats the
+        useful. ``new`` says whether any of the page's records had never been seen, events already over left out
+        (without it, ``useful`` stands for it): a site stops after ``no_yield_pages`` pages in a row with nothing new, also when each of them repeats the
         site's own event.
 
         The near-duplicate window holds only pages that yielded nothing: a useful page leaves it as it was. The rule
