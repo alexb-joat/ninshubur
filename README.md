@@ -189,7 +189,7 @@ What it does not do yet, each with the place that shows it (a test, a doc or a l
 - **The qualifier is not yet a filter.** With the prompt fixed in advance, no Claude model was shown to agree with one person's labels more often than a rater that always says "no". (docs/case-study.md:3)
 - **One labeller, small samples.** The case study rests on one person's labels; nobody else labelled, so there is no human-to-human agreement to compare against. (docs/case-study.md:204)
 - **The explorer runs on Linux only.** On macOS and Windows every `ninshubur explore` command refuses with the reason; the rest of Ninshubur runs as before. (tests/test_linux_only.py:3; ninshubur/explorer/__init__.py:21)
-- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:878; tests/test_fetch.py:236)
+- **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:878; tests/test_fetch.py:237)
 - **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an RSS or Atom feed, which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:60)
 - **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
 - **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:88)
@@ -230,7 +230,7 @@ with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.
 finds, at most 2 hops (3 on a site whose page just brought a new record) and 20 links per page. Its pages are
 parsed in a bubblewrap sandbox. Its requests go through the
 same gate as the crawler's (robots.txt, the User-Agent, private addresses refused, STOP), under tighter limits
-of its own: 5 seconds between requests to a host, at most 20 pages per site a day, 50 MB a day (G42).
+of its own: 5 seconds between requests to a host, at most 20 pages per site a day, 50 MB of downloads a day (G42).
 
 ## For site owners
 

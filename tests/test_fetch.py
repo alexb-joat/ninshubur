@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import gzip
+import json
 import os
 import re
 import stat
@@ -1131,3 +1132,50 @@ def test_the_denied_list_names_no_range_inside_a_private_one():
     from ninshubur.fetch import DENIED_NETWORKS
     private = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
     assert [str(n) for n in DENIED_NETWORKS if n.version == 4 and any(n.subnet_of(p) for p in private)] == []
+
+
+def _ledger(conn) -> int:
+    return int(conn.execute("SELECT COALESCE(SUM(amount), 0) FROM budget_ledger WHERE kind='bytes'").fetchone()[0])
+
+
+def test_the_byte_budget_counts_what_came_over_the_network(home, policy):
+    """A gzip page is charged at its packed size: the cap is on downloads, and pages arrive about a fifth of their size."""
+    text = json.dumps({"a": [f"row {i}" for i in range(5000)]}).encode()
+    packed = gzip.compress(text)
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
+              (HOST, "/x"): lambda r: httpx.Response(200, content=packed, headers={"Content-Type": "application/json",
+                                                                                  "Content-Encoding": "gzip"})}
+    f, conn, seen, _ = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k1"), SRC, SPEC))
+    assert r.ok and r.body == text and r.wire == len(packed)
+    assert _ledger(conn) == len(packed) < len(text) / 3
+    assert conn.execute("SELECT bytes FROM fetches").fetchone()[0] == len(packed)
+    assert conn.execute("SELECT size FROM fetch_state").fetchone()[0] == len(text)
+
+
+def test_a_body_given_up_half_way_is_charged_too(home, policy):
+    """An answer over the page cap is thrown away, but its bytes were downloaded: they were charged as 0."""
+    body = json.dumps({"a": "b" * 300_000}).encode()
+
+    async def pieces():
+        for i in range(0, len(body), 10_000):
+            yield body[i:i + 10_000]
+
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
+              (HOST, "/x"): lambda r: httpx.Response(200, content=pieces(), headers={"Content-Type": "application/json"})}
+    f, conn, seen, _ = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k1", max_bytes=50_000), SRC, SPEC))
+    assert [x.code for x in r.findings] == ["body_too_large"] and r.body == b""
+    assert 50_000 <= _ledger(conn) <= 70_000
+
+
+def test_a_body_whose_connection_breaks_is_charged_for_what_came(home, policy):
+    async def pieces():
+        yield b'{"a": "' + b"b" * 20_000
+        raise httpx.ReadError("the connection broke")
+
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
+              (HOST, "/x"): lambda r: httpx.Response(200, content=pieces(), headers={"Content-Type": "application/json"})}
+    f, conn, seen, _ = make(home, policy, routes)
+    r = run(f.fetch(FetchPlan(url=f"https://{HOST}/x", key="k1"), SRC, SPEC))
+    assert r.error == "ReadError" and _ledger(conn) == 20_007
