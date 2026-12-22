@@ -140,12 +140,13 @@ def is_probe(url: str) -> bool:
 
 def _probe_summary(rows: list[tuple]) -> dict:
     """Probes asked, by what came back: a 404 is the answer a site with real 404s gives (the good one); a 2xx or 3xx stops
-    the site and is counted as ``soft_404`` from the frontier; the rest is by cause (``http_429``, a timeout, a refusal)."""
+    the site and is counted as ``soft_404`` from the frontier; the rest is by cause (``http_429``, a timeout, a refusal).
+    The gate judges a probe by its status alone, so a 404 or a 200 whose page was over the probe's 64 kB is still that answer."""
     out: dict = {"n": len(rows), "not_found": 0, "answered": 0, "other": {}}
     for status, error in rows:
-        if not error and status == 404:
+        if status == 404:
             out["not_found"] += 1
-        elif not error and status is not None and status < 400:
+        elif status == 200 or (not error and status is not None and status < 400):
             out["answered"] += 1
         else:
             c = _cause(error, status)
