@@ -117,6 +117,39 @@ def explorer_rows(home, *, queued_at=None, fetched_at=None, queued=1):
     conn.close()
 
 
+def spent(home, *rows):
+    """The explorer's byte ledger: (hours ago, bytes)."""
+    conn = explorer_conn(home)
+    conn.executemany("INSERT INTO budget_ledger(ts, kind, amount) VALUES (?, 'bytes', ?)", [(NOW - h * H, n) for h, n in rows])
+    conn.commit()
+    conn.close()
+
+
+def test_an_explorer_idle_because_the_day_s_bytes_are_used_up_says_so_and_when_there_is_room(home):
+    explorer_rows(home, fetched_at=NOW - 4 * H, queued=7)
+    spent(home, (30, 40_000_000), (22, 20_000_000), (4, 31_000_000))  # 51 MB in 24 h; the first 20 MB leave it in 2 h
+    heartbeat.beat(home, "explorer", now=NOW - 600, due=True, worked=False, why="byte_budget", online=True, period_s=3600)
+    h = health.check(home, NOW)
+    assert (h.state, codes(h)) == ("degraded", ["explorer_idle"])
+    assert "51 of 50 MB" in h.why[0].text and "in about 2 h" in h.why[0].text
+
+
+def test_an_idle_explorer_whose_last_run_ended_for_another_reason_does_not_blame_the_bytes(home):
+    explorer_rows(home, fetched_at=NOW - 5 * H, queued=7)
+    spent(home, (4, 51_000_000))
+    heartbeat.beat(home, "explorer", now=NOW - 2 * H, due=True, worked=False, why="byte_budget", online=True, period_s=3600)
+    heartbeat.beat(home, "explorer", now=NOW - 600, due=True, worked=False, why="sandbox", online=True, period_s=3600)
+    assert "MB" not in health.check(home, NOW).why[0].text
+
+
+def test_a_byte_halt_with_room_again_does_not_claim_the_budget_is_used_up(home):
+    explorer_rows(home, fetched_at=NOW - 4 * H, queued=7)
+    spent(home, (25, 49_000_000), (4, 5_000_000))
+    heartbeat.beat(home, "explorer", now=NOW - 3000, due=True, worked=False, why="byte_budget", online=True, period_s=3600)
+    text = health.check(home, NOW).why[0].text
+    assert "used up" not in text and "next run" in text
+
+
 def test_no_page_for_over_three_hours_with_urls_waiting_is_degraded_since_the_last_page(home):
     explorer_rows(home, fetched_at=NOW - 4 * H, queued=7)
     h = health.check(home, NOW)

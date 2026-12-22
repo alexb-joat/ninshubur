@@ -159,14 +159,40 @@ def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -
         if not waiting or not waiting["n"]:
             return None
         last = conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"]
+        since = float(last if last is not None else waiting["oldest"])
+        idle = heartbeat.awake_s(excused, since, now)
+        if idle <= IDLE_AWAKE_S:
+            return None
+        try:
+            spent = _bytes_spent(home, conn, now)
+        except (sqlite3.Error, PolicyError, OSError):
+            spent = ""  # the cause is an extra: without it the rule still speaks
     finally:
         conn.close()
-    since = float(last if last is not None else waiting["oldest"])
-    idle = heartbeat.awake_s(excused, since, now)
-    if idle <= IDLE_AWAKE_S:
-        return None
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
-                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.", since, "degraded")
+                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.{spent}", since, "degraded")
+
+
+def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
+    """One more sentence when the explorer's last run ended on its byte budget: how much of it is used and when the first
+    room comes (the budget is a rolling 24 hours, so it comes back as old downloads leave the window). "" otherwise."""
+    last = [b for b in heartbeat.read(home, now - 86400, now) if b["who"] == "explorer"][-1:]
+    if not last or last[0].get("why") != "byte_budget":
+        return ""
+    from .explorer.frontier import Limits
+    cap = Limits.from_policy(Policy.load(home)).daily_bytes
+    rows = conn.execute("SELECT ts, amount FROM budget_ledger WHERE kind='bytes' AND ts>=? ORDER BY ts", (now - 86400,)).fetchall()
+    used = left = sum(r["amount"] for r in rows)
+    if used < cap:
+        return " Its last run stopped on the day's download budget; there is room again, so the next run goes on."
+    for r in rows:
+        left -= r["amount"]
+        if left < cap:
+            wait = r["ts"] + 86400 - now
+            when = f"{wait / 3600:.0f} h" if wait >= 5400 else f"{max(wait / 60, 1):.0f} min"
+            return (f" The day's download budget is used up ({used / 1e6:.0f} of {cap / 1e6:.0f} MB in the last 24 h); "
+                    f"the first room comes in about {when}.")
+    return ""
 
 
 def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:

@@ -22,6 +22,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur health` says why the explorer is idle when its download budget for 24 hours is used up: how much of it, and when the first room comes. It named only the hours without a page.
 - The page's "Parse ok/fail" counts a thread as failed once for a post it drops, not again at every visit while the post stays up: Hacker News showed 101 failures, 99 of them the same few posts seen again. Earlier counts stay as they are.
 - A hiring suggestion counts only jobs still on their board. Its reasons said "8 open postings" while some had closed, as 15 of 459 live suggestions did on the machine where this was found. One whose jobs have all closed ends, and comes back when the company posts again.
 - An answer whose reading failed is read at the next visit. Its hash was saved before its records, so after an error in our own code the next visit called the answer unchanged and its records never arrived, with no error shown. Such an error now backs the source off like any failure and is one `read_error` line in `policy.jsonl`, with the error's type and place but not its text, which can quote the page. `ninshubur run` shows the same type and place.
