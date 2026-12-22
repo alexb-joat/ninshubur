@@ -4,9 +4,14 @@
 and parse Fetched bodies through a schema. Only ``fetch.Fetcher`` touches the network."""
 from __future__ import annotations
 
+import ast
+import functools
+import hashlib
 import importlib
 import pkgutil
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from ..config import SourceConfig
@@ -166,6 +171,35 @@ def _load_all() -> None:
         if mod.name != "base":
             importlib.import_module(f"{__package__}.{mod.name}")
     _LOADED = True
+
+
+# Modules every reader goes through between an answer and its stored fields.
+_SHARED_READERS = ("adapters.base", "schemas", "items", "detectors")
+
+
+def source_version(text: str) -> str:
+    """A hash of what the code says: comments, spacing and line numbers don't change it, a docstring does."""
+    return hashlib.sha256(ast.dump(ast.parse(text)).encode("utf-8")).hexdigest()
+
+
+@functools.cache
+def _module_version(module: str) -> str:
+    return source_version(Path(sys.modules[module].__file__).read_text(encoding="utf-8"))
+
+
+@functools.cache
+def reader_version(name: str) -> str:
+    """Which version of the code reads the answers of adapter ``name``: its own module and the ones all readers share. The
+    scheduler asks once, when it starts: a daemon keeps running the code it loaded, also after the files changed. Without
+    readable source files it is the program's version, so an upgrade still counts as new code."""
+    _load_all()
+    pkg = __package__.rsplit(".", 1)[0]
+    mods = [REGISTRY[name].__module__, *(f"{pkg}.{m}" for m in _SHARED_READERS)]
+    try:
+        return hashlib.sha256("".join(map(_module_version, mods)).encode()).hexdigest()[:16]
+    except (OSError, SyntaxError, TypeError, ValueError):
+        from .. import __version__
+        return f"v{__version__}"
 
 
 def get_adapter(name: str) -> Adapter:

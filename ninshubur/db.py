@@ -161,10 +161,12 @@ MIGRATIONS: list[tuple[str, str]] = [
     # 7: the 0-100 score of `qualify --rank` (NULL for answers asked without it, and for failed ones)
     ("qualifications", "ALTER TABLE qualifications ADD COLUMN fit INTEGER"),
     ("embeddings", "ALTER TABLE embeddings ADD COLUMN text_sha TEXT"),
+    # 9: the version of the code that last read this answer to the end (NULL: nobody has)
+    ("fetch_state", "ALTER TABLE fetch_state ADD COLUMN read_by TEXT"),
 ]
 
-SCHEMA_VERSION = 8  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
-#                     7: qualifications.fit; 8: embeddings.text_sha
+SCHEMA_VERSION = 9  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
+#                     7: qualifications.fit; 8: embeddings.text_sha; 9: fetch_state.read_by
 
 
 def db_path(home: Path | None = None) -> Path:

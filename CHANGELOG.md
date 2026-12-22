@@ -20,6 +20,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An answer whose reading failed is read at the next visit. Its hash was saved before its records, so after an error in our own code the next visit called the answer unchanged and its records never arrived, with no error shown. Such an error now backs the source off like any failure and is one `read_error` line in `policy.jsonl`, with the error's type and place but not its text, which can quote the page.
+- A new version of the reading code reads every answer again, once, at its source's next visit, also when the site changed nothing. Until now a new field reached only the answers that changed later. `ninshubur run` shows how many were read again.
 - `boards: acme` on an Ashby, Greenhouse or Lever source, one name without a list, is read as one board. It was read letter by letter, so the boards `a`, `c`, `m` and `e` were asked for.
 - A job open in several places keeps them all: from Ashby and Lever boards Ninshubur stored only the first, so a job listed as London first and Serbia second looked like a London job. The places are joined with `; ` in the job's location; a suggestion's reason names the first three and says how many more there are.
 - A job the explorer found now counts for its employer: it was stored under another field name than the job boards use, so no suggestion ever came from one, and `ninshubur forget company` did not match it. Such a suggestion is held, like everything the explorer finds, and a company already known from another source is judged by that source alone.

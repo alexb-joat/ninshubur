@@ -402,7 +402,7 @@ def cmd_run(args, app: App) -> int:
     if not reports:
         print("nothing due (use --force to run anyway)")
     for r in reports:
-        print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged} refused {r.refused} errors {r.errors} "
+        print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{f' ({r.reread} read again)' if r.reread else ''} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
               + (f" | {r.note}" if r.note else ""))
     swept = app.scheduler.retention_sweep() or {}

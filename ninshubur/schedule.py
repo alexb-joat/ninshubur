@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import admission, control, heartbeat, lockfile, sdnotify
-from .adapters.base import Adapter, FetchPlan, get_adapter, source_hosts
+from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_sum, one, rows, uj
@@ -45,12 +45,21 @@ OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of faile
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
+def raised_at(e: BaseException) -> str:
+    """``file.py:line`` of the innermost frame of an exception."""
+    tb = e.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    return f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}" if tb else "unknown"
+
+
 @dataclass
 class RunReport:
     source: str
     fetched: int = 0
     changed: int = 0
     unchanged: int = 0
+    reread: int = 0  # of ``unchanged``: answers read all the same, because this version of the reader had not read them
     refused: int = 0
     errors: int = 0
     ingests: list[IngestReport] = field(default_factory=list)
@@ -416,6 +425,7 @@ class Scheduler:
         self.jitter = float(cfg.get("scheduler", "jitter", default=0.10))
         self.max_concurrent = int(cfg.get("scheduler", "max_concurrent_sources", default=4))
         self.adapters: dict[str, Adapter] = {}
+        self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
@@ -708,8 +718,10 @@ class Scheduler:
                         report.refused += 1
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
+                seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
+                unread = seen is not None and seen["read_by"] != self.readers.get(spec.name, "")
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
-                                             extra_hosts=extra_hosts)
+                                             extra_hosts=extra_hosts, unconditional=unread)  # a 304 would bring nothing to read
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
                     report.stopped = True
                     return integrity
@@ -751,7 +763,7 @@ class Scheduler:
                     report.errors += 1
                     self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
                     continue
-                if f.status == 304 or (f.status == 200 and not f.changed and not dry_run):
+                if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
                     report.unchanged += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
                     continue
@@ -766,18 +778,33 @@ class Scheduler:
                             report.followup_status = f.status
                     self._note(adapter, state, plan, ok=False, codes=(f"http_{f.status}",), now=now)
                     continue
-                report.changed += 1
-                parsed = adapter.parse(src, f, now)
-                if HUB.on:
-                    emit_parse(src.name, plan, parsed)
-                if collect is not None:
-                    collect.append((plan, f, parsed))
-                if dry_run:
-                    codes_after: tuple = tuple(x.code for x in parsed.findings)
-                else:
-                    ing = self.ingestor.ingest(src, spec, parsed, f)
-                    report.ingests.append(ing)
-                    codes_after = tuple(ing.codes)
+                if f.changed or dry_run:
+                    report.changed += 1
+                else:  # the site changed nothing, so its interval still grows; only our reading is new
+                    report.unchanged += 1
+                    report.reread += 1
+                try:
+                    parsed = adapter.parse(src, f, now)
+                    if HUB.on:
+                        emit_parse(src.name, plan, parsed)
+                    if collect is not None:
+                        collect.append((plan, f, parsed))
+                    if dry_run:
+                        codes_after: tuple = tuple(x.code for x in parsed.findings)
+                    else:
+                        ing = self.ingestor.ingest(src, spec, parsed, f)
+                        report.ingests.append(ing)
+                        codes_after = tuple(ing.codes)
+                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self.readers.get(spec.name, ""), plan.key))
+                except sqlite3.Error:  # the database, not this answer: the tick reports it
+                    raise
+                except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on
+                    report.errors += 1
+                    # The answer stays unread, so the next visit reads it. The error's own text can quote the page: not logged.
+                    self.ingestor.policy_log.write({"event": "read_error", "source": name, "url": plan.log_url or plan.url,
+                                                    "error": type(e).__name__, "where": raised_at(e)})
+                    self._note(adapter, state, plan, ok=False, codes=("read_error",), now=now)
+                    continue
                 self._note(adapter, state, plan, ok=True, codes=codes_after, now=now)
                 if round_no < MAX_FOLLOWUP_ROUNDS:
                     for fp in parsed.followups:
