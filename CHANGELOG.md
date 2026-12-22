@@ -10,7 +10,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse, Ashby or Lever board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. A Lever board of 100 jobs or more arrives in pages and is not marked, and the jobs of a board no longer in the config keep the state they had.
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
-- `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only.
+- `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only. The `over` column says how many of the new records are events that had already ended when found (a site's page about an earlier edition).
 
 ### Changed
 
@@ -22,6 +22,11 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- When the role list of a Hacker News source (`role_terms`) changes, its current threads are read again with the new list, once. Posts of a thread that had not changed since kept the old verdict.
+- An event the explorer finds that is held both at a venue and online is stored with its venue; it stood as `online`, because only the first location was read. A venue comes with its city and country when its name leaves them out.
+- A Hacker News hiring post that opens with a job title or says it is closed no longer gives a company of that name, and `*`, `Apply here:` and a trailing colon are dropped from the name.
+- `ninshubur score` counts a soft-404 probe that was answered 404 as a 404 also when its page was too large to read; those stood among the causes as `body_too_large`.
+- `ninshubur health` says why the explorer is idle when its download budget for 24 hours is used up: how much of it, and when the first room comes. It named only the hours without a page.
 - The page's "Parse ok/fail" counts a thread as failed once for a post it drops, not again at every visit while the post stays up: Hacker News showed 101 failures, 99 of them the same few posts seen again. Earlier counts stay as they are.
 - A hiring suggestion counts only jobs still on their board. Its reasons said "8 open postings" while some had closed, as 15 of 459 live suggestions did on the machine where this was found. One whose jobs have all closed ends, and comes back when the company posts again.
 - An answer whose reading failed is read at the next visit. Its hash was saved before its records, so after an error in our own code the next visit called the answer unchanged and its records never arrived, with no error shown. Such an error now backs the source off like any failure and is one `read_error` line in `policy.jsonl`, with the error's type and place but not its text, which can quote the page. `ninshubur run` shows the same type and place.

@@ -15,7 +15,8 @@ from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..db import one, rows
+from ..db import connect_readonly, one, rows
+from ..items import item_uid
 from .handoff import FILE_NAME, MAX_FILE, out_dir
 
 DAY = 86400
@@ -104,24 +105,44 @@ class Day:
     pages: int    # pages that were read (answered 200)
     new: int      # records seen for the first time that day
     barren: int   # of the pages, those on a site that never gave a record
+    over: int = 0  # of the new records, events that main's date says had ended before they were found
 
 
 def _utc(at: float) -> str:
     return time.strftime("%Y-%m-%d", time.gmtime(at))
 
 
+def _over(home: Path, found: list[tuple[str, float]]) -> list[float]:
+    """When the events that had already ended were found, of (record id, found at): the last date main keeps for the event is
+    a day or more before that. A record main does not have, or has without a date, is not judged; no main database, none is."""
+    try:
+        main = connect_readonly(home)
+    except (FileNotFoundError, sqlite3.Error):
+        return []
+    try:
+        ends = {r["uid"]: r["at"] for r in rows(main, """
+            SELECT i.uid, MAX(COALESCE(d.end_at, d.at)) AS at FROM items i JOIN item_dates d ON d.item_id = i.id
+            WHERE i.source = 'explorer' AND d.kind = 'event_start' GROUP BY i.uid""")}
+    except sqlite3.Error:
+        return []
+    finally:
+        main.close()
+    return [at for i, at in found if ends.get(item_uid("explorer", i), at) < at - DAY]
+
+
 def report(conn: sqlite3.Connection, home: Path, now: float, days: int) -> list[Day]:
     """The last ``days`` UTC days, today included, oldest first. Only reads."""
     names = [_utc(now - DAY * i) for i in range(days - 1, -1, -1)]
-    new = dict.fromkeys(names, 0)
+    new, over = dict.fromkeys(names, 0), dict.fromkeys(names, 0)
     # a database no run has opened since the table was added is counted from the files
-    found = [r["found_at"] for r in rows(conn, "SELECT found_at FROM explorer_records")] if _has_table(conn) else [
-        s.at for s in from_files(home)]
-    for at in found:
-        if _utc(at) in new:
-            new[_utc(at)] += 1
+    found = [(r["id"], r["found_at"]) for r in rows(conn, "SELECT id, found_at FROM explorer_records")] if _has_table(conn) else [
+        (s.id, s.at) for s in from_files(home)]
+    for at in (at for _, at in found if _utc(at) in new):
+        new[_utc(at)] += 1
+    for at in (at for at in _over(home, found) if _utc(at) in over):
+        over[_utc(at)] += 1
     got = {r["day"]: r for r in rows(conn, """
         SELECT date(f.fetched_at, 'unixepoch') AS day, COUNT(*) AS pages, SUM(COALESCE(s.useful_total, 0) = 0) AS barren
         FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
         WHERE f.status = 'fetched' GROUP BY 1""")}
-    return [Day(d, got[d]["pages"] if d in got else 0, new[d], got[d]["barren"] if d in got else 0) for d in names]
+    return [Day(d, got[d]["pages"] if d in got else 0, new[d], got[d]["barren"] if d in got else 0, over[d]) for d in names]

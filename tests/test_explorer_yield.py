@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import pytest
 
+from ninshubur.db import connect as connect_main
 from ninshubur.explorer import yields
 from ninshubur.explorer.frontier import Frontier
 from ninshubur.explorer.handoff import Writer
 from ninshubur.explorer.store import connect
+from ninshubur.items import item_uid
 from ninshubur.logs import JsonlLog
 from tests.conftest import NOW
 from tests.test_explorer_cli import cli  # noqa: F401 — a fixture
@@ -48,7 +50,34 @@ def test_the_report_counts_a_repeated_record_once_and_pages_on_sites_that_never_
     code, out = cli("explore", "yield", "--days", "2")
     table = [ln.split() for ln in out.splitlines()[1:4]]
     assert code == 0
-    assert [r[1:] for r in table] == [["4", "1", "25.0", "25%"], ["1", "1", "100.0", "0%"], ["5", "2", "40.0", "20%"]]
+    assert [r[1:] for r in table] == [["4", "1", "0", "25.0", "25%"], ["1", "1", "0", "100.0", "0%"], ["5", "2", "0", "40.0", "20%"]]
+
+
+def test_the_report_says_how_many_new_events_were_already_over_when_found(cli, home, policy):  # noqa: F811
+    """90 of the 240 events stored by 22 Dec 2026 were over when found (a site's page about its 2018 edition): they count as new
+    records, so the report says how many. The date is main's; a record main doesn't have is not judged."""
+    f = Frontier(connect(home), policy, home, now=lambda: NOW)
+    page = "https://conf.example/all"
+    f.offer(page)
+    f.record(page, status=200, body=b"x", outcome="ok", useful=True)
+    main_db = connect_main(home)
+    events = {"past": (NOW - 400 * DAY, None), "running": (NOW - DAY, NOW + DAY), "next": (NOW + 9 * DAY, None), "undated": None, "not-in-main": None}
+    for name, when in events.items():
+        yields.remember(f.conn, "conf.example", page, [name], NOW)
+        if name == "not-in-main":
+            continue
+        cur = main_db.execute("""INSERT INTO items(uid, source, kind, title, first_seen_at, last_seen_at, legal_basis)
+                                 VALUES (?,'explorer','event',?,?,?,'x')""", (item_uid("explorer", name), name, NOW, NOW))
+        if when:
+            main_db.execute("INSERT INTO item_dates(item_id, kind, at, end_at) VALUES (?,'event_start',?,?)", (cur.lastrowid, *when))
+    main_db.commit()
+    main_db.close()
+    f.conn.close()
+    code, out = cli("explore", "yield", "--days", "1")
+    assert code == 0
+    assert out.splitlines()[0].split() == ["day", "(UTC)", "pages", "new", "over", "per", "100", "barren"]
+    assert out.splitlines()[1].split()[1:] == ["1", "5", "1", "500.0", "0%"]
+    assert "over:" in out
 
 
 def test_the_report_makes_no_database_and_refuses_no_days(cli, home):  # noqa: F811

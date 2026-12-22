@@ -11,7 +11,7 @@ from ninshubur.adapters import base
 from ninshubur.adapters.greenhouse import Greenhouse
 from ninshubur.db import one, rows
 from ninshubur.logs import read_jsonl
-from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, load_sample, write_config
+from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, hn_router, load_sample, write_config
 
 JOBS = {"acme-jobs": DEFAULT_SOURCES["acme-jobs"]}
 
@@ -41,6 +41,33 @@ def test_a_changed_reader_reads_an_unchanged_answer_again_once(env):
     r = env.run_once()[0]
     assert (r.unchanged, r.reread) == (1, 0)
     assert len(statuses(env)) == 3
+
+
+def test_a_changed_role_list_reads_unchanged_threads_again_once(home):
+    """The role list decides which posts are kept as hiring. Posts of threads read before it was widened on 30 Nov 2026 stayed
+    "social": their threads did not change, so nothing read them again."""
+    write_config(home, {"hn": DEFAULT_SOURCES["hn"]})
+    threads = hn_router(load_sample("hn/whoishiring_stories.json"), load_sample("hn/whoishiring_comments.json"))
+    env = Env(home, {**SAMPLE_ROUTES, ("hn.algolia.com", "/api/v1/search_by_date"): threads})
+    params = env.scheduler.cfg.sources["hn"].params
+
+    def visit(roles):
+        params["role_terms"] = roles
+        env.clock.advance(86400)
+        r = env.run_once()[0]
+        return r.reread, one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE kind='hiring'")["n"]
+    visit(["no such role"])
+    assert visit(["no such role"]) == (0, 0)
+    reread, hiring = visit(["sdr", "sales", "engineer"])
+    assert reread > 0 and hiring > 0
+    assert visit(["sdr", "sales", "engineer"]) == (0, hiring)  # once: the new list has read them now
+
+
+def test_a_parameter_that_only_says_what_to_ask_for_reads_nothing_again(env):
+    env.run_once()
+    env.scheduler.cfg.sources["acme-jobs"].params["max_postings"] = 7
+    env.clock.advance(5 * 86400)
+    assert env.run_once()[0].reread == 0
 
 
 def test_an_answer_whose_reading_failed_is_read_at_the_next_visit(env, monkeypatch):

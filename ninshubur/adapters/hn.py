@@ -37,6 +37,15 @@ URL_IN_NAME = re.compile(r"\(\s*https?://[^)]*\)|https?://\S+")
 # A recruiter's post: "Jane Example | Talent Sourcer @ Acme | ..." names the poster first and the company after "@".
 # The "@" must stand alone (a space before it), so an address such as jobs@acme.example never matches.
 ROLE_AT = re.compile(r"^[^@|]{2,80}?\s@\s*([^@|]{2,80})$")
+# A first segment that is a job title, not a name ("Full Stack Engineer | Ajax | ..."): level and field words, then a job noun, and
+# nothing after it but a comma, "+", "&" or "/" part; or "Head of ...", "VP of ...". A name with another word in it stays a name.
+_JOB_FIELD = (r"(?:senior|sr\.?|junior|jr\.?|staff|principal|lead|founding|chief|technical|full|stack|front|back|end|frontend|backend|"
+              r"fullstack|software|hardware|platform|product|data|machine|learning|ml|ai|web|mobile|cloud|devops|security|systems|"
+              r"infrastructure|solutions?|sales|marketing|growth|account|business|development|customer|success|research|design|qa|test)")
+JOB_TITLE = re.compile(rf"^(?:(?:{_JOB_FIELD}[\s/-]+)+(?:engineer|developer|manager|designer|scientist|architect|analyst|executive|"
+                       r"representative|director|researcher|recruiter)s?(?:\s*[,+&/].*)?|(?:head|vp|vice president|director)\s+of\s.+)$", re.IGNORECASE)
+CLOSED_POST = re.compile(r"\bno longer (?:accepting|hiring)\b|\bposition (?:is |has been )?filled\b", re.IGNORECASE)
+APPLY_PREFIX = re.compile(r"^apply(?: here| now)?\s*:\s*", re.IGNORECASE)
 HN_ITEM = "https://news.ycombinator.com/item?id="
 BASE = "https://hn.algolia.com/api/v1/search_by_date"
 COMPANY_SLUG = re.compile(r"[^a-z0-9]+")
@@ -52,6 +61,8 @@ class HackerNews:
                    "Who is publicly asking for the kind of service we sell, and how do they want to be contacted?",
                    "Which new tools or launches match the problems our profiles care about?"),
     )
+
+    read_params = ("role_terms",)  # decides which posts are kept as hiring, so a changed list reads the threads again (schedule.py)
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         plans: list[FetchPlan] = []
@@ -161,13 +172,17 @@ def company_of(text: str) -> str | None:
     """'Company | Role | Location | ...' convention of the hiring threads: the first segment, sanitised, with any
     link in it removed ("Acme ( https://acme.example )" is Acme). When the second segment reads "Role @ Company",
     the first is the poster, not the company, and the name after "@" is taken instead. Returns None when there is no pipe or the
-    segment looks like a sentence rather than a name."""
+    segment looks like a sentence, is a job title, or says the post is closed. Asterisks around the name, an "Apply here:" before it
+    and a colon after it are dropped."""
     if "|" not in text:
         return None
     parts = text.split("|", 2)
     at = ROLE_AT.match((sanitize_str(parts[1].split("\n", 1)[0], 200) or "").strip())
     head = sanitize_str(at.group(1) if at else parts[0], 200)
     head = sanitize_str(URL_IN_NAME.sub(" ", head), 80) if head else None
-    if not head or len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")):
+    if not head or CLOSED_POST.search(head):
+        return None
+    head = APPLY_PREFIX.sub("", head.strip("* ")).strip("* ").rstrip(": ")
+    if len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")) or JOB_TITLE.match(head):
         return None
     return head

@@ -335,6 +335,27 @@ def test_hn_role_terms_param():
         assert by["quietlabs"].kind == "social" and by["nimbus_hr"].kind == "hiring"
 
 
+@pytest.mark.parametrize(("post", "company"), [
+    # first lines of live posts, Oct to Dec 2026, whose record had the wrong company
+    ("Full Stack Engineer | Ajax | NYC Onsite", None),
+    ("Software Engineer, Platform | We're Hiring (100% US Remote)", None),
+    ("Head of Global GTM + Regional Sales Partners | REMOTE (worldwide)", None),
+    ("*No longer accepting new applications* Via Agentic | AI Engineer | Los Angeles, CA", None),
+    ("*Confidential Healthcare AI Startup | Senior Full Stack Engineer | NYC*", "Confidential Healthcare AI Startup"),
+    ("Don't Use This Code: https://dutc.io | Training & Consulting", "Don't Use This Code"),
+    ("Apply here: https://tally.so/r/x Consumer Physical AI (stealth, robotics) | Mechatronics Engineer", "Consumer Physical AI (stealth, robotics)"),
+    # names that hold a role word stay names
+    ("Fortech Engineering | Full-Stack Software Developer", "Fortech Engineering"),
+    ("Engineer.ai | Developer", "Engineer.ai"),
+    ("Lead Bank | Software Engineer", "Lead Bank"),
+    ("The Sales Developers | SDR", "The Sales Developers"),
+    ("*Acme* | SDR", "Acme"),
+])
+def test_company_of_never_gives_a_role_or_a_notice(post, company):
+    from ninshubur.adapters.hn import company_of
+    assert company_of(post) == company
+
+
 def test_company_of():
     from ninshubur.adapters.hn import company_of
     assert company_of('Baserow ( <a href="https:&#x2F;&#x2F;baserow.io" rel="nofollow">https:&#x2F;&#x2F;baserow.io</a> ) | Backend') == "Baserow"

@@ -59,6 +59,17 @@ def test_probes_are_not_requests_and_not_lost_pages(tmp_path):
     assert rep["probes"] == s["probes"]
 
 
+def test_a_probe_answered_404_with_a_page_too_large_to_read_is_a_404(tmp_path):
+    """The explorer judges a probe by its status alone (`note_soft404`): 32 of 92 live probes on 22 Dec were 404s with a page
+    over the probe's 64 kB, and the score listed them as `body_too_large` among the causes."""
+    _put(tmp_path, [(_probe("a.example"), 404, "body_too_large"), (_probe("b.example"), 404, None),
+                    (_probe("c.example"), None, "body_too_large"), (_probe("d.example"), 200, "body_too_large")])
+    p = score.summary(tmp_path, NOW, 1)["probes"]
+    assert (p["n"], p["not_found"]) == (4, 2)
+    assert p["answered"] == 1                            # a 200 stops the site, however large its page
+    assert p["other"] == {"body_too_large": 1}
+
+
 def test_the_text_and_the_json_give_the_probes_their_own_line(tmp_path, capsys, monkeypatch):
     _day(tmp_path)
     monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path))
