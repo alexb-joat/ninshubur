@@ -7,8 +7,8 @@ never picks an action, it can only propose a URL to this gate). A URL is refused
 names a denied host, or has a trap's shape; otherwise it is queued under its *site* (registrable domain), whose
 budgets are counted here: hosts per site (wildcard-subdomain traps), URLs per shape (calendars, pagination runs),
 pages per day. ``record`` is told what each fetch brought back; a site whose recent pages that yielded nothing are
-near-duplicates (generated mazes, tarpits), that answers 200 for any path (soft-404), that is a parked lander, or that yields
-nothing useful for ``no_yield_pages`` pages is stopped, and none of its URLs is fetched again.
+near-duplicates (generated mazes, tarpits), that answers 200 for any path (soft-404), that is a parked lander, or that brings
+no new record for ``no_yield_pages`` pages is stopped, and none of its URLs is fetched again.
 
 Every refusal and every stop goes to ``explorer/logs/explorer.jsonl``. Refusals of addresses or URL forms that only
 make sense as an attack on this machine (IP literals, ports, userinfo, private addresses) are logged as
@@ -28,7 +28,7 @@ from urllib.parse import urlsplit, urlunsplit
 from ..db import one, rows
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
-from . import psl, traps
+from . import psl, traps, yields
 from .store import MAX_ORDER_ID, explorer_home
 
 SCHEMA = [
@@ -155,6 +155,7 @@ class Frontier:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, home: Path, *, now: Callable[[], float] = time.time,
                  limits: Limits | None = None):
         ensure_schema(conn)
+        yields.ensure(conn, home)
         self.conn = conn
         self.policy = policy
         self.home = home
@@ -263,12 +264,14 @@ class Frontier:
         return int(r["depth"]) if r else 0
 
     def record(self, url: str, *, status: int | None, body: bytes = b"", outcome: str = "",
-               useful: bool | None = None, fingerprint: int | None = None) -> str | None:
+               useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None) -> str | None:
         """Note what a fetch of ``url`` brought back. Returns the reason the site was stopped, if it was.
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
         ``useful`` comes from the parser (session E2); until something says a page was useful it counts as not
-        useful, so a site that never yields stops after ``no_yield_pages`` pages.
+        useful. ``new`` says whether any of the page's records had never been seen (without it, ``useful`` stands for
+        it): a site stops after ``no_yield_pages`` pages in a row with nothing new, also when each of them repeats the
+        site's own event.
 
         The near-duplicate window holds only pages that yielded nothing: a useful page leaves it as it was. The rule
         is for sites that spend pages on near-identical pages with nothing in them (a generated maze, a tarpit); a
@@ -290,9 +293,9 @@ class Frontier:
                 recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
                 dup = self._dup_stop(recent)
             stop = dup or (f"parked: {parked}" if parked else None)
-        since = 0 if useful else s["since_useful"] + 1
+        since = 0 if (useful if new is None else new) else s["since_useful"] + 1
         if not stop and since >= self.limits.no_yield_pages:
-            stop = f"no_yield: nothing useful in {since} pages"
+            stop = f"no_yield: nothing new in {since} pages"
         with self.conn:
             self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?",
                               ("fetched" if status == 200 else "failed", now, (outcome or str(status))[:120], url))

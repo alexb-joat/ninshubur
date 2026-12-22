@@ -12,7 +12,8 @@ For each URL the frontier releases (at most one per site, within the site's day 
 4. the frontier records the page (near-duplicates, parked, no yield), the ladder moves the site (``ladder.py``);
 5. links from an untainted page are offered to the frontier, ``links_per_page`` at most and ``max_hops`` from a
    candidate: text from a page can only *propose* a URL, the frontier decides;
-6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff). A URL queued for an
+6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff), each once: a page that
+   repeats one already handed off adds nothing. A URL queued for an
    order the caller named (``run_cycle(orders=...)``) is asked of the parser with the order's ``how`` block instead, and its
    mapped records go in place of events and jobs (``OrderRead``); a page with none is ``no_structured_data``.
 
@@ -37,9 +38,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from .. import stopcodes
-from . import store, traps
+from . import store, traps, yields
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
+from .handoff import record_id
 from .ladder import Ladder
 from .sandbox import Page, Sandbox, SandboxError, read_page
 
@@ -215,7 +217,7 @@ def _mark(fr, row: dict, status: str, reason: str) -> None:
 
 
 async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
-                    on_records: Callable[[list[dict]], None] | None = None,
+                    on_records: Callable[[list[dict]], bool | None] | None = None,
                     online: Callable[[], bool] | None = None,
                     orders: Mapping[str, OrderRead | dict] | None = None,
                     only_listed_orders: bool = False,
@@ -223,6 +225,9 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     """``online`` says whether this machine has a network. It is asked only when a request got no answer at all,
     before that is held against the site: a laptop's timer fires the moment it wakes, before Wi-Fi is back, and
     every probe of such a run would otherwise cost its site one of three tries.
+
+    ``on_records`` may answer False when it could not write them all: those records are handed off again when a later page
+    shows them.
 
     ``orders`` maps an order's id to what reading its pages takes (an ``OrderRead``, or just its ``how`` block). A queued URL
     that carries one of those ids is read with the order's ``how`` block, and what it hands off is the page's mapped records
@@ -322,7 +327,7 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
 
 
 async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict, rep: CycleReport, at: _At,
-                 on_records: Callable[[list[dict]], None] | None, online: Callable[[], bool] | None,
+                 on_records: Callable[[list[dict]], bool | None] | None, online: Callable[[], bool] | None,
                  orders: Mapping[str, OrderRead | dict] | None = None) -> str | None:
     """One URL: probe, fetch, parse, record, ladder, follow, handoff. Returns why the cycle must halt, if it must."""
     fr, lim = gate.frontier, gate.frontier.limits
@@ -403,7 +408,15 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             outcome = RECIPE_NO_MATCH
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
-    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp)
+    mapped = _order_fields(page) if spec is not None and page is not None else []
+    if page is None:
+        ids = []
+    elif spec is not None:
+        ids = [yields.order_key(row["order_id"], spec.required, f, site) for f in mapped]
+    else:
+        ids = [record_id({**r, "site": site}) for r in page.records]
+    new = yields.remember(fr.conn, site, url, ids, fr.now()) > 0
+    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
                       "recipe": recipe.id, "version": recipe.version})
@@ -434,17 +447,17 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         _follow(fr, page, row, line, lim)
         if spec is not None and page.notes:  # what the sandbox left out of the order's records for size, counts only
             fr.log.write({"event": "mapped_notes", "url": url[:300], "site": site, "order": row.get("order_id"), "notes": page.notes})
-        mapped = _order_fields(page) if spec is not None else []
         if step.after in ("trial", "admitted") and (mapped or spec is None and page.records):
             at.step = "handoff"
             if spec is not None:
                 recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
                          "taint": list(page.taint_codes)} for f in mapped]
-            else:
+            else:  # a repeat of a record main already has is left out; an order's record goes again, as its other fields may differ
+                todo = {i: r for i, r in zip(ids, page.records, strict=True) if not yields.is_handed(fr.conn, i)}
                 recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
-                        for r in page.records]
-            if on_records:
-                on_records(recs)
+                        for r in todo.values()]
+            if on_records and recs and on_records(recs) is not False and spec is None:  # not written: tried again on its next page
+                yields.mark_handed(fr.conn, todo)
             line.records = len(recs)
             rep.records += recs
     rep.lines.append(line)

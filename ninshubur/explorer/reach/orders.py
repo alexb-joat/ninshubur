@@ -173,11 +173,14 @@ class Running:
 
     def on_records(self, writer):
         """The cycle's ``on_records``: records of an order go to ``writer.order_record`` (checked there against the order, and
-        against the line cap), every other record to ``writer.write`` as before."""
-        def hand_off(recs: list[dict]) -> None:
+        against the line cap), every other record to ``writer.write`` as before. Answers False when one of those others was
+        not written (a full disk, a file at its cap)."""
+        def hand_off(recs: list[dict]) -> bool:
             plain = [r for r in recs if "order" not in r]
+            before = writer.written
             if plain:
                 writer.write(plain)
+            all_written = writer.written - before == len(plain)
             for r in recs:
                 if "order" not in r:
                     continue
@@ -192,6 +195,7 @@ class Running:
                     writer.reasons["no_field_read"] = writer.reasons.get("no_field_read", 0) + 1
                     continue
                 writer.order_record(o, fields, site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
+            return all_written
         return hand_off
 
 

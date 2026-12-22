@@ -162,7 +162,7 @@ The table (waits and caps are what `ninshubur/stopcodes.py` holds; `tests/test_s
 | `soft_404` | safety | a random path answered like a page: the site answers anything, so none of its pages mean anything. | never | never resumes |
 | `near_duplicates` | safety | most of its recent pages that yielded nothing are near-identical: a generated maze or a tarpit. | never | never resumes |
 | `parked` | safety | a parked or for-sale lander, nothing to read. | never | never resumes |
-| `no_yield` | safety | 30 pages with nothing useful in them. | never | never resumes |
+| `no_yield` | safety | 30 pages in a row with no new record in them. | never | never resumes |
 | `probe_no_answer` | environment | three probes got no answer: the site was down, or this machine could not reach it (a failed lookup, a robots.txt that did not answer). It is reopened after 1, 3, then 7 days, only when the cause was a transport fault; a refusal (robots disallow, a denied address) never is. | 1 d, 3 d, 7 d | 3 |
 | `robots_crawl_delay` | safety | robots.txt asks for a Crawl-delay over 600 s, more than Ninshubur waits between two requests: the site's own answer, like a Disallow, so each request is refused and a site the explorer stopped for it is not reopened by itself. | never | never resumes |
 | `resume_cap` | safety | a site was reopened up to its cap and stopped again for the same reason: Alex decides. | never | never resumes |

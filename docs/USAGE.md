@@ -617,7 +617,7 @@ What it refuses, and logs to `explorer/logs/explorer.jsonl`:
   segments, deep or long URLs, too many query parameters.
 - **Sites that waste requests** are stopped: more than 6 of the last 10 pages that yielded nothing being near-copies
   of each other (generated mazes; a page that yields is not counted), a random path that answers 200 (soft-404), a
-  parked or for-sale page, or 30 pages with nothing useful (a page is useful when it carries an event or a job with a
+  parked or for-sale page, or 30 pages in a row with no new record (a page has one when it carries an event or a job with a
   date or a link).
 
 A redirect to another site is never followed; its target is offered to the frontier like any other link. The caps

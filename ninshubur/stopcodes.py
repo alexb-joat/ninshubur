@@ -68,7 +68,7 @@ _ROWS = (
     _s("soft_404", "explorer/frontier", "a random path answered like a page: the site answers anything, so none of its pages mean anything."),
     _s("near_duplicates", "explorer/frontier", "most of its recent pages that yielded nothing are near-identical: a generated maze or a tarpit."),
     _s("parked", "explorer/frontier", "a parked or for-sale lander, nothing to read."),
-    _s("no_yield", "explorer/frontier", "30 pages with nothing useful in them."),
+    _s("no_yield", "explorer/frontier", "30 pages in a row with no new record in them."),
     _e("probe_no_answer", "explorer/frontier",
        "three probes got no answer: the site was down, or this machine could not reach it (a failed lookup, a robots.txt that did not answer). "
        "It is reopened after 1, 3, then 7 days, only when the cause was a transport fault; a refusal (robots disallow, a denied address) never is.",

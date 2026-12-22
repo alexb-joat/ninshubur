@@ -3,13 +3,17 @@
 """What the explorer's pages bring: a record counts once, however many pages repeat it."""
 from __future__ import annotations
 
+import pytest
+
+from ninshubur.explorer import yields
 from ninshubur.explorer.frontier import Frontier
 from ninshubur.explorer.handoff import Writer
 from ninshubur.explorer.store import connect
 from ninshubur.logs import JsonlLog
 from tests.conftest import NOW
-from tests.test_explorer_cli import cli, no_network  # noqa: F401 — fixtures
+from tests.test_explorer_cli import cli  # noqa: F401 — a fixture
 from tests.test_explorer_frontier import Clock
+from tests.test_explorer_ladder import Env, html, site
 
 DAY = 86400
 
@@ -24,7 +28,8 @@ def read(f: Frontier, url: str, useful: bool = False, **kw) -> str | None:
     return f.record(url, status=200, body=b"<p>x</p>", useful=useful, **kw)
 
 
-def test_the_report_counts_a_repeated_record_once_and_pages_on_sites_that_never_gave_one(cli, home, policy):  # noqa: F811
+@pytest.mark.parametrize("table", [True, False])  # False: a database no run has opened since the table was added
+def test_the_report_counts_a_repeated_record_once_and_pages_on_sites_that_never_gave_one(cli, home, policy, table):  # noqa: F811
     clock = Clock(NOW - DAY)
     f = Frontier(connect(home), policy, home, now=clock)
     w = Writer(home, JsonlLog(home / "x.jsonl"), now=clock)
@@ -35,6 +40,9 @@ def test_the_report_counts_a_repeated_record_once_and_pages_on_sites_that_never_
     clock.t = NOW       # today: the same event again, and a new one
     read(f, "https://conf.example/again", useful=True)
     w.write([rec("Tide Conf", "https://conf.example/again"), rec("Reef Conf", "https://conf.example/again")])
+    f.conn.execute("DROP TABLE explorer_records")
+    if table:
+        yields.ensure(f.conn, home)
     f.conn.close()
     code, out = cli("explore", "yield", "--days", "2")
     table = [ln.split() for ln in out.splitlines()[1:4]]
@@ -46,3 +54,50 @@ def test_the_report_makes_no_database_and_refuses_no_days(cli, home):  # noqa: F
     assert cli("explore", "yield") == (0, "the explorer has read nothing yet\n")
     assert not (home / "explorer" / "explorer.db").exists()
     assert cli("explore", "yield", "--days", "0")[0] == 2
+
+
+def conference(n: int, **limits):
+    """A site of ``n`` near-identical pages that all show the site's one event."""
+    pages = {f"/p{i}x": html("Tide Conf", events=["Tide Conf"]) for i in range(n)}
+    return {("conf.example", "*"): site(pages)}, {"trial_pages_per_day": 99, "pages_per_site_day": 99, "pages_per_shape": 99, **limits}
+
+
+def test_a_site_that_repeats_one_event_hands_it_off_once_and_stops_for_no_yield(home, policy):
+    routes, limits = conference(16, no_yield_pages=12)
+    e, got = Env(home, policy, routes, **limits), []
+    for i in range(16):
+        e.fr.offer(f"https://conf.example/p{i}x")
+    for _ in range(16):
+        e.cycle(on_records=got.extend)
+    assert [r["name"] for r in got] == ["Tide Conf"]
+    s = e.ladder.site("conf.example")
+    # the first page was new, the next 12 were not; their event keeps them out of the near-duplicate window, as before
+    assert (s["pages_total"], s["status_reason"]) == (13, "no_yield: nothing new in 12 pages")
+
+
+def test_a_record_that_could_not_be_written_is_handed_off_again_from_a_later_page(home, policy):
+    routes, limits = conference(3)
+    e, got, answers = Env(home, policy, routes, **limits), [], [False, None, None]
+    for i in range(3):
+        e.fr.offer(f"https://conf.example/p{i}x")
+
+    def hand_off(recs):
+        got.append(recs[0]["page"])
+        return answers.pop(0)
+    for _ in range(3):
+        e.cycle(on_records=hand_off)
+    assert got == ["https://conf.example/p0x", "https://conf.example/p1x"]
+
+
+def test_records_handed_off_before_the_table_existed_are_known_from_the_files(home, policy):
+    w = Writer(home, JsonlLog(home / "x.jsonl"), now=lambda: NOW - DAY)
+    for i in range(3):
+        w.write([{**rec("Tide Conf", f"https://conf.example/old{i}"), "url": "", "start": "2027-05-01"}])
+    routes, limits = conference(1)
+    e, got = Env(home, policy, routes, **limits), []
+    assert [tuple(r) for r in e.fr.conn.execute("SELECT page, handed FROM explorer_records")] == [("https://conf.example/old0", 1)]
+    e.fr.offer("https://conf.example/p0x")
+    e.cycle(on_records=got.extend)
+    assert got == [] and e.ladder.site("conf.example")["since_useful"] == 1
+    yields.ensure(e.fr.conn, home)  # a second open changes nothing
+    assert e.fr.conn.execute("SELECT COUNT(*) FROM explorer_records").fetchone()[0] == 1

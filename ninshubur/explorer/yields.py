@@ -3,19 +3,26 @@
 """What the explorer's pages bring: how many records nobody had seen before, for the pages read.
 
 A conference site often shows its own event on every page, so "this page holds a record" says little. Here a record counts
-once, the first time its key (site, type, name, start, url: ``handoff.record_id``) is seen."""
+once, the first time its key (site, type, name, start, url: ``handoff.record_id``) is seen. The keys are kept in the
+explorer's own database (``explorer_records``), which outlives the 14 handoff files; the first open fills it from those files."""
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import time
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..db import rows
+from ..db import one, rows
 from .handoff import FILE_NAME, MAX_FILE, out_dir
 
 DAY = 86400
+# ``handed``: the record was handed to main. One seen before its site was in trial is known but not handed yet.
+SCHEMA = ["""CREATE TABLE IF NOT EXISTS explorer_records (
+    id TEXT PRIMARY KEY, site TEXT NOT NULL, page TEXT NOT NULL, found_at REAL NOT NULL, handed INTEGER NOT NULL DEFAULT 0)""",
+          "CREATE INDEX IF NOT EXISTS explorer_records_page ON explorer_records(page)"]
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,52 @@ def from_files(home: Path) -> list[Seen]:
     return list(first.values())
 
 
+def _has_table(conn: sqlite3.Connection) -> bool:
+    return one(conn, "SELECT 1 AS x FROM sqlite_master WHERE type='table' AND name='explorer_records'") is not None
+
+
+def ensure(conn: sqlite3.Connection, home: Path) -> None:
+    """Make the table and fill it from the handoff files, both or neither; nothing to do when it is there."""
+    if _has_table(conn):
+        return
+    seen = from_files(home)
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for stmt in SCHEMA:
+            conn.execute(stmt)
+        conn.executemany("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at, handed) VALUES (?,?,?,?,1)",
+                         [(s.id, s.site, s.page, s.at) for s in seen])
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def order_key(order_id: str, required: Collection[str], fields: dict, site: str) -> str:
+    """An order's record as this module counts it: its required fields (all of them when none is required) name it."""
+    names = sorted(required or fields)
+    key = json.dumps([order_id, site, [[n, fields.get(n)] for n in names]], ensure_ascii=False, default=str)
+    return hashlib.sha256(key.encode()).hexdigest()[:24]
+
+
+def remember(conn: sqlite3.Connection, site: str, page: str, ids: Iterable[str], at: float) -> int:
+    """Keep the keys of a page's records; returns how many had never been seen."""
+    n = 0
+    for i in ids:
+        n += conn.execute("INSERT OR IGNORE INTO explorer_records(id, site, page, found_at) VALUES (?,?,?,?)",
+                          (i, site, page, at)).rowcount
+    return n
+
+
+def is_handed(conn: sqlite3.Connection, record_id: str) -> bool:
+    r = one(conn, "SELECT handed FROM explorer_records WHERE id=?", (record_id,))
+    return bool(r and r["handed"])
+
+
+def mark_handed(conn: sqlite3.Connection, ids: Iterable[str]) -> None:
+    conn.executemany("UPDATE explorer_records SET handed=1 WHERE id=?", [(i,) for i in ids])
+
+
 @dataclass(frozen=True)
 class Day:
     day: str      # UTC, as the explorer's own day caps
@@ -61,9 +114,12 @@ def report(conn: sqlite3.Connection, home: Path, now: float, days: int) -> list[
     """The last ``days`` UTC days, today included, oldest first. Only reads."""
     names = [_utc(now - DAY * i) for i in range(days - 1, -1, -1)]
     new = dict.fromkeys(names, 0)
-    for s in from_files(home):
-        if _utc(s.at) in new:
-            new[_utc(s.at)] += 1
+    # a database no run has opened since the table was added is counted from the files
+    found = [r["found_at"] for r in rows(conn, "SELECT found_at FROM explorer_records")] if _has_table(conn) else [
+        s.at for s in from_files(home)]
+    for at in found:
+        if _utc(at) in new:
+            new[_utc(at)] += 1
     got = {r["day"]: r for r in rows(conn, """
         SELECT date(f.fetched_at, 'unixepoch') AS day, COUNT(*) AS pages, SUM(COALESCE(s.useful_total, 0) = 0) AS barren
         FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
