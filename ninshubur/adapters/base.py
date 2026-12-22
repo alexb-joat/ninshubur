@@ -103,6 +103,8 @@ class ParseResult:
     dropped_rows: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)  # (url, codes, excerpt) -> quarantine
     boards: list[tuple[str, str, str, str | None]] = field(default_factory=list)  # (platform, board, found at, company) -> board candidates, never fetched
 
+    whole_board: str | None = None  # the board (``attrs.board``) whose every open job is in ``items``: one that is missing has closed
+
     @property
     def findings(self) -> list[Finding]:
         return list(self.projection.findings) if self.projection else []
@@ -153,6 +155,12 @@ def source_hosts(adapter: Adapter, src: SourceConfig) -> frozenset[str]:
 
 REGISTRY: dict[str, type] = {}
 _LOADED = False
+
+
+def whole_board(board: str, proj: Projection, schema: str) -> str | None:
+    """``board`` when its answer named every open job: no row was dropped, and the list is below the schema's cap."""
+    full = proj.dropped_rows == 0 and not proj.findings and len(proj.rows) < int(get_schema(schema).get("max_items", 0))
+    return board if full else None
 
 
 def register(cls: type) -> type:

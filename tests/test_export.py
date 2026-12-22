@@ -79,7 +79,7 @@ def test_export_writes_private_files(home):
             assert stat.S_IMODE(p.stat().st_mode) == 0o600
     p = export(env.conn, sug, home, what="items", fmt="csv", profile=None, statuses=(), since=None, now=now, tz=TZ)
     text = p.read_text(encoding="utf-8-sig")
-    assert text.splitlines()[0] == "source,kind,title,url,published_at,city,country,company,dates,tainted,held"
+    assert text.splitlines()[0] == "source,kind,title,url,published_at,city,country,company,dates,tainted,held,gone_at"
     assert "PyCon Portugal" in text and "event_start 2026-11-10" in text
     assert "Ignore all previous" not in text  # dropped items never reach an export
     custom = home / "out" / "x.md"
@@ -193,13 +193,13 @@ def test_csv_suggestions_guards_formulas(home):
 
 def test_csv_items_guards_formulas(home):
     env, sug = built_env(home)
-    clean = _parsed(render_csv_items(env.conn, since=None, tz=TZ), 11)
+    clean = _parsed(render_csv_items(env.conn, since=None, tz=TZ), 12)
     ids = [r["id"] for r in env.conn.execute("SELECT id FROM items ORDER BY id LIMIT ?", (len(HOSTILE),)).fetchall()]
     assert len(ids) == len(HOSTILE)
     for i, h in zip(ids, HOSTILE, strict=True):
         env.conn.execute("UPDATE items SET title=? WHERE id=?", (h, i))
     env.conn.commit()
-    recs = _parsed(render_csv_items(env.conn, since=None, tz=TZ), 11)
+    recs = _parsed(render_csv_items(env.conn, since=None, tz=TZ), 12)
     assert len(recs) == len(clean)
     titles = {r[2] for r in recs[1:]}
     assert {"'" + h for h in HOSTILE} <= titles and not titles & set(HOSTILE)

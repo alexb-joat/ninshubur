@@ -304,12 +304,12 @@ merged by guesswork: `companies --dupes` lists them with the exact line that wou
 
 ```
 $ ninshubur companies
-KEY                    NAME                         POSTINGS HELD  FIRST      LAST        SOURCES
-company:acme.example   Acme Inc                            3    0  2026-09-20 2026-10-01  acme-jobs
-company:acme-robotics  Acme Robotics                       1    0  2026-10-11 2026-10-11  hn
-company:chronoleaf.pe  Chronoleaf                          1    0  2026-10-11 2026-10-11  hn
-company:nordash        Nordash                             1    0  2026-10-11 2026-10-11  hn
-company:nordash.io     Nordash.io                          1    0  2026-10-11 2026-10-11  hn
+KEY                    NAME                         POSTINGS CLOSED HELD  FIRST      LAST        SOURCES
+company:acme.example   Acme Inc                            3      0    0  2026-09-20 2026-10-01  acme-jobs
+company:acme-robotics  Acme Robotics                       1      0    0  2026-10-11 2026-10-11  hn
+company:chronoleaf.pe  Chronoleaf                          1      0    0  2026-10-11 2026-10-11  hn
+company:nordash        Nordash                             1      0    0  2026-10-11 2026-10-11  hn
+company:nordash.io     Nordash.io                          1      0    0  2026-10-11 2026-10-11  hn
 5 companies, 7 postings; `ninshubur companies --dupes` lists near-miss names
 
 $ ninshubur companies --dupes
@@ -320,6 +320,8 @@ $ ninshubur companies --dupes
     add to company_aliases.yaml if they are one company:  Acme Robotics: acme.example
 aliases file: /home/you/.ninshubur/company_aliases.yaml
 ```
+
+`CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards); `gone_at` in the items CSV has the day.
 
 The aliases file maps a name to a company name or a domain, one line each; a value with a dot
 and no spaces is a domain. Paste only the lines you agree with:

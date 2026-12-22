@@ -414,6 +414,7 @@ class CompanySummary:
     origin: str
     postings: int = 0
     held: int = 0
+    closed: int = 0  # of ``postings``: jobs that have left their board (items.gone_at)
     sources: list[str] = field(default_factory=list)
     first_at: float | None = None
     last_at: float | None = None
@@ -421,7 +422,7 @@ class CompanySummary:
 
     def as_dict(self) -> dict:
         return {"key": self.key, "name": self.name, "domain": self.domain, "origin": self.origin, "postings": self.postings,
-                "held": self.held, "sources": self.sources, "first_at": self.first_at, "last_at": self.last_at,
+                "held": self.held, "closed": self.closed, "sources": self.sources, "first_at": self.first_at, "last_at": self.last_at,
                 "spellings": self.spellings}
 
 
@@ -439,7 +440,7 @@ def display_name(seen: list[tuple[Resolution, float, int]]) -> str:
 
 def _hiring_rows(conn: sqlite3.Connection, *, include_held: bool) -> list[dict]:
     # Never a person row: hiring items only, person_data=0; tainted content never names a company.
-    return rows(conn, f"""SELECT id, source, attrs, published_at, first_seen_at, held FROM items
+    return rows(conn, f"""SELECT id, source, attrs, published_at, first_seen_at, held, gone_at FROM items
                           WHERE kind='hiring' AND tainted=0 AND person_data=0 {'' if include_held else 'AND held=0'}
                           ORDER BY first_seen_at, id""")  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
 
@@ -471,6 +472,7 @@ def companies(conn: sqlite3.Connection, resolver: Resolver, *, include_held: boo
         best = min((r for r, _ in g), key=lambda r: ORIGINS.index(r.origin))
         out.append(CompanySummary(key=key, name=display_name(seen), domain=next((r.domain for r, _ in g if r.domain), None),
                                   origin=best.origin, postings=len(g), held=sum(int(it["held"]) for _, it in g),
+                                  closed=sum(it["gone_at"] is not None for _, it in g),
                                   sources=sorted({it["source"] for _, it in g}), first_at=min(ats), last_at=max(ats),
                                   spellings=dict(sorted(Counter(r.name for r, _ in g).items()))))
     out.sort(key=lambda c: (-c.postings, c.key))

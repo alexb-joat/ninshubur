@@ -163,10 +163,12 @@ MIGRATIONS: list[tuple[str, str]] = [
     ("embeddings", "ALTER TABLE embeddings ADD COLUMN text_sha TEXT"),
     # 9: the version of the code that last read this answer to the end (NULL: nobody has)
     ("fetch_state", "ALTER TABLE fetch_state ADD COLUMN read_by TEXT"),
+    # 10: when a complete reading of its board first came without this job (NULL: still listed, or not known)
+    ("items", "ALTER TABLE items ADD COLUMN gone_at REAL"),
 ]
 
-SCHEMA_VERSION = 9  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
-#                     7: qualifications.fit; 8: embeddings.text_sha; 9: fetch_state.read_by
+SCHEMA_VERSION = 10  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
+#                     7: qualifications.fit; 8: embeddings.text_sha; 9: fetch_state.read_by; 10: items.gone_at
 
 
 def db_path(home: Path | None = None) -> Path:

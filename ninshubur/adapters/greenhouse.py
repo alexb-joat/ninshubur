@@ -8,7 +8,7 @@ import re
 
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, register, run_projection, whole_board
 
 BOARD_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 
@@ -53,4 +53,5 @@ class Greenhouse:
             )
             apply_taint(item, row)
             res.items.append(item)
+        res.whole_board = whole_board(board, proj, self.spec.schema)
         return res

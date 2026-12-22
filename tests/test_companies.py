@@ -418,8 +418,8 @@ def test_cli_companies_and_dupes(cli, home):
     assert code == 0
     code, out = cli("companies")
     lines = out.splitlines()
-    assert code == 0 and lines[0].split() == ["KEY", "NAME", "POSTINGS", "HELD", "FIRST", "LAST", "SOURCES"]
-    assert lines[1].split() == ["company:acme.example", "Acme", "Inc", "3", "0", "2026-09-20", "2026-10-01", "acme-jobs"]
+    assert code == 0 and lines[0].split() == ["KEY", "NAME", "POSTINGS", "CLOSED", "HELD", "FIRST", "LAST", "SOURCES"]
+    assert lines[1].split() == ["company:acme.example", "Acme", "Inc", "3", "0", "0", "2026-09-20", "2026-10-01", "acme-jobs"]
     code, out = cli("companies", "--json")
     data = json.loads(out)
     assert code == 0 and data[0]["key"] == "company:acme.example" and data[0]["origin"] == "config"

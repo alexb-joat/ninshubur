@@ -320,7 +320,7 @@ def render_html(d: dict) -> str:
 SUGGESTION_COLUMNS = ["id", "kind", "profile", "status", "held_reason", "title", "value_usd", "cost_usd", "roi", "confidence",
                       "deadline", "window_start", "window_end", "expires", "source", "tier", "evidence_url", "fetched_at", "steps", "reasons",
                       "exploring"]
-ITEM_COLUMNS = ["source", "kind", "title", "url", "published_at", "city", "country", "company", "dates", "tainted", "held"]
+ITEM_COLUMNS = ["source", "kind", "title", "url", "published_at", "city", "country", "company", "dates", "tainted", "held", "gone_at"]
 
 
 def render_csv_suggestions(d: dict) -> str:
@@ -339,7 +339,7 @@ def render_csv_suggestions(d: dict) -> str:
 
 
 def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneInfo) -> str:
-    sql = ("SELECT i.source, i.kind, i.title, i.url, i.published_at, i.attrs, i.tainted, i.held, "
+    sql = ("SELECT i.source, i.kind, i.title, i.url, i.published_at, i.attrs, i.tainted, i.held, i.gone_at, "
            "GROUP_CONCAT(d.kind || '=' || d.at) AS dates FROM items i LEFT JOIN item_dates d ON d.item_id=i.id")
     params: list = []
     if since is not None:
@@ -353,7 +353,7 @@ def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneI
         dates = "; ".join(f"{p.split('=')[0]} {_day(float(p.split('=')[1]), tz)}" for p in (r["dates"] or "").split(",") if "=" in p)
         w.writerow([_cell(v) for v in (
             r["source"], r["kind"], r["title"], r["url"] or "", _day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
-            a.get("company", ""), dates, r["tainted"], r["held"])])
+            a.get("company", ""), dates, r["tainted"], r["held"], _day(r["gone_at"], tz))])
     return "﻿" + buf.getvalue()
 
 

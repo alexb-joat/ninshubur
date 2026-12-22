@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""A job that is missing from a complete reading of its board has left it (``items.gone_at``), and never from a doubtful one."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+import pytest
+
+from ninshubur.companies import Resolver, companies
+from ninshubur.db import rows
+from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, load_sample, write_config
+
+BOARD = ("boards-api.greenhouse.io", "/v1/boards/acme/jobs")
+DAY = 86400
+
+
+@pytest.fixture
+def board(home):
+    """An Env whose one board answers ``answer["body"]``, read once in full: three jobs."""
+    write_config(home, {"acme-jobs": dict(DEFAULT_SOURCES["acme-jobs"])})
+    full = json.loads(load_sample("greenhouse/jobs.json"))
+    answer = {"body": copy.deepcopy(full)}
+    env = Env(home, {**SAMPLE_ROUTES, BOARD: answer})
+    assert env.run_once()[0].stored == 3
+    return env, answer, full
+
+
+def visit(env):
+    env.clock.advance(5 * DAY)
+    return env.run_once()[0]
+
+
+def gone(env) -> list:
+    return [r["gone_at"] for r in rows(env.conn, "SELECT gone_at FROM items ORDER BY id") if r["gone_at"] is not None]
+
+
+def test_a_job_off_its_board_is_marked_and_a_returning_one_is_open_again(board):
+    env, answer, full = board
+    assert gone(env) == []
+    answer["body"] = {**full, "jobs": full["jobs"][1:]}
+    r = visit(env)
+    assert len(gone(env)) == 1 and gone(env)[0] > NOW + 4 * DAY
+    assert r.ingests[0].gone == 1
+    first = gone(env)
+    answer["body"] = {**full, "jobs": full["jobs"][2:]}
+    assert visit(env).ingests[0].gone == 1
+    assert len(gone(env)) == 2 and first[0] in gone(env)  # the first one keeps its day
+    answer["body"] = full
+    visit(env)
+    assert gone(env) == []
+
+
+def test_an_empty_or_damaged_board_closes_nothing(board):
+    env, answer, full = board
+    answer["body"] = {**full, "jobs": []}
+    visit(env)
+    assert gone(env) == []
+    bad = copy.deepcopy(full["jobs"][1])
+    bad["title"] = None  # a row without a title is dropped, so what is missing is not known
+    answer["body"] = {**full, "jobs": [bad]}
+    visit(env)
+    assert gone(env) == []
+
+
+def test_another_board_of_the_same_source_is_left_alone(board):
+    env, answer, full = board
+    env.conn.execute("UPDATE items SET attrs=json_set(attrs, '$.board', 'other') WHERE id=(SELECT MIN(id) FROM items)")
+    answer["body"] = {**full, "jobs": full["jobs"][1:]}
+    visit(env)
+    assert gone(env) == []
+
+
+def test_companies_count_the_closed_jobs_apart(board):
+    env, answer, full = board
+    answer["body"] = {**full, "jobs": full["jobs"][1:]}
+    visit(env)
+    c = companies(env.conn, Resolver(env.cfg))[0]
+    assert (c.postings, c.closed) == (3, 1) and c.as_dict()["closed"] == 1

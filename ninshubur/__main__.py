@@ -1116,9 +1116,9 @@ def cmd_companies(args, app: App) -> int:
         print("no companies yet: they come from hiring items (run `ninshubur run` with a greenhouse or hn source)")
         return 0
     width = min(40, max(len(c.key) for c in found))
-    print(f"{'KEY':<{width}}  {'NAME':<28} {'POSTINGS':>8} {'HELD':>4}  {'FIRST':<10} {'LAST':<10}  SOURCES")
+    print(f"{'KEY':<{width}}  {'NAME':<28} {'POSTINGS':>8} {'CLOSED':>6} {'HELD':>4}  {'FIRST':<10} {'LAST':<10}  SOURCES")
     for c in found:
-        print(f"{c.key[:width]:<{width}}  {c.name[:28]:<28} {c.postings:>8} {c.held:>4}  {app.day(c.first_at):<10} "
+        print(f"{c.key[:width]:<{width}}  {c.name[:28]:<28} {c.postings:>8} {c.closed:>6} {c.held:>4}  {app.day(c.first_at):<10} "
               f"{app.day(c.last_at):<10}  {', '.join(c.sources)}")
     print(f"{len(found)} companies, {sum(c.postings for c in found)} postings; `ninshubur companies --dupes` lists near-miss names")
     return 0

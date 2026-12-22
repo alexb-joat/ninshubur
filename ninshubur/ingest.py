@@ -48,6 +48,7 @@ class IngestReport:
     reputation: float = 0.0
     codes: list[str] = field(default_factory=list)
     snapshot: bool = False
+    gone: int = 0  # jobs this reading of their board came without, for the first time
 
 
 def _h(s: str | None) -> str | None:
@@ -280,6 +281,8 @@ class Ingestor:
             rep.updated += int(not created)
             rep.tainted += int(bool(it.tainted))
             rep.held += int(held)
+        if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
+            rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items})
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         rep.candidates = self._store_candidates(name, parsed.candidates)
@@ -313,6 +316,14 @@ class Ingestor:
         if row is None or not row["tainted"] or row["title"] != it.title or row["text"] != it.text:
             return True
         return not set(it.taint_codes) <= set(filter(None, (row["taint_codes"] or "").split(",")))
+
+    def _mark_gone(self, source: str, board: str, listed: set[str]) -> int:
+        """Date the stored jobs of ``board`` that this complete reading no longer lists. A job that comes back is open
+        again (``_store_item``)."""
+        left = [r["id"] for r in rows(self.conn, "SELECT id, uid FROM items WHERE source=? AND kind='hiring' AND gone_at IS NULL "
+                                                 "AND json_extract(attrs, '$.board')=?", (source, board)) if r["uid"] not in listed]
+        self.conn.executemany("UPDATE items SET gone_at=? WHERE id=?", [(self.now(), i) for i in left])
+        return len(left)
 
     def _store_item(self, it: Item, src: SourceConfig, fetched_at: float, *, held: bool) -> bool:
         attrs = dict(it.attrs)
@@ -349,7 +360,7 @@ class Ingestor:
             # a previously clean item never becomes un-held by a later suspect fetch; a held one is released on clean ingest
             self.conn.execute(
                 """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=?, last_seen_at=?, attrs=?, attrs_hash=?, tainted=?,
-                   taint_codes=?, held=?, fetched_at=? WHERE id=?""",
+                   taint_codes=?, held=?, fetched_at=?, gone_at=NULL WHERE id=?""",
                 (it.kind, it.title, it.url, it.text, it.published_at, now, attrs_json, attrs_hash, int(it.tainted),
                  ",".join(it.taint_codes), int(held), fetched_at, item_id))
             created = False

@@ -15,7 +15,7 @@ import re
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, joined_places, register, run_projection, whole_board
 
 BOARD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOBS_HOST = "jobs.ashbyhq.com"
@@ -70,6 +70,7 @@ class Ashby:
             )
             apply_taint(item, row)
             res.items.append(item)
+        res.whole_board = whole_board(board, proj, self.spec.schema)
         if unlisted:
             res.notes.append(f"{board}: {unlisted} unlisted posting(s) skipped")
         return res
