@@ -120,20 +120,32 @@ def _name(v, n: int = RECORD_CAPS["name"]) -> str:
     return _clip(v, n)
 
 
+def _venue(v) -> str:
+    """One location that is not virtual: a venue's name with the city and country the name leaves out, never its street."""
+    if not isinstance(v, dict):
+        return _clip(v, RECORD_CAPS["place"])
+    name, a = _clip(v.get("name"), RECORD_CAPS["place"]), v.get("address")
+    if not isinstance(a, dict):
+        return name or _clip(a, RECORD_CAPS["place"])  # an address in one string may hold a street, so a name goes without it
+    country = a.get("addressCountry")
+    out = name
+    for part in (a.get("addressLocality"), country if isinstance(country, str) else _name(country)):
+        part = _clip(part, RECORD_CAPS["place"])
+        if part and not re.search(rf"(?<!\w){re.escape(part)}(?!\w)", out, re.IGNORECASE):  # whole words: "US" is not in "Campus"
+            out = f"{out}, {part}" if out else part
+    return _clip(out, RECORD_CAPS["place"])
+
+
 def _place(v) -> str:
-    if isinstance(v, list):
-        v = v[0] if v else None
-    if isinstance(v, dict):
-        if "VirtualLocation" in _types(v):
-            return "online"
-        if v.get("name"):
-            return _clip(v.get("name"), RECORD_CAPS["place"])
-        a = v.get("address")
-        if isinstance(a, dict):
-            return _clip(", ".join(x for x in (a.get("addressLocality"), a.get("addressCountry") if isinstance(
-                a.get("addressCountry"), str) else _name(a.get("addressCountry"))) if isinstance(x, str) and x), RECORD_CAPS["place"])
-        return _clip(a, RECORD_CAPS["place"])
-    return _clip(v, RECORD_CAPS["place"])
+    """Where it is: the first real place, or "online" when the only place given is a virtual one. A hybrid event lists both, often
+    the virtual one first."""
+    virtual = False
+    for x in v if isinstance(v, list) else [v]:
+        if isinstance(x, dict) and "VirtualLocation" in _types(x):
+            virtual = True
+        elif venue := _venue(x):
+            return venue
+    return "online" if virtual else ""
 
 
 def _record(obj: dict, base: str) -> dict | None:
