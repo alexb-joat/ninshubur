@@ -352,7 +352,7 @@ class Resolver:
         attrs = uj(attrs) if isinstance(attrs, str) or attrs is None else attrs
         adapter = adapter or self.adapters.get(str(item.get("source")))
         board = str(attrs.get("board") or "").strip().lower()
-        raw = str(attrs.get("company") or "").strip() or board
+        raw = str(attrs.get("company") or attrs.get("org") or "").strip() or board  # ``org``: a job the explorer found
         display, own = split_name(raw)
         own = company_domain(attrs.get("domain")) or registrable(own)
         norm = normalise_name(display)

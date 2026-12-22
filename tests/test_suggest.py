@@ -443,3 +443,33 @@ def test_an_alias_added_later_expires_the_old_company_row(home):
     new = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
     assert new.entity_keys != old.entity_keys and sug.get(old.id)["status"] == "expired"
     assert one(env.conn, "SELECT COUNT(*) AS n FROM suggestions WHERE id=?", (old.id,))["n"] == 1  # never deleted
+
+
+# --- jobs the explorer found ---------------------------------------------------------------------------
+def add_explorer_job(conn, org, title="Account Executive", place="remote", at=NOW - DAY):
+    """A job as the explorer's handoff stores it: the employer in ``org``, the location in ``place``, held, Tier 3."""
+    from tests.test_companies import add_item
+    n = add_item(conn, "hn", org, title=title, at=at)
+    attrs = {"found_by": "explorer", "site": "jobs.example", "page": f"https://jobs.example/{n}", "stage": "admitted", "tier": 3,
+             "place": place, "org": org}
+    conn.execute("UPDATE items SET source='explorer', held=1, attrs=? WHERE id=?", (json.dumps(attrs), n))
+    return n
+
+
+def test_a_job_the_explorer_found_becomes_a_held_suggestion_with_its_employer_and_place(home):
+    env, sug = company_env(home, {"wide": {"titles": ["Account Executive"]}})
+    n = add_explorer_job(env.conn, "Zorbit Systems")
+    s = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
+    assert s.title == "Zorbit Systems is hiring: Account Executive" and s.item_ids == [n]
+    assert s.reasons[1].endswith(" in remote") and s.evidence[0]["values"]["location"] == "remote"
+    assert (s.status, s.held_reason) == ("held", "source_suspect")
+
+
+def test_a_held_explorer_job_never_holds_a_company_known_from_another_source(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    board = add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - 2 * DAY)
+    alone = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
+    add_explorer_job(env.conn, "Acme Inc")
+    both = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
+    assert alone.status == "new" and (both.status, both.item_ids, both.confidence) == ("new", [board], alone.confidence)

@@ -80,6 +80,11 @@ def _evidence(item: dict, src: dict | None, values: dict) -> dict:
             "values": {k: v for k, v in values.items() if v not in (None, "")}}
 
 
+def _where(attrs: dict) -> str | None:
+    """Where a job is: ``location`` from a job board, ``place`` from a page the explorer read."""
+    return attrs.get("location") or attrs.get("place")
+
+
 class Suggester:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, profiles: dict[str, Profile],
                  now: Callable[[], float] = time.time, home: Path | None = None):
@@ -396,7 +401,10 @@ class Suggester:
         known = self._company_rows(profile.name)
         out = []
         for key in sorted(groups):
-            g = sorted(groups[key], key=lambda x: (-x["posted"], x["it"]["id"]))  # newest first
+            # A held job the explorer found speaks for a company only when no other source does: beside a job board's own
+            # postings it is mostly the same job read twice, and it would put the whole suggestion on hold.
+            others = [x for x in groups[key] if not (x["it"]["source"] == "explorer" and x["it"]["held"])]
+            g = sorted(others or groups[key], key=lambda x: (-x["posted"], x["it"]["id"]))  # newest first
             newest, n = g[0], len(g)
             best = max(g, key=lambda x: x["relevance"])  # ties: the newest
             items = [x["it"] for x in g]
@@ -421,14 +429,14 @@ class Suggester:
             name = (company or {}).get("name") or display_name([(x["res"], float(x["it"]["first_seen_at"]), int(x["it"]["id"])) for x in g])
             matched = sorted({m for x in g for m in x["matched"]})
             roles = sorted({r for x in g for r in x["roles"]})
-            where = newest["attrs"].get("location") or "unknown location"
+            where = _where(newest["attrs"]) or "unknown location"
             shown = g[:EVIDENCE_CAP]
             weakest = max(g, key=lambda x: (tiers[x["it"]["id"]], x["posted"]))
             if tiers[weakest["it"]["id"]] > max(tiers[x["it"]["id"]] for x in shown):
                 shown = shown + [weakest]  # the badge must show the least trusted evidence
 
             def values(x: dict, name: str = name, trusted: bool = trusted) -> dict:
-                v = {"title": x["it"]["title"], "location": x["attrs"].get("location"), "posted": _d(x["posted"]), "company": name}
+                v = {"title": x["it"]["title"], "location": _where(x["attrs"]), "posted": _d(x["posted"]), "company": name}
                 if trusted and not x["res"].trusted:
                     v["match"] = "name only, unverified"
                 return v
