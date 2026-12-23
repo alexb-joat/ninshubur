@@ -31,16 +31,16 @@ class JsonlLog:
 
 
 def read_jsonl(path: Path, limit: int | None = None) -> list[dict]:
+    """The lines that read as JSON. A line that is cut off or is not UTF-8 text is skipped, not a failure."""
     out: list[dict] = []
     try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
+        with open(path, "rb") as f:
+            for raw in f:
                 try:
-                    out.append(json.loads(line))
-                except ValueError:
+                    line = raw.decode("utf-8").strip()
+                    if line:
+                        out.append(json.loads(line))
+                except ValueError:  # includes UnicodeDecodeError
                     continue
     except OSError:
         return []
