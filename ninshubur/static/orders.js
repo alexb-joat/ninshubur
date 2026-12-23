@@ -416,7 +416,7 @@
         field('Title', bind(f, 'title', { maxlength: 120, 'aria-label': 'Title' }, (v) => { if (S.isNew && !S.idTouched) { f.id = slug(v); const i = $('or-id'); if (i) i.value = f.id; } })),
         field('Id · names the file', (() => { const i = bind(f, 'id', { id: 'or-id', maxlength: 40, disabled: !S.isNew, class: 'inp mono' }, () => { S.idTouched = true; }); return i; })(), S.isNew ? '3 to 40 characters: lower-case letters, digits, hyphens' : 'the id cannot change')),
       field('Question', bind(f, 'question', { rows: 2, maxlength: 500, 'aria-label': 'Question' }), 'free text, kept for people and for recipe writing later'),
-      h('div', { class: 'f', role: 'group', 'aria-label': 'Fields' }, 'Fields · one of ten types · required ✓', fieldsTable(types)));
+      h('div', { class: 'f', role: 'group', 'aria-label': 'Fields' }, 'Fields · each has a type · required ✓', fieldsTable(types)));
   }
   function whereBlock() {
     const f = S.form;

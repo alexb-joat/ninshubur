@@ -96,7 +96,7 @@ next look. Bundled orders (Hiring, Events) sit below a rule, marked "made in cod
 
 **B. Editor and preview.** Left: four blocks, What, Where, How, How much. Right: the preview, live as Alex types.
 - *What*: the question (free text, kept for people and for recipe writing later) and the fields table: name, type
-  (a menu of the ten types), required, and the map path once How is filled.
+  (a menu of the types), required, and the map path once How is filled.
 - *Where*: sites and URLs, one per line; search terms; admitted sources as chips. A site not yet known to the explorer
   is shown "new: starts in trial" (the existing ladder, `explorer/ladder.py`).
 - *How*: structured data types (Course, Product, …, typed or picked from what "Try on a page" found), the map, the
