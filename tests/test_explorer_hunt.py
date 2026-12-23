@@ -11,7 +11,7 @@ import pytest
 from ninshubur.__main__ import main
 from ninshubur.config import load_config
 from ninshubur.db import connect
-from ninshubur.explorer import handoff, traps
+from ninshubur.explorer import handoff, store, traps
 from ninshubur.explorer.cli import run_exit
 from ninshubur.explorer.cycle import NO_BUDGET, CycleReport
 from ninshubur.policy import check_url
@@ -72,3 +72,14 @@ def test_a_line_with_unencodable_text_is_refused_and_the_next_one_is_read(home, 
     (d / "2026-11-19.jsonl").write_bytes(line(**bad) + b"\n" + line(id="b", name="Good one") + b"\n")
     rep = handoff.read_inbox(conn, policy, load_config(home, policy=policy), home, now=lambda: NOW)
     assert rep.bad == 1 and rep.stored == 1
+
+
+def test_a_url_with_bytes_that_are_not_utf8_is_refused_at_the_command_line(cli):
+    code, out = cli("explore", "offer", "https://ex.org/?q=\udcff")
+    assert code == 1 and "ex.org" in out
+
+
+def test_a_candidate_url_that_cannot_be_stored_is_counted_as_refused(home):
+    conn = store.connect(home)
+    got = store.add_candidates(conn, [store.Candidate("https://ex.org/?q=" + BAD, "hn", "hn"), store.Candidate("https://ex.org/", "hn", "hn")], NOW)
+    assert (got.new, got.refused) == (1, 1)
