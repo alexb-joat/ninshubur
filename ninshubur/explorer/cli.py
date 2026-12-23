@@ -99,12 +99,15 @@ def cmd_frontier(args, app) -> int:
         conn.close()
 
 
+MAX_YIELD_DAYS = 3650  # one printed row a day: ten years
+
+
 def cmd_yield(args, app) -> int:
     """New records for the pages read, day by day. Opens the explorer's database read-only."""
     from ..db import connect_readonly
     from . import yields
-    if args.days < 1:
-        print("explore yield: --days takes 1 or more", file=sys.stderr)
+    if not 1 <= args.days <= MAX_YIELD_DAYS:
+        print(f"explore yield: --days takes 1 to {MAX_YIELD_DAYS}", file=sys.stderr)
         return 2
     try:
         conn = connect_readonly(path=app.home / "explorer" / store.DB_NAME)

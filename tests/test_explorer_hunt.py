@@ -83,3 +83,10 @@ def test_a_candidate_url_that_cannot_be_stored_is_counted_as_refused(home):
     conn = store.connect(home)
     got = store.add_candidates(conn, [store.Candidate("https://ex.org/?q=" + BAD, "hn", "hn"), store.Candidate("https://ex.org/", "hn", "hn")], NOW)
     assert (got.new, got.refused) == (1, 1)
+
+
+@pytest.mark.parametrize("days", ["1000000000000", "20000000"])
+def test_yield_refuses_an_absurd_number_of_days(cli, days):
+    cli("explore", "offer", "https://ex.org/a")
+    code, out = cli("explore", "yield", "--days", days)
+    assert code == 2 and "--days" in out
