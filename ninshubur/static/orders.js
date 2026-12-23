@@ -604,7 +604,7 @@
     return h('section', { class: 'or-paths', 'aria-labelledby': 'or-paths-h' },
       h('h3', { class: 'or-h3', id: 'or-paths-h' }, 'What this page gives · ' + plural(rows.length, 'path', 'paths')),
       names.length > 1 ? h('div', { class: 'or-chips', role: 'group', 'aria-label': 'Type of data' }, names.map((n) => {
-        const b = h('button', { class: 'or-chip', type: 'button', 'aria-pressed': String(n === type) }, n + ' ' + all[n][0].of);
+        const b = h('button', { class: 'or-chip', type: 'button', 'aria-pressed': String(n === type) }, n + ' ' + n0(Math.max((t.types_listed || {})[n] || 0, (t.types_other || {})[n] || 0, all[n][0].of)));
         b.addEventListener('click', () => { S.pathType = n; drawTry(); const c = [...els.try.querySelectorAll('.or-paths .or-chip')].find((e) => e.getAttribute('aria-pressed') === 'true'); if (c) c.focus(); });
         return b;
       })) : null,
