@@ -16,7 +16,7 @@ from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from . import detectors
+from . import detectors, money
 from .live import FIELD_EVENTS_MAX, HUB, taint_detail
 from .policy import check_url
 
@@ -346,7 +346,7 @@ def get_schema(schema_id: str) -> dict:
     return s
 
 
-_TYPES = {"str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"}
+_TYPES = {"str", "date", "datetime", "int", "float", "money", "bool", "enum", "url", "host", "list_str"}
 
 # What an order (orders.py) may ask of one of its fields. A field that gives no size gets the default; one that asks for
 # more than the limit is refused when the order is loaded, so a long string or list can never get through by being declared.
@@ -618,6 +618,8 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
         if fv != fv or fv < spec.get("min", -1e18) or fv > spec.get("max", 1e18):
             return None, False
         return fv, True
+    if t == "money":   # an amount with its currency (``money.py``), taken as it is or not at all
+        return ({k: value[k] for k in money.KEYS}, True) if not money.problem(value) else (None, False)
     if t == "bool":
         if isinstance(value, bool):
             return value, True

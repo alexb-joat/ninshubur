@@ -850,6 +850,37 @@ Twenty rows give a wide interval; `--rows 50` narrows it. A page may have change
 table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
 anything or changes the order's records.
 
+## 6h. Orders: prices, and when an order stops
+
+**Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
+stay together from the page to the file:
+
+| The page says | The field holds | In the CSV: `price`, `price_currency` |
+|---|---|---|
+| `1.250,00 €` | 1250 EUR | `1250`, `EUR` |
+| `620 EUR` | 620 EUR | `620`, `EUR` |
+| `1675.00`, with `priceCurrency: GBP` in the page's markup | 1675 GBP | `1675`, `GBP` |
+| `£1,400.00` | 1400 £ | `1400`, `£` |
+| `£1,400.00`, with `priceCurrency: GBP` in the markup | 1400 GBP | `1400`, `GBP` |
+
+- A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
+  when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
+- Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250` and `£1,250` are a thousand
+  and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
+  sign, and a number with no currency anywhere.
+- In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
+  JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
+- The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+
+To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
+the change stay in the table, with an empty currency.
+
+**When an order stops.** *Stop at records* counts different records, the rows you will see in the table: a record on two pages of a site,
+or read again, counts once. The Orders list counts the same way. Two records are the same when their site and the values of their
+required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
+slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
+hold whatever the count says.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then

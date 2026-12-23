@@ -31,7 +31,7 @@ from typing import Any
 
 import yaml
 
-from . import lockfile
+from . import lockfile, money
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -302,6 +302,8 @@ def _value_bytes(spec: dict) -> int:
     if t == "list_str":
         n = spec.get("max_items", lim["list_default"])
         return 2 + n * text(spec.get("max", lim["item_default"])) + 2 * (n - 1)
+    if t == "money":   # no wider character than the sum allows for: the longest sign takes three bytes, as a code does
+        return len(json.dumps(money.WORST))
     return {"bool": 5, "int": 17, "float": 24}[t]   # false; -2**53; -1.2345678901234567e+17
 
 
@@ -330,6 +332,11 @@ def line_fit(fields: dict[str, dict]) -> str | None:
     return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {room:,} that fit "
             f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {HANDOFF_MAX_LINE - room:,}, counting 1 byte a character); "
             f"shrink {', '.join(shown)}: a smaller max or max_items, or fewer fields")
+
+
+def _sent_how(how: dict, fields: dict[str, dict]) -> dict:
+    from .explorer.extract import sent_how
+    return sent_how(how, fields)
 
 
 def request_bytes(how: dict) -> int:
@@ -395,8 +402,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
-    sent_how = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(sent_how) if structured else None):
+    how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -425,7 +432,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"much.look_again must be a number of hours or days such as 12h or 7d (at most 365d), got {look!r}")
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
-                 how=sent_how,
+                 how=how_block,
                  much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
 
 
@@ -583,6 +590,18 @@ def record_lines(home: Path, order_id: str) -> list[dict]:
     return out
 
 
+def different(lines: list[dict]) -> int:
+    """How many different records the hand-off lines hold. A line's ``id`` is its record's (``handoff.order_record_id``: the order, the
+    site and the values of the required fields), and main keeps one row an id, so a record on two pages of a site, or read again, is one.
+    A line without an id (none is written) counts by itself."""
+    return len({r["id"] if isinstance(r.get("id"), str) else n for n, r in enumerate(lines)})
+
+
+def records_since(home: Path, order: Order, since: float) -> int:
+    """The different records handed off for the order since ``since``: what its stop rule counts and the page shows beside it."""
+    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since])
+
+
 def _ts(text: Any) -> float | None:
     try:
         return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S%z").timestamp()
@@ -641,8 +660,9 @@ def ran_stretches(home: Path) -> dict[str, list[tuple[float, float]]]:
 
 
 def stop_met(order: Order, home: Path, now: float) -> str | None:
-    """Which of the order's stop rules is met now (a plain line), or None. Records are counted from the hand-off files the explorer
-    still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too."""
+    """Which of the order's stop rules is met now (a plain line), or None. Different records are counted (``different``), from the hand-off
+    files the explorer still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too.
+    The rule only ever ends an order: its pages a day, its share of the bytes and every site's own limits hold whatever it counts."""
     stop = order.much.get("stop")
     since = running_since(home, order)
     if not stop or since is None:
@@ -650,7 +670,7 @@ def stop_met(order: Order, home: Path, now: float) -> str | None:
     if "days" in stop and now - since >= stop["days"] * 86400.0:
         return f"days: it has run {stop['days']} days"
     if "records" in stop:
-        n = sum(1 for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        n = records_since(home, order, since)
         if n >= stop["records"]:
             return f"records: {n} of {stop['records']}"
     return None
@@ -931,7 +951,8 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
            "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
-           "ran_stretches", "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
+           "different", "ran_stretches", "read_audit", "read_file", "record_lines", "records_since", "register", "render",
+           "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "unread_by_main", "with_state"]
 
 

@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from . import control, forecast, ordercli, orders, ordertry, settings, sourcectl, webstate
+from . import control, forecast, money, ordercli, orders, ordertry, settings, sourcectl, webstate
 from .config import ConfigError, load_config
 from .db import connect, connect_readonly, one
 from .explorer import linux_only
@@ -551,6 +551,8 @@ def _try_view(res: dict, order: orders.Order) -> dict:
     def text(v: Any, kind: str | None = None) -> Any:
         if v is None or isinstance(v, (bool, int, float)):
             return v
+        if isinstance(v, dict):
+            v = money.text(v)
         one = webstate._link_text if kind == "url" else (lambda x: clean(x, 200))
         return [one(x) for x in v] if isinstance(v, list) else one(v)
     out = {k: v for k, v in res.items() if k not in ("url", "final_url", "records")}

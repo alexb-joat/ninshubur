@@ -196,8 +196,8 @@ def from_data(d: Any) -> Recipe:
 
 # --- the request line -----------------------------------------------------------------------------------------------------
 def how_with(recipe: Recipe, order) -> dict:
-    """The ``how`` block the cycle sends for a page of this recipe's order: the order's own, with the recipe's wire form."""
-    return {**order.how, "recipe": recipe.wire(need=order.required)}
+    """The ``how`` block the cycle sends for a page of this recipe's order: the order's as the parser is sent it, with the recipe's wire form."""
+    return {**ex.sent_how(order.how, order.fields), "recipe": recipe.wire(need=order.required)}
 
 
 def line_bytes(recipe: Recipe, order) -> int:

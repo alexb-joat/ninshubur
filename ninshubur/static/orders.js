@@ -458,7 +458,7 @@
         field('Pages a day', bind(f, 'ppd', { maxlength: 4, inputmode: 'numeric', class: 'inp n' }), 'of ' + n0(e.pages_cap) + ' a day, the explorer\'s own ceiling'),
         field('Budget share · %', bind(f, 'share', { maxlength: 6, inputmode: 'decimal', class: 'inp n' }), e.bytes_cap ? 'of the daily byte budget, ' + P.mb(e.bytes_cap) : 'of the daily byte budget')),
       h('div', { class: 'pp-two' },
-        field('Stop at records · optional', bind(f, 'stopRecords', { maxlength: 7, inputmode: 'numeric', class: 'inp n' }), 'whichever comes first'),
+        field('Stop at records · optional', bind(f, 'stopRecords', { maxlength: 7, inputmode: 'numeric', class: 'inp n' }), 'different records, whichever comes first'),
         field('Stop after days · optional', bind(f, 'stopDays', { maxlength: 4, inputmode: 'numeric', class: 'inp n' }))),
       field('Look again · how often a page that gave records is read again', bind(f, 'look', { maxlength: 5, class: 'inp mono', placeholder: '7d' }), 'hours or days, for example 12h or 7d'));
   }
@@ -486,7 +486,7 @@
     els.head = h('div', { class: 'head' });
     els.preview = h('div', { id: 'or-preview' });
     els.try = h('div', { id: 'or-try' });
-    const types = (S.list && S.list.types) || ['str', 'int', 'float', 'bool', 'date', 'datetime', 'url', 'host', 'enum', 'list_str'];
+    const types = (S.list && S.list.types) || ['str', 'int', 'float', 'money', 'bool', 'date', 'datetime', 'url', 'host', 'enum', 'list_str'];
     const sm = summaries();
     const p1 = h('section', { class: 'panel', 'aria-labelledby': 'or-p1' }, h('h2', { id: 'or-p1' }, h('span', { class: 'code' }, '01'), 'Preview · nothing is written yet'), els.preview);
     const p2 = h('section', { class: 'panel', 'aria-labelledby': 'or-p2' }, h('h2', { id: 'or-p2' }, h('span', { class: 'code' }, '02'), 'Try on a page · one URL, held in memory (decision D2)'), els.try);

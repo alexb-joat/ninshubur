@@ -332,9 +332,18 @@ def _bare(name) -> str:
     return re.split(r"[/#:]", name.strip().rstrip("/"))[-1] if isinstance(name, str) else ""
 
 
-def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]]] | None:
-    """The order's ``how.structured`` block as (types, {field: path segments}); None when it asks for nothing. Entries that
-    are not what a map holds (not a string, too long, an empty segment) are left out, and Person is never a type to read."""
+def sent_how(how: dict, fields: dict[str, dict]) -> dict:
+    """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
+    fields, so the currency the page's markup names beside such a price is read with it (``_read``). Without one, the order's own."""
+    s = how.get("structured")
+    names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"] if s else []
+    return {**how, "structured": {**s, "money": names}} if names else how
+
+
+def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]], frozenset[str]] | None:
+    """The order's ``how.structured`` block as (types, {field: path segments}, the fields of type ``money``); None when it asks for
+    nothing. Entries that are not what a map holds (not a string, too long, an empty segment) are left out, and Person is never a type
+    to read."""
     s = how.get("structured") if isinstance(how, dict) else None
     if not isinstance(s, dict) or not isinstance(s.get("types"), list) or not isinstance(s.get("map"), dict):
         return None
@@ -348,17 +357,39 @@ def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]]] | None:
         if (isinstance(key, str) and 0 < len(key) <= c["name"] and 0 < len(segs) <= c["path"]
                 and all(0 < len(g) <= c["segment"] for g in segs)):
             fields[key] = segs
-    return (types, fields) if types and fields else None
+    named = s.get("money")
+    money = frozenset(n for n in named if isinstance(n, str)) if isinstance(named, list) else frozenset()
+    return (types, fields, money) if types and fields else None
 
 
-def _step(cur, seg: str):
-    """One path segment: a property of an object; for a list, of its first item that has the property. A Person has none."""
+def _holder(cur, seg: str) -> dict | None:
+    """The object one path segment is read in: this object; of a list, its first item that has the property. Never a Person."""
     if isinstance(cur, list):
-        for x in cur[: MAPPED_CAPS["scan"]]:
-            if isinstance(x, dict) and not _is_person(x) and x.get(seg) is not None:
-                return x[seg]
-        return None
-    return cur.get(seg) if isinstance(cur, dict) and not _is_person(cur) else None
+        return next((x for x in cur[: MAPPED_CAPS["scan"]] if isinstance(x, dict) and not _is_person(x) and x.get(seg) is not None), None)
+    return cur if isinstance(cur, dict) and not _is_person(cur) else None
+
+
+def _currency(obj: dict) -> str:
+    """The currency an object names for the amounts in it (schema.org: ``priceCurrency`` of an offer, ``currency`` of a MonetaryAmount),
+    a code in capitals. Two that differ come as both, so the amount is left out and none is picked. Empty when it names none."""
+    found: list[str] = []
+    for key in ("priceCurrency", "currency"):
+        v = obj.get(key)
+        for x in v[:3] if isinstance(v, list) else [v]:
+            t = _clip(x, 20)
+            t = t.upper() if re.fullmatch(r"[A-Za-z]{3}", t) else t
+            if t and t not in found:
+                found.append(t)
+    return " ".join(found)
+
+
+def _with_currency(value, currency: str):
+    """A price's text with the currency its markup names after it, as a person would write the two (``1400.0 GBP``). The order's reader
+    (``money.read``) takes it only when a sign or code in the price itself agrees."""
+    if isinstance(value, list):
+        return [_with_currency(v, currency) for v in value]
+    both = f"{value} {currency}"
+    return both if len(both) <= MAPPED_CAPS["value"] else value
 
 
 def _scalar(v, cap: int = MAPPED_CAPS["value"]) -> str:
@@ -388,18 +419,25 @@ def _value(cur, last: str, base: str):
     return texts if items is not None else texts[0]
 
 
-def _read(obj, fields: dict[str, tuple[str, ...]], base: str) -> dict:
+def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[str] = frozenset()) -> dict:
+    """The mapped fields of one object. A ``money`` field's value has the currency beside it, named by the nearest object on its path
+    that names one."""
     out = {}
     for key, segs in fields.items():
-        cur = obj
+        cur, currency = obj, ""
         for seg in segs:
-            cur = _step(cur, seg)
+            holder = _holder(cur, seg)
+            cur = holder.get(seg) if holder is not None else None
             if cur is None:
                 break
+            if key in money:
+                currency = _currency(holder) or currency
         else:
             v = _value(cur, segs[-1], base)
+            if currency and isinstance(cur, float) and re.fullmatch(r"[0-9]+\.[0-9]{3}", v or ""):
+                v += "0"   # a JSON number's point is its decimal mark: 1.659 can't be read as thousands, as the text "1.659" can
             if v is not None:
-                out[key] = v
+                out[key] = _with_currency(v, currency) if currency else v
     return out
 
 
@@ -487,11 +525,11 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     spec = _spec(how)
     if spec is None:
         return []
-    wanted, fields = spec
+    wanted, fields, money = spec
     out: list[dict] = []
 
     def take(obj) -> bool:
-        rec = _read(obj, fields, base)
+        rec = _read(obj, fields, base, money)
         if rec and rec not in out:
             out.append(rec)
         return len(out) >= MAX_RECORDS

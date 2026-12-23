@@ -186,6 +186,27 @@ def test_a_met_stop_rule_sets_the_order_done_and_the_next_cycle_leaves_it_out(ho
     assert orders.running_unmet(home, NOW + 60) == [] and reach_orders.settle(home, NOW + 60, log) == []
 
 
+def test_a_record_handed_off_again_counts_once_toward_the_stop_rule(home):
+    from ninshubur import webstate
+    o = make()
+    write_order(home, o)
+    out = home / "explorer" / "out"
+    out.mkdir(parents=True)
+
+    def hand_off(day: int, *ids: str) -> None:
+        (out / f"2026-10-{day}.jsonl").write_text("".join(
+            json.dumps({"v": 2, "id": i, "order": "tides", "found_at": NOW + 60 * day}) + "\n" for i in ids))
+    hand_off(12, "aa", "aa", "aa")                                             # on three pages of the site
+    hand_off(13, "aa")                                                        # and read again the next day
+    assert orders.stop_met(o, home, NOW + 3600) is None and [x.id for x in orders.running_unmet(home, NOW + 3600)] == ["tides"]
+    assert webstate._order_progress(o, home, NOW + 3600) == {"since": NOW - 100, "records": 1, "records_of": 2}
+    hand_off(14, "aa", "bb")
+    assert orders.stop_met(o, home, NOW + 3600) == "records: 2 of 2"
+    assert webstate._order_progress(o, home, NOW + 3600)["records"] == 2
+    row = webstate._order_row(o, home, NOW + 3600)                             # the Orders list's "Records, total · today" says the same
+    assert (row["records"], row["records_today"]) == (2, 2)
+
+
 def test_an_order_stays_running_until_main_has_read_its_records_and_reads_no_page_meanwhile(home):
     # main takes no record of an order that is done (G57): "done" written before its tick lost the records that met the rule
     from ninshubur.db import connect
