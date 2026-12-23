@@ -25,7 +25,7 @@ import hashlib
 import re
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -602,14 +602,29 @@ def _found(ts: Any) -> str | None:
     return datetime.fromtimestamp(float(ts), UTC).strftime("%Y-%m-%d %H:%M") if isinstance(ts, (int, float)) and ts > 0 else None
 
 
+def _moment(value: Any) -> Any:
+    """A stored ``date`` or ``datetime`` field (seconds since 1970, UTC) as text: the day, with the UTC time when it is not midnight.
+    Anything that is not such a number is given back as it is. Counted from 1970 by hand, as ``fromtimestamp`` takes no earlier time
+    on Windows."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return value
+    try:
+        at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=value)
+    except (OverflowError, ValueError):
+        return value
+    day = at.date().isoformat()
+    return day if (at.hour, at.minute, at.second) == (0, 0, 0) else f"{day} {at.hour:02}:{at.minute:02}"
+
+
 def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
     """``{"order", "columns", "rows", "left_out"}``: ``columns`` are the order's field names, each row has ``fields`` (name -> text,
-    list of texts or None), the ``ORDER_FIXED`` keys and the item's ``id``; ``left_out`` counts the tainted records not listed. Newest
-    first. ``order`` is anything with ``id`` and ``fields`` (an ``orders.Order``)."""
+    list of texts or None; a date as ``_moment`` writes it), the ``ORDER_FIXED`` keys and the item's ``id``; ``left_out`` counts the
+    tainted records not listed. Newest first. ``order`` is anything with ``id`` and ``fields`` (an ``orders.Order``)."""
     found = db_rows(conn, """SELECT id, attrs, first_seen_at, tainted FROM items
                              WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?
                              ORDER BY first_seen_at DESC, id DESC""", (order.id,))
     names = list(order.fields)
+    dated = {n for n, s in order.fields.items() if s.get("type") in ("date", "datetime")}
     mine, left_out = [], 0
     for it in found:
         if it["tainted"]:
@@ -617,7 +632,7 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
             continue
         a = uj(it["attrs"]) if isinstance(it["attrs"], str) else (it["attrs"] or {})
         values = a.get("fields") if isinstance(a, dict) and isinstance(a.get("fields"), dict) else {}
-        mine.append((it, a, {n: values.get(n) for n in names}))
+        mine.append((it, a, {n: _moment(values.get(n)) if n in dated else values.get(n) for n in names}))
 
     def key(fields: dict) -> str:  # the same record seen again is the same required values (the hand-off's own idea of one record)
         req = [n for n, s in order.fields.items() if s.get("required")] or names

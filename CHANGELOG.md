@@ -23,6 +23,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An order's records show a date as a date, on the page, in `ninshubur order results` and in its CSV and JSON. They showed the stored seconds since 1970. A date with a time shows its UTC time.
 - An order's date field keeps a date of any year. It dropped every date more than five years back or three ahead, a bound meant for job posts and feeds, so an order asking when something was built lost its answer, or the whole record when the field was required.
 - An order's list field takes the one text a page gives. Pages write a property with a single value as that value, not as a list, and every such record was refused whole.
 - When the role list of a Hacker News source (`role_terms`) changes, its current threads are read again with the new list, once. Posts of a thread that had not changed since kept the old verdict.

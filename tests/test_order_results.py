@@ -16,6 +16,7 @@ from ninshubur import export, orders, ordertry
 from ninshubur.__main__ import main
 from ninshubur.db import connect, connect_readonly
 from ninshubur.results import order_csv, order_lines, order_table
+from ninshubur.schemas import parse_when
 from tests.conftest import NOW, public_resolver
 from tests.test_explorer_ladder import Clock
 from tests.test_ordertry import ORDER, URL, InProcess, Rig
@@ -56,6 +57,18 @@ def test_the_table_has_the_fields_as_columns_then_source_stage_grade_and_found(c
     lines = order_lines(t)
     assert lines[0].split() == ["name", "page", "publisher", "price", "source", "stage", "grade", "found_at"]
     assert lines[1].startswith("Tides") and lines[-1] == "1 record of order shelf-data"
+
+
+@pytest.mark.parametrize("stored, shown", [("1874-06-01", "1874-06-01"), ("2027-01-15", "2027-01-15"), ("1970-01-01", "1970-01-01"),
+                                           ("2027-01-15T19:30:00+01:00", "2027-01-15 18:30"), ("0874-06-01", "0874-06-01"), (None, None)])
+def test_a_date_is_shown_as_a_date_and_never_as_seconds(conn, stored, shown):
+    # the store holds a date as seconds since 1970: the table showed -3016396800.0 for 1874-06-01
+    o = orders.parse(ORDER.replace("publisher: {type: str}", "made: {type: date}").replace("publisher: publisher.name", "made: dateCreated"))
+    put(conn, "shelf-data", {"name": "Tides", "page": "https://shelf.example/t", "made": parse_when(stored)})
+    t = order_table(conn, o, NOW)
+    assert t["rows"][0]["fields"]["made"] == shown
+    rows = list(csv.reader(io.StringIO(order_csv(t).lstrip("\ufeff"))))
+    assert rows[1][2] == (shown or "")
 
 
 def test_only_this_orders_records_are_listed_newest_first(conn, order):
