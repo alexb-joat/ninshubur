@@ -186,6 +186,29 @@ def test_a_met_stop_rule_sets_the_order_done_and_the_next_cycle_leaves_it_out(ho
     assert orders.running_unmet(home, NOW + 60) == [] and reach_orders.settle(home, NOW + 60, log) == []
 
 
+def test_an_order_stays_running_until_main_has_read_its_records_and_reads_no_page_meanwhile(home):
+    # main takes records only of a running order (G57): "done" written before its tick lost the records that met the rule
+    from ninshubur.db import connect
+    from ninshubur.explorer.handoff import INBOX_SCHEMA
+    write_order(home, make())
+    conn = connect(home)
+    out = home / "explorer" / "out"
+    out.mkdir(parents=True)
+    mine = "".join(json.dumps({"v": 2, "order": "tides", "found_at": NOW + i}) + "\n" for i in (1, 2))
+    (out / "2026-10-12.jsonl").write_text(mine + json.dumps({"v": 2, "order": "other-order", "found_at": NOW}) + "\n" + '{"v": 2, "order": "tid')
+    log = type("Log", (), {"events": [], "write": lambda self, r: self.events.append(r)})()
+    assert reach_orders.settle(home, NOW + 60, log) == [] and orders.load(home, "tides").state == "running"   # main has read no file yet
+    assert orders.running_unmet(home, NOW + 60) == []
+    with conn:
+        conn.execute(INBOX_SCHEMA)
+        conn.execute("INSERT INTO explorer_inbox(file, offset) VALUES ('2026-10-12.jsonl', ?)", (len(mine) // 2,))
+    assert reach_orders.settle(home, NOW + 60, log) == []                                                    # one of the two is still unread
+    with conn:
+        conn.execute("UPDATE explorer_inbox SET offset=?", (len(mine),))
+    assert len(reach_orders.settle(home, NOW + 60, log)) == 1 and orders.load(home, "tides").state == "done"  # another order's line and a torn tail
+    conn.close()
+
+
 def test_when_the_file_cannot_be_written_the_order_is_still_left_out_and_the_log_says_so(home, monkeypatch):
     write_order(home, make())
     out = home / "explorer" / "out"

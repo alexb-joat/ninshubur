@@ -80,6 +80,14 @@ def test_an_order_that_declares_no_typed_field_is_untouched():
     assert typed_fields(o, f) == f
 
 
+def test_one_text_for_a_list_field_is_a_list_of_that_text_and_nothing_is_split():
+    # schema.org writes a property with one value as that value, not as a list: a record whose list field held one text was refused whole
+    d = {**ORDER, "fields": {**ORDER["fields"], "tags": {"type": "list_str"}}}
+    o = orders.parse(yaml.safe_dump(d, sort_keys=False))
+    assert typed_fields(o, {"tags": "red, blue"}) == {"tags": ["red, blue"]}
+    assert typed_fields(o, {"tags": ["red", "blue"], "name": "x"}) == {"tags": ["red", "blue"], "name": "x"}
+
+
 # -- through the explorer's hand-off ---------------------------------------------------------------------------------
 def hand_off(home, log, fields: dict):
     o = make()

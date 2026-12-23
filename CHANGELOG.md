@@ -24,6 +24,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Fixed
 
 - One bad byte in a log or history file no longer makes the pages and commands that read it fail: that line is skipped and the rest are read. A record written after a cut-off line is no longer lost with it. `gold build` finishes when its summary file holds such a line, and forget and the page sweep read a gold pairs file past one.
+- The records that meet an order's stop rule are stored. The order was set to done as soon as the explorer had handed them off, and the main crawler, which takes records only of a running order, then refused them. It is now set to done once they are read; the explorer reads no more pages for it meanwhile.
+- An order's records show a date as a date, on the page, in `ninshubur order results` and in its CSV and JSON. They showed the stored seconds since 1970. A date with a time shows its UTC time.
+- An order's date field keeps a date of any year. It dropped every date more than five years back or three ahead, a bound meant for job posts and feeds, so an order asking when something was built lost its answer, or the whole record when the field was required.
+- An order's list field takes the one text a page gives. Pages write a property with a single value as that value, not as a list, and every such record was refused whole.
 - When the role list of a Hacker News source (`role_terms`) changes, its current threads are read again with the new list, once. Posts of a thread that had not changed since kept the old verdict.
 - An event the explorer finds that is held both at a venue and online is stored with its venue; it stood as `online`, because only the first location was read. A venue comes with its city and country when its name leaves them out.
 - An event or job the explorer finds that only points to its place (`{"@id": …}`, a venue the page describes once) is stored with that place. Talks and conference days written this way stood without one.

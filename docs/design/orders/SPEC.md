@@ -65,7 +65,7 @@ undone.
 | draft | saved, not running; nothing queued | preview, then apply |
 | running | its URLs are in the frontier; the timer reads them inside the caps | pause, its stop rule, a stop code |
 | paused | its URLs stay queued and are skipped | resume |
-| done | its stop rule was met (records or days) | resume with a new stop rule |
+| done | its stop rule was met (records or days), and main has read every record it handed off | resume with a new stop rule |
 | stopped | a safety stop code on the order's sites or schema; waits for Alex | the code's own review |
 
 CLI, one verb per step, each with `--json`:

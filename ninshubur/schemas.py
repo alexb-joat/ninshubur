@@ -378,7 +378,8 @@ def order_schema(fields: dict[str, dict]) -> dict:
     """The schema of an order's records, from the order's fields as ``orders.parse`` checked them. The projection then
     keeps only these fields: a string is cut to its ``max`` (default 200, never above 500), a list to ``max_items`` items
     (default 10, never above 20) of at most ``max`` characters (default 100), and a record without a required field is
-    dropped. One record at the root (``max_items`` 1)."""
+    dropped. One record at the root (``max_items`` 1). A date may be of any year (``any_date``): ``plausible``, five years back to
+    three ahead, is about when a feed or a job board posts, and says nothing about an order's topic."""
     lim = ORDER_LIMITS
     out: dict[str, dict] = {}
     for name, spec in fields.items():
@@ -392,7 +393,7 @@ def order_schema(fields: dict[str, dict]) -> dict:
             out[name] = {"type": "enum", "values": list(spec.get("values") or [])}
         else:
             out[name] = {"type": t}
-    return {"max_items": 1, "required": [n for n, spec in fields.items() if spec.get("required")], "fields": out}
+    return {"max_items": 1, "any_date": True, "required": [n for n, spec in fields.items() if spec.get("required")], "fields": out}
 
 
 def register_order(order_id: str, fields: dict[str, dict]) -> str:
@@ -534,8 +535,8 @@ def _walk(obj: Any, path: str | None) -> Any:
 
 
 def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str, ...],
-            taint_findings: list[detectors.Finding], det: dict) -> tuple[Any, bool]:
-    """Return (clean_value, ok). ``ok`` False means a violation (value is dropped)."""
+            taint_findings: list[detectors.Finding], det: dict, any_date: bool = False) -> tuple[Any, bool]:
+    """Return (clean_value, ok). ``ok`` False means a violation (value is dropped). ``any_date`` takes a date of any year."""
     t = spec["type"]
     if value is None:
         return None, True
@@ -557,7 +558,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
         return clean, True
     if t in ("date", "datetime"):
         ts = parse_when(value)
-        if ts is None or not plausible(ts, now):
+        if ts is None or not (any_date or plausible(ts, now)):
             return None, False
         return ts, True
     if t == "int":
@@ -701,7 +702,8 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
             p.checked += 1
             spec = {**spec, "_name": name}
             before = len(taint)
-            clean, ok = _coerce(raw, spec, now, allowlisted_hosts=allowlisted_hosts, taint_findings=taint, det=det)
+            clean, ok = _coerce(raw, spec, now, allowlisted_hosts=allowlisted_hosts, taint_findings=taint, det=det,
+                                any_date=schema.get("any_date") is True)
             if live and shown < FIELD_EVENTS_MAX and (raw is not None or name in required):
                 shown += 1
                 where = _where(root, at, spec.get("path") or name)

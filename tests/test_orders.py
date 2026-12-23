@@ -674,6 +674,19 @@ def test_a_record_without_a_required_field_is_dropped_and_a_bad_value_is_not_coe
     assert "price" not in row and "starts" not in row
 
 
+def test_an_orders_date_may_be_of_any_year_and_an_adapters_schema_keeps_its_window(registered):
+    # five years back to three ahead is when a job board or a feed posts; an order may ask when something was built
+    def starts(text, schema):
+        rows = schemas.project({"name": "ok", "url": "https://learn.alder.example/ml", "starts": text}, schema, NOW).rows
+        return rows[0].get("starts")
+    s = schemas.get_schema(registered)
+    for text in ("1874-06-01", "2024-05-04", "2061-07-28"):
+        assert starts(text, s) == schemas.parse_when(text)
+    assert starts("someday", s) is None
+    assert not any("any_date" in v for k, v in schemas.SCHEMAS.items() if not k.startswith("order."))
+    assert starts("1874-06-01", {k: v for k, v in s.items() if k != "any_date"}) is None
+
+
 def test_an_order_cannot_register_over_an_adapters_schema_or_with_a_bad_id():
     before = dict(schemas.SCHEMAS)
     for bad in ("provider_model.v1", "../x", "Bad", "ab", "x" * 41, None):

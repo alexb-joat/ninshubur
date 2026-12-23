@@ -150,8 +150,9 @@ def _typed(kind: str, value):
 def typed_fields(order: Order, fields: dict) -> dict:
     """The record's fields with each value of a declared ``int``, ``float`` or ``bool`` field read strictly from its string
     (``"49.90"`` is 49.9, ``"true"`` is True); a value that does not read cleanly is left out of the record, never guessed or
-    rounded, so a required field it was fails the writer's check and the record is refused with its reason. Fields of any other
-    type are as they came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
+    rounded, so a required field it was fails the writer's check and the record is refused with its reason. A ``list_str`` field for
+    which the page gives one text is a list of that one text (schema.org writes a property with one value without a list). Fields of
+    any other type are as they came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
     out = {}
     for name, value in fields.items():
         kind = order.fields.get(name, {}).get("type")
@@ -159,6 +160,8 @@ def typed_fields(order: Order, fields: dict) -> dict:
             value = _typed(kind, value)
             if value is _NOT_TYPED:
                 continue
+        elif kind == "list_str" and isinstance(value, str):
+            value = [value]
         out[name] = value
     return out
 

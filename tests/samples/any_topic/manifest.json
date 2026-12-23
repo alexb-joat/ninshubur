@@ -1,0 +1,41 @@
+{
+ "note": "Invented pages on reserved .example hosts, for tests/test_order_any_topic.py (served by bench.Web).",
+ "hosts": {
+  "keepers.skerrin.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/lights/skerrin-point": {
+     "file": "skerrin-point.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/lights/gull-rock": {
+     "file": "gull-rock.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/lights/north-mole": {
+     "file": "north-mole.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "capes.varne.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  }
+ }
+}
