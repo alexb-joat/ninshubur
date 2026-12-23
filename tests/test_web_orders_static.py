@@ -91,6 +91,7 @@ def test_static_what_a_page_gives_is_added_to_the_form_and_an_older_try_is_not_s
     assert "add.addEventListener('click', () => { if (!as) addPath(type, p); });" in js and "f.map[row.name] = p.path;" in js
     assert "const same = t.sig === readSig(S.form);" in js and "!same ? sinceTry(t) : rows.length" in js
     assert "'not shown: a check flagged the text'" in js
+    assert js.index("'The order reads no type of data yet. '") < js.index("'The page tried does not carry '")   # no type picked is not a page without data
 
 def test_static_the_records_panel_says_how_full_each_field_is_before_the_rows():
     js = src("orders.js")

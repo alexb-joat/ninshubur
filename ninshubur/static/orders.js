@@ -597,7 +597,7 @@
       const add = h('button', { class: 'btn sm', type: 'button', 'data-path': p.path, 'aria-label': as ? p.path + ' is read as ' + as : 'Add ' + p.path + ' as the field ' + p.field, 'aria-disabled': as ? 'true' : null },
         as ? '✓ ' + as : 'Add');
       add.addEventListener('click', () => { if (!as) addPath(type, p); });
-      return h('tr', null, h('td', { class: 'w', 'data-label': 'Path and what it gives' }, h('div', null, h('span', { class: 'mono' }, p.path), h('span', { class: 'dim small' }, ' on ' + p.records + ' of ' + p.of + ', reads as ' + p.type)),
+      return h('tr', null, h('td', { class: 'w', 'data-label': '' }, h('div', null, h('span', { class: 'mono' }, p.path), h('span', { class: 'dim small' }, ' on ' + p.records + ' of ' + p.of + ', reads as ' + p.type)),
         p.withheld ? h('span', { class: 'dim' }, 'not shown: a check flagged the text') : p.values.slice(0, 3).join(' · ')),
         h('td', { class: 'n', 'data-label': '' }, add));
     });
@@ -649,7 +649,9 @@
     if (verdicts.length) {
       const now = split(S.form.types), sig = readSig(S.form), listed = (x) => x.types.some((n) => now.includes(n));
       const none = verdicts.filter((x) => !listed(x)), types = split(S.form.types).join(', ') || 'the listed';
-      if (none.length === verdicts.length) sum = h('div', { class: 'or-find warn' }, h('b', null, (verdicts.length === 1 ? 'The page tried does not carry ' : 'None of the ' + verdicts.length + ' pages tried carries ') + types + ' data. '),
+      if (!now.length && S.lastTry && Object.keys(S.lastTry.paths || {}).length) {
+        sum = h('div', { class: 'or-find' }, h('b', null, 'The order reads no type of data yet. '), 'Add the values you want from the list above; the first one sets the type.');
+      } else if (none.length === verdicts.length) sum = h('div', { class: 'or-find warn' }, h('b', null, (verdicts.length === 1 ? 'The page tried does not carry ' : 'None of the ' + verdicts.length + ' pages tried carries ') + types + ' data. '),
         'Until recipes exist (step 5), this order will likely find nothing on these sites. You can still apply it; its row will show the losses.');
       else sum = h('div', { class: 'or-find ok' }, h('b', null, (verdicts.length - none.length === verdicts.length ? 'Every page tried carries ' : (verdicts.length - none.length) + ' of ' + verdicts.length + ' pages tried carry ') + types + ' data. '), verdicts.filter((x) => listed(x) && x.sig === sig).map((x) => x.filled + ' of ' + x.total + ' fields filled').slice(0, 3).join(' · '));
     }
