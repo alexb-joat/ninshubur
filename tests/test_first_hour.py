@@ -1,0 +1,215 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""What a person meets in the first hour: a message names the real reason and the next step, a mistyped option is told
+apart from a crash, an installer asked for help installs nothing, and the docs name commands, tabs and numbers the code has."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ninshubur import score
+from ninshubur.__main__ import build_parser, main
+from ninshubur.config import DEFAULTS
+from tests.conftest import NOW, SAMPLES, write_config, write_profiles
+
+ROOT = Path(__file__).resolve().parents[1]
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+USAGE = (ROOT / "docs" / "USAGE.md").read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def cli(home, capsys, monkeypatch):
+    monkeypatch.chdir(home)  # config.yaml of the folder the tests run in must not be found
+    for k in ("NINSHUBUR_CONFIG", "NINSHUBUR_PROFILES"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)  # the replay samples' own week
+
+    def call(*args: str) -> tuple[int, str]:
+        try:
+            code = main(list(args))
+        except SystemExit as e:  # argparse: a mistyped option
+            code = e.code
+        out = capsys.readouterr()
+        return code, out.out + out.err
+
+    return call
+
+
+@pytest.fixture
+def ran(cli, home):
+    write_config(home)
+    write_profiles(home)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    return cli
+
+
+# --- suggest -----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("bad", ["soon", "", "h", "-5m", "0", "nan", "infh", "1h30m"])
+def test_a_plan_that_is_no_length_of_time_is_refused_in_one_line(cli, home, bad):
+    write_config(home)
+    code, out = cli("suggest", f"--plan={bad}")
+    assert code == 2 and "45m" in out and "2h" in out and "Traceback" not in out
+
+
+@pytest.mark.parametrize("text, minutes", [("45m", 45), ("45", 45), ("2h", 120), ("1.5h", 90), (" 30M ", 30)])
+def test_a_plan_takes_minutes_and_hours(text, minutes):
+    assert build_parser().parse_args(["suggest", "--plan", text]).plan == minutes
+
+
+@pytest.mark.parametrize("bad", ["0", "-1", "x"])
+def test_a_list_of_no_places_is_refused(cli, home, bad):
+    write_config(home)
+    code, out = cli("suggest", f"--top={bad}")
+    assert code == 2 and "1 or more" in out
+
+
+def test_before_any_run_suggest_says_what_to_do_first(cli, home):
+    write_config(home)
+    assert cli("suggest") == (0, "no suggestions yet; run `ninshubur run` first\n")
+
+
+def test_sources_waiting_for_admission_are_named_as_the_reason_there_is_nothing(cli, home):
+    write_config(home, admit=False)
+    code, out = cli("suggest")
+    assert code == 0 and "ninshubur sources test --all" in out and "then `ninshubur run`" in out
+
+
+def test_an_unknown_profile_is_refused_as_export_refuses_it(ran):
+    code, out = ran("suggest", "--profile", "nope")
+    assert code == 2 and out == "unknown profile 'nope'; known: agency-eu\n"
+    assert ran("suggest", "--profile", "nope", "--json")[0] == 2
+
+
+def test_an_empty_list_after_a_run_names_its_real_reason(ran):
+    code, out = ran("suggest", "--plan", "1m", "--kind", "conference_prospecting")
+    assert code == 0 and re.search(r"no suggestion fits in 1 min; the shortest takes \d+ min", out)
+    code, out = ran("suggest", "--kind", "nope")
+    assert code == 0 and re.search(r"no new suggestions of kind nope; \d+ new without that filter", out)
+    assert "ninshubur run" not in out
+
+
+def test_an_empty_held_list_does_not_ask_for_a_run(cli, home):
+    write_config(home)
+    assert cli("suggest", "--held") == (0, "no suggestions held\n")
+
+
+def test_a_queue_that_was_decided_says_so(ran, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    conn.execute("UPDATE suggestions SET status='dismissed'")
+    conn.commit()
+    conn.close()
+    code, out = ran("suggest")
+    assert code == 0 and re.search(r"no new suggestions; the others are: dismissed \d+", out)
+
+
+def test_a_run_that_matched_no_profile_points_to_the_profile_check(cli, home):
+    write_config(home)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    code, out = cli("suggest")
+    assert code == 0 and "ninshubur profiles check" in out and "run` first" not in out
+
+
+# --- nothing configured ------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("args", [("run",), ("sources", "list")])
+def test_an_empty_configuration_is_named(cli, args):
+    code, out = cli(*args)
+    assert code == 0 and "no sources configured" in out and "config.example.yaml" in out and "https://github.com/" in out
+    assert "nothing due" not in out
+
+
+@pytest.mark.parametrize("args", [("profiles",), ("profiles", "check")])
+def test_no_profiles_says_where_the_example_file_is(cli, args):
+    code, out = cli(*args)
+    assert code == 1 and "https://github.com/alexb-joat/ninshubur/blob/main/profiles.example.yaml" in out
+
+
+def test_an_unknown_source_is_named_without_stray_quotes(cli, home):
+    write_config(home)
+    assert cli("run", "--source", "nope") == (2, "unknown source 'nope'\n")
+
+
+def test_an_unknown_adapter_is_named_without_stray_quotes(cli, home):
+    write_config(home)
+    code, out = cli("sources", "add", "x", "--adapter", "nope", "--tier", "1", "--owner", "o", "--owner-url", "https://o.example/",
+                    "--terms-url", "https://o.example/t", "--licence", "l", "--rate-limit", "1/s", "--reviewed-by", "me")
+    assert code == 2 and out.startswith("unknown adapter 'nope'; known: ")
+
+
+# --- the installers ----------------------------------------------------------------------------------------------------
+@pytest.mark.skipif(not shutil.which("sh"), reason="needs a POSIX shell")
+@pytest.mark.parametrize("system", ["linux", "macos"])
+@pytest.mark.parametrize("args, code", [(["--help"], 0), (["-h"], 0), (["--remvoe"], 2), (["--remove", "now"], 2)])
+def test_an_installer_asked_for_help_or_mistyped_installs_and_removes_nothing(tmp_path, system, args, code):
+    """Run on a copy that has a venv, with stand-ins for the service managers: nothing of this machine is touched."""
+    repo, bin_, home = tmp_path / "repo", tmp_path / "bin", tmp_path / "home"
+    script = repo / "deploy" / system / "install.sh"
+    script.parent.mkdir(parents=True)
+    shutil.copy(ROOT / "deploy" / system / "install.sh", script)
+    home.mkdir()
+    bin_.mkdir()
+    python = repo / ".venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    for stub in (python, bin_ / "systemctl", bin_ / "launchctl"):
+        stub.write_text(f"#!/bin/sh\necho \"$0 $*\" >> '{tmp_path}/called'\n")
+        stub.chmod(0o755)
+    r = subprocess.run(["sh", str(script), *args], capture_output=True, text=True, timeout=10,
+                       env={"PATH": f"{bin_}{os.pathsep}{os.environ['PATH']}", "HOME": str(home)})
+    assert r.returncode == code, r.stderr
+    assert "[--remove]" in (r.stdout if code == 0 else r.stderr)
+    assert not list(home.iterdir()) and not (tmp_path / "called").exists()
+
+
+# --- the docs ----------------------------------------------------------------------------------------------------------
+def shell_lines(text: str) -> list[str]:
+    blocks = re.findall(r"```bash\n(.*?)```", text, re.S)
+    return [re.sub(r"\s+#.*$", "", x).strip() for b in blocks for x in b.splitlines() if x.strip()]
+
+
+@pytest.mark.parametrize("name, text", [("README", README[README.index("## Quick start"):README.index("## The page")]),
+                                        ("USAGE", USAGE[USAGE.index("## 1. Install"):USAGE.index("## 3. ")])])
+def test_the_first_steps_admit_every_source_before_the_first_run(name, text):
+    lines = shell_lines(text)
+    assert "python3 -m venv" in "\n".join(lines) and "git@" not in text, name
+    assert lines.index("ninshubur sources test --all") < lines.index("ninshubur run"), name
+    assert "event-sites" in text, f"{name} says why one example source is refused the first time"
+
+
+def test_every_command_the_docs_name_in_backticks_exists():
+    known = next(a for a in build_parser()._actions if a.dest == "cmd").choices
+    for rel, text in (("README.md", README), ("docs/USAGE.md", USAGE)):
+        named = set(re.findall(r"`ninshubur ([a-z][a-z-]*)", text)) | {
+            m.group(1) for x in shell_lines(text) if (m := re.match(r"ninshubur ([a-z][a-z-]*)", x))}
+        assert named and not named - set(known), rel
+
+
+def test_the_docs_name_every_tab_of_the_page():
+    html = (ROOT / "ninshubur" / "static" / "index.html").read_text(encoding="utf-8")
+    tabs = re.findall(r'<section class="[^"]*"[^>]* data-page="([a-z]+)"', html)
+    words = {4: "four", 5: "five", 6: "six", 7: "seven"}
+    tabs = ["overview", *tabs]  # the page itself: it has no section of its own
+    for rel, text in (("README.md", README), ("docs/USAGE.md", USAGE)):
+        line = text[text.index(f"The page has {words[len(tabs)]} tabs"):][:900]
+        for tab in tabs:
+            assert f"`#{tab}`" in line, f"{rel}: {tab}"
+
+
+def test_the_guides_numbers_are_the_codes():
+    assert f"| `timezone` | all displayed dates | {DEFAULTS['timezone']} |" in USAGE
+    assert f"times {score.PAGES_PER_RUN} (the pages a timer run may read" in USAGE
+
+
+def test_the_readme_says_bench_needs_the_clone():
+    quick = README[README.index("## Quick start"):README.index("## The page")]
+    assert "after 0.3.1" not in quick
+    assert "`bench` runs only from the clone" in quick
+
+
+def test_no_list_item_of_the_readme_starts_twice():
+    items = [x[:40] for x in README.splitlines() if x.startswith("- ")]
+    assert len(items) == len(set(items))

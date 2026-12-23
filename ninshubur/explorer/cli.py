@@ -551,7 +551,7 @@ def cmd_status(args, app) -> int:
         fr = Frontier(conn, app.policy, app.home, now=app.now)
         from .. import control
         note = read_stop(app.home) or control.read_stop(app.home)
-        print("state:    " + (_stopped_line(app) if note else "running (no STOP file)"))
+        print("state:    " + (_stopped_line(app) if note else "not stopped (no STOP file)"))
         why = _sandbox(app).unavailable()
         print("sandbox:  " + (f"unavailable: {why}" if why else "bwrap present (`explore check` proves the fences)"))
         used = ledger_sum(conn, "bytes", app.now() - 86400)  # the same rolling window the fetcher's budget uses
