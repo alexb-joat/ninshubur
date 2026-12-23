@@ -122,10 +122,10 @@ def load(home: Path) -> list[dict]:
     """The reconstructed beats on disk, oldest first. A line that is not whole, or not marked reconstructed, is skipped."""
     out: list[dict] = []
     try:
-        with open(path(home), encoding="utf-8") as f:
+        with open(path(home), "rb") as f:
             for line in f:
                 try:
-                    rec = json.loads(line)
+                    rec = json.loads(line.decode("utf-8"))
                 except ValueError:
                     continue
                 if heartbeat._valid(rec) and rec.get("reconstructed") is True:

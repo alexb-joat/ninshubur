@@ -190,12 +190,12 @@ def fetch_times(home: Path, since: float, until: float) -> list[float]:
     """When the lines of ``logs/fetch.jsonl`` that are not looks were written, in ``[since, until]``, oldest first."""
     out: list[float] = []
     try:
-        with open(Path(home) / "logs" / "fetch.jsonl", encoding="utf-8") as f:
+        with open(Path(home) / "logs" / "fetch.jsonl", "rb") as f:
             for line in f:
-                if '"look":true' in line:
+                if b'"look":true' in line:
                     continue
                 try:
-                    rec = json.loads(line)
+                    rec = json.loads(line.decode("utf-8"))
                     at = datetime.strptime(str(rec["ts"]), "%Y-%m-%dT%H:%M:%S%z").timestamp()
                 except (ValueError, KeyError, TypeError):
                     continue

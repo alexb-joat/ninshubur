@@ -414,8 +414,10 @@ def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, l
         if n := sum(1 for v in verdicts.values() if v == verdict):     # only when there are some: a summary is as it was
             summary[key] = n
     log = out / "build-summary.jsonl"
-    old_lines = log.read_text(encoding="utf-8") if log.exists() else ""
-    pages.write_private(log, old_lines + json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n")
+    old_lines = log.read_bytes() if log.exists() else b""     # as bytes: an earlier line that is not UTF-8 is kept as it is
+    if old_lines and not old_lines.endswith(b"\n"):
+        old_lines += b"\n"
+    pages.write_private(log, old_lines + (json.dumps(summary, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
     return summary
 
 

@@ -13,6 +13,20 @@ def now_iso(ts: float | None = None) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts if ts is not None else time.time()))
 
 
+def append_line(path: Path, line: str) -> None:
+    """Append ``line`` (ends in a newline) to a file (created 0600). A file whose last line was cut off (no newline) gets one
+    first, so the new line stands alone. Raises OSError."""
+    data = line.encode("utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)  # binary: Windows adds no \r
+    with os.fdopen(fd, "ab") as f:
+        size = os.fstat(fd).st_size
+        if size:
+            os.lseek(fd, size - 1, os.SEEK_SET)  # not os.pread, which Windows lacks; the append still lands at the end
+            if os.read(fd, 1) != b"\n":
+                data = b"\n" + data
+        f.write(data)
+
+
 class JsonlLog:
     def __init__(self, path: Path):
         self.path = Path(path)
@@ -23,24 +37,22 @@ class JsonlLog:
         line = json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n"
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-            with os.fdopen(fd, "a", encoding="utf-8") as f:
-                f.write(line)
+            append_line(self.path, line)
         except OSError:
             pass  # logging must never break a run
 
 
 def read_jsonl(path: Path, limit: int | None = None) -> list[dict]:
+    """The lines that read as JSON. A line that is cut off or is not UTF-8 text is skipped, not a failure."""
     out: list[dict] = []
     try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
+        with open(path, "rb") as f:
+            for raw in f:
                 try:
-                    out.append(json.loads(line))
-                except ValueError:
+                    line = raw.decode("utf-8").strip()
+                    if line:
+                        out.append(json.loads(line))
+                except ValueError:  # includes UnicodeDecodeError
                     continue
     except OSError:
         return []
