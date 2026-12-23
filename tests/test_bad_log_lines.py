@@ -36,3 +36,15 @@ def test_backfill_load_skips_a_line_that_is_not_utf8(tmp_path):
     p.parent.mkdir(parents=True)
     p.write_bytes(good % 10 + BAD + good % 20)
     assert [b["at"] for b in uptime_backfill.load(tmp_path)] == [10, 20]
+
+
+TORN = b'{"n":1}\n{"n":2,"cut'
+
+
+def test_the_run_log_keeps_the_record_after_a_torn_line(tmp_path):
+    p = tmp_path / "a.jsonl"
+    p.write_bytes(TORN)
+    logs.JsonlLog(p).write({"n": 3, "ts": "t"})
+    logs.JsonlLog(p).write({"n": 4, "ts": "t"})
+    assert [r["n"] for r in logs.read_jsonl(p)] == [1, 3, 4]
+    assert b"\n\n" not in p.read_bytes()
