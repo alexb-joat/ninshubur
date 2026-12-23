@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from ninshubur import heartbeat, logs, settings, uptime, uptime_backfill
+from ninshubur.gold import pages
 from tests.test_gold_build import app_and_fetcher, build, recs, routes_ok
 
 BAD = b'{"n":0,"x":"\xff\xfe"}\n'
@@ -75,3 +76,14 @@ def test_gold_build_adds_its_summary_after_a_bad_and_torn_line(home, tmp_path):
     build(f, recs(), out)
     assert (out / "build-summary.jsonl").read_bytes().startswith(old + b"\n")
     assert "hosts" in logs.read_jsonl(out / "build-summary.jsonl")[-1]
+
+
+def test_forget_reads_past_a_pairs_line_that_is_not_utf8_and_keeps_its_bytes(tmp_path):
+    good = b'{"n": %d, "v": %d}\n'
+    one, two = good % (1, pages.PAIRS_VERSION), good % (2, pages.PAIRS_VERSION)
+    bad = b'{"v": %d, "x": "\xff\xfe"}\n' % pages.PAIRS_VERSION
+    (tmp_path / pages.PAIRS).write_bytes(one + bad + two)
+    lines, bad_at = pages._pairs_of(tmp_path)
+    assert [x["n"] for x in lines if isinstance(x, dict)] == [1, 2] and bad_at == [2]
+    pages._write_lines(tmp_path, lines)
+    assert (tmp_path / pages.PAIRS).read_bytes() == one + bad + two

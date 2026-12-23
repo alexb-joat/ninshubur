@@ -334,7 +334,7 @@ def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
     lines. None when the file can't be read at all (a page is then judged by its own file, and no line is changed)."""
     path = Path(run) / PAIRS
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")    # a byte that is not UTF-8 spoils its line only
     except FileNotFoundError:
         return [], []
     except (OSError, ValueError):
@@ -345,6 +345,7 @@ def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
         if not line.strip():
             continue
         try:
+            line.encode("utf-8")    # fails on a line that was not UTF-8; it is bad, and is written back byte for byte
             d = json.loads(line)
         except ValueError:
             d = None
@@ -358,9 +359,10 @@ def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
 
 def _write_lines(run: Path, lines: list[dict | str]) -> None:
     """Write back what ``_pairs_of`` read: pair lines as ``write_pairs`` writes them, any other line as it was."""
-    write_private(Path(run) / PAIRS, "".join(
+    text = "".join(
         (json.dumps({k: v for k, v in x.items() if k not in _DROPPED_KEYS}, ensure_ascii=False, sort_keys=True)
-         if isinstance(x, dict) else x) + "\n" for x in lines))
+         if isinstance(x, dict) else x) + "\n" for x in lines)
+    write_private(Path(run) / PAIRS, text.encode("utf-8", "surrogateescape"))
 
 
 def _since(fetched_at: str | None) -> float | None:
