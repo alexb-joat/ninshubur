@@ -617,6 +617,29 @@ def running_since(home: Path, order: Order) -> float | None:
     return since
 
 
+def ran_stretches(home: Path) -> dict[str, list[tuple[float, float]]]:
+    """Order id -> the finished stretches in which the order was running, each from its start to its end, read from the audit log
+    alone: from a line that set it running to the next line of that order that did not. A stretch whose start or end has no
+    readable time is left out, and so is one with no end in the log (still running, or its file was changed by hand). A line a
+    ``failed`` line withdraws changed nothing. ``stopped`` (a safety code) drops every stretch before it. The log's times are whole
+    seconds, cut and not rounded, so the end of a stretch is never later than the change that ended it."""
+    out: dict[str, list[tuple[float, float]]] = {}
+    began: dict[str, float | None] = {}   # the orders running at this point of the log
+    for r in history(read_audit(home))[0]:
+        oid, state, at = r.get("order"), r.get("state"), _ts(r.get("ts"))
+        if not isinstance(oid, str):
+            continue
+        if state == "running":
+            began.setdefault(oid, at)
+            continue
+        start = began.pop(oid, None)
+        if state == "stopped":
+            out.pop(oid, None)
+        elif start is not None and at is not None:
+            out.setdefault(oid, []).append((start, at))
+    return out
+
+
 def stop_met(order: Order, home: Path, now: float) -> str | None:
     """Which of the order's stop rules is met now (a plain line), or None. Records are counted from the hand-off files the explorer
     still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too."""
@@ -884,7 +907,7 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
     Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
     service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
     (``running_unmet``), and the next command a person runs writes it. An order with a record main has not read yet stays running until
-    it has: main takes records only of a running order (G57), so ``done`` written first lost the very records that met the rule."""
+    it has: main takes no record of an order that is done (G57), so ``done`` written first lost the very records that met the rule."""
     out: list[tuple[Order, str, Outcome]] = []
     for listed in load_running(home):
         try:
@@ -908,7 +931,7 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
            "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
-           "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
+           "ran_stretches", "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "unread_by_main", "with_state"]
 
 
