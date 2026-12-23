@@ -90,3 +90,13 @@ def test_yield_refuses_an_absurd_number_of_days(cli, days):
     cli("explore", "offer", "https://ex.org/a")
     code, out = cli("explore", "yield", "--days", days)
     assert code == 2 and "--days" in out
+
+
+@pytest.mark.parametrize("note", ["[" * 4096, '{"by": "alex", "at": 1e300, "reason": "r"}', '{"by": "alex", "at": NaN, "reason": "r"}'])
+def test_any_stop_file_stops_and_can_be_shown_and_resumed(cli, home, note):
+    (home / "explorer").mkdir(exist_ok=True)
+    (home / "explorer" / "STOP").write_text(note)
+    code, out = cli("explore", "run")
+    assert code == 2 and "explore resume" in out
+    assert cli("explore", "status")[0] == 0
+    assert cli("explore", "resume")[0] == 0 and not (home / "explorer" / "STOP").exists()
