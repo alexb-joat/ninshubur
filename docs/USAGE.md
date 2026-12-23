@@ -824,6 +824,32 @@ many rows have a value, and why the others have none.
 
 The counts are from the last read of each page, so after a change to the order they are right once its pages have been read again.
 
+## 6j. Asking whether an order's rows are right
+
+Only the person who asked, with the page open, can say whether a row is what they wanted and whether its values are right.
+
+```
+ninshubur order sheet used-looms --out looms-check.csv     # 20 rows, each site giving its share; the same --seed draws the same rows
+ninshubur order score used-looms looms-check.csv           # what their answers say
+```
+
+The sheet opens in any spreadsheet. Each row has the page it was read on under "look here" (and the page of a field that came from another
+one), the order's fields, and three empty columns: is it what you asked for (yes or no), the names of the columns that are wrong or that
+are empty though the page gives the value, and a note. `order sheet` prints a note to send with it. The answers come back as, for example:
+
+```
+20 of 20 rows answered; the order has 143 rows now
+  what was asked for        18 of 20  90% [70–97]
+  nothing wrong or missing  15 of 18  83% [61–94], of the rows that fit
+in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn
+columns with errors, in the rows that fit
+  price  wrong in 1 of 14; empty in 2 of 4 though the page gives it
+```
+
+Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
+table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
+anything or changes the order's records.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then
