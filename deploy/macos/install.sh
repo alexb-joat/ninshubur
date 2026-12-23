@@ -8,12 +8,18 @@ HOME_DIR="${NINSHUBUR_HOME:-$HOME/.ninshubur}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PY="$ROOT/.venv/bin/python"
 
-if [ "${1:-}" = "--remove" ]; then
-  launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
-  rm -f "$PLIST"
-  echo "removed $PLIST"
-  exit 0
-fi
+usage="usage: $0 [--remove]   (no argument installs and starts the daemon)"
+[ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
+case "${1:-}" in
+  --remove)
+    launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+    rm -f "$PLIST"
+    echo "removed $PLIST"
+    exit 0 ;;
+  -h | --help) echo "$usage"; exit 0 ;;
+  "") ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
 
 [ -x "$PY" ] || { echo "no venv at $ROOT/.venv; create it and pip install -e . first" >&2; exit 1; }
 mkdir -p "$HOME/Library/LaunchAgents" "$HOME_DIR"
