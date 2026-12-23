@@ -48,6 +48,98 @@
      "type": "text/html; charset=utf-8"
     }
    }
+  },
+  "looms.carrow.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/floor": {
+     "file": "floor.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/small": {
+     "file": "small.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/floor/hollin-8": {
+     "file": "hollin-8.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "yard.tolland.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "huts.brannoch.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/huts/low-pass": {
+     "file": "low-pass.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/huts/gannet": {
+     "file": "gannet.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/huts/corrie": {
+     "file": "corrie.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/huts/birks": {
+     "file": "birks.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "sheets.ardley.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/drawer/coast": {
+     "file": "coast.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/drawer/hills": {
+     "file": "hills.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/drawer/towns": {
+     "file": "towns.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/by-printer": {
+     "file": "by-printer.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
   }
  }
 }

@@ -14,6 +14,7 @@ import yaml
 
 from ninshubur import orders, web, webstate
 from ninshubur.explorer import frontier, store
+from ninshubur.logs import JsonlLog
 from tests.conftest import NOW
 from tests.test_orders import COURSES
 from tests.test_ordertry import Rig
@@ -132,6 +133,19 @@ def test_web_order_next_run_is_the_last_explorer_beat_plus_its_hourly_period(pag
 
 
 # --- one order: trace, losses, records -------------------------------------------------------------------------------------------
+def test_web_order_trace_says_why_a_page_gave_less_and_only_for_its_last_read(page, home):
+    put(home, COURSES.replace("id: courses-ml", "id: courses-ml\nstate: running"))
+    a, b = "https://learn.alder.example/a", "https://learn.alder.example/b"
+    seed_frontier(home, [(u, "learn.alder.example", "fetched", NOW - 9000, NOW - 100, "ok", "courses-ml") for u in (a, b)])
+    log = JsonlLog(home / "explorer" / "logs" / "explorer.jsonl")
+    for url, at, oid in ((a, NOW - 99, "courses-ml"), (b, NOW - 5000, "courses-ml"), (b, NOW - 99, "other-order")):
+        log.write({"event": "order_page", "url": url, "order": oid, "refused": {"no usable url, which the order requires": 2},
+                   "left_out": {"price: not a plain float": 1}, "at": at})
+    whys = sorted(x["why"] for x in get(page, "/api/order?id=courses-ml")[1]["trace"]["steps"])
+    # the line of b is from an earlier read than its last, which refused nothing
+    assert whys == [[], ["2 records refused: no usable url, which the order requires", "price left out of 1 record: not a plain float"]]
+
+
 def test_web_order_page_has_trace_losses_with_intervals_and_no_url(page, home):
     put(home, COURSES.replace("id: courses-ml", "id: courses-ml\nstate: running"))
     rows = [(f"https://learn.alder.example/p{i}", "learn.alder.example", "fetched", NOW - 3600, NOW - 3000 + i,
@@ -150,6 +164,7 @@ def test_web_order_page_has_trace_losses_with_intervals_and_no_url(page, home):
     (cause,) = loss["causes"]
     assert cause["cause"] == "no_structured_data" and cause["pages"] == 15 and cause["share"] == 0.5 and cause["lo"] < 0.5 < cause["hi"]
     assert "https://" not in json.dumps(got["trace"]) and "/p1" not in json.dumps(got["trace"])
+    assert all(x["why"] == [] for x in steps)
     row = got["row"]
     assert row["top_loss"]["cause"] == "no_structured_data" and row["progress"]["records_of"] == 200
 

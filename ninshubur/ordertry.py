@@ -132,8 +132,8 @@ class FieldRead:
     required: bool
     value: str | int | float | bool | list[str] | None   # None: not on this page; an int, float or bool field as the explorer reads it
     problem: str = ""               # why the hand-off would refuse this value (its reason code), "" when it would take it
-    left_out: bool = False          # the page gives something and the explorer leaves the field out of the record (``typed_fields``)
-    left_why: str = ""              # why, in words: several values for a field that holds one, or a text that is not a plain number or bool
+    left_out: bool = False          # the page gives something and the explorer leaves the field out of the record (``read_fields``)
+    left_why: str = ""              # why, in words (``reach.orders._why_not``), or a link the URL rules refuse
 
 
 @dataclass
@@ -289,34 +289,27 @@ def _structured(order) -> dict:
     return s if isinstance(s, dict) else {}
 
 
-def _left_why(kind: str, value) -> str:
-    """Why ``typed_fields`` left ``value`` out of a field of this type."""
-    if isinstance(value, list):
-        return ("the page gives several values and this field holds one" if len(value) > 1
-                else "the page gives a list and this field holds one value")
-    return f"not a plain {kind}"
-
-
 def _field_reads(order, rec: dict) -> RecordRead:
-    """Each field as the explorer would hand it off: read by ``typed_fields`` first, as the cycle does before its writer (an int,
-    float or bool strictly, several values for a field that holds one left out), then the hand-off's own check of the value
-    against its field, so the verdict is the run's."""
+    """Each field as the explorer would hand it off: read by ``read_fields`` first, as the cycle does before its writer (an int, float,
+    bool or date strictly, several values for a field that holds one left out), then the hand-off's own check of the value against its
+    field, so the verdict is the run's. An empty text is a link the URL policy refused (``sandbox._clean_mapped``)."""
     from .explorer.handoff import _order_field
-    from .explorer.reach.orders import typed_fields
-    typed = typed_fields(order, rec)
+    from .explorer.reach.orders import read_fields
+    typed, why = read_fields(order, {k: v for k, v in rec.items() if v != ""})
     reads, keep = [], True
     for name, spec in order.fields.items():
         v = rec.get(name)
         blank = v is None or (isinstance(v, str) and not v.strip())
         req = bool(spec.get("required"))
-        left_out = not blank and name not in typed
+        if v == "":
+            why[name] = "a link the URL rules refuse"
+        left_out = name in why
         if not blank and not left_out:
             v = typed[name]
         problem = "" if blank or left_out else _order_field(v, spec)
         if (req and (blank or left_out)) or problem:
             keep = False
-        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem, left_out,
-                               _left_why(spec["type"], v) if left_out else ""))
+        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem, left_out, why.get(name, "")))
     return RecordRead(reads, keep)
 
 
@@ -460,12 +453,12 @@ def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime
             if r.record_count:
                 out.append(f"record {i}: " + ("would be handed off" if rec.handed_off else "would not be handed off"))
             for f in rec.fields:
-                if f.value is None:
+                if f.value is None and not f.left_out:
                     word = NOT_ON_PAGE + (" (required)" if f.required else "")
                 else:
-                    word = _value(f.value) + (f"   (the hand-off would refuse it: {f.problem})" if f.problem else "")
+                    word = ("" if f.value is None else _value(f.value)) + (f"   (the hand-off would refuse it: {f.problem})" if f.problem else "")
                     if f.left_out:
-                        word += f"   (left out: {f.left_why}" + (", required)" if f.required else ")")
+                        word += f"{'' if f.value is None else '   '}(left out: {f.left_why}" + (", required)" if f.required else ")")
                 out.append(f"  {f.name:<{width}}  {word}")
         if r.types_other:
             out.append("other structured types on this page: " + ", ".join(f"{k} x{v}" for k, v in sorted(r.types_other.items()))

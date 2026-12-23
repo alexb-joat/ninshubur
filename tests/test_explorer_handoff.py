@@ -542,6 +542,33 @@ def test_an_order_record_is_stored_held_tier3_through_the_orders_schema(env, hom
     assert json.loads(items(conn)[0]["attrs"])["fields"]["price"] == 5.0
 
 
+def test_a_field_another_page_gave_stays_until_that_page_is_read_without_it(env, home, running):
+    writer, read, conn = env
+    lst, own = "https://learn.alder.example/courses", "https://learn.alder.example/ml"
+
+    def seen(page, *names, taint=(), **kw):
+        fields = {k: v for k, v in ofields(**kw).items() if k in ("name", "url", *names)}
+        assert writer.order_record(running, fields, site="learn.alder.example", page=page, stage="trial", taint=taint)
+        read()
+        [it] = items(conn)
+        return json.loads(it["attrs"])["fields"]
+    assert set(seen(own, "price", "seats", price=5.0)) == {"name", "url", "price", "seats"}
+    got = seen(lst, "open")                                            # the list names the course and says it is open
+    assert got["price"] == 5.0 and got["seats"] == 30 and got["open"] is True
+    assert seen(lst, "open", "price", price=6.0)["price"] == 6.0       # both give a price: the latest one's
+    got = seen(own, "price", price=7.0)                                # its own page no longer says the seats
+    assert "seats" not in got and got["price"] == 7.0 and got["open"] is True
+    seen(own, "price", taint=("prompt_injection",))
+    assert set(seen(lst, "open")) == {"name", "url", "open"}           # nothing is kept from a record a detector flagged
+
+
+def test_a_list_that_links_with_a_tracking_parameter_names_the_same_record(running):
+    ids = {handoff.order_record_id(running, ofields(url=u), "learn.alder.example") for u in (
+        "https://learn.alder.example/ml", "https://learn.alder.example/ml?utm_source=list", "https://learn.alder.example/ml#top")}
+    assert len(ids) == 1
+    assert handoff.order_record_id(running, ofields(url="https://learn.alder.example/ml?id=2"), "learn.alder.example") not in ids
+
+
 def test_version_1_lines_and_version_2_lines_in_one_file_are_each_read_their_own_way(env, home, running):
     writer, read, conn = env
     writer.write([rec("PyDay")])
