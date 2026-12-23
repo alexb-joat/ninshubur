@@ -446,9 +446,18 @@ def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
     """Page URL -> when a read of it last had a record refused or a field left out, and why, as plain lines: the ``order_page`` lines of
     the explorer's log (its last 8 MB). Their words are the code's and the order's own field names."""
     from .explorer import tripwire
-    tail = tripwire._tail(tripwire.log_path(home))
+    path = tripwire.log_path(home)
+    raw, start = b"", 0
+    try:  # read here and not by the tripwire's own reader, which needs os.pread: Windows has none, and this page runs there
+        if path.is_file() and not path.is_symlink():
+            with path.open("rb") as f:
+                start = max(0, f.seek(0, 2) - tripwire.TAIL_BYTES)
+                f.seek(start)
+                raw = f.read(tripwire.TAIL_BYTES)
+    except OSError:
+        pass
     out: dict[str, tuple[float, list[str]]] = {}
-    for e in tripwire._events(*tail) if isinstance(tail, tuple) else ():
+    for e in tripwire._events(raw, start):
         if e.get("event") != "order_page" or e.get("order") != order_id or not isinstance(e.get("url"), str):
             continue
         lines = []

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,22 @@ def test_web_order_trace_says_why_a_page_gave_less_and_only_for_its_last_read(pa
     whys = sorted(x["why"] for x in get(page, "/api/order?id=courses-ml")[1]["trace"]["steps"])
     # the line of b is from an earlier read than its last, which refused nothing
     assert whys == [[], ["2 records refused: no usable url, which the order requires", "price left out of 1 record: not a plain float"]]
+
+
+def test_web_order_trace_is_there_on_a_system_without_pread_and_with_something_odd_in_place_of_the_log(page, home, monkeypatch):
+    """Windows has no os.pread (GitHub's runners, 23 Dec): the page of an order whose explorer log exists answered 500."""
+    put(home, COURSES.replace("id: courses-ml", "id: courses-ml\nstate: running"))
+    a = "https://learn.alder.example/a"
+    seed_frontier(home, [(a, "learn.alder.example", "fetched", NOW - 9000, NOW - 100, "ok", "courses-ml")])
+    path = home / "explorer" / "logs" / "explorer.jsonl"
+    JsonlLog(path).write({"event": "order_page", "url": a, "order": "courses-ml", "refused": {}, "left_out": {"price: not a plain float": 1}, "at": NOW - 99})
+    monkeypatch.delattr(os, "pread", raising=False)
+    status, got = get(page, "/api/order?id=courses-ml")
+    assert status == 200 and [x["why"] for x in got["trace"]["steps"]] == [["price left out of 1 record: not a plain float"]]
+    path.unlink()
+    path.mkdir()  # not a file: no reasons, and still a page
+    status, got = get(page, "/api/order?id=courses-ml")
+    assert status == 200 and [x["why"] for x in got["trace"]["steps"]] == [[]]
 
 
 def test_web_order_page_has_trace_losses_with_intervals_and_no_url(page, home):
