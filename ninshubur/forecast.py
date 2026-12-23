@@ -238,7 +238,7 @@ def lines(f: Forecast) -> list[str]:
 class Usage:
     """What an order has used and found so far, from stored data."""
     pages_today: int
-    records: int                  # record lines in the hand-off files the explorer still keeps
+    records: int                  # different records in the hand-off files the explorer still keeps
     records_today: int
     last_record: float | None
 
@@ -248,7 +248,7 @@ class Usage:
 
 
 def usage(order: Order, home: Path, now: float) -> Usage:
-    """Pages the explorer read for the order since 00:00 UTC, and its records (total kept, today, the latest ``found_at``)."""
+    """Pages the explorer read for the order since 00:00 UTC, and its different records (all kept, today's, the latest ``found_at``)."""
     day = now - now % DAY
     conn = _open(home)
     try:
@@ -258,8 +258,9 @@ def usage(order: Order, home: Path, now: float) -> Usage:
         if conn is not None:
             conn.close()
     recs = orders.record_lines(home, order.id)
-    times = [float(r["found_at"]) for r in recs if isinstance(r.get("found_at"), (int, float))]
-    return Usage(pages, len(recs), sum(1 for t in times if t >= day), max(times) if times else None)
+    timed = [r for r in recs if isinstance(r.get("found_at"), (int, float))]
+    return Usage(pages, orders.different(recs), orders.different([r for r in timed if r["found_at"] >= day]),
+                 max((float(r["found_at"]) for r in timed), default=None))
 
 
 __all__ = ["Forecast", "Limit", "MIN_PAGES", "Usage", "forecast", "lines", "page_sizes", "runs_per_day", "site_rungs", "sites_of", "usage"]

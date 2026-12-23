@@ -823,6 +823,12 @@ stay together from the page to the file:
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.
 
+**When an order stops.** *Stop at records* counts different records, the rows you will see in the table: a record on two pages of a site,
+or read again, counts once. The Orders list counts the same way. Two records are the same when their site and the values of their
+required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
+slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
+hold whatever the count says.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then

@@ -507,7 +507,7 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
 
 
 def _order_progress(order, home: Path, now: float) -> dict | None:
-    """How far a running order is along its stop rule: records since its current stretch began, and the day of the stretch."""
+    """How far a running order is along its stop rule: different records since its current stretch began, and the day of the stretch."""
     from . import orders
     stop = order.much.get("stop")
     since = orders.running_since(home, order)
@@ -515,7 +515,7 @@ def _order_progress(order, home: Path, now: float) -> dict | None:
         return None
     out: dict[str, Any] = {"since": since}
     if "records" in stop:
-        out["records"] = sum(1 for r in orders.record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        out["records"] = orders.records_since(home, order, since)
         out["records_of"] = stop["records"]
     if "days" in stop:
         out["day"] = int((now - since) // 86400) + 1

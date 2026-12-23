@@ -35,7 +35,7 @@ how:
 much:
   pages_per_day: 40           # inside the explorer's caps, never above them
   budget_share: 0.20          # of budgets.daily_bytes (50 MB today)
-  stop: {records: 200, days: 30}   # whichever comes first; both optional
+  stop: {records: 200, days: 30}   # different records, or days: whichever comes first; both optional
   look_again: 7d              # how often a page that gave records is read again
 ```
 
@@ -69,7 +69,7 @@ undone.
 | draft | saved, not running; nothing queued | preview, then apply |
 | running | its URLs are in the frontier; the timer reads them inside the caps | pause, its stop rule, a stop code |
 | paused | its URLs stay queued and are skipped | resume |
-| done | its stop rule was met (records or days), and main has read every record it handed off | resume with a new stop rule |
+| done | its stop rule was met (different records, or days), and main has read every record it handed off | resume with a new stop rule |
 | stopped | a safety stop code on the order's sites or schema; waits for Alex | the code's own review |
 
 CLI, one verb per step, each with `--json`:

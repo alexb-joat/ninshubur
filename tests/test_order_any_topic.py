@@ -433,6 +433,43 @@ def test_survey_sheets_with_dates_in_many_forms_go_to_twenty_rows_and_their_csv(
 
 
 @needs_bwrap
+def test_stop_at_records_counts_the_rows_of_the_table_and_not_the_times_a_record_was_handed_off(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(SHEETS["id"]))
+    m.start({**SHEETS, "much": {**MUCH, "stop": {"records": 17}}})   # three sheets stand on two pages each: 23 hand-offs give 20 rows
+    for _ in range(3 * 24):
+        m.hour()
+        if orders.load(m.home, SHEETS["id"]).state == "done":
+            break
+    lines = orders.record_lines(m.home, SHEETS["id"])
+    rows = m.get(f"/api/order/results?id={SHEETS['id']}")["table"]["total"]
+    note = next(r["note"] for r in reversed(orders.read_audit(m.home)) if r.get("state") == "done")
+    assert len(lines) > rows >= 17 and note == f"stop rule met, records: {rows} of 17"
+
+
+@needs_bwrap
+def test_an_order_that_never_finds_its_number_of_records_still_ends_by_its_days_inside_its_pages_a_day(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(SHEETS["id"]))
+    m.start({**SHEETS, "much": {**MUCH, "pages_per_day": 2, "stop": {"records": 21, "days": 4}}})   # the site has 20 sheets, handed off 23 times
+    pages = m.web.manifest["hosts"]["sheets.ardley.example"]["paths"]                # not robots.txt, nor the one address asked to see its 404
+    began, days = m.clock.now(), {}
+    while orders.load(m.home, SHEETS["id"]).state == "running" and m.clock.now() < began + 8 * 86400:
+        day, before = int(m.clock.now() // 86400), len(m.web.requests)
+        m.hour()
+        days[day] = days.get(day, 0) + sum(path in pages for _, path in m.web.requests[before:])
+        shown = m.get(f"/api/order?id={SHEETS['id']}")["row"]
+    assert max(days.values()) == 2 and sum(days.values()) == 5                      # the quota held every day, and every page was read
+    assert len(orders.record_lines(m.home, SHEETS["id"])) == 23
+    assert m.get(f"/api/order/results?id={SHEETS['id']}")["table"]["total"] == 20
+    note = next(r["note"] for r in reversed(orders.read_audit(m.home)) if r.get("state") == "done")
+    assert note == "stop rule met, days: it has run 4 days" and m.clock.now() < began + 4 * 86400 + 2 * HOUR, (note, shown["progress"])
+    asked = len(m.web.requests)
+    m.hour()
+    assert len(m.web.requests) == asked                                              # done: nothing more is asked of the site
+
+
+@needs_bwrap
 def test_the_trace_says_which_records_were_refused_and_which_fields_were_left_out_and_why(machine, request):
     m = machine
     request.addfinalizer(lambda: unregister_order(LOOMS["id"]))

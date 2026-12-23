@@ -590,6 +590,18 @@ def record_lines(home: Path, order_id: str) -> list[dict]:
     return out
 
 
+def different(lines: list[dict]) -> int:
+    """How many different records the hand-off lines hold. A line's ``id`` is its record's (``handoff.order_record_id``: the order, the
+    site and the values of the required fields), and main keeps one row an id, so a record on two pages of a site, or read again, is one.
+    A line without an id (none is written) counts by itself."""
+    return len({r["id"] if isinstance(r.get("id"), str) else n for n, r in enumerate(lines)})
+
+
+def records_since(home: Path, order: Order, since: float) -> int:
+    """The different records handed off for the order since ``since``: what its stop rule counts and the page shows beside it."""
+    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since])
+
+
 def _ts(text: Any) -> float | None:
     try:
         return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%S%z").timestamp()
@@ -648,8 +660,9 @@ def ran_stretches(home: Path) -> dict[str, list[tuple[float, float]]]:
 
 
 def stop_met(order: Order, home: Path, now: float) -> str | None:
-    """Which of the order's stop rules is met now (a plain line), or None. Records are counted from the hand-off files the explorer
-    still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too."""
+    """Which of the order's stop rules is met now (a plain line), or None. Different records are counted (``different``), from the hand-off
+    files the explorer still keeps (14 days) since the order's current stretch of running began; days are counted from that moment too.
+    The rule only ever ends an order: its pages a day, its share of the bytes and every site's own limits hold whatever it counts."""
     stop = order.much.get("stop")
     since = running_since(home, order)
     if not stop or since is None:
@@ -657,7 +670,7 @@ def stop_met(order: Order, home: Path, now: float) -> str | None:
     if "days" in stop and now - since >= stop["days"] * 86400.0:
         return f"days: it has run {stop['days']} days"
     if "records" in stop:
-        n = sum(1 for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        n = records_since(home, order, since)
         if n >= stop["records"]:
             return f"records: {n} of {stop['records']}"
     return None
@@ -938,7 +951,8 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
            "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
-           "ran_stretches", "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
+           "different", "ran_stretches", "read_audit", "read_file", "record_lines", "records_since", "register", "render",
+           "running_since", "running_unmet", "skeleton", "stop_met",
            "undo", "unread_by_main", "with_state"]
 
 
