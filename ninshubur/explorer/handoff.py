@@ -291,6 +291,10 @@ def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
         r = json.loads(raw)
     except (ValueError, RecursionError):
         return None, "not_json"
+    try:  # an escaped lone surrogate is valid JSON and can't be stored: refused here, or it would stop every later read
+        json.dumps(r, ensure_ascii=False).encode()
+    except (ValueError, RecursionError):
+        return None, "bad_field"
     if isinstance(r, dict) and type(r.get("v")) is int and r["v"] == ORDER_VERSION:
         return _check_order_line(r, orders)
     if not isinstance(r, dict) or set(r) - OPTIONAL_KEYS != KEYS:

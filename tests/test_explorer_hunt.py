@@ -12,8 +12,10 @@ from ninshubur.__main__ import main
 from ninshubur.config import load_config
 from ninshubur.db import connect
 from ninshubur.explorer import handoff, traps
+from ninshubur.explorer.cli import run_exit
+from ninshubur.explorer.cycle import NO_BUDGET, CycleReport
 from ninshubur.policy import check_url
-from tests.conftest import NOW, write_config
+from tests.conftest import NOW, write_config, write_profiles
 
 BAD = "\ud800"  # a lone surrogate: valid in a JSON escape, not encodable as UTF-8
 
@@ -26,11 +28,17 @@ def line(**kw) -> bytes:
 
 
 @pytest.fixture
-def cli(home, capsys):
-    write_config(home)
+def cli(home, capsys, monkeypatch):
+    async def refuse(self, *a, **k):
+        raise AssertionError("a CLI test tried to fetch")
+    monkeypatch.setattr("ninshubur.explorer.gate.ExplorerGate.fetch", refuse)
+    monkeypatch.setattr("ninshubur.explorer.gate.ExplorerGate.probe_soft404", refuse)
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home, admit=False)
+    write_profiles(home)
 
     def run(*argv):
-        code = main(["--home", str(home), *argv])
+        code = main(list(argv))
         out = capsys.readouterr()
         return code, out.out + out.err
     return run
@@ -52,3 +60,15 @@ def test_the_readers_line_check_answers_any_value():
         for value in values:
             got, why = handoff.check_line(line(**{key: value}))
             assert (got is None) == bool(why), (key, value)
+
+
+@pytest.mark.parametrize("bad", [{"id": "a" + BAD}, {"name": "n" + BAD}, {"url": "https://one.example/" + BAD},
+                                 {"place": BAD}, {"page": "https://one.example/" + BAD}, {"taint": [BAD]}, {"published": BAD}])
+def test_a_line_with_unencodable_text_is_refused_and_the_next_one_is_read(home, policy, bad):
+    write_config(home)
+    conn = connect(home)
+    d = handoff.out_dir(home)
+    d.mkdir(parents=True)
+    (d / "2026-11-19.jsonl").write_bytes(line(**bad) + b"\n" + line(id="b", name="Good one") + b"\n")
+    rep = handoff.read_inbox(conn, policy, load_config(home, policy=policy), home, now=lambda: NOW)
+    assert rep.bad == 1 and rep.stored == 1
