@@ -35,6 +35,7 @@ import json
 import math
 import re
 import sys
+from collections.abc import Callable
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
@@ -136,11 +137,13 @@ def _venue(v) -> str:
     return _clip(out, RECORD_CAPS["place"])
 
 
-def _place(v) -> str:
+def _place(v, find: Callable[[str], dict | None]) -> str:
     """Where it is: the first real place, or "online" when the only place given is a virtual one. A hybrid event lists both, often
-    the virtual one first."""
+    the virtual one first. A location that only points to a node of the page (``{"@id": ...}``) is read there, through ``find``."""
     virtual = False
     for x in v if isinstance(v, list) else [v]:
+        if isinstance(x, dict) and isinstance(x.get("@id"), str) and x.keys() <= {"@id", "@type"}:
+            x = find(x["@id"]) or x
         if isinstance(x, dict) and "VirtualLocation" in _types(x):
             virtual = True
         elif venue := _venue(x):
@@ -148,20 +151,20 @@ def _place(v) -> str:
     return "online" if virtual else ""
 
 
-def _record(obj: dict, base: str) -> dict | None:
+def _record(obj: dict, base: str, find: Callable[[str], dict | None]) -> dict | None:
     types = _types(obj)
     if "JobPosting" in types:
         kind, name = "hiring", _name(obj.get("title")) or _name(obj.get("name"))
         org = obj.get("hiringOrganization")
         org = "" if _is_person(org) else (_clip(org, RECORD_CAPS["org"]) if isinstance(org, str) else _name(org, RECORD_CAPS["org"]))
         start, end = _clip(obj.get("datePosted"), RECORD_CAPS["start"]), _clip(obj.get("validThrough"), RECORD_CAPS["end"])
-        place = "remote" if _clip(obj.get("jobLocationType"), 40).upper() == "TELECOMMUTE" else _place(obj.get("jobLocation"))
+        place = "remote" if _clip(obj.get("jobLocationType"), 40).upper() == "TELECOMMUTE" else _place(obj.get("jobLocation"), find)
     elif any(t.endswith("Event") for t in types) or types & _EXTRA_EVENT_TYPES:
         kind, name = "event", _name(obj.get("name"))
         org = obj.get("organizer")
         org = _name(org, RECORD_CAPS["org"]) if isinstance(org, (dict, list)) else ""  # a bare string may be a person's name: dropped
         start, end = _clip(obj.get("startDate"), RECORD_CAPS["start"]), _clip(obj.get("endDate"), RECORD_CAPS["end"])
-        place = _place(obj.get("location"))
+        place = _place(obj.get("location"), find)
     else:
         return None
     if not name:
@@ -201,11 +204,30 @@ def _load(raw: str):
         return None
 
 
+def _places_by_id(blobs: list) -> dict[str, dict]:
+    """The page's nodes that say where something is, by their ``@id``, the first of each. None is a Person or inside one."""
+    out: dict[str, dict] = {}
+    for blob in blobs:
+        for obj in _walk(blob, ordered=True):
+            i = obj.get("@id")
+            if isinstance(i, str) and (obj.get("name") or obj.get("address") or "VirtualLocation" in _types(obj)):
+                out.setdefault(i, obj)
+    return out
+
+
 def records(blobs: list, base: str) -> list[dict]:
     out: list[dict] = []
+    by_id: dict[str, dict] | None = None
+
+    def find(ref: str) -> dict | None:
+        nonlocal by_id
+        if by_id is None:  # once a page, and only for a page with such a pointer
+            by_id = _places_by_id(blobs)
+        return by_id.get(ref)
+
     for blob in blobs:
         for obj in _walk(blob):
-            r = _record(obj, base)
+            r = _record(obj, base, find)
             if r and r not in out:
                 out.append(r)
                 if len(out) >= MAX_RECORDS:

@@ -194,6 +194,7 @@ class InboxReport:
     lines: int = 0
     stored: int = 0
     updated: int = 0
+    copies: int = 0  # events main already holds from another page or site: read, not stored again
     tainted: int = 0
     dropped_taint: int = 0
     bad: int = 0
@@ -394,6 +395,18 @@ class Inbox:
                         out.append((e.name, None))
         return sorted(out, key=lambda x: x[0])
 
+    def _is_copy(self, item: Item) -> bool:
+        """Whether ``item`` is an event main already holds under another id, found on another page or site: the same address, name
+        and start. The first one stays as it is. One without a date is not judged, and a flagged item never keeps a clean one out."""
+        at = next((d.at for d in item.dates if d.kind == "event_start"), None)
+        if item.kind != "event" or at is None:
+            return False
+        if one(self.conn, "SELECT 1 AS x FROM items WHERE uid=?", (item.uid,)) is not None:
+            return False  # the same record read again: an update
+        return one(self.conn, """SELECT 1 AS x FROM items i JOIN item_dates d ON d.item_id=i.id AND d.kind='event_start' AND d.at=?
+                                 WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
+                   (at, SOURCE.name, item.url, item.title)) is not None
+
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
         rep = InboxReport(enabled=cfg.get("explorer", "read_inbox", default=True) is not False)
@@ -498,6 +511,10 @@ class Inbox:
                         rep.dropped_taint += 1
                         continue
                     codes = tuple(dict.fromkeys([*r["taint"], *detectors.codes(findings)]))
+                item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
+                if self._is_copy(item):
+                    rep.copies += 1
+                    continue
                 rep.tainted += int(bool(codes))
                 if dry_run:
                     n_stored += 1
@@ -506,7 +523,6 @@ class Inbox:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)
                     source_ready = True
-                item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
                 created = ing._store_item(item, SOURCE, float(r["found_at"]), held=True)
                 rep.stored += int(created)
                 rep.updated += int(not created)
@@ -522,7 +538,7 @@ class Inbox:
                 self.offsets[name] = start + cut
         if rep.lines and not dry_run:  # once per batch the explorer handed off, not per tick: what main took and what it refused
             self.log.write({"event": "explorer_inbox", "files": rep.files, "lines": rep.lines, "stored": rep.stored,
-                            "updated": rep.updated, "tainted": rep.tainted, "bad": rep.bad,
+                            "updated": rep.updated, "copies": rep.copies, "tainted": rep.tainted, "bad": rep.bad,
                             "dropped_taint": rep.dropped_taint, "reasons": rep.reasons})
         return rep
 
