@@ -7,7 +7,8 @@ One page is fetched in memory through the explorer's own fetcher (``fetch.Fetche
 public address, the byte caps, the transport detectors and the daily byte budget. The body goes to the parser sandbox with the
 order's ``how`` block, the way the cycle asks for it (``cycle._parse``), and the answer is checked and taint-scanned like any
 page's (``sandbox.read_page``). What comes out is each field of the order with the value the page gives, or "not on this page"; the
-other schema.org types the page carries; the bytes; and what each gate said.
+other schema.org types the page carries; for each type, the paths an order could read there with the values the explorer would read
+(``read_paths``: an order's "read from" is picked, not guessed); the bytes; and what each gate said.
 
 Limits (``docs/guardrails.md``, G59):
 
@@ -47,6 +48,16 @@ LOG_SOURCE = "order-try"      # the fetch-log source of a try is "order-try:<hos
 MAX_TYPES = 20                # distinct types a page is asked to list
 MAX_COUNT = 10_000
 MAX_SHOWN = 3                 # records of the page shown in full
+MAX_PATHS = 40                # paths listed for one type
+MAX_PARTS = 6                 # parts of a listed path (``orders.MAX_PATH_PARTS``; a test keeps the two equal)
+VALUES_KEPT = 5               # different values kept for a path: its type is offered only when each of them reads as it
+VALUE_SHOWN = 120             # characters of a listed value (a link is kept whole)
+LINK_LEN = 2048
+PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")   # ``orders.PATH_PART``, which the sandbox can't import (the same test)
+NOT_LISTED = frozenset({"@type", "@context", "@graph"})
+# Properties schema.org gives for a person or their contact details: their plain texts are not listed, as an order reads no person fields.
+PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "director", "editor", "email", "employee",
+                      "faxNumber", "founder", "illustrator", "instructor", "member", "organizer", "performer", "reviewedBy", "telephone", "translator"})
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
 INSIDE = "/opt/ninshubur"     # where the sandbox mounts the package (``sandbox.INSIDE``)
 BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
@@ -85,13 +96,75 @@ def seen_types(body: bytes, content_type: str) -> dict[str, int]:
     return out
 
 
+def _paths_of(obj: dict) -> list[tuple[str, ...]]:
+    """The paths of one object that may hold a value, the nearest first: a property by its name, one of an object inside it after a dot.
+    A list of objects is followed as an order's path is (``extract._step``). Nothing inside a Person is entered."""
+    from .explorer import extract as x
+    out: list[tuple[str, ...]] = []
+    queue: list[tuple[tuple[str, ...], object]] = [((), obj)]
+    while queue and len(out) < 4 * MAX_PATHS:
+        at, cur = queue.pop(0)
+        inside = [o for o in (cur[:x.MAPPED_CAPS["scan"]] if isinstance(cur, list) else [cur]) if isinstance(o, dict) and not x._is_person(o)]
+        for name in dict.fromkeys(k for o in inside for k in o):
+            if name in NOT_LISTED or not PATH_PART.match(name):
+                continue
+            v = x._step(cur, name)
+            objects = [o for o in (v if isinstance(v, list) else [v]) if isinstance(o, dict) and "@value" not in o]
+            if objects and len(at) + 1 < MAX_PARTS:
+                queue.append(((*at, name), v))
+            if not (name in PERSONAL or len(objects) == 1 and not isinstance(v, list)):   # one object is read by a property of its own
+                out.append((*at, name))
+    return out
+
+
+def seen_paths(body: bytes, content_type: str, base: str, types: list[str]) -> dict[str, list]:
+    """For each of ``types``: how many of its objects the page has, and ``[path, values, objects that have it, a list?, longest text,
+    most items]`` for each path (at most ``MAX_PATHS``). A value is read by ``extract._read``, the reader of an order's map, so what is
+    listed is what an order would get. Runs in the sandbox."""
+    from .explorer import extract as x
+    if "json" in content_type.lower():
+        return {}
+    doc = x.parse_html(body, keep_attrs=x.KEEP)
+    blobs = [b for b in (None if x._too_deep(raw) else x._load(raw) for raw in doc.ld_blocks) if b is not None]
+    out: dict[str, list] = {}
+    for kind in types:
+        want = frozenset({kind})
+        objects = [o for b in blobs for o in x._walk(b, ordered=True) if x._types(o) & want]
+        objects = [*objects[:x.MAX_RECORDS], *x._microdata_objects(doc, want)][:x.MAX_RECORDS] if kind != "Person" else []
+        found: dict[tuple[str, ...], list] = {}
+        for obj in objects:
+            for segs in _paths_of(obj):
+                if segs not in found and len(found) >= MAX_PATHS:
+                    continue
+                v = x._read(obj, {"v": segs}, base).get("v")
+                if v is None:
+                    continue
+                e = found.setdefault(segs, [[], 0, False, 0, 0])
+                e[1] += 1
+                e[2] = e[2] or isinstance(v, list)
+                items = v if isinstance(v, list) else [v]
+                e[3], e[4] = max(e[3], *map(len, items)), max(e[4], len(items))
+                cap = LINK_LEN if segs[-1] in x._URL_PROPS else VALUE_SHOWN
+                e[0].extend(t for t in dict.fromkeys(i[:cap].strip() for i in items) if t not in e[0])
+                del e[0][VALUES_KEPT:]
+        if found:
+            nearest = sorted(found, key=len)   # stable: a page's own order inside each depth
+            out[kind] = [len(objects), [[".".join(p), *found[p]] for p in nearest]]
+    return out
+
+
 def sandbox_main() -> None:
-    """Entry point inside the sandbox: one JSON header line (``content_type``, ``max_bytes``), then the body; one JSON object out."""
+    """Entry point inside the sandbox: one JSON header line (``content_type``, ``max_bytes``; with ``base`` and ``types``, the paths of
+    those types are asked for instead of the page's types), then the body; one JSON object out."""
     raw = sys.stdin.buffer
-    header = json.loads(raw.readline(4096))
+    header = json.loads(raw.readline(8192))
     body = raw.read(int(header["max_bytes"]) + 1)
     if len(body) > int(header["max_bytes"]):
         raise SystemExit("body over max_bytes")
+    if "base" in header:
+        paths = seen_paths(body, str(header["content_type"]), str(header["base"]), [str(t) for t in header["types"][:MAX_TYPES]])
+        sys.stdout.buffer.write(json.dumps({"paths": paths}).encode())
+        return
     sys.stdout.buffer.write(json.dumps({"types": seen_types(body, str(header["content_type"]))}).encode())
 
 
@@ -115,6 +188,98 @@ def read_types(sandbox, body: bytes, content_type: str) -> dict[str, int]:
         if TYPE_NAME.match(name) and name != "Person" and not detectors.scan_text(name):
             out[name] = n
     return out
+
+
+@dataclass
+class PathRead:
+    """One path a page gives for a type, as an order's "read from" would name it."""
+    path: str
+    values: list[str]               # different ones, at most VALUES_KEPT; empty when the texts were withheld
+    records: int                    # on how many of the page's objects of the type
+    of: int
+    type: str                       # the narrowest field type that reads every one of ``values``, by the explorer's own reading
+    field: str                      # a name for the field
+    withheld: bool = False          # a detector flagged a value, or the URL policy refuses a link: no value is shown
+    max: int | None = None          # the field size that holds the longest text seen, when the default would leave it out
+    max_items: int | None = None    # the same for the longest list
+
+
+def _type_for(path: str, values: list[str], is_list: bool) -> str:
+    """The field type that reads every value as the explorer reads it (``reach.orders``), or ``str``. A price is a ``float`` even when the
+    ones seen are whole."""
+    from .explorer.extract import _URL_PROPS
+    from .explorer.reach.orders import _NOT_TYPED, _dated, _typed
+    last = path.split(".")[-1]
+    if is_list:
+        return "list_str"
+    if last in _URL_PROPS:
+        return "url"
+    for kind in ("bool", "int", "float"):
+        if values and all(_typed(kind, v) is not _NOT_TYPED for v in values):
+            return "float" if kind == "int" and last.lower().endswith("price") else kind
+    if values and all(_dated("date", v) is not _NOT_TYPED for v in values):
+        return "datetime" if all(":" in v and _dated("datetime", v) == v for v in values) else "date"
+    return "str"
+
+
+def _field_for(path: str, taken: set[str]) -> str:
+    """A field name for a path: its last part (the part before it for a ``name`` or a ``value``: ``width.value`` is a width), in the letters a
+    field name may have; with the part before it, then a number, when another path has that name."""
+    parts = [re.sub(r"[^a-z0-9]+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", p).lower()).strip("_") for p in path.split(".")]
+    if len(parts) > 1 and parts[-1] in ("name", "value"):
+        parts.pop()
+    base = parts[-1]
+    if base in taken and len(parts) > 1:
+        base = f"{parts[-2]}_{base}"
+    base = (base if base[:1].isalpha() else f"f_{base}".rstrip("_"))[:28].rstrip("_")
+    name, n = base, 2
+    while name in taken:
+        name, n = f"{base}_{n}", n + 1
+    taken.add(name)
+    return name
+
+
+def read_paths(sandbox, body: bytes, content_type: str, base: str, types) -> dict[str, list[PathRead]]:
+    """What ``seen_paths`` found for ``types``, asked of the sandbox and checked again here: a path an order may name, a short list of
+    short texts, counts that agree. A value goes through the cleaning of an order's own values (``sandbox``: a link by the URL policy); a
+    path with a text that a detector flags, or a link the policy refuses, is listed without its values."""
+    from . import detectors
+    from .explorer.extract import _URL_PROPS, MAX_RECORDS
+    from .explorer.sandbox import SandboxError, record_url
+    from .schemas import ORDER_LIMITS, sanitize_str
+    types = [t for t in types if TYPE_NAME.match(t) and t != "Person"][:MAX_TYPES]
+    head = json.dumps({"content_type": content_type[:200], "max_bytes": len(body), "base": base[:LINK_LEN], "types": types}).encode()
+    try:
+        o = json.loads(sandbox.run(BOOT, head + b"\n" + body))
+        answer = {t: (of, [(*e,) for e in found]) for t, (of, found) in o["paths"].items()} if set(o) == {"paths"} else None
+    except (ValueError, RecursionError, KeyError, TypeError, AttributeError):
+        answer = None
+    if answer is None or not set(answer) <= set(types) or any(len(e) != 6 for _, found in answer.values() for e in found):
+        raise SandboxError("parser_output_invalid", "the paths answer has the wrong shape")
+    out: dict[str, list[PathRead]] = {}
+    for kind, (of, found) in answer.items():
+        if type(of) is not int or not 0 < of <= MAX_RECORDS or len(found) > MAX_PATHS:
+            raise SandboxError("parser_output_invalid", "the paths answer has a count or a list of the wrong size")
+        taken: set[str] = set()
+        out[kind] = []
+        for path, values, n, is_list, longest, most in found:
+            if (not isinstance(path, str) or not isinstance(values, list) or len(values) > VALUES_KEPT or type(n) is not int or not 0 < n <= of
+                    or type(is_list) is not bool or type(longest) is not int or type(most) is not int or longest < 0 or most < 0
+                    or not all(isinstance(v, str) and len(v) <= LINK_LEN for v in values)):
+                raise SandboxError("parser_output_invalid", "the paths answer has a path of the wrong kind")
+            parts = path.split(".")
+            if len(parts) > MAX_PARTS or not all(PATH_PART.match(p) for p in parts) or detectors.scan_text(path):
+                continue   # not a path an order may name
+            link = parts[-1] in _URL_PROPS
+            shown = [record_url(sanitize_str(v, LINK_LEN) or "") if link else sanitize_str(v, VALUE_SHOWN) or "" for v in values]
+            bad = not all(shown) or any(detectors.scan_text(v) for v in values)
+            ftype = _type_for(path, shown, is_list)
+            size, room = {"str": (ORDER_LIMITS["str_default"], ORDER_LIMITS["str_max"]),
+                          "list_str": (ORDER_LIMITS["item_default"], ORDER_LIMITS["item_max"])}.get(ftype, (longest, None))
+            out[kind].append(PathRead(path, [] if bad else shown, n, of, ftype, _field_for(path, taken), bad,
+                                      room if longest > size else None,
+                                      ORDER_LIMITS["list_max"] if is_list and most > ORDER_LIMITS["list_default"] else None))
+    return {k: v for k, v in out.items() if v}
 
 
 # -- what a try says -----------------------------------------------------------------------------------------------------
@@ -157,6 +322,7 @@ class TryResult:
     records: list[RecordRead] = field(default_factory=list)   # the first MAX_SHOWN
     types_listed: dict[str, int] = field(default_factory=dict)   # in the order's own list, with how many objects
     types_other: dict[str, int] = field(default_factory=dict)
+    paths: dict[str, list[PathRead]] = field(default_factory=dict)   # type -> what an order could read there; the order's own types first
     gates: list[Gate] = field(default_factory=list)
     taint: str | None = None
     taint_codes: list[str] = field(default_factory=list)
@@ -415,6 +581,11 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
     wanted = {_bare(x) for x in _structured(order).get("types", [])}
     res.types_listed = {k: v for k, v in types.items() if k in wanted}
     res.types_other = {k: v for k, v in types.items() if k not in wanted}
+    if page.taint != "high" and types:
+        try:
+            res.paths = read_paths(sandbox, out.body, out.content_type, res.final_url, [*res.types_listed, *res.types_other])
+        except SandboxError as e:   # the record above it stands: only the list of paths is missing
+            res.notes.append(f"what else this page gives could not be listed ({e.code})")
     res.record_count = len(page.mapped)
     res.records = [_field_reads(order, r) for r in page.mapped[:MAX_SHOWN]]
     if not page.mapped:
@@ -427,6 +598,22 @@ def _value(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
     return " | ".join(v) if isinstance(v, list) else str(v)
+
+
+def _path_lines(r: TryResult) -> list[str]:
+    """What the page gives for the order's types (for the type with most paths when it has none of them), and how to read one."""
+    kinds = [t for t in r.types_listed if t in r.paths] or sorted(r.paths, key=lambda t: -len(r.paths[t]))[:1]
+    out = []
+    for t in kinds:
+        found = r.paths[t]
+        width = max(len(p.path) for p in found)
+        out.append(f"what this page gives for {t} ({found[0].of} on the page): path, on how many, field type, values")
+        for p in found:
+            shown = "(withheld: a check flagged the text)" if p.withheld else " · ".join(" ".join(v.split())[:40] for v in p.values[:3])
+            out.append(f"  {p.path:<{width}}  {f'{p.records} of {p.of}':<8}  {p.type:<8}  {shown}")
+    if kinds:
+        out.append("  to read one: name its type and its path in the order's how.structured, and declare the field")
+    return out
 
 
 def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime(t))) -> list[str]:
@@ -467,6 +654,7 @@ def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime
             out.append("no other structured type on this page")
         else:
             out.append("no structured type on this page")
+        out += _path_lines(r)
     out += [f"note: {n}" for n in r.notes]
     out.append("gates")
     out += [f"  {g.name:<11} {g.verdict:<11} {g.detail}".rstrip() for g in r.gates]

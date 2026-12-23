@@ -27,7 +27,7 @@
     view: 'list', id: '', detail: null, detailError: '', loadingOne: false,
     form: null, isNew: false, hash: '', savedBody: '', idTouched: false, open: { what: true, where: true, how: false, much: false },
     preview: null, previewing: false, previewSeq: 0,
-    tries: [], tryUrl: '', trying: false, lastTry: null, tryError: '',
+    tries: [], tryUrl: '', trying: false, lastTry: null, tryError: '', pathType: '',
     toast: null,
   };
   const els = {};
@@ -538,18 +538,79 @@
     const url = S.tryUrl.trim();
     if (!url || S.trying) return;
     S.trying = true; S.tryError = '';
+    const sig = readSig(S.form);
     drawTry();
     const res = await X.post('/api/order/try', { order: toBody(S.form), url, confirm: true });
     S.trying = false;
     if (!res.ok) { S.tryError = res.body.error || 'The try failed.'; }
     else {
-      S.lastTry = res.body;
+      S.lastTry = { ...res.body, sig };
       const filled = res.body.records && res.body.records[0] ? res.body.records[0].fields.filter((x) => x.value !== null && x.value !== undefined && !x.left_out).length : 0;
       const total = res.body.records && res.body.records[0] ? res.body.records[0].fields.length : 0;
-      S.tries = S.tries.filter((t) => t.url !== url).concat({ url, host: res.body.host, verdict: res.body.verdict, listed: Object.keys(res.body.types_listed || {}).length > 0, filled, total });
+      S.tries = S.tries.filter((t) => t.url !== url).concat({ url, host: res.body.host, verdict: res.body.verdict, sig, filled, total,
+        types: Object.keys(res.body.types_listed || {}).concat(Object.keys(res.body.types_other || {})) });
     }
     drawTry();
     if (S.open.how) { drawEdit(); }
+  }
+  /* What the page gives for a type: each path an order could read, with its values. "Add" puts it in the form: the field that has no path
+     yet when one has that name, else a new field; the type goes into How. */
+  function usedAs(type, p) {
+    if (!split(S.form.types).includes(type)) return '';
+    const hit = Object.entries(S.form.map).find(([name, path]) => String(path).trim() === p.path && S.form.fields.some((r) => r.name.trim() === name));
+    return hit ? hit[0] : '';
+  }
+  function addPath(type, p) {
+    const f = S.form;
+    let row = f.fields.find((r) => r.name.trim() === p.field && !String(f.map[p.field] || '').trim());
+    if (!row) {
+      if (f.fields.length >= 30) return;
+      let name = p.field;
+      for (let n = 2; f.fields.some((r) => r.name.trim() === name); n++) name = p.field + '_' + n;
+      row = { name, required: false, values: '' };
+      f.fields.push(row);
+    }
+    Object.assign(row, { type: p.type, max: p.max ? String(p.max) : '', max_items: p.max_items ? String(p.max_items) : '' });
+    f.map[row.name] = p.path;
+    if (!split(f.types).includes(type)) f.types = split(f.types).concat(type).join(', ');
+    S.open.what = true;
+    drawEdit();
+    edited();
+    const b = [...els.try.querySelectorAll('[data-path]')].find((e) => e.dataset.path === p.path);
+    if (b) b.focus();
+  }
+  /* What decides how a page is read: a try answers for the form as it was then. */
+  const readSig = (f) => { const b = toBody(f); return JSON.stringify([b.fields, b.how.structured || null]); };
+  function sinceTry(t) {
+    const types = split(S.form.types), has = new Set(types.flatMap((n) => ((t.paths || {})[n] || []).map((p) => p.path)));
+    const names = S.form.fields.map((r) => r.name.trim()).filter(Boolean), none = names.filter((n) => !has.has(String(S.form.map[n] || '').trim()));
+    return h('p', { class: 'or-since' }, 'The order changed since this page was read. The page has a value for ', h('b', null, (names.length - none.length) + ' of ' + names.length + ' fields'),
+      none.length ? '; it has none for ' + none.join(', ') : '', '.', t.next_try_at ? ' Try it again after ' + P.hhmm(t.next_try_at) + ' to see the whole record.' : '');
+  }
+  function pathsBox(t) {
+    const all = t.paths || {}, names = Object.keys(all);
+    if (!names.length) return null;
+    const listed = names.filter((n) => split(S.form.types).includes(n));
+    const type = names.includes(S.pathType) ? S.pathType : listed[0] || names.slice().sort((a, b) => all[b].length - all[a].length)[0];
+    const rows = all[type].map((p) => {
+      const as = usedAs(type, p);
+      const add = h('button', { class: 'btn sm', type: 'button', 'data-path': p.path, 'aria-label': as ? p.path + ' is read as ' + as : 'Add ' + p.path + ' as the field ' + p.field, 'aria-disabled': as ? 'true' : null },
+        as ? '✓ ' + as : 'Add');
+      add.addEventListener('click', () => { if (!as) addPath(type, p); });
+      return h('tr', null, h('td', { class: 'w', 'data-label': 'Path and what it gives' }, h('div', null, h('span', { class: 'mono' }, p.path), h('span', { class: 'dim small' }, ' on ' + p.records + ' of ' + p.of + ', reads as ' + p.type)),
+        p.withheld ? h('span', { class: 'dim' }, 'not shown: a check flagged the text') : p.values.slice(0, 3).join(' · ')),
+        h('td', { class: 'n', 'data-label': '' }, add));
+    });
+    return h('section', { class: 'or-paths', 'aria-labelledby': 'or-paths-h' },
+      h('h3', { class: 'or-h3', id: 'or-paths-h' }, 'What this page gives · ' + plural(rows.length, 'path', 'paths')),
+      names.length > 1 ? h('div', { class: 'or-chips', role: 'group', 'aria-label': 'Type of data' }, names.map((n) => {
+        const b = h('button', { class: 'or-chip', type: 'button', 'aria-pressed': String(n === type) }, n + ' ' + all[n][0].of);
+        b.addEventListener('click', () => { S.pathType = n; drawTry(); const c = [...els.try.querySelectorAll('.or-paths .or-chip')].find((e) => e.getAttribute('aria-pressed') === 'true'); if (c) c.focus(); });
+        return b;
+      })) : null,
+      h('div', { class: 'tscroll or-scroll', tabindex: 0, role: 'region', 'aria-label': 'What this page gives for ' + type + ', scrolls' }, X.stack(h('table', { class: 't stack or-try' },
+        h('thead', null, h('tr', null, h('th', null, 'Path and what it gives'), h('th', null, ''))), h('tbody', null, rows)))),
+      h('p', { class: 'dim small' }, 'Add makes a field that reads this path; its name, type and "required" can be changed in What.'));
   }
   const FAIL = { refused: 'Refused', failed: 'Failed' };
   function drawTry() {
@@ -573,22 +634,24 @@
         h('td', { class: 'w', 'data-label': 'This page gives' }, f.left_out ? h('span', { class: 'dim' }, 'left out · ' + f.left_why + (f.required ? ' · required, so the record would be refused' : ''))
           : f.value === null || f.value === undefined ? h('span', { class: 'dim' }, 'not on this page') : Array.isArray(f.value) ? f.value.join(' | ') : typeof f.value === 'boolean' ? String(f.value) : String(f.value),
           f.problem ? h('div', { class: 'or-warn small' }, st('warn', 'would be refused: ' + f.problem)) : null))) : [];
+      const same = t.sig === readSig(S.form);
       const gates = (t.gates || []).map((g) => g.name + ' ' + g.verdict).join(' · ');
       result = h('div', null,
-        h('p', { class: 'dim small' }, st('ok', 'Read'), ' ', h('span', { class: 'mono' }, t.host), ' · ' + plural(t.record_count || 0, 'record', 'records') + ' of the listed types' + ((t.record_count || 0) > 1 ? ', the first is shown' : '')),
-        rows.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack or-try' }, h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'This page gives'))), h('tbody', null, rows)))) : null,
-        Object.keys(t.types_other || {}).length ? h('p', { class: 'dim small' }, 'Also on this page: ', Object.keys(t.types_other).map((k) => h('span', { class: 'or-chip static' }, k)), ' use one in How as a type.') : null,
-        (t.notes || []).map((n) => h('p', { class: 'dim small' }, n)),
+        h('p', { class: 'dim small' }, st('ok', 'Read'), ' ', h('span', { class: 'mono' }, t.host), same ? ' · ' + plural(t.record_count || 0, 'record', 'records') + ' of the listed types' + ((t.record_count || 0) > 1 ? ', the first is shown' : '') : null),
+        !same ? sinceTry(t) : rows.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack or-try' }, h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'This page gives'))), h('tbody', null, rows)))) : null,
+        !same || Object.keys(t.paths || {}).length ? null : Object.keys(t.types_other || {}).length ? h('p', { class: 'dim small' }, 'Also on this page: ', Object.keys(t.types_other).map((k) => h('span', { class: 'or-chip static' }, k)), ' use one in How as a type.') : null,
+        same ? (t.notes || []).map((n) => h('p', { class: 'dim small' }, n)) : null,
+        pathsBox(t),
         h('p', { class: 'dim small' }, plural(t.bytes || 0, 'byte', 'bytes') + ' counted in today\'s budget' + (t.budget_limit ? ' (' + P.mb(t.budget_used || 0) + ' of ' + P.mb(t.budget_limit) + ')' : '') + ' · ' + gates + ' · nothing stored'));
     }
     const verdicts = S.tries.filter((x) => x.verdict === 'read');
     let sum = null;
     if (verdicts.length) {
-      const none = verdicts.filter((x) => !x.listed), types = split(S.form.types).join(', ') || 'the listed';
+      const now = split(S.form.types), sig = readSig(S.form), listed = (x) => x.types.some((n) => now.includes(n));
+      const none = verdicts.filter((x) => !listed(x)), types = split(S.form.types).join(', ') || 'the listed';
       if (none.length === verdicts.length) sum = h('div', { class: 'or-find warn' }, h('b', null, (verdicts.length === 1 ? 'The page tried does not carry ' : 'None of the ' + verdicts.length + ' pages tried carries ') + types + ' data. '),
         'Until recipes exist (step 5), this order will likely find nothing on these sites. You can still apply it; its row will show the losses.');
-      else sum = h('div', { class: 'or-find ok' }, h('b', null, (verdicts.length - none.length === verdicts.length ? 'Every page tried carries ' : (verdicts.length - none.length) + ' of ' + verdicts.length + ' pages tried carry ') + types + ' data'
-        + (verdicts.length - none.length === verdicts.length ? '; ' : '. ')), verdicts.filter((x) => x.listed).map((x) => x.filled + ' of ' + x.total + ' fields filled').slice(0, 3).join(' · '));
+      else sum = h('div', { class: 'or-find ok' }, h('b', null, (verdicts.length - none.length === verdicts.length ? 'Every page tried carries ' : (verdicts.length - none.length) + ' of ' + verdicts.length + ' pages tried carry ') + types + ' data. '), verdicts.filter((x) => listed(x) && x.sig === sig).map((x) => x.filled + ' of ' + x.total + ' fields filled').slice(0, 3).join(' · '));
     }
     put(els.try, h('div', { class: 'or-tryrow' }, url, btn), result || h('p', { class: 'empty' }, 'Paste one page of a site you named. Each field shows the value that page gives, or "not on this page". The value is shown here and never stored.'), sum);
   }

@@ -560,6 +560,8 @@ def _try_view(res: dict, order: orders.Order) -> dict:
     out["records"] = [{"handed_off": r["handed_off"],
                        "fields": [{**f, "value": text(f["value"], kinds.get(f["name"])), "problem": clean(f.get("problem", ""), 120)} for f in r["fields"]]}
                       for r in res.get("records", [])]
+    out["paths"] = {clean(t, 40): [{**p, "values": [webstate._link_text(v) if p["type"] == "url" else clean(v, 120) for v in p["values"]]} for p in found]
+                    for t, found in res.get("paths", {}).items()}
     return out
 
 

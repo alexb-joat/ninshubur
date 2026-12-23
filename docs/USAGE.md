@@ -798,6 +798,18 @@ is read exactly as without recipes. The switch changes only with `ninshubur orde
 Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
 when you edit other keys there.
 
+## 6h. Fields for an order, from one page
+
+An order's "read from" is the name a site gives a value in its structured data, such as `offers.price`. You don't need to know those
+names: on the Orders page, give a title, a question and a site, put the address of one page that shows a thing you want under **Try on a
+page**, and press the button. **What this page gives** lists each path with up to three of its values, on how many of the page's records it
+is, and the type that reads every value seen. **Add** makes a field of it (or fills the field of that name that has no path yet) and puts
+the type of data into How. Change the field's name, type or "required" in What.
+
+`ninshubur order try ID URL` prints the same list. A host can be tried once every 10 minutes, so pick all the fields you need from one
+try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
+differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then
