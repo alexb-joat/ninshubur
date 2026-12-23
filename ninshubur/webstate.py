@@ -442,9 +442,29 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
     return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
 
 
+def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
+    """Page URL -> when a read of it last had a record refused or a field left out, and why, as plain lines: the ``order_page`` lines of
+    the explorer's log (its last 8 MB). Their words are the code's and the order's own field names."""
+    from .explorer import tripwire
+    tail = tripwire._tail(tripwire.log_path(home))
+    out: dict[str, tuple[float, list[str]]] = {}
+    for e in tripwire._events(*tail) if isinstance(tail, tuple) else ():
+        if e.get("event") != "order_page" or e.get("order") != order_id or not isinstance(e.get("url"), str):
+            continue
+        lines = []
+        for key in ("refused", "left_out"):
+            for why, n in (e[key].items() if isinstance(e.get(key), dict) else ()):
+                records = f"{n} record" + ("" if n == 1 else "s")
+                name, _, rest = str(why).partition(": ")
+                lines.append(clean(f"{records} refused: {why}" if key == "refused" else f"{name} left out of {records}: {rest}", 200))
+        out[e["url"]] = float(e["at"]), lines
+    return out
+
+
 def order_trace(home: Path, order_id: str, now: float) -> dict:
     """The order's last ``TRACE_STEPS`` pages, newest first: when, which host, how far the page got (queued, fetched, read, handed off)
-    and, for a page that gave nothing, the cause. A page's URL is not sent, only its host."""
+    and, for a page that gave nothing, the cause. ``why`` says for a page that was read which records were refused and which fields were
+    left out (``_page_whys``). A page's URL is not sent, only its host."""
     from . import orders
     conn = _explorer_ro(home)
     try:
@@ -458,6 +478,7 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
     for r in orders.record_lines(home, order_id):
         if isinstance(r.get("page"), str):
             per_page[r["page"]] = per_page.get(r["page"], 0) + 1
+    whys = _page_whys(home, order_id)
     out = []
     for url, host, status, added, fetched, outcome in rows_:
         if fetched is None:
@@ -469,7 +490,10 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
                 step, result = "handed off", f"{n} record" + ("" if n == 1 else "s")
         else:
             step, result, loss, at = "fetched", "", clean(str(outcome or status or "unknown"), 60), fetched
-        out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss})
+        why_at, why = whys.get(url[:300], (0.0, []))
+        # a line from before this read (less a second, as the log rounds its times) is about an earlier one, which this read replaced
+        out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss,
+                    "why": why if step in ("read", "handed off") and why_at >= fetched - 1 else []})
     return {"steps": out, "last_read_at": last_read[0][0] if last_read and last_read[0][0] else None, "shown": TRACE_STEPS}
 
 

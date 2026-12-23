@@ -13,7 +13,7 @@ import yaml
 from ninshubur import orders, schemas
 from ninshubur.explorer.handoff import Writer
 from ninshubur.explorer.reach import orders as reach_orders
-from ninshubur.explorer.reach.orders import typed_fields
+from ninshubur.explorer.reach.orders import one_page_records, read_fields, typed_fields
 from tests.conftest import NOW
 
 ORDER = {"id": "seats", "title": "Seats", "question": "How many seats and at what price?", "state": "running",
@@ -197,3 +197,60 @@ def test_a_json_ld_boolean_fills_a_bool_field_through_the_mapped_read(flag, valu
     [rec] = mapped(page, "https://shelf.example/e", make().how)
     got = typed_fields(make(), rec)
     assert got["free"] is value and got["total"] == 10.0
+
+
+# -- dates, enums, sizes, and the same record twice on a page ---------------------------------------------------------------------
+def order_with(**fields) -> orders.Order:
+    fields = {"name": {"type": "str", "required": True}, **fields}
+    return orders.parse(yaml.safe_dump({**ORDER, "fields": fields, "how": {"structured": {
+        "types": ["Event"], "map": {n: n for n in fields}}}}, sort_keys=False))
+
+
+@pytest.mark.parametrize("text, day", [
+    ("2024-05-04", "2024-05-04"), ("20240504", "2024-05-04"), ("2024-05-04T23:30:00-05:00", "2024-05-04"),
+    ("2024-05-04T00:30+02:00", "2024-05-04"), ("2024-05-04 18:00", "2024-05-04"), ("2024/05/04", "2024-05-04"),
+    ("4 May 2024", "2024-05-04"), ("4th May 2024", "2024-05-04"), ("May 4, 2024", "2024-05-04"), ("Sept. 4, 2024", "2024-09-04"),
+    ("Saturday, 4 May 2024", "2024-05-04"), ("Thu, 05 Oct 1911 00:00:00 +0100", "1911-10-05"), ("1874-06-01", "1874-06-01")])
+def test_a_date_field_is_the_day_the_page_wrote_whatever_its_time_and_offset(text, day):
+    assert read_fields(order_with(on={"type": "date"}), {"name": "x", "on": text}) == ({"name": "x", "on": day}, {})
+
+
+@pytest.mark.parametrize("text", ["04/05/2024", "16.04.1921", "May 2024", "2024-05", "2024-W05", "1893", "c. 1895", "4 May 24", "4 May",
+                                  "30 February 2024", "1913-02-29", "Marble 3, 2024", "Opens 4 May 2024", "2024-05-04/2024-05-06",
+                                  "last week"])
+def test_a_text_that_is_no_full_date_is_left_out_with_its_reason_and_never_guessed(text):
+    for kind in ("date", "datetime"):
+        got, left = read_fields(order_with(on={"type": kind}), {"name": "x", "on": text})
+        assert got == {"name": "x"} and left["on"].startswith("not a full date")
+
+
+def test_a_datetime_field_keeps_its_time_and_a_day_alone_is_that_day():
+    o = order_with(at={"type": "datetime"})
+    for text, want in [("2024-05-04T23:30:00-05:00", "2024-05-04T23:30:00-05:00"), ("4 May 2024", "2024-05-04")]:
+        assert typed_fields(o, {"name": "x", "at": text})["at"] == want and schemas.parse_when(want) is not None
+
+
+def test_an_enum_value_is_one_the_order_lists_and_a_schema_org_address_is_read_by_its_name():
+    o = order_with(state={"type": "enum", "values": ["UsedCondition", "fixed"]})
+    for text in ("UsedCondition", "https://schema.org/UsedCondition", "http://schema.org/UsedCondition"):
+        assert typed_fields(o, {"name": "x", "state": text}) == {"name": "x", "state": "UsedCondition"}
+    for text in ("https://schema.org/NewCondition", "https://other.example/UsedCondition", "Fixed", "used"):
+        assert read_fields(o, {"name": "x", "state": text}) == ({"name": "x"}, {"state": "not one of this field's values"})
+
+
+def test_a_value_over_its_size_is_left_out_whole_when_optional_and_stays_to_be_refused_when_required():
+    o = order_with(notes={"type": "str", "max": 20}, tags={"type": "list_str", "max_items": 2})
+    got, left = read_fields(o, {"name": "x", "notes": "n" * 21, "tags": ["a", "b", "c"]})
+    assert got == {"name": "x"} and left == {"notes": "longer than this field takes (20 characters)",
+                                             "tags": "more than this field takes (2 items of 100 characters)"}
+    assert read_fields(o, {"name": "x" * 201}) == ({"name": "x" * 201}, {})   # the writer's check refuses the record
+
+
+def test_one_record_told_twice_on_a_page_is_one_with_the_fields_of_both_unless_they_differ():
+    o = order_with(url={"type": "url", "required": True}, price={"type": "float"}, seats={"type": "int"})
+    a = {"name": "x", "url": "https://shelf.example/x", "price": 5.0}
+    b = {"name": "x", "url": "https://shelf.example/x?utm_source=list", "seats": 3}
+    assert one_page_records(o, [a, b], "shelf.example") == [{**a, "seats": 3}]
+    other = {**b, "price": 6.0}
+    assert one_page_records(o, [a, other], "shelf.example") == [a, other]
+    assert one_page_records(o, [{"name": "x"}, {"name": "x", "seats": 3}], "shelf.example") == [{"name": "x"}, {"name": "x", "seats": 3}]

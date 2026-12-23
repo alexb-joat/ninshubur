@@ -619,7 +619,8 @@
     const losses = d.losses, tr = d.trace;
     const traceBody = tr.steps.map((x) => h('tr', null,
       h('td', { 'data-label': 'Time' }, P.when(x.at, d.generated_at)), h('td', { class: 'mono', 'data-label': 'Host' }, x.host), h('td', { 'data-label': 'Step' }, x.step),
-      h('td', { class: 'w', 'data-label': 'Result' }, x.loss ? h('span', { class: 'or-loss' }, '✕ ' + x.loss.replace(/_/g, ' ')) : x.result)));
+      h('td', { class: 'w', 'data-label': 'Result' }, x.loss ? h('span', { class: 'or-loss' }, '✕ ' + x.loss.replace(/_/g, ' ')) : x.result,
+        (x.why || []).map((w) => h('div', { class: 'dim small' }, w)))));
     const lossBody = losses.causes.map((c) => h('tr', null, h('td', { 'data-label': 'Cause' }, c.cause.replace(/_/g, ' '), ' ', h('span', { class: 'badge cls-' + c.class }, c.class)),
       h('td', { class: 'n', 'data-label': 'Pages' }, n0(c.pages)), h('td', { class: 'n', 'data-label': 'Share · 95%' }, lossShare(c, losses.min_n))));
     const more = h('button', { class: 'btn sm or-more', type: 'button', 'aria-expanded': String(S.recAll) }, S.recAll ? 'Show fewer' : 'Show all ' + n0(d.table.rows.length));

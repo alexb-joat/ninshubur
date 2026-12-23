@@ -15,12 +15,14 @@ from __future__ import annotations
 import re
 import sqlite3
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
+from ...schemas import ORDER_LIMITS, parse_when, written_day
 from .. import store
 from ..frontier import Frontier, Limits, Offer
 
@@ -129,6 +131,7 @@ def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
 _INT = re.compile(r"-?(?:0|[1-9][0-9]*)")
 _FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 _BOOLS = {"true": True, "false": False}
+_SCHEMA_ORG = re.compile(r"https?://schema\.org/([A-Za-z0-9]+)")
 _NOT_TYPED = object()
 
 
@@ -147,26 +150,107 @@ def _typed(kind: str, value):
     return n if abs(n) <= (2 ** 53 if kind == "int" else 1e18) else _NOT_TYPED
 
 
+def _dated(kind: str, value: str):
+    """A ``date`` as the day the page wrote (``schemas.written_day``), a ``datetime`` as the page wrote it when main can read it, else
+    its day when it gives no time; or ``_NOT_TYPED``."""
+    day = written_day(value)
+    if day is None:
+        return _NOT_TYPED
+    if kind == "date":
+        return day
+    return value if parse_when(value) is not None else day if ":" not in value else _NOT_TYPED
+
+
+def _member(value: str, values: list[str]):
+    """An ``enum`` value the order lists, or ``_NOT_TYPED``. schema.org writes the members of its own lists as addresses
+    (``https://schema.org/UsedCondition``): one of those is read by its name."""
+    if value in values:
+        return value
+    m = _SCHEMA_ORG.fullmatch(value)
+    return m[1] if m and m[1] in values else _NOT_TYPED
+
+
+def _why_not(spec: dict, value) -> str:
+    """Why a value was left out of its field, in words."""
+    kind = spec["type"]
+    if kind != "list_str" and isinstance(value, list):
+        return ("the page gives several values and this field holds one" if len(value) > 1
+                else "the page gives a list and this field holds one value")
+    if kind in ("date", "datetime"):
+        return "not a full date (a day, a month by name or in ISO order, a year)"
+    if kind == "enum":
+        return "not one of this field's values"
+    if kind == "str":
+        return f"longer than this field takes ({spec.get('max', ORDER_LIMITS['str_default'])} characters)"
+    if kind == "list_str":
+        return (f"more than this field takes ({spec.get('max_items', ORDER_LIMITS['list_default'])} items of "
+                f"{spec.get('max', ORDER_LIMITS['item_default'])} characters)")
+    if kind in ("url", "host"):
+        return "not an address the URL rules take"
+    return f"not a plain {kind}"
+
+
+def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
+    """The record's fields as the order declares them, and for each field left out why, in words.
+
+    An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a ``date`` is the
+    day as written (``_dated``), an ``enum`` value is one the order lists (``_member``). A value that does not read cleanly is left out
+    of the record, never guessed or rounded, so a required field it was fails the writer's check and the record is refused with its
+    reason. A list for a field of any type that holds one value is left out the same way, and none of its values is picked; a list of
+    one too, because the parser has already taken out the entries it could not use, so one left does not say the page gave one. A
+    ``list_str`` field keeps its list, and one text for it is a list of that one text (schema.org writes a property with one value
+    without a list). A value the writer's check would refuse in an optional field (a text or a list over the field's size) is left out
+    whole, not cut, so it does not take the rest of its record with it; in a required field it stays and the record is refused.
+    Everything else is as it came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
+    from ..handoff import _order_field
+    out, left = {}, {}
+    for name, raw in fields.items():
+        spec = order.fields.get(name)
+        value, kind = raw, spec["type"] if spec else None
+        if kind is not None and kind != "list_str" and isinstance(raw, list):
+            value = _NOT_TYPED
+        elif kind in ("int", "float", "bool"):
+            value = _typed(kind, raw)
+        elif kind in ("date", "datetime") and isinstance(raw, str):
+            value = _dated(kind, raw)
+        elif kind == "enum" and isinstance(raw, str):
+            value = _member(raw, spec["values"])
+        elif kind == "list_str" and isinstance(raw, str):
+            value = [raw]
+        if value is _NOT_TYPED or spec and not spec.get("required") and _order_field(value, spec):
+            left[name] = _why_not(spec, raw)
+        else:
+            out[name] = value
+    return out, left
+
+
 def typed_fields(order: Order, fields: dict) -> dict:
-    """The record's fields with each value of a declared ``int``, ``float`` or ``bool`` field read strictly from its string
-    (``"49.90"`` is 49.9, ``"true"`` is True); a value that does not read cleanly is left out of the record, never guessed or
-    rounded, so a required field it was fails the writer's check and the record is refused with its reason. A list for a field of
-    any type that holds one value is left out the same way, and none of its values is picked; a list of one too, because the parser
-    has already taken out the entries it could not use, so one left does not say the page gave one. A ``list_str`` field keeps its
-    list, and one text for it is a list of that one text (schema.org writes a property with one value without a list). Everything
-    else is as it came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
-    out = {}
-    for name, value in fields.items():
-        kind = order.fields.get(name, {}).get("type")
-        if kind is not None and kind != "list_str" and isinstance(value, list):
+    """The fields of ``read_fields`` without the reasons."""
+    return read_fields(order, fields)[0]
+
+
+def _missing(order: Order, fields: dict) -> list[str]:
+    """The required fields a record lacks (absent or blank), as the writer's check counts them."""
+    return [n for n in order.required if fields.get(n) is None or isinstance(fields[n], str) and not fields[n].strip()]
+
+
+def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]:
+    """The records of one page with each record told twice made one: a page often gives the same thing as JSON-LD and as microdata, or in
+    a list and beside it, each with other fields. Two are the same when their id is (``handoff.order_record_id``) and no field they
+    both have differs; the one record then has the fields of both. When a field differs they stay apart, as nothing says which is
+    right."""
+    from ..handoff import order_record_id
+    out: list[dict] = []
+    at: dict[str, int] = {}
+    for fields in records:
+        rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site)
+        k = at.get(rid) if rid else None
+        if k is not None and all(out[k][n] == v for n, v in fields.items() if n in out[k] and n not in order.required):
+            out[k] = {**fields, **out[k]}
             continue
-        if kind in ("int", "float", "bool"):
-            value = _typed(kind, value)
-            if value is _NOT_TYPED:
-                continue
-        elif kind == "list_str" and isinstance(value, str):
-            value = [value]
-        out[name] = value
+        if rid:
+            at[rid] = len(out)
+        out.append(fields)
     return out
 
 
@@ -188,22 +272,47 @@ class Running:
             if plain:
                 writer.write(plain)
             all_written = writer.written - before == len(plain)
+            pages: dict[tuple[str, str], list[dict]] = {}
             for r in recs:
-                if "order" not in r:
-                    continue
-                o = self.by_id.get(r["order"])
-                if o is None:
-                    writer.refused += 1
-                    writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + 1
-                    continue
-                fields = typed_fields(o, r["fields"])
-                if not fields:  # every value was left out by typed_fields: an empty record says nothing, so none is written
-                    writer.refused += 1
-                    writer.reasons["no_field_read"] = writer.reasons.get("no_field_read", 0) + 1
-                    continue
-                writer.order_record(o, fields, site=r["site"], page=r["page"], stage=r["stage"], taint=r["taint"])
+                if "order" in r:
+                    pages.setdefault((r["order"], r["page"]), []).append(r)
+            for (oid, page), rows in pages.items():
+                self._hand_off_page(writer, oid, page, rows)
             return all_written
         return hand_off
+
+    def _hand_off_page(self, writer, oid: str, page: str, rows: list[dict]) -> None:
+        """One page's records of one order to the writer. What was refused or left out, and why, goes to the explorer's log as one
+        ``order_page`` line of counts and field names (never the page's text), which the order's trace shows."""
+        o = self.by_id.get(oid)
+        if o is None:
+            writer.refused += len(rows)
+            writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + len(rows)
+            return
+        refused: Counter[str] = Counter()
+        left: Counter[str] = Counter()
+        good: list[dict] = []
+        for r in rows:
+            fields, why = read_fields(o, r["fields"])
+            left.update(f"{n}: {w}" for n, w in why.items())
+            if not fields:  # every value was left out by read_fields: an empty record says nothing, so none is written
+                writer.refused += 1
+                writer.reasons["no_field_read"] = writer.reasons.get("no_field_read", 0) + 1
+                refused["no field of it could be read"] += 1
+                continue
+            good.append(fields)
+        first = rows[0]   # site, stage and taint are the page's, the same on each of its records
+        for fields in one_page_records(o, good, first["site"]):
+            before = dict(writer.reasons)
+            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"]):
+                continue
+            if gone := _missing(o, fields):
+                refused[f"no usable {' or '.join(gone)}, which the order requires"] += 1
+            else:
+                refused[next((k for k, n in writer.reasons.items() if n > before.get(k, 0)), "not written")] += 1
+        if refused or left:
+            writer.log.write({"event": "order_page", "url": page[:300], "order": oid, "refused": dict(refused), "left_out": dict(left),
+                              "at": round(writer.now(), 3)})
 
 
 def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
