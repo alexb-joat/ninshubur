@@ -810,6 +810,20 @@ the type of data into How. Change the field's name, type or "required" in What.
 try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
 differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
 
+## 6i. Empty cells in an order's rows
+
+Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
+many rows have a value, and why the others have none.
+
+| It says | It means | What helps |
+|---|---|---|
+| left out of 3 records: not a plain float | the page gives a value in a form the field does not take, so it is left out and never guessed | the change named beside it, such as making the field a `str` |
+| nothing at `offers.price` on the page | the page's structured data has no such value for that record; a reader may still see one in the text | another path, or nothing: some pages just don't say |
+| no page read so far has a value at `size.width` | the path is probably wrong for this site | Try on one of its pages |
+| 1 record is not in the table: no usable url, which the order requires | a required field was missing, so the record was refused | make the field optional if you can do without it |
+
+The counts are from the last read of each page, so after a change to the order they are right once its pages have been read again.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then

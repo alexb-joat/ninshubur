@@ -92,6 +92,11 @@ def test_static_what_a_page_gives_is_added_to_the_form_and_an_older_try_is_not_s
     assert "const same = t.sig === readSig(S.form);" in js and "!same ? sinceTry(t) : rows.length" in js
     assert "'not shown: a check flagged the text'" in js
 
+def test_static_the_records_panel_says_how_full_each_field_is_before_the_rows():
+    js = src("orders.js")
+    assert js.index("fillBox(o, d.fill),") < js.index("t.rows.length ? X.orderTable(")
+    assert "'left out of ' + plural(l.records, 'record', 'records') + ': ' + l.why" in js and "' not in the table: ' + r.why" in js
+
 
 def test_static_csv_and_json_are_shown_as_text_to_copy_and_no_script_makes_a_url():
     panels = src("panels.js")
