@@ -50,6 +50,15 @@ def explorer_home(home: Path) -> Path:
     return d
 
 
+def encodable(text: str) -> bool:
+    """Whether ``text`` can be written as UTF-8: a lone surrogate (from a JSON escape, or a command-line byte) can't."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def walk_bytes(path: Path, cap_files: int = 100_000) -> int:
     """Bytes in a folder (symlinks not followed; at most ``cap_files`` entries are counted). Reads only."""
     total, seen = 0, 0
@@ -109,7 +118,7 @@ def add_candidates(conn: sqlite3.Connection, cands: Iterable[Candidate], now: fl
                 raise ValueError(f"unknown candidate kind {c.kind!r}; one of {', '.join(KINDS)}")
             if c.order_id is not None and not (isinstance(c.order_id, str) and 0 < len(c.order_id) <= MAX_ORDER_ID):
                 raise ValueError(f"an order id is a string of 1 to {MAX_ORDER_ID} characters")
-            if check_url(c.url):
+            if not encodable(c.url) or check_url(c.url):
                 out.refused += 1
                 continue
             cur = conn.execute(

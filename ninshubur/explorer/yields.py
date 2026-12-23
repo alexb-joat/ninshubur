@@ -21,7 +21,7 @@ from pathlib import Path
 from ..db import connect_readonly, one, rows
 from ..items import item_uid
 from ..schemas import parse_when
-from .handoff import FILE_NAME, MAX_FILE, out_dir
+from .handoff import FILE_NAME, MAX_FILE, MAX_TIME, out_dir
 
 DAY = 86400
 # ``handed``: the record was handed to main. One seen before its site was in trial is known but not handed yet.
@@ -63,6 +63,8 @@ def from_files(home: Path) -> list[Seen]:
                 try:
                     r = json.loads(raw)
                     at = float(r["found_at"])
+                    if not 0 <= at < MAX_TIME:  # NaN and Infinity are valid to json.loads and no day can be named for them
+                        continue
                     s = Seen(str(r["id"]), str(r["site"]), str(r["page"]), at, is_over(r, at))
                 except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
                     continue

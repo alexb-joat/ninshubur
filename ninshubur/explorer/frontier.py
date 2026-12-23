@@ -29,7 +29,7 @@ from ..db import one, rows
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from . import psl, traps, yields
-from .store import MAX_ORDER_ID, explorer_home
+from .store import MAX_ORDER_ID, encodable, explorer_home
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS explorer_sites (
@@ -175,6 +175,8 @@ class Frontier:
         refuse = (lambda u, site, code, detail="": Offer(False, code, str(u), site)) if dry_run else (  # noqa: E731
             lambda u, site, code, detail="": self._refuse(u, site, code, found_from, detail, via))
         url = to_https(url.strip()) if isinstance(url, str) else url
+        if isinstance(url, str) and not encodable(url):
+            return refuse(url.encode("utf-8", "replace").decode(), "", "url_unparseable")
         code = check_url(url)
         if code:
             return refuse(url, "", code)

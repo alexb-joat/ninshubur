@@ -85,7 +85,7 @@ def _events(raw: bytes, start: int) -> Iterator[dict]:
     for line in raw.split(b"\n")[1 if start else 0:]:  # the first line of a tail may be cut
         try:
             e = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(e, dict) and type(e.get("at")) in (int, float):
             yield e

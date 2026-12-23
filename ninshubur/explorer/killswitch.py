@@ -39,8 +39,11 @@ def read_stop(home: Path) -> dict | None:
         raw = p.read_bytes()[:4096]
         note = json.loads(raw)
         if isinstance(note, dict):
-            return {"by": str(note.get("by", "?"))[:40], "at": note.get("at"), "reason": str(note.get("reason", ""))[:300]}
-    except (OSError, ValueError):
+            at = note.get("at")
+            if not (type(at) in (int, float) and 0 <= at < 4e9):  # no time a clock can show (NaN included): shown without one
+                at = None
+            return {"by": str(note.get("by", "?"))[:40], "at": at, "reason": str(note.get("reason", ""))[:300]}
+    except (OSError, ValueError, RecursionError):
         pass
     return {"by": "?", "at": None, "reason": "STOP file present (not written by `explore stop`)"}
 
