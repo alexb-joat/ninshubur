@@ -594,6 +594,24 @@
   }
 
   /* ---- D: the running order ---- */
+  /* Which columns have empty cells, why, and what to change; one line for the full ones. */
+  function fillBox(o, f) {
+    if (!f || !f.of) return null;
+    const gaps = f.fields.filter((x) => x.filled < f.of), full = f.fields.filter((x) => x.filled === f.of).map((x) => x.name);
+    const edit = h('button', { class: 'btn sm', type: 'button' }, 'Edit the fields');
+    edit.addEventListener('click', () => startEdit(S.detail));
+    const rows = gaps.map((x) => h('tr', null, h('td', { class: 'mono', 'data-label': 'Field' }, x.name),
+      h('td', { class: 'nw', 'data-label': 'Rows with a value' }, barOf(x.filled / f.of, x.filled + ' of ' + f.of + ' rows have ' + x.name), ' ' + n0(x.filled) + ' of ' + n0(f.of)),
+      h('td', { class: 'w', 'data-label': 'Why the rest are empty' },
+        x.left_out.map((l) => h('div', null, 'left out of ' + plural(l.records, 'record', 'records') + ': ' + l.why, l.do ? h('span', { class: 'dim' }, ' · ' + l.do) : null)),
+        x.others ? h('div', null, (x.left_out.length ? 'the others: ' : '') + x.others) : null)));
+    return h('div', { class: 'or-fill' },
+      gaps.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack or-try', 'aria-label': 'Fields with empty cells' },
+        h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'Rows with a value'), h('th', null, 'Why the rest are empty'))), h('tbody', null, rows)))) : null,
+      h('p', { class: 'dim small' }, gaps.length ? (full.length ? 'In every row: ' + full.join(', ') + '. ' : '') : 'Every field has a value in every row. ',
+        f.refused.map((r) => plural(r.records, 'record is', 'records are') + ' not in the table: ' + r.why + '. ').join(''),
+        gaps.some((x) => x.left_out.some((l) => l.do)) ? edit : null));
+  }
   const lossShare = (c, min) => (c.lo === null || c.lo === undefined ? pc(c.share) + ' · n under ' + min + ', no interval' : pc(c.share) + ' [' + pc(c.lo).replace('%', '') + '–' + pc(c.hi) + ']');
   function drawOrder() {
     if (S.view !== 'order') return;
@@ -648,6 +666,7 @@
           h('p', { class: 'dim small' }, 'n = ' + n0(losses.pages) + ' pages. A share of fewer than ' + losses.min_n + ' pages has no interval. The same causes as ', h('span', { class: 'mono' }, 'ninshubur score --losses'), '.'))),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d3' },
         h('h2', { id: 'or-d3', class: 'or-h2' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
+        fillBox(o, d.fill),
         t.rows.length ? X.orderTable({ ...t, rows: S.recAll ? t.rows : t.rows.slice(0, REC_SHOWN) }, types) : h('p', { class: 'empty' }, 'No record yet. Records from this order appear here and in Results, under the order picker.'),
         t.rows.length > REC_SHOWN ? more : null,
         t.total > t.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.rows.length) + ' of ' + n0(t.total) + ' can be shown here; CSV and JSON hold them all.') : null,

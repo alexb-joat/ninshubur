@@ -443,22 +443,29 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
 
 
 def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
-    """Page URL -> when a read of it last had a record refused or a field left out, and why, as plain lines: the ``order_page`` lines of
-    the explorer's log (its last 8 MB). Their words are the code's and the order's own field names."""
-    from .explorer import tripwire
-    tail = tripwire._tail(tripwire.log_path(home))
+    """Page URL -> when a read of it last had a record refused or a field left out, and why, as plain lines (``orderfill.page_events``).
+    Their words are the code's and the order's own field names."""
+    from . import orderfill
     out: dict[str, tuple[float, list[str]]] = {}
-    for e in tripwire._events(*tail) if isinstance(tail, tuple) else ():
-        if e.get("event") != "order_page" or e.get("order") != order_id or not isinstance(e.get("url"), str):
-            continue
+    for url, e in orderfill.page_events(home, order_id).items():
         lines = []
         for key in ("refused", "left_out"):
-            for why, n in (e[key].items() if isinstance(e.get(key), dict) else ()):
+            for why, n in e[key].items():
                 records = f"{n} record" + ("" if n == 1 else "s")
-                name, _, rest = str(why).partition(": ")
+                name, _, rest = why.partition(": ")
                 lines.append(clean(f"{records} refused: {why}" if key == "refused" else f"{name} left out of {records}: {rest}", 200))
-        out[e["url"]] = float(e["at"]), lines
+        out[url] = e["at"], lines
     return out
+
+
+def order_fill(home: Path, order, now: float) -> dict:
+    """How full each field of the order's rows is and why not (``orderfill.fill``), over every row, not only those the page shows."""
+    from . import orderfill
+    got = orderfill.fill(home, order, order_table_raw(home, order, now)["rows"])
+    for f in got["fields"]:
+        f["left_out"] = [{**x, "why": clean(x["why"], 200)} for x in f["left_out"]]
+    got["refused"] = [{**x, "why": clean(x["why"], 200)} for x in got["refused"]]
+    return got
 
 
 def order_trace(home: Path, order_id: str, now: float) -> dict:
@@ -639,7 +646,8 @@ def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
     fc = forecast.forecast(order, home, now)
     return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
                  "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
-                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now), "audit": _audit_rows(home, order.id),
+                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now),
+                 "fill": order_fill(home, order, now), "audit": _audit_rows(home, order.id),
                  "next_run": next_run(home, now), "required": order.required}
 
 
