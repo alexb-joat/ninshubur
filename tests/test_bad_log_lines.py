@@ -3,7 +3,7 @@
 """One bad byte or one torn line in a JSONL file does not stop a reader or swallow the next record."""
 from __future__ import annotations
 
-from ninshubur import heartbeat, logs, uptime, uptime_backfill
+from ninshubur import heartbeat, logs, settings, uptime, uptime_backfill
 
 BAD = b'{"n":0,"x":"\xff\xfe"}\n'
 
@@ -48,3 +48,11 @@ def test_the_run_log_keeps_the_record_after_a_torn_line(tmp_path):
     logs.JsonlLog(p).write({"n": 4, "ts": "t"})
     assert [r["n"] for r in logs.read_jsonl(p)] == [1, 3, 4]
     assert b"\n\n" not in p.read_bytes()
+
+
+def test_an_audit_line_after_a_torn_one_is_read_back(tmp_path):
+    p = tmp_path / settings.AUDIT
+    p.parent.mkdir()
+    p.write_bytes(TORN)
+    settings._append_audit(p, {"id": 3, "event": "apply"})
+    assert [r.get("id") for r in settings.read_audit(tmp_path)] == [None, 3]

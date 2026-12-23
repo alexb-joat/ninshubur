@@ -32,7 +32,7 @@ import yaml
 
 from . import lockfile
 from .config import DEFAULTS, config_path, user_agent_problem
-from .logs import now_iso, read_jsonl
+from .logs import append_line, now_iso, read_jsonl
 
 OVERLAY = "settings.yaml"
 AUDIT = "logs/settings.jsonl"
@@ -369,9 +369,7 @@ def _write_tmp(path: Path, text: str) -> Path:
 
 def _append_audit(path: Path, rec: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-    with os.fdopen(fd, "a", encoding="utf-8") as f:
-        f.write(json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
+    append_line(path, json.dumps(rec, ensure_ascii=False, separators=(",", ":"), default=str) + "\n")
 
 
 def commit(home: Path, values: dict[str, Any], record: dict) -> None:
