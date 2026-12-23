@@ -39,7 +39,8 @@ def test_each_field_says_how_full_it_is_and_why_not(machine, request, capsys):  
     assert main(["order", "results", LOOMS["id"]]) == 0
     out = capsys.readouterr().out
     assert re.search(r"^  price +16 of 20  left out of 3 records", out, re.M)
-    assert "left out of 3 records: not a plain float (make it a str to keep the text as the page writes it); the others: nothing at offers.price on the page" in out
+    assert ("left out of 3 records: not a plain float (make it a str to keep the text as the page writes it); "
+            "the others: nothing at offers.price on the page") in out
     assert "1 record is not in the table: no usable url, which the order requires" in out
     assert main(["order", "results", LOOMS["id"], "--csv"]) == 0
     assert "left out" not in capsys.readouterr().out      # the exports are the rows alone
