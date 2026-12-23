@@ -486,7 +486,7 @@
     els.head = h('div', { class: 'head' });
     els.preview = h('div', { id: 'or-preview' });
     els.try = h('div', { id: 'or-try' });
-    const types = (S.list && S.list.types) || ['str', 'int', 'float', 'bool', 'date', 'datetime', 'url', 'host', 'enum', 'list_str'];
+    const types = (S.list && S.list.types) || ['str', 'int', 'float', 'money', 'bool', 'date', 'datetime', 'url', 'host', 'enum', 'list_str'];
     const sm = summaries();
     const p1 = h('section', { class: 'panel', 'aria-labelledby': 'or-p1' }, h('h2', { id: 'or-p1' }, h('span', { class: 'code' }, '01'), 'Preview · nothing is written yet'), els.preview);
     const p2 = h('section', { class: 'panel', 'aria-labelledby': 'or-p2' }, h('h2', { id: 'or-p2' }, h('span', { class: 'code' }, '02'), 'Try on a page · one URL, held in memory (decision D2)'), els.try);

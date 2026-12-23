@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from . import money
 from .analyze import qualify as Q
 from .companies import Resolver, evidence_items
 from .companies import companies as company_list
@@ -647,20 +648,47 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
         g = company_grade(["explorer"], len(sites[key(fields)]), letters)
         out.append({"id": int(it["id"]), "fields": fields, "source": str(a.get("site") or ""), "stage": str(a.get("stage") or ""),
                     "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"])})
-    return {"order": order.id, "columns": names, "rows": out, "left_out": left_out}
+    return {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
+
+
+def money_columns(order) -> list[str]:
+    """The names of an order's ``money`` fields, for the table: the CSV gives each two columns."""
+    return [n for n, s in order.fields.items() if s.get("type") == "money"]
 
 
 def order_csv(table: dict) -> str:
-    """The table as CSV through ``export``'s formula guard. A field called like one of the fixed columns is headed ``field_<name>``."""
+    """The table as CSV through ``export``'s formula guard. A field called like one of the fixed columns is headed ``field_<name>``. A
+    ``money`` field has two columns, side by side: its own name holds the amount, a plain number a spreadsheet can sum, and
+    ``<name>_currency`` the currency (with ``_`` after it while a field of the order has that name)."""
     from .export import render_csv_table
-    head = [f"field_{n}" if n in ORDER_FIXED else n for n in table["columns"]] + list(ORDER_FIXED)
-    return render_csv_table(head, [[r["fields"].get(n) for n in table["columns"]] + [r[k] for k in ORDER_FIXED] for r in table["rows"]])
+    taken = {*table["columns"], *ORDER_FIXED}
+    head: list[str] = []
+    for n in table["columns"]:
+        head.append(f"field_{n}" if n in ORDER_FIXED else n)
+        if n in table["money"]:
+            beside = f"{n}_currency"
+            while beside in taken:
+                beside += "_"
+            taken.add(beside)
+            head.append(beside)
+
+    def cells(fields: dict) -> list:
+        out = []
+        for n in table["columns"]:
+            v = fields.get(n)
+            whole = not money.problem(v)
+            if n in table["money"]:   # a value from before the field was money is a bare one: no currency is made up for it
+                out += [v["amount"], v["currency"]] if whole else [v, None]
+            else:
+                out.append(money.text(v) if whole else v)
+        return out
+    return render_csv_table(head + list(ORDER_FIXED), [cells(r["fields"]) + [r[k] for k in ORDER_FIXED] for r in table["rows"]])
 
 
 def order_lines(table: dict) -> list[str]:
     """The table as plain lines for a terminal: a cell is cut to ``ORDER_CELL_CHARS``, a list shown with `` | `` between items."""
     def cell(v: Any) -> str:
-        s = "-" if v is None else " | ".join(map(str, v)) if isinstance(v, list) else str(v)
+        s = "-" if v is None else " | ".join(map(str, v)) if isinstance(v, list) else money.text(v)
         s = " ".join(s.split())
         return s if len(s) <= ORDER_CELL_CHARS else s[:ORDER_CELL_CHARS - 1] + "…"
     head = [*table["columns"], *ORDER_FIXED]
@@ -688,7 +716,7 @@ def cmd_order_results(args, app) -> int:
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):
-        table = {"order": order.id, "columns": list(order.fields), "rows": [], "left_out": 0}
+        table = {"order": order.id, "columns": list(order.fields), "money": money_columns(order), "rows": [], "left_out": 0}
     else:
         try:
             table = order_table(conn, order, app.now())

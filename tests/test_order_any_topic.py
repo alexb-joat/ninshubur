@@ -373,6 +373,44 @@ def test_used_looms_with_prices_in_many_forms_go_to_twenty_rows_and_their_csv(ma
     assert cells["Old barn loom"] == ["", "", "UsedCondition", "2026-11-09", "", ""]
 
 
+# The same looms with one ``money`` field for the price: what the page says of each, amount and currency together. A bare number takes the
+# currency of the markup beside it, and "£1,400.00", "1.250,00 €" and "620 EUR", which a float leaves out, are read too.
+PRICED = {**LOOMS, "id": "looms-priced", "fields": {n: {"type": "money"} if n == "price" else s for n, s in LOOMS["fields"].items() if n != "currency"},
+          "how": _how("Product", {n: p for n, p in LOOMS["how"]["structured"]["map"].items() if n != "currency"})}
+WRITTEN = {"Old barn loom": "1400 £", "Dobby loom, oak": "1250 EUR", "Folding loom": "620 EUR", "Sallow draw loom": "2100.50 GBP", "Warping mill": "145.50 EUR"}
+PRICED_ROWS = [(name, url, WRITTEN.get(name, None if price is None else f"{price:.2f} {currency}".replace(".00 ", " ")), *rest)
+               for name, url, price, currency, *rest in LOOM_ROWS]
+
+
+@needs_bwrap
+def test_prices_with_their_currency_go_from_the_page_to_twenty_rows_the_csv_and_the_json(machine, request, capsys):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(PRICED["id"]))
+    tried = m.post("/api/order/try", {"order": PRICED, "url": f"https://{YARD}/", "confirm": True})
+    shown = {f["name"]: f for f in tried["records"][1]["fields"]}
+    assert (shown["name"]["value"], shown["price"]["value"], shown["price"]["type"]) == ("Dobby loom, oak", "1250 EUR", "money")
+    m.clock.advance(HOUR)
+
+    run_to_rows(m, PRICED, PRICED_ROWS)
+    assert m.get(f"/api/order/results?id={PRICED['id']}")["types"]["price"] == "money"
+    head, *body = csv_of(m, PRICED)
+    assert head == ["name", "url", "price", "price_currency", "condition", "listed", "width_cm", "notes", *FIXED] and len(body) == 20
+    cells = {r[0]: r[2:4] for r in body}
+    assert cells["Old barn loom"] == ["1400", "£"] and cells["Dobby loom, oak"] == ["1250", "EUR"] and cells["Folding loom"] == ["620", "EUR"]
+    assert cells["Upright loom"] == ["399.99", "EUR"] and cells["Hollin eight-shaft"] == ["1675", "GBP"] and cells["Tarn counterbalance"] == ["", ""]
+    # a spreadsheet can sum each currency: every amount is a plain number, and none stands without its currency
+    assert all(bool(a) == bool(c) and (not a or float(a) >= 0) for a, c in cells.values())
+    assert sum(float(a) for a, c in cells.values() if c == "EUR") == 540 + 1250 + 620 + 75 + 30 + 880 + 60 + 145.5 + 210 + 399.99
+
+    file = json.loads(m.get(f"/api/order/results?id={PRICED['id']}&format=json")["text"])
+    assert file["money"] == ["price"]
+    assert {r["fields"]["name"]: r["fields"]["price"] for r in file["rows"]}["Old barn loom"] == {"amount": "1400", "currency": "£"}
+    capsys.readouterr()
+    assert main(["order", "results", PRICED["id"]]) == 0
+    [line] = [x for x in capsys.readouterr().out.splitlines() if x.startswith("Old barn loom")]
+    assert "  1400 £  " in line
+
+
 @needs_bwrap
 def test_mountain_huts_in_microdata_go_to_twenty_rows_and_their_csv(machine, request):
     m = machine
@@ -403,7 +441,7 @@ def test_the_trace_says_which_records_were_refused_and_which_fields_were_left_ou
     [step] = m.get(f"/api/order?id={LOOMS['id']}")["trace"]["steps"]
     assert step["step"] == "handed off" and step["result"] == "10 records"
     assert step["why"] == ["1 record refused: no usable url, which the order requires",
-                           "price left out of 2 records: not a plain float"]
+                           "price left out of 2 records: not a plain float; a field of type money reads an amount with its currency"]
 
 
 @needs_bwrap

@@ -112,16 +112,16 @@ def test_a_field_count_of_zero_or_over_thirty_is_refused():
     assert len(parse(dump(d)).fields) == 30
 
 
-def test_a_field_type_must_be_one_of_the_ten_the_schemas_know():
-    assert refusal(lambda d: d["fields"].update(price={"type": "money"})) == (
-        "field price: type 'money' is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+def test_a_field_type_must_be_one_of_those_the_schemas_know():
+    assert refusal(lambda d: d["fields"].update(price={"type": "price"})) == (
+        "field price: type 'price' is not one of bool, date, datetime, enum, float, host, int, list_str, money, str, url")
     assert refusal(lambda d: d["fields"].update(price={})) == (
-        "field price: type None is not one of bool, date, datetime, enum, float, host, int, list_str, str, url")
+        "field price: type None is not one of bool, date, datetime, enum, float, host, int, list_str, money, str, url")
     d = data()
     d["fields"] = {f"f{i}": {"type": t, **({"values": ["a"]} if t == "enum" else {})}
-                   for i, t in enumerate(["str", "date", "datetime", "int", "float", "bool", "enum", "url", "host", "list_str"])}
+                   for i, t in enumerate(["str", "date", "datetime", "int", "float", "money", "bool", "enum", "url", "host", "list_str"])}
     d["how"]["structured"]["map"] = {}
-    assert len(parse(dump(d)).fields) == 10
+    assert len(parse(dump(d)).fields) == 11
 
 
 def test_a_map_may_only_name_declared_fields():

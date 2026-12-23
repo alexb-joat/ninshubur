@@ -89,7 +89,8 @@ def test_one_text_for_a_list_field_is_a_list_of_that_text_and_nothing_is_split()
 
 
 # Every type an order may declare but ``list_str``, each with two values the field would take one at a time.
-TWO = {"str": ["Tide talk", "Reef talk"], "int": ["3", "4"], "float": ["1.5", "2.5"], "bool": ["true", "false"], "date": ["2026-05-04", "2026-05-05"],
+TWO = {"str": ["Tide talk", "Reef talk"], "int": ["3", "4"], "float": ["1.5", "2.5"], "money": ["5 EUR", "£6"],
+       "bool": ["true", "false"], "date": ["2026-05-04", "2026-05-05"],
        "datetime": ["2026-05-04T10:00:00Z", "2026-05-05T10:00:00Z"], "host": ["a.example", "b.example"],
        "url": ["https://shelf.example/a.jpg", "https://shelf.example/b.jpg"], "enum": ["red", "blue"]}
 

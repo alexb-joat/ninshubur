@@ -42,6 +42,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urljoin
 
+from . import money
+
 TRY_EVERY_S = 600
 LOG_SOURCE = "order-try"      # the fetch-log source of a try is "order-try:<host>"
 MAX_TYPES = 20                # distinct types a page is asked to list
@@ -130,7 +132,7 @@ class FieldRead:
     name: str
     type: str
     required: bool
-    value: str | int | float | bool | list[str] | None   # None: not on this page; an int, float or bool field as the explorer reads it
+    value: str | int | float | bool | dict | list[str] | None   # None: not on this page; an int, float, money or bool field as the explorer reads it
     problem: str = ""               # why the hand-off would refuse this value (its reason code), "" when it would take it
     left_out: bool = False          # the page gives something and the explorer leaves the field out of the record (``read_fields``)
     left_why: str = ""              # why, in words (``reach.orders._why_not``), or a link the URL rules refuse
@@ -426,7 +428,7 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
 def _value(v) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
-    return " | ".join(v) if isinstance(v, list) else str(v)
+    return " | ".join(v) if isinstance(v, list) else money.text(v)
 
 
 def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime(t))) -> list[str]:

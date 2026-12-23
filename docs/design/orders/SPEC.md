@@ -14,7 +14,7 @@ code, which is shown as two bundled orders made in code.
 id: courses-ml                # lower-case, 3–40 chars, unique; the id records and frontier rows carry
 title: Free machine-learning courses
 question: Which free online machine-learning courses start in the next three months?
-fields:                       # each field has one of the ten existing types (schemas.py:258)
+fields:                       # each field has one of the types of schemas.py (`money` was added on 23 Dec)
   name:     {type: str, required: true}
   provider: {type: str}
   starts:   {type: date}
@@ -40,6 +40,10 @@ much:
 ```
 
 A map path is dotted property names; a list takes its first item that has the property. No expressions, no code.
+
+A field of type `money` holds an amount with its currency (`{"amount": "1400", "currency": "EUR"}`); its map path leads to the amount
+(`offers.price`), and the currency is the one written with it or named in the markup around it (`offers.priceCurrency`). Which texts
+are read is in guardrail G57 and `ninshubur/money.py`.
 
 ## 2. Before drawing (craft-interfaces §1)
 

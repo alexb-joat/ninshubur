@@ -31,7 +31,7 @@ from typing import Any
 
 import yaml
 
-from . import lockfile
+from . import lockfile, money
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -302,6 +302,8 @@ def _value_bytes(spec: dict) -> int:
     if t == "list_str":
         n = spec.get("max_items", lim["list_default"])
         return 2 + n * text(spec.get("max", lim["item_default"])) + 2 * (n - 1)
+    if t == "money":   # no wider character than the sum allows for: the longest sign takes three bytes, as a code does
+        return len(json.dumps(money.WORST))
     return {"bool": 5, "int": 17, "float": 24}[t]   # false; -2**53; -1.2345678901234567e+17
 
 
@@ -330,6 +332,11 @@ def line_fit(fields: dict[str, dict]) -> str | None:
     return (f"the declared fields can take up to {worst:,} bytes in one hand-off line, {over:,} over the {room:,} that fit "
             f"(a line is at most {HANDOFF_MAX_LINE:,} bytes and its envelope takes {HANDOFF_MAX_LINE - room:,}, counting 1 byte a character); "
             f"shrink {', '.join(shown)}: a smaller max or max_items, or fewer fields")
+
+
+def _sent_how(how: dict, fields: dict[str, dict]) -> dict:
+    from .explorer.extract import sent_how
+    return sent_how(how, fields)
 
 
 def request_bytes(how: dict) -> int:
@@ -395,8 +402,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
-    sent_how = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(sent_how) if structured else None):
+    how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -425,7 +432,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"much.look_again must be a number of hours or days such as 12h or 7d (at most 365d), got {look!r}")
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
-                 how=sent_how,
+                 how=how_block,
                  much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
 
 

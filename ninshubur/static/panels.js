@@ -158,10 +158,10 @@
   }
 
   /* ---- an order's records: one column per field, then source, stage · grade and when found (the table `ninshubur order results`
-     prints). `types` says which fields are numbers (right-aligned). Values are crawled text: text nodes only. ---- */
+     prints). `types` says which fields are numbers or money (right-aligned; an amount has its currency in the cell). Values are crawled text: text nodes only. ---- */
   const cellText = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? v.join(' | ') : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
   function orderTable(table, types) {
-    const cols = table.columns || [], numeric = (c) => ['int', 'float'].includes((types || {})[c]), dated = (c) => ['date', 'datetime'].includes((types || {})[c]);
+    const cols = table.columns || [], numeric = (c) => ['int', 'float', 'money'].includes((types || {})[c]), dated = (c) => ['date', 'datetime'].includes((types || {})[c]);
     const head = h('tr', null, cols.map((c) => h('th', { class: numeric(c) ? 'n' : '' }, c)),
       h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'));
     const body = (table.rows || []).map((r) => h('tr', null,

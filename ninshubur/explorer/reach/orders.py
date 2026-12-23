@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ... import money
 from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
@@ -187,17 +188,21 @@ def _why_not(spec: dict, value) -> str:
                 f"{spec.get('max', ORDER_LIMITS['item_default'])} characters)")
     if kind in ("url", "host"):
         return "not an address the URL rules take"
-    return f"not a plain {kind}"
+    if kind == "money":
+        return money.read(value)[1]
+    hint = "; a field of type money reads an amount with its currency" if kind in ("int", "float") and money.read(value)[0] else ""
+    return f"not a plain {kind}{hint}"
 
 
 def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     """The record's fields as the order declares them, and for each field left out why, in words.
 
-    An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a ``date`` is the
-    day as written (``_dated``), an ``enum`` value is one the order lists (``_member``). A value that does not read cleanly is left out
-    of the record, never guessed or rounded, so a required field it was fails the writer's check and the record is refused with its
-    reason. A list for a field of any type that holds one value is left out the same way, and none of its values is picked; a list of
-    one too, because the parser has already taken out the entries it could not use, so one left does not say the page gave one. A
+    An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a ``money`` value from
+    a text that is one amount and its currency (``money.read``), a ``date`` is the day as written (``_dated``), an ``enum`` value is one
+    the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed or rounded, so a required
+    field it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value
+    is left out the same way, and none of its values is picked; a list of one too, because the parser has already taken out the entries
+    it could not use, so one left does not say the page gave one. A
     ``list_str`` field keeps its list, and one text for it is a list of that one text (schema.org writes a property with one value
     without a list). A value the writer's check would refuse in an optional field (a text or a list over the field's size) is left out
     whole, not cut, so it does not take the rest of its record with it; in a required field it stays and the record is refused.
@@ -211,6 +216,8 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
             value = _NOT_TYPED
         elif kind in ("int", "float", "bool"):
             value = _typed(kind, raw)
+        elif kind == "money":
+            value = money.read(raw)[0] or _NOT_TYPED
         elif kind in ("date", "datetime") and isinstance(raw, str):
             value = _dated(kind, raw)
         elif kind == "enum" and isinstance(raw, str):
@@ -237,16 +244,18 @@ def _missing(order: Order, fields: dict) -> list[str]:
 def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]:
     """The records of one page with each record told twice made one: a page often gives the same thing as JSON-LD and as microdata, or in
     a list and beside it, each with other fields. Two are the same when their id is (``handoff.order_record_id``) and no field they
-    both have differs; the one record then has the fields of both. When a field differs they stay apart, as nothing says which is
-    right."""
+    both have differs; the one record then has the fields of both. A price that one gives with a sign and the other with a code that
+    sign may stand for (``£1,400.00`` and ``1400 GBP``) does not differ, and the code is kept (``money.same``). When a field differs
+    they stay apart, as nothing says which is right."""
     from ..handoff import order_record_id
     out: list[dict] = []
     at: dict[str, int] = {}
     for fields in records:
         rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site)
         k = at.get(rid) if rid else None
-        if k is not None and all(out[k][n] == v for n, v in fields.items() if n in out[k] and n not in order.required):
-            out[k] = {**fields, **out[k]}
+        both = {n: v for n, v in fields.items() if k is not None and n in out[k] and n not in order.required}
+        if k is not None and all(out[k][n] == v or money.same(out[k][n], v) for n, v in both.items()):
+            out[k] = {**fields, **out[k], **{n: price for n, v in both.items() if (price := money.same(out[k][n], v))}}
             continue
         if rid:
             at[rid] = len(out)

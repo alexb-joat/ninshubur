@@ -38,7 +38,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .. import detectors
+from .. import detectors, money
 from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
@@ -239,6 +239,8 @@ def _order_field(value, spec: dict) -> str:
         if t == "url" and check_url(value) or t == "host" and (not value or check_url("https://" + value + "/")):
             return "bad_url"
         return ""
+    if t == "money":
+        return "wrong_field_type" if money.problem(value) else ""
     if t == "bool":
         return "" if type(value) is bool else "wrong_field_type"
     if t in ("int", "float"):

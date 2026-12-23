@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 
 from .. import stopcodes
 from . import store, traps, yields
+from .extract import sent_how
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
 from .handoff import record_id
@@ -81,7 +82,7 @@ class OrderRead:
 
     @classmethod
     def of(cls, order) -> OrderRead:
-        return cls(order.how, frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"),
+        return cls(sent_how(order.how, order.fields), frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"),
                    tuple(getattr(order, "required", ()) or ()))
 
 
