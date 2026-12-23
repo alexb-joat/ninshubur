@@ -352,6 +352,31 @@ def test_a_number_that_does_not_read_strictly_is_shown_as_left_out_and_an_option
     assert "49,90   (left out: not a plain float)" in "\n".join(ordertry.lines(res))
 
 
+def test_several_values_for_a_one_value_field_are_shown_as_left_out_with_the_reason_and_the_record_is_kept(home, policy):
+    res = Rig(home, policy, body=_dataset(publisher=[{"name": "Ridge Club"}, {"name": "Tide Office"}], offers={"price": ["1.5", "2.5"]})).go()
+    price = next(f for f in res.records[0].fields if f.name == "price")
+    assert price.left_out and price.left_why == "the page gives several values and this field holds one" and price.problem == ""
+    assert res.records[0].handed_off
+    assert "1.5 | 2.5   (left out: the page gives several values and this field holds one)" in "\n".join(ordertry.lines(res))
+    # the path publisher.name goes on through a list of objects, and follows the first that has the property (docs/design/orders/SPEC.md)
+    assert next(f for f in res.records[0].fields if f.name == "publisher").value == "Ridge Club"
+
+
+def test_several_values_for_a_required_field_say_so_and_the_record_would_not_be_handed_off(home, policy):
+    res = Rig(home, policy, body=_dataset(name=["Tides", "Tide tables"])).go()
+    name = next(f for f in res.records[0].fields if f.name == "name")
+    assert name.required and name.left_out and not res.records[0].handed_off
+    text = "\n".join(ordertry.lines(res))
+    assert "record 1: would not be handed off" in text
+    assert "Tides | Tide tables   (left out: the page gives several values and this field holds one, required)" in text
+
+
+def test_a_list_of_one_is_left_out_too_and_the_reason_does_not_say_several(home, policy):
+    res = Rig(home, policy, body=_dataset(offers={"price": ["1.5"]})).go()
+    price = next(f for f in res.records[0].fields if f.name == "price")
+    assert price.left_out and price.left_why == "the page gives a list and this field holds one value"
+
+
 def test_a_value_the_hand_off_would_refuse_is_shown_with_its_reason(home, policy):
     res = Rig(home, policy, body=_dataset(publisher={"name": "P" * 501})).go()
     pub = next(f for f in res.records[0].fields if f.name == "publisher")

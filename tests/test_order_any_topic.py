@@ -181,6 +181,11 @@ BRIDGES = {
 def test_a_page_with_two_values_for_a_one_value_field_gives_a_record_with_that_field_empty(machine, request):
     m = machine
     request.addfinalizer(lambda: unregister_order(BRIDGES["id"]))
+    tried = m.post("/api/order/try", {"order": BRIDGES, "url": "https://spans.orrin.example/", "confirm": True})
+    left = [{f["name"]: f["left_why"] for f in rec["fields"] if f["left_out"]} for rec in tried["records"]]
+    why = "the page gives several values and this field holds one"
+    assert left == [{"photo": why}, {}, {"url": why}] and [r["handed_off"] for r in tried["records"]] == [True, True, False]
+    m.clock.advance(HOUR)
     m.start(BRIDGES)
     m.hour()
     # Neither image of Tanner's Plank is picked, and both of its other names stay. Heron Crossing has two values for the required url: refused.

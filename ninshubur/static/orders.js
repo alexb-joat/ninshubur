@@ -544,7 +544,7 @@
     if (!res.ok) { S.tryError = res.body.error || 'The try failed.'; }
     else {
       S.lastTry = res.body;
-      const filled = res.body.records && res.body.records[0] ? res.body.records[0].fields.filter((x) => x.value !== null && x.value !== undefined).length : 0;
+      const filled = res.body.records && res.body.records[0] ? res.body.records[0].fields.filter((x) => x.value !== null && x.value !== undefined && !x.left_out).length : 0;
       const total = res.body.records && res.body.records[0] ? res.body.records[0].fields.length : 0;
       S.tries = S.tries.filter((t) => t.url !== url).concat({ url, host: res.body.host, verdict: res.body.verdict, listed: Object.keys(res.body.types_listed || {}).length > 0, filled, total });
     }
@@ -570,7 +570,7 @@
     } else if (t) {
       const rec = (t.records || [])[0];
       const rows = rec ? rec.fields.map((f) => h('tr', null, h('td', { class: 'mono', 'data-label': 'Field' }, f.name),
-        h('td', { class: 'w', 'data-label': 'This page gives' }, f.left_out ? h('span', { class: 'dim' }, 'left out · does not read as ' + f.type)
+        h('td', { class: 'w', 'data-label': 'This page gives' }, f.left_out ? h('span', { class: 'dim' }, 'left out · ' + f.left_why + (f.required ? ' · required, so the record would be refused' : ''))
           : f.value === null || f.value === undefined ? h('span', { class: 'dim' }, 'not on this page') : Array.isArray(f.value) ? f.value.join(' | ') : typeof f.value === 'boolean' ? String(f.value) : String(f.value),
           f.problem ? h('div', { class: 'or-warn small' }, st('warn', 'would be refused: ' + f.problem)) : null))) : [];
       const gates = (t.gates || []).map((g) => g.name + ' ' + g.verdict).join(' · ');
