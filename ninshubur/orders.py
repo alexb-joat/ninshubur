@@ -22,6 +22,7 @@ import errno
 import json
 import os
 import re
+import sqlite3
 import stat
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -842,11 +843,48 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
         return out
 
 
+def unread_by_main(home: Path, order_id: str) -> bool:
+    """Whether the hand-off files still hold a line of this order that main has not read (past its offset in ``explorer_inbox``).
+    With no main database there is no reader to wait for; one that cannot be read, or has read no hand-off yet, has read nothing."""
+    from .db import connect_readonly
+    offsets: dict[str, int] = {}
+    try:
+        conn = connect_readonly(home)
+    except FileNotFoundError:
+        return False
+    except (OSError, sqlite3.Error):
+        conn = None
+    if conn is not None:
+        try:
+            offsets = {r["file"]: int(r["offset"]) for r in conn.execute("SELECT file, offset FROM explorer_inbox")}
+        except sqlite3.Error:
+            pass  # no table yet: main has never read a hand-off file
+        finally:
+            conn.close()
+    folder = home / "explorer" / "out"
+    for f in sorted(folder.glob("*.jsonl")) if folder.is_dir() and not folder.is_symlink() else []:
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(offsets.get(f.name, 0))
+                rest = fh.read().split(b"\n")[:-1]   # whole lines; a torn tail is no record
+        except OSError:
+            continue
+        for raw in rest:
+            try:
+                rec = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(rec, dict) and rec.get("order") == order_id:
+                return True
+    return False
+
+
 def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
     """Set ``done`` on every running order whose stop rule is met (``stop_met``), one write and one audit line each (note: the rule).
     Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
     service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
-    (``running_unmet``), and the next command a person runs writes it."""
+    (``running_unmet``), and the next command a person runs writes it. An order with a record main has not read yet stays running until
+    it has: main takes records only of a running order (G57), so ``done`` written first lost the very records that met the rule."""
     out: list[tuple[Order, str, Outcome]] = []
     for listed in load_running(home):
         try:
@@ -854,7 +892,7 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
         except OrderError:
             continue
         why = stop_met(o, home, now) if o.state == "running" else None
-        if why:
+        if why and not unread_by_main(home, o.id):
             try:
                 res = apply(with_state(o, "done"), home=home, expect=seen, now=now, note=f"stop rule met, {why}")
             except OSError as e:  # the lock file or the folder cannot be written from here
@@ -871,6 +909,6 @@ def running_unmet(home: Path, now: float) -> list[Order]:
 __all__ = ["AUDIT", "BACKUPS", "MAX_PAGES_PER_DAY", "ORDERS_DIR", "STATES", "Busy", "Order", "OrderError", "Outcome", "apply",
            "copy_of", "edited", "exclusive", "finish_met", "load", "load_all", "load_running", "load_with_sha", "parse", "path_for", "preview",
            "read_audit", "read_file", "record_lines", "register", "render", "running_since", "running_unmet", "skeleton", "stop_met",
-           "undo", "with_state"]
+           "undo", "unread_by_main", "with_state"]
 
 

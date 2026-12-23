@@ -153,3 +153,13 @@ def test_an_order_for_a_topic_never_named_goes_from_the_page_to_rows_in_results(
             break
     assert m.rows() == {name: fields_of(name) for name in PLANTED}
     assert orders.load(m.home, OID).state == "running"
+
+
+@needs_bwrap
+def test_the_records_that_meet_the_stop_rule_reach_results_too(machine):
+    m = machine
+    m.start({**TYPED, "much": {**TYPED["much"], "stop": {"records": 2}}})     # "Stop at records" typed as 2: one page of this web holds two
+    for _ in range(3):
+        m.hour()
+    assert m.rows() == {name: fields_of(name) for name in ("East Cape Light", "Saltness Light")}
+    assert orders.load(m.home, OID).state == "done"
