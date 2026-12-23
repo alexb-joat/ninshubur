@@ -187,7 +187,7 @@ def test_a_met_stop_rule_sets_the_order_done_and_the_next_cycle_leaves_it_out(ho
 
 
 def test_an_order_stays_running_until_main_has_read_its_records_and_reads_no_page_meanwhile(home):
-    # main takes records only of a running order (G57): "done" written before its tick lost the records that met the rule
+    # main takes no record of an order that is done (G57): "done" written before its tick lost the records that met the rule
     from ninshubur.db import connect
     from ninshubur.explorer.handoff import INBOX_SCHEMA
     write_order(home, make())

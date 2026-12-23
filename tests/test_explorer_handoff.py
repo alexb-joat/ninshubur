@@ -619,13 +619,100 @@ def test_a_line_of_an_order_that_is_not_running_is_refused_by_the_reader_and_the
     assert (rep.stored, rep.reasons) == (0, {"unknown_or_not_running_order": 1}) and items(conn) == []
 
 
-def test_a_line_written_while_the_order_ran_is_refused_once_it_is_paused(env, home, running):
-    from ninshubur import orders, schemas
+REFUSED = {"unknown_or_not_running_order": 1}
+
+
+def history_of(home, *steps):
+    """The order's audit log: each step is a state and the seconds before NOW it was set at."""
+    from ninshubur import orders
+    base = orders.parse(ORDER_YAML)
+    for state, ago in steps:
+        assert orders.apply(orders.with_state(base, state), home=home, now=NOW - ago).code == 0
+
+
+def hand_off(home, *lines: bytes) -> None:
+    out_dir(home).mkdir(parents=True, exist_ok=True)
+    (out_dir(home) / TODAY).write_bytes(b"".join(x + b"\n" for x in lines))
+
+
+@pytest.fixture
+def no_order_schema():
+    from ninshubur import schemas
+    yield
+    schemas.unregister_order("courses-ml")
+
+
+def test_a_line_found_while_the_order_ran_is_read_once_it_is_paused(env, home, running):
+    from ninshubur import orders
     writer, read, conn = env
     writer.order_record(running, ofields(), site="learn.alder.example", page="https://learn.alder.example/courses", stage="trial")
-    assert orders.apply(orders.parse(orders.render(running).replace("state: running", "state: paused")), home=home, now=NOW).code == 0
-    assert read().reasons == {"unknown_or_not_running_order": 1} and items(conn) == []
-    schemas.unregister_order("courses-ml")
+    assert orders.apply(orders.with_state(running, "paused"), home=home, now=NOW + 60).code == 0
+    rep = read()
+    assert (rep.stored, rep.bad) == (1, 0)
+    [item] = items(conn)
+    assert item["held"] == 1 and json.loads(item["attrs"])["tier"] == 3
+    assert not writer.order_record(orders.load(home, running.id), ofields(), site="learn.alder.example",
+                                   page="https://learn.alder.example/courses", stage="trial")   # the writer has no such exception
+    assert writer.reasons == REFUSED
+
+
+def test_a_paused_orders_lines_are_read_only_from_the_stretches_it_ran(env, home, no_order_schema):
+    _, read, conn = env
+    history_of(home, ("draft", 1000), ("running", 900), ("paused", 700), ("running", 500), ("paused", 300))
+    found = {"before-it-ran": 950, "first": 800, "at-the-first-pause": 700, "while-paused": 600, "second": 400, "after-the-pause": 299, "now": 0}
+    hand_off(home, *(oline(ofields(name=n), id=n, found_at=NOW - ago) for n, ago in found.items()))
+    rep = read()
+    assert [i["title"] for i in items(conn)] == ["first", "at-the-first-pause", "second"]
+    assert (rep.stored, rep.reasons) == (3, {"unknown_or_not_running_order": 4})
+
+
+def test_a_line_found_in_the_second_of_the_pause_is_never_read_when_it_came_after_it(env, home):
+    _, read, conn = env
+    history_of(home, ("running", 200), ("paused", 49.5))     # the log keeps whole seconds: it says 50
+    hand_off(home, oline(found_at=NOW - 49.3))
+    assert read().reasons == REFUSED and items(conn) == []
+
+
+@pytest.mark.parametrize("at", ["2026-12-01T00:00:00Z", str(NOW - 100), None, True, float("nan"), float("inf"), -1, 10 ** 400, []])
+def test_a_paused_orders_line_without_a_readable_time_is_refused(env, home, at):
+    _, read, conn = env
+    history_of(home, ("running", 200), ("paused", 50))
+    hand_off(home, oline(found_at=at))
+    assert read().reasons == {"bad_time": 1} and items(conn) == []
+
+
+@pytest.mark.parametrize("steps", [
+    (("running", 200), ("stopped", 50)),
+    (("running", 200), ("paused", 80), ("stopped", 50)),
+    (("running", 200), ("stopped", 80), ("paused", 50)),      # paused by hand after the stop: what it found before stays refused
+    (("running", 200), ("done", 50)),
+    (("running", 200), ("draft", 50)),
+])
+def test_no_line_of_an_order_a_safety_code_stopped_is_read_nor_of_one_done_or_a_draft(env, home, steps):
+    _, read, conn = env
+    history_of(home, *steps)
+    hand_off(home, oline(found_at=NOW - 100))
+    assert read().reasons == REFUSED and items(conn) == []
+
+
+def test_an_order_paused_by_hand_has_no_end_in_the_log_so_that_stretch_is_not_read(env, home, no_order_schema):
+    from ninshubur import orders
+    _, read, conn = env
+    history_of(home, ("running", 900), ("paused", 700), ("running", 500))
+    path = orders.path_for(home, "courses-ml")
+    path.write_text(path.read_text().replace("state: running", "state: paused"))
+    hand_off(home, oline(ofields(name="logged"), id="a", found_at=NOW - 800), oline(ofields(name="open"), id="b", found_at=NOW - 400))
+    assert read().reasons == REFUSED and [i["title"] for i in items(conn)] == ["logged"]
+
+
+def test_the_other_checks_of_a_line_hold_for_a_paused_order(env, home):
+    _, read, conn = env
+    history_of(home, ("running", 200), ("paused", 50))
+    at = NOW - 100
+    hand_off(home, oline({**ofields(), "salary": 1}, found_at=at), oline({"name": "x"}, found_at=at), oline(ofields(price="free"), found_at=at),
+             oline(ofields(name="n" * 300), found_at=at), oline(site="other.example", found_at=at))
+    assert read().reasons == {"undeclared_field": 1, "missing_required_field": 1, "wrong_field_type": 1, "field_too_large": 1, "site_mismatch": 1}
+    assert items(conn) == []
 
 
 def test_the_writer_refuses_what_main_would_refuse_and_counts_it(env, home, running):

@@ -85,13 +85,24 @@ class Machine:
         assert done["written"] is True, done
         return done
 
-    def hour(self) -> None:
-        """The timer's run as its unit starts it, then the daemon's next tick; an hour passes."""
+    def explore(self) -> None:
+        """The explorer timer's run as its unit starts it."""
         assert main(["explore", "run", "--limit", "20"]) == 0
+
+    def tick(self) -> None:
+        """The daemon's next tick; an hour passes."""
         stop = asyncio.Event()
         self.daemon.scheduler.after_tick = stop.set
         asyncio.run(self.daemon.scheduler.daemon(stop=stop, tick_s=0.01))
         self.clock.advance(HOUR)
+
+    def hour(self) -> None:
+        self.explore()
+        self.tick()
+
+    def handed_off(self, oid: str = OID) -> set[str]:
+        """The names of the order's records in the explorer's hand-off files."""
+        return {r["fields"]["name"] for r in orders.record_lines(self.home, oid)}
 
     def start(self, body: dict) -> None:
         """New order, filled in, Save draft, then Apply on the draft's own page."""
@@ -163,3 +174,21 @@ def test_the_records_that_meet_the_stop_rule_reach_results_too(machine):
         m.hour()
     assert m.rows() == {name: fields_of(name) for name in ("East Cape Light", "Saltness Light")}
     assert orders.load(m.home, OID).state == "done"
+
+
+@needs_bwrap
+def test_a_pause_between_the_explorers_run_and_the_daemons_tick_keeps_that_runs_records(machine):
+    m = machine
+    m.start(TYPED)
+    for _ in range(3):
+        m.explore()
+        if m.handed_off():
+            break
+        m.tick()
+    found = m.handed_off()
+    assert found and m.rows() == {}
+    m.clock.advance(60)
+    m.ask("/api/order/pause", {"id": OID, "note": ""})
+    m.tick()
+    assert m.rows() == {name: fields_of(name) for name in found}
+    assert orders.load(m.home, OID).state == "paused"

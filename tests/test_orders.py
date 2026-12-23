@@ -833,3 +833,28 @@ def test_the_request_line_bound_is_the_line_the_sandbox_writes():
 
 def test_the_order_of_the_spec_fits_the_request_line():
     assert orders.request_bytes(parse(dump(data())).how) < 4096
+
+
+def test_the_stretches_an_order_ran_come_from_the_audit_log(home):
+    def line(n, state, t, oid="a", event="apply", **kw):
+        ts = orders.now_iso(NOW + t) if isinstance(t, int) else t
+        return {"id": n, "ts": ts, "event": event, "order": oid, "state": state, **kw}
+    log = home / orders.AUDIT
+    log.parent.mkdir(parents=True, exist_ok=True)
+    rows = [
+        line(1, "running", 0), line(2, "running", 5), line(3, "paused", 10), line(4, "paused", 12),            # an edit starts and ends nothing
+        line(5, "running", 20), {"id": 6, "ts": orders.now_iso(NOW + 21), "event": "failed", "of": "apply"},
+        line(6, "paused", 21), line(7, "paused", 30, event="undo", undoes=5),                                  # the pause that failed is skipped
+        line(8, "running", "not a time"), line(9, "paused", 50), line(10, "running", 60), line(11, "paused", None),
+        line(12, "running", 70),
+        line(13, "running", 0, oid="b"), line(14, "stopped", 10, oid="b"), line(15, "running", 20, oid="b"), line(16, "paused", 30, oid="b"),
+        line(17, "running", 0, oid="c"), {"id": 18, "ts": orders.now_iso(NOW + 9), "event": "undo", "order": "c"},   # an older log's undo: no state
+        line(19, "running", 0, oid=["d"]), {"id": 20, "event": "apply"},
+    ]
+    log.write_text("".join(json.dumps(r) + "\n" for r in rows) + '{"id": 21, "ord')
+    t = float(int(NOW))
+    assert orders.ran_stretches(home) == {"a": [(t, t + 10), (t + 20, t + 30)], "b": [(t + 20, t + 30)], "c": [(t, t + 9)]}
+
+
+def test_with_no_audit_log_no_order_has_a_stretch(home):
+    assert orders.ran_stretches(home) == {}

@@ -18,7 +18,8 @@ only when it parses and is no later than a day after the fetch): the reader keep
 takes lines without it as before. Version 2 lines are described next.
 
 Line version 2 carries a record of an *order* (``orders.py``): ``{v, id, order, fields, site, page, stage, taint,
-found_at}``. The reader accepts it only for an order that is running now, only with the fields that order declares (every
+found_at}``. The reader accepts it only for an order that is running now, or one that is paused now and was running at the line's
+``found_at`` (``orders.ran_stretches``, from the orders' audit log), so a pause loses nothing found before it; only with the fields that order declares (every
 required one present, each of its declared type and inside its size: a wrong one refuses the whole line, nothing is
 coerced), and then runs the fields through the order's schema (``order.<id>.v1``) like any adapter's record. It is stored
 held, Tier 3, as the other lines are. Version 1 lines are read exactly as before.
@@ -245,8 +246,9 @@ def _order_field(value, spec: dict) -> str:
     return "wrong_field_type"
 
 
-def _check_order_line(r: dict, orders) -> tuple[dict | None, str]:
-    """A version 2 line (see the module doc). ``orders`` answers ``.get(id)`` with the running order of that id."""
+def _check_order_line(r: dict, orders, ran=None) -> tuple[dict | None, str]:
+    """A version 2 line (see the module doc). ``orders`` answers ``.get(id)`` with the order of that id, and ``ran(id, at)`` says
+    whether a paused order was running at that time."""
     if set(r) != ORDER_KEYS:
         return None, "wrong_keys"
     if r["stage"] not in ("trial", "admitted"):
@@ -254,7 +256,7 @@ def _check_order_line(r: dict, orders) -> tuple[dict | None, str]:
     if not all(_str(r[k], cap) for k, cap in (("id", CAPS["id"]), ("order", 40), ("site", CAPS["site"]), ("page", CAPS["page"]))):
         return None, "bad_field"
     order = orders.get(r["order"]) if orders is not None else None
-    if order is None or order.state != "running":
+    if order is None or order.state != "running" and (order.state != "paused" or ran is None):
         return None, "unknown_or_not_running_order"
     if not isinstance(r["fields"], dict):
         return None, "bad_field"
@@ -262,6 +264,8 @@ def _check_order_line(r: dict, orders) -> tuple[dict | None, str]:
         return None, "bad_taint"
     if type(r["found_at"]) not in (int, float) or not 0 <= r["found_at"] < MAX_TIME:
         return None, "bad_time"
+    if order.state == "paused" and not ran(order.id, r["found_at"]):
+        return None, "unknown_or_not_running_order"
     if any(k not in order.fields for k in r["fields"]):
         return None, "undeclared_field"
     for name in order.required:
@@ -280,11 +284,13 @@ def _check_order_line(r: dict, orders) -> tuple[dict | None, str]:
     return r, ""
 
 
-def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
+def check_line(raw: bytes, orders=None, ran=None) -> tuple[dict | None, str]:
     """A line from the explorer, or None and why not. Every key, type and size is checked; nothing is coerced.
 
-    ``orders`` is for version 2 lines: something with ``get(order_id)`` that answers the order if it is running now. Without
-    it every version 2 line is refused (``unknown_or_not_running_order``)."""
+    ``orders`` is for version 2 lines: something with ``get(order_id)`` that answers the order. Without it every version 2 line
+    is refused (``unknown_or_not_running_order``), and so is a line of an order that is not running. ``ran(order_id, at)`` is main's
+    one exception: a paused order's line is read when it answers that the order was running at the line's ``found_at``. The writer
+    gives none, so nothing is written for a paused order."""
     if len(raw) > MAX_LINE:
         return None, "line_too_long"
     try:
@@ -296,7 +302,7 @@ def check_line(raw: bytes, orders=None) -> tuple[dict | None, str]:
     except (ValueError, RecursionError):
         return None, "bad_field"
     if isinstance(r, dict) and type(r.get("v")) is int and r["v"] == ORDER_VERSION:
-        return _check_order_line(r, orders)
+        return _check_order_line(r, orders, ran)
     if not isinstance(r, dict) or set(r) - OPTIONAL_KEYS != KEYS:
         return None, "wrong_keys"
     if r["v"] != VERSION or r["type"] not in ("event", "hiring") or r["stage"] not in ("trial", "admitted"):
@@ -346,19 +352,26 @@ def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, 
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
-class _Running:
-    """The running orders, read from the data folder the first time a version 2 line asks (a tick with only version 1
-    lines, or none, never opens the orders folder)."""
+class _Orders:
+    """The running and paused orders, read from the data folder the first time a version 2 line asks (a tick with only version 1
+    lines, or none, never opens the orders folder), and the stretches a paused one ran, read the first time one is asked for."""
 
     def __init__(self, home: Path):
         self.home = home
         self.by_id: dict[str, order_files.Order] | None = None
+        self.stretches: dict[str, list[tuple[float, float]]] | None = None
         self.schemas: dict[str, dict] = {}
 
     def get(self, order_id: str) -> order_files.Order | None:
         if self.by_id is None:
-            self.by_id = {o.id: o for o in order_files.load_running(self.home)}
+            self.by_id = {o.id: o for o in order_files.load_all(self.home)[0] if o.state in ("running", "paused")}
         return self.by_id.get(order_id)
+
+    def ran(self, order_id: str, at: float) -> bool:
+        """Whether the audit log has the order running at ``at``, in a stretch that has ended."""
+        if self.stretches is None:
+            self.stretches = order_files.ran_stretches(self.home)
+        return any(start <= at <= end for start, end in self.stretches.get(order_id, ()))
 
     def schema(self, order: order_files.Order) -> dict:
         """The order's schema (``order.<id>.v1``), registered on first use in this read."""
@@ -432,7 +445,7 @@ class Inbox:
             self.offsets = {r["file"]: int(r["offset"]) for r in self.conn.execute("SELECT file, offset FROM explorer_inbox")}
         ing = self.ingestor
         source_ready = False
-        running = _Running(self.home)
+        orders = _Orders(self.home)
         budget = READ_PER_CALL
         d = out_dir(self.home)
         for name, lst in files:
@@ -491,14 +504,14 @@ class Inbox:
                 if not raw.strip():
                     continue
                 rep.lines += 1
-                r, why = check_line(raw, running)
+                r, why = check_line(raw, orders, orders.ran)
                 if r is None:
                     rep.refuse(why)
                     continue
                 order = row = None
                 if r["v"] == ORDER_VERSION:  # an order's record: through the order's own schema, then the same taint rules
-                    order = running.get(r["order"])
-                    proj = project(r["fields"], running.schema(order), self.now())
+                    order = orders.get(r["order"])
+                    proj = project(r["fields"], orders.schema(order), self.now())
                     if not proj.rows or any(f.severity == "high" for f in proj.findings):
                         rep.refuse("fields_rejected")
                         continue
