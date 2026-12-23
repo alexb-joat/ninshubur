@@ -9,7 +9,9 @@ the replay transport. The only socket is the test's own page on 127.0.0.1."""
 from __future__ import annotations
 
 import asyncio
+import csv
 import functools
+import io
 import json
 import socket
 from pathlib import Path
@@ -223,3 +225,192 @@ def test_a_page_with_two_values_for_a_one_value_field_gives_a_record_with_that_f
                            "other_names": ["The Plank", "Long Board"]},
         "Mill Lane Steps": {"name": "Mill Lane Steps", "url": "spans.orrin.example/mill-lane-steps",
                             "photo": "spans.orrin.example/img/mill-lane.jpg", "other_names": ["The Steps"]}}
+
+
+# -- a rehearsal of live orders ---------------------------------------------------------------------------------------------------
+# Three more invented topics on messy pages: missing fields, prices with a currency sign or a decimal comma, dates in several forms, text
+# too long for its field, and the same record on two pages (or twice on one page). Each goes from the order on the page to its first 20
+# rows and their CSV. The tables below say what a person reading the pages would write down; an empty cell is a value the page does not
+# give, or gives in a form that is left out and never guessed.
+MUCH = {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"}
+MUST = {"name": {"type": "str", "required": True}, "url": {"type": "url", "required": True}}
+
+
+def _how(kind: str, paths: dict) -> dict:
+    return {"recipes": "off", "person_fields": "off", "structured": {"types": [kind], "map": paths}}
+
+
+LOOMS = {
+    "id": "used-looms", "title": "Used looms", "question": "Which looms are for sale, at what price and in what state?",
+    "fields": {**MUST, "price": {"type": "float"}, "currency": {"type": "str"},
+               "condition": {"type": "enum", "values": ["NewCondition", "UsedCondition", "RefurbishedCondition"]},
+               "listed": {"type": "date"}, "width_cm": {"type": "float"}, "notes": {"type": "str"}},
+    "where": {"sites": ["looms.carrow.example", "yard.tolland.example"], "search": [], "sources": []},
+    "how": _how("Product", {"name": "name", "url": "url", "price": "offers.price", "currency": "offers.priceCurrency",
+                            "condition": "itemCondition", "listed": "releaseDate", "width_cm": "width.value", "notes": "description"}),
+    "much": MUCH,
+}
+CARROW, YARD = "looms.carrow.example", "yard.tolland.example"
+LOOM_ROWS = [
+    # name, url, price, currency, condition, listed, width_cm, notes
+    ("Hollin eight-shaft", f"{CARROW}/floor/hollin-8", 1675.0, "GBP", "UsedCondition", "2026-10-19", 132.0, None),
+    ("Fenn countermarch", f"{CARROW}/floor/fenn", 1250.0, "GBP", "UsedCondition", "2026-11-03", 120.0, None),
+    ("Marlock jack loom", f"{CARROW}/floor/marlock", 980.0, "GBP", "UsedCondition", "2026-11-03", 91.5, None),
+    ("Old barn loom", f"{CARROW}/floor/barn", None, None, "UsedCondition", "2026-11-09", None, None),   # "£1,400.00", "about 140"
+    ("Sallow draw loom", f"{CARROW}/floor/sallow", 2100.5, "GBP", "RefurbishedCondition", "2026-11-12", 150.0, None),
+    ("Tarn counterbalance", f"{CARROW}/floor/tarn", None, None, None, None, 110.0, None),
+    ("Wren table loom", f"{CARROW}/small/wren", 310.0, "GBP", "UsedCondition", "2026-10-28", 40.0, None),   # its notes are over 200 characters
+    ('Pike rigid heddle 24"', f"{CARROW}/small/pike", 95.0, "GBP", "NewCondition", "2026-11-02", 61.0, "Never warped."),
+    ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, None, None, None),   # "SlightlyScratched", "28/10/2026"
+    ("Tapestry frame", f"{CARROW}/small/frame", 0.0, "GBP", "UsedCondition", None, 75.0, None),   # "last week"
+    ("Bracken four-shaft", f"{YARD}/l/1", 540.0, "EUR", "UsedCondition", "2026-09-30", 100.0, None),
+    ("Dobby loom, oak", f"{YARD}/l/2", None, "EUR", "UsedCondition", "2026-10-02", 130.0, None),   # "1.250,00 €"
+    ("Folding loom", f"{YARD}/l/3", None, None, "UsedCondition", "2026-10-02", 90.0, None),   # "620 EUR"
+    ("Band loom", f"{YARD}/l/4", 75.0, "EUR", "UsedCondition", "2026-10-05", 20.0, None),
+    ("Child's loom", f"{YARD}/l/5", 30.0, "EUR", "NewCondition", "2026-10-06", 30.0, None),
+    ("Rug loom", f"{YARD}/l/6", 880.0, "EUR", "UsedCondition", "2026-10-08", 160.0, None),
+    ("Backstrap set", f"{YARD}/l/7", 60.0, "EUR", "NewCondition", "2026-10-09", None, None),
+    ("Warping mill", f"{YARD}/l/8", 145.5, "EUR", "UsedCondition", "2026-10-11", None, None),
+    ("Sample loom", f"{YARD}/l/9", 210.0, "EUR", "RefurbishedCondition", "2026-10-11", 38.0, None),
+    ("Upright loom", f"{YARD}/l/10", 399.99, "EUR", "UsedCondition", "2026-10-12", 125.0, None),
+]
+
+HUTS = {
+    "id": "mountain-huts", "title": "Mountain huts", "question": "Which huts can a walker sleep in, how high are they and when do they open?",
+    "fields": {**MUST, "bunks": {"type": "int"}, "elevation_m": {"type": "int"}, "night": {"type": "float"}, "opens": {"type": "date"},
+               "photo": {"type": "url"}},
+    "where": {"sites": ["huts.brannoch.example"], "search": [], "sources": []},
+    "how": _how("LodgingBusiness", {"name": "name", "url": "url", "bunks": "numberOfRooms", "elevation_m": "geo.elevation",
+                                    "night": "makesOffer.price", "opens": "validFrom", "photo": "image"}),
+    "much": MUCH,
+}
+HUT = "huts.brannoch.example"
+HUT_ROWS = [
+    # name, url, bunks, elevation_m, night, opens, photo: the register gives a hut's bunks, its own page (four have one) the rest
+    ("Low Pass Hut", f"{HUT}/huts/low-pass", 24, 1850, 18.5, "2027-05-01", f"{HUT}/img/low-pass.jpg"),
+    ("Gannet Bothy", f"{HUT}/huts/gannet", 6, 412, None, None, f"{HUT}/img/gannet.jpg"),   # "free", "2027-03"
+    ("Corrie Hut", f"{HUT}/huts/corrie", 18, 930, None, "2027-04-12", f"{HUT}/img/corrie.jpg"),   # "£22"
+    ("Birks Refuge", f"{HUT}/huts/birks", 12, 705, 15.0, "2027-04-09", f"{HUT}/img/birks.jpg"),
+    *((name, f"{HUT}/huts/{path}", bunks, None, None, None, None) for name, path, bunks in [
+        ("Stell Hut", "stell", 30), ("Moss End Bothy", "moss", 4), ("Cairn Shelter", "cairn", 8), ("Ewe Hut", "ewe", 16),
+        ("Raven Refuge", "raven", 20), ("Scree Hut", "scree", 22), ("Linn Bothy", "linn", 5), ("Tor Hut", "tor", 14),
+        ("Drift Refuge", "drift", 10), ("Heather Hut", "heather", 28), ("Saddle Hut", "saddle", 36), ("Burnside Bothy", "burn", 6),
+        ("Ridge Hut", "ridge", 26), ("Col Refuge", "col", 12), ("Tarn Hut", "tarn", 18), ("Last Hut", "last", 9)]),
+]
+
+SHEETS = {
+    "id": "survey-sheets", "title": "Survey sheets", "question": "Which old survey sheets are in the drawers, and when were they drawn?",
+    "fields": {**MUST, "sheet": {"type": "int"}, "surveyed": {"type": "date"}, "printed": {"type": "date"}, "scale": {"type": "str"},
+               "printer": {"type": "str"}, "free": {"type": "bool"}, "subjects": {"type": "list_str"}},
+    "where": {"sites": ["sheets.ardley.example"], "search": [], "sources": []},
+    "how": _how("Map", {"name": "name", "url": "url", "sheet": "position", "surveyed": "dateCreated", "printed": "datePublished",
+                        "scale": "additionalProperty.value", "printer": "publisher.name", "free": "isAccessibleForFree",
+                        "subjects": "keywords"}),
+    "much": MUCH,
+}
+TEN, TWENTY_FIVE, TOWN, HARLOW = "1:10,560", "1:25,000", "1:2,500", "Harlow Lithographic"
+SHEET_ROWS = [(name, f"sheets.ardley.example/sheet/{n}", n, *rest) for n, (name, *rest) in enumerate([
+    # name, surveyed, printed, scale, printer, free, subjects: a drawer's page gives the survey, the printers' page the printing
+    ("Orrin Mouth", "1874-06-01", "1876-01-10", TEN, HARLOW, True, ["coast", "harbour"]),
+    ("Carse Sands", "1881-03-12", None, TEN, None, None, None),
+    ("Holm and Skerries", "1881-03-30", None, TEN, None, None, None),
+    ("Varne Head", None, None, TEN, None, None, None),           # "1893"
+    ("Tidal Flats", None, None, None, None, None, None),         # "c. 1895"
+    ("North Quay", None, None, TWENTY_FIVE, None, True, ["harbour"]),   # "1902-07"
+    ("South Quay", "1902-07-19", None, TWENTY_FIVE, None, None, None),
+    ("Brannoch Ridge", "1911-10-04", None, TWENTY_FIVE, None, None, None),
+    ("Corrie Water", "1911-10-05", "1913-05-02", TWENTY_FIVE, HARLOW, False, None),
+    ("Stell Moor", "1911-10-05", None, TWENTY_FIVE, None, None, None),
+    ("Upper Linn", "1911-10-05", None, TWENTY_FIVE, None, None, None),   # midnight at +0100 is the evening before in UTC
+    ("Tor and Tarn", None, None, TWENTY_FIVE, None, None, None),
+    ("Raven Scar", "1912-02-29", None, TWENTY_FIVE, None, None, None),
+    ("High Saddle", None, None, TWENTY_FIVE, None, None, None),  # "1913-02-29", a day that never was
+    ("Ardley, west sheet", "1921-04-11", None, TOWN, None, None, None),
+    ("Ardley, east sheet", "1921-04-12", "1923-05-02", TOWN, "Quenby Press", None, None),
+    ("Tolland", "1921-04-13", None, TOWN, None, None, None),
+    ("Carrow", None, None, TOWN, None, None, None),              # "14/04/1921"
+    ("Pelham Cross", "1921-04-15", None, TOWN, None, None, None),
+    ("Market Fenn", None, None, TOWN, None, None, None),         # "16.04.1921"
+], 1)]
+
+
+def run_to_rows(m: Machine, body: dict, expected: list[tuple], hours: int = 60) -> dict[str, dict]:
+    """The order typed on the page, applied and run until its rows are ``expected`` (or the hours are over). The rows by name; two rows
+    of one name fail."""
+    assert m.post("/api/order/preview", {"order": body, "new": True})["ok"] is True
+    m.start(body)
+    want = {row[0]: dict(zip(body["fields"], row, strict=True)) for row in expected}
+    for _ in range(hours):
+        m.hour()
+        table = m.get(f"/api/order/results?id={body['id']}")["table"]
+        got = {r["fields"]["name"]: r["fields"] for r in table["rows"]}
+        if got == want:
+            break
+    assert got == want
+    assert table["total"] == len(want) == 20 and table["left_out"] == 0
+    return got
+
+
+def csv_of(m: Machine, body: dict) -> list[list[str]]:
+    """The CSV the Results page saves, as cells; the first line is the head."""
+    answer = m.get(f"/api/order/results?id={body['id']}&format=csv")
+    assert answer["filename"] == f"{body['id']}.csv"
+    return list(csv.reader(io.StringIO(answer["text"].removeprefix("\ufeff"))))
+
+
+FIXED = ["source", "stage", "grade", "found_at"]
+
+
+@needs_bwrap
+def test_used_looms_with_prices_in_many_forms_go_to_twenty_rows_and_their_csv(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(LOOMS["id"]))
+    run_to_rows(m, LOOMS, LOOM_ROWS)
+    head, *body = csv_of(m, LOOMS)
+    assert head == [*LOOMS["fields"], *FIXED] and len(body) == 20
+    cells = {r[0]: r[2:8] for r in body}
+    assert cells["Hollin eight-shaft"] == ["1675.0", "GBP", "UsedCondition", "2026-10-19", "132.0", ""]
+    assert cells["Old barn loom"] == ["", "", "UsedCondition", "2026-11-09", "", ""]
+
+
+@needs_bwrap
+def test_mountain_huts_in_microdata_go_to_twenty_rows_and_their_csv(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(HUTS["id"]))
+    run_to_rows(m, HUTS, HUT_ROWS)
+    head, *body = csv_of(m, HUTS)
+    assert head == [*HUTS["fields"], *FIXED] and len(body) == 20
+    assert {r[0]: r[1:7] for r in body}["Low Pass Hut"] == [f"https://{HUT}/huts/low-pass", "24", "1850", "18.5", "2027-05-01",
+                                                          f"https://{HUT}/img/low-pass.jpg"]
+
+
+@needs_bwrap
+def test_survey_sheets_with_dates_in_many_forms_go_to_twenty_rows_and_their_csv(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(SHEETS["id"]))
+    run_to_rows(m, SHEETS, SHEET_ROWS)
+    head, *body = csv_of(m, SHEETS)
+    assert head == [*SHEETS["fields"], *FIXED] and len(body) == 20
+    assert {r[0]: r[2:9] for r in body}["Orrin Mouth"] == ["1", "1874-06-01", "1876-01-10", TEN, HARLOW, "True", "coast | harbour"]
+
+
+@needs_bwrap
+def test_the_trace_says_which_records_were_refused_and_which_fields_were_left_out_and_why(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(LOOMS["id"]))
+    m.start({**LOOMS, "where": {**LOOMS["where"], "sites": [YARD]}})
+    m.hour()
+    [step] = m.get(f"/api/order?id={LOOMS['id']}")["trace"]["steps"]
+    assert step["step"] == "handed off" and step["result"] == "10 records"
+    assert step["why"] == ["1 record refused: no usable url, which the order requires",
+                           "price left out of 2 records: not a plain float"]
+
+
+@needs_bwrap
+def test_a_try_says_a_date_it_cannot_read_and_a_text_over_its_size_are_left_out_and_keeps_the_record(machine):
+    tried = machine.post("/api/order/try", {"order": LOOMS, "url": f"https://{CARROW}/small", "confirm": True})
+    left = [{f["name"]: f["left_why"] for f in rec["fields"] if f["left_out"]} for rec in tried["records"]]
+    assert left == [{"notes": "longer than this field takes (200 characters)"}, {},
+                    {"condition": "not one of this field's values", "listed": "not a full date (a day, a month by name or in ISO order, a year)"}]
+    assert [r["handed_off"] for r in tried["records"]] == [True, True, True]
+    assert [f["value"] for f in tried["records"][1]["fields"] if f["name"] == "listed"] == ["2026-11-02"]
