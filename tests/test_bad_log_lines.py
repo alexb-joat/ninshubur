@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from ninshubur import heartbeat, logs, settings, uptime, uptime_backfill
+from tests.test_gold_build import app_and_fetcher, build, recs, routes_ok
 
 BAD = b'{"n":0,"x":"\xff\xfe"}\n'
 
@@ -64,3 +65,13 @@ def test_a_beat_after_a_torn_one_is_read_back(tmp_path):
     p.write_bytes(b'{"at":5,"who":"dae')
     heartbeat.beat(tmp_path, "daemon", now=10, due=True, worked=True, period_s=60)
     assert [b["at"] for b in heartbeat.read(tmp_path, 0, 100)] == [10]
+
+
+def test_gold_build_adds_its_summary_after_a_bad_and_torn_line(home, tmp_path):
+    f, out, _ = app_and_fetcher(home, tmp_path, routes_ok())
+    out.mkdir(parents=True, exist_ok=True)
+    old = BAD + b'{"at":"cut'
+    (out / "build-summary.jsonl").write_bytes(old)
+    build(f, recs(), out)
+    assert (out / "build-summary.jsonl").read_bytes().startswith(old + b"\n")
+    assert "hosts" in logs.read_jsonl(out / "build-summary.jsonl")[-1]
