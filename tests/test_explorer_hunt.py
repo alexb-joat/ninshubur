@@ -100,3 +100,12 @@ def test_any_stop_file_stops_and_can_be_shown_and_resumed(cli, home, note):
     assert code == 2 and "explore resume" in out
     assert cli("explore", "status")[0] == 0
     assert cli("explore", "resume")[0] == 0 and not (home / "explorer" / "STOP").exists()
+
+
+@pytest.mark.parametrize("at", ["NaN", "Infinity", "1e300"])
+def test_yield_skips_a_handoff_line_with_an_impossible_time(cli, home, at):
+    d = handoff.out_dir(home)
+    d.mkdir(parents=True)
+    (d / "2026-11-19.jsonl").write_text(f'{{"id": "a", "site": "s", "page": "p", "found_at": {at}}}\n')
+    cli("explore", "offer", "https://ex.org/a")
+    assert cli("explore", "yield")[0] == 0
