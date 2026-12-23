@@ -165,10 +165,10 @@ def read(home: Path, since: float, until: float | None = None) -> list[dict]:
         day = int(since // 86400) * 86400
         while day <= until:
             try:
-                with open(day_file(home, day, who), encoding="utf-8") as f:
+                with open(day_file(home, day, who), "rb") as f:
                     for line in f:
                         try:
-                            rec = json.loads(line)
+                            rec = json.loads(line.decode("utf-8"))
                         except ValueError:
                             continue
                         if _valid(rec) and rec["who"] == who and since <= rec["at"] <= until:

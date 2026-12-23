@@ -3,7 +3,7 @@
 """One bad byte or one torn line in a JSONL file does not stop a reader or swallow the next record."""
 from __future__ import annotations
 
-from ninshubur import logs, uptime
+from ninshubur import heartbeat, logs, uptime, uptime_backfill
 
 BAD = b'{"n":0,"x":"\xff\xfe"}\n'
 
@@ -20,3 +20,11 @@ def test_fetch_times_skips_a_line_that_is_not_utf8(tmp_path):
     p.parent.mkdir()
     p.write_bytes(b'{"ts":"1970-01-01T00:00:10+0000"}\n' + BAD + b'{"ts":"1970-01-01T00:00:20+0000"}\n')
     assert uptime.fetch_times(tmp_path, 0, 100) == [10, 20]
+
+
+def test_heartbeat_read_skips_a_line_that_is_not_utf8(tmp_path):
+    heartbeat.beat(tmp_path, "daemon", now=10, due=True, worked=True, period_s=60)
+    with open(heartbeat.day_file(tmp_path, 10, "daemon"), "ab") as f:
+        f.write(BAD)
+    heartbeat.beat(tmp_path, "daemon", now=20, due=True, worked=True, period_s=60)
+    assert [b["at"] for b in heartbeat.read(tmp_path, 0, 100)] == [10, 20]
