@@ -163,3 +163,29 @@ def test_the_records_that_meet_the_stop_rule_reach_results_too(machine):
         m.hour()
     assert m.rows() == {name: fields_of(name) for name in ("East Cape Light", "Saltness Light")}
     assert orders.load(m.home, OID).state == "done"
+
+
+# Another topic the code has never named, on a site of its own: a page gives two images for the one ``photo`` a record has room for.
+BRIDGES = {
+    "id": "river-footbridges", "title": "River footbridges", "question": "Which footbridges cross this river, and what do they look like?",
+    "fields": {"name": {"type": "str", "required": True}, "url": {"type": "url", "required": True}, "photo": {"type": "url"},
+               "other_names": {"type": "list_str"}},
+    "where": {"sites": ["spans.orrin.example"], "search": [], "sources": []},
+    "how": {"recipes": "off", "person_fields": "off", "structured": {"types": ["Bridge"], "map": {
+        "name": "name", "url": "url", "photo": "image", "other_names": "alternateName"}}},
+    "much": {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"},
+}
+
+
+@needs_bwrap
+def test_a_page_with_two_values_for_a_one_value_field_gives_a_record_with_that_field_empty(machine, request):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(BRIDGES["id"]))
+    m.start(BRIDGES)
+    m.hour()
+    # Neither image of Tanner's Plank is picked, and both of its other names stay. Heron Crossing has two values for the required url: refused.
+    assert m.rows(BRIDGES["id"]) == {
+        "Tanner's Plank": {"name": "Tanner's Plank", "url": "spans.orrin.example/tanners-plank", "photo": None,
+                           "other_names": ["The Plank", "Long Board"]},
+        "Mill Lane Steps": {"name": "Mill Lane Steps", "url": "spans.orrin.example/mill-lane-steps",
+                            "photo": "spans.orrin.example/img/mill-lane.jpg", "other_names": ["The Steps"]}}

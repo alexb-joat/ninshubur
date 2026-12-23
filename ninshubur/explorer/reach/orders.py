@@ -150,12 +150,16 @@ def _typed(kind: str, value):
 def typed_fields(order: Order, fields: dict) -> dict:
     """The record's fields with each value of a declared ``int``, ``float`` or ``bool`` field read strictly from its string
     (``"49.90"`` is 49.9, ``"true"`` is True); a value that does not read cleanly is left out of the record, never guessed or
-    rounded, so a required field it was fails the writer's check and the record is refused with its reason. A ``list_str`` field for
-    which the page gives one text is a list of that one text (schema.org writes a property with one value without a list). Fields of
-    any other type are as they came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
+    rounded, so a required field it was fails the writer's check and the record is refused with its reason. A list for a field of
+    any type that holds one value is left out the same way, and none of its values is picked; a list of one too, because the parser
+    has already taken out the entries it could not use, so one left does not say the page gave one. A ``list_str`` field keeps its
+    list, and one text for it is a list of that one text (schema.org writes a property with one value without a list). Everything
+    else is as it came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
     out = {}
     for name, value in fields.items():
         kind = order.fields.get(name, {}).get("type")
+        if kind is not None and kind != "list_str" and isinstance(value, list):
+            continue
         if kind in ("int", "float", "bool"):
             value = _typed(kind, value)
             if value is _NOT_TYPED:
@@ -193,7 +197,7 @@ class Running:
                     writer.reasons["unknown_or_not_running_order"] = writer.reasons.get("unknown_or_not_running_order", 0) + 1
                     continue
                 fields = typed_fields(o, r["fields"])
-                if not fields:  # every value was a number or bool that did not read: an empty record says nothing, so none is written
+                if not fields:  # every value was left out by typed_fields: an empty record says nothing, so none is written
                     writer.refused += 1
                     writer.reasons["no_field_read"] = writer.reasons.get("no_field_read", 0) + 1
                     continue
