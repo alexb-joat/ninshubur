@@ -695,7 +695,7 @@ and `explorer/logs/explorer.jsonl` gets one `cycle_error` line (URL, site, step,
 message is never written or printed, since it can quote the page. Three such pages in one cycle halt it, and the
 rest of the queue waits; three halted cycles in a row write the STOP file (only a cycle that reads a page with no error of
 ours starts the count again; an offline, byte-budget or empty-queue cycle keeps it). `explore run` then ends with a line naming how many pages failed and the log to read, and
-exits 1 (2 stays for the explorer's own stops: STOP file, byte budget, no sandbox). A page taken off this way isn't
+exits 1 (2 stays for the explorer's own stops: STOP file, no sandbox; a spent byte budget is waiting and exits 0). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
 
 **The hand-off is one-way.** Events and jobs from sites in trial or admitted go to

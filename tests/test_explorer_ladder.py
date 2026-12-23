@@ -579,7 +579,7 @@ def test_an_offline_machine_costs_no_site_anything(home, policy):
     assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='new.example'").fetchone()[0] == 0
     assert tuple(e.fr.conn.execute("SELECT pages_total, since_useful FROM explorer_sites WHERE site='known.example'").fetchone()) == before
     assert [x["event"] for x in read_jsonl(home / "explorer" / "logs" / "explorer.jsonl")][-1] == "offline"
-    assert run_exit(rep) == 0 and run_exit(CycleReport(halted=NO_BUDGET)) == 2 and run_exit(CycleReport()) == 0
+    assert run_exit(rep) == 0 and run_exit(CycleReport(halted=NO_BUDGET)) == 0 and run_exit(CycleReport()) == 0
 
 
 def test_a_site_that_does_not_answer_while_online_is_still_counted(home, policy):

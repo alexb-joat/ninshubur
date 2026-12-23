@@ -276,7 +276,7 @@ def test_a_jumped_clock_exits_zero_like_an_offline_machine():
     from ninshubur.explorer.cli import run_exit
     from ninshubur.explorer.cycle import CLOCK_JUMP, NO_BUDGET, OFFLINE, CycleReport
     assert run_exit(CycleReport(halted=CLOCK_JUMP)) == 0 and run_exit(CycleReport(halted=OFFLINE)) == 0
-    assert run_exit(CycleReport(halted=NO_BUDGET)) == 2  # the others still show as a failed unit
+    assert run_exit(CycleReport(halted=NO_BUDGET)) == 0  # a spent budget is waiting too
 
 
 def test_the_run_whose_jumped_clock_wrote_the_stop_file_exits_2():

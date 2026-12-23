@@ -109,3 +109,8 @@ def test_yield_skips_a_handoff_line_with_an_impossible_time(cli, home, at):
     (d / "2026-11-19.jsonl").write_text(f'{{"id": "a", "site": "s", "page": "p", "found_at": {at}}}\n')
     cli("explore", "offer", "https://ex.org/a")
     assert cli("explore", "yield")[0] == 0
+
+
+def test_a_spent_byte_budget_is_waiting_not_a_failed_run():
+    """The budget slides on by itself and the halt costs no request, so the timer's unit must not show failed."""
+    assert run_exit(CycleReport(halted=NO_BUDGET)) == 0

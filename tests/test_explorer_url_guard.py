@@ -211,7 +211,7 @@ def test_url_guard_run_exit_and_lines():
     assert error_line(rep, "L").endswith("in L (event cycle_error)")
     rep.halted = cycle.TOO_MANY_ERRORS
     assert run_exit(rep) == 1
-    rep.halted = cycle.NO_BUDGET  # the explorer's own stop still says 2
+    rep.halted = cycle.NO_SANDBOX  # the explorer's own stop still says 2
     assert run_exit(rep) == 2
     assert run_exit(cycle.CycleReport(lines=[cycle.Line(URLS[0], "ok")])) == 0
 
