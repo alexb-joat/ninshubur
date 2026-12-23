@@ -23,6 +23,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An order keeps a record when the page gives several values for a field that holds one, such as two images for one link: that field is left empty and none of the values is picked. The whole record was refused. When the field is required the record is still refused, and Try on a page and `ninshubur order try` name the field and say why it is left out.
 - One bad byte in a log or history file no longer makes the pages and commands that read it fail: that line is skipped and the rest are read. A record written after a cut-off line is no longer lost with it. `gold build` finishes when its summary file holds such a line, and forget and the page sweep read a gold pairs file past one.
 - The records that meet an order's stop rule are stored. The order was set to done as soon as the explorer had handed them off, and the main crawler, which takes records only of a running order, then refused them. It is now set to done once they are read; the explorer reads no more pages for it meanwhile.
 - Pausing an order keeps the records found just before the pause. The main crawler took records only of an order running when it looked, so a pause between an explorer run and its next look lost that run's records. It now also takes those of a paused order that were found while the order ran, as the orders' log shows it; a record found after the pause is refused as before.

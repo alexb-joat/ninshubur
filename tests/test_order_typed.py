@@ -10,7 +10,7 @@ import json
 import pytest
 import yaml
 
-from ninshubur import orders
+from ninshubur import orders, schemas
 from ninshubur.explorer.handoff import Writer
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach.orders import typed_fields
@@ -88,9 +88,33 @@ def test_one_text_for_a_list_field_is_a_list_of_that_text_and_nothing_is_split()
     assert typed_fields(o, {"tags": ["red", "blue"], "name": "x"}) == {"tags": ["red", "blue"], "name": "x"}
 
 
+# Every type an order may declare but ``list_str``, each with two values the field would take one at a time.
+TWO = {"str": ["Tide talk", "Reef talk"], "int": ["3", "4"], "float": ["1.5", "2.5"], "bool": ["true", "false"], "date": ["2026-05-04", "2026-05-05"],
+       "datetime": ["2026-05-04T10:00:00Z", "2026-05-05T10:00:00Z"], "host": ["a.example", "b.example"],
+       "url": ["https://shelf.example/a.jpg", "https://shelf.example/b.jpg"], "enum": ["red", "blue"]}
+
+
+def with_field(kind: str, *, required: bool = False) -> orders.Order:
+    spec = {"type": kind, **({"values": TWO["enum"]} if kind == "enum" else {}), **({"required": True} if required else {})}
+    return orders.parse(yaml.safe_dump({**ORDER, "fields": {"name": {"type": "str", "required": True}, "one": spec}, "how": {"structured": {
+        "types": ["Event"], "map": {"name": "name", "one": "about"}}}}, sort_keys=False))
+
+
+def test_the_one_value_types_tested_here_are_all_the_types_but_the_list():
+    assert set(TWO) == schemas._TYPES - {"list_str"}
+
+
+@pytest.mark.parametrize("kind", sorted(TWO))
+def test_several_values_for_a_one_value_field_are_left_out_and_none_is_picked(kind):
+    o = with_field(kind)
+    assert typed_fields(o, {"name": "x", "one": TWO[kind]}) == {"name": "x"}
+    assert typed_fields(o, {"name": "x", "one": TWO[kind][:1]}) == {"name": "x"}      # what the parser left of a list: it may have held more
+    assert "one" in typed_fields(o, {"name": "x", "one": TWO[kind][0]})
+
+
 # -- through the explorer's hand-off ---------------------------------------------------------------------------------
-def hand_off(home, log, fields: dict):
-    o = make()
+def hand_off(home, log, fields: dict, o: orders.Order | None = None):
+    o = o or make()
     writer = Writer(home, log, now=lambda: NOW)
     live = reach_orders.Running({o.id: o}, {}, {o.id: 5})
     live.on_records(writer)([{"order": "seats", "fields": fields, "site": "shelf.example", "page": "https://shelf.example/e", "stage": "trial",
@@ -122,6 +146,23 @@ def test_a_required_typed_field_that_does_not_read_refuses_the_record_with_its_r
     writer, lines = hand_off(home, Log(), {"name": "Tide talk", "total": "EUR 10"})
     assert (writer.written, writer.refused, lines) == (0, 1, [])
     assert writer.reasons == {"missing_required_field": 1}
+
+
+@pytest.mark.parametrize("kind", sorted(TWO))
+def test_several_values_keep_the_record_when_the_field_is_optional_and_refuse_it_when_it_is_required(home, kind):
+    rec = {"name": "Tide talk", "one": TWO[kind]}
+    writer, [line] = hand_off(home, Log(), rec, with_field(kind))
+    assert (writer.written, writer.refused, line["fields"]) == (1, 0, {"name": "Tide talk"})
+    writer, lines = hand_off(home, Log(), rec, with_field(kind, required=True))
+    assert (writer.written, writer.refused, len(lines)) == (0, 1, 1)      # the one line is the optional field's, above
+    assert writer.reasons == {"missing_required_field": 1}
+
+
+def test_the_writer_still_coerces_nothing_so_a_list_for_a_url_is_refused(home):
+    writer = Writer(home, Log(), now=lambda: NOW)
+    assert writer.order_record(with_field("url"), {"name": "x", "one": TWO["url"]}, site="shelf.example", page="https://shelf.example/e",
+                               stage="trial") is False
+    assert writer.reasons == {"wrong_field_type": 1}
 
 
 def test_the_writer_still_coerces_nothing_so_a_string_for_a_float_is_refused(home):

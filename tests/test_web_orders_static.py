@@ -80,6 +80,12 @@ def test_static_every_write_goes_through_the_ask_sheet_and_none_posts_a_confirm_
     assert js.count("X.ask(") >= 4
 
 
+def test_static_a_try_says_why_a_field_is_left_out_and_does_not_count_it_as_filled():
+    js = src("orders.js")
+    assert "'left out · ' + f.left_why + (f.required ? ' · required, so the record would be refused' : '')" in js
+    assert "x.value !== undefined && !x.left_out).length" in js
+
+
 def test_static_csv_and_json_are_shown_as_text_to_copy_and_no_script_makes_a_url():
     panels = src("panels.js")
     assert "showOrderFile" in panels and "createObjectURL" not in panels and "download" not in panels.replace("no download", "")

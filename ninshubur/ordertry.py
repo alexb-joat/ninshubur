@@ -132,7 +132,8 @@ class FieldRead:
     required: bool
     value: str | int | float | bool | list[str] | None   # None: not on this page; an int, float or bool field as the explorer reads it
     problem: str = ""               # why the hand-off would refuse this value (its reason code), "" when it would take it
-    left_out: bool = False          # an int, float or bool field whose text does not read strictly: the explorer leaves it out
+    left_out: bool = False          # the page gives something and the explorer leaves the field out of the record (``typed_fields``)
+    left_why: str = ""              # why, in words: several values for a field that holds one, or a text that is not a plain number or bool
 
 
 @dataclass
@@ -288,9 +289,18 @@ def _structured(order) -> dict:
     return s if isinstance(s, dict) else {}
 
 
+def _left_why(kind: str, value) -> str:
+    """Why ``typed_fields`` left ``value`` out of a field of this type."""
+    if isinstance(value, list):
+        return ("the page gives several values and this field holds one" if len(value) > 1
+                else "the page gives a list and this field holds one value")
+    return f"not a plain {kind}"
+
+
 def _field_reads(order, rec: dict) -> RecordRead:
-    """Each field as the explorer would hand it off: an int, float or bool field read strictly first (``typed_fields``, as the
-    cycle does before its writer), then the hand-off's own check of the value against its field, so the verdict is the run's."""
+    """Each field as the explorer would hand it off: read by ``typed_fields`` first, as the cycle does before its writer (an int,
+    float or bool strictly, several values for a field that holds one left out), then the hand-off's own check of the value
+    against its field, so the verdict is the run's."""
     from .explorer.handoff import _order_field
     from .explorer.reach.orders import typed_fields
     typed = typed_fields(order, rec)
@@ -305,7 +315,8 @@ def _field_reads(order, rec: dict) -> RecordRead:
         problem = "" if blank or left_out else _order_field(v, spec)
         if (req and (blank or left_out)) or problem:
             keep = False
-        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem, left_out))
+        reads.append(FieldRead(name, spec["type"], req, None if blank else v, problem, left_out,
+                               _left_why(spec["type"], v) if left_out else ""))
     return RecordRead(reads, keep)
 
 
@@ -454,7 +465,7 @@ def lines(r: TryResult, *, local=lambda t: time.strftime("%H:%M", time.localtime
                 else:
                     word = _value(f.value) + (f"   (the hand-off would refuse it: {f.problem})" if f.problem else "")
                     if f.left_out:
-                        word += f"   (left out: not a plain {f.type}" + (", required)" if f.required else ")")
+                        word += f"   (left out: {f.left_why}" + (", required)" if f.required else ")")
                 out.append(f"  {f.name:<{width}}  {word}")
         if r.types_other:
             out.append("other structured types on this page: " + ", ".join(f"{k} x{v}" for k, v in sorted(r.types_other.items()))
