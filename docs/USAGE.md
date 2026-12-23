@@ -702,7 +702,7 @@ read again, even after the fix: `explore offer` answers `already_known` for a UR
 `explorer/out/YYYY-MM-DD.jsonl` (4 KB a line, 2 MB a file, 14 files kept). The main daemon reads them each tick,
 checks every line again, scans it again and stores what passes as **held** Tier 3 items of the source `explorer`,
 marked "found by explorer": a suggestion built on one is marked held too and never leaves this machine. Each batch
-it takes is one `explorer_inbox` line in `logs/policy.jsonl` (stored, updated, refused and why). Main remembers how
+it takes is one `explorer_inbox` line in `logs/policy.jsonl` (stored, updated, copies, refused and why). Main remembers how
 far it read each file, and the file's first line: if the explorer's folder is cleared and today's file is written
 again, main sees a new file under the old name (shorter, starting with another line, or no line end where it stopped),
 reads it from the start and logs one `explorer_inbox_reset` line (the file, the old offset and why). A record it already
