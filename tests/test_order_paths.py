@@ -14,6 +14,7 @@ from ninshubur.explorer import extract
 from ninshubur.explorer.sandbox import SandboxError
 from tests.test_explorer_sandbox import needs_bwrap
 from tests.test_order_any_topic import BRIDGES, CARROW, HUT, HUTS, LOOMS, machine  # noqa: F401 — the fixture
+from tests.test_ordertry import ORDER as SHELF
 from tests.test_ordertry import InProcess
 
 SAMPLES = Path(__file__).parent / "samples" / "any_topic"
@@ -128,6 +129,17 @@ def test_a_new_order_gets_its_fields_from_what_one_try_lists(machine):  # noqa: 
     first = {f["name"]: f["value"] for f in again["records"][0]["fields"]}
     assert (first["name"], first["price"], first["url"]) == ("Wren table loom", 310.0, f"{CARROW}/small/wren")
     assert again["records"][0]["handed_off"] is True and first["description"].startswith("Bought new for a weaving course")
+
+
+def test_links_in_a_list_are_shown_as_host_and_path_and_the_count_is_the_pages_own():
+    from ninshubur.webwrites import _try_view
+    things = [{"@type": "Product", "name": f"T{i}", "image": [f"/img/{i}.jpg", f"/img/{i}b.jpg"]} for i in range(60)]
+    page = f'<script type="application/ld+json">{json.dumps(things)}</script>'
+    found = ordertry.read_paths(InProcess(), page.encode(), "text/html", "https://a.example/", ("Product",))
+    res = ordertry.TryResult(order="o", url="https://a.example/", verdict="read", types_other={"Product": 60}, paths=found)
+    [image] = [p for p in _try_view(res.as_json(), orders.parse(SHELF))["paths"]["Product"] if p["path"] == "image"]
+    assert image["values"][:2] == ["a.example/img/0.jpg", "a.example/img/0b.jpg"] and (image["type"], image["records"], image["of"]) == ("list_str", 50, 50)
+    assert "what this page gives for Product (60 on the page, the first 50 read)" in "\n".join(ordertry.lines(res))
 
 
 def test_the_command_lists_the_paths_too(home, policy):

@@ -607,7 +607,8 @@ def _path_lines(r: TryResult) -> list[str]:
     for t in kinds:
         found = r.paths[t]
         width = max(len(p.path) for p in found)
-        out.append(f"what this page gives for {t} ({found[0].of} on the page): path, on how many, field type, values")
+        here, of = max(r.types_listed.get(t, 0), r.types_other.get(t, 0), found[0].of), found[0].of
+        out.append(f"what this page gives for {t} ({here} on the page{f', the first {of} read' if here > of else ''}): path, on how many, field type, values")
         for p in found:
             shown = "(withheld: a check flagged the text)" if p.withheld else " · ".join(" ".join(v.split())[:40] for v in p.values[:3])
             out.append(f"  {p.path:<{width}}  {f'{p.records} of {p.of}':<8}  {p.type:<8}  {shown}")

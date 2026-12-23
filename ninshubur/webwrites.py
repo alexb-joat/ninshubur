@@ -544,6 +544,7 @@ def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
 
 def _try_view(res: dict, order: orders.Order) -> dict:
     """A try's answer for the page: the page's address as its host only, and every crawled text through ``clean`` (a link as host and path)."""
+    from .explorer import extract
     from .policy import host_of
     kinds = {n: s["type"] for n, s in order.fields.items()}
 
@@ -560,8 +561,11 @@ def _try_view(res: dict, order: orders.Order) -> dict:
     out["records"] = [{"handed_off": r["handed_off"],
                        "fields": [{**f, "value": text(f["value"], kinds.get(f["name"])), "problem": clean(f.get("problem", ""), 120)} for f in r["fields"]]}
                       for r in res.get("records", [])]
-    out["paths"] = {clean(t, 40): [{**p, "values": [webstate._link_text(v) if p["type"] == "url" else clean(v, 120) for v in p["values"]]} for p in found]
-                    for t, found in res.get("paths", {}).items()}
+
+    def shown(p: dict) -> dict:   # a path that ends in a property for links gives links, in a list too
+        link = p["path"].split(".")[-1] in extract._URL_PROPS
+        return {**p, "values": [webstate._link_text(v) if link else clean(v, 120) for v in p["values"]]}
+    out["paths"] = {clean(t, 40): [shown(p) for p in found] for t, found in res.get("paths", {}).items()}
     return out
 
 

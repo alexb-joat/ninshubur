@@ -131,6 +131,16 @@ def test_an_answer_that_cannot_be_read_is_named_with_its_row_and_nothing_is_coun
     assert "row 3: names a wrong column but does not say yes or no" in got.err
 
 
+@pytest.mark.parametrize("nothing", ["-", "none", "None.", "n/a", "ok", "no"])
+def test_a_word_for_nothing_wrong_counts_as_nothing_wrong(shelf, home, tmp_path, capsys, nothing):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "5", "--out", str(out)])
+    answer(out, {1: ("yes", nothing)})
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    assert "nothing wrong or missing  1 of 1" in capsys.readouterr().out
+
+
 def test_a_file_that_is_not_this_orders_sheet_is_refused(shelf, home, tmp_path, capsys):
     out = tmp_path / "s.csv"
     out.write_text("a,b\n1,2\n")

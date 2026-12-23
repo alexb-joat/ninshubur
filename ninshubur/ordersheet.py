@@ -27,6 +27,7 @@ WRONG = "columns with a wrong or missing value"
 NOTE = "note"
 FIRST = ("row", "look here")
 YES, NO = frozenset({"yes", "y", "true", "1"}), frozenset({"no", "n", "false", "0"})
+NOTHING = frozenset({"-", "—", "none", "nothing", "n/a", "ok", "no"})   # what people write in the column of errors when there is none
 MAX_FILE = 5_000_000
 ROWS = 20
 
@@ -115,6 +116,8 @@ def read(path: Path, order) -> Score:
         at = r[0].strip() or str(k)
         said = r[fits].strip().lower().rstrip(".")
         named = [x.strip().lower() for x in re.split(r"[,;|\n]", _unguard(r[wrong])) if x.strip()]
+        if len(named) == 1 and named[0].rstrip(".") in NOTHING and named[0] not in names:
+            named = []
         if note is not None and r[note].strip():
             out.notes.append((k, " ".join(_unguard(r[note]).split())[:200]))
         if unknown := [x for x in named if x not in names]:
