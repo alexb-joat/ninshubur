@@ -98,7 +98,7 @@ def seen_types(body: bytes, content_type: str) -> dict[str, int]:
 
 def _paths_of(obj: dict) -> list[tuple[str, ...]]:
     """The paths of one object that may hold a value, the nearest first: a property by its name, one of an object inside it after a dot.
-    A list of objects is followed as an order's path is (``extract._step``). Nothing inside a Person is entered."""
+    A list of objects is followed as an order's path is: to the first of them that has the property. Nothing inside a Person is entered."""
     from .explorer import extract as x
     out: list[tuple[str, ...]] = []
     queue: list[tuple[tuple[str, ...], object]] = [((), obj)]
@@ -108,7 +108,7 @@ def _paths_of(obj: dict) -> list[tuple[str, ...]]:
         for name in dict.fromkeys(k for o in inside for k in o):
             if name in NOT_LISTED or not PATH_PART.match(name):
                 continue
-            v = x._step(cur, name)
+            v = next((o[name] for o in inside if o.get(name) is not None), None)
             objects = [o for o in (v if isinstance(v, list) else [v]) if isinstance(o, dict) and "@value" not in o]
             if objects and len(at) + 1 < MAX_PARTS:
                 queue.append(((*at, name), v))

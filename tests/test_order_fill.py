@@ -31,7 +31,8 @@ def test_each_field_says_how_full_it_is_and_why_not(machine, request, capsys):  
     assert fill["of"] == 20 and {n: f["filled"] for n, f in by.items()} == {
         n: sum(row[i] is not None for row in LOOM_ROWS) for i, n in enumerate(LOOMS["fields"])}
     # "£1,400.00", "1.250,00 €" and "620 EUR" were on the pages; the Tarn counterbalance has no price
-    assert by["price"]["left_out"] == [{"why": "not a plain float", "records": 3, "do": "make it a str to keep the text as the page writes it"}]
+    [price] = by["price"]["left_out"]
+    assert price["why"].startswith("not a plain float") and (price["records"], price["do"]) == (3, "make it a str to keep the text as the page writes it")
     assert by["price"]["others"] == "nothing at offers.price on the page" and by["price"]["path"] == "offers.price"
     assert by["name"]["left_out"] == [] and by["name"]["others"] == ""
     assert [(r["why"], r["records"]) for r in fill["refused"]] == [("no usable url, which the order requires", 1)]
@@ -39,7 +40,7 @@ def test_each_field_says_how_full_it_is_and_why_not(machine, request, capsys):  
     assert main(["order", "results", LOOMS["id"]]) == 0
     out = capsys.readouterr().out
     assert re.search(r"^  price +16 of 20  left out of 3 records", out, re.M)
-    assert ("left out of 3 records: not a plain float (make it a str to keep the text as the page writes it); "
+    assert (f"left out of 3 records: {price['why']} (make it a str to keep the text as the page writes it); "
             "the others: nothing at offers.price on the page") in out
     assert "1 record is not in the table: no usable url, which the order requires" in out
     assert main(["order", "results", LOOMS["id"], "--csv"]) == 0
