@@ -28,3 +28,11 @@ def test_heartbeat_read_skips_a_line_that_is_not_utf8(tmp_path):
         f.write(BAD)
     heartbeat.beat(tmp_path, "daemon", now=20, due=True, worked=True, period_s=60)
     assert [b["at"] for b in heartbeat.read(tmp_path, 0, 100)] == [10, 20]
+
+
+def test_backfill_load_skips_a_line_that_is_not_utf8(tmp_path):
+    good = b'{"at":%d,"who":"explorer","period_s":3600,"reconstructed":true}\n'
+    p = uptime_backfill.path(tmp_path)
+    p.parent.mkdir(parents=True)
+    p.write_bytes(good % 10 + BAD + good % 20)
+    assert [b["at"] for b in uptime_backfill.load(tmp_path)] == [10, 20]
