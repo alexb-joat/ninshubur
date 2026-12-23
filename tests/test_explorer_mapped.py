@@ -147,6 +147,17 @@ def test_microdata_repeated_property_is_a_list_and_the_first_wins_in_a_path():
     assert rec == {"name": "A", "tags": ["x", "y", "z"]}
 
 
+def test_microdata_values_are_read_where_html_keeps_them_and_text_in_the_order_of_the_page():
+    html = ("<div itemscope itemtype='https://schema.org/Car'><h2 itemprop='name'>Low <em>Pass</em> estate</h2>"
+            "<link itemprop='url' href='/cars/low-pass'><img itemprop='image' src='/img/a.jpg' alt='A car on a hill'>"
+            "<data itemprop='seats' value='5'>five seats</data><meter itemprop='wear' value='0.3'>a third</meter>"
+            "<data itemprop='doors'>4</data></div>")
+    paths = {k: k for k in ("name", "url", "image", "seats", "wear", "doors")}
+    assert mapped(parse_html(html, keep_attrs=ex.KEEP), BASE, {"structured": {"types": ["Car"], "map": paths}}) == [
+        {"name": "Low Pass estate", "url": "https://shelf.example/cars/low-pass", "image": "https://shelf.example/img/a.jpg",
+         "seats": "5", "wear": "0.3", "doors": "4"}]
+
+
 def test_json_ld_comes_before_microdata():
     html = ("<script type='application/ld+json'>{\"@type\":\"Car\",\"name\":\"from ld\"}</script>"
             "<div itemscope itemtype='https://schema.org/Car'><b itemprop='name'>from md</b></div>")
