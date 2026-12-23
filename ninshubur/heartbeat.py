@@ -17,11 +17,12 @@ the one before it means the machine was off between the two, and that stretch is
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from collections.abc import Callable
 from pathlib import Path
+
+from .logs import append_line
 
 DIR = "logs/beats"
 EXPLORER_DIR = "explorer/logs/beats"  # inside ReadWritePaths= of deploy/linux/install-explorer.sh; DIR is read-only there
@@ -66,9 +67,7 @@ def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s:
         path = day_file(home, now, who)
         new_day = not path.exists()
         path.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        append_line(path, json.dumps(rec, separators=(",", ":")) + "\n")
         if new_day:
             _prune(path.parent, now)
     except OSError:

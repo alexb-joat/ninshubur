@@ -56,3 +56,11 @@ def test_an_audit_line_after_a_torn_one_is_read_back(tmp_path):
     p.write_bytes(TORN)
     settings._append_audit(p, {"id": 3, "event": "apply"})
     assert [r.get("id") for r in settings.read_audit(tmp_path)] == [None, 3]
+
+
+def test_a_beat_after_a_torn_one_is_read_back(tmp_path):
+    p = heartbeat.day_file(tmp_path, 10, "daemon")
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b'{"at":5,"who":"dae')
+    heartbeat.beat(tmp_path, "daemon", now=10, due=True, worked=True, period_s=60)
+    assert [b["at"] for b in heartbeat.read(tmp_path, 0, 100)] == [10]
