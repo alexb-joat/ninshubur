@@ -23,6 +23,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An order's list field takes the one text a page gives. Pages write a property with a single value as that value, not as a list, and every such record was refused whole.
 - When the role list of a Hacker News source (`role_terms`) changes, its current threads are read again with the new list, once. Posts of a thread that had not changed since kept the old verdict.
 - An event the explorer finds that is held both at a venue and online is stored with its venue; it stood as `online`, because only the first location was read. A venue comes with its city and country when its name leaves them out.
 - An event or job the explorer finds that only points to its place (`{"@id": …}`, a venue the page describes once) is stored with that place. Talks and conference days written this way stood without one.
