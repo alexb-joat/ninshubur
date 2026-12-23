@@ -76,7 +76,8 @@ def test_a_line_with_unencodable_text_is_refused_and_the_next_one_is_read(home, 
 
 def test_a_url_with_bytes_that_are_not_utf8_is_refused_at_the_command_line(cli):
     code, out = cli("explore", "offer", "https://ex.org/?q=\udcff")
-    assert code == 1 and "ex.org" in out
+    said, why, address = out.split()[:3]
+    assert (code, said, why) == (1, "refused:", "url_unparseable") and address.startswith("https://ex.org/?q=")
 
 
 def test_a_candidate_url_that_cannot_be_stored_is_counted_as_refused(home):

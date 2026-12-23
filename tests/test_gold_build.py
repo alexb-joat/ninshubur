@@ -188,7 +188,8 @@ def test_summary_is_valid_json_lines(home, tmp_path):
     build(f, recs(), out)
     line = (out / "build-summary.jsonl").read_text().splitlines()[-1]
     assert set(json.loads(line)) == {"at", "wall_s", "already_on_disk", "hosts"}
-    assert "arxiv.org" in B.format_summary(json.loads(line))
+    rows = B.format_summary(json.loads(line)).splitlines()[3:]  # under the wall time, an empty line and the header
+    assert [r.split()[0] for r in rows] == ["arxiv.org", "ted.europa.eu"]
 
 
 # ---------------------------------------------------------------------------------- one budget, one fetch log (G11, G36)
