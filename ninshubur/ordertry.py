@@ -141,6 +141,9 @@ def seen_paths(body: bytes, content_type: str, base: str, types: list[str]) -> d
                 v = x._read(obj, {"v": segs}, base).get("v")
                 if v is None:
                     continue
+                if isinstance(v, str):   # with the currency the markup names beside it, as a money field would read it
+                    priced = x._read(obj, {"v": segs}, base, frozenset({"v"})).get("v")
+                    v = priced if money.read(priced)[0] else v
                 e = found.setdefault(segs, [[], 0, False, 0, 0])
                 e[1] += 1
                 e[2] = e[2] or isinstance(v, list)
@@ -216,6 +219,8 @@ def _type_for(path: str, values: list[str], is_list: bool) -> str:
         return "list_str"
     if last in _URL_PROPS:
         return "url"
+    if values and all(money.read(v)[0] for v in values):
+        return "money"
     for kind in ("bool", "int", "float"):
         if values and all(_typed(kind, v) is not _NOT_TYPED for v in values):
             return "float" if kind == "int" and last.lower().endswith("price") else kind

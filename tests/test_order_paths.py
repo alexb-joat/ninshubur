@@ -29,7 +29,7 @@ def paths_of(page: str, host: str, types: tuple[str, ...]) -> dict[str, dict]:
 def test_a_page_in_json_ld_lists_each_path_with_its_values_and_how_many_records_have_it():
     got = paths_of("small.html", CARROW, ("Product",))["Product"]
     price = got["offers.price"]
-    assert (price.records, price.of, price.values[:3], price.type) == (4, 4, ["310.00", "95", "45"], "float")
+    assert (price.records, price.of, price.values[:3], price.type) == (4, 4, ["310.00 GBP", "95 GBP", "45 GBP"], "money")
     assert (got["width.value"].records, got["width.value"].of) == (3, 4)       # the inkle loom gives no width
     assert got["url"].type == "url" and got["url"].values[0] == f"https://{CARROW}/small/wren"
     assert got["name"].type == "str" and got["offers.priceCurrency"].values == ["GBP"]
@@ -59,7 +59,7 @@ def test_what_the_list_shows_is_what_the_order_then_reads():
     [first, *_] = extract.mapped(extract.parse_html(body, keep_attrs=extract.KEEP), f"https://{CARROW}/", how)
     for i, p in enumerate(found):
         if f"f{i}" in first:
-            assert first[f"f{i}"][:ordertry.VALUE_SHOWN].strip() == p.values[0], p.path
+            assert p.values[0] in (first[f"f{i}"][:ordertry.VALUE_SHOWN].strip(), f"{first[f'f{i}']} GBP"), p.path
 
 
 def test_nothing_about_a_person_is_listed():
@@ -116,8 +116,8 @@ def test_a_new_order_gets_its_fields_from_what_one_try_lists(machine):  # noqa: 
     tried = machine.post("/api/order/try", {"order": bare, "url": f"https://{CARROW}/small", "confirm": True})
     assert tried["verdict"] == "read" and tried["types_other"]["Product"] == 4
     listed = {p["path"]: p for p in tried["paths"]["Product"]}
-    assert listed["offers.price"] == {"path": "offers.price", "values": ["310.00", "95", "45", "0.00"], "records": 4, "of": 4,
-                                      "type": "float", "field": "price", "withheld": False, "max": None, "max_items": None}
+    assert listed["offers.price"] == {"path": "offers.price", "values": ["310.00 GBP", "95 GBP", "45 GBP", "0.00 GBP"], "records": 4, "of": 4,
+                                      "type": "money", "field": "price", "withheld": False, "max": None, "max_items": None}
     assert (listed["description"]["max"], listed["itemCondition"]["max"]) == (500, None)   # one is longer than a text field takes by default
     assert listed["url"]["values"][0] == f"{CARROW}/small/wren"     # a link as host and path, as everywhere on the page
     made = {**bare, "fields": {p["field"]: {"type": p["type"], **({"required": True} if p["field"] in ("name", "url") else {}),
@@ -127,7 +127,7 @@ def test_a_new_order_gets_its_fields_from_what_one_try_lists(machine):  # noqa: 
     machine.clock.advance(601)
     again = machine.post("/api/order/try", {"order": made, "url": f"https://{CARROW}/small", "confirm": True})
     first = {f["name"]: f["value"] for f in again["records"][0]["fields"]}
-    assert (first["name"], first["price"], first["url"]) == ("Wren table loom", 310.0, f"{CARROW}/small/wren")
+    assert (first["name"], first["price"], first["url"]) == ("Wren table loom", "310 GBP", f"{CARROW}/small/wren")
     assert again["records"][0]["handed_off"] is True and first["description"].startswith("Bought new for a weaving course")
 
 
