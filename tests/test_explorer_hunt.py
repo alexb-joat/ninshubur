@@ -11,7 +11,7 @@ import pytest
 from ninshubur.__main__ import main
 from ninshubur.config import load_config
 from ninshubur.db import connect
-from ninshubur.explorer import handoff, store, traps
+from ninshubur.explorer import handoff, store, traps, tripwire
 from ninshubur.explorer.cli import run_exit
 from ninshubur.explorer.cycle import NO_BUDGET, CycleReport
 from ninshubur.policy import check_url
@@ -114,3 +114,11 @@ def test_yield_skips_a_handoff_line_with_an_impossible_time(cli, home, at):
 def test_a_spent_byte_budget_is_waiting_not_a_failed_run():
     """The budget slides on by itself and the halt costs no request, so the timer's unit must not show failed."""
     assert run_exit(CycleReport(halted=NO_BUDGET)) == 0
+
+
+def test_the_tripwire_counts_past_a_log_line_nested_too_deep_to_read(home):
+    log = tripwire.log_path(home)
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(b"[" * 100_000 + b"\n" + json.dumps({"at": NOW, "event": "ssrf_attempt", "via": "connect"}).encode() + b"\n")
+    assert tripwire.count(home, now=NOW, window_s=100).n == 1
+    assert tripwire.tripped_by(home, limit=3, window_s=100).error is None
