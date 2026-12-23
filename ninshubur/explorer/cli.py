@@ -231,8 +231,9 @@ def wait_for_network(online: Callable[[], bool] | None, *, wait_s: float, every_
 def run_exit(rep) -> int:
     """`explore run`'s exit code: 2 when the cycle was halted by one of the explorer's own stops (STOP file,
     sandbox), except for a machine that is offline or whose clock jumped (a suspend), and a spent byte budget: waiting
-    is no failure, and the timer's unit would otherwise show failed after every wake and every hour over budget. 1 when a page raised an unexpected exception (a bug of
-    ours, so the timer's unit shows failed), including the halt after three of them. 0 otherwise."""
+    is no failure, and the timer's unit would otherwise show failed after every wake and every hour over budget.
+    1 when a page raised an unexpected exception (a bug of ours, so the timer's unit shows failed), including the halt
+    after three of them. 0 otherwise."""
     from .cycle import CLOCK_JUMP, NO_BUDGET, OFFLINE, TOO_MANY_ERRORS
     if getattr(rep, "stopped_for_alex", None) and not rep.errors:  # the run whose halt wrote the STOP file always shows failed:
         return 2  # later ticks are skipped, not failed (the unit's ConditionPathExists), so this run is the only signal
