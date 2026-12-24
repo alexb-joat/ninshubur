@@ -820,6 +820,11 @@ try. A type is offered only when it reads all the values kept from that page (at
 differently, so try a second page of another site before you apply the order. What the page types as a person or a contact point is not in the list, nor are the parts of a name and contact details;
 other names, such as a seller's, are.
 
+Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
+the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
+page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. `-`, `N/A`, `null` and `undefined` count as no value.
+
 ## 6i. Empty cells in an order's rows
 
 Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how

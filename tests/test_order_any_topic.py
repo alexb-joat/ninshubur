@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from ninshubur import bench, orders, web
+from ninshubur import bench, orders, web, webstate
 from ninshubur.__main__ import main
 from ninshubur.explorer import gate as gate_module
 from ninshubur.replay import replay_resolver
@@ -347,7 +347,7 @@ def run_to_rows(m: Machine, body: dict, expected: list[tuple], hours: int = 60) 
         if got == want:
             break
     assert got == want
-    assert table["total"] == len(want) == 20 and table["left_out"] == 0
+    assert table["total"] == len(want) >= 20 and table["left_out"] == 0
     return got
 
 
@@ -489,3 +489,171 @@ def test_a_try_says_a_date_it_cannot_read_and_a_text_over_its_size_are_left_out_
                     {"condition": "not one of this field's values", "listed": "not a full date (a day, a month by name or in ISO order, a year)"}]
     assert [r["handed_off"] for r in tried["records"]] == [True, True, True]
     assert [f["value"] for f in tried["records"][1]["fields"] if f["name"] == "listed"] == ["2026-11-02"]
+
+
+# -- a second rehearsal -----------------------------------------------------------------------------------------------------------
+# Three more invented topics, on pages built the way site software builds them: a graph whose nodes point to each other, a list of plain
+# links to one page for each record, a text typed over two lines, a record that leaves out its own address, an image as an object, a filler
+# where there is no value. The tables say what the rows hold. A remark names what a person would have written and the row does not have.
+HARROWBY, DUNMARA = "funds.harrowby.example", "aid.dunmara.example"
+GRANTS = {
+    "id": "repair-grants", "title": "Repair grants",
+    "question": "Which grants can a village hall apply for to repair its building, how much do they pay and when do they close?",
+    "fields": {**MUST, "pays": {"type": "money"}, "pays_from": {"type": "money"}, "pays_up_to": {"type": "money"}, "funder": {"type": "str"},
+               "closes": {"type": "date"}, "covers": {"type": "list_str"}},
+    "where": {"sites": [HARROWBY, DUNMARA], "search": [], "sources": []},
+    "how": _how("MonetaryGrant", {"name": "name", "url": "url", "pays": "amount.value", "pays_from": "amount.minValue", "pays_up_to": "amount.maxValue",
+                                  "funder": "funder.name", "closes": "validThrough", "covers": "keywords"}),
+    "much": MUCH,
+}
+GRANT_ROWS = [
+    # the funder of the first twelve is told once on the page, and each grant points to it
+    *((name, f"{HARROWBY}/g/{path}", pays, low, high, "Harrowby Trust", closes, covers) for name, path, pays, low, high, closes, covers in [
+        ("Hall Roof Fund", "hall-roof", "8000 GBP", None, None, "2027-03-31", ["roof", "gutters"]),
+        ("Bell & Frame Fund", "bell-frame", "4500 GBP", None, None, "2027-02-28", ["bells"]),
+        ("Damp and Drains Grant", "damp", "3500 GBP", None, None, "2027-01-29", ["damp", "drains"]),
+        ("Hall Floor Grant", "floor", None, None, None, "2027-04-30", ["floors"]),   # "2,500" with GBP: G57 leaves it out
+        ("Accessible Hall Grant", "access", "12000 GBP", None, None, "2027-06-30", ["ramps", "doors"]),
+        ("Window Repair Grant", "windows", None, "300 GBP", "1500 GBP", "2027-03-31", ["windows"]),
+        ("Hall Heating Grant", "heating", "6000 GBP", None, None, None, ["heating"]),   # closes "Rolling"
+        ("Hall Kitchen Grant", "kitchen", "750 GBP", None, None, "2027-02-12", ["kitchens"]),
+        ("Noticeboard Grant", "noticeboard", "150 GBP", None, None, "2027-01-15", ["noticeboards"]),
+        ("Both Shores Repair Fund", "both-shores", "2000 GBP", None, None, "2027-05-28", ["roof", "walls"]),   # and 2300 EUR: the first counts
+        ("Choir Tour Grant", "choir-tour", "900 GBP", None, None, "2027-03-05", ["travel"]),   # not a repair
+        ("Stage Lights Grant", "stage-lights", "1250.50 GBP", None, None, "2027-03-19", ["lighting"])]),
+    *((name, f"{DUNMARA}/fund/{path}", pays, None, None, "Dunmara County Fund", closes, covers) for name, path, pays, closes, covers in [
+        ("Slate and Thatch Fund", "slate", "5000 EUR", "2027-05-14", ["roof"]),
+        ("Old Bells Fund", "bells", "3200 EUR", "2027-04-02", ["bells", "ropes"]),
+        ("Hall Wiring Grant", "wiring", "1800 EUR", "2027-02-26", ["wiring"]),
+        ("Hearth and Chimney Grant", "hearth", None, "2027-03-12", ["chimneys"]),   # "€2,000": G57 leaves it out
+        ("Gable Wall Grant", "gable", "2750.50 EUR", "2027-06-11", ["walls"]),
+        ("Storm Damage Grant", "storm", "10000 EUR", None, ["roof", "walls", "windows"]),
+        ("Floorboards Grant", "floorboards", "600 EUR", "2027-01-22", ["floors"]),
+        ("Rainwater Grant", "rainwater", "450 EUR", "2027-01-22", ["gutters"]),
+        ("Fire Doors Grant", "fire-doors", "1100 EUR", "2027-04-16", ["doors"]),
+        ("Parish Band Grant", "band", "300 EUR", "2027-02-05", ["instruments"])]),   # not a repair
+]
+
+RIVERS = "data.tarnwater.example"
+DATASETS = {
+    "id": "river-datasets", "title": "River datasets",
+    "question": "Which readings of this valley's rivers can be downloaded, what do they measure and for which years?",
+    "fields": {**MUST, "measures": {"type": "list_str", "max_items": 8, "max": 40}, "covers": {"type": "str"}, "updated": {"type": "date"},
+               "licence": {"type": "str"}, "publisher": {"type": "str"}, "file": {"type": "url"}, "free": {"type": "bool"}},
+    "where": {"sites": [f"https://{RIVERS}/datasets"], "search": [], "sources": []},
+    "how": _how("Dataset", {"name": "name", "url": "url", "measures": "variableMeasured", "covers": "temporalCoverage", "updated": "dateModified",
+                            "licence": "license", "publisher": "creator.name", "file": "distribution.contentUrl", "free": "isAccessibleForFree"}),
+    "much": MUCH,
+}
+GAUGED = ("creativecommons.org/licenses/by/4.0/", "Tarnwater Gauging Office")   # nine pages with a graph, their maker a pointer
+TYPED_IN = ("CC BY 4.0", "Tarnwater Archive")   # seven pages that name themselves as mainEntityOfPage, and four that give no address at all
+DATASET_ROWS = [(name, f"{RIVERS}/dataset/{path}", measures, covers, updated, *made, f"{RIVERS}/files/{path}.csv", free)
+                for name, path, measures, covers, updated, made, free in [
+    ("River Linn at Stell", "linn-stell", ["flow", "level"], "1961-01-01/2020-12-31", "2026-11-03", GAUGED, True),   # 23:15 at -0200
+    ("River Linn at Moss End", "linn-moss", ["level"], "1974-04-01/..", "2026-11-03", GAUGED, True),
+    ("Orrin Water at the mouth", "orrin-mouth", ["level", "salinity"], "1988-10-01/2019-09-30", "2026-09-17", GAUGED, True),
+    ("Orrin Water at Long Bridge", "orrin-bridge", ["flow"], "1955/2011", "2025-02-01", GAUGED, False),
+    ("Carse Burn above the weir", "carse-weir", ["flow"], "2001-06-01/..", "2026-12-01", GAUGED, True),
+    ("Carse Burn & mill lade", "carse-mill", ["flow", "level"], "2001-06-01/2009-05-31", "2024-08-20", GAUGED, True),
+    ("Upper Varne", "varne-top", ["flow", "temperature"], "1993-01-01/..", "2026-12-02", GAUGED, True),
+    ("Lower Varne", "varne-low", ["flow"], "1968-01-01/..", "2026-12-02", GAUGED, True),
+    ("Tor Loch level", "tor-loch", ["level"], "1980-05-01/..", "2026-11-28", GAUGED, True),
+    ("Birks spring", "birks-spring", ["flow"], "1931/1958", "2019-05-04", TYPED_IN, True),
+    ("Ewe at the ford", "ewe-ford", ["level"], "1949/1972", "2019-05-04", TYPED_IN, True),             # a line break inside its description
+    ("Ewe snowmelt survey", "ewe-snow", ["snow depth", "flow"], "1963/1964", "2019-06-11", TYPED_IN, True),   # the same
+    ("Drift Moss peat water", "drift-peat", ["acidity"], "1977/1981", "2019-06-11", TYPED_IN, None),   # free is "True", in quotes: G57
+    ("Ridge rain gauges", "ridge-rain", ["rainfall"], "1922/1990", "2019-07-02", TYPED_IN, True),
+    ("Col storm drain", "col-storm", ["flow"], "1998/2002", "2019-07-02", TYPED_IN, True),             # a line break too
+    ("Saddle ice dates", "saddle-ice", ["ice cover"], "1890/1939", "2019-07-02", TYPED_IN, None),      # free is "True"
+    ("Heather well", "heather-well", ["level"], "1905/1947", "2016-03-08", TYPED_IN, True),
+    ("Scree Tarn", "scree-tarn", ["level", "temperature"], "1952/1960", "2016-03-08", TYPED_IN, True),
+    ("Last Ferry tide board", "last-ferry", ["tide"], "1888/1912", "2016-03-09", TYPED_IN, True),
+    ("Cairn pools", "cairn-pools", ["temperature"], "1971/1975", "2016-03-10", TYPED_IN, True)]]
+
+PANTRY, JARS = "pantry.quillon.example", "jars.velmont.example"
+PRESERVES = {
+    "id": "preserves", "title": "Preserves", "question": "Which recipes for preserves are there, how long do they take and what do they make?",
+    "fields": {**MUST, "takes": {"type": "str"}, "makes": {"type": "str"}, "needs": {"type": "list_str", "max_items": 12, "max": 40},
+               "rating": {"type": "float"}, "published": {"type": "date"}, "photo": {"type": "url"}},
+    "where": {"sites": [PANTRY, JARS], "search": [], "sources": []},
+    "how": _how("Recipe", {"name": "name", "url": "url", "takes": "totalTime", "makes": "recipeYield", "needs": "recipeIngredient",
+                           "rating": "aggregateRating.ratingValue", "published": "datePublished", "photo": "image"}),
+    "much": MUCH,
+}
+NOTHING = (None,) * 6
+PRESERVE_ROWS = [
+    # name, url, takes, makes, needs, rating, published, photo: eleven of the 21 pages give no more than a name and an address
+    ("Plum cheese", f"{PANTRY}/r/plum-cheese", "PT3H", "6 jars", ["2 kg plums", "1.5 kg sugar", "1 lemon"], 4.5, "2026-09-14", f"{PANTRY}/img/plum.jpg"),
+    ("Rowan jelly", f"{PANTRY}/r/rowan", None, None, None, None, "2025-10-02", None),
+    ("Pickled walnuts", f"{PANTRY}/r/walnuts", None, None, None, None, None, f"{PANTRY}/img/walnuts.jpg"),
+    ("Seed crackers", f"{PANTRY}/r/crackers", "PT40M", None, None, None, None, None),   # not a preserve
+    ("Bramble vinegar", f"{PANTRY}/r/bramble", "P5D", None, None, None, None, None),
+    ("Dill cucumbers", f"{PANTRY}/r/dill", None, None, ["cucumbers", "dill", "salt & water"], None, None, None),
+    *((name, f"{PANTRY}/r/{path}", *NOTHING) for name, path in [
+        ("Beetroot & horseradish relish", "beet-relish"), ("Aunt Ida\u2019s piccalilli", "piccalilli"),
+        ("Green tomato chutney", "green-tomato"),   # makes "N/A"
+        ("Salted lemons", "lemons"),                # makes "1" and "1 jar": two values, and none is picked (G57)
+        ("Medlar butter", "medlar"), ("Quince paste", "quince"), ("Marrow and ginger jam", "marrow")]),
+    ("Sour cherries in syrup", f"{JARS}/cherries/", None, None, None, None, None, f"{JARS}/pics/cherries.jpg"),
+    ("Lime & chilli pickle", f"{JARS}/lime/", "PT50M", "3 small jars", None, None, None, None),   # told twice on its page, each with one of these
+    ("Onion marmalade", f"{JARS}/onion/", "PT1H30M", None, None, None, None, None),
+    ("Pear mostarda", f"{JARS}/mostarda/", None, None, None, None, "2024-11-30", None),
+    *((name, f"{JARS}/{path}/", *NOTHING) for name, path in [
+        ("Fermented garlic", "garlic"), ("Apple and sage jelly", "apple-sage"), ("Kelp pickle", "kelp"),
+        ("Elderflower cordial", "elderflower")]),   # makes "-"
+]
+
+
+@pytest.mark.parametrize(("text", "cell"), [
+    ("https://shelf.example/terms/4.0/?from=list", "shelf.example/terms/4.0/"), ("CC BY 4.0", "CC BY 4.0"), ("see https://shelf.example/terms", "see [link]"),
+    ("https://[shelf", "[link]")])
+def test_a_text_that_is_one_link_shows_in_the_table_as_host_and_path(monkeypatch, tmp_path, text, cell):
+    row = {"id": 1, "fields": {"licence": text}, "source": "shelf.example", "stage": "trial"}
+    monkeypatch.setattr(webstate, "order_table_raw", lambda *a: {"rows": [row]})
+    order = type("Order", (), {"fields": {"licence": {"type": "str"}}})
+    assert webstate.order_table_for(tmp_path, order, NOW)["rows"][0]["fields"] == {"licence": cell}
+
+
+def sheet_of(m: Machine, body: dict, tmp_path) -> list[list[str]]:
+    """The sheet for the person who asked (``order sheet``), as cells."""
+    assert main(["order", "sheet", body["id"], "--out", str(tmp_path / "sheet.csv")]) == 0
+    return list(csv.reader(io.StringIO((tmp_path / "sheet.csv").read_text(encoding="utf-8-sig"))))
+
+
+@needs_bwrap
+def test_repair_grants_in_two_currencies_go_to_twenty_rows_their_sheet_and_their_csv(machine, request, tmp_path):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(GRANTS["id"]))
+    run_to_rows(m, GRANTS, GRANT_ROWS)
+    head, *body = csv_of(m, GRANTS)
+    assert head[2:4] == ["pays", "pays_currency"] and len(body) == 22
+    paid = {r[0]: tuple(r[2:4]) for r in body}
+    assert paid["Hall Wiring Grant"] == ("1800", "EUR") and paid["Stage Lights Grant"] == ("1250.50", "GBP") and paid["Hall Floor Grant"] == ("", "")
+    head, *rows = sheet_of(m, GRANTS, tmp_path)
+    assert head[:5] == ["row", "look here", "name", "url", "pays"] and len(rows) == 20
+    [roof] = [r for r in rows if r[2] == "Hall Roof Fund"]
+    assert roof[1:] == [f"https://{HARROWBY}/grants/buildings", "Hall Roof Fund", f"https://{HARROWBY}/g/hall-roof", "8000 GBP", "", "",
+                        "Harrowby Trust", "2027-03-31", "roof | gutters", "", "", ""]
+
+
+@needs_bwrap
+def test_river_datasets_on_pages_a_list_links_to_go_to_twenty_rows_their_sheet_and_their_csv(machine, request, tmp_path):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(DATASETS["id"]))
+    run_to_rows(m, DATASETS, DATASET_ROWS, hours=6 * 24)   # a page a day, then five: the lists and the 20 pages take four days
+    head, *body = csv_of(m, DATASETS)
+    assert head == [*DATASETS["fields"], *FIXED] and len(body) == 20
+    assert {r[0]: r[5] for r in body}["Lower Varne"] == "https://creativecommons.org/licenses/by/4.0/"   # the table shows a link as host and path
+    rows = sheet_of(m, DATASETS, tmp_path)[1:]
+    assert len(rows) == 20 and all(r[1] == r[3] == f"https://{RIVERS}/dataset/{r[3].rsplit('/', 1)[1]}" for r in rows)   # each was read on its own page
+
+
+@needs_bwrap
+def test_preserves_with_most_fields_missing_go_to_twenty_rows_their_sheet_and_their_csv(machine, request, tmp_path):
+    m = machine
+    request.addfinalizer(lambda: unregister_order(PRESERVES["id"]))
+    run_to_rows(m, PRESERVES, PRESERVE_ROWS)
+    head, *body = csv_of(m, PRESERVES)
+    assert head == [*PRESERVES["fields"], *FIXED] and len(body) == 21
+    assert {r[0]: r[2:8] for r in body}["Green tomato chutney"] == [""] * 6
+    assert len(sheet_of(m, PRESERVES, tmp_path)) == 21   # the head and 20 rows
