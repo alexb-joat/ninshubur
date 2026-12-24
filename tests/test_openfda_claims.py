@@ -255,8 +255,8 @@ def test_a_name_listed_with_its_salt_is_found_without_it():
     a, b = "alphadol hydrochloride", "betarin sodium"
     shelf = Shelf(a, b).label(a, drug_interactions=["Betarin: contraindicated."]).label(b, 2, drug_interactions=["Alphadol raises betarin levels."])
     out = shelf.out()
-    assert f"{a} and {b}: the {a} label names betarin, which is {b} without its salt, in its drug interactions" in out
-    assert f"{a} and {b}: the {b} label names alphadol, which is {a} without its salt, in its drug interactions" in out
+    assert f"{a} and {b}: the {a} label names betarin, the listed name without \"sodium\", in its drug interactions" in out
+    assert f"{a} and {b}: the {b} label names alphadol, the listed name without \"hydrochloride\", in its drug interactions" in out
     assert "not mentioned" not in out and ">>Betarin<<" in out and ">>Alphadol<<" in out
     assert f"  looked for the other names ({b} also as betarin) in the only section" in out
     out = shelf.label(a, drug_interactions=["Not with betarin sodium."]).out()
@@ -270,7 +270,7 @@ def test_a_plain_name_is_found_with_a_salt_and_the_labels_salt_is_the_same_medic
 
 def test_two_listed_names_that_differ_only_in_the_salt_are_not_set_against_each_other():
     out = Shelf(B, "betarin sodium").label(B).label("betarin sodium", 2).out()
-    assert f"{B} and betarin sodium: not checked, the two names differ only in the salt" in out and "not mentioned" not in out
+    assert f"{B} and betarin sodium: not checked, the two names differ only in words for a salt or form" in out and "not mentioned" not in out
 
 
 @pytest.mark.parametrize("name, plain", [
@@ -300,8 +300,8 @@ def test_a_recall_of_the_answer_that_is_not_shown_is_counted():
 
 def test_a_recall_under_a_longer_listed_name_is_counted_there():
     out = Shelf(SHORT, LONG).read("recall", SHORT, _body(_recall("Ethyl dolin", 1), _recall("Dolin", 2))).out()
-    assert f"  showing 1 of the 2 recalls openFDA found for {SHORT} on" in out and "not shown" not in out
-    assert f"  1 more in that answer name only a longer listed name, not {SHORT}" in out
+    assert f"  showing 1 of the 2 recalls openFDA found for {SHORT} on" in out and "flagged by" not in out
+    assert f"  1 more in that answer is not shown here: the product text has another listed name, but not {SHORT} by itself" in out
 
 
 def test_recalls_that_could_not_be_asked_for_again_are_not_called_complete():
@@ -353,7 +353,7 @@ def test_a_recall_field_that_cannot_be_read_is_not_called_absent():
     ({"substance_name": [5]}, "not known, open the link"), ({"substance_name": 5}, "not known, open the link"),
     ({"substance_name": ["<ALPHADOL>"]}, "not known, open the link [a part between < and > was left out]"), ({}, "not given")])
 def test_active_ingredients_that_cannot_be_read_are_not_called_absent(names, words):
-    assert f"  active ingredients on the label: {words}\n" in Shelf(A).label(A, openfda=names).out()
+    assert f"  active ingredients, as openFDA gives them: {words}\n" in Shelf(A).label(A, openfda=names).out()
 
 
 def test_a_long_list_of_active_ingredients_says_that_it_is_cut():
@@ -378,3 +378,82 @@ def test_a_wrong_type_anywhere_in_an_answer_is_read_without_an_error_and_never_r
         Shelf(A, B).read("label", A, body).read("recall", A, body).out()
     for field in ("recall_number", "report_date", "classification", "product_description", "reason_for_recall"):
         Shelf(A).read("recall", A, _body({**_recall(A), field: junk})).out()
+
+
+# -- each printed sentence, tried to be made untrue ---------------------------------------------------------------------------
+def test_an_old_only_label_is_not_called_the_only_one_beside_the_other_label():
+    shelf = Shelf(A, B).label(A).label(B, 2)
+    plan = next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if p.key == f"openfda:label:{A}")
+    shelf.adapter.update_state(shelf.state, plan, ok=False, codes=("http_500",), now=NOW + DAY)
+    assert f"the only label openFDA found for {A}" not in shelf.out() and "2026-10-12 UTC: not known to be the newest" in shelf.out()
+
+
+def test_a_name_in_what_can_be_another_medicines_label_is_said_to_be_there():
+    out = Shelf(SHORT, B).label(SHORT, openfda={"substance_name": ["ETHYL DOLIN"]}, drug_interactions=["Avoid betarin."]).label(B, 2).out()
+    assert f"{SHORT} and {B}: the {SHORT} label names {B} in its drug interactions" in out
+    assert f"{SHORT} and {B}: the {SHORT} label can be the label of another medicine" in out
+
+
+@pytest.mark.parametrize("text", ["Avoid betaﬁn.", "Avoid beta\u00adfin.", "Avoid betafin1 and others.", "Avoid BETAFIN².", "Avoid beta\u200bfin."])
+def test_a_name_in_unusual_letters_or_with_a_footnote_mark_is_found(text):
+    out = Shelf(A, "betafin").label(A, drug_interactions=[text]).label("betafin", 2).out()
+    assert f"the {A} label names betafin in its drug interactions" in out and "not mentioned in these" not in out
+
+
+def test_a_number_that_belongs_to_a_name_is_not_a_footnote_mark():
+    out = Shelf(A, "vitamin z").label(A, drug_interactions=["Avoid vitamin z12."]).label("vitamin z", 2).out()
+    assert "label names vitamin z" not in out
+
+
+@pytest.mark.parametrize("dash", "\u2010 \u2011 \u2012 \u2013 \u2212".split())
+def test_any_dash_joins_the_words_of_a_name(dash):
+    out = Shelf(SHORT, LONG, B).label(SHORT).label(LONG, 2).label(B, 3, drug_interactions=[f"Avoid ethyl{dash}dolin."]).out()
+    assert f"the {B} label names {LONG} in its drug interactions" in out and f"the {B} label names {SHORT} in" not in out
+
+
+def test_an_oxide_is_not_a_salt_of_its_first_word():
+    out = Shelf(A, "nitrous oxide").label(A, drug_interactions=["Contains nitrous acid."]).label("nitrous oxide", 2).out()
+    assert "label names nitrous" not in out
+
+
+def test_a_section_without_text_is_not_called_missing():
+    out = Shelf(A).label(A, drug_interactions=[]).out()
+    assert "  drug interactions: openFDA gives no text for this section" in out
+
+
+def test_a_recall_whose_product_text_lacks_the_name_is_shown_under_each_name_openfda_found_it_for():
+    row = _recall("Something else", 1)
+    out = Shelf(A, B).read("recall", A, _body(row)).read("recall", B, _body(row)).out()
+    assert f"showing 1 of the 1 recall openFDA found for {A} on" in out and f"showing 1 of the 1 recall openFDA found for {B} on" in out
+
+
+def test_a_recall_not_shown_under_a_name_is_not_said_to_have_a_longer_one():
+    out = Shelf(A, B).read("recall", A, _body(_recall(A, 1, product_description="<Alphadol> and betarin tablets"))).out()
+    assert f"  1 more in that answer is not shown here: the product text has another listed name, but not {A} by itself" in out
+
+
+def test_a_recall_given_twice_is_one_recall():
+    out = Shelf(A).read("recall", A, _body(_recall(A), _recall(A), total=5)).out()
+    assert "showing 1 of the 5 recalls" in out and "not shown" not in out
+
+
+def test_a_new_recall_without_a_date_is_shown_before_older_ones():
+    shelf = Shelf(A).read("recall", A, _body(*(_recall(A, i) for i in range(1, 21))))
+    out = shelf.read("recall", A, _body(_recall(A, 21, report_date=None)), at=NOW + DAY).out()
+    assert "recall D-00021-2026" in out and "showing 20, 1 of them among" in out and "not shown" not in out
+
+
+@pytest.mark.parametrize("body", [b"<html>", {"results": 5}, {"results": {"a": 1}, "meta": {"results": {"total": 57}}}, {}])
+def test_a_recall_answer_that_cannot_be_read_is_not_a_count_of_none(body):
+    out = Shelf(A).read("recall", A, body).out()
+    assert "  no recall to show. On 2026-10-12 UTC openFDA's answer held no recall Ninshubur could read." in out and "showing" not in out
+
+
+def test_a_recall_product_that_stands_between_marks_is_said_to_be_left_out():
+    assert "product: all of it stands between < and >" in Shelf(A).read("recall", A, _body(_recall(A, product_description="<Alphadol tablets>"))).out()
+
+
+def test_the_names_are_openfdas_and_the_word_left_out_of_a_name_is_quoted():
+    out = Shelf(A, "betarin sodium").label(A, drug_interactions=["Avoid betarin."]).label("betarin sodium", 2).out()
+    assert f'the {A} label names betarin, the listed name without "sodium", in its drug interactions' in out
+    assert "  active ingredients, as openFDA gives them: ALPHADOL" in out

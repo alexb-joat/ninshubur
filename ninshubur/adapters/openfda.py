@@ -46,11 +46,12 @@ METALS = frozenset("aluminum ammonium calcium magnesium potassium sodium zinc".s
 SALTS = METALS | frozenset("""acetate adipate anhydrous arginine ascorbate aspartate benzathine benzoate besylate besilate bicarbonate
     bisulfate bitartrate borate bromide camsylate carbonate chloride choline citrate decanoate dihydrate dihydrochloride
     diphosphate dipotassium dipropionate disodium edisylate enanthate epolamine estolate ethylsuccinate fumarate furoate gluceptate
-    gluconate glutamate hbr hcl hemihydrate hippurate hyclate hydrate hydrobromide hydrochloride hydroxide iodide isethionate
+    gluconate glutamate hbr hcl hemihydrate hippurate hyclate hydrate hydrobromide hydrochloride iodide isethionate
     lactate lactobionate lysine malate maleate meglumine mesylate mesilate monohydrate mononitrate mucate napsylate nitrate olamine
-    oleate orotate oxalate oxide palmitate pamoate pentahydrate phosphate polistirex propionate salicylate sesquihydrate stearate
+    oleate orotate oxalate palmitate pamoate pentahydrate phosphate polistirex propionate salicylate sesquihydrate stearate
     succinate sulfate sulphate tannate tartrate tosylate trihydrate trihydrochloride trisodium tromethamine valerate
     xinafoate""".split())  # general knowledge, not a full list: a name with another ending is looked for as listed only
+OXIDES = frozenset({"oxide", "hydroxide"})  # part of a plain substance's name (zinc oxide, nitrous oxide), not a salt of the word before
 NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
 OTHER = "other"
 READING = 2  # what a stored item's attributes hold; one stored by an older reader is not shown, because it knows less
@@ -59,6 +60,7 @@ _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,59}")
 # a number is a comparison and never opens a tag: it passes the schema as a look-alike and is written back after it.
 _LESS = re.compile(r"(?:<|&lt;)(?=\s*[=\d.])")
 _LESS_KEPT = "\uff1c"
+_DASHES = r"[\s\-\u2010-\u2015\u2212]+"
 _TAG = re.compile(r"<[^>]{0,500}>")
 
 
@@ -86,9 +88,11 @@ def ingredients(params: dict) -> tuple[list[str], list[str]]:
 
 
 def _name_in(name: str) -> re.Pattern[str]:
-    """``name`` as whole words, whatever the case; a space or hyphen in it matches either."""
-    words = r"[\s-]+".join(_split(name))
-    return re.compile(rf"(?<![A-Za-z0-9]){words}(?![A-Za-z0-9])", re.IGNORECASE)
+    """``name`` as whole words, whatever the case; a space or hyphen in it matches either, and any dash. A digit right behind a word
+    of four letters or more is a footnote mark (betarin1), behind a shorter one it is part of the name (vitamin b12)."""
+    words = _split(name)
+    end = "A-Za-z" if words and re.fullmatch(r"[a-z]{4,}", words[-1]) else "A-Za-z0-9"
+    return re.compile(rf"(?<![A-Za-z0-9]){_DASHES.join(words)}(?![{end}])", re.IGNORECASE)
 
 
 def _split(name: str) -> list[str]:
@@ -103,7 +107,13 @@ def _plain(name: str) -> str:
         words.pop()
     if len(words) > 1 and words[0] in METALS:
         words = words[1:]
-    return name if all(w in SALTS for w in words) else " ".join(words)
+    return name if all(w in SALTS or w in OXIDES for w in words) else " ".join(words)
+
+
+def _dropped(name: str) -> str:
+    """The words of ``name`` that its plain form is without."""
+    plain = _split(_plain(name))
+    return " ".join(w for w in _split(name) if w not in plain)
 
 
 class _Finder:
@@ -124,8 +134,10 @@ class _Finder:
         return 0 if found == self.name else 1 if found == self.plain else 2
 
     def find(self, text: str) -> str | None:
-        """What stands there: the name as listed, else the name without its salt, else the longer listed name it stands in."""
-        return min({self._which(m) for m in self.pattern.finditer(text)}, key=lambda n: (self.rank(n), n), default=None)
+        """What stands there: the name as listed, else the name without its salt, else the longer listed name it stands in. The text
+        is also read with joined letters (the one sign for f and i) taken apart."""
+        apart = unicodedata.normalize("NFKC", text)
+        return min({self._which(m) for t in {text, apart} for m in self.pattern.finditer(t)}, key=lambda n: (self.rank(n), n), default=None)
 
     def mark(self, text: str) -> str:
         return self.pattern.sub(lambda m: f">>{m.group()}<<" if self.rank(self._which(m)) < 2 else m.group(), text)
@@ -275,8 +287,10 @@ def _what_happened(answer: dict | None, asked: str = "label") -> str:
         return "It is not known when openFDA was last asked for it."
     code, seen = answer["code"], answer["seen"]
     if answer["ok"]:
-        if not seen or not seen["made"]:
-            what = "openFDA's answer held no label Ninshubur could read"
+        if not seen:
+            what = "openFDA answered, but what it gave is not known"
+        elif not seen["made"]:
+            what = f"openFDA's answer held no {asked} Ninshubur could read"
         else:
             what = f"openFDA gave a label dated {seen['day']}" if seen["day"] else "openFDA gave a label without a usable date"
             what += ", but the detectors flagged its text, so it is not shown" if seen["flagged"] else ", but it is held or was not stored"
@@ -304,7 +318,7 @@ def _day_and_count(row: dict, answer: dict | None) -> str:
     at, newest = row["attrs"], _is_newest(row, answer)
     n, name = at["labels_found"], at["ingredient"]
     many = f"the {n} labels openFDA found for {name}" if n else f"the labels openFDA has for {name}, it doesn't say how many"
-    which = (f"the only label openFDA found for {name}" if n == 1 else "not known to be the newest" if not newest
+    which = ("not known to be the newest" if not newest else f"the only label openFDA found for {name}" if n == 1
              else f"the newest of {many}" if at["dates_known"] else f"not known to be the newest of {many}, because a label date is not known")
     return f"label date {at['date_words']}, read on {_utc_day(answer['good'] if newest else row['fetched_at'])}: {which}"
 
@@ -318,7 +332,7 @@ def _section(row: dict, field: str) -> tuple[str, str]:
     if not text and field in at["tags_left_out"]:
         return "", "all of this section stands between < and >, so none of it is shown; open the link"
     if not text:
-        return "", "openFDA lists no such section for this label"
+        return "", "openFDA gives no text for this section"
     notes = []
     if field in at["cut"]:
         notes.append(f"cut at {len(text):,} characters; the whole section is at the link")
@@ -335,7 +349,7 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
     notes = ["cut at 600 characters"] if "active_ingredients" in at["cut"] else []
     notes += ["a part between < and > was left out"] if "active_ingredients" in at["tags_left_out"] else []
     given = at["active_ingredients"] or ("not known, open the link" if notes or at["ingredients_unread"] else "not given")
-    out = [f"{name}: {row['title']}", *old, f"  active ingredients on the label: {given}{f' [{chr(59).join(notes)}]' if notes else ''}", *other,
+    out = [f"{name}: {row['title']}", *old, f"  active ingredients, as openFDA gives them: {given}{f' [{chr(59).join(notes)}]' if notes else ''}", *other,
            f"  {_day_and_count(row, answer)}", f"  link: {row['url']}", f"  openFDA's warning: {at['warning']}"]
     for field in ("boxed_warning", "drug_interactions", "contraindications"):
         text, note = _section(row, field)
@@ -361,10 +375,11 @@ def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict 
         out = [f"  showing {len(here)} of the {found}"]
     else:
         out = [f"  showing {len(here)}, {len(here & numbers)} of them among the {found}; the others were read before or for another name"]
-    longer = {r["attrs"]["recall_number"] for r in every if name not in r["attrs"]["ingredients"]} & numbers
-    if longer:
-        out.append(f"  {len(longer)} more in that answer name only a longer listed name, not {name}")
-    if missing := seen["rows"] - len(here & numbers) - len(longer):
+    others = {r["attrs"]["recall_number"] for r in every if r["attrs"]["named"] and name not in r["attrs"]["ingredients"]} & numbers
+    if others:
+        out.append(f"  {len(others)} more in that answer {'is' if len(others) == 1 else 'are'} not shown here: the product text has another "
+                   f"listed name, but not {name} by itself")
+    if missing := seen["rows"] - len(here & numbers) - len(others):
         out.append(f"  {missing} of the {seen['rows']} in that answer {'is' if missing == 1 else 'are'} not shown: flagged by the detectors, held, "
                    "or in a form Ninshubur can't read")
     return out
@@ -379,8 +394,9 @@ def _recall_lines(row: dict) -> list[str]:
     reason = row["text"] or ("all of it stands between < and >" if "reason_for_recall" in at["tags_left_out"]
                              else unread if "reason_for_recall" in at["unread"] else "not given")
     grade = at["classification"] or ("class not known to Ninshubur" if "classification" in at["unread"] else "class not given")
-    return [f"  recall {at['recall_number']}, {grade}, date {at['date_words']}",
-            *_wrapped(f"product: {at['product']}"), *_wrapped(f"reason: {reason}"), *([f"    [{'; '.join(notes)}; see the link]"] if notes else []),
+    product = at["product"] or "all of it stands between < and >"
+    return [f"  recall {at['recall_number']}, {grade}, date {at['date_words']}", *_wrapped(f"product: {product}"),
+            *_wrapped(f"reason: {reason}"), *([f"    [{'; '.join(notes)}; see the link]"] if notes else []),
             f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
 
 
@@ -455,14 +471,14 @@ def _one_way(n: str, o: str, row: dict, answer: dict | None) -> tuple[list[str],
         by.setdefault(how["as"], {})[section] = how
     out = [f"the {n} label names {o} in its {_named_in(by[o])}"] if o in by else []
     if (plain := _plain(o)) != o and plain in by:
-        out.append(f"the {n} label names {plain}, which is {o} without its salt, in its {_named_in(by[plain])}")
+        out.append(f'the {n} label names {plain}, the listed name without "{_dropped(o)}", in its {_named_in(by[plain])}')
     named = {**by.get(o, {}), **by.get(plain, {})}
     if not named:
         out += [f"the {n} label has {plain} inside the longer name {longer}, in its {_named_in(by[longer])}" for longer in sorted(by)]
     if elsewhere := [s for s in named or where if s not in SECTIONS and s != NAMES]:
         out.append(f"not printed by Ninshubur, read it at the link of the {n} label: {_listed(elsewhere)}")
     if named:
-        return out, None
+        return out + ([] if row["attrs"]["own"] else [f"the {n} label can be the label of another medicine"]), None
     if why := _unchecked(n, o, row, answer):
         return [*out, f"the {n} label was not checked for {o}{' by itself' if where else ''}: {'; '.join(why)}"], None
     return out, f"{o}{' by itself' if where else ''} is not mentioned in the {n} label (looked for in {_all(_count(row))} openFDA gives)"
@@ -473,7 +489,7 @@ def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict
     says nothing back, and then the silent one is named too. It never says that two medicines go together: finding no name is
     reported as finding no name, and only for the newest label, read whole. Anything less is "not checked"."""
     if _plain(a) == _plain(b):
-        return [f"{a} and {b}: not checked, the two names differ only in the salt"]
+        return [f"{a} and {b}: not checked, the two names differ only in words for a salt or form"]
     out: list[str] = []
     silent: list[str] = []
     for n, o in ((a, b), (b, a)):
@@ -496,7 +512,7 @@ def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict
         both = [f"  {x:<54} | {y}".rstrip() for x, y in zip_longest(*columns, fillvalue="")]
         out += both
         if any(">>" in line for line in both):
-            out.append("  The marks >> << were added by Ninshubur; the words are the label's.")
+            out.append("  The marks >> << were added by Ninshubur; the words are the label's. A longer name around a mark can be another medicine.")
     return [*out, f"  openFDA's warning: {WARNING}"]
 
 
@@ -601,12 +617,13 @@ class OpenFda:
             day, words = _day(raw.get("report_date"), at)
             product, reason = _kept(row, "product_description") or "", _kept(row, "reason_for_recall") or ""
             listed = ingredients(src.params)[0]
-            of = [n for n in listed if _Finder(n, listed).find(_whole(raw, "product_description")) in (n, _plain(n))] or [name]
+            of = [n for n in listed if _Finder(n, listed).find(_whole(raw, "product_description")) in (n, _plain(n))]
             item = Item(
                 uid=item_uid(src.name, f"recall:{number}"), source=src.name, kind="drug_recall",
                 title=f"{row.get('classification') or 'US'} recall, {day or 'date not known'}: {product[:120]}",
                 url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=parse_when(day),
-                attrs={"ingredients": of, "recall_number": number, "report_date": day, "date_words": words, "classification": row.get("classification"),
+                attrs={"ingredients": of or [name], "named": bool(of), "recall_number": number, "report_date": day, "date_words": words,
+                       "classification": row.get("classification"),
                        "unread": [f for f in ("classification", "reason_for_recall") if raw.get(f) is not None and f not in row],
                        "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")),
                        "tags_left_out": [f for f in ("product_description", "reason_for_recall") if f in row and _tag_lost(raw, f)],
@@ -615,7 +632,10 @@ class OpenFda:
             )
             res.items.append(apply_taint(item, row))
         given = data.get("results") if isinstance(data, dict) else None
-        facts = {"rows": len(given) if isinstance(given, list) else 0, "total": _total(data, len(given) if isinstance(given, list) else 0),
+        if not isinstance(given, list):
+            return res, {}
+        numbers = [r["recall_number"] for r in given if isinstance(r, dict) and isinstance(r.get("recall_number"), str)]
+        facts = {"rows": len(given) - len(numbers) + len(set(numbers)), "total": _total(data, len(given)),  # one given twice is one recall
                  "numbers": sorted({i.attrs["recall_number"] for i in res.items if i.taint_severity is None})}
         if facts["total"] is None or facts["total"] > len(facts["numbers"]):
             res.notes.append(f"{name}: {len(facts['numbers'])} of {facts['total'] or 'an unknown number of'} recalls are kept")
@@ -635,8 +655,13 @@ class OpenFda:
             none = (f"{n}: no label to show. " + ("The stored one was read by another version of Ninshubur, which kept other facts; run again "
                                                   "with --force." if n in every else _what_happened(answers[n])))
             out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [none])]
-            shown = sorted((r for r in recalls if n in r["attrs"]["ingredients"]), key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]
-            out += _recalls_head(n, shown, recalls, kept.get(f"openfda:recall:{n}"))
+            answer = kept.get(f"openfda:recall:{n}")
+            last = set(((answer or {}).get("seen") or {}).get("numbers") or ())
+            # one whose product text has none of the listed names belongs to every name openFDA found it for
+            mine = [r for r in recalls if n in r["attrs"]["ingredients"] or (not r["attrs"]["named"] and r["attrs"]["recall_number"] in last)]
+            mine.sort(key=lambda r: (r["attrs"]["recall_number"] in last, r["published_at"] or 0), reverse=True)
+            shown = sorted(mine[:RECALLS], key=lambda r: r["published_at"] or 0, reverse=True)
+            out += _recalls_head(n, shown, recalls, answer)
             for r in shown:
                 out += _recall_lines(r)
         for a, b in combinations(names, 2):

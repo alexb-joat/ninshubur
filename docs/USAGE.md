@@ -309,7 +309,7 @@ What it reads and how it reads:
 - **Names.** The active ingredient, not the brand: plain letters, digits, spaces and hyphens. Any other name is left out, and
   `sources add` and `run` say so.
 - **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
-  combines several ingredients; the active ingredients on it are printed. Kept: the names, the date, and the sections on drug
+  combines several ingredients; the active ingredients openFDA gives for it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
   whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed
   name in there is still found.
@@ -328,8 +328,9 @@ What it reads and how it reads:
   "not known", with the reason, and such a label is not called the newest. The same goes for a count openFDA doesn't give, and for
   active ingredients, recall classes and reasons that can't be read.
 - **Salts.** A name listed with its salt (warfarin sodium) is also looked for without it, and the line says which of the two was
-  found. Ninshubur knows the common salts and esters, not all: list the name without its salt to be sure.
-- **Whole names.** Only the names you list are looked for, as whole words. When one listed name holds another (ethinyl estradiol and
+  found. Ninshubur knows the common salts and esters, not all: list the name without its salt to be sure. Two listed names that
+  differ only in such words are not set against each other.
+- **Whole names.** Only the names you list are looked for, as whole words, so a misspelt or a plural name in a label is missed. When one listed name holds another (ethinyl estradiol and
   estradiol), the longer one doesn't count as the shorter one, and the line says so. Ninshubur can't know a longer name you didn't
   list. openFDA can also answer with a label whose active ingredient has the longer name; the label then says that it can be the
   label of another medicine, and its pairs read "not checked".

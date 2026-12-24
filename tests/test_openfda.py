@@ -199,7 +199,7 @@ def test_an_absent_unread_or_cut_section_and_a_missing_label_are_said():
     src = _src()
     a = _read("label", "examplamine", _label_body(drug_interactions=["word " * 3000 + "samplitol"], contraindications={"a": 1}))
     out = _lines(src, a)
-    assert "boxed warning: openFDA lists no such section for this label" in out
+    assert "boxed warning: openFDA gives no text for this section" in out
     assert "contraindications: openFDA gave this section in a form Ninshubur can't read" in out
     assert "[cut at 9,999 characters; the whole section is at the link]" in out
     assert "samplitol: no label to show" in out and "not checked for examplamine in the samplitol label, there is no label to show" in out
