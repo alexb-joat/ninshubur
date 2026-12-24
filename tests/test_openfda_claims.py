@@ -238,7 +238,7 @@ def test_a_name_inside_a_longer_listed_name_is_not_that_medicine():
 def test_a_label_of_another_medicine_with_the_name_in_it_says_so_and_is_not_checked():
     """openFDA's search for the short name can answer with the label of the longer one."""
     out = Shelf(SHORT, B).label(SHORT, openfda={"substance_name": ["ETHYL DOLIN"]}).label(B, 2).out()
-    assert f"  THIS CAN BE THE LABEL OF ANOTHER MEDICINE: none of its active ingredients is given as {SHORT} by itself." in out
+    assert f"  THIS CAN BE THE LABEL OF ANOTHER MEDICINE: none of its active ingredients is given as {SHORT}." in out
     assert f"the {SHORT} label was not checked for {B}: it can be the label of another medicine" in out
     assert "not mentioned in these labels" not in out
     assert "ANOTHER MEDICINE" in Shelf(SHORT).label(SHORT, openfda={}).out()             # no active ingredients given: not known either
@@ -248,3 +248,35 @@ def test_a_label_of_another_medicine_with_the_name_in_it_says_so_and_is_not_chec
 def test_a_recall_of_a_longer_listed_name_is_not_one_of_the_short_name():
     shelf = Shelf(SHORT, LONG).read("recall", SHORT, _body(_recall("Ethyl dolin", 1), _recall("Dolin", 2)))
     assert [r["attrs"]["ingredients"] for r in shelf.items.values()] == [[LONG], [SHORT]]
+
+
+# -- finding 5: a salt and its plain name --------------------------------------------------------------------------------
+def test_a_name_listed_with_its_salt_is_found_without_it():
+    a, b = "alphadol hydrochloride", "betarin sodium"
+    shelf = Shelf(a, b).label(a, drug_interactions=["Betarin: contraindicated."]).label(b, 2, drug_interactions=["Alphadol raises betarin levels."])
+    out = shelf.out()
+    assert f"{a} and {b}: the {a} label names betarin, which is {b} without its salt, in its drug interactions" in out
+    assert f"{a} and {b}: the {b} label names alphadol, which is {a} without its salt, in its drug interactions" in out
+    assert "not mentioned" not in out and ">>Betarin<<" in out and ">>Alphadol<<" in out
+    assert f"  looked for the other names ({b} also as betarin) in the only section" in out
+    out = shelf.label(a, drug_interactions=["Not with betarin sodium."]).out()
+    assert f"the {a} label names {b} in its drug interactions" in out and ">>betarin sodium<<" in out
+
+
+def test_a_plain_name_is_found_with_a_salt_and_the_labels_salt_is_the_same_medicine():
+    out = Shelf(A, B).label(A, openfda={"substance_name": ["ALPHADOL HYDROCHLORIDE"]}, drug_interactions=["Not with betarin potassium."]).label(B, 2).out()
+    assert f"the {A} label names {B} in its drug interactions" in out and "ANOTHER MEDICINE" not in out
+
+
+def test_two_listed_names_that_differ_only_in_the_salt_are_not_set_against_each_other():
+    out = Shelf(B, "betarin sodium").label(B).label("betarin sodium", 2).out()
+    assert f"{B} and betarin sodium: not checked, the two names differ only in the salt" in out and "not mentioned" not in out
+
+
+@pytest.mark.parametrize("name, plain", [
+    ("betarin sodium", "betarin"), ("betarin hydrochloride monohydrate", "betarin"), ("sodium betarin", "betarin"), ("betarin-hcl", "betarin"),
+    ("potassium chloride", "potassium chloride"), ("sodium", "sodium"), ("zinc oxide", "zinc oxide"), ("betarin", "betarin"),
+    ("lithium carbonate", "lithium"), ("ethyl betarin", "ethyl betarin")])
+def test_what_counts_as_the_name_without_its_salt(name, plain):
+    from ninshubur.adapters.openfda import _plain
+    assert _plain(name) == plain

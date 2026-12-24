@@ -190,7 +190,7 @@ def test_two_labels_stand_side_by_side_and_the_name_is_marked():
 def test_no_name_found_reads_not_mentioned_and_never_no_interaction():
     out = _lines(_src(), *(_read("label", n, _label_body(n, set_id=f"{i}3333333-3333-4333-8333-333333333333")) for i, n in enumerate(BOTH)))
     assert "examplamine and samplitol: not mentioned in these labels\n" in out and " | " in out
-    assert "A label can name a group of medicines instead of each one." in out
+    assert "A label can use another name, or name a group of medicines instead of each one." in out
     low = out.lower()
     assert "no interaction" not in low and "safe" not in low and "can be taken" not in low
 
