@@ -264,3 +264,14 @@ def test_the_map_never_cuts_the_front_of_a_number(clicks):
 def test_the_focus_goes_to_undo_after_a_step_on_an_order(ordered):
     got = ordered("focus_after_order_steps")
     assert all(x.startswith("Undo last change") for x in got.values()) and len(got) == 2
+
+
+def test_undo_of_an_order_says_when_it_drops_typed_words(ordered):
+    got = ordered("order_undone_with_words_typed")
+    assert "Your edit on this page is dropped: the undo closes the form." in got["asked"]
+    assert got["title"] == "" and "My first title" not in got["titles"]
+
+
+def test_undo_of_an_order_leaves_words_typed_after_the_press(ordered):
+    got = ordered("order_undone_and_typed_on")
+    assert got["title"] == "My third title" and "My first title" not in got["titles"]

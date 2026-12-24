@@ -80,6 +80,32 @@ async function undoOrder(meanwhile) {
   return { sent: sent.body, states, said: text($('dlg')), open: $('dlg').open, page: text(orders()) + text($('or-toast')) };
 }
 
+async function undoTypedOn(more) {
+  boot({ hash: '#orders' });
+  const title = () => orders().querySelectorAll('input').find((x) => /machine-learning|My /.test(x.value));
+  (await until('the order', () => orders().querySelectorAll('a, button').find((x) => /Free machine/.test(text(x))))).click();
+  await press(orders, /^Edit$/);
+  (await until('the title', title)).type('My first title');
+  await press(orders, /^Save changes/);
+  const release = hold((path, body) => path === '/api/order/save' && body.confirm);
+  await press(() => $('dlg-acts'), /^Save$/);
+  await sentConfirm('/api/order/save');
+  $('dlg').close();
+  title().type(more ? 'My first title' : 'My second title');
+  if (more) title().type('My second title');
+  release();
+  await press(() => $('or-toast'), /^Undo$/);
+  await until('the question', () => button($('dlg-acts'), /^Undo change #/) && !button($('dlg-acts'), /^Undo change #/).disabled);
+  const asked = text($('dlg-body'));
+  const undone = hold((path, body) => path === '/api/order/undo' && body.confirm);
+  await press(() => $('dlg-acts'), /^Undo change #/);
+  await sentConfirm('/api/order/undo');
+  if (more) { $('dlg').close(); title().type('My third title'); }
+  undone();
+  await sleep(500);
+  return { asked, title: title() ? title().value : '', titles: (await getj('/api/orders')).orders.map((o) => o.title) };
+}
+
 /* ---- the crawler screen ---- */
 const line = (...events) => new Response(events.map((e) => JSON.stringify(e) + '\n').join(''));
 const lookAt = async (source) => {
@@ -446,6 +472,10 @@ const scenarios = {
     await sleep(200);
     return { prompts: onPrompts, settings: focused() };
   },
+
+  /* A save, words typed on, then the Undo of the 30-second note; with `more`, words typed while that undo is on its way. */
+  order_undone_with_words_typed: () => undoTypedOn(false),
+  order_undone_and_typed_on: () => undoTypedOn(true),
 
   async order_typed_on_after_the_save() {
     boot({ hash: '#orders' });

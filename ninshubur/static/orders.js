@@ -123,11 +123,12 @@
     });
   }
   function undoFlow(change) {
-    const form = S.view === 'edit' ? S.form : null; // a form opened after the press stays
+    const now = () => (S.view === 'edit' ? JSON.stringify([S.id, toBody(S.form)]) : ''), form = now(), typed = !!form && dirty(); // a form opened or typed in after the press stays
     X.ask({
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
-      confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
-      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit' && S.form === form) go('list'); else afterWrite(res); } },
+      confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'),
+      extra: (b) => [typed ? h('p', null, st('warn', 'Your edit on this page'), ' is dropped: the undo closes the form.') : null, b.diff ? diffBox(b.diff) : null],
+      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (form && now() === form) go('list'); else afterWrite(res); } },
     });
   }
   function applyFlow(payload, after) {
