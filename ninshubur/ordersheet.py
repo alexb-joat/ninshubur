@@ -110,8 +110,10 @@ def read(path: Path, order) -> Score:
     """The filled sheet as counts. Raises ``SheetError`` with a line for each answer that can't be read."""
     from .labelsheet import _unguard
     head, *body = _cells(path, order.id)
-    fits, wrong, note = head.index(FITS), head.index(WRONG), head.index(NOTE) if NOTE in head else None
-    names = head[len(FIRST):min(fits, wrong)]
+    fits, wrong = head.index(FITS), head.index(WRONG)
+    end = min(fits, wrong)    # the order's fields stop here; one of them may be called "note", so the sheet's own is looked for after it
+    note = head.index(NOTE, end) if NOTE in head[end:] else None
+    names = head[len(FIRST):end]
     if tuple(head[:len(FIRST)]) != FIRST or not names or not set(names) <= set(order.fields):
         raise SheetError(f"{path} is not a sheet of order {order.id}: its columns are not the order's fields ({', '.join(order.fields)})")
     out, bad = Score(rows=len(body), columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names}), []

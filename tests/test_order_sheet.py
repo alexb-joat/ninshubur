@@ -191,3 +191,29 @@ def test_a_sheet_of_a_run_order_leads_to_the_pages_its_values_came_from(machine,
         assert len(body) == len(ordersheet.rows_of(conn, orders.load(machine.home, LOOMS["id"]), 0.0)) == 20
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("name", ["note", "row", "look"])
+def test_a_field_named_like_a_column_of_the_sheet_keeps_the_persons_answers_apart(home, tmp_path, capsys, name):
+    """An order may have a field called ``note``: the page's text under it is not the person's comment, which is in the sheet's last column."""
+    text = ORDER.replace("publisher: {type: str}", f"{name}: {{type: str}}").replace("publisher: publisher.name", f"{name}: keywords")
+    (home / "orders").mkdir(exist_ok=True)
+    (home / "orders" / "shelf-data.yaml").write_text(text)
+    conn = connect(home)
+    for i in range(3):
+        put(conn, "shelf-data", {"name": f"Set {i}", name: f"page text {i}"})
+    conn.close()
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--out", str(out)])
+    head, *body = cells(out)
+    fits, wrong = head.index(ordersheet.FITS), head.index(ordersheet.WRONG)
+    body[0][fits], body[0][wrong], body[0][-1] = "yes", name, "the person's words"
+    body[1][fits] = "yes"
+    buf = io.StringIO()
+    csv.writer(buf).writerows([head, *body])
+    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out), "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["notes"] == [[1, "the person's words"]]
+    assert got["columns"][name] == {"filled": 2, "empty": 0, "wrong": 1, "missing": 0}

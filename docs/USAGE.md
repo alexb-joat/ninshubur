@@ -850,7 +850,7 @@ Twenty rows give a wide interval; `--rows 50` narrows it. A page may have change
 table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
 anything or changes the order's records.
 
-## 6h. Orders: prices, and when an order stops
+## 6k. Orders: prices, and when an order stops
 
 **Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
 stay together from the page to the file:
