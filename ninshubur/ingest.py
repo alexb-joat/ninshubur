@@ -285,6 +285,8 @@ class Ingestor:
             rep.held += int(held)
         if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
+        if clean_doc and parsed.all_open_incidents:
+            self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         rep.candidates = self._store_candidates(name, parsed.candidates)
@@ -326,6 +328,21 @@ class Ingestor:
                                                  "AND json_extract(attrs, '$.board')=?", (source, board)) if r["uid"] not in listed]
         self.conn.executemany("UPDATE items SET gone_at=? WHERE id=?", [(self.now(), i) for i in left])
         return len(left)
+
+    def _incidents_left(self, source: str, listed: set[str]) -> None:
+        """Mark the stored open incidents that this complete reading of the status page no longer lists. The page did not
+        say how they ended, so ``status`` and ``resolved`` say ``unlisted``: no longer open (what the analysis asks of
+        ``resolved``), and not known to be resolved. One that is listed again gets the page's own words back (``_store_item``)."""
+        for r in rows(self.conn, "SELECT id, uid, attrs FROM items WHERE source=? AND kind='incident' AND gone_at IS NULL", (source,)):
+            old = uj(r["attrs"])
+            if r["uid"] in listed or old.get("resolved"):
+                continue
+            now = self.now()
+            attrs = j({**old, "status": "unlisted", "resolved": "unlisted"})
+            self.conn.executemany("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
+                                  [(r["id"], now, k, j(old.get(k)), j("unlisted")) for k in ("resolved", "status")])
+            self.conn.execute("UPDATE items SET gone_at=?, attrs=?, attrs_hash=? WHERE id=?",
+                              (now, attrs, hashlib.sha256(attrs.encode()).hexdigest()[:16], r["id"]))
 
     def _store_item(self, it: Item, src: SourceConfig, fetched_at: float, *, held: bool) -> bool:
         attrs = dict(it.attrs)

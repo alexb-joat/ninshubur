@@ -108,6 +108,8 @@ class ParseResult:
 
     unlisted: set[str] = field(default_factory=set)  # uids the board names but hides from its list: not known to be closed
 
+    all_open_incidents: bool = False  # a status page read in full: a stored open incident that is missing has left the page
+
     @property
     def findings(self) -> list[Finding]:
         return list(self.projection.findings) if self.projection else []
