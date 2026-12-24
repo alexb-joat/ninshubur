@@ -390,6 +390,6 @@ def test_a_sheet_saved_with_another_separator_reads_the_same(home, mark):
     rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"), newline="")))
     buf = io.StringIO()
     csv.writer(buf, delimiter=mark).writerows(rows)
-    path.write_text(buf.getvalue(), encoding="utf-8-sig")
+    path.write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
     assert [(r.subject.key, r.label) for r in L.read_sheet(path).rows] == [(sheet.rows[0][0].key, "fit"), (sheet.rows[1][0].key, "no_fit")]
     assert L.sheet_keys(path) == {"company:c001", "company:c002"}

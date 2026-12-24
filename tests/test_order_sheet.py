@@ -212,7 +212,7 @@ def test_a_field_named_like_a_column_of_the_sheet_keeps_the_persons_answers_apar
     body[1][fits] = "yes"
     buf = io.StringIO()
     csv.writer(buf).writerows([head, *body])
-    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    out.write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
     capsys.readouterr()
     assert main(["order", "score", "shelf-data", str(out), "--json"]) == 0
     got = json.loads(capsys.readouterr().out)
@@ -224,7 +224,7 @@ def score(out, rows, capsys) -> tuple[int, str]:
     """What ``order score`` says of ``rows`` (the header first) saved as ``out``."""
     buf = io.StringIO()
     csv.writer(buf).writerows(rows)
-    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    out.write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
     capsys.readouterr()
     code = main(["order", "score", "shelf-data", str(out)])
     got = capsys.readouterr()
@@ -408,7 +408,7 @@ def test_a_spreadsheets_way_of_writing_a_number_does_not_make_a_row_another_one(
         r[5] = f"{float(r[5]):.2f}" if r[5] else ""
     buf = io.StringIO()
     csv.writer(buf).writerows([head, *reversed(body)])
-    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    out.write_text(buf.getvalue(), encoding="utf-8-sig", newline="")
     capsys.readouterr()
     assert main(["order", "score", "shelf-data", str(out)]) == 0
     assert "the table's own shares" in capsys.readouterr().out
