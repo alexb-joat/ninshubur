@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- Hourly explorer runs that start on time but take long are no longer counted as missed runs in between: runs that both recorded when they began are measured from start to start.
 - `ninshubur uptime`, `score` and `health` asked right after a start no longer count the hours the machine was off as lost until the daemon has written its first line. If the daemon does not start, only the time since the machine started is lost.
 - A clock set forward no longer counts as downtime in `ninshubur uptime` (Linux): a daemon that never missed a tick showed 120 lost cycles after a correction of one hour. Only the added time is excused.
 - Each explorer run records when the machine last started (Linux), as the daemon does. A night switched off is excused for an explorer that runs without a daemon, and a daemon that died is lost up to the last run that saw the same start, also when the runs were more than an hour and a half apart.

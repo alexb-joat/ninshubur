@@ -158,10 +158,10 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
                 if who == "explorer" and not b.get("why") and "began" not in b and not b.get("reconstructed"):
                     rep.unsure_runs += 1
             after = mine[i + 1] if i + 1 < len(mine) else None
-            nxt = after["at"] if after else now
+            frm, nxt = span(b, after, now)
             period = float(b["period_s"]) or 1.0
-            gone = _missing(excused, b["at"], nxt, period)
-            got = _credit(fetch_at, b["at"], nxt, period, gone) if who == CREDITED_WHO and gone else 0
+            gone = _missing(excused, frm, nxt, period)
+            got = _credit(fetch_at, frm, nxt, period, gone) if who == CREDITED_WHO and gone else 0
             st.credited += got
             if gone - got and is_pause(b["at"], after):
                 st.paused += gone - got
@@ -189,13 +189,25 @@ def kind_of(beat: dict) -> str:
     return "worked" if beat.get("worked") else "lost"
 
 
+def span(beat: dict, after: dict | None, now: float) -> tuple[float, float]:
+    """The stretch from ``beat`` to the next one (``after``; None: up to ``now``) in which cycles may be missing. An explorer
+    beats as its run ends, and a run may take half an hour, so two runs that both say when they began are measured from start
+    to start: on time means started on time."""
+    if after is None:
+        return float(beat["at"]), now
+    a, z = beat.get("began"), after.get("began")
+    if type(a) in (int, float) and type(z) in (int, float) and a <= beat["at"] and a <= z <= after["at"]:
+        return float(a), float(z)
+    return float(beat["at"]), float(after["at"])
+
+
 def lost_within(excused: list[tuple[float, float]], beat: dict, after: dict | None, now: float, a: float, b: float) -> int:
     """Of the lost cycles between ``beat`` and the next one (``after``; None: up to ``now``), how many fell due in [a, b).
     The k-th missing cycle was due after k periods of awake time, so the parts of a stretch cut at midnights add up to
     what ``compute`` counts for the whole of it. A pause has none."""
-    at, end = float(beat["at"]), float(after["at"]) if after else now
+    at, end = span(beat, after, now)
     period = float(beat["period_s"]) or 1.0
-    if end <= a or at >= b or end - at < 1.5 * period or is_pause(at, after):
+    if end <= a or at >= b or end - at < 1.5 * period or is_pause(float(beat["at"]), after):
         return 0
     gone = _missing(excused, at, end, period)
 

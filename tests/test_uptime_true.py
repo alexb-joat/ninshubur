@@ -333,3 +333,31 @@ def test_a_clock_set_forward_is_no_restart_for_the_lease():
     assert machine_excuses(beats, MID - 10, MID + H) is False
 
 
+# -- finding 8: a run is on time when it starts on time ----------------------------------------------------------------------------
+def long_and_short_runs(home, hours):
+    for h in hours:   # every second run takes 40 minutes, the others three
+        at = MID + h * H
+        heartbeat.explorer_beat(home, now=at + (40 if h % 2 else 3) * 60, due=True, worked=True, began=at + 60)
+
+
+def test_hourly_runs_that_start_on_time_lose_nothing_when_some_take_long(home):
+    from ninshubur import score
+    long_and_short_runs(home, range(24))
+    now = MID + 24 * H - 60
+    st = uptime.read(home, now, 1).streams["explorer"]
+    assert (st.worked, st.lost, st.share) == (24, 0, 1.0)
+    assert score.summary(home, now, 1)["uptime"]["explorer"]["lost"] == 0
+
+
+def test_a_run_that_never_started_is_lost_also_between_a_long_and_a_short_one(home):
+    long_and_short_runs(home, [1, 3, 4])                  # 02:00 did not run; the ends of 1 and 3 are 2 h apart, of 3 and 4 only 23 min
+    heartbeat.explorer_beat(home, now=MID + 6 * H + 180, due=True, worked=True, began=MID + 6 * H + 60)
+    st = uptime.read(home, MID + 6.5 * H, 1).streams["explorer"]
+    assert (st.worked, st.lost) == (4, 2)                 # 02:00 and 05:00
+
+
+def test_a_beat_without_a_start_beside_one_with_it_is_measured_from_end_to_end(home):
+    heartbeat.explorer_beat(home, now=MID + 40 * 60, due=True, worked=True)
+    heartbeat.explorer_beat(home, now=MID + 100 * 60, due=True, worked=True, began=MID + 61 * 60)
+    heartbeat.explorer_beat(home, now=MID + 160 * 60, due=True, worked=True)
+    assert uptime.read(home, MID + 170 * 60, 1).streams["explorer"].lost == 0
