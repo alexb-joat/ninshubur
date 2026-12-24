@@ -15,6 +15,8 @@ import yaml
 from ninshubur import forecast, heartbeat
 from ninshubur.explorer import frontier, store
 from ninshubur.explorer.cycle import order_batch
+from ninshubur.explorer.ladder import Ladder
+from ninshubur.explorer.reach.orders import pages_left
 from ninshubur.orders import parse
 from ninshubur.policy import Policy
 from ninshubur.stats import wilson
@@ -98,24 +100,25 @@ def test_pages_a_day_is_the_budget_share_over_the_median_page_size_when_that_is_
     assert "median of 4 pages" in limit(f, "budget").basis
 
 
-def test_pages_a_day_is_the_capacity_left_after_the_other_running_orders_when_that_is_the_smallest(home):
+def test_a_new_order_gets_what_an_older_order_with_a_big_quota_leaves_on_the_same_sites(home):
+    """The older order's 12 pages on each site are read first, then the new one's; the older quota is far more than the sites give."""
     seed_pages(home, 5, size=100_000)
     seed_beats(home)
-    admit_sites(home)
-    other = running("other-order", ["elm.example"], 455)   # on a site of its own: on a shared one the two take turns
-    f = forecast.forecast(order(pages_per_day=40), home, NOW, others=[other])
-    assert limit(f, "capacity").pages == 25                # 480 - 455
-    assert (f.pages_per_day, f.limited_by) == (25, "capacity")
-    # the order itself, if it is in the list of running orders, takes nothing from its own capacity
-    mine = order(pages_per_day=40)
-    assert limit(forecast.forecast(mine, home, NOW, others=[mine]), "capacity").pages == 480
+    big, new = running("other-order", [SITE_A, SITE_B], 455), running("new-order", [SITE_A, SITE_B], 40)
+    seed_queue(home, big, 12, NOW - 86400, stage="admitted")
+    for site in (SITE_A, SITE_B):                             # it has read pages there before: what waits is what it has found
+        seed_pages(home, 1, site=site, order_id=big.id, start=900, at=NOW - 90000)
+    f = forecast.forecast(new, home, NOW, others=[big])
+    seed_queue(home, new, 60, NOW, stage="admitted")
+    assert limit(f, "capacity").pages == 480                 # what one order reads is not taken off by its quota
+    assert f.pages_per_day == planner_day(home, [big, new], 24)["new-order"] > 0
 
 
 def test_a_limit_with_no_data_is_left_out_of_the_minimum_and_says_so(home):
     f = forecast.forecast(order(pages_per_day=40), home, NOW)    # no explorer database and no heartbeat at all
     assert (limit(f, "budget").pages, limit(f, "capacity").pages) == (None, None)
     assert limit(f, "budget").basis.startswith("no history") and limit(f, "capacity").basis.startswith("no history")
-    assert (f.pages_per_day, f.limited_by) == (40, "quota")
+    assert (f.pages_per_day, f.limited_by) == (10, "sites")      # two sites that are new to it
     assert not (home / "explorer").exists()                      # reading made nothing
 
 
@@ -204,11 +207,11 @@ def test_the_json_and_the_lines_say_the_same_as_the_forecast(home):
 
 def test_new_sites_on_the_trial_ladder_limit_pages_a_day_to_what_their_rungs_give(home):
     """Review finding 5: an order naming two sites the explorer has not seen was forecast at its quota, but each starts on the
-    ladder's first rung at one page a day."""
+    ladder's first rung: a page, then five a day from its first clean page on, and twenty once it is admitted."""
     seed_pages(home, 5)
     seed_beats(home)
     f = forecast.forecast(order(pages_per_day=40), home, NOW)
-    assert (f.pages_per_day, f.limited_by) == (2, "sites") and "2 candidate at 1 a day" in limit(f, "sites").basis
+    assert (f.pages_per_day, f.limited_by, f.later) == (10, "sites", 40) and "2 candidate at 1 a day" in limit(f, "sites").basis
     admit_sites(home, stage="trial")
     assert limit(forecast.forecast(order(pages_per_day=40), home, NOW), "sites").pages == 10     # trial: 5 a day each
     admit_sites(home, status="stopped")
@@ -231,27 +234,37 @@ def spread_beats(home: Path, a_day: int, days: int = 7, *, ago_days: int = 0) ->
             heartbeat.explorer_beat(home, now=NOW - 86400 * d - 3600 * k, due=True, worked=True)
 
 
-def planner_pages(home: Path, orders_: list, stages: dict[str, str], runs: int, *, queued: int = 30, limits=None) -> dict[str, int]:
-    """What the explorer's own planner (``cycle.order_batch``) hands to each order in a day of ``runs`` runs, with ``queued`` pages
-    waiting on each of its sites. The orders' pages are queued in turn, the first order's first."""
-    conn = sqlite3.connect(":memory:", isolation_level=None)
-    conn.row_factory = sqlite3.Row
-    fr = frontier.Frontier(conn, Policy.load(), home / "planner", now=lambda: NOW, limits=limits or frontier.Limits())
-    for s, stage in stages.items():
-        conn.execute("INSERT INTO explorer_sites(site, first_seen, stage) VALUES (?,?,?)", (s, NOW, stage))
-    for i, o in enumerate(orders_):
+def seed_queue(home: Path, o, n: int, at: float, *, stage: str) -> None:
+    """``n`` pages of ``o`` waiting on each of its sites, queued from ``at`` on; a site not there yet starts on ``stage``."""
+    conn = store.connect(home)
+    frontier.ensure_schema(conn)
+    with conn:
         for s in forecast.sites_of(o):
-            for k in range(queued):
-                conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, order_id) VALUES (?,?,?,'/',0,?,?)",
-                             (f"https://{s}/{o.id}/{k}", s, s, k * 100 + i, o.id))
-    left = {o.id: o.much["pages_per_day"] for o in orders_}
-    got = dict.fromkeys(left, 0)
+            conn.execute("INSERT OR IGNORE INTO explorer_sites(site, first_seen, stage, trial_started) VALUES (?,?,?,?)", (s, NOW, stage, NOW))
+            conn.executemany("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, order_id) VALUES (?,?,?,'/',0,?,?)",
+                             [(f"https://{s}/{o.id}/{k}", s, s, at + k / 100, o.id) for k in range(n)])
+    conn.close()
+
+
+def planner_day(home: Path, orders_: list, runs: int) -> dict[str, int]:
+    """What the explorer's own code hands to each order in a day of ``runs`` runs over the queue in ``home``: every page is a clean
+    one, and moves its site on the trial ladder as a cycle does."""
+    conn = store.connect(home)
+    fr = frontier.Frontier(conn, Policy.load(home), home, now=lambda: NOW)
+    ladder = Ladder(fr)
+    got = {o.id: 0 for o in orders_}
     for _ in range(runs):
-        for row in list(order_batch(fr, 20, left, left)):
+        left = {o.id: pages_left(conn, o, NOW) for o in orders_}
+        for row in list(order_batch(fr, 20, got, left)):
             fr.record(row["url"], status=200, useful=True)
+            ladder.after_fetch(row["site"], row["url"], code="ok", clean=True, taint=None)
             got[row["order_id"]] += 1
     conn.close()
     return got
+
+
+def a_day_of(monkeypatch, runs: int) -> None:
+    monkeypatch.setattr(forecast, "runs_per_day", lambda home, now: forecast.Runs(float(runs), runs * 7, 7 * 86400.0, {}))
 
 
 def test_a_site_gives_no_more_pages_a_day_than_the_explorer_makes_runs(home):
@@ -260,7 +273,8 @@ def test_a_site_gives_no_more_pages_a_day_than_the_explorer_makes_runs(home):
     admit_sites(home)
     o = order(pages_per_day=40)
     f = forecast.forecast(o, home, NOW)
-    want = planner_pages(home, [o], dict.fromkeys(forecast.sites_of(o), "admitted"), 10)[o.id]
+    seed_queue(home, o, 60, NOW, stage="admitted")
+    want = planner_day(home, [o], 10)[o.id]
     assert want == 20 and (f.pages_per_day, f.limited_by) == (want, "sites")
     assert "one page a site in each of 10.1 runs a day" in limit(f, "sites").basis
 
@@ -280,27 +294,87 @@ def test_the_sites_limit_follows_the_limits_of_the_policy_file(home):
 
 
 def test_forecast_and_planner_agree_over_many_invented_set_ups(home, monkeypatch):
-    """The forecast never says more than the planner gives, and exactly that when no other order takes a share."""
+    """Each order of each set-up, on its own page with the others running, is forecast at exactly what the planner reads for it on the
+    first day: alone or beside up to 13 others, on shared sites or its own, older, newer or started the same day. The newest order is
+    asked before its pages are queued in half of the set-ups, as a preview does."""
     rnd = random.Random(1225)
-    alone = shared = 0
-    for case in range(120):
-        pool = [f"site{i}.example" for i in range(rnd.choice([1, 2, 5, 12, 28]))]
-        stages = {s: rnd.choice(["candidate", "trial", "admitted", "admitted"]) for s in pool}
-        runs, size, daily = rnd.randint(1, 24), rnd.choice([50_000, 400_000, 900_000]), 50_000_000
-        orders_ = [running(f"order-{i}", sorted(rnd.sample(pool, rnd.randint(1, len(pool)))), rnd.choice([1, 7, 20, 60, 400]))
-                   for i in range(rnd.choice([1, 1, 2, 3]))]
-        mine, others = orders_[-1], orders_[:-1]
-        monkeypatch.setattr(forecast, "page_sizes", lambda conn, sites, size=size: ([size], "invented pages"))
-        monkeypatch.setattr(forecast, "site_rungs", lambda conn, sites, stages=stages: {s: stages[s] for s in sites})
-        monkeypatch.setattr(forecast, "_daily_bytes", lambda home, daily=daily: daily)
-        monkeypatch.setattr(forecast, "runs_per_day", lambda home, now, runs=runs: forecast.Runs(float(runs), runs * 7, 7 * 86400.0, {}))
-        f = forecast.forecast(mine, home, NOW, others=others)
-        gives = min(planner_pages(home, orders_, stages, runs)[mine.id], int(daily * mine.much["budget_share"]) // size)
-        assert f.pages_per_day <= gives, (case, forecast.lines(f), gives)
-        if not others:
-            assert f.pages_per_day == gives, (case, forecast.lines(f), gives)
-        alone, shared = alone + (not others), shared + bool(others)
-    assert alone > 30 and shared > 30
+    asked = shared = zero = 0
+    for case in range(24):
+        h = home / f"case-{case}"
+        runs, n = rnd.choice([1, 4, 10, 24]), rnd.choice([1, 2, 2, 3, 5, 13])
+        own = rnd.random() < 0.3                                                 # sites of its own, or from one small pool
+        pool = [f"site{i}.example" for i in range(rnd.choice([2, 4, 8]))]
+        same_day = rnd.random() < 0.3
+        orders_ = [running(f"order-{i}", [f"own{i}.example"] if own else rnd.sample(pool, rnd.randint(1, len(pool))), rnd.choice([3, 10, 40, 120]))
+                   for i in range(n)]
+        stages = {s: rnd.choice(["candidate", "trial", "admitted", "admitted"]) for o in orders_ for s in forecast.sites_of(o)}
+        a_day_of(monkeypatch, runs)
+        said = {}
+        for i, o in enumerate(orders_):
+            if i == n - 1 and case % 2:
+                said[o.id] = forecast.forecast(o, h, NOW, others=orders_[:-1])
+            for s in forecast.sites_of(o):
+                seed_queue(h, running(o.id, [s], 1), 60, NOW - (60 * (n - i) if same_day else 86400 * (n - i)), stage=stages[s])
+            if i == n - 2 and case % 2:                                          # a preview knows the rung of a site already seen only
+                stages = {s: stages[s] if any(s in forecast.sites_of(x) for x in orders_[:-1]) else "candidate" for s in stages}
+        if n == 1 and case % 2:
+            said.clear()                                                         # its sites had no rung yet when it was asked
+        for o in orders_:
+            said.setdefault(o.id, forecast.forecast(o, h, NOW, others=orders_))
+        gives = planner_day(h, orders_, runs)
+        for o in orders_:
+            assert said[o.id].pages_per_day == gives[o.id], (case, o.id, gives, forecast.lines(said[o.id]))
+            asked, shared, zero = asked + 1, shared + (n > 1 and not own), zero + (gives[o.id] == 0)
+    assert asked > 50 and shared > 25 and 0 < zero < asked / 2
+
+
+def test_thirteen_orders_on_a_site_each_all_read(home, monkeypatch):
+    """Their quotas together are more than the explorer's capacity, their sites give far less: none of them is at 0."""
+    a_day_of(monkeypatch, 24)
+    orders_ = [running(f"order-{i:02}", [f"own{i}.example"], 40) for i in range(13)]
+    for o in orders_:
+        seed_queue(home, o, 60, NOW - 86400, stage="admitted")
+    said = {o.id: forecast.forecast(o, home, NOW, others=orders_).pages_per_day for o in orders_}
+    assert said == planner_day(home, orders_, 24) == dict.fromkeys(said, 20)
+
+
+def test_pages_queued_for_no_order_and_for_a_paused_order_on_the_same_site(home, monkeypatch):
+    """The first come before a newer order's, the second are not read at all."""
+    a_day_of(monkeypatch, 24)
+    paused, new = running("paused-one", [SITE_A], 40), running("new-order", [SITE_A], 40)
+    seed_queue(home, paused, 60, NOW - 86400, stage="admitted")
+    assert forecast.forecast(new, home, NOW).pages_per_day == 20
+    conn = store.connect(home)
+    with conn:
+        conn.execute("UPDATE explorer_frontier SET order_id=NULL WHERE url LIKE '%/_' ESCAPE '!'")          # the oldest 10
+    conn.close()
+    assert forecast.forecast(new, home, NOW).pages_per_day == 10
+
+
+def test_a_policy_that_never_stops_a_site_for_no_yield_gets_a_forecast(home):
+    (home / "policy.yaml").write_text("explorer: {no_yield_pages: 0}\n", encoding="utf-8")
+    seed_beats(home)
+    admit_sites(home)
+    assert forecast.forecast(order(pages_per_day=40), home, NOW).pages_per_day == 40
+
+
+def test_an_order_says_what_its_number_leaves_out(home):
+    f = forecast.forecast(order(pages_per_day=40), home, NOW)            # before the explorer's first run: no database, no heartbeat
+    assert forecast.lines(f)[0] == ("pages a day: 10 at first, up to 40 once its sites are admitted (limited by sites), "
+                                    "a guess: no runs a day measured yet")
+    assert f.as_json()["pages_per_day_later"] == 40
+    assert sum("pages no order asked for" in x for x in forecast.lines(f)) == 1
+    d = yaml.safe_load(COURSES)
+    d["where"]["sites"] = []
+    assert "a guess: its sites are not known" in forecast.lines(forecast.forecast(parse(yaml.safe_dump(d)), home, NOW))[0]
+
+
+def test_a_week_of_refused_runs_then_a_few_good_ones_is_a_guess(home):
+    for k in range(168):
+        heartbeat.explorer_beat(home, now=NOW - 3600 * k, due=True, worked=k < 12, why="" if k < 12 else "sandbox")
+    admit_sites(home)
+    first = forecast.lines(forecast.forecast(order(), home, NOW))[0]
+    assert first.endswith("a guess: most runs in these days were refused or failed (sandbox 156)")
 
 
 def test_refused_runs_are_no_capacity(home):
@@ -310,7 +384,7 @@ def test_refused_runs_are_no_capacity(home):
     admit_sites(home)
     f = forecast.forecast(order(), home, NOW)
     assert (f.pages_per_day, limit(f, "capacity").pages) == (0, 0)
-    assert "runs that could not read, left out: sandbox 168" in limit(f, "capacity").basis
+    assert "runs refused or failed, left out: sandbox 168" in limit(f, "capacity").basis
 
 
 def test_a_run_with_nothing_due_is_capacity_and_a_refused_one_beside_it_is_not(home):

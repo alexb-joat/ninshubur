@@ -136,14 +136,18 @@ After apply, a toast with Undo for 30 s, then Undo stays in the audit log.
 Shown in the preview and on apply. Every number comes from stored data or says it has none.
 
 - **Pages a day** = the smallest of: the order's quota; its budget share ÷ the median page size measured on its sites
-  (all explorer pages where a site has no history); the explorer's run capacity left after other running orders
+  (all explorer pages where a site has no history); the explorer's run capacity
   (20 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included, refused runs
-  left out); the pages its sites give in that many runs, as the explorer's own planner hands them out: a run reads at most
-  one page of a site, and a site's rung on the trial ladder caps its day (a new site 1, on trial 5, admitted 20, stopped 0;
-  `explorer` in the policy file can change the last two caps). Orders on the same site take turns.
+  left out); the pages its sites give in that many runs, as the explorer's own planner hands them out, with the pages of the
+  other running orders in the queue: a run reads at most one page of a site, and a site's rung on the trial ladder caps its
+  day (a new site 1, on trial 5, admitted 20, stopped 0; `explorer` in the policy file can change the last two caps). On a
+  site that orders share the oldest page goes first, so a new order waits behind the pages an older one has there. The
+  number is the first day's, in which a new site's first clean page puts it on trial; a second number says what the order
+  gets once its sites are admitted. Both count on pages always waiting on the order's sites; pages no order asked for share
+  the same runs and bytes, and the forecast says so.
 - **Runs per day** are counted over the last 7 days, or over all the days kept (35) when those 7 hold under 20 runs. The
-  forecast says how many runs and days that is, and calls itself a guess when it is less than one day, or when no runs a
-  day are measured yet. While a STOP file is there it says that fetching is stopped.
+  forecast says how many runs and days that is, and calls itself a guess when it is less than one day, when no runs a
+  day are measured yet, or when most runs were refused or failed. While a STOP file is there it says that fetching is stopped.
 - **Records a day** = pages a day × records per page measured on those sites for this map, with its Wilson interval;
   "no history" for new sites, with the line "the first 20 pages measure it".
 - **Structured data found** (only after "Try on a page"): which tried pages carry the listed types. If none do, the

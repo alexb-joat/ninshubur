@@ -388,7 +388,7 @@ def test_web_order_preview_shows_schema_forecast_and_rungs_and_writes_nothing(pa
     s, got = post(page, "/api/order/preview", {"order": form(), "new": True})
     assert s == 200 and got["ok"] is True and got["schema"]["id"] == "order.courses-ml.v1" and got["schema"]["required"] == ["name", "url"]
     assert got["writes"] == "1 file, 1 schema, 2 URLs queued on 2 sites" and got["rungs"] == {}     # no explorer database yet: every site is new
-    assert any("pages a day: 40" in x for x in got["forecast_lines"]) and got["cannot"]
+    assert any("pages a day: 10 at first, up to 40" in x for x in got["forecast_lines"]) and got["cannot"]
     assert tree(home) == before
     seed_frontier(home, [("https://alder.example/x", "alder.example", "queued", NOW, None, None, "other-order")])
     conn = store.connect(home)
@@ -437,4 +437,4 @@ def test_an_orders_page_and_its_preview_forecast_the_same_with_other_orders_runn
     shown = webstate.order_detail(home, "courses-ml", NOW)[1]
     facts = ordercli._facts(orders.load(home, "courses-ml"), home, NOW)
     assert shown["forecast_lines"] == facts["forecast_lines"] and shown["forecast"] == facts["forecast"]
-    assert any("less 40 for the other running orders" in x for x in shown["forecast_lines"])
+    assert any("1 other running order counted" in x for x in shown["forecast_lines"])
