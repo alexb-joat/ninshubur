@@ -290,3 +290,42 @@ def test_a_table_without_closing_tags_is_read():
     people = ("<h1>Team</h1><table><tr><th>Name<th>Phone<th>Stoff<th>Preis"
               "<tr><td>Ana Kos<td>555 0100<td>Nylon<td>4 €<tr><td>Ivo Lam<td>555 0101<td>Seide<td>5 €</table>")
     assert read(people, **KITE) == []
+
+
+# -- a cell or a heading that holds more than the name ---------------------------------------------------------------------------
+def names(page: str, **kw) -> list[str]:
+    return [r["name"] for r in read(page, **(kw or KITE))]
+
+
+def _kites(a: str, b: str) -> str:
+    return ("<table><tr><th>Name</th><th>Stoff</th><th>Preis</th></tr>"
+            f"<tr><td>{a}</td><td>Nylon</td><td>4 €</td></tr><tr><td>{b}</td><td>Seide</td><td>9 €</td></tr></table>")
+
+
+@pytest.mark.parametrize("a, b", [
+    ("<b>Bora</b><br>für viel Wind", "<b>Jugo</b><br>für wenig Wind"),
+    ("<a href='/k/bora'>Bora</a><br><small>neu</small>", "<a href='/k/jugo'>Jugo</a><br><small>neu</small>"),
+    ("<img alt='x'><div class=n>Bora</div><div class=s>rot</div>", "<img alt='x'><div class=n>Jugo</div><div class=s>rot</div>"),
+    ("1. Bora", "2. Jugo"), ("12) Bora", "11) Jugo"),
+])
+def test_a_name_stands_without_its_number_and_its_second_line(a, b):
+    assert names(_kites(a, b)) == ["Bora", "Jugo"]
+    cards = f"<div><h3>{a}</h3><p>Stoff: Nylon<br>Preis: 4 €</p></div><div><h3>{b}</h3><p>Stoff: Seide<br>Preis: 9 €</p></div>"
+    assert names(cards) == ["Bora", "Jugo"]
+
+
+@pytest.mark.parametrize("a, b, whole", [
+    ("<b>Bora</b> 2009", "<b>Jugo</b> 2010", ["Bora 2009", "Jugo 2010"]),                              # one line
+    ("<b>Bora</b><br>2 m", "<b>Bora</b><br>3 m", ["Bora 2 m", "Bora 3 m"]),                            # the second line tells them apart
+    ("<b>Roter</b><br><b>Drache</b>", "<b>Blauer</b><br><b>Drache</b>", ["Roter Drache", "Blauer Drache"]),   # both lines marked up alike
+    ("<b>Bora,</b><br>der Große", "<b>Jugo und</b><br>Sohn", ["Bora, der Große", "Jugo und Sohn"]),    # the first line goes on
+    ("Bora<br>der Große", "Jugo<br>der Kleine", ["Bora der Große", "Jugo der Kleine"]),                # not marked up
+    ("7. Himmel", "Jugo", ["7. Himmel", "Jugo"]), ("7. Himmel", "7. Hölle", ["7. Himmel", "7. Hölle"]),
+    ("3. Mond", "90. Meile", ["3. Mond", "90. Meile"]), ("1984. Bora", "1985. Jugo", ["1984. Bora", "1985. Jugo"]),
+])
+def test_a_name_stays_whole_when_both_parts_may_belong_to_it(a, b, whole):
+    assert names(_kites(a, b)) == whole
+
+
+def test_a_second_line_that_reaches_a_person_still_takes_the_row_out():
+    assert names(_kites("<b>Bora</b><br>Tel. 0777 123456", "<b>Jugo</b><br>neu")) == ["Jugo"]

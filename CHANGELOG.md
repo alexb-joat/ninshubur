@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A name in a table cell or a block's heading comes without the number a list counts its things with (`1. Bora`, `2. Jugo`) and without a second line of another kind below it. It stays whole when both lines look alike, when the first line goes on, or when only the second line tells two things apart.
+
 - A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
 
 - An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
@@ -20,7 +22,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An order reads a page about one thing that has no structured data: its one main heading is the name, the page's address the link, and the facts under the heading fill the fields. It needs at least two of the order's fields and a third of them. A contact page, a page of "our" things, a person's page and a page whose labels have two values each give nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
-- An order's reader sees more phone numbers and streets beside other words, and leaves them out: `06.12.34.56.78`, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
+- An order's reader sees more phone numbers and streets beside other words, and leaves them out: numbers with dots between pairs of digits, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
 
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 

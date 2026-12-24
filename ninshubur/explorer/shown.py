@@ -372,6 +372,10 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
     return out
 
 
+_GOES_ON_AFTER = re.compile(r"[,:;&/(–—-]$|\b(?:and|of|the|or|for|with|in|und|der|die|das|von|mit|y|de|del|la|el|i|et|du)$", re.I)
+_COUNTS = re.compile(r"(\d{1,3})\s?[.)]\s+(?=[^\W\d_])")
+
+
 def _pairs(nodes: list[Node], budget: list[int], names: Iterable[str] = (), named: Named = NONE) -> list[tuple[str, str, Node]]:
     """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td`` (or of
     several such pairs), a "Label: value" line, several of these in one line, and with ``names`` the shapes ``_shaped`` knows."""
@@ -674,6 +678,35 @@ def _own_links(of: list[list[Node]], link: Callable[[str], str | None], budget: 
     return out if len(set(found)) == len(found) >= 2 else [None] * len(of)
 
 
+def _first_line(node: Node, budget: list[int]) -> str:
+    """The name in a cell or a heading: its first line, when that line is marked up by itself and another kind of line follows; else all of it."""
+    whole, parts = text_of(node, budget), in_page_order(node)
+    for _ in range(20):
+        parts = [p for p in parts if isinstance(p, str) or p.tag == "br" or text_of(p, budget)]
+        if len(parts) != 1 or isinstance(parts[0], str):
+            break
+        parts = in_page_order(parts[0])
+    if len(parts) < 2 or isinstance(parts[0], str) or parts[0].tag not in _BLOCKS | {"a", "b", "strong"}:
+        return whole
+    first, then = parts[0], parts[1]
+    ends = first.tag in _BLOCKS or not isinstance(then, str) and (then.tag == "br" or then.tag in _BLOCKS)
+    name = text_of(first, budget)
+    if not ends or _GOES_ON_AFTER.search(name) or any(not isinstance(p, str) and p.key == first.key for p in parts[1:]):
+        return whole
+    return name
+
+
+def _names_of(wholes: list[str], firsts: list[str]) -> list[str]:
+    """The names of a list's things: the first lines when these tell as many things apart as the whole texts do, and without the numbers a
+    list counts its things with (``1. Bora``, ``2. Jugo``)."""
+    out = firsts if len(set(firsts)) == len(set(wholes)) else wholes
+    counted = [m for n in out if (m := _COUNTS.match(n))]
+    at = [int(m[1]) for m in counted]
+    if len(at) == len(out) >= 2 and max(at) - min(at) < 2 * len(at) and at in (sorted(set(at)), sorted(set(at), reverse=True)):
+        return [n[m.end():] for n, m in zip(out, counted, strict=True)]
+    return out
+
+
 def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
     """At least half of the fields."""
     return bool(rec) and 2 * len(rec) >= len(_counted(names, dated))
@@ -763,6 +796,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     if len(called) != 1:
         return []
     out: list[tuple[str, str | None, dict[str, str]]] = []
+    firsts: list[str] = []
     others: list[list[Node]] = []
     for row in rows[1:]:
         cells = _cells(row)
@@ -778,14 +812,16 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
+            firsts.append(_first_line(cell, budget))
             others.append([n for i, c in enumerate(cells) if i != called[0] and not about_a_person(labels[i]) and not set(words(labels[i])) & _BESIDE_A_NAME
                            for n in _walk(c, budget)])
-    return _linked(out, others, link, budget)
+    return _linked(out, firsts, others, link, budget)
 
 
-def _linked(out: list[tuple[str, str | None, dict[str, str]]], others: list[list[Node]], link,
+def _linked(out: list[tuple[str, str | None, dict[str, str]]], firsts: list[str], others: list[list[Node]], link,
             budget: list[int]) -> list[tuple[str, str | None, dict[str, str]]]:
-    """The things with the links beside their names, when no name has one."""
+    """The things by their names alone (``_names_of``), with the links beside these when no name has one."""
+    out = [(name, url, rec) for name, (_, url, rec) in zip(_names_of([n for n, _, _ in out], firsts), out, strict=True)]
     if any(url for _, url, _ in out):
         return out
     return [(name, url, rec) for (name, _, rec), url in zip(out, _own_links(others, link, budget), strict=True)]
@@ -802,6 +838,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         for a in h.ancestors():
             holds[id(a)] = holds.get(id(a), 0) + 1
     out: list[tuple[str, str | None, dict[str, str]]] = []
+    firsts: list[str] = []
     others: list[list[Node]] = []
     for h in heads:
         card = h
@@ -819,8 +856,9 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
+            firsts.append(_first_line(h, budget))
             others.append(inner[:cut])
-    return _linked(out, others, link, budget) if len(out) >= 2 else []
+    return _linked(out, firsts, others, link, budget) if len(out) >= 2 else []
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
