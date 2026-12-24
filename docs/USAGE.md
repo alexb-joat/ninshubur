@@ -324,6 +324,9 @@ What it reads and how it reads:
   and active ingredients. Labels of medicines sold without a prescription often have no drug interactions section and name other
   medicines in their warnings. The sections are named under each label. Only three of them are printed; when the name stands in
   another one, the pair names that section, and you read it at the label's link.
+- **What is not known is said.** A date that is missing, can't be read, or lies after the day the label was read is "not given" or
+  "not known", with the reason, and such a label is not called the newest. The same goes for a count openFDA doesn't give, and for
+  active ingredients, recall classes and reasons that can't be read.
 - **Salts.** A name listed with its salt (warfarin sodium) is also looked for without it, and the line says which of the two was
   found. Ninshubur knows the common salts and esters, not all: list the name without its salt to be sure.
 - **Whole names.** Only the names you list are looked for, as whole words. When one listed name holds another (ethinyl estradiol and

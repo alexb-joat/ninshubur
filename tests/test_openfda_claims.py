@@ -98,11 +98,11 @@ NEWER = {"body": json.dumps(_body(_label(A, effective_time="20260520", drug_inte
 def test_an_old_label_is_never_called_the_newest_and_says_why_and_when_it_was_read(home, monkeypatch, capsys, second, why):
     first, then = _runs(home, monkeypatch, capsys, OLD, second)
     day0, day3 = "2026-10-12", "2026-10-15"
-    assert "label date 2025-01-01" in then and "the newest of 2" not in then
+    assert "label date 2025-01-01" in then and "the newest of the 2" not in then
     assert "not mentioned in these labels" not in then
     assert f"  NOT KNOWN TO BE THE NEWEST LABEL. On {day3} UTC {why}. What follows was read on {day0} UTC." in then
     assert f"{A} and {B}: the {A} label was not checked for {B}: it is not known to be the newest" in then
-    assert f"label date 2025-01-01, read on {day0} UTC: the newest of 2 labels" in first
+    assert f"label date 2025-01-01, read on {day0} UTC: the newest of the 2 labels" in first
     assert f"{A} and {B}: not mentioned in these labels" in first
 
 # -- finding 3: what stands between < and > ----------------------------------------------------------------------------
@@ -312,3 +312,69 @@ def test_recalls_that_could_not_be_asked_for_again_are_not_called_complete():
     shelf.items = {k: r for k, r in shelf.items.items() if r["kind"] == "drug_label"}
     shelf.adapter.update_state(shelf.state, plan, ok=False, codes=("http_404",), now=NOW + DAY)
     assert "  no recall to show. On 2026-10-13 UTC openFDA answered 404, which is what it says when it finds no recall." in shelf.out()
+
+
+# -- finding 7: unknown is shown as unknown ----------------------------------------------------------------------------------
+@pytest.mark.parametrize("day, words", [
+    ("20991231", "openFDA gives 2099-12-31, which was still to come when it was read"),
+    ("20261013", "openFDA gives 2026-10-13, which was still to come when it was read"),
+    ("00010101", "openFDA gives 0001-01-01, which is too long ago to be right"),
+    ("20261399", "openFDA gives it in a form Ninshubur can't read")])
+def test_a_date_that_cannot_be_right_is_not_known_and_the_label_not_called_the_newest(day, words):
+    shelf = Shelf(A, B).read("label", A, _body(_label(A, effective_time=day), total=9)).label(B, 2)
+    shelf.read("recall", A, _body(_recall(A, report_date=day)))
+    out = shelf.out()
+    assert f"label date not known, {words}, read on 2026-10-12 UTC: not known to be the newest of the 9 labels" in out
+    assert f"recall D-0001-2026, Class II, date not known, {words}" in out
+    assert f"the {A} label was not checked for {B}: it is not known to be the newest" in out and "not mentioned in these labels" not in out
+    assert [r["published_at"] for r in shelf.items.values() if A in r["title"].lower()] == [None, None]
+
+
+def test_a_label_of_today_is_dated_and_one_with_an_impossible_date_does_not_hide_it():
+    out = Shelf(A).read("label", A, _body(_label(A, 1, effective_time="20991231"), _label(A, 2, effective_time="20261012"), total=2)).out()
+    assert "label date 2026-10-12, read on 2026-10-12 UTC: not known to be the newest of the 2 labels" in out
+
+
+@pytest.mark.parametrize("meta", [{}, {"results": {}}, {"results": {"total": "9"}}, {"results": {"total": True}}, {"results": {"total": 0}}, 5])
+def test_an_answer_that_does_not_say_how_many_there_are_is_not_counted(meta):
+    out = Shelf(A).read("label", A, {**_body(_label(A)), "meta": meta}).read("recall", A, {**_body(_recall(A)), "meta": meta}).out()
+    assert f"the newest of the labels openFDA has for {A}, it doesn't say how many" in out and "the only label" not in out
+    assert f"  showing 1 of the recalls openFDA found for {A} on 2026-10-12 UTC, it doesn't say how many" in out
+
+
+def test_a_recall_field_that_cannot_be_read_is_not_called_absent():
+    out = Shelf(A).label(A).read("recall", A, _body(_recall(A, classification="Class IX", reason_for_recall={"a": 1}))).out()
+    assert "class not known to Ninshubur" in out and "reason: given in a form Ninshubur can't read; open the link" in out
+    out = Shelf(A).label(A).read("recall", A, _body(_recall(A, classification=None, reason_for_recall=None))).out()
+    assert "class not given" in out and "reason: not given" in out and "Unclassified" not in out
+
+
+@pytest.mark.parametrize("names, words", [
+    ({"substance_name": [5]}, "not known, open the link"), ({"substance_name": 5}, "not known, open the link"),
+    ({"substance_name": ["<ALPHADOL>"]}, "not known, open the link [a part between < and > was left out]"), ({}, "not given")])
+def test_active_ingredients_that_cannot_be_read_are_not_called_absent(names, words):
+    assert f"  active ingredients on the label: {words}\n" in Shelf(A).label(A, openfda=names).out()
+
+
+def test_a_long_list_of_active_ingredients_says_that_it_is_cut():
+    out = Shelf(A).label(A, openfda={"substance_name": ["ALPHADOL"] + [f"INVENTED NAME {i}" for i in range(60)]}).out()
+    assert "[cut at 600 characters]" in out
+
+
+# -- an answer with the wrong types never stops the reading (found by the trial merge of 24 December) -------------------------
+JUNK = [None, 5, 5.5, True, "", "text", [], [5], ["a", 5], [["a"]], {}, {"a": 1}, "\ud800", ["\ud800"], "<x>", [None]]
+
+
+@pytest.mark.parametrize("junk", JUNK, ids=repr)
+def test_a_wrong_type_anywhere_in_an_answer_is_read_without_an_error_and_never_reads_not_mentioned(junk):
+    for field in ("drug_interactions", "warnings", "openfda", "effective_time", "set_id", "contraindications"):
+        shelf = Shelf(A, B).label(B, 2).read("label", A, _body({**_label(A), field: junk}))
+        out = shelf.out()
+        # the only label needs no date to be the newest; a section with no text, or with text, has been read; all else has not
+        readable = field == "effective_time" or (field in ("warnings", "contraindications") and junk in (None, "", "text", [], "<x>"))
+        readable = readable or (field == "drug_interactions" and junk in ("text", "<x>"))     # this label's only section
+        assert ("not mentioned in these labels" in out) == readable, field
+    for body in (junk, {"results": junk}, {"results": [junk]}, {"results": {"set_id": junk, "drug_interactions": 5}}, {**_body(_label(A)), "meta": junk}):
+        Shelf(A, B).read("label", A, body).read("recall", A, body).out()
+    for field in ("recall_number", "report_date", "classification", "product_description", "reason_for_recall"):
+        Shelf(A).read("recall", A, _body({**_recall(A), field: junk})).out()

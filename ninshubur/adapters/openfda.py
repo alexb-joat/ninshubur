@@ -237,12 +237,28 @@ def _cut(raw: dict, row: dict, fields) -> list[str]:
     return [f for f in fields if row.get(f) and len(_whole(raw, f)) > len(row[f])]
 
 
-def _total(data: dict, at_least: int) -> int:
+def _total(data: dict, at_least: int) -> int | None:
+    """How many openFDA says it found; None when it doesn't say, or says fewer than it gave."""
     try:
         n = data["meta"]["results"]["total"]
     except (KeyError, TypeError):
-        n = 0
-    return max(n, at_least) if isinstance(n, int) and not isinstance(n, bool) else at_least
+        return None
+    return n if isinstance(n, int) and not isinstance(n, bool) and n >= at_least else None
+
+
+def _day(raw, at: float) -> tuple[str | None, str]:
+    """(the day openFDA gives, or None when there is none to rely on; that day or the reason there is none, in words)."""
+    if raw is None:
+        return None, "not given"
+    text = str(raw)
+    day = written_day(text) if re.fullmatch(r"\d{8}", text, re.ASCII) and not isinstance(raw, bool) else None
+    if day is None:
+        return None, "not known, openFDA gives it in a form Ninshubur can't read"
+    if day > time.strftime("%Y-%m-%d", time.gmtime(at)):
+        return None, f"not known, openFDA gives {day}, which was still to come when it was read"
+    if day < "1900":
+        return None, f"not known, openFDA gives {day}, which is too long ago to be right"
+    return day, day
 
 
 def _wrapped(text: str, indent: str = "    ") -> list[str]:
@@ -286,10 +302,11 @@ def _is_newest(row: dict, answer: dict | None) -> bool:
 def _day_and_count(row: dict, answer: dict | None) -> str:
     """The label's date, when it was read, and whether it is the newest: only a label from openFDA's newest answer is called that."""
     at, newest = row["attrs"], _is_newest(row, answer)
-    n = at["labels_found"]
-    which = f"the only label openFDA found for {at['ingredient']}" if n == 1 else f"the newest of {n} labels openFDA found for {at['ingredient']}"
-    return (f"label date {at['label_date'] or 'not given'}, read on {_utc_day(answer['good'] if newest else row['fetched_at'])}: "
-            + (which if newest else "not known to be the newest"))
+    n, name = at["labels_found"], at["ingredient"]
+    many = f"the {n} labels openFDA found for {name}" if n else f"the labels openFDA has for {name}, it doesn't say how many"
+    which = (f"the only label openFDA found for {name}" if n == 1 else "not known to be the newest" if not newest
+             else f"the newest of {many}" if at["dates_known"] else f"not known to be the newest of {many}, because a label date is not known")
+    return f"label date {at['date_words']}, read on {_utc_day(answer['good'] if newest else row['fetched_at'])}: {which}"
 
 
 def _section(row: dict, field: str) -> tuple[str, str]:
@@ -315,7 +332,10 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
     old = [] if _is_newest(row, answer) else [f"  NOT KNOWN TO BE THE NEWEST LABEL. {_what_happened(answer)} What follows was read on "
                                               f"{_utc_day(row['fetched_at'])}."]
     other = [] if at["own"] else [f"  THIS CAN BE THE LABEL OF ANOTHER MEDICINE: none of its active ingredients is given as {name}."]
-    out = [f"{name}: {row['title']}", *old, f"  active ingredients on the label: {at['active_ingredients'] or 'not given'}", *other,
+    notes = ["cut at 600 characters"] if "active_ingredients" in at["cut"] else []
+    notes += ["a part between < and > was left out"] if "active_ingredients" in at["tags_left_out"] else []
+    given = at["active_ingredients"] or ("not known, open the link" if notes or at["ingredients_unread"] else "not given")
+    out = [f"{name}: {row['title']}", *old, f"  active ingredients on the label: {given}{f' [{chr(59).join(notes)}]' if notes else ''}", *other,
            f"  {_day_and_count(row, answer)}", f"  link: {row['url']}", f"  openFDA's warning: {at['warning']}"]
     for field in ("boxed_warning", "drug_interactions", "contraindications"):
         text, note = _section(row, field)
@@ -335,6 +355,8 @@ def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict 
     day, numbers = _utc_day(answer["good"]), set(seen["numbers"])
     here = {r["attrs"]["recall_number"] for r in shown}
     found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {name} on {day}"
+    if seen["total"] is None:
+        found = f"recalls openFDA found for {name} on {day}, it doesn't say how many"
     if here <= numbers:
         out = [f"  showing {len(here)} of the {found}"]
     else:
@@ -353,8 +375,11 @@ def _recall_lines(row: dict) -> list[str]:
     names = {"product_description": "product", "reason_for_recall": "reason"}
     notes = [*(f"{names[f]} cut at 1,000 characters" for f in at["cut"]),
              *(f"{names[f]}: a part between < and > was left out" for f in at["tags_left_out"])]
-    reason = row["text"] or ("all of it stands between < and >" if "reason_for_recall" in at["tags_left_out"] else "not given")
-    return [f"  recall {at['recall_number']}, {at['classification'] or 'class not given'}, {at['report_date'] or 'no date given'}",
+    unread = "given in a form Ninshubur can't read; open the link"
+    reason = row["text"] or ("all of it stands between < and >" if "reason_for_recall" in at["tags_left_out"]
+                             else unread if "reason_for_recall" in at["unread"] else "not given")
+    grade = at["classification"] or ("class not known to Ninshubur" if "classification" in at["unread"] else "class not given")
+    return [f"  recall {at['recall_number']}, {grade}, date {at['date_words']}",
             *_wrapped(f"product: {at['product']}"), *_wrapped(f"reason: {reason}"), *([f"    [{'; '.join(notes)}; see the link]"] if notes else []),
             f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
 
@@ -407,7 +432,7 @@ def _unchecked(name: str, other: str, row: dict, answer: dict | None) -> list[st
     why = []
     if other not in at["looked_for"]:
         why.append(f"it was read before {other} was listed; run again with --force")
-    if not _is_newest(row, answer):
+    if not _is_newest(row, answer) or not (at["dates_known"] or at["labels_found"] == 1):
         why.append("it is not known to be the newest")
     if not at["own"]:
         why.append("it can be the label of another medicine")
@@ -511,44 +536,47 @@ class OpenFda:
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         _, what, name = fetched.plan.key.split(":", 2)
-        res, facts = ParseResult(projection=Projection()), {}
+        res, facts, at = ParseResult(projection=Projection()), {}, fetched.fetched_at or now
         try:
             data = fetched.json()
         except (ValueError, UnicodeDecodeError) as e:
             res.projection.findings.append(Finding("high", "not_json", str(e)[:80]))
         else:
-            res, facts = self._recalls(src, name, data, now) if what == "recall" else (self._labels(src, name, data, now), {})
+            res, facts = self._recalls(src, name, data, now, at) if what == "recall" else (self._labels(src, name, data, now, at), {})
         first = res.items[0] if res.items else None
-        self._seen[fetched.plan.key] = {"at": fetched.fetched_at or now, "made": len(res.items), "flagged": bool(first and first.taint_severity),
+        self._seen[fetched.plan.key] = {"at": at, "made": len(res.items), "flagged": bool(first and first.taint_severity),
                                         "day": first.attrs.get("label_date") if first else None, **facts}
         return res
 
-    def _labels(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
+    def _labels(self, src: SourceConfig, name: str, data, now: float, at: float) -> ParseResult:
         """One item for the ingredient: its newest label, with how many labels openFDA has."""
         rec: dict = {}
         raw: dict = {}
+        labels: list[dict] = []
         found = data.get("results") if isinstance(data, dict) else None
         if isinstance(found, list) and (labels := [r for r in found if isinstance(r, dict)]):
-            rec = max(labels, key=lambda r: parse_when(r.get("effective_time")) or 0)
+            rec = max(labels, key=lambda r: _day(r.get("effective_time"), at)[0] or "")
             raw = _flat(rec)
             data = {**data, "results": [raw]}
         proj = project(data, get_schema("fda_label.v1"), now, allowlisted_hosts=(HOST,))
         res = ParseResult(projection=proj)
         parts, unread = _parts(rec)
         for row in proj.rows if rec else []:
-            day = written_day(row.get("effective_time"))
+            day, words = _day(rec.get("effective_time"), at)
             listed = ingredients(src.params)[0]
             others = [n for n in listed if n != name]
             item = Item(
                 uid=item_uid(src.name, f"label:{name}"), source=src.name, kind="drug_label",
-                title=f"{row.get('brand_names') or row.get('generic_names') or name}: US drug label, {day or 'no date given'}",
+                title=f"{row.get('brand_names') or row.get('generic_names') or name}: US drug label, {day or 'date not known'}",
                 url=f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={row['set_id']}", text=_kept(row, "drug_interactions") or "",
-                published_at=parse_when(row.get("effective_time")),
-                attrs={"ingredient": name, "set_id": row["set_id"], "label_date": day, "labels_found": _total(data, 1),
+                published_at=parse_when(day),
+                attrs={"ingredient": name, "set_id": row["set_id"], "label_date": day, "date_words": words,
+                       "dates_known": all(_day(r.get("effective_time"), at)[0] for r in labels), "labels_found": _total(data, len(labels)),
+                       "ingredients_unread": bool(raw.get("active_ingredients")) and not row.get("active_ingredients"),
                        **{k: row.get(k) for k in ("brand_names", "generic_names", "active_ingredients")},
                        **{k: _kept(row, k) for k in ("contraindications", "boxed_warning")},
-                       "cut": _cut(raw, row, SECTIONS), "unread": unread, "sections": _sections(parts),
-                       "tags_left_out": [s for s in SECTIONS if s in row and _tag_lost(raw, s)],
+                       "cut": _cut(raw, row, (*SECTIONS, "active_ingredients")), "unread": unread, "sections": _sections(parts),
+                       "tags_left_out": [s for s in (*SECTIONS, "active_ingredients") if s in row and _tag_lost(raw, s)],
                        "looked_for": others, "mentions": _mentions(parts, others, listed), "own": _is_own(rec, name),
                        "reading": READING, "warning": WARNING},
                 legal_basis=src.legal_basis,
@@ -556,13 +584,13 @@ class OpenFda:
             res.items.append(apply_taint(item, row))
         return res
 
-    def _recalls(self, src: SourceConfig, name: str, data, now: float) -> tuple[ParseResult, dict]:
+    def _recalls(self, src: SourceConfig, name: str, data, now: float, at: float) -> tuple[ParseResult, dict]:
         """One item per recall, and what the answer held: {"rows", "numbers" of the recalls that can be shown, "total"}. A product
         with two of the listed ingredients comes in both answers and is the same item."""
         raws: dict[str, dict] = {}
         if isinstance(data, dict) and isinstance(data.get("results"), list):
             texts = ("product_description", "reason_for_recall")
-            rows = [{**r, **{t: _comparisons(r.get(t)) for t in texts}} if isinstance(r, dict) else r for r in data["results"]]
+            rows = [{**r, **{t: _comparisons(_text(r.get(t))) for t in texts}} if isinstance(r, dict) else r for r in data["results"]]
             data = {**data, "results": rows}
             raws = {r["recall_number"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("recall_number"), str)}
         proj = project(data, get_schema("fda_recall.v1"), now, allowlisted_hosts=(HOST,))
@@ -570,15 +598,16 @@ class OpenFda:
         for row in proj.rows:
             number = row["recall_number"]
             raw = raws.get(number, {})
-            day = written_day(row.get("report_date"))
+            day, words = _day(raw.get("report_date"), at)
             product, reason = _kept(row, "product_description") or "", _kept(row, "reason_for_recall") or ""
             listed = ingredients(src.params)[0]
             of = [n for n in listed if _Finder(n, listed).find(_whole(raw, "product_description")) in (n, _plain(n))] or [name]
             item = Item(
                 uid=item_uid(src.name, f"recall:{number}"), source=src.name, kind="drug_recall",
-                title=f"{row.get('classification') or 'Unclassified'} recall, {day or 'no date given'}: {product[:120]}",
-                url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=parse_when(row.get("report_date")),
-                attrs={"ingredients": of, "recall_number": number, "report_date": day, "classification": row.get("classification"),
+                title=f"{row.get('classification') or 'US'} recall, {day or 'date not known'}: {product[:120]}",
+                url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=parse_when(day),
+                attrs={"ingredients": of, "recall_number": number, "report_date": day, "date_words": words, "classification": row.get("classification"),
+                       "unread": [f for f in ("classification", "reason_for_recall") if raw.get(f) is not None and f not in row],
                        "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")),
                        "tags_left_out": [f for f in ("product_description", "reason_for_recall") if f in row and _tag_lost(raw, f)],
                        "reading": READING, "warning": WARNING},
@@ -586,10 +615,10 @@ class OpenFda:
             )
             res.items.append(apply_taint(item, row))
         given = data.get("results") if isinstance(data, dict) else None
-        facts = {"rows": len(given) if isinstance(given, list) else 0, "total": _total(data, len(proj.rows)),
+        facts = {"rows": len(given) if isinstance(given, list) else 0, "total": _total(data, len(given) if isinstance(given, list) else 0),
                  "numbers": sorted({i.attrs["recall_number"] for i in res.items if i.taint_severity is None})}
-        if facts["total"] > len(facts["numbers"]):
-            res.notes.append(f"{name}: {len(facts['numbers'])} of {facts['total']} recalls are kept")
+        if facts["total"] is None or facts["total"] > len(facts["numbers"]):
+            res.notes.append(f"{name}: {len(facts['numbers'])} of {facts['total'] or 'an unknown number of'} recalls are kept")
         return res, facts
 
     def listing(self, src: SourceConfig, rows: list[dict], state: dict) -> list[str]:

@@ -173,9 +173,9 @@ def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
     out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
                  _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
     assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
-    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of 214 labels openFDA found for examplamine" in out
+    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of the 214 labels openFDA found for examplamine" in out
     assert "drugInfo.cfm?setid=11111111-" in out
-    assert "recall D-0002-2026, Class II, 2026-09-02" in out and "failed dissolution test" in out
+    assert "recall D-0002-2026, Class II, date 2026-09-02" in out and "failed dissolution test" in out
     assert out.count(WARNING) == 3                                        # the label and each of the two recalls
 
 
@@ -273,7 +273,8 @@ def test_a_label_day_that_is_no_day_is_said_not_guessed(day):
     src = _src(["examplamine"])
     read = _read("label", "examplamine", _label_body(effective_time=day), src)
     assert read.items[0].attrs["label_date"] is None and read.items[0].published_at is None
-    assert "label date not given" in _lines(src, read)
+    words = "not given" if day is None else "not known, openFDA gives it in a form Ninshubur can't read"      # unknown is not absent
+    assert f"label date {words}, read on" in _lines(src, read)
 
 
 # -- the docs say what the code does -------------------------------------------------------------------------------
