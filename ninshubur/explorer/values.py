@@ -227,14 +227,48 @@ def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
 
 
 # -- the words after a value -------------------------------------------------------------------------------------------------------------
-# What a remark may say is open, so after a number or a day only words known to change nothing may stand. Words for a place are open too, but
-# they show themselves: a word for "in" and then a name ("in Leeds"). German writes a state of a thing that way too ("in Prüfung").
-_CAPITAL = "A-ZÀ-ÖØ-ÞŁŚŻŹĆŠŽČĐА-ЯЁЈЉЊЋЂЏ"
-_IN_A_PLACE = re.compile(
-    r"(?<![^\W\d_])(?:in|at|near|bei|à|au|en|a|i|på|w|we|u|в|во|у) (?![^\W\d_]+ung\b|(?:Arbeit|Kürze|Frage|Verzug|Revision)\b)"
-    rf"[{_CAPITAL}][^\W\d_]*[^\W\d_{_CAPITAL}](?:[ -][{_CAPITAL}][^\W\d_]+){{0,3}}(?=\s*(?:$|[,;.)(]))")
+# What a remark may say is open, so after a number or a day only words known to change nothing may stand. A place shows itself in no language: German
+# writes "in Aussicht" and French "à Confirmer" as they write "in Kassel". So only a name the same record gives as its place may stand there.
+_PLACES = frozenset("town city village place location venue hall region county country ort stadt dorf veranstaltungsort spielort ville lieu commune salle "
+                    "ciudad lugar pueblo sala sede città luogo comune stad plaats locatie sted by miasto miejsce grad mesto город место".split())
+# What a cell for the place says when there is none, or when the whole row is off.
+_NO_PLACE = frozenset("""
+    cancelled canceled postponed off tba tbc tbd open closed pending unknown none online various several varies moved date dates to be announced confirmed
+    interviews results details see soon full sold out draft provisional
+    entfällt abgesagt ausgefallen fällt aus verschoben verlegt offen unbekannt folgt noch geschlossen geplant ausverkauft voraussichtlich vorläufig
+    diverse verschiedene aussicht prüfung klärung planung
+    annulé annulée reporté reportée supprimé supprimée fermé complet confirmer définir préciser attente prévu provisoire
+    cancelado cancelada aplazado aplazada suspendido suspendida confirmar definir pendiente cerrado cerrada agotado
+    annullato annullata rinviato rinviata sospeso sospesa confermare definire forse rischio chiuso chiusa esaurito
+    geannuleerd afgelast uitgesteld verplaatst onbekend gesloten volgt uitverkocht
+    inställt inställd uppskjuten framflyttad stängt aflyst udsat avlyst utsatt lukket ukjent ukendt okänt
+    odwołane odwołany odwołana przełożone przełożony przełożona nieznane zamknięte otkazano odloženo pomereno zatvoreno отказано одложено померено
+    отменено отменён отменен отменена перенесено перенесён перенесен перенесена закрыто неизвестно уточняется
+""".split())
+_IN = r"(?:in|at|near|bei|à|au|en|a|i|på|w|we|u|в|во|у)"
+
+
+def places(fields: dict) -> tuple[str, ...]:
+    """The names a record gives as its town or venue, the longest first. One that stands in another field too, that has a figure or a mark, or
+    that says there is no place, is none."""
+    texts = [" ".join(v.split()).casefold() for v in fields.values() if isinstance(v, str)]
+    of = {" ".join(v.split()) for n, v in fields.items() if isinstance(v, str) and _PLACES & set(n.casefold().split("_")[-1:])}
+    return tuple(sorted((p for p in of if len(p) > 2 and p[0].isupper() and re.fullmatch(r"[^\W\d_]+(?:[ '’-][^\W\d_]+){0,5}", p)
+                         and texts.count(p.casefold()) == 1 and not set(_words(p)) & (_NO_PLACE | _CHANGES)), key=len, reverse=True))
+
+
+def without_the_place(text: str, named: tuple[str, ...]) -> str:
+    """The text without one of the record's places, and the word for "in" before it."""
+    for p in named:
+        cut = re.sub(rf"(?<![\w-])(?:{_IN}\s+)?{re.escape(p)}(?![\w-])", " ", text, count=1, flags=re.I)
+        if cut != text:
+            return cut
+    return text
+
+
 # "Score 7" is a score of seven, where "Module 7" is the seventh of them.
 _GRADES = frozenset("score rating grade level points note".split())
+_NO_NOUN = frozenset("max maximum most limit min minimum least count number total of no".split())
 _COUNTED = frozenset("total altogether overall all gesamt insgesamt totale totaal totalt razem łącznie ukupno укупно всего in au".split())
 _OUTSIDE = frozenset(
     "outside external externally exterior overall außen extérieur exterior esterno buiten utvändigt utvendig udvendig zewnątrz спаружи снаружи".split())
@@ -255,9 +289,17 @@ def _same(a: str, b: str) -> bool:
     return a == b or len(a) >= 3 and b[len(a):] in ("s", "es", "e", "n", "en", "er") and b.startswith(a)
 
 
-def of_a_place(text: str) -> set[str]:
-    """The words in ``text``, as it is written, that say where: "in Leeds"."""
-    return set(_words(" ".join(_IN_A_PLACE.findall(text))))
+def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
+    """The words of a remark that a field's name or its labels cover. The name counts by its noun, the last word of it that is no unit and no
+    word for a count: ``guest_rooms`` counts rooms, so "12 guests" is not its number, and ``group_size`` counts no groups. A label of
+    several words counts only as a whole."""
+    out: set[str] = set()
+    words = field.casefold().split("_")
+    noun = next((w for w in reversed(words) if len(words) == 1 or w not in _NO_NOUN and w not in _ASKED and w not in _LAST_ONLY), "")
+    for needed, name in [([noun], words), *((w, w) for w in map(_words, labels) if w)]:
+        if all(any(_same(w, n) for w in said) for n in needed):
+            out |= {w for w in said if any(_same(w, n) for n in name)}
+    return out
 
 
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
@@ -407,9 +449,9 @@ def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | flo
     return int(total) if kind == "int" else _plain(total)
 
 
-def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
+def number(kind: str, field: str, text: str, labels: tuple[str, ...] = (), named: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
-    word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
+    word for "at most" where they ask for that; after it a unit, or a remark that does not change it. ``named`` are the record's places."""
     s = " ".join(text.split()).replace("−", "-")
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
@@ -438,9 +480,15 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
     said = _words(after)
     if set(said) & (_CHANGES | MONTHS.keys()) - grown:
         return None, ""
-    a_year, about = bool(_YEARS & set(own)), grown.union(*map(_words, labels))
+    a_year = bool(_YEARS & set(own))
+    if a_year:
+        said, about = _words(without_the_place(after, named)), grown.union(*map(_words, labels))
+    else:
+        about = _said_of({*said, *_words(lead)}, field, labels) | (grown - set(own))
+        if any(w in own and w not in about | _AT_MOST | _AT_LEAST for w in _words(lead)):
+            return None, ANOTHER
     known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if asks & set(own)))
-    if any(w not in known and not any(_same(w, o) for o in about) for w in (set(said) - of_a_place(after) if a_year else said)):
+    if any(w not in known and not any(_same(w, o) for o in about) for w in said):
         return None, ANOTHER
     if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(
             w in own and not w.endswith("s") and own != [w] * (w in _GRADES) and w not in _MEASURED and w not in _AT_MOST | _AT_LEAST for w in _words(lead)):

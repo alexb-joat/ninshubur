@@ -925,7 +925,7 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   settle it, and a weight or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
   size, and a field with a name for a price reads no remarks. After the number only
   a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
-  field empty, as it may be another thing's number: `6 berths` for `cabins`, `30 min break`. So harmless remarks are lost too, such as
+  field empty, as it may be another thing's number: `6 berths` for `cabins`, `12 guests` for `guest_rooms`, `30 min break`. So harmless remarks are lost too, such as
   `4 bedrooms (one downstairs)`. If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
@@ -934,9 +934,9 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
   reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
   many a template says). `14.05.27` also needs the year in full somewhere on the page. A date only the page's markup writes this way is
-  not settled by the page. With a time, a weekday or a place around it the day is read too, in the twelve languages:
-  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 in Kassel`. The field stays empty when any other word
-  stands after the day (`postponed`, `results announced`, also a bare `Kassel`), when there is a second date, or when the weekday is another day's.
+  not settled by the page. With a time or a weekday around it the day is read too, in the twelve languages:
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`. A place may follow (`15. Januar 2027, Kassel`) when another field of the same record,
+  such as `town` or `venue`, holds exactly that name. The field stays empty when any other word stands after the day (`postponed`, `results announced`), when there is a second date, or when the weekday is another day's.
 - `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
   it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
   2027 often open in 2026; `Season 2027` and `2026/27` give no year.

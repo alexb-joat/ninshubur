@@ -12,7 +12,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - Two numbers in one text fill a number field whose name or label says which one it wants: `2–6 guests` gives `max_guests` 6, `640 cm (21 ft)` gives `length_cm` 640, and `1 h 30 min` gives `duration_min` 90. A label can say which day of a span a `date` field wants (`Starts`).
 
-- A `date` field reads a day with an hour, a weekday or a place around it, in twelve languages, such as `12 de marzo de 2027, 19:00`. A span of days fills only a field whose name says first or last day (`start`, `end_date`). Two dates, a weekday that is another day's, and any word after the day that it does not know (`postponed`, `results announced`) fill nothing.
+- A `date` field reads a day with an hour or a weekday around it, in twelve languages, such as `12 de marzo de 2027, 19:00`. A place may follow the day when the same record names it as its town or venue. A span of days fills only a field whose name says first or last day (`start`, `end_date`). Two dates, a weekday that is another day's, and any word after the day that it does not know (`postponed`, `results announced`) fill nothing.
 
 - A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The text must have a weekday, and it must be the day's in that year; without one the field stays empty, as scholarships for one year often open in the year before.
 

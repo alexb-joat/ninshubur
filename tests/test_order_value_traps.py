@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Cells that look readable and are not: each must leave its field empty. A wrong value is worse than an empty one. Pages and texts are invented."""
+"""Cells that look readable and are not, each of which must leave its field empty, and the near ones that are read. Pages and texts are invented."""
 from __future__ import annotations
 
 import pytest
@@ -74,3 +74,24 @@ def test_a_mark_the_page_does_not_settle(field, kind, text, lang, around):
 @pytest.mark.parametrize("text,beside", DAYS)
 def test_a_day_with_a_word_that_only_looks_like_a_place(text, beside):
     assert read("date", "date", text, **beside) is None
+
+
+# The near ones that are read.
+@pytest.mark.parametrize("text,beside", [
+    ("12 March 2027, Leeds", {"town": "Leeds"}), ("12 March 2027 in Leeds", {"town": "Leeds"}), ("12. März 2027 (Kassel)", {"town": "Kassel"}),
+    ("12 March 2027, Leeds Town Hall", {"venue": "Leeds Town Hall"}), ("12 March 2027, 19:00, Leeds", {"town": "Leeds", "status": "Open"}),
+    ("12 mars 2027 à Saint-Malo", {"ville": "Saint-Malo"})])
+def test_a_day_with_the_place_its_own_record_gives(text, beside):
+    assert read("date", "date", text, **beside) == "2027-03-12"
+
+
+def test_a_year_with_the_place_its_own_record_gives():
+    assert read("year_built", "int", "1998 in Kiel", town="Kiel") == 1998
+    assert read("year_built", "int", "1998 in Kiel", town="Husum") is None
+
+
+@pytest.mark.parametrize("field,text,want", [
+    ("guest_rooms", "12 rooms", 12), ("guest_rooms", "12 guest rooms", 12), ("max_guests", "max. 12 guests", 12), ("guests_max", "12 guests", 12),
+    ("berth_count", "6 berths", 6), ("class_size", "Class size: 12", 12), ("rooms_total", "5 rooms in total", 5)])
+def test_a_number_with_the_noun_its_field_counts(field, text, want):
+    assert read(field, "int", text) == want

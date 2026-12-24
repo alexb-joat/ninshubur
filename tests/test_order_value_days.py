@@ -41,9 +41,9 @@ READ = [
     ("date", "petak, 12. mart 2027."), ("date", "пятница, 12 марта 2027 г."), ("date", "петак, 12. март 2027"), ("date", "12 March 2027 (Friday)"),
     # other ways to write the day
     ("date", "12-Mar-2027"), ("date", "the 12th of March 2027"), ("date", "FRIDAY 12TH MARCH, 2027"), ("date", "March 12, 2027 (Friday)"),
-    ("date", "2027-03-12 in Leeds"), ("date", "le 12 mars 2027"),
+    ("date", "le 12 mars 2027"),
     # a remark
-    ("date", "12 March 2027 (doors open 18:00)"), ("date", "12. März 2027 in Kassel"), ("date", "Date: 12 March 2027"),
+    ("date", "12 March 2027 (doors open 18:00)"), ("date", "Date: 12 March 2027"),
     ("sale_date", "Sale date: 12 March 2027"),
     # the field asks for the end, and the text says it is one
     ("deadline", "Deadline: 12 March 2027"), ("deadline", "by 12 March 2027"), ("deadline", "Apply by 12 March 2027"),
@@ -103,7 +103,8 @@ EMPTY = [
     ("date", "12 March 2027 or later"), ("date", "12 March 2027?"), ("date", "~12 March 2027"), ("date", "every year on 12 March 2027"),
     ("date", "12 March 2027, weekly"),
     # a word nobody knows, a bare name of a town too: it may be harmless, but nothing here can tell
-    ("date", "12. März 2027, Kassel"), ("date", "12. März 2027 in Prüfung"), ("deadline", "12 March 2027 (early deadline)"),
+    ("date", "12. März 2027, Kassel"),
+    ("date", "12. März 2027 in Kassel"), ("date", "2027-03-12 in Leeds"), ("date", "12. März 2027 in Prüfung"), ("deadline", "12 March 2027 (early deadline)"),
     # another day's
     ("date", "Posted 12 March 2027"), ("deadline", "Updated 12 March 2027"), ("deadline", "12 March 2027 (last updated)"), ("date", "Born 12 March 2027"),
     # the weekday is another day's

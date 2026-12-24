@@ -13,7 +13,7 @@ import re
 import unicodedata
 from datetime import date
 
-from .values import _CHANGES, LONGEST, MONTHS, _names, _words, of_a_place
+from .values import _CHANGES, LONGEST, MONTHS, _names, _words, without_the_place
 
 SPAN = "a span of days"
 SEVERAL = "more than one date"
@@ -46,7 +46,7 @@ _LAST = frozenset("end ends ending until till to closes closing expires expiry b
 _ITS_END = frozenset("deadline due by closes closing".split())   # one day, not a span: "until" is said of it, "5-9 March" is not
 _CALLS = frozenset("apply applications application submissions entries bewerbungen bewerbung candidatures candidaturas candidature заявки".split())
 _NIGHTS = {"day", "date", "night"}
-# After a day only these may stand, a time, a weekday, or a word for "in" and a name ("in Leeds"). A remark may say anything, in any
+# After a day only these may stand, a time, a weekday, or the record's own place. A remark may say anything, in any
 # language: that the day is off, that it is another thing's. So a word not known to leave the day alone leaves the field empty.
 _AFTER = frozenset("""
     am pm noon midnight clock uhr heures klokken h kl at um à alle às o the local time ortszeit gmt utc cet cest bst est edt cst cdt pst pdt msk uk
@@ -146,9 +146,11 @@ def asked(field: str, labels: tuple[str, ...] = ()) -> str:
     return "" if first == last else "first" if first else "last"
 
 
-def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None, str]:
+def day(field: str, text: str, labels: tuple[str, ...] = (), named: tuple[str, ...] = ()
+        ) -> tuple[str | None, str]:
     """The one day a text gives a ``date`` field, as ``YYYY-MM-DD``, and "", or None and why. Before it may stand a weekday, an article,
-    the field's own words or the label the order gives for it; after it a time or a remark that does not move it."""
+    the field's own words or the label the order gives for it; after it a time, a remark that does not move it, or a place
+    the same record gives (``named``)."""
     s = _CLOCK.sub(" ", " ".join(unicodedata.normalize("NFC", text).casefold().replace("−", "-").split()))
     if len(text) > LONGEST or not s.strip():
         return None, ""
@@ -191,8 +193,8 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
         return None, CHANGED if set(_words(lead)) & _MOVES else ""
     if re.match(r"\s*,?\s*[-–—]\s*$", after) and (spans or which != "first"):
         return None, CHANGED
-    said = set(_words(after))
-    if said - _AFTER - own - WEEKDAYS.keys() - (of_a_place(" ".join(unicodedata.normalize("NFC", text).split())) - MONTHS.keys()):
+    said = set(_words(without_the_place(after, named)))
+    if said - _AFTER - own - WEEKDAYS.keys():
         return None, CHANGED
     if any(WEEKDAYS[w] not in fit for w in said.union(_words(lead)) & WEEKDAYS.keys()):
         return None, OTHER_WEEKDAY

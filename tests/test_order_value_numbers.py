@@ -49,7 +49,7 @@ READ = [
     # a bound, for a field that asks for one
     ("max_people", "int", "up to 12 people", 12), ("min_age", "int", "from 16", 16), ("max_people", "int", "höchstens 12", 12),
     # a year
-    ("year_built", "int", "1998 in Kiel", 1998), ("baujahr", "int", "Baujahr 1998", 1998),
+    ("baujahr", "int", "Baujahr 1998", 1998),
 ]
 
 
