@@ -106,6 +106,10 @@ def test_a_pasted_address_is_refused_at_the_gate(home: Path):
     "a.example, b.example", "a.example,b.example", "me@bad.example", "https://", "https:///jobs", "ftp://bad.example/",
     "https://a.example@b.example/", "https:\\\\bad.example", "bad.example:port", "192.0.2.0/24", "2001:db8::/32",
     "bad\u200b.example", "bad.exa\nmple", "/bad.example/", "-bad.example", "https://[bad/",
+    "https//bad.example", "https:/bad.example", "http:/bad.example", "https.//bad.example", "https:bad.example",
+    "https://https://bad.example/", "https://https//bad.example", "www/bad.example",  # would block the word before the slash
+    "bad.example/worse.example", "bad.example/,worse.example/", "https://bad.example/,worse.example",
+    "https://bad.example/;https://worse.example/", "https://bad.example/|https://worse.example/",  # ... or one of two
 ])
 def test_a_denied_hosts_entry_that_names_no_one_site_is_refused(home: Path, entry):
     with pytest.raises(PolicyError) as e:

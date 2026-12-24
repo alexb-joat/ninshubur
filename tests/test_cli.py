@@ -133,6 +133,13 @@ def test_sources_test_refuses_bad_source(cli, home, monkeypatch):
     assert "evil" not in (home / "config.yaml").read_text()
 
 
+def test_check_says_a_running_daemon_needs_a_restart_to_see_the_user_policy(cli, home):
+    line = "  a running daemon read policy.yaml when it started: restart it after a change"
+    assert line not in cli("check")[1].splitlines()
+    (home / "policy.yaml").write_text("fetch: {denied_hosts: [bad.example]}\n")
+    assert line in cli("check")[1].splitlines()
+
+
 def test_fails_closed_on_bad_policy(cli, home):
     (home / "policy.yaml").write_text("fetch: [broken")
     code, out = cli("check")

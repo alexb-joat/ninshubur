@@ -555,8 +555,8 @@ def denied_host(entry: str) -> str | None:
     if is_ip_literal(text):
         return text.strip("[]").lower()
     scheme, sep, rest = text.partition("://")
-    if sep and scheme.lower() not in DEFAULT_PORTS or "@" in text or any(c.isspace() for c in text):
-        return None
+    if sep and scheme.lower() not in DEFAULT_PORTS or any(c.isspace() or c in "@,;|" for c in text) or "://" in rest:
+        return None  # a user name, or two names in one entry
     try:
         parts = urlsplit("//" + (rest if sep else text))
         _ = parts.port  # raises when it is no port number
@@ -569,6 +569,8 @@ def denied_host(entry: str) -> str | None:
     if not all(c in "-_." or c.isalnum() or unicodedata.category(c).startswith("M") for c in host):
         return None  # a hidden character would make it the name of another site
     host = _ascii_host(host)
+    if parts.path.strip("/") and ("." not in host or not sep and "." in parts.path):
+        return None  # https//bad.example or a.example/b.example: the first word is not the whole of what was meant
     return host if _HOST_RE.match(host.replace("_", "a")) else None
 
 

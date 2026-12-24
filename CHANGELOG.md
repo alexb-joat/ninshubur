@@ -30,7 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
-- An entry such as `.bad.example`, `*.bad.example` or `https://bad.example/` in your policy's `fetch.denied_hosts` blocks that site and everything under it. It blocked nothing, and nothing said so. An entry that names no one site (`bad.*`, two names in one entry) now stops Ninshubur with a line that names it and the right form, and `ninshubur check` has a note for a single word, which blocks only names with that ending.
+- An entry such as `.bad.example`, `*.bad.example` or `https://bad.example/` in your policy's `fetch.denied_hosts` blocks that site and everything under it. It blocked nothing, and nothing said so. An entry that names no one site (`bad.*`, two names in one entry, `https//bad.example`) now stops the crawler with a line that names it and the right form, and `ninshubur check` has a note for a single word, which blocks only names with that ending. It also says that a running daemon needs a restart to see a changed `policy.yaml`.
 - A link to a disguised (`xn--`) name in a page's text is flagged over `http` as it is over `https`. Over `http` it passed the content check; such a link was never fetched either way.
 - A `policy.yaml` that is not saved as UTF-8 stops Ninshubur with one line that names the file, the line in it and the fix, not with a Python traceback. Nothing was fetched before either.
 - The page's Stop and Resume no longer say "the action failed" after doing it when the reason holds half an emoji, as a cut-off paste can leave, and they write their log line. A setting whose note holds one is saved. The half shows as �.
