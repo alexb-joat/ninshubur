@@ -772,7 +772,7 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
                 if name in required:
                     bad_required = True
                 continue
-            if clean is None:
+            if clean is None or (clean == "" and name in required):  # markup or invisible characters only: nothing there
                 if name in required:
                     bad_required = True
                 continue

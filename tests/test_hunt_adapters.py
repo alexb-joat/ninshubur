@@ -46,3 +46,9 @@ def test_an_extractor_still_hands_over_its_findings():
 def test_an_address_with_half_a_character_is_not_an_address(url):
     """A lone surrogate is valid JSON but no database can take it: the insert raised."""
     assert jobs(absolute_url=url).rows == []
+
+
+@pytest.mark.parametrize("title", ["", "   ", "<br>", "<img src=x>", "\u200b", "&lt;p&gt;"])
+def test_a_required_text_that_comes_out_empty_counts_as_missing(title):
+    proj = jobs(title=title)
+    assert proj.rows == [] and proj.dropped_rows == 1
