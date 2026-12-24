@@ -280,6 +280,24 @@ SCHEMAS: dict[str, dict] = {
             "updated_at": {"type": "datetime"},
         },
     },
+    # A US drug label from openFDA (adapter openfda, which joins openFDA's lists of texts into one text per field, so each is
+    # scanned). any_date: a label in force can be older than ``plausible`` allows. No company, person or package text is declared.
+    "fda_label.v1": {
+        "root": "results",
+        "max_items": 1,
+        "any_date": True,
+        "required": ["set_id"],
+        "fields": {
+            "set_id": {"type": "str", "max": 36, "pattern": r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z"},
+            "effective_time": {"type": "date"},
+            "brand_names": {"type": "str", "max": 300, "text": True},
+            "generic_names": {"type": "str", "max": 300, "text": True},
+            "active_ingredients": {"type": "str", "max": 600, "text": True},
+            "drug_interactions": {"type": "str", "max": 10000, "text": True},
+            "contraindications": {"type": "str", "max": 10000, "text": True},
+            "boxed_warning": {"type": "str", "max": 10000, "text": True},
+        },
+    },
     # One entry of an RSS 2.0 or Atom 1.0 feed (adapter feed, rows built by parse/feedxml.py). No author or any person
     # field is declared. max_items 100 equals statuspage_summary.v1, the lowest cap of the list-shaped
     # schemas (hn_story.v1 and lever are 200 and up). The adapter hands over only a feed's newest 100 entries (feed.newest),
