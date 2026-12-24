@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ninshubur.db import uj
 from ninshubur.logs import read_jsonl
 from tests.conftest import NOW, Env, write_config
@@ -50,4 +52,16 @@ def test_a_long_wait_booked_under_a_right_clock_stays(home):
     env = Env(home, routes_with_hn())
     env.run_once()
     env.conn.execute("UPDATE sources SET next_due_at=? WHERE name='claude-status'", (env.clock.t + 30 * 86400,))
+    assert "claude-status" not in names(env)
+
+
+@pytest.mark.parametrize("back_s", [3600, 23 * 3600])
+def test_a_small_step_back_of_the_clock_makes_nothing_due(home, back_s):
+    write_config(home)
+    env = Env(home, routes_with_hn())
+    env.run_once()
+    row = env.source("claude-status")
+    longest = max(row["interval_s"], row["max_interval_s"]) * (1 + env.scheduler.jitter)
+    env.conn.execute("UPDATE sources SET next_due_at=? WHERE name='claude-status'", (env.clock.t + longest - 10,))
+    env.clock.t -= back_s
     assert "claude-status" not in names(env)

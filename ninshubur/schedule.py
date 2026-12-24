@@ -40,6 +40,7 @@ from .policy import Policy, host_of
 
 BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row make that ADDRESS gone (see Addresses)
 BROKEN_AFTER = 5
+CLOCK_AHEAD_S = 86400  # a last run dated further ahead than this is no clock correction or time-zone slip
 MAX_FOLLOWUP_ROUNDS = 2
 ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-address streaks
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
@@ -642,8 +643,8 @@ class Scheduler:
         asked for (a failed run, an address with a streak, refused follow-up links) the booking stays: how much of that
         wait has passed can't be known. A Retry-After is kept by the fetcher whatever the booking says."""
         longest = max(int(row["interval_s"] or 0), int(row["max_interval_s"] or 0)) * (1 + self.jitter)
-        ran = row["last_run_at"]  # in the future: the proof that the clock that booked was ahead of this one
-        if not (ran and ran > now and row["next_due_at"] - now > longest and not int(row["fail_count"])):
+        ran = row["last_run_at"]  # more than a day in the future: the proof that the clock that booked was ahead of this one
+        if not (ran and ran > now + CLOCK_AHEAD_S and row["next_due_at"] - now > longest and not int(row["fail_count"])):
             return False
         streaks, _, followups_rec, _ = read_records(uj(row["state"]))
         if streaks or followups_rec:
