@@ -56,6 +56,88 @@ def test_user_policy_can_only_tighten(home: Path):
     assert any("made_up.x" in n for n in p.notes)
 
 
+def _deny(home: Path, *entries) -> Policy:
+    (home / "policy.yaml").write_text(yaml.safe_dump({"fetch": {"denied_hosts": list(entries)}}, allow_unicode=True),
+                                      encoding="utf-8")
+    return Policy.load(home)
+
+
+@pytest.mark.parametrize("entry, host", [
+    ("bad.example", "bad.example"),
+    (".bad.example", "bad.example"),
+    ("*.bad.example", "bad.example"),
+    ("https://bad.example/", "bad.example"),
+    ("HTTP://Bad.Example/jobs?page=2#top", "bad.example"),
+    ("https://bad.example:8443/", "bad.example"),
+    ("bad.example/jobs", "bad.example"),
+    ("bad.example:443", "bad.example"),
+    ("  BAD.example  ", "bad.example"),
+    ("bad.example.", "bad.example"),
+    ("https://www.bad.example/", "www.bad.example"),  # the host as pasted, not the site above it
+    ("bad_site.example", "bad_site.example"),
+    ("пример.example", "xn--e1afmkfd.example"),
+    ("https://Пример.example/", "пример.example"),
+    ("xn--e1afmkfd.example", "пример.example"),
+    ("straße.example", "xn--strae-oqa.example"),
+    ("example", "bad.example"),  # a bare ending has always blocked every name under it
+    (".example", "bad.example"),
+    ("192.0.2.7", "192.0.2.7"),
+    ("https://192.0.2.7/", "192.0.2.7"),
+    ("2001:DB8::7", "2001:db8::7"),
+    ("https://[2001:db8::7]/", "2001:db8::7"),
+])
+def test_a_denied_hosts_entry_blocks_the_site_it_names(home: Path, entry, host):
+    p = _deny(home, entry)
+    assert p.host_denied(host)
+    assert p.host_denied("a." + host) and p.host_denied(host.upper())
+    assert not p.host_denied("not" + host + ".test")
+    assert p.host_denied("linkedin.com")
+
+
+def test_a_pasted_address_is_refused_at_the_gate(home: Path):
+    p = _deny(home, "https://bad.example/")
+    r = p.allow_fetch("https://jobs.bad.example/x", spec_hosts={"jobs.bad.example"})
+    assert r is not None and r.code == "host_denied"
+    assert p.allow_fetch("https://good.example/x", spec_hosts={"good.example"}) is None
+
+
+@pytest.mark.parametrize("entry", [
+    "*", ".", "*.", "bad.*", "*bad.example", "a.*.example", "..bad.example", "bad..example", "a.example b.example",
+    "a.example, b.example", "a.example,b.example", "me@bad.example", "https://", "https:///jobs", "ftp://bad.example/",
+    "https://a.example@b.example/", "https:\\\\bad.example", "bad.example:port", "192.0.2.0/24", "2001:db8::/32",
+    "bad\u200b.example", "bad.exa\nmple", "/bad.example/", "-bad.example", "https://[bad/",
+])
+def test_a_denied_hosts_entry_that_names_no_one_site_is_refused(home: Path, entry):
+    with pytest.raises(PolicyError) as e:
+        _deny(home, "good.example", entry)
+    assert str(e.value) == (f"fetch.denied_hosts: {entry!r} in {home / 'policy.yaml'} is not the name of one site. Write "
+                            "the bare name, such as bad.example, which blocks that site and everything under it, "
+                            "or delete the entry")
+
+
+def test_refused_hosts_and_ranges_are_named_together(home: Path):
+    (home / "policy.yaml").write_text("fetch: {denied_hosts: ['bad.*', '*']}\nexplorer: {daily_bytes: 0}\n")
+    with pytest.raises(PolicyError) as e:
+        Policy.load(home)
+    lines = str(e.value).splitlines()
+    assert lines[0] == f"3 values in {home / 'policy.yaml'} can't be used:"
+    assert ["'bad.*'" in lines[1], "'*'" in lines[2], "daily_bytes" in lines[3], len(lines)] == [True, True, True, 4]
+
+
+def test_a_single_word_in_denied_hosts_gets_a_note(home: Path):
+    """`badsite` blocks names that end in .badsite, which is hardly what was meant, and .example is meant so."""
+    p = _deny(home, "badsite", ".example")
+    assert p.notes == ["fetch.denied_hosts entry 'badsite' blocks only names that end in .badsite; to block one site, "
+                       "write its whole name, such as bad.example"]
+
+
+def test_only_denied_hosts_is_read_as_hosts(home: Path):
+    (home / "policy.yaml").write_text("person_data: {forbidden_fields: ['*.x'], allowed_sources: ['.pretalx']}\n")
+    p = Policy.load(home)
+    assert "*.x" in p.forbidden_person_fields
+    assert p.allowed_person_sources == frozenset()
+
+
 def test_malformed_user_policy_fails_closed(home: Path):
     (home / "policy.yaml").write_text("fetch: [unclosed")
     with pytest.raises(PolicyError):

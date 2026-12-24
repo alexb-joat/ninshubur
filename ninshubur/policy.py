@@ -13,6 +13,7 @@ import ipaddress
 import math
 import re
 import time
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -50,6 +51,7 @@ class Check:
 
 
 # --- merge rules ------------------------------------------------------------------------
+DENIED = ("fetch", "denied_hosts")
 _TIERS = ("0", "1", "2", "3")  # admission.tiers keys as paths spell them (the YAML has them as numbers)
 # path -> how the user value combines with the shipped value. Anything not listed here is
 # read-only for the user policy.
@@ -328,7 +330,8 @@ def merge_tightening(shipped: dict, user: dict | None, where: str = "policy.yaml
     """Return (merged, notes). Notes name every user key that was ignored and why.
 
     Raises PolicyError, naming each key, ``where`` and the fix, when a tighter value is outside its key's range
-    (``RANGES``): the code would break on it or read it as no limit, so nothing runs until it is fixed."""
+    (``RANGES``): the code would break on it or read it as no limit, so nothing runs until it is fixed. The same for
+    a denied host that names no one site: it would block nothing."""
     merged, notes, _ = _merge(shipped, user, where)
     return merged, notes
 
@@ -339,6 +342,7 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
     merged = yaml.safe_load(yaml.safe_dump(shipped))  # deep copy via YAML round trip
     notes: list[str] = []
     refused: list[str] = []
+    refused_hosts: list[str] = []
     rounded: dict[tuple[str, ...], Any] = {}
     if not user:
         return merged, notes, rounded
@@ -377,16 +381,40 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
             if rule == "union":
                 names = [x for x in _as_list(uval) if isinstance(x, str) and x.strip()]
                 notes.extend(f"ignored {key} entry {x!r}: not a name" for x in _as_list(uval) if x not in names)
+                if path == DENIED:
+                    names, bad, short = _denied_names(names, where)
+                    refused_hosts += bad
+                    notes += short
                 _set(merged, path, sorted(set(map(str, _as_list(sval))) | {x.strip() for x in names}))
             elif rule == "intersection":
                 _set(merged, path, [x for x in _as_list(sval) if x in set(map(str, _as_list(uval)))])
         except (TypeError, ValueError) as e:
             notes.append(f"ignored {key}: bad value ({e})")
+    problem = "can't be used" if refused_hosts else "are outside their range"
+    refused = refused_hosts + refused
     if len(refused) == 1:
         raise PolicyError(refused[0])
     if refused:
-        raise PolicyError(f"{len(refused)} values in {where} are outside their range:\n  " + "\n  ".join(refused))
+        raise PolicyError(f"{len(refused)} values in {where} {problem}:\n  " + "\n  ".join(refused))
     return merged, notes, rounded
+
+
+def _denied_names(entries: list[str], where: str) -> tuple[list[str], list[str], list[str]]:
+    """The hosts a person's ``fetch.denied_hosts`` entries name, a refusal for each entry that names no one site, and a
+    note for each single word: ``badsite`` blocks ``.badsite``, not ``badsite.example``."""
+    key = ".".join(DENIED)
+    hosts, refused, notes = [], [], []
+    for entry in entries:
+        host = denied_host(entry)
+        if host is None:
+            refused.append(f"{key}: {entry!r} in {where} is not the name of one site. Write the bare name, such as "
+                           "bad.example, which blocks that site and everything under it, or delete the entry")
+            continue
+        hosts.append(host)
+        if not is_ip_literal(host) and "." not in host and not entry.strip().startswith((".", "*")):
+            notes.append(f"{key} entry {entry!r} blocks only names that end in .{host}; to block one site, write its "
+                         "whole name, such as bad.example")
+    return hosts, refused, notes
 
 
 def _number(path: tuple[str, ...], sval: Any, u: float) -> int | float:
@@ -513,6 +541,37 @@ def host_of(url: str) -> str:
         return ""
 
 
+def _ascii_host(host: str) -> str:
+    """One spelling per host: lower case, no trailing dot, a label with other letters in its ``xn--`` form."""
+    host = unicodedata.normalize("NFKC", host).lower().removesuffix(".")
+    return ".".join(x if x.isascii() else "xn--" + x.encode("punycode").decode("ascii") for x in host.split("."))
+
+
+def denied_host(entry: str) -> str | None:
+    """The host a ``fetch.denied_hosts`` entry names: ``bad.example`` for ``.bad.example``, ``*.bad.example`` and
+    ``https://bad.example/jobs``. None when it isn't the name of one site, so the person is told. For a deny list
+    only: an allow list read this way would let more in."""
+    text = entry.strip()
+    if is_ip_literal(text):
+        return text.strip("[]").lower()
+    scheme, sep, rest = text.partition("://")
+    if sep and scheme.lower() not in DEFAULT_PORTS or "@" in text or any(c.isspace() for c in text):
+        return None
+    try:
+        parts = urlsplit("//" + (rest if sep else text))
+        _ = parts.port  # raises when it is no port number
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    if is_ip_literal(host):
+        return None if parts.path and not sep else host  # 192.0.2.0/24 is a network, not a host
+    host = host.removeprefix("*").removeprefix(".") if host.startswith(("*.", ".")) else host
+    if not all(c in "-_." or c.isalnum() or unicodedata.category(c).startswith("M") for c in host):
+        return None  # a hidden character would make it the name of another site
+    host = _ascii_host(host)
+    return host if _HOST_RE.match(host.replace("_", "a")) else None
+
+
 def _parse_day(v: Any) -> float | None:
     if isinstance(v, datetime):
         return v.replace(tzinfo=v.tzinfo or UTC).timestamp()
@@ -533,7 +592,7 @@ class Policy:
         self.notes = list(notes)
         self.tightened = list(tightened)  # "key value (shipped value)" for each key the user policy changed
         self._validate()
-        self.denied_hosts: frozenset[str] = frozenset(h.lower() for h in _as_list(_get(data, ("fetch", "denied_hosts"))))
+        self.denied_hosts: frozenset[str] = frozenset(_ascii_host(h) for h in _as_list(_get(data, DENIED)))
         self.allowed_person_fields: frozenset[str] = frozenset(_as_list(_get(data, ("person_data", "allowed_fields"))))
         self.forbidden_person_fields: frozenset[str] = frozenset(_as_list(_get(data, ("person_data", "forbidden_fields"))))
         self.allowed_person_sources: frozenset[str] = frozenset(_as_list(_get(data, ("person_data", "allowed_sources"))))
@@ -581,7 +640,7 @@ class Policy:
 
     # -- fetching -----------------------------------------------------------------------------
     def host_denied(self, host: str) -> bool:
-        host = host.lower()
+        host = _ascii_host(host)
         return host in self.denied_hosts or any(host.endswith("." + d) for d in self.denied_hosts)
 
     def allow_fetch(self, url: str, *, spec_hosts: Iterable[str], method: str = "GET",
