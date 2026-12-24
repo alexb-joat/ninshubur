@@ -142,7 +142,8 @@ def _marks() -> str:
 
 
 MARKS = _marks()
-_TERM_RE = re.compile(r"^[\w .+#/&'-]{1,60}$")
+# Terms get into regular expressions, tables and messages, so signs and characters nobody can see stay out.
+_TERM_RE = re.compile(rf"^(?![{MARKS}])[\w{MARKS} .+#/&'-]{{1,60}}$")
 
 
 def profiles_path(home: Path | None = None) -> Path | None:
@@ -193,7 +194,8 @@ def _terms(v: Any, what: str, name: str) -> list[str]:
     for t in v:
         t = str(t).strip()
         if not _TERM_RE.match(t):
-            raise ProfileError(f"profile {name}: bad {what} entry {t!r}")
+            raise ProfileError(f"profile {name}: bad {what} entry {t!r}: allowed are letters and digits of any script, "
+                               "spaces and _ . + # / & ' -, 1 to 60 characters")
         out.append(t)
     return out
 

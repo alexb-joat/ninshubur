@@ -95,3 +95,16 @@ def test_profiles_check_names_the_qualify_block_and_unknown_keys(home, capsys):
     assert "ok: one company at a time, answers fit/no_fit (positive: fit), 1 must, 1 must_not" in out
     assert "not set (add a qualify: block" in out
     assert "warning: unknown key(s) ignored: icp" in out
+
+
+@pytest.mark.parametrize("word", ["हिन्दी", "น้ำ", "ที่ปรึกษา", "বাংলা", "தமிழ்", "ភាសាខ្មែរ", "မြန်မာ", "עִבְרִית", "cafe\u0301", "営業", "C++", ".NET", "R&D"])
+def test_a_word_of_any_script_is_allowed_with_its_vowel_signs_and_accents(tmp_path: Path, word: str):
+    assert load(tmp_path, {"keywords": [word], "titles": [word]}).keywords == [word]
+
+
+@pytest.mark.parametrize("word", ["VP, Sales", "", "x" * 61, "a\nb", "<b>", 'a"b', "a`b", "{x}", "a;b", "a\\b", "a=b", "$(x)", "a\u200bb", "a\u202eb",
+                                  "a\ufe0fb", "a\u034fb", "\u0301", "\u0940a"])
+def test_other_signs_are_refused_and_the_message_says_what_is_allowed(tmp_path: Path, word: str):
+    with pytest.raises(ProfileError) as e:
+        load(tmp_path, {"keywords": [word]})
+    assert "bad keywords entry" in str(e.value) and "allowed are letters and digits of any script, spaces and _ . + # / & ' -" in str(e.value)

@@ -154,7 +154,7 @@ One profile per client, in `~/.ninshubur/profiles.yaml`. Copy the `client-templa
 |---|---|---|
 | `geos.cities`, `geos.countries` | trips, local CFPs | cities first; countries are the fallback |
 | `titles` | hiring matches, speakers | the roles the client sells to; matched as words, also with an ending or in a compound ("Leiter" in "Vertriebsleiter") |
-| `keywords`, `pains` | relevance of public posts | whole-word matches; keep them specific |
+| `keywords`, `pains` | relevance of public posts | whole-word matches in any script; keep them specific. In a language without spaces between words (Thai, Chinese, Japanese) a short word is also found inside a longer one |
 | `topics` | conference categories | confs.tech topics: general, javascript, devops, data, python ... |
 | `target_companies` | hiring signals | `name` matches "Who is hiring?" posts; a `greenhouse`, `ashby` or `lever` slug lets you admit their job board |
 | `tools_in_use` | outage alerts | providers the client depends on |

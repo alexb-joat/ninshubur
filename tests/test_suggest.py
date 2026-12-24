@@ -14,7 +14,7 @@ from ninshubur.analyze import timing
 from ninshubur.analyze.suggest import Suggester, fingerprint
 from ninshubur.db import one, rows
 from ninshubur.feedback import Feedback, FeedbackError
-from ninshubur.profiles import load_profiles
+from ninshubur.profiles import Profile, load_profiles
 from ninshubur.sinks.ics import IcsSink
 from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, hn_router, load_sample, write_config, write_profiles
 
@@ -1048,8 +1048,8 @@ def test_a_job_title_is_not_found_inside_another_word(title, job):
     ("Founder", "Co-Founder"), ("Founder", "Cofounder"), ("Account Executive", "Account Executives, DACH"), ("Coach", "Coaches"),
     ("Software Engineer", "Head of Software Engineering"), ("Sales", "Presales Consultant"),
     ("C++", "Senior C++ Developer"), ("C++", "C++20 Engineer"), (".NET", "Senior .NET Developer"), (".NET", "ASP.NET Developer"), ("C#", "C#/.NET"),
-    ("Leiter", "Vertriebsleiter Nord"), ("Leiter", "Filialleiterin"), ("Manager", "Vertriebsmanager:in"), ("Arzt", "Zahnarzt"), ("Vertrieb", "Vertriebsleiter"), ("Marketing", "Marketingleitung"),
-   
+    ("Leiter", "Vertriebsleiter Nord"), ("Leiter", "Filialleiterin"), ("Manager", "Vertriebsmanager:in"), ("Arzt", "Zahnarzt"),
+    ("Vertrieb", "Vertriebsleiter"), ("Marketing", "Marketingleitung"),
     ("Entwickler", "Softwareentwicklerinnen"), ("Director", "Directora de Ventas"), ("Müdür", "SATIŞ MÜDÜRÜ"),
     ("Менеджер", "Ищем менеджера по продажам"), ("Врач", "Главврач"), ("Инженер", "Инженеры"),
     ("営業", "法人営業部長"), ("マネージャー", "セールスマネージャー"), ("CTO", "CTO候補"), ("销售经理", "高级销售经理（上海）"), ("ผู้จัดการ", "รับสมัครผู้จัดการฝ่ายขาย"),
@@ -1076,3 +1076,21 @@ def test_short_titles_pick_the_right_jobs_and_speakers(home):
     assert sorted(s.title for s in built if s.kind == "hiring_signal_outreach") == ["Dee is hiring: VP Sales, EMEA", "Eff is hiring: CTO (m/w/d)"]
     conf, = [s for s in built if s.kind == "conference_prospecting"]
     assert "1 speakers with target titles" in conf.reasons[1]
+
+
+@pytest.mark.parametrize("word, text", [
+    ("हिन्दी", "यह हिन्दी में लिखा है।"), ("काम", "मुझे काम, अभी चाहिए"), ("फ़ोन", "नया फ\u093cोन"), ("น้ำ", "ราคาน้ำมันวันนี้"), ("น้ำ", "น้ำ"),
+    ("ที่ปรึกษา", "หาที่ปรึกษาด้านการขาย"), ("営業", "法人営業部長を募集"), ("python", "Python開発"), ("café", "le cafe\u0301 noir"), ("ការងារ", "ស្វែងរកការងារថ្មី"),
+    ("مدير", "مديرٌ جديد"),
+])
+def test_a_keyword_of_any_script_is_found_in_a_text(word, text):
+    p = Profile("a", keywords=[word])
+    assert rel.lexical(text, p)[1] == (word,)
+
+
+@pytest.mark.parametrize("word, text", [
+    ("हिन्द", "हिन्दी"), ("काम", "कामयाब"), ("दी", "हिन्दी"), ("कम", "कमी"), ("น", "น้ำ"), ("ที", "ที่ปรึกษา"), ("ปร", "ไปรษณีย์ เปรม ปรา"),
+    ("cafe", "cafe\u0301"), ("art", "smart party"), (".net", "asp.net"),
+])
+def test_a_keyword_is_not_found_in_half_a_word(word, text):
+    assert rel.lexical(text, Profile("a", keywords=[word]))[1] == ()

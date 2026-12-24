@@ -380,8 +380,9 @@ class Suggester:
                            reasons=[f"matched {', '.join(r.matched)} (relevance {r.score:.2f})",
                                     f"{how} {_d(posted)} by {attrs.get('author', '?')}; classification {attrs.get('classification', '?')}",
                                     est.formula],
-                           evidence=[_evidence(it, self.source(it["source"]), {"author": attrs.get("author"), "created_at" if how == "posted" else "first_seen": _d(posted),
-                                                                                "classification": attrs.get("classification")})],
+                           evidence=[_evidence(it, self.source(it["source"]), {
+                               "author": attrs.get("author"), "created_at" if how == "posted" else "first_seen": _d(posted),
+                               "classification": attrs.get("classification")})],
                            confidence=conf, est_value=est.value, est_cost=est.cost, cost_parts=est.cost_parts, deadline=w.deadline,
                            best_window=(w.start, w.end), expires_at=w.deadline or now + 7 * DAY, entity_keys=[f"item:{it['uid']}"], item_ids=[it["id"]])
             out.append(self._finish(s, [it], tier))
@@ -532,8 +533,9 @@ class Suggester:
                            steps=["Pause work that depends on this provider or switch to the configured fallback",
                                   f"Watch {it['url']} for resolution; this suggestion expires itself when the incident resolves"],
                            reasons=[f"{attrs.get('impact')} impact, status {attrs.get('status')}, {how} {_d(at)}", est.formula],
-                           evidence=[_evidence(it, self.source(it["source"]), {"name": it["title"], "status": attrs.get("status"),
-                                                                                "impact": attrs.get("impact"), "created_at" if how == "started" else "first_seen": _d(at)})],
+                           evidence=[_evidence(it, self.source(it["source"]), {
+                               "name": it["title"], "status": attrs.get("status"),
+                               "impact": attrs.get("impact"), "created_at" if how == "started" else "first_seen": _d(at)})],
                            confidence=conf, est_value=est.value, est_cost=est.cost, cost_parts=est.cost_parts, deadline=None,
                            best_window=(w.start, w.end), expires_at=now + 3 * DAY, entity_keys=[f"incident:{it['uid']}"], item_ids=[it["id"]])
             out.append(self._finish(s, [it], tier))

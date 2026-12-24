@@ -36,10 +36,6 @@ class Relevance:
                 "matched": list(self.matched), "negatives": list(self.negatives)}
 
 
-def _term_re(term: str) -> re.Pattern:
-    return re.compile(r"(?<!\w)" + re.escape(term.lower()) + r"(?!\w)")
-
-
 # Scripts that put no space between words: Thai, Lao, Myanmar, Khmer, kana and Han. The letter beside a word there says nothing.
 _NO_SPACES = ("\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf"
               "\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff")
@@ -62,12 +58,21 @@ def _before(first: str, joined: str) -> str:
     """What has to stand in front of a word that starts with ``first``: no other letter, unless it is of a ``joined`` script."""
     if re.match(f"[{joined}]", first):
         return _WHOLE_BEFORE
-    return rf"(?<![^\W{joined}])(?:(?<![{MARKS}])|(?<=[{joined}]))"
+    return rf"(?<![^\W{joined}])(?:(?<![{MARKS}])|(?<=[{joined}\u0590-\u06ff]))"
 
 
 def _after(last: str, joined: str) -> str:
     """The same for what follows a word that ends with ``last``."""
     return _WHOLE_AFTER if re.match(f"[{joined}]", last) else rf"(?![^\W{joined}])" + _WHOLE_AFTER
+
+
+@lru_cache(maxsize=4096)
+def _term_re(term: str) -> re.Pattern:
+    """A keyword as a whole word of the folded text; next to a script without spaces its edges can't be checked further."""
+    term = _fold(term)
+    before = _before(term[0], _NO_SPACES) if re.match(r"\w", term) else r"(?<!\w)"
+    after = _after(term[-1], _NO_SPACES) if re.search(rf"[\w{MARKS}]\Z", term) else r"(?!\w)"
+    return re.compile(before + re.escape(term) + after)
 
 
 @lru_cache(maxsize=4096)
@@ -93,7 +98,7 @@ def title_in(title: str, text: str) -> bool:
 
 
 def lexical(text: str, profile: Profile) -> tuple[float, tuple[str, ...], tuple[str, ...]]:
-    low = (text or "").lower()
+    low = _fold(text or "")
     if not low:
         return 0.0, (), ()
     matched = tuple(t for t in dict.fromkeys(profile.all_terms()) if _term_re(t).search(low))
