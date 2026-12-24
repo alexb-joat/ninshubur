@@ -296,7 +296,7 @@ That sentence stands under every label and recall Ninshubur prints. It needs no 
 ninshubur sources add us-drug-labels --adapter openfda --param 'ingredients=[ibuprofen, warfarin]' --tier 0 \
     --owner "openFDA (US Food and Drug Administration)" --owner-url https://open.fda.gov \
     --terms-url https://open.fda.gov/terms/ --licence "CC0, except GMDN device terms" \
-    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day" --reviewed-by <your name>
+    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day, 3 for a name with its salt" --reviewed-by <your name>
 ninshubur run
 ```
 

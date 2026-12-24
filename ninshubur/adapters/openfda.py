@@ -4,7 +4,8 @@
 ingredients.
 
 The texts are kept and shown as openFDA gives them, with the label's date and a link to it. Nothing here rates, sums up or
-interprets them, and no model does (``items.NO_MODEL_KINDS``). One request per ingredient and endpoint, on one fixed host."""
+interprets them, and no model does (``items.NO_MODEL_KINDS``). One request per ingredient and endpoint, on one fixed host,
+and one more for the recalls of a name listed with its salt."""
 from __future__ import annotations
 
 import html

@@ -254,7 +254,7 @@ sources:
   #     terms_url: https://open.fda.gov/terms/
   #     licence: "CC0, except GMDN device terms"
   #     legal_basis: public_business_info
-  #     rate_limit: "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day"
+  #     rate_limit: "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day, 3 for a name with its salt"
   #     expected_content_type: application/json
   #     schema: fda_label.v1
   #     reviewed_by: alex
