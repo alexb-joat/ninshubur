@@ -226,14 +226,14 @@ class OpenFda:
         proj = project(data, get_schema("fda_label.v1"), now, allowlisted_hosts=(HOST,))
         res = ParseResult(projection=proj)
         for row in proj.rows:
-            day = written_day(raw.get("effective_time")) if row.get("effective_time") else None
+            day = written_day(row.get("effective_time"))
             others = [n for n in ingredients(src.params)[0] if n != name]
             mentions = {o: where for o in others if (where := [s for s in SECTIONS if _name_in(o).search(_whole(raw, s))])}
             item = Item(
                 uid=item_uid(src.name, f"label:{name}"), source=src.name, kind="drug_label",
                 title=f"{row.get('brand_names') or row.get('generic_names') or name}: US drug label, {day or 'no date given'}",
                 url=f"https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid={row['set_id']}", text=_kept(row, "drug_interactions") or "",
-                published_at=row.get("effective_time"),
+                published_at=parse_when(row.get("effective_time")),
                 attrs={"ingredient": name, "set_id": row["set_id"], "label_date": day, "labels_found": _total(data, 1),
                        **{k: row.get(k) for k in ("brand_names", "generic_names", "active_ingredients")},
                        **{k: _kept(row, k) for k in ("contraindications", "boxed_warning")},
@@ -258,13 +258,13 @@ class OpenFda:
         for row in proj.rows:
             number = row["recall_number"]
             raw = raws.get(number, {})
-            day = written_day(raw.get("report_date")) if row.get("report_date") else None
+            day = written_day(row.get("report_date"))
             product, reason = _kept(row, "product_description") or "", _kept(row, "reason_for_recall") or ""
             of = [n for n in ingredients(src.params)[0] if _name_in(n).search(_whole(raw, "product_description"))] or [name]
             item = Item(
                 uid=item_uid(src.name, f"recall:{number}"), source=src.name, kind="drug_recall",
                 title=f"{row.get('classification') or 'Unclassified'} recall, {day or 'no date given'}: {product[:120]}",
-                url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=row.get("report_date"),
+                url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=parse_when(row.get("report_date")),
                 attrs={"ingredients": of, "recall_number": number, "report_date": day, "classification": row.get("classification"),
                        "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")), "warning": WARNING},
                 legal_basis=src.legal_basis,

@@ -281,15 +281,15 @@ SCHEMAS: dict[str, dict] = {
         },
     },
     # A US drug label from openFDA (adapter openfda, which joins openFDA's lists of texts into one text per field, so each is
-    # scanned). any_date: a label in force can be older than ``plausible`` allows. No company, person or package text is declared.
+    # scanned). The day stays text, YYYYMMDD, and the adapter reads it: a label in force can be older than ``plausible`` allows a
+    # date to be. No company, person or package text is declared.
     "fda_label.v1": {
         "root": "results",
         "max_items": 1,
-        "any_date": True,
         "required": ["set_id"],
         "fields": {
             "set_id": {"type": "str", "max": 36, "pattern": r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z"},
-            "effective_time": {"type": "date"},
+            "effective_time": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
             "brand_names": {"type": "str", "max": 300, "text": True},
             "generic_names": {"type": "str", "max": 300, "text": True},
             "active_ingredients": {"type": "str", "max": 600, "text": True},
@@ -301,11 +301,10 @@ SCHEMAS: dict[str, dict] = {
     "fda_recall.v1": {
         "root": "results",
         "max_items": 100,
-        "any_date": True,
         "required": ["recall_number", "product_description"],
         "fields": {
             "recall_number": {"type": "str", "max": 40, "pattern": r"^[A-Z0-9-]{3,40}\Z"},
-            "report_date": {"type": "date"},
+            "report_date": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
             "classification": {"type": "enum", "values": ["Class I", "Class II", "Class III", "Not Yet Classified"]},
             "product_description": {"type": "str", "max": 1000, "text": True},
             "reason_for_recall": {"type": "str", "max": 1000, "text": True},

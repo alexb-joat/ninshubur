@@ -238,3 +238,11 @@ def test_of_three_ingredients_only_the_pairs_that_name_each_other_stand_side_by_
 def test_no_stored_recall_is_said():
     src = _src(["examplamine"])
     assert "recalls of products with examplamine: none stored" in _lines(src, _read("label", "examplamine", _label_body(), src))
+
+
+@pytest.mark.parametrize("day", ["20261399", "March 2026", None, 5])
+def test_a_label_day_that_is_no_day_is_said_not_guessed(day):
+    src = _src(["examplamine"])
+    read = _read("label", "examplamine", _label_body(effective_time=day), src)
+    assert read.items[0].attrs["label_date"] is None and read.items[0].published_at is None
+    assert "label date not given" in _lines(src, read)
