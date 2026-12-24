@@ -154,3 +154,19 @@ def test_two_paths_with_one_last_name_get_two_field_names():
       "offers": {"@type": "Offer", "price": "5"}, "Entry Fee": "x", "@id": "https://a.example/e"}</script>"""
     found = ordertry.read_paths(InProcess(), page.encode(), "text/html", "https://a.example/", ("Event",))["Event"]
     assert {p.path: p.field for p in found} == {"name": "name", "location.name": "location", "offers.price": "price", "@id": "id"}
+
+
+def test_no_name_part_or_contact_detail_is_listed_also_of_someone_the_page_does_not_call_a_person():
+    page = """<script type="application/ld+json">{"@type": "Service", "name": "Roof repair",
+      "seller": {"@type": "Organization", "name": "Quenby Roofs"}, "givenName": "Jane", "familyName": "Roe",
+      "provider": {"givenName": "Jane", "familyName": "Roe", "additionalName": "Q", "first_name": "Jane", "surname": "Roe",
+        "phone": "555-0100", "phoneNumber": "555-0100", "mobile": "555-0101", "fax": "555-0102", "e-mail": "jane@mail.example",
+        "contactEmail": "jane@mail.example", "salesPhone": "555-0103", "contact": "jane@mail.example"},
+      "contactPoint": {"@type": "ContactPoint", "name": "Jane Roe", "contactType": "sales"},
+      "contact": {"name": "Jane Roe"}, "author": {"name": "Jane Roe"},
+      "organizer": [{"@type": "Organization", "name": "Quenby Guild", "telephone": "555-0104"}],
+      "contactlessPayment": "yes", "microphone": "built in"}</script>
+      <div itemscope itemtype="https://schema.org/Service"><b itemprop="name">Gutters</b><i itemprop="givenName">Jane</i>
+        <i itemprop="phone">555-0100</i></div>"""
+    got = ordertry.read_paths(InProcess(), page.encode(), "text/html", "https://a.example/", ("Service",))["Service"]
+    assert sorted(p.path for p in got) == ["contactlessPayment", "microphone", "name", "organizer.name", "seller.name"]

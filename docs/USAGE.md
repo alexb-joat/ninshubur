@@ -13,7 +13,7 @@ Everything lives on the machine that runs it, in one folder: `~/.ninshubur/`.
 Only looking? `pipx run ninshubur demo` builds a throwaway data folder with invented companies and opens the page on it (no network after the download, your own data never read; `ninshubur demo --help` lists the options). The steps below set up a real installation.
 
 ```bash
-git clone git@github.com:alexb-joat/ninshubur.git ~/ninshubur
+git clone https://github.com/alexb-joat/ninshubur.git ~/ninshubur
 cd ~/ninshubur
 python3 -m venv .venv && source .venv/bin/activate      # Windows: .\.venv\Scripts\Activate.ps1
 pip install -e .
@@ -31,11 +31,14 @@ Python 3.11 or newer is required. On Windows the time zone package is installed 
 ## 2. First run
 
 ```bash
-ninshubur sources test confs-2026        # the admission checklist against the live source
+ninshubur sources test --all             # the admission checklist against each live source
 ninshubur run                            # fetch what is due, build suggestions
 ninshubur status                         # source health, counts
 ninshubur suggest                        # the ranked queue
 ```
+
+The first `sources test --all` refuses `event-sites`, the one example source that needs an event another source has stored,
+and exits 1. After the first `run`, admit it with `ninshubur sources test event-sites`; the next `run` reads it too.
 
 A source is fetched only while it has an **admission record**: a passing `sources test NAME` (or
 `sources add`) stores the H1 to H8 rows with a hash of the source's adapter, its trust block
@@ -58,7 +61,10 @@ refused and says so: run the conference source first.
 
 **After upgrading, run `ninshubur sources test --all` once, or every source stops fetching.**
 
-`run` fetches a few hundred kilobytes and takes seconds. A second `run` right away says
+The first runs can take minutes: requests to one host are spaced at least a second apart, and nothing is printed until the
+last source ends. On 23 December 2026 the first `run` took 35 s with four of the example sources, and the next one, the first
+to read `event-sites` (53 event pages), 1 min 32 s: one measurement each. That day's tests and runs downloaded about 4 MB.
+Later runs ask only what is due. A second `run` right away says
 "nothing due": each source has its own cadence (conference data daily, Hacker News every 2 to 12
 hours). `run --force` fetches anyway.
 
@@ -750,6 +756,9 @@ inside a transient unit with those same limits, and installs nothing if the sand
 
 ## 6g. Recipes: pages without structured data
 
+An **order** is one file that tells the explorer what to collect, where to look and how much to spend: `ninshubur order --help`
+lists its commands, and section 1 of [docs/design/orders/SPEC.md](design/orders/SPEC.md) shows the file.
+
 An order reads the fields it maps from a page's JSON-LD or microdata. A page that has neither can be read with a **recipe**: a
 small data file that says where each of the order's fields sits on one site's pages of one URL shape
 ([docs/design/recipes/SPEC.md](design/recipes/SPEC.md) has the format and its limits). The bench's two recipes are in
@@ -808,7 +817,8 @@ the type of data into How. Change the field's name, type or "required" in What.
 
 `ninshubur order try ID URL` prints the same list. A host can be tried once every 10 minutes, so pick all the fields you need from one
 try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
-differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
+differently, so try a second page of another site before you apply the order. What the page types as a person or a contact point is not in the list, nor are the parts of a name and contact details;
+other names, such as a seller's, are.
 
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
@@ -855,7 +865,7 @@ Twenty rows give a wide interval; `--rows 50` narrows it. A page may have change
 table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
 anything or changes the order's records.
 
-## 6h. Orders: prices, and when an order stops
+## 6k. Orders: prices, and when an order stops
 
 **Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
 stay together from the page to the file:
@@ -875,6 +885,8 @@ stay together from the page to the file:
   sign, and a number with no currency anywhere.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
+- A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
+  would make two rows of one record.
 - The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
@@ -896,7 +908,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 
 | Setting | What it changes | Default |
 |---|---|---|
-| `timezone` | all displayed dates | Europe/Belgrade |
+| `timezone` | all displayed dates | Europe/Lisbon |
 | `costs.minutes.<kind>` | human minutes charged per kind | prospecting 20 (+3 per matched prospect), cfp 120, hiring 15, request 10 |
 | `budgets.hourly_rate_usd` | what a minute of your time is worth | 60 |
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |
@@ -1093,7 +1105,7 @@ ninshubur look acme-jobs --stream   # every event as a JSON line, page text incl
 
 A look goes through the same fetcher as the daemon: every policy gate, robots.txt, every transport and byte check, then the adapter's parse, the declared fields and the content checks. It sends no conditional request (no `If-None-Match`), so there is always a page to show. It stores nothing: no item, no suggestion, no fetch state, no robots answer; it opens the database read-only. Its one write to the data is a line in `logs/fetch.jsonl` marked `"look": true` (besides booking its request in the shared clock, `explorer/pace.db`, as every fetch does: see [guardrails G44](guardrails.md#processes-on-one-data-folder)), and that line is how it is counted: in the day's byte budget, and against its own limit of one look per source per 10 minutes. That line is written however the look ends: a look refused by robots.txt or a policy gate, one that fails, and one stopped at the page's 60-second limit each leave their one line (with the bytes received so far), so the same host is not asked again before the 10 minutes are up. A refusal before the look starts (a source not admitted, paused, quarantined, past its review or looked at in the last 10 minutes) writes nothing. A source that is not in `config.yaml`, paused, quarantined (or otherwise not fetchable), past its trust review, looked at in the last 10 minutes, or refused by robots.txt or a policy gate is refused, and the refusal is printed as a step; the command exits 2. A fetch that fails or is flagged exits 1. `event_sites` takes its hosts from other sources' data, so it has no single page to look at: `ninshubur lookup EVENT` crawls one event's pages instead.
 
-**The daemon's live socket.** While `ninshubur daemon` runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder. The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once: a fifth takes the place of the one connected longest, which gets one `{"step": "closed"}` line saying so and is closed (the page's server also lets go of its place the moment the page closes its stream), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
+**The daemon's live socket.** While the daemon (`ninshubur run --daemon`) runs, it serves the same events on a Unix socket, `run/live.sock` in the data folder. The socket is mode 0600 inside a 0700 folder, so only your own user can connect, and it is removed when the daemon exits. At most 4 viewers connect at once: a fifth takes the place of the one connected longest, which gets one `{"step": "closed"}` line saying so and is closed (the page's server also lets go of its place the moment the page closes its stream), and a viewer that stops reading is dropped rather than waited for, so a stuck viewer never slows a crawl. While someone watches, the socket also carries the page text the crawler saw, after the transport and byte checks pass: `{"step": "page", "kind": "json"|"html-text", "text": ..., "truncated": ...}`. JSON is sent as its text; HTML as the parser's text tree, one line per element, with a link's target written after it as plain text. Scripts, styles, frames and attributes never enter that tree. The text is cut at 256 KB and marked `truncated`. To watch from a terminal: `socat - UNIX-CONNECT:$HOME/.ninshubur/run/live.sock` (or the data folder you use).
 
 **Why page text never touches disk.** Ninshubur never stores a raw body, with one named exception, `gold build` (section 8g): items keep only declared fields, and the logs keep URLs, sizes and verdicts. The page text on the stream exists only in memory and on the socket (or on the stdout of `look --stream`); nothing writes it to a file, the database or a log. Tests put a marker string in a fixture page, watch it reach the viewer, then search every file in the data folder, the database included, and find it nowhere.
 
@@ -1135,7 +1147,7 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 It also stores today's row in `score/daily.jsonl` (counts only, no URL); running it again the same day replaces that row, so there is one row a day. `--no-store` prints without writing. Past days are computed from the data again each time; only the URLs waiting, which no table can look back at, come from the row stored that day, and show `n/a` where there is none.
 
-**`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`; a gate's refusal keeps its own code, as `refused:<code>`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests (explorer or daemon) that brought no page, plus runs lost before any request times 10 (the pages a timer run may read; an upper bound), plus URLs dropped for good when a site was stopped for that cause. A run whose requests all failed is counted once, through its requests, and its line says so. URLs dropped by an environment stop go back to the queue when the site reopens, so they are shown but not counted in the cost. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data. The soft-404 probes are printed under it as a note that costs no pages, and so are the requests made while this machine was offline, when there are any.
+**`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`; a gate's refusal keeps its own code, as `refused:<code>`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests (explorer or daemon) that brought no page, plus runs lost before any request times 20 (the pages a timer run may read; an upper bound), plus URLs dropped for good when a site was stopped for that cause. A run whose requests all failed is counted once, through its requests, and its line says so. URLs dropped by an environment stop go back to the queue when the site reopens, so they are shown but not counted in the cost. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data. The soft-404 probes are printed under it as a note that costs no pages, and so are the requests made while this machine was offline, when there are any.
 
 A day's uptime counts from the last beat before that day: the cycles missed between it and the day's first beat are lost on that day, unless they make a pause, and a day with no beat after an earlier one is all lost cycles. A day before the first heartbeat has no uptime, and a day the heartbeats began on counts from its first beat and says so.
 
@@ -1143,8 +1155,8 @@ What the score does not show: it counts this installation only, the daemon's req
 
 ## 8d. Prompts and results from the page
 
-The page has five tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
-`#prompts`, `#results` and `#performance` (section 8f). Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
+The page has six tabs, picked at the top or by the address: `#overview` (the default, section 8b), `#crawler` (section 8c),
+`#prompts`, `#results`, `#orders` (the orders of `ninshubur order`, section 6g) and `#performance` (section 8f). Prompts edits a profile's question, tries the edit on companies you already decided and shows the guardrail keys
 read-only; Results lists every company once with its grade and evidence, lets you accept or dismiss, and carries the source
 scorecards. Both draw from the routes below, which also work on their own. Every route needs the page's token and its own
 `Origin`, answers 421 to another `Host`, and every write shows a preview that writes nothing before it takes effect.
@@ -1273,7 +1285,8 @@ exports are.
 
 - **Money:** nothing by default. The cloud model, Apollo credits and other paid parts are off,
   each behind its own switch and daily cap, and every spend is written to `ninshubur budget`.
-- **Machine:** a run takes well under a second and about 40 MB of memory; the database grows by
+- **Machine:** a run with nothing due takes about a second, one that fetches as long as the sites and the pause between requests
+  need (section 2); about 40 MB of memory; the database grows by
   a few MB per month. Bandwidth is a few MB per day.
 - **Your time:** the real cost. A first pass over a day's queue is 15 to 20 minutes;
   `suggest --plan` fits it to the time you have. Each source needs a few minutes of re-review every

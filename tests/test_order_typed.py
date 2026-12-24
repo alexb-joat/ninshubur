@@ -154,6 +154,8 @@ def test_several_values_keep_the_record_when_the_field_is_optional_and_refuse_it
     rec = {"name": "Tide talk", "one": TWO[kind]}
     writer, [line] = hand_off(home, Log(), rec, with_field(kind))
     assert (writer.written, writer.refused, line["fields"]) == (1, 0, {"name": "Tide talk"})
+    if kind == "money":   # an order can't require a money field (tests/test_money.py), so there is nothing to refuse
+        return
     writer, lines = hand_off(home, Log(), rec, with_field(kind, required=True))
     assert (writer.written, writer.refused, len(lines)) == (0, 1, 1)      # the one line is the optional field's, above
     assert writer.reasons == {"missing_required_field": 1}

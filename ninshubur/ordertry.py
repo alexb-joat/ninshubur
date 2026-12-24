@@ -57,9 +57,15 @@ VALUE_SHOWN = 120             # characters of a listed value (a link is kept who
 LINK_LEN = 2048
 PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")   # ``orders.PATH_PART``, which the sandbox can't import (the same test)
 NOT_LISTED = frozenset({"@type", "@context", "@graph"})
-# Properties schema.org gives for a person or their contact details: their plain texts are not listed, as an order reads no person fields.
-PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "director", "editor", "email", "employee",
-                      "faxNumber", "founder", "illustrator", "instructor", "member", "organizer", "performer", "reviewedBy", "telephone", "translator"})
+# Properties schema.org gives for a person in a role: their plain texts are not listed, as an order reads no person fields, and an object
+# inside one is entered only when the page gives it a type (an organization that organizes; a Person is never entered).
+PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "director", "editor", "employee",
+                      "founder", "illustrator", "instructor", "member", "organizer", "performer", "reviewedBy", "translator"})
+# Parts of a person's name and contact details, on whatever object a page puts them: never listed or entered.
+NAME_PARTS = ("givenname", "familyname", "additionalname", "middlename", "firstname", "lastname", "surname", "honorificprefix",
+              "honorificsuffix")
+CONTACT_WORDS = frozenset({"contact", "contacts", "email", "emails", "mail", "phone", "phones", "telephone", "fax"})
+CONTACT_NAMES = frozenset({"contactpoint", "contactpoints", "faxnumber", "mobile", "mobilenumber", "mobilephone", "phonenumber", "tel"})
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
 INSIDE = "/opt/ninshubur"     # where the sandbox mounts the package (``sandbox.INSIDE``)
 BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
@@ -98,6 +104,13 @@ def seen_types(body: bytes, content_type: str) -> dict[str, int]:
     return out
 
 
+def _private(name: str) -> bool:
+    """A part of a person's name or a contact detail, by the words of its property: ``givenName``, ``e-mail``, ``sales_phone``."""
+    words = [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name)]
+    joined = "".join(words)
+    return joined.endswith(NAME_PARTS) or joined in CONTACT_NAMES or not CONTACT_WORDS.isdisjoint(words)
+
+
 def _paths_of(obj: dict) -> list[tuple[str, ...]]:
     """The paths of one object that may hold a value, the nearest first: a property by its name, one of an object inside it after a dot.
     A list of objects is followed as an order's path is: to the first of them that has the property. Nothing inside a Person is entered."""
@@ -108,12 +121,13 @@ def _paths_of(obj: dict) -> list[tuple[str, ...]]:
         at, cur = queue.pop(0)
         inside = [o for o in (cur[:x.MAPPED_CAPS["scan"]] if isinstance(cur, list) else [cur]) if isinstance(o, dict) and not x._is_person(o)]
         for name in dict.fromkeys(k for o in inside for k in o):
-            if name in NOT_LISTED or not PATH_PART.match(name):
+            if name in NOT_LISTED or not PATH_PART.match(name) or _private(name):
                 continue
             v = next((o[name] for o in inside if o.get(name) is not None), None)
             objects = [o for o in (v if isinstance(v, list) else [v]) if isinstance(o, dict) and "@value" not in o]
-            if objects and len(at) + 1 < MAX_PARTS:
-                queue.append(((*at, name), v))
+            entered = [o for o in objects if "@type" in o] if name in PERSONAL else objects
+            if entered and len(at) + 1 < MAX_PARTS:
+                queue.append(((*at, name), entered if name in PERSONAL else v))
             if not (name in PERSONAL or len(objects) == 1 and not isinstance(v, list)):   # one object is read by a property of its own
                 out.append((*at, name))
     return out
@@ -132,7 +146,7 @@ def seen_paths(body: bytes, content_type: str, base: str, types: list[str]) -> d
     for kind in types:
         want = frozenset({kind})
         objects = [o for b in blobs for o in x._walk(b, ordered=True) if x._types(o) & want]
-        objects = [*objects[:x.MAX_RECORDS], *x._microdata_objects(doc, want)][:x.MAX_RECORDS] if kind != "Person" else []
+        objects = [*objects[:x.MAX_RECORDS], *x._microdata_objects(doc, want)][:x.MAX_RECORDS] if kind not in ("Person", "ContactPoint") else []
         found: dict[tuple[str, ...], list] = {}
         for obj in objects:
             for segs in _paths_of(obj):

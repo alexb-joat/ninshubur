@@ -15,7 +15,7 @@ from ninshubur.explorer.handoff import Writer, check_line
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach.orders import one_page_records, read_fields
 from ninshubur.parse.htmltree import parse_html
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 
 
 def m(amount: str, currency: str) -> dict:
@@ -212,6 +212,7 @@ def test_a_long_text_in_a_money_field_never_costs_the_page_its_answer():
     assert len(text) <= extract.MAPPED_CAPS["value"] and money.read(text)[0] is None
 
 
+@needs_linux
 def test_a_record_with_money_goes_from_the_explorer_s_writer_through_main_s_check(home):
     o = make()
     log = type("Log", (), {"events": [], "write": lambda self, r: self.events.append(r)})()
@@ -262,3 +263,11 @@ def test_a_value_stored_before_its_field_changed_type_is_still_shown():
 def test_an_amount_kept_from_another_page_must_still_be_money():
     assert handoff._still_fits(m("5", "EUR"), {"type": "money"}) and not handoff._still_fits(49.9, {"type": "money"})
     assert not handoff._still_fits(m("5", "EUR"), {"type": "float"})
+
+
+def test_an_order_that_makes_a_money_field_required_is_refused_in_one_line():
+    with pytest.raises(orders.OrderError) as refused:
+        make(fee={"type": "money", "required": True})
+    assert str(refused.value) == ("field fee: a money field can't be required, because one price written two ways would make two rows; "
+                                  "leave required off")
+    assert make(fee={"type": "money", "required": False}).required == ["name"]

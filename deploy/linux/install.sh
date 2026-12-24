@@ -10,13 +10,19 @@ HOME_DIR="${NINSHUBUR_HOME:-$HOME/.ninshubur}"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PY="$ROOT/.venv/bin/python"
 
-if [ "${1:-}" = "--remove" ]; then
-  systemctl --user disable --now ninshubur.service 2>/dev/null || true
-  rm -f "$UNIT"
-  systemctl --user daemon-reload
-  echo "removed $UNIT"
-  exit 0
-fi
+usage="usage: $0 [--remove]   (no argument installs and starts the daemon)"
+[ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
+case "${1:-}" in
+  --remove)
+    systemctl --user disable --now ninshubur.service 2>/dev/null || true
+    rm -f "$UNIT"
+    systemctl --user daemon-reload
+    echo "removed $UNIT"
+    exit 0 ;;
+  -h | --help) echo "$usage"; exit 0 ;;
+  "") ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
 
 [ -x "$PY" ] || { echo "no venv at $ROOT/.venv; create it and pip install -e . first" >&2; exit 1; }
 mkdir -p "$UNIT_DIR" "$HOME_DIR"

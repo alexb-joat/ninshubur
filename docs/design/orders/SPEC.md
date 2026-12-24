@@ -1,6 +1,6 @@
 # Orders: design spec, round 1
 
-Status: decided (Alex, 2 Dec 2026: D1–D4 as recommended, §9). Nothing here is built yet. The mockup board next to this file (`board.png`, made
+Status: decided (Alex, 2 Dec 2026: D1–D4 as recommended, §9). The order file and its commands are built (`ninshubur order --help`). The mockup board next to this file (`board.png`, made
 from `board.html`) uses invented sites and numbers, all on `.example` hosts.
 
 ## 1. What an order is
