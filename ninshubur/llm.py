@@ -380,28 +380,35 @@ class LLMClient:
     async def verify_local(self) -> None:
         """Refuse a 'local' endpoint that is really a router. Checked once per client, and only an answer counts: while
         ``/models`` gets none (no connection, a timeout, 429 or a server error) nothing is sent, because a router that is
-        still starting can't be told from a local model and would take the texts a moment later."""
+        still starting can't be told from a local model and would take the texts a moment later. The same holds for one that
+        refuses the list (401, 403)."""
         if self._local_checked:
             return
         slot = slot_from_config(self.cfg, "local")
         router_url = str(self.cfg.get("llm", "router", "base_url", default="") or "").rstrip("/")
         if router_url and same_address(router_url, slot.base_url):
             raise Refused("local_is_router", "llm.local.base_url is the router's address")
+        key = self._key(slot)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
         for attempt in range(1, MAX_TRIES + 1):
             try:
-                resp = await self._client.get(f"{slot.base_url}/models", timeout=10.0)
+                resp = await self._client.get(f"{slot.base_url}/models", headers=headers, timeout=10.0)
             except httpx.TransportError as e:
                 code = "timeout" if isinstance(e, httpx.TimeoutException) else "transport"
             except httpx.HTTPError:
                 code = "transport"
             else:
-                if resp.status_code != 429 and resp.status_code < 500:
+                if resp.status_code != 429 and (resp.status_code < 500 or resp.status_code == 501):  # 501: it has no list
                     break
                 code = f"http_{resp.status_code}"
             await self._backoff(attempt)
         else:
             self._log(slot, None, None, attempts=MAX_TRIES, error=code)
             raise LLMError(code, "llm.local's /models got no answer, so it is not known to be no router; nothing was sent")
+        if resp.status_code in (401, 403):
+            self._log(slot, None, None, status=resp.status_code, error=f"http_{resp.status_code}")
+            raise LLMError(f"http_{resp.status_code}", "llm.local's /models refused the request, so it is not known to be no "
+                           "router; nothing was sent (a server with a key needs llm.local.api_key_env)", fatal=True)
         try:
             owners = {str(m.get("owned_by", "")).lower() for m in resp.json().get("data", [])} if resp.status_code == 200 else set()
         except (ValueError, AttributeError, TypeError):

@@ -730,3 +730,34 @@ def test_an_account_without_credit_stops_at_once(home):
     with pytest.raises(LLMError) as e:
         run(call(client))
     assert e.value.fatal and e.value.code == "http_402" and len(server.requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_local_address_that_wants_another_key_gets_nothing(home, status):
+    """A router whose list needs a key can't be told from a local model, and its calls would be booked as free."""
+    write_cfg(home)
+
+    class Locked(Server):
+        async def __call__(self, request):
+            return httpx.Response(status) if request.url.path.endswith("/models") else await super().__call__(request)
+
+    server = Locked(ok(model=None))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client, slot="local", person_data=True))
+    assert (e.value.code, e.value.fatal, server.requests) == (f"http_{status}", True, [])
+
+
+def test_the_local_key_goes_with_the_model_list_and_501_means_there_is_none(home):
+    write_cfg(home, local={"api_key_env": "LOCAL_KEY"})
+    asked = []
+
+    class NoList(Server):
+        async def __call__(self, request):
+            if request.url.path.endswith("/models"):
+                asked.append(request.headers.get("Authorization"))
+                return httpx.Response(501)
+            return await super().__call__(request)
+
+    client, _, _ = make(home, NoList(ok(model=None)), env={"LOCAL_KEY": "sk-invented"})
+    assert run(call(client, slot="local")).text == '{"qualified": true}' and asked == ["Bearer sk-invented"]

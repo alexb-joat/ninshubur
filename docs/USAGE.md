@@ -490,7 +490,9 @@ again, nor is one whose answer was `unclear_reply`; `--again` asks anyway. `--li
 **Local means local.** `llm.local.base_url` must not be the router's address, also not under another name of this
 machine (`localhost`, `127.0.0.1`, `::1`). Before the first call Ninshubur asks the local server's `/models`, and
 refuses a server that says it is Trioditis. While that list can't be had (no connection, a timeout, 429 or a server
-error), nothing is sent.
+error), or the server refuses it (401, 403; the key named in `llm.local.api_key_env` is sent with it), nothing is
+sent. These checks don't catch every router: one on this machine that is not Trioditis and lists its models, or has
+no list, is taken as local.
 
 **When the server fails.** A refused request (a wrong key or model, no credit) stops the run at once, and so do five
 companies in a row that get no reply at all.
