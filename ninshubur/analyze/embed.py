@@ -32,10 +32,13 @@ from collections.abc import Awaitable, Callable, Sequence
 
 from ..config import Config
 from ..db import rows, uj
+from ..llm import LLMError
 from ..profiles import Profile
 
 MAX_CHARS = 2000  # about 500 tokens: a title, the attributes and the start of the text
 BATCH = 32
+REFUSED_STATUSES = (400, 413, 500)  # a server's ways to say that a text is too long for it
+PROBE_TEXT = "a short test text"
 ANCHOR_KEY = "embed_anchor:"
 SCALE_KEY = "embed_scale:"
 MIN_SCALE_ITEMS = 50  # fewer stored vectors than this fit no scale
@@ -281,12 +284,34 @@ def _anchor_key(model: str, text: str) -> str:
 async def _embed(embedder: Embedder, texts: list[str], batch: int) -> list[list[float]]:
     out: list[list[float]] = []
     for i in range(0, len(texts), batch):
-        chunk = texts[i:i + batch]
-        vecs = await embedder(chunk)
-        if len(vecs) != len(chunk):
-            raise ValueError(f"the embedder was sent {len(chunk)} texts, {len(vecs)} vectors came back")
-        out.extend(vecs)
+        out.extend(await _ask_batch(embedder, texts[i:i + batch]))
     return out
+
+
+async def _ask_batch(embedder: Embedder, chunk: list[str]) -> list[list[float]]:
+    """One batch's vectors. When the server refuses the batch for what is in it, the texts are asked one at a time and a
+    refused one gets an empty vector, which ``_usable`` drops: one long page must not hold back everything behind it."""
+    try:
+        vecs = await embedder(chunk)
+    except LLMError as e:
+        if e.status not in REFUSED_STATUSES:
+            raise
+        try:
+            await embedder([PROBE_TEXT])  # a server that refuses this too is broken or set up wrong: stop as before
+        except LLMError:
+            raise e from None
+        vecs = []
+        for text in chunk:
+            try:
+                got = await embedder([text])
+            except LLMError as one:
+                if one.status not in REFUSED_STATUSES:
+                    raise
+                got = [[]]
+            vecs.extend(got)
+    if len(vecs) != len(chunk):
+        raise ValueError(f"the embedder was sent {len(chunk)} texts, {len(vecs)} vectors came back")
+    return vecs
 
 
 def _usable(vecs: Sequence[Sequence[float]]) -> list[bool]:
@@ -308,7 +333,8 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
 
     ``limit`` embeds at most that many items, newest first; the rest wait for the next fill. Writes each batch as it
     comes back, so an interrupted run keeps what it finished. A vector that is empty, not finite or of another length than
-    the rest of its reply is not stored (``skipped`` in the counts, only when there are some); a later fill asks again.
+    the rest of its reply is not stored, nor is one for a text the server refuses (``skipped`` in the counts, only when
+    there are some); a later fill asks again.
     ``dry_run`` counts only and fits nothing (no ``scales``)."""
     query, document = prefixes
     items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id DESC")]
