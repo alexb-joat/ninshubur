@@ -364,6 +364,24 @@ def test_two_objects_that_name_one_page_as_theirs_get_no_url_from_it():
     assert mapped(ld_doc({**objs[0], "mainEntityOfPage": True}), BASE, THING) == [{"name": "Tides"}]
 
 
+@pytest.mark.parametrize("kind, title", [("Article", "headline"), ("JobPosting", "title"), ("Dataset", "name")])
+def test_two_different_records_never_share_a_page_whatever_names_them(kind, title):
+    how = {"structured": {"types": [kind], "map": {"title": title, "by": "publisher.name", "url": "url"}}}
+    page = "https://shelf.example/listing"
+    objs = [{"@type": kind, title: t, "mainEntityOfPage": page} for t in ("Tides", "Winds")]
+    assert mapped(ld_doc(objs), BASE, how) == [{"title": "Tides"}, {"title": "Winds"}]
+    same = [{"@type": kind, title: "Open day", "publisher": {"name": n}, "mainEntityOfPage": page} for n in ("Quay", "Mill")]
+    assert mapped(ld_doc(same), BASE, how) == [{"title": "Open day", "by": "Quay"}, {"title": "Open day", "by": "Mill"}]
+    assert mapped(ld_doc(objs[0]), BASE, how) == [{"title": "Tides", "url": page}]   # alone, it has the page it names
+
+
+def test_one_thing_told_twice_still_has_the_page_it_names():
+    once = {"@type": "Dataset", "name": "Tides", "mainEntityOfPage": "https://shelf.example/tides"}
+    for again in (once, {**once, "description": "Hourly"}):
+        got = mapped(ld_doc([once, again]), BASE, THING)
+        assert got and all(r["url"] == "https://shelf.example/tides" for r in got), got
+
+
 def test_an_object_without_a_url_that_the_page_is_headed_with_has_the_pages_address():
     item = '<main itemscope itemtype="https://schema.org/Dataset"><h1 itemprop="name">Tide &amp; wind <em>tables</em></h1></main>'
     assert mapped(parse_html(item), BASE, THING) == [{"name": "Tide & wind tables", "url": BASE}]

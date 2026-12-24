@@ -578,6 +578,16 @@ def _page_of(obj: dict, base: str, heading: str) -> str:
     return _link(base, base) or "" if name and unescape(name).casefold() == heading else ""
 
 
+def _one_thing(told: list[tuple[dict, str]]) -> bool:
+    """Whether records, each with its name, tell of one thing: there is one, or all have the same name and no field two of them have
+    differs. Without a name nothing says two are one (an article has a ``headline``, a job posting a ``title``), so they are two."""
+    if len(told) == 1:
+        return True
+    seen: dict = {}
+    return len({name for _, name in told}) == 1 and bool(told[0][1]) and all(
+        seen.setdefault(key, value) == value for rec, _ in told for key, value in rec.items())
+
+
 def _heading(doc: Doc) -> str:
     """The text of the page's one visible ``h1``, small letters; "" when it has none or several."""
     found = [n for n in doc.find_all("h1") if not _hidden(n)][:2]
@@ -629,12 +639,14 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
                 return
 
     all_taken()
-    named: dict[str, set[str]] = {}
-    for _, page, name in out:
-        named.setdefault(page, set()).add(name)
-    for rec, page, _ in out:
-        if page and len(named[page]) == 1:   # two things can't both be the main thing of one page: neither gets its address
-            rec.update({n: page for n in addresses if n not in rec})
+    claims: dict[str, list[tuple[dict, str]]] = {}
+    for rec, page, name in out:
+        if page:
+            claims.setdefault(page, []).append((rec, name))
+    for page, told in claims.items():
+        if _one_thing(told):   # two things can't both be the main thing of one page: neither gets its address
+            for rec, _ in told:
+                rec.update({n: page for n in addresses if n not in rec})
     return [rec for rec, _, _ in out]
 
 
