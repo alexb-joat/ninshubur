@@ -638,7 +638,8 @@ def _value(text: str) -> Any:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
+    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key.
+    The id and the
     state are not editable. Raises OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")

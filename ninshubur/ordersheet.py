@@ -10,7 +10,8 @@ empty cell the page has a value for.
 
 The draw is by the seed alone (a hash, as in ``labelsheet``), each site giving its share, so nobody picks the good rows. An answer that
 can't be read is named with its row and nothing is counted: no answer is guessed. The sheet leaves out what the table leaves out (records
-a detector flagged, rows with a word of the order's ``leave_out``, whose number is printed) and goes through the exports' formula guard. Neither command fetches anything or writes to the database."""
+a detector flagged, rows with a word of the order's ``leave_out``, whose number is printed) and goes through the exports' formula guard.
+Neither command fetches anything or writes to the database."""
 from __future__ import annotations
 
 import csv

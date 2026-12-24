@@ -84,7 +84,8 @@ def test_an_odd_word_is_refused_with_a_plain_line(leave_out, said):
     ("sold", "Sold"), ("sold", "SOLD - Fjordvan 300"), ("sold", "This one is sold."), ("sold out", "Sold-out"), ("Sold", ["blue", "sold"]),
     ("reserve", "Réservé"), ("réservé", "RESERVE"), ("vendu", "déjà vendu"), ("satildi", "SATILDI"), ("satıldı", "SATILDI"), ("verkauft", "VERKAUFT!"),
     ("продан", "ПРОДАН вчера"), ("πωληθηκε", "Πωλήθηκε"), ("बिक गया", "यह बिक गया है"), ("مباع", "مُباع"), ("已售", "此车已售出"), ("売約済み", "【売約済み】"),
-    ("ขายแล้ว", "รถขายแล้วค่ะ"), ("판매완료", "판매완료 (어제)"), ("トラック", "中古トラックです"), ("not for sale", "Not for sale"), ("sold", "not reserved, sold"),
+    ("ขายแล้ว", "รถขายแล้วค่ะ"), ("판매완료", "판매완료 (어제)"), ("トラック", "中古トラックです"),
+    ("not for sale", "Not for sale"), ("sold", "not reserved, sold"),
     ("sold", "Lot no 12 sold"), ("sold", "sold separately"),
 ])
 def test_a_whole_word_or_phrase_is_found_whatever_its_capitals_and_accents(word, cell):
@@ -279,7 +280,8 @@ def test_the_command_says_when_an_order_has_no_words(lot, home, capsys):
     ("sold", "not sold or reserved"), ("reserved", "not sold or reserved"), ("reserved", "Not sold/reserved"), ("reserved", "not yet sold / reserved"),
     ("sold", "neither sold nor reserved"), ("reserved", "neither sold nor reserved"), ("sold", "not on hold or sold"),
     ("reserviert", "nicht verkauft oder reserviert"), ("reservierung", "keine Reservierung"), ("anzahlung", "ohne Anzahlung"),
-    ("prescription", "without prescription"), ("sold", "Sold: No"), ("sold", "Sold? no"), ("reserved", "Reserved: no, call us"), ("sold", "Sold : no\nPrice: 5"),
+    ("prescription", "without prescription"), ("sold", "Sold: No"), ("sold", "Sold? no"), ("reserved", "Reserved: no, call us"),
+    ("sold", "Sold : no\nPrice: 5"),
     ("verkauft", "Verkauft: nein"), ("sold out", "Sold out: no - 3 left"), ("продано", "Продано: нет"),
     ("myyty", "ei myyty"), ("vandut", "nu vândut"), ("bán", "chưa bán"), ("bán", "không bán"),
 ])
@@ -288,7 +290,8 @@ def test_a_row_that_says_no_in_another_way_stays(word, cell):
 
 
 @pytest.mark.parametrize("word, cell", [
-    ("sold", "No. 5 sold"), ("sold", "No 5 sold"), ("sold", "No. 5 or 6 sold"), ("sold", "no 5 or sold"), ("sold", "Lot no. 7/sold"), ("sold", "no reserve, sold"),
+    ("sold", "No. 5 sold"), ("sold", "No 5 sold"), ("sold", "No. 5 or 6 sold"), ("sold", "no 5 or sold"), ("sold", "Lot no. 7/sold"),
+    ("sold", "no reserve, sold"),
     ("sold", "Sold: no reserve"), ("sold", "Sold: No. 5"), ("sold", "Sold: Nº 5"), ("sold", "Sold: no-reserve auction"), ("sold", "Sold: yes"),
     ("sold", "Sold. No returns"), ("sold", "sold, no longer available"), ("sold", "not new. Sold"), ("sold", "not new, sold"), ("sold", "reserved or sold"),
     ("sold", "not reserved: sold"), ("sold", "Not in the red box by the old gate or sold"), ("reserved", "sold/reserved"), ("sold", "longer sold"),
