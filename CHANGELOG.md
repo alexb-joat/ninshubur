@@ -30,7 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
-- A router can no longer pass for your local model. Its address written as `localhost` on one side and `127.0.0.1` on the other is now refused, and while the local server can't list its models (it is down or still starting) nothing is sent to it; before, the check was taken as passed.
+- A router can no longer pass for your local model. Its address written as `localhost` on one side and as this machine's number on the other is now refused, and while the local server can't list its models (it is down or still starting) nothing is sent to it; before, the check was taken as passed.
 - A model server that was down no longer turns good answers into the model's mistakes: asking again during the outage hid them from `evaluate`, `qualify --show` and the results. A row that never got a reply is counted as not answered.
 - One page too long for the embedding model no longer stops all embedding: its batch was refused on every run, so nothing behind it got a vector. The refused text is left out and counted, and the rest are embedded.
 - An answer with words around it no longer counts: a model that declined an instruction planted in a page, and quoted it, was recorded as having obeyed it. It is asked once more, and if the words stay the company is recorded as failed with `unclear_reply`.
