@@ -488,3 +488,43 @@ def test_a_long_list_of_stopped_sources_is_cut_with_the_command_that_shows_the_r
     set_due(env, NOW + H, health="quarantined")
     text = health.check(home, NOW).why[0].text
     assert "25 sources" in text and "s19 and 5 more (`ninshubur status`" in text and "s20" not in text
+
+
+# -- a healthy source is not overdue -----------------------------------------------------------------------------------
+def test_a_source_just_admitted_is_overdue_only_when_it_could_have_run_for_two_intervals(home):
+    env = source_env(home)
+    set_due(env, 0)
+    env.conn.execute("UPDATE admissions SET admitted_at=?", (NOW - H,))
+    env.conn.commit()
+    assert health.check(home, NOW).state == "ok"
+    h = health.check(home, NOW + 2.5 * interval(env))
+    assert (codes(h), h.since) == (["source_overdue"], NOW - H)
+
+
+def test_a_source_started_again_is_overdue_only_from_then_on(home):
+    env = source_env(home)
+    for stop, start in ((lambda: env.ingestor.set_enabled("confs", False, "x"), lambda: env.ingestor.set_enabled("confs", True, "x")),
+                        (lambda: env.ingestor.set_health("confs", "quarantined", "x"), lambda: env.ingestor.clear("confs")),
+                        (lambda: env.ingestor.review_lapsed("confs"), lambda: env.scheduler.sync_sources())):
+        due = env.clock.now() + H
+        set_due(env, due)
+        stop()
+        env.clock.advance(30 * 24 * H)
+        start()
+        now = env.clock.now()
+        assert env.source("confs")["next_due_at"] == due  # never booked sooner or later for it
+        assert health.check(home, now).state == "ok"
+        env.scheduler.sync_sources()  # the daemon's tick writes the row every time: that is not a run
+        assert codes(health.check(home, now + 2.5 * interval(env))) == ["source_overdue"]
+
+
+def test_a_page_source_that_no_run_asks_is_never_overdue(home):
+    from ninshubur.adapters.base import get_adapter
+    env = source_env(home)
+    assert get_adapter("page_arxiv").spec.on_demand
+    set_due(env, NOW - 100 * interval(env))
+    assert codes(health.check(home, NOW)) == ["source_overdue"]
+    set_due(env, NOW - 100 * interval(env), adapter="page_arxiv")
+    assert health.check(home, NOW).state == "ok"
+    set_due(env, NOW - 100 * interval(env), adapter="gone_from_this_version")
+    assert codes(health.check(home, NOW)) == ["source_overdue"]

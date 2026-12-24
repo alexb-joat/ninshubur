@@ -10,7 +10,9 @@ Nine rules, each a short code, one plain sentence and a start time:
 ``source_failing``  an enabled source gave no good answer in three runs in a row over an awake day or more, or in
                     two over a week or more (``FAILING_AFTER``): ``degraded``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
-``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
+``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``. The time counts from
+                    when it could first run, if that is later than its due time: its admission, or the end of a pause or
+                    a stop. A source that no run asks (a page source of ``gold build``) is never overdue.
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
                     five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
@@ -227,20 +229,44 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
     if conn is None:
         return None
     try:
-        found = conn.execute("""SELECT s.name, s.next_due_at, s.interval_s, s.base_interval_s FROM sources s
-                                WHERE s.enabled=1 AND s.health IN ('ok','suspect')
-                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
-                                ORDER BY s.next_due_at""").fetchall()
+        found = conn.execute("""SELECT s.name, s.adapter, s.next_due_at, s.interval_s, s.base_interval_s, s.state,
+                                       MAX(a.admitted_at) AS admitted_at
+                                FROM sources s JOIN admissions a ON a.source = s.name
+                                WHERE s.enabled=1 AND s.health IN ('ok','suspect') GROUP BY s.name""").fetchall()
     finally:
         conn.close()
-    late = [r for r in found if heartbeat.awake_s(excused, r["next_due_at"], now)
-            > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))]
+    late = []
+    for r in found:
+        since = _could_run_since(r)
+        if (heartbeat.awake_s(excused, since, now) > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))
+                and not _on_demand(r["adapter"])):
+            late.append((since, r["name"]))
     if not late:
         return None
-    first = late[0]
+    since, first = min(late)
     more = f" and {len(late) - 1} more" if len(late) > 1 else ""
-    return Reason("source_overdue", f"Source {_name(first['name'])}{more} is overdue by more than "
-                                    f"{OVERDUE_INTERVALS} intervals.", float(first["next_due_at"]), "degraded")
+    return Reason("source_overdue", f"Source {_name(first)}{more} is overdue by more than "
+                                    f"{OVERDUE_INTERVALS} intervals.", since, "degraded")
+
+
+def _could_run_since(r: sqlite3.Row) -> float:
+    """The latest of a source's due time, its admission and the moment it was started again. Not ``updated_at``: the daemon
+    writes that on every tick, so a source it never gets to would never be late."""
+    from .ingest import RESUMED  # lazy, so health stays light
+    try:
+        resumed = json.loads(r["state"] or "{}").get(RESUMED)
+    except (ValueError, AttributeError):
+        resumed = None
+    return max(float(r["next_due_at"]), float(r["admitted_at"]), float(resumed) if type(resumed) in (int, float) else 0.0)
+
+
+def _on_demand(adapter: str) -> bool:
+    """Whether only a command asks this adapter's sources. One this version doesn't have is not: ``source_failed`` names it."""
+    from .adapters.base import get_adapter  # lazy, so health stays light
+    try:
+        return bool(get_adapter(adapter).spec.on_demand)
+    except KeyError:
+        return False
 
 
 def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:

@@ -30,6 +30,7 @@ from .logs import JsonlLog
 from .policy import Policy
 
 REVIEW_LAPSED = "trust review overdue (H8)"  # how the reason of ``review_overdue`` begins; the health it had follows
+RESUMED = "resumed_at"  # the key in a source's ``state`` that says when it was last started again
 INTEGRITY_CODES = frozenset({"cert_error", "off_host_redirect", "content_type_mismatch", "body_too_large",
                              "decompression_bomb", "invalid_utf8"})
 
@@ -112,6 +113,15 @@ class Ingestor:
             self.policy_log.write({"event": "health", "source": name, "from": row["health"], "to": health, "reason": reason})
         self.conn.execute("UPDATE sources SET health=?, health_reason=?, updated_at=? WHERE name=?",
                           (health, reason, self.now(), name))
+        if health in ("ok", "suspect") and row["health"] not in ("ok", "suspect"):
+            self._note_resumed(name)
+
+    def _note_resumed(self, name: str) -> None:
+        """When a source that was stopped or paused may fetch again. Its due time can lie far back and is left alone;
+        ``health`` counts its lateness from here."""
+        state = uj(self.source(name)["state"])
+        state[RESUMED] = self.now()
+        self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
 
     def review_lapsed(self, name: str) -> None:
         """Stop a source whose trust review is overdue. The reason keeps the health it had, for ``_review_renewed``."""
@@ -145,6 +155,8 @@ class Ingestor:
         if bool(row["enabled"]) != enabled:
             self.policy_log.write({"event": "enabled" if enabled else "paused", "source": name, "reason": reason})
         self.conn.execute("UPDATE sources SET enabled=?, updated_at=? WHERE name=?", (int(enabled), self.now(), name))
+        if enabled and not row["enabled"]:
+            self._note_resumed(name)
         if enabled and row["health"] == "disabled":  # removed from config earlier, or paused by a version that used health
             self.set_health(name, "ok", reason)
 
@@ -494,7 +506,7 @@ class Ingestor:
         self.conn.execute("DELETE FROM taint_events WHERE source=?", (name,))
         self.set_health(name, "ok", "cleared by review")
         self.conn.execute("UPDATE items SET held=0 WHERE source=? AND tainted=0", (name,))
-        self._forget_addresses(row)
+        self._forget_addresses(self.source(name))
         self.policy_log.write({"event": "review_clear", "source": name, "reputation": new})
         return self.source(name)
 
