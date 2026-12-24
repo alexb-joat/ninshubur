@@ -6,9 +6,14 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import shutil
 import sqlite3
+from types import SimpleNamespace
 
-from ninshubur import heartbeat, schedule
+import pytest
+
+from ninshubur import health, heartbeat, schedule
+from ninshubur.__main__ import main
 from tests.conftest import DEFAULT_SOURCES, SAMPLE_ROUTES, Env, write_config
 
 TICK = 30.0
@@ -137,3 +142,53 @@ def test_another_error_in_the_tick_s_first_write_is_no_excuse(home, monkeypatch)
     monkeypatch.setattr(env.scheduler, "sync_sources", locked)
     ticks(env, 3, monkeypatch)
     assert whys(home) == ["tick_error:operationalerror"] * 3 and "WATCHDOG=1" not in pings
+
+
+# -- health says it: the daemon can't, its heartbeats need the same disk --------------------------------------------------
+def free(monkeypatch, n, total=10**9) -> None:
+    """The data folder's disk has ``n`` bytes left (an injected answer; a really full disk was tried by hand)."""
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(total=total, used=total - n, free=n))
+
+
+def test_health_names_a_full_disk_at_once_and_writes_nothing(home, monkeypatch, capsys):
+    env = daemon_env(home)
+    env.run_once()
+    before = {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in home.rglob("*") if not p.name.endswith("-shm")}
+    for n in (0, 160 * 1024):  # with 160 KiB the first crawl already failed on a real disk
+        free(monkeypatch, n)
+        h = health.read(home, env.clock.now())
+        assert (h.state, [r.code for r in h.why]) == ("degraded", ["cannot_store"]) and "can't be stored" in h.why[0].text
+    assert main(["health"]) == 1 and "cannot_store" in capsys.readouterr().out
+    assert {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in home.rglob("*") if not p.name.endswith("-shm")} == before
+
+
+def test_the_room_a_tick_needs_grows_with_the_sources_and_a_small_disk_with_it_is_fine(home, monkeypatch):
+    env = daemon_env(home)
+    need = health.TICK_CRAWL_BYTES + health.WAL_FRAME_BYTES
+    free(monkeypatch, need, total=3 * 2**20)
+    assert health.check(home, env.clock.now()).state == "ok"
+    free(monkeypatch, need - 1, total=3 * 2**20)
+    assert [r.code for r in health.check(home, env.clock.now()).why] == ["cannot_store"]
+
+
+def test_a_disk_whose_free_space_can_t_be_read_raises_no_alarm(home, monkeypatch, tmp_path):
+    def unreadable(path):
+        raise OSError(errno.EIO, "x")
+
+    monkeypatch.setattr(shutil, "disk_usage", unreadable)
+    assert health.check(home, 0).state == "ok"
+    free(monkeypatch, 0, total=0)  # some network and virtual disks answer nought to everything
+    assert health.check(home, 0).state == "ok"
+    free(monkeypatch, 0)
+    assert health.check(tmp_path / "not there", 0).state == "ok"
+
+
+@pytest.mark.parametrize("daemon", [False, True])
+def test_a_folder_that_can_t_be_written_to_is_a_fault_only_where_a_daemon_works_in_it(home, monkeypatch, daemon):
+    """A copy on a read-only disk (which has no free space either) is only being looked at."""
+    env = daemon_env(home)
+    free(monkeypatch, 0)
+    monkeypatch.setattr(health.os, "access", lambda path, mode: False)
+    monkeypatch.setattr("ninshubur.live._answers", lambda path: daemon)
+    h = health.check(home, env.clock.now())
+    assert [r.code for r in h.why] == (["cannot_store"] if daemon else [])

@@ -2,9 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Nine rules, each a short code, one plain sentence and a start time:
+Ten rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
+``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
+                    daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
+                    disk can leave no word of it.
 ``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
                     tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
@@ -32,7 +35,9 @@ and the heartbeat folder. Nothing is written. A row's text holds no page text an
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sqlite3
 from dataclasses import dataclass, field
 from functools import partial
@@ -40,7 +45,7 @@ from pathlib import Path
 
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
-from .db import connect_readonly
+from .db import connect_readonly, db_path
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
@@ -48,6 +53,13 @@ UNREAD_AFTER_S = 15 * 60
 OVERDUE_INTERVALS = 2
 FAILING_AFTER = ((3, 86400), (2, 7 * 86400))  # (failed runs in a row, awake seconds since the first): either will do; a
 # source that is asked once a week backs off to a month, so its third failure would come too late
+# What one tick of the daemon writes, so what must be free. Each tick writes every source's row, and SQLite appends a changed
+# page to the write-ahead log as one frame: the page (4096) and its header (24). A tick that reads a source adds its fetch log,
+# items and dates: measured on the sample conference source (3 items, first read) 206,000 bytes of log and a new 12,288-byte
+# pace.db. The daemon's lines (heartbeats, logs) stay in the rest. A larger page needs more; a write that fails leaves the log
+# grown to the disk's last block, so a disk that was too small for one is below this limit from then on.
+WAL_FRAME_BYTES = 4096 + 24
+TICK_CRAWL_BYTES = 206_000 + 12_288
 MAX_NAMED = 20  # sources one line names; `ninshubur status` lists them all
 MAX_WHY = 5
 STATES = ("ok", "degraded", "stopped")
@@ -100,7 +112,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
+        for rule in (_cannot_store, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
@@ -199,6 +211,40 @@ def _main_conn(home: Path) -> sqlite3.Connection | None:
         return connect_readonly(home)
     except (FileNotFoundError, sqlite3.Error):
         return None
+
+
+def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """No room for the daemon's next tick, or a folder it can't write to. Asks the system and writes nothing."""
+    if not home.is_dir():
+        return None
+    if not all(os.access(p, os.W_OK) for p in (home, db_path(home)) if p.exists()):
+        from .live import _answers, socket_path, supported
+        # A copy on a read-only disk, or another user's folder, is only being looked at; a daemon that answers here is stuck.
+        if not (supported() and _answers(socket_path(home))):
+            return None
+        return Reason("cannot_store", "The daemon can't write to the data folder (its rights changed, or its disk turned read-only), so "
+                                      "nothing new is stored. Make it writable again.", now, "degraded")
+    disk = shutil.disk_usage(home)
+    if not disk.total:  # a disk that doesn't tell its size
+        return None
+    need = TICK_CRAWL_BYTES + WAL_FRAME_BYTES * _source_rows(home)
+    if disk.free >= need:
+        return None
+    return Reason("cannot_store", f"The disk of the data folder is full: {disk.free // 1024} KB free, and one tick of the daemon can write "
+                                  f"{need // 1024} KB. What a site answers can't be stored, so the daemon waits longer and longer "
+                                  "before it asks again. Free some space, and it goes on by itself.", now, "degraded")
+
+
+def _source_rows(home: Path) -> int:
+    conn = None
+    try:
+        conn = _main_conn(home)
+        return int(conn.execute("SELECT COUNT(*) FROM sources").fetchone()[0]) if conn else 0
+    except sqlite3.Error:  # a full disk can keep SQLite from opening it too
+        return 0
+    finally:
+        if conn:
+            conn.close()
 
 
 def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
