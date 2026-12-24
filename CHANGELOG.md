@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The page no longer says "crawler not running" while a crawl takes longer than 90 seconds: the file the page reads is now also written during a crawl.
 - A daemon or explorer that has been dead for longer than the window of `ninshubur uptime` is no longer said to have "no heartbeat yet", nor left out: its cycles in the window are lost, and the line says since when it is silent. One that was dead as the window opened and came back later is counted from the window's start, no longer from its return. Where nothing at all was written, the report says that a sleeping machine would look the same.
 - One explorer run that found no network no longer excuses a dead daemon for the hour before it, in `uptime`, `score` and `health`. It excuses the explorer only, and never a time the daemon was online; runs that said offline while the daemon was online are named.
 - An explorer that has read its sites' pages for the day, or whose only order is paused, is no longer called broken. `ninshubur uptime` and `score` counted each such run as lost and `ninshubur health` said `degraded` after three hours, so anybody with one or two new sites met it on the first day (1 of 13 cycles where 1 of 1 is right). A URL offered a minute ago no longer counts as having waited since the last page. Runs recorded by older versions stay counted as lost, because their heartbeats can't say which of the two it was; `uptime` now says how many there are.

@@ -223,3 +223,30 @@ def test_the_score_does_not_excuse_a_dead_daemon_by_an_offline_run_either(home):
     daemon(home, MID + 2 * H, MID + 3 * H, step=300.0)
     up = score.summary(home, MID + 3 * H, 1)["uptime"]
     assert up["daemon"]["lost"] == 12 and up["explorer"]["lost"] == 0
+
+
+# -- finding 6: a long crawl is a running crawler --------------------------------------------------------------------------------
+def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
+    import asyncio
+
+    from ninshubur import webscreen, webstate
+    from tests.test_heartbeat import _daemon_env, _StandInClock
+    env = _daemon_env(home)
+    clock, seen = _StandInClock(monkeypatch), []
+    env.scheduler.now = clock.now
+
+    async def run_once(**_):
+        for _i in range(16):
+            await asyncio.sleep(10)
+            seen.append((webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now())["state"],
+                         webscreen._daemon_alive(home, clock.now())))
+        return []
+
+    async def go():
+        stop = asyncio.Event()
+        env.scheduler.run_once = run_once
+        env.scheduler.after_tick = stop.set
+        await env.scheduler.daemon(stop=stop, tick_s=TICK)
+    clock.run(go())
+    assert seen == [("on", True)] * 16
+    assert webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now() + 200)["state"] == "off"   # and dead is dead
