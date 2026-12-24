@@ -384,6 +384,30 @@ def test_an_entry_whose_long_id_hides_a_text_direction_character_is_not_stored(h
     assert [(r["detector_codes"], r["action"]) for r in q] == [("hidden_unicode", "dropped_item")]
 
 
+def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_the_ids_changed(home, monkeypatch):
+    """What CHANGELOG.md tells the reader: these ids are written another way since the version that keeps them whole, and the
+    record stored under the old one stays. Every other post keeps its one record."""
+    from ninshubur.adapters import feed
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;"}
+    body = "<rss version='2.0'><channel>" + "".join(
+        f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
+        for i, (t, g) in enumerate(guids.items())) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    stored = []
+    for reader, ids in (("before", lambda posts: posts), ("after", feed.whole_ids), ("later", feed.whole_ids)):
+        monkeypatch.setattr(feed, "whole_ids", ids)
+        env.scheduler.readers["feed"] = reader  # other reading code: the unchanged feed is read again
+        env.run_once()
+        env.clock.advance(2 * 86400)
+        n = {r["title"]: r["n"] for r in rows(env.conn, "SELECT title, COUNT(*) AS n FROM items GROUP BY title")}
+        stored.append({t: n[t] for t in guids})
+    once = dict.fromkeys(guids, 1)
+    assert stored == [once, {**once, "Long": 2, "Tag-shaped": 2}, {**once, "Long": 2, "Tag-shaped": 2}]
+
+
 def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch):
     """The command docs/USAGE.md shows: the probe fetches the listed feed through the one gate, then the source is written."""
     import yaml
