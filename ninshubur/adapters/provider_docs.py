@@ -203,7 +203,7 @@ def parse_anthropic_overview(md: str) -> list[dict]:
     for name in re.findall(r"\[([^\]]+)\]\([^)]*\)", leg.group(1)) if leg else []:
         out.append({"model_id": claude_slug(name), "name": name, "status": "legacy"})
     for i, name in enumerate(header):
-        def cell(label: str) -> str | None:
+        def cell(label: str, i: int = i) -> str | None:
             cells = table.get(label, [])
             return cells[i] if i < len(cells) else None
 
@@ -314,7 +314,8 @@ def parse_openai_model_page(md: str) -> list[dict]:
     if inp and out:
         row["input_per_mtok"] = float(inp.group(1))
         row["output_per_mtok"] = float(out.group(1))
-        lc = re.search(r"(?:more than|>)\s*(?<![\d,])(\d[\d,]*)K input tokens are priced at (\d+(?:\.\d+)?)x input(?: and cache rates)? and (\d+(?:\.\d+)?)x output", flat)
+        lc = re.search(r"(?:more than|>)\s*(?<![\d,])(\d[\d,]*)K input tokens are priced at (\d+(?:\.\d+)?)x input"
+                       r"(?: and cache rates)? and (\d+(?:\.\d+)?)x output", flat)
         if lc:
             row["long_context_threshold"] = int(lc.group(1).replace(",", "")) * 1000
             row["long_context_input"] = round(row["input_per_mtok"] * float(lc.group(2)), 4)
