@@ -656,7 +656,7 @@ def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
         order, digest = orders.load_with_sha(home, order_id)
     except orders.OrderError as e:
         return 404, {"error": clean(e, 300)}
-    fc = forecast.forecast(order, home, now)
+    fc = forecast.forecast(order, home, now, others=orders.load_running(home))   # as ``order preview`` counts them
     return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
                  "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
                  "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now),

@@ -30,6 +30,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An order's forecast no longer counts pages the explorer cannot read. A run reads at most one page of a site, and the forecast left that out: two admitted sites on a machine that makes ten runs a day were forecast at 40 pages, and give about 20. It now asks the explorer's own planner, with the limits of your policy file, and orders on the same site share its pages. Records a day follow.
+- Runs that could not read (the STOP file, no sandbox, offline) no longer count as capacity in the forecast; it says how many were left out and why, and that fetching is stopped while a STOP file is there.
+- The forecast's runs a day no longer come from a few hours after days off: with under 20 runs in the last week, it counts all the days kept. It says how many runs and days the number rests on, and calls it a guess when that is less than a day.
+- An order's page gives the same forecast as `ninshubur order preview`; it left out the pages of the other running orders.
 - The page's Stop and Resume no longer say "the action failed" after doing it when the reason holds half an emoji, as a cut-off paste can leave, and they write their log line. A setting whose note holds one is saved. The half shows as �.
 - A source with a `params` setting it can't use (`queries:` left empty, `events_per_day: twenty`) no longer ends the daemon's tick, and with it every other source, the clean-up and the sinks. Only that source stops and backs off; `run` and `health` name it and the setting.
 - So does a source with a mistyped `adapter`, a `params` key that isn't text, or a list where a `trust` field takes one value: it is left out and named, and the other sources are read.

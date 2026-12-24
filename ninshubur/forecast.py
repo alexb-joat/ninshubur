@@ -4,9 +4,11 @@
 
 * **Pages a day** is the smallest of four limits: the order's own quota; its share of the byte budget divided by the median size of
   the pages the explorer read on the order's sites (on all its pages where those sites have none); the explorer's capacity left
-  after the other running orders (20 pages a run times the runs it made a calendar day, from the heartbeat, sleep included); and
-  what the order's sites give on their rungs of the trial ladder (``frontier.stage_day_cap``: a new site starts at one a day).
-  A limit with no data behind it is left out of the minimum and says so.
+  after the other running orders (20 pages a run times the runs it made a calendar day, from the heartbeat, sleep included, refused
+  runs left out); and what the order's sites give in that many runs. That last one is asked of the explorer's own planner
+  (``planned_pages``), so its rules hold here as they do there: a site's rung on the trial ladder caps its day, and a run reads
+  at most one page of it. A limit with no data behind it is left out of the minimum and says so. Runs counted over less than a
+  day, or not at all, make the number "a guess".
 * **Records a day** is pages a day times the order's measured yield, with a Wilson 95% interval from ``stats.wilson``. The yield is
   counted over the pages the explorer read for this order in the window the hand-off keeps: how many of them gave at least one record
   (the interval is on that share), and how many records a page that gave any gave. Under ``MIN_PAGES`` pages it is "no history"
@@ -16,14 +18,19 @@ Reads only: the explorer's database and the hand-off files are opened read-only,
 """
 from __future__ import annotations
 
+import math
+import sqlite3
 import statistics
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
-from . import heartbeat, orders
+from . import control, heartbeat, orders
 from .db import connect_readonly
-from .explorer import psl
-from .explorer.frontier import Limits, stage_day_cap
+from .explorer import killswitch, psl, yields
+from .explorer.frontier import Frontier, Limits, ensure_schema, stage_day_cap
 from .explorer.handoff import KEEP_DAYS
 from .explorer.store import DB_NAME
 from .orders import Order
@@ -35,12 +42,14 @@ MIN_PAGES = MIN_N                       # fewer pages than this measure nothing 
 DAY = 86400.0
 RUNS_PER_DAY_MAX = DAY / heartbeat.EXPLORER_PERIOD_S
 WINDOW_DAYS = 7                         # how far back the runs a day are counted
+MIN_BEATS = MIN_N                       # with fewer beats than this in those days, every beat still kept is counted
 MIN_AWAKE_S = 3 * 3600.0                # less awake time than this says nothing about runs a day
+STOPPED = "fetching is stopped (the STOP file is there): nothing is read until it is resumed"
 
 
 @dataclass
 class Limit:
-    """One of the three limits on pages a day. ``pages`` is None when there is no data to compute it."""
+    """One of the four limits on pages a day. ``pages`` is None when there is no data to compute it."""
     name: str                           # quota | budget | capacity | sites
     pages: int | None
     basis: str                          # one plain line: where the number comes from, or that there is none
@@ -59,14 +68,17 @@ class Forecast:
     per_productive_page: float | None   # records on a page that gave any
     records_per_day: dict | None        # {"value", "lo", "hi"}; None: no history
     notes: list[str] = field(default_factory=list)
+    guess: str = ""                     # why pages a day is a guess; empty when the runs were counted over a day or more
+    stopped: bool = False               # a STOP file is there now
 
     def as_json(self) -> dict:
+        said = ([STOPPED] if self.stopped else []) + ([f"pages a day is a guess: {self.guess}"] if self.guess else [])
         return {"order": self.order, "pages_per_day": self.pages_per_day, "limited_by": self.limited_by,
                 "limits": [{"name": x.name, "pages": x.pages, "basis": x.basis} for x in self.limits],
                 "history": {"pages": self.pages_read, "pages_with_records": self.pages_with_records, "records": self.records,
                             "min_pages": MIN_PAGES},
                 "yield_share": self.yield_share, "records_per_productive_page": self.per_productive_page,
-                "records_per_day": self.records_per_day, "notes": list(self.notes)}
+                "records_per_day": self.records_per_day, "notes": said + self.notes}
 
 
 def sites_of(order: Order) -> list[str]:
@@ -116,19 +128,37 @@ def page_sizes(conn, sites: list[str]) -> tuple[list[int], str]:
     return got, "all explorer pages (the order's sites have none yet)"
 
 
-def runs_per_day(home: Path, now: float) -> tuple[float | None, int]:
+class Runs(NamedTuple):
+    """How often the explorer runs, and what that rests on."""
+    per_day: float | None               # runs a calendar day that could read; None with too little awake time to say
+    beats: int                          # those runs
+    span_s: float                       # the time they were counted over
+    refused: dict[str, int]             # the runs that could not read, by the beat's ``why``
+
+
+def runs_per_day(home: Path, now: float) -> Runs:
     """Explorer runs a calendar day over the last ``WINDOW_DAYS`` days (the hours the machine slept count, as the order's
-    ``pages_per_day`` is per calendar day), and how many beats it rests on. None with less than three hours of awake time in the
-    window. Counted from the first beat, so days before the heartbeat are not lost."""
-    beats = heartbeat.read(home, now - (WINDOW_DAYS + heartbeat.KEEP_DAYS) * DAY, now)
-    mine = [b for b in beats if b["who"] == "explorer" and b["at"] >= now - WINDOW_DAYS * DAY]
+    ``pages_per_day`` is per calendar day), or over all the days kept when those hold under ``MIN_BEATS`` beats. A run that read
+    nothing and says why (a STOP file, no sandbox, offline) could not have read more, so it is left out. ``per_day`` is None with
+    less than three hours of awake time. Days before the first beat of all are not counted: there was no heartbeat to lose."""
+    beats = heartbeat.read(home, now - heartbeat.KEEP_DAYS * DAY, now)
+    mine = [b for b in beats if b["who"] == "explorer"]
     if not mine:
-        return None, 0
-    a = min(b["at"] for b in mine) - heartbeat.EXPLORER_PERIOD_S
+        return Runs(None, 0, 0.0, {})
+    a = mine[0]["at"] - heartbeat.EXPLORER_PERIOD_S
+    week = [b for b in mine if b["at"] >= now - WINDOW_DAYS * DAY]
+    if len(week) >= MIN_BEATS:
+        mine, a = week, max(a, now - WINDOW_DAYS * DAY)
+    refused = Counter(str(b["why"]) for b in mine if not b.get("worked") and b.get("why"))
+    n, span = len(mine) - refused.total(), now - a
     awake = heartbeat.awake_s(heartbeat.excused([b for b in beats if b["at"] >= a - DAY], now), a, now)
-    if awake < MIN_AWAKE_S:
-        return None, len(mine)
-    return min(RUNS_PER_DAY_MAX, len(mine) * DAY / max(now - a, awake)), len(mine)
+    return Runs(None if awake < MIN_AWAKE_S else min(RUNS_PER_DAY_MAX, n * DAY / span), n, span, dict(refused))
+
+
+def _span_text(s: float) -> str:
+    n, unit = (s / DAY, "day") if s >= DAY else (s / 3600, "hour")
+    shown = f"{n:.1f}".removesuffix(".0")
+    return f"{shown} {unit}{'' if shown == '1' else 's'}"
 
 
 def site_rungs(conn, sites: list[str]) -> dict[str, str]:
@@ -140,16 +170,59 @@ def site_rungs(conn, sites: list[str]) -> dict[str, str]:
     return {s: ("stopped" if seen[s][1] != "open" else seen[s][0]) if s in seen else "candidate" for s in sites}
 
 
-def sites_limit(rungs: dict[str, str]) -> tuple[int, str]:
-    """Pages a day the order's sites can give on their rungs (``frontier.stage_day_cap``; a stopped site gives none), and the
-    words that say how."""
-    lim = Limits()
-    caps = {s: 0 if r == "stopped" else stage_day_cap(r, lim) for s, r in rungs.items()}
-    by: dict[tuple[str, int], int] = {}
-    for s, r in rungs.items():
-        by[(r, caps[s])] = by.get((r, caps[s]), 0) + 1
-    words = ", ".join(f"{n} {r} at {c} a day" for (r, c), n in sorted(by.items(), key=lambda kv: -kv[0][1]))
-    return sum(caps.values()), words
+def _limits(home: Path) -> Limits:
+    """The explorer's limits as its planner has them, from the policy files; the built-in ones when those cannot be read."""
+    try:
+        return Limits.from_policy(Policy.load(home))
+    except Exception:  # noqa: BLE001 — as ``_daily_bytes``: a policy this build cannot read must not stop a forecast
+        return Limits()
+
+
+class _Plan:
+    """The explorer's planner over invented queued pages in memory: the frontier's own ``next_batch`` and ``record``, without the
+    folder a ``Frontier`` makes."""
+    next_batch, record, _site = Frontier.next_batch, Frontier.record, Frontier._site
+
+    def __init__(self, conn: sqlite3.Connection, limits: Limits, now: float):
+        self.conn, self.limits, self.now = conn, limits, lambda: now
+
+
+def planned_pages(order: Order, others: Iterable[Order], rungs: dict[str, str], lim: Limits, runs: float, now: float) -> int:
+    """Pages of ``order`` that the explorer's planner (``cycle.order_batch``) hands out in a day of ``runs`` runs when every site of
+    it and of ``others`` always has pages waiting; orders on the same site take turns, the others first. ``order``'s own quota is
+    not counted (it is a limit of its own). A part of a run counts as that part of the days having one run more."""
+    from .explorer.cycle import order_batch
+    whole = math.ceil(runs)
+    conn = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        conn.row_factory = sqlite3.Row
+        ensure_schema(conn)
+        for stmt in yields.SCHEMA:
+            conn.execute(stmt)
+        conn.executemany("INSERT INTO explorer_sites(site, first_seen, stage, status) VALUES (?,?,?,?)",
+                         [(s, now, "candidate" if r == "stopped" else r, "stopped" if r == "stopped" else "open") for s, r in rungs.items()])
+        queue = [*others, order]
+        conn.executemany("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, order_id) VALUES (?,?,?,'/',0,?,?)",
+                         [(f"https://{s}/{i}/{k}", s, s, k * len(queue) + i, o.id) for i, o in enumerate(queue)
+                          for s in sites_of(o) for k in range(min(whole, stage_day_cap(rungs[s], lim)))])
+        plan = _Plan(conn, lim, now)
+        left = {o.id: o.much["pages_per_day"] for o in others}
+        got = [0]
+        for _ in range(whole):
+            batch = list(order_batch(plan, PAGES_PER_RUN, None, left))
+            for row in batch:
+                plan.record(row["url"], status=200, useful=True)
+            got.append(got[-1] + sum(row["order_id"] == order.id for row in batch))
+    finally:
+        conn.close()
+    low = got[math.floor(runs)]
+    return int(low + (runs - math.floor(runs)) * (got[whole] - low) + 1e-9)
+
+
+def sites_words(rungs: dict[str, str], lim: Limits) -> str:
+    """The sites by their rung on the trial ladder, and the pages a day each rung allows (``frontier.stage_day_cap``)."""
+    by = Counter((r, 0 if r == "stopped" else stage_day_cap(r, lim)) for r in rungs.values())
+    return ", ".join(f"{n} {r} at {c} a day" for (r, c), n in sorted(by.items(), key=lambda kv: -kv[0][1]))
 
 
 def _order_pages(conn, order_id: str, since: float) -> set[str]:
@@ -165,12 +238,14 @@ def _record_pages(home: Path, order_id: str) -> list[str]:
 def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None = None) -> Forecast:
     """The forecast of ``order``. ``others`` are the orders already running besides it (default: none); each takes its quota of
     the explorer's capacity first."""
+    others = [o for o in (others or []) if o.id != order.id]
+    mine = sites_of(order)
     conn = _open(home)
     try:
-        sizes, from_where = page_sizes(conn, sites_of(order))
+        sizes, from_where = page_sizes(conn, mine)
         since = now - KEEP_DAYS * DAY
         read = _order_pages(conn, order.id, since)
-        rungs = site_rungs(conn, sites_of(order))
+        rungs = site_rungs(conn, list(dict.fromkeys([*mine, *(s for o in others for s in sites_of(o))])))
     finally:
         if conn is not None:
             conn.close()
@@ -186,18 +261,30 @@ def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None
     else:
         limits.append(Limit("budget", None, "no history: the explorer has read no page yet, so there is no page size to divide by"))
 
-    runs, nbeats = runs_per_day(home, now)
-    taken = sum(o.much["pages_per_day"] for o in (others or []) if o.id != order.id)
-    if runs is None:
-        limits.append(Limit("capacity", None, "no history: under three hours of awake time in the heartbeats, so no runs a day to count"))
+    runs = runs_per_day(home, now)
+    taken = sum(o.much["pages_per_day"] for o in others)
+    refused = ("; runs that could not read, left out: "
+               + ", ".join(f"{why} {n}" for why, n in sorted(runs.refused.items()))) if runs.refused else ""
+    guess = ""
+    if runs.per_day is None:
+        guess = "no runs a day measured yet"
+        limits.append(Limit("capacity", None, "no history: under three hours of awake time in the heartbeats, so no runs a day to count"
+                                              + refused))
     else:
-        cap = int(PAGES_PER_RUN * runs)
+        if runs.span_s < DAY:
+            guess = f"runs a day are counted over {_span_text(runs.span_s)} only"
+        cap = int(PAGES_PER_RUN * runs.per_day)
         limits.append(Limit("capacity", max(0, cap - taken),
-                            f"{PAGES_PER_RUN} pages a run × {runs:.1f} runs a day (from {nbeats} explorer beats in "
-                            f"{WINDOW_DAYS} days) = {cap}, less {taken} for the other running orders"))
-    if rungs:
-        pages, words = sites_limit(rungs)
-        limits.append(Limit("sites", pages, f"the trial ladder: {words}"))
+                            f"{PAGES_PER_RUN} pages a run × {runs.per_day:.1f} runs a day (from {runs.beats} explorer runs in "
+                            f"{_span_text(runs.span_s)}{refused}) = {cap}, less {taken} for the other running orders"))
+    if mine and rungs:
+        lim = _limits(home)
+        a_day = RUNS_PER_DAY_MAX if runs.per_day is None else runs.per_day
+        most = ", the most there can be" if runs.per_day is None else ""
+        beside = "; other running orders read there too" if any(s in mine for o in others for s in sites_of(o)) else ""
+        limits.append(Limit("sites", planned_pages(order, others, rungs, lim, a_day, now),
+                            f"the trial ladder: {sites_words({s: rungs[s] for s in mine}, lim)}; "
+                            f"one page a site in each of {a_day:.1f} runs a day{most}{beside}"))
     known = [x for x in limits if x.pages is not None]
     low = min(known, key=lambda x: x.pages)
 
@@ -216,12 +303,15 @@ def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None
             notes.append("no page gave a record yet, so the upper end counts one record on each page that does")
     else:
         notes.append(f"no history: {n} pages read for this order, the first {MIN_PAGES} pages measure it")
-    return Forecast(order.id, limits, low.pages, low.name, n, with_records, len(record_pages), share, per_page, per_day, notes)
+    return Forecast(order.id, limits, low.pages, low.name, n, with_records, len(record_pages), share, per_page, per_day, notes,
+                    guess, control.read_stop(home) is not None or killswitch.read_stop(home) is not None)
 
 
 def lines(f: Forecast) -> list[str]:
     """The forecast as plain lines, for ``order preview`` and the apply sheet."""
-    out = [f"pages a day: {f.pages_per_day} (limited by {f.limited_by})"]
+    out = [f"pages a day: {f.pages_per_day} (limited by {f.limited_by})" + (f", a guess: {f.guess}" if f.guess else "")]
+    if f.stopped:
+        out.append(STOPPED)
     out += [f"  {x.name:<8} {'-' if x.pages is None else x.pages:>6}  {x.basis}" for x in f.limits]
     if f.records_per_day is None:
         out.append(f"records a day: no history ({f.pages_read} pages read for this order; the first {MIN_PAGES} pages measure it)")
@@ -263,4 +353,5 @@ def usage(order: Order, home: Path, now: float) -> Usage:
                  max((float(r["found_at"]) for r in timed), default=None))
 
 
-__all__ = ["Forecast", "Limit", "MIN_PAGES", "Usage", "forecast", "lines", "page_sizes", "runs_per_day", "site_rungs", "sites_of", "usage"]
+__all__ = ["Forecast", "Limit", "MIN_PAGES", "Runs", "Usage", "forecast", "lines", "page_sizes", "planned_pages", "runs_per_day", "site_rungs",
+           "sites_of", "usage"]
