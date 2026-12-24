@@ -1126,17 +1126,19 @@ def _nearest_above(root: Node, found: list[tuple[int, Node]], ix: _AboveIndex) -
 
 def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[list[dict], int]:
     """The records a recipe (its checked wire form) gives on a page, and how many roots it found. Each root gives a record when it
-    has a value for every field in ``need`` and at least one value read from inside it; repeats are dropped; at most ``MAX_RECORDS``.
-    A field with ``from: above`` takes the nearest node its path finds before the root (``_nearest_above``)."""
+    has a value for every field in ``need`` and at least one value read from inside it; repeats are dropped. It stops at
+    ``MAX_RECORDS`` records: a root that gives none takes no place among them, and costs a visit a field. A field with
+    ``from: above`` takes the nearest node its path finds before the root (``_nearest_above``)."""
     roots = _follow([doc.root], w["record"], budget) if w["record"] else [doc.root]
     above = {name: rule for name, rule in w["fields"].items() if "from" in rule}
     ix = _above_index(doc, roots, budget) if above and roots else None
     found = {name: _found_above(doc, rule["path"], ix, budget) for name, rule in above.items()} if ix else {}
     told: dict[tuple[str, int], str | None] = {}   # a field's value from one node above: read once, for all its records
-    roots = roots[:MAX_RECORDS]
     page = _link(base, base)
     out: list[dict] = []
     for r in roots:
+        if len(out) >= MAX_RECORDS or budget[0] <= 0:
+            break
         rec: dict[str, str] = {}
         read = False
         for name, rule in w["fields"].items():
@@ -1146,6 +1148,7 @@ def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[lis
                 continue
             if budget[0] <= 0:
                 break
+            budget[0] -= 1
             if name in above:
                 n = _nearest_above(r, found[name], ix) if ix else None
                 if n is not None:
@@ -1183,8 +1186,12 @@ def _by_recipe(doc: Doc, base: str, how: dict, structured: list[dict]) -> tuple[
         return structured, info, []
     budget = [RECIPE_VISITS]
     recs, roots = recipe_records(doc, base, w, budget)
-    info.update(used=True, roots=roots)
-    notes = [f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes"] if budget[0] <= 0 else []
+    info.update(used=True, roots=min(roots, MAX_RECORDS))   # the parent takes a count up to MAX_RECORDS
+    notes = []   # one at most: the parent takes four, and fit_mapped may add three
+    if budget[0] <= 0:
+        notes.append(f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes")
+    elif len(recs) >= MAX_RECORDS and roots > MAX_RECORDS:
+        notes.append(f"the recipe gave {MAX_RECORDS} records, the most for one page; {roots:,} blocks of the page match it")
     return recs, info, notes
 
 

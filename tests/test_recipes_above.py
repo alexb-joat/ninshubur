@@ -119,6 +119,12 @@ def test_at_most_fifty_records_and_each_has_its_heading():
 
 
 # -- the rules every value keeps ----------------------------------------------------------------------------------------------
+def test_empty_rows_in_front_take_no_place_and_the_rows_after_them_keep_their_own_heading():
+    boats, trains = lst(*(f"Boat {i}" for i in range(45))), lst(*(f"Train {i}" for i in range(9)))
+    rows = got(f"<h2>Letters</h2>{lst(*[''] * 60)}<h2>Boats</h2>{boats}<h2>Trains</h2>{trains}")
+    assert [r["kind"] for r in rows] == ["Boats"] * 45 + ["Trains"] * 5
+
+
 def test_every_value_from_above_is_a_piece_of_one_visible_node_before_its_record():
     """A property over many random paths on a page with hidden nodes, text after the lists and headings in the records."""
     body = page(f"<div class='a'><h1>Top <i hidden>SECRET</i>page</h1><p title='tip'>Lead text</p></div><h2>Boats</h2>{lst('Ada')}"
@@ -221,3 +227,17 @@ def test_the_real_sandbox_reads_a_heading_above():
     body = page(f"<h2>Boats</h2>{lst('Ada')}").encode()
     assert Sandbox().parse(body, URL, "text/html", how=h)["mapped"] == extract(body, URL, "text/html", h)["mapped"] == [
         {"name": "Ada", "kind": "Boats"}]
+
+
+@needs_bwrap
+def test_very_many_deep_blocks_that_give_no_record_stay_inside_the_time_cap():
+    """Each search above climbs out of 190 matching parents. With 10 such fields, 9,000 blocks use up nearly all visits: the most
+    climbs a page can ask for."""
+    body = "<p>first</p>" + "<div>" * 190 + "<i></i>" * 9_000
+    above = {f"f{i}": {"from": "above", "path": [{"tag": "*"}]} for i in range(10)}
+    sb = Sandbox()
+    t0 = time.monotonic()
+    o = sb.parse(page(body).encode(), URL, "text/html", how=how({"record": [{"tag": "i"}], "fields": {"name": {"take": "title"}, **above}}))
+    took = time.monotonic() - t0
+    assert o["mapped"] == [] and o["recipe"]["used"] is True
+    assert took < sb.limits.cpu_s, f"{took:.2f} s"
