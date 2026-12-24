@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import detectors
+from . import detectors, eventlist
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
@@ -214,6 +214,9 @@ class Ingestor:
         for it in parsed.items:
             if it.kind == "news" and it.attrs.get("entry"):
                 it.uid = self._entry_uid(it)
+        off_list: list[eventlist.Stored] = []
+        if parsed.event_list:
+            off_list = eventlist.settle(self.conn, name, parsed.items, parsed.event_list, now, moves=not doc_findings)
 
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
@@ -289,6 +292,8 @@ class Ingestor:
             rep.held += int(held)
         if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
+        if parsed.event_list and clean_doc and parsed.event_list_whole and parsed.items:
+            eventlist.leave(self.conn, off_list, parsed.event_list, now)
         if clean_doc and parsed.all_open_incidents:
             self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:

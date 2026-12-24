@@ -110,6 +110,9 @@ class ParseResult:
 
     all_open_incidents: bool = False  # a status page read in full: a stored open incident that is missing has left the page
 
+    event_list: str | None = None  # the list of events this answer is, whose entries have no id: ingest finds the events they are
+    event_list_whole: bool = False  # every entry of it could be read, so an event that is missing has left it
+
     @property
     def findings(self) -> list[Finding]:
         return list(self.projection.findings) if self.projection else []
