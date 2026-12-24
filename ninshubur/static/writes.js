@@ -123,12 +123,17 @@
 
   /* ---- settings: type a value, see what it would change, apply, undo ---- */
   const edits = {}; // key -> the text typed, only where it differs from the value now
-  let preview = null; // the server's answer for the edits: {ok, body}
+  let preview = null; // the server's answer for the edits: {ok, body, sent}, sent being the edits it was asked about
+  let sending = null; // the edits of an apply that is on its way
   let result = null; // what the last apply or undo said
   let barEl = null, timer = null, seq = 0;
 
   const fmt = (v) => (v === null || v === undefined ? '—' : String(v));
   const count = () => Object.keys(edits).length;
+  /* The saved value typed back is no edit, except while an apply is about to replace it. */
+  function edit(key, v, cur) {
+    if (v === cur && !(sending && Object.prototype.hasOwnProperty.call(sending, key))) delete edits[key]; else edits[key] = v;
+  }
 
   function valueCell(x) {
     const cur = fmt(x.value);
@@ -136,7 +141,7 @@
       'aria-label': 'new value for ' + x.key, 'data-key': x.key, spellcheck: 'false', autocomplete: 'off' });
     input.addEventListener('input', () => {
       const v = input.value.trim();
-      if (v === cur) delete edits[x.key]; else edits[x.key] = v;
+      edit(x.key, v, cur);
       result = null;
       schedule();
     });
@@ -150,7 +155,7 @@
     const b = h('button', { class: 'btn sm', type: 'button', 'data-propose': x.key, 'data-value': value, 'aria-pressed': 'false' }, 'Preview');
     b.addEventListener('click', () => {
       const on = edits[x.key] === value;
-      if (on) delete edits[x.key]; else edits[x.key] = value;
+      edit(x.key, on ? fmt(x.value) : value, fmt(x.value));
       document.querySelectorAll('input.v[data-key]').forEach((el) => {
         if (el.dataset.key === x.key) el.value = on ? fmt(x.value) : value;
       });
@@ -181,9 +186,10 @@
     renderBar();
     const mine = ++seq;
     timer = setTimeout(async () => {
-      const res = await post('/api/settings', { changes: { ...edits }, confirm: false });
+      const sent = { ...edits };
+      const res = await post('/api/settings', { changes: sent, confirm: false });
       if (mine !== seq) return;
-      preview = res;
+      preview = { ...res, sent };
       const real = res.ok && res.body.changes ? res.body.changes.filter((c) => !c.unchanged).length : 0;
       P.setPending(res.ok ? real : count());
       marks();
@@ -212,19 +218,26 @@
 
   async function apply() {
     const rows = preview && preview.ok && preview.body.changes ? preview.body.changes.filter((c) => !c.unchanged) : [];
-    if (!rows.length) return;
+    if (!rows.length || sending) return;
     const expect = {};
     for (const c of rows) expect[c.key] = c.old;
-    const res = await post('/api/settings', { changes: { ...edits }, expect, confirm: true });
+    const sent = sending = preview.sent; // what the preview shows, not a value typed since
+    renderBar();
+    const res = await post('/api/settings', { changes: sent, expect, confirm: true });
+    clearTimeout(timer);
+    seq++;
     if (res.ok && res.body.written) {
-      for (const k of Object.keys(edits)) delete edits[k];
+      for (const k of Object.keys(sent)) if (edits[k] === sent[k]) delete edits[k];
       preview = null;
       result = res.body;
-      P.setPending(0);
+      P.setPending(count());
       P.redraw('s5');
       await P.load();
+      sending = null;
       P.render();
+      if (count()) schedule(); // a value typed since the press waits for its own apply
     } else {
+      sending = null;
       preview = res;
       marks();
       renderBar();
@@ -247,13 +260,16 @@
   function fillBar(el) {
     const d = P.state;
     const kids = [];
+    if (result) {
+      kids.push(h('p', { class: 'preview', role: 'status' }, st('ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
+    }
     if (count()) {
       if (!preview) kids.push(h('div', { class: 'preview' }, h('span', { class: 'dim' }, 'Checking what would change…')));
       else if (preview.ok && preview.body.changes) {
         const rows = preview.body.changes.filter((c) => !c.unchanged);
         const disc = h('button', { class: 'btn sm', type: 'button' }, 'Discard');
         disc.addEventListener('click', discard);
-        const go = h('button', { class: 'btn pri sm', type: 'button', disabled: rows.length ? null : true }, rows.length ? 'Apply ' + rows.length + (rows.length === 1 ? ' change' : ' changes') : 'Nothing to apply');
+        const go = h('button', { class: 'btn pri sm', type: 'button', disabled: rows.length && !sending ? null : true }, sending ? 'Applying…' : rows.length ? 'Apply ' + rows.length + (rows.length === 1 ? ' change' : ' changes') : 'Nothing to apply');
         go.addEventListener('click', apply);
         kids.push(h('div', { class: 'preview', role: 'group', 'aria-label': 'Preview of the settings changes' },
           rows.map((c) => [h('span', { class: 'mono' }, c.key), h('span', null, 'now ', h('b', null, fmt(c.old)), ' (' + c.old_source + ') → would be ', h('b', null, fmt(c.new)))]),
@@ -263,8 +279,6 @@
         disc.addEventListener('click', discard);
         kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', preview.body && preview.body.unknown ? 'Not known' : 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
       }
-    } else if (result) {
-      kids.push(h('p', { class: 'preview', role: 'status' }, st('ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
     }
     if (d && d.settings.undo_id && !count()) {
       const u = h('button', { class: 'btn sm', type: 'button' }, 'Undo apply #' + d.settings.undo_id + '…');
@@ -285,7 +299,7 @@
     after(d) {
       stopButton(d);
       // A value someone else changed (the command line, another tab) is no longer an edit of ours.
-      const same = d.settings.learnable.filter((x) => Object.prototype.hasOwnProperty.call(edits, x.key) && edits[x.key] === fmt(x.value));
+      const same = d.settings.learnable.filter((x) => Object.prototype.hasOwnProperty.call(edits, x.key) && edits[x.key] === fmt(x.value) && !(sending && x.key in sending));
       for (const x of same) delete edits[x.key];
       if (same.length) schedule(); // the count on the map, and the preview of what is left
       renderBar();

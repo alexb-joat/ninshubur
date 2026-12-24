@@ -52,6 +52,21 @@ async function lookThatEnds(done) {
   return { said: await until('the end of the look', () => /Nothing was stored/.test(text($('c3-body'))) && text($('c3-body'))) };
 }
 
+/* A setting is typed and applied, and another value is typed around the press. */
+async function typedAround(act) {
+  boot();
+  const bar = () => $('s5-bar');
+  const input = await until('the settings', () => $('s5').querySelector('input.v[data-key]'));
+  const key = input.dataset.key, first = String(Number(input.value) + 1), second = String(Number(input.value) + 2);
+  input.type(first);
+  await act(input, bar, second);
+  await until('the write', async () => String((await getj('/api/state')).settings.learnable.find((x) => x.key === key).value) !== String(Number(first) - 1));
+  await sleep(900);
+  const holds = String((await getj('/api/state')).settings.learnable.find((x) => x.key === key).value);
+  const box = [...$('s5').querySelectorAll('input.v[data-key]')].find((x) => x.dataset.key === key);
+  return { first, second, holds, box: box.value, bar: text(bar()), map: text($('mapsvg')) };
+}
+
 const scenarios = {
   async prompts_untouched_profile() {
     await openPrompts();
@@ -206,6 +221,19 @@ const scenarios = {
 
   look_that_failed: () => lookThatEnds({ verdict: 'failed', reason: 'the look took longer than 60 s and was stopped' }),
   look_that_worked: () => lookThatEnds({ verdict: 'ok' }),
+
+  setting_typed_while_an_apply_is_on_its_way: () => typedAround(async (input, bar, second) => {
+    const release = hold((path, body) => path === '/api/settings' && body.confirm);
+    await press(bar, /^Apply 1/);
+    await until('the apply', () => net.log.some((x) => x.path === '/api/settings' && x.body.confirm));
+    input.type(second);
+    release();
+  }),
+  setting_typed_just_before_the_press: () => typedAround(async (input, bar, second) => {
+    await until('the preview', () => /would be/.test(text(bar())));
+    input.type(second);
+    await press(bar, /^Apply 1/);
+  }),
 };
 
 (async () => {

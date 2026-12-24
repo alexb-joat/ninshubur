@@ -75,6 +75,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Look now fetches the source its question names. Choosing a second source while the first preview was still on its way could show "Look at A now?" and fetch B.
 - The Crawler screen no longer says `live` for as long as it is open when the crawler goes away in the middle of a fetch. The fetch counts as over, and the chip says the crawler is not running.
 - Look now says how the look ended. A look that failed, was refused or was stopped was called "Done"; the page now gives the reason, and says when the end did not reach it.
+- Apply on the Settings section writes the values its preview shows. A value typed while an apply was on its way was dropped without a word; it now stays as a waiting change with its own preview.
 
 ## 0.3.2 - 2026-12-19
 

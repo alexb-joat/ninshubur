@@ -144,3 +144,11 @@ def test_look_now_says_how_the_look_ended(crawled):
     said = crawled("look_that_failed")["said"]
     assert "Done" not in said and "Failed: the look at acme-jobs did not finish: the look took longer than 60 s and was stopped." in said
     assert "Done: the look at acme-jobs is on the screen. Nothing was stored." in crawled("look_that_worked")["said"]
+
+
+@pytest.mark.parametrize("name", ["setting_typed_while_an_apply_is_on_its_way", "setting_typed_just_before_the_press"])
+def test_apply_writes_the_values_on_screen_and_keeps_the_one_typed_after(clicks, name):
+    got = clicks(name)
+    assert got["holds"] == got["first"] and got["box"] == got["second"]
+    assert f"now {got['first']}" in got["bar"] and f"would be {got['second']}" in got["bar"]
+    assert "1 setting change" in got["map"]
