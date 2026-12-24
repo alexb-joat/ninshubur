@@ -98,6 +98,12 @@ class Report:
     contradicted: int = 0           # explorer runs that said offline while the daemon was online
     # The last beat of either stream, when nothing at all was written for a while up to the end: asleep or dead, who knows.
     dark_since: float | None = None
+    # Hours before a restart of the machine in which nothing was written: off, or on with nothing of ours running. Excused once
+    # something is written after the restart; until then lost, and ``restarted_at`` is that restart.
+    restart_h: float = 0.0
+    restart_lost_h: float = 0.0
+    restarted_at: float | None = None
+    lead_dark: set[str] = field(default_factory=set)  # of ``lead``: the other stream was silent as well, for most of that time
 
     def as_json(self) -> dict:
         out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
@@ -109,6 +115,8 @@ class Report:
                            "cause_s": p.cause_s} for p in self.pauses]}
         if self.silent_since:
             out["silent_since"] = dict(self.silent_since)
+        if self.restart_h or self.restart_lost_h:
+            out["restart_hours"] = round(self.restart_h + self.restart_lost_h, 2)
         if self.unsure_runs:
             out["unsure_runs"] = self.unsure_runs
         if self.reconstructed is not None:
@@ -121,7 +129,8 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
     """The uptime of ``beats`` (oldest first) over the ``days`` before ``now``. ``fetch_at`` (epoch seconds of the fetch-log
     lines, oldest first) credits the daemon's stretches that have no beat; None credits nothing. ``before`` holds the last beat of each stream
     before the window: a stream that was silent as the window opened is counted from there, so a dead one is not left out.
-    ``boot`` is when the machine started, as seen at ``now`` (``heartbeat.boot_seen``)."""
+    ``boot`` is when the machine started, as seen at ``now`` (``heartbeat.boot_seen``): while nothing was written since, the time
+    before it stays lost, because a machine that was on without a daemon looks the same as one that was off; the report says so."""
     start = now - days * 86400
     beats = [b for b in beats if start <= b["at"] <= now]
     rep = Report(days=days, until=now)
@@ -130,7 +139,7 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
         return rep
     rep.since = beats[0]["at"] if beats else None
     known = sorted([*before.values(), *beats], key=lambda b: b["at"])
-    away = {who: heartbeat.excused(known, now, who, boot=boot) for who in heartbeat.WHO}
+    away = {who: heartbeat.excused(known, now, who) for who in heartbeat.WHO}
     rep.contradicted = heartbeat.contradicted(beats)
     counted_from = rep.since if rep.since is not None else start
     for who in heartbeat.WHO:
@@ -146,6 +155,10 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
             counted_from = start
             st.lost = lost_within(excused, last, mine[0] if mine else None, now, start, now + 1.0)
             rep.lead[who] = (last["at"], st.lost)
+            end = mine[0]["at"] if mine else now
+            times = [last["at"], *(b["at"] for b in known if last["at"] < b["at"] < end), end]
+            if max(z - a for a, z in zip(times, times[1:], strict=False)) > 0.5 * (end - last["at"]):
+                rep.lead_dark.add(who)
             if not mine:
                 rep.silent_since[who] = last["at"]
             if st.lost:
@@ -174,6 +187,13 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
         return sum(max(0.0, min(b, now) - max(a, counted_from)) for a, b in away[who]) / 3600
     rep.excused_h = hours("explorer")
     rep.explorer_only_h = max(0.0, rep.excused_h - hours("daemon"))
+
+    def dark(iv: list[tuple[float, float]]) -> float:
+        return sum(max(0.0, min(z, now) - max(a, counted_from)) for a, z in iv if z - a > PAUSE_MAX_S) / 3600
+    rep.restart_h = dark(heartbeat.restarts(known, now))
+    if boot is not None:
+        rep.restart_lost_h = dark(heartbeat.restarts(known, now, boot))
+        rep.restarted_at = boot if rep.restart_lost_h else None
     newest = float(known[-1]["at"])
     if now - newest > 1.5 * heartbeat.EXPLORER_PERIOD_S:
         rep.dark_since = newest
@@ -256,8 +276,12 @@ def read(home: Path, now: float, days: float) -> Report:
     explorer hours before the first real explorer heartbeat, counted apart in ``Report.reconstructed``."""
     start = now - days * 86400
     beats = heartbeat.read(home, start, now)
-    before = {who: b for who in heartbeat.WHO if (b := heartbeat.last_before(home, who, start)) is not None}
+    last = {who: b for who in heartbeat.WHO if (b := heartbeat.last_before(home, who, start)) is not None}
+    # as far back as ``score`` reads: a stream nobody has run for longer than beats are kept is named, and has no share
+    before = {who: b for who, b in last.items() if b["at"] >= start - heartbeat.KEEP_DAYS * 86400}
     rep = compute(beats, now, days, fetch_times(home, start, now), before, heartbeat.boot_seen(now))
+    for who in last.keys() - rep.streams.keys():
+        rep.silent_since[who] = last[who]["at"]
     rep.reconstructed = _reconstructed(home, beats, now, start)
     return rep
 
@@ -325,14 +349,15 @@ def _silent(rep: Report, who: str, fmt) -> str:
 
 def _real_lines(rep: Report, fmt, days: str) -> list[str]:
     out = [f"uptime, last {days}, counted from the first heartbeat at {fmt(rep.since)}" if rep.since is not None else
-           f"uptime, last {days}: no heartbeat in this window, so its cycles are counted from the ones before it"]
+           f"uptime, last {days}: no heartbeat in this window, " + (
+               "so its cycles are counted from the ones before it" if rep.streams else "nor for a long time before it")]
     early = [who for who, (_, lost) in rep.lead.items() if lost]
     if early and rep.since is not None:  # silent as the window opened, so its cycles count from there
         out[0] += f" (the {' and the '.join(early)} from the window's start)"
     for who in heartbeat.WHO:
         st = rep.streams.get(who)
         if st is None:
-            out.append(f"  {who:<9} no heartbeat in this window")
+            out.append(f"  {who:<9} " + (_silent(rep, who, fmt).removeprefix("; ") or "no heartbeat in this window"))
         elif st.share is None:
             out.append(f"  {who:<9} no due cycle (n=0; {st.idle} beats with nothing due)" + _silent(rep, who, fmt))
         else:
@@ -343,7 +368,8 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
     for who, (at, lost) in rep.lead.items():
         if lost and who not in rep.silent_since:
             out.append(f"  before    the {who} was silent since {fmt(at)}, before this window: {lost} of its lost cycles fell due "
-                       "in the window before its first heartbeat there")
+                       "in the window before its first heartbeat there"
+                       + ("; not sure: a machine asleep or off all that time would look the same" if who in rep.lead_dark else ""))
     if rep.pauses:
         gaps = [p.gap_s for p in rep.pauses]
         causes: dict[str, int] = {}
@@ -367,7 +393,13 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
         one = rep.contradicted == 1
         out.append(f"  not sure  {rep.contradicted} explorer run{'' if one else 's'} said offline while the daemon was online; "
                    f"{'it is' if one else 'they are'} in neither count, though something may keep the explorer from the network")
-    if rep.dark_since is not None and any(s.lost for s in rep.streams.values()):
+    if rep.restart_h >= 0.05:
+        out.append(f"  not sure  {rep.restart_h:.1f} h of the excused time came before a restart of the machine, with no heartbeat: "
+                   "it was off, or it was on and nothing ran; the heartbeats can't tell")
+    if rep.restarted_at is not None:
+        out.append(f"  not sure  the machine started at {fmt(rep.restarted_at)} and there is no heartbeat since; the {rep.restart_lost_h:.1f} h "
+                   "without one before that count as lost, but a machine that was off would look the same")
+    elif rep.dark_since is not None and any(s.lost for s in rep.streams.values()):
         out.append(f"  not sure  nothing was written after {fmt(rep.dark_since)}; the cycles since then count as lost, but a machine "
                    "asleep all that time would look the same")
     if rep.why_lost:

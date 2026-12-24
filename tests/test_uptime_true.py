@@ -229,7 +229,8 @@ def test_the_score_does_not_excuse_a_dead_daemon_by_an_offline_run_either(home):
 
 
 # -- finding 6: a long crawl is a running crawler --------------------------------------------------------------------------------
-def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
+def crawl_states(home, monkeypatch, *, ticks, moving):
+    """What the page says each ten seconds of a crawl, in which requests finish (``moving``) or none does, and 200 s after it."""
     import asyncio
 
     from ninshubur import webscreen, webstate
@@ -239,7 +240,7 @@ def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
     env.scheduler.now = clock.now
 
     async def run_once(**_):
-        for _i in range(16):
+        for _i in range(ticks):
             await asyncio.sleep(10)
             seen.append((webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now())["state"],
                          webscreen._daemon_alive(home, clock.now())))
@@ -248,11 +249,15 @@ def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
     async def go():
         stop = asyncio.Event()
         env.scheduler.run_once = run_once
+        env.scheduler._progress = lambda: (len(seen) if moving else 0, False)
         env.scheduler.after_tick = stop.set
         await env.scheduler.daemon(stop=stop, tick_s=TICK)
     clock.run(go())
-    assert seen == [("on", True)] * 16
-    assert webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now() + 200)["state"] == "off"   # and dead is dead
+    return seen, webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now() + 200)["state"]
+
+
+def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
+    assert crawl_states(home, monkeypatch, ticks=16, moving=True) == ([("on", True)] * 16, "off")   # and dead is dead
 
 
 # -- the machine's start, in the explorer's beats too; findings 10 and 11 ----------------------------------------------------------
@@ -289,17 +294,18 @@ def present(monkeypatch, now, boot):
     monkeypatch.setattr(heartbeat, "boot_time", lambda at, **kw: boot)
 
 
-def test_right_after_a_boot_the_night_is_excused_before_the_first_beat(home, monkeypatch):
+def test_after_a_boot_the_night_is_excused_with_the_first_beat(home, monkeypatch):
     from ninshubur import score
     daemon(home, MID, MID + 8 * H, boot=MID - 60)
     boot = MID + 18 * H
     present(monkeypatch, boot + 20, boot)
-    rep = uptime.read(home, boot + 20, 1)
+    rep = uptime.read(home, boot + 20, 1)                 # off, or on without a daemon? Lost until the daemon is back, and said
+    assert rep.streams["daemon"].lost == 1201 and "a machine that was off would look the same" in printed(rep)
+    heartbeat.beat(home, "daemon", now=boot + 30, due=True, worked=True, period_s=TICK, boot=boot)
+    present(monkeypatch, boot + 40, boot)
+    rep = uptime.read(home, boot + 40, 1)
     assert rep.streams["daemon"].share == 1.0 and rep.excused_h == pytest.approx(10, abs=0.02)
-    assert score.summary(home, boot + 20, 1)["uptime"]["daemon"]["lost"] == 0
-    present(monkeypatch, boot + H, boot)                  # an hour later and no daemon: that hour is lost, the night is not
-    assert uptime.read(home, boot + H, 1).streams["daemon"].lost == 119
-    assert score.summary(home, boot + H, 1)["uptime"]["daemon"]["lost"] == 119
+    assert score.summary(home, boot + 40, 1)["uptime"]["daemon"]["lost"] == 0
 
 
 def test_a_question_about_another_time_does_not_use_this_machines_start(home, monkeypatch):
@@ -395,3 +401,124 @@ def test_there_is_no_next_look_while_fetching_is_stopped(home, stop):
     assert webstate.next_run(home, MID + 60) is not None
     (home / stop).write_text("{}")
     assert webstate.next_run(home, MID + 60) is None
+
+
+# -- a standstill is never "nothing due" (the review of 24 Dec) ---------------------------------------------------------------------
+def all_time_out(monkeypatch, cause="ConnectTimeout"):
+    from ninshubur.explorer.gate import ExplorerGate
+
+    async def silent(self, host):
+        self.probe_error = cause
+        return None
+    monkeypatch.setattr(ExplorerGate, "probe_soft404", silent)
+
+
+@pytest.mark.parametrize("cause", ["ConnectTimeout", "timeout"])
+def test_sixty_hours_of_requests_nobody_answers_are_lost_and_degraded(home, clock, monkeypatch, cause):
+    all_time_out(monkeypatch, cause)
+    offer(home, clock[0], *(f"https://s{i}.example/{p}" for i in range(6) for p in "ab"))
+    states = {}
+    for h in range(60):
+        runs(clock, [h])
+        states[h] = health.check(home, clock[0] + 1800).state
+        if h == 40:
+            rep = uptime.read(home, clock[0] + 1800, 7)
+            assert (rep.streams["explorer"].worked, rep.streams["explorer"].lost) == (0, 41)
+            assert rep.why_lost == {"no_answer": 41}
+    assert {states[h] for h in range(4, 48)} == {"degraded"}
+    if cause == "ConnectTimeout":                          # the sites are stopped after three days, and will be asked again
+        assert {states[h] for h in range(48, 60)} == {"degraded"}
+
+
+def test_one_site_that_answers_makes_the_run_work_and_the_rest_of_the_day_is_idle(home, clock, monkeypatch):
+    from ninshubur.explorer.gate import ExplorerGate
+
+    async def one_answers(self, host):
+        self.probe_error = "" if host == "alder.example" else "ConnectTimeout"
+        if host != "alder.example":
+            return None
+        self.frontier.stop_site("alder.example", "soft_404: a random path answered 200")
+        return True
+    monkeypatch.setattr(ExplorerGate, "probe_soft404", one_answers)
+    offer(home, clock[0], *(f"https://{s}.example/{p}" for s in ("alder", "birch") for p in "ab"))
+    runs(clock, range(12))
+    st = uptime.read(home, clock[0], 1).streams["explorer"]
+    assert (st.worked, st.lost, st.idle) == (1, 0, 11)
+
+
+def test_an_order_paused_after_a_failed_run_has_nothing_due(home, clock):
+    offer(home, clock[0], "https://birch.example/a", order_id="paused-one")
+    heartbeat.explorer_beat(home, now=clock[0], due=True, worked=False, why="no_answer", began=clock[0])
+    runs(clock, range(1, 6))
+    assert uptime.read(home, clock[0], 1).streams["explorer"].idle == 5
+
+
+@pytest.mark.parametrize(("answers", "result"), [
+    ([(None, "ConnectTimeout", "")], (False, "no_answer")), ([(502, "http_502", "")], (False, "server_error")),
+    ([(200, "ok", "parse")], (False, "cycle_error")), ([(None, "robots_disallow", "")], (True, "")),
+    ([(502, "http_502", ""), (404, "http_404", "")], (True, "")), ([], (False, ""))])
+def test_a_run_works_when_a_server_answered_it(answers, result):
+    from ninshubur.explorer.due import run_result
+    assert run_result([cycle.Line("https://a.example/", code, status, error_step=step) for status, code, step in answers]) == result
+
+
+@pytest.mark.parametrize("text", [b"id: [larks\n", b"\xff\xfe broken"])
+def test_a_damaged_order_file_with_urls_queued_is_lost_and_degraded(home, clock, text):
+    offer(home, clock[0], "https://birch.example/a", "https://birch.example/b", order_id="larks")
+    (home / "orders").mkdir(exist_ok=True)
+    (home / "orders" / "larks.yaml").write_bytes(text)
+    runs(clock, range(29))
+    rep = uptime.read(home, clock[0], 2)
+    assert (rep.streams["explorer"].lost, rep.why_lost) == (29, {"order_refused": 29})
+    (why,) = health.check(home, clock[0]).why
+    assert why.code == "explorer_idle" and "2 URLs wait" in why.text and "file of an order is refused" in why.text
+
+
+def test_a_dead_daemons_days_stay_lost_when_the_machine_restarts(home, monkeypatch):
+    from ninshubur import score
+    daemon(home, MID, MID + D, step=300.0, boot=MID - 60)
+    boot = MID + 6 * D
+    for later in (120, 2 * H):
+        present(monkeypatch, boot + later, boot)
+        rep = uptime.read(home, boot + later, 7)
+        st = rep.streams["daemon"]
+        assert st.worked == 288 and st.lost >= 1439 and st.share < 0.17
+        assert score.summary(home, boot + later, 7)["uptime"]["daemon"]["lost"] == st.lost
+        assert "a machine that was off would look the same" in printed(rep)
+        assert rep.as_json()["restart_hours"] == pytest.approx(120, abs=0.2)
+    daemon(home, boot + 2 * H, boot + 3 * H, step=300.0, boot=boot)       # it is back: excused, and still said
+    rep = uptime.read(home, boot + 3 * H, 7)
+    assert rep.excused_h == pytest.approx(120, abs=0.2) and "can't tell" in printed(rep)
+
+
+def test_health_waits_ten_minutes_for_the_daemon_after_a_start(home, monkeypatch):
+    offer(home, MID, "https://alder.example/a", "https://alder.example/b")
+    read_page(home, MID + 7 * H, "https://alder.example/a")
+    daemon(home, MID, MID + 8 * H, boot=MID - 60, step=300.0)
+    boot = MID + D + 60
+    for later, state in ((60, "ok"), (660, "degraded")):
+        present(monkeypatch, boot + later, boot)
+        assert health.check(home, boot + later).state == state
+
+
+def test_time_away_for_longer_than_the_window_is_lost_but_said_to_be_unsure(home):
+    daemon(home, MID, MID + D, step=300.0)
+    daemon(home, MID + 11 * D, MID + 12 * D, step=300.0)
+    rep = uptime.read(home, MID + 12 * D, 7)
+    assert rep.streams["daemon"].worked == 288 and "a machine asleep or off all that time would look the same" in printed(rep)
+    explorer(home, MID + D, MID + 11 * D)                                  # its runs show that the machine was on
+    assert "would look the same" not in printed(uptime.read(home, MID + 12 * D, 7))
+
+
+def test_a_daemon_tried_once_long_ago_has_no_share(home):
+    from ninshubur import score
+    daemon(home, MID, MID + 1500, step=300.0)
+    explorer(home, MID + 50 * D, MID + 60 * D)
+    rep = uptime.read(home, MID + 60 * D, 7)
+    assert "daemon" not in rep.streams and "daemon" not in score.summary(home, MID + 60 * D, 7)["uptime"]
+    assert "  daemon    no heartbeat since @0.333333h" in printed(rep)
+
+
+def test_the_page_does_not_say_on_while_a_crawl_hangs(home, monkeypatch):
+    states, _ = crawl_states(home, monkeypatch, ticks=60, moving=False)
+    assert states[0] == ("on", True) and states[-1] == ("off", False)

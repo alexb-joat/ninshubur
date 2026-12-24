@@ -73,6 +73,9 @@ def _name(raw: object) -> str:
     return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
 
 
+STARTING_S = 600.0  # how long after the machine's start a daemon may still be on its way
+
+
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = ()) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
     home = Path(home)
@@ -82,7 +85,9 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         rows.append(stop)
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
-        boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so
+        boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so,
+        if boot is not None and now - boot > STARTING_S:  # but a daemon that stays away was perhaps gone before it
+            boot = None
         excused = heartbeat.excused(beats, now, "daemon", boot=boot)
         for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
         for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
@@ -188,6 +193,18 @@ def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int
     return sum(r["n"] for r in found), min((float(r["oldest"]) for r in found), default=now)
 
 
+def _with_held(home: Path, conn: sqlite3.Connection, now: float, n: int, oldest: float) -> tuple[int, float, str]:
+    """``_readable_now`` with the URLs that wait although no run may read them: those only failed tries hold back, and those of an
+    order whose file is refused (``explorer.due``). The third: a sentence that names the cause, or ""."""
+    from .explorer import due
+    failure = due.last_failure(home, now)
+    held, refused = due.held_back(home, conn, now, failure), due.of_refused_orders(home, conn)
+    cause = {due.NO_ANSWER: " Its last tries got no answer.", due.SERVER_ERROR: " Its last tries got only server errors."}.get(failure, "")
+    if refused:
+        cause += " The file of an order is refused, so its pages are not read."
+    return n + len(held) + len(refused), min([*held, *refused, *([oldest] if n else [])], default=now), cause
+
+
 def _nothing_to_read_at(home: Path, since: float, now: float) -> float:
     """When the explorer last ran after ``since`` and found nothing it may read (``since`` when it did not)."""
     beats = heartbeat.read(home, max(since, now - heartbeat.KEEP_DAYS * 86400), now)
@@ -203,6 +220,7 @@ def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -
         if heartbeat.awake_s(excused, last, now) <= IDLE_AWAKE_S:
             return None
         n, oldest = _readable_now(home, conn, now)
+        n, oldest, cause = _with_held(home, conn, now, n, oldest)
         if not n:
             return None
         since = _nothing_to_read_at(home, max(last, oldest), now)
@@ -210,9 +228,9 @@ def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -
         if idle <= IDLE_AWAKE_S:
             return None
         try:
-            spent = _bytes_spent(home, conn, now)
+            spent = _bytes_spent(home, conn, now) or cause
         except (sqlite3.Error, PolicyError, OSError):
-            spent = ""  # the cause is an extra: without it the rule still speaks
+            spent = cause  # the cause is an extra: without it the rule still speaks
     finally:
         conn.close()
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "

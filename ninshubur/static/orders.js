@@ -242,7 +242,7 @@
       h('td', { 'data-label': 'Pages today, of quota' }, r.pages_today + ' of ' + r.pages_quota, ' ', barOf(r.pages_today / r.pages_quota, r.pages_today + ' of ' + r.pages_quota + ' pages today')),
       h('td', { class: 'w', 'data-label': 'Yield · records per 100 pages' }, yieldCell(r, l), r.top_loss ? h('div', { class: 'or-warn' }, st('warn', lossWords(r.top_loss))) : null),
       h('td', { 'data-label': 'Last record' }, r.last_record ? P.when(r.last_record, l.generated_at) : '—'),
-      h('td', { 'data-label': 'Next look', title: 'An estimate: the explorer\'s last timer run plus its hour' }, r.state === 'running' && l.next_run ? nextAt(l.next_run) : '—'),
+      h('td', { 'data-label': 'Next look', title: 'An estimate: the next full hour, when the explorer\'s timer fires; it may start up to ten minutes later' }, r.state === 'running' && l.next_run ? nextAt(l.next_run) : '—'),
       h('td', { class: 'n', 'data-label': '' }, actionCell(r)));
     tr.addEventListener('dblclick', () => go('order', r.id));
     return tr;

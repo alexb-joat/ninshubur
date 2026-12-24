@@ -1147,8 +1147,8 @@ class Scheduler:
                 heartbeat.beat(self.home, "daemon", now=self.now(), due=True, worked=bool(moved),
                                why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
                                boot=heartbeat.boot_time(self.now()))
-                control.write_heartbeat(self.home, tick, now=self.now())  # a long crawl is a daemon that is there
                 if moved:
+                    control.write_heartbeat(self.home, tick, now=self.now())  # a long crawl is a daemon that is there; a hung one is not
                     sdnotify.notify("WATCHDOG=1")
         finally:
             if not crawl.done():

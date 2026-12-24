@@ -208,6 +208,18 @@ def _restarted(a: float, was: float, at: float, boot: float, on: list[tuple[floa
     return [(max(a, at - moved), at)] if clock and moved <= at - a + BOOT_JITTER_S else []
 
 
+def restarts(beats: list[dict], now: float, boot: float | None = None) -> list[tuple[float, float]]:
+    """The stretches before a restart of the machine in which nothing was written: it was off, or it was on and nothing of ours ran.
+    The beats can't tell. With ``boot`` (``boot_seen``) only the one before a start since which nothing was written."""
+    beats = sorted(beats, key=lambda r: r["at"])
+    seen = [b for b in beats if _is_number(b.get("boot"))]
+    if boot is not None:
+        return _off(seen[-1]["at"], boot, _seen_on(beats)) if (
+            seen and beats[-1]["at"] < boot <= now and boot - seen[-1]["boot"] > BOOT_JITTER_S) else []
+    return _merge([s for x, y in zip(seen, seen[1:], strict=False) if x["at"] < y["boot"] <= y["at"] and y["boot"] - x["boot"] > BOOT_JITTER_S
+                   for s in _off(float(x["at"]), float(y["boot"]), _seen_on(beats))])
+
+
 def excused(beats: list[dict], now: float, who: str | None = None, *, boot: float | None = None,
             clock: bool = True) -> list[tuple[float, float]]:
     """The stretches the beats show as not the process's fault, merged and oldest first: the machine suspended
