@@ -627,3 +627,55 @@ def test_embed_rejects_a_reply_with_the_wrong_number_of_vectors(home):
     with pytest.raises(LLMError) as e:
         run(client.embed(["one", "two"]))
     assert e.value.code == "bad_response"
+
+
+def test_the_time_of_an_answer_leaves_out_the_wait_for_other_calls(home):
+    """The cap has room for one call at a time, and each takes half a second. The median of these times is shown per model."""
+    write_cfg(home, caps={"daily_usd": 0.015}, router={"concurrency": 4})
+    clock = Clock()
+
+    async def half_a_second(request):
+        await asyncio.sleep(0)
+        clock.t += 0.5
+        return ok(tin=100, tout=20)
+
+    client, _, _ = make(home, Server(half_a_second), clock)
+
+    async def four():
+        try:
+            return await asyncio.gather(*(client.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(4)))
+        finally:
+            await client.aclose()
+
+    assert [r.latency_ms for r in run(four())] == pytest.approx([500] * 4, abs=2)
+
+
+KEY = "sk-invented-0123456789"
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+@pytest.mark.parametrize("before", ["", "x" * 180])  # the cut at 200 characters must not leave half a key either
+def test_a_server_that_repeats_the_key_does_not_get_it_shown(home, status, before):
+    write_cfg(home)
+    server = Server(httpx.Response(status, json={"error": {"message": f"{before}bad key {KEY}\x1b[31m\nnext"}}))
+    client, _, _ = make(home, server, env={"NINSHUBUR_ROUTER_KEY": KEY})
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert server.requests[0].headers["Authorization"] == f"Bearer {KEY}"
+    assert "sk-inv" not in e.value.message and e.value.message.isprintable()
+    assert before or "bad key [key]" in e.value.message
+    assert KEY not in (home / "logs" / "llm.jsonl").read_text()
+
+
+@pytest.mark.parametrize("where", ["header", "body", "text"])
+def test_a_key_in_an_answer_reaches_neither_the_log_nor_the_reply(home, where):
+    write_cfg(home)
+    body = {"model": KEY if where == "body" else "haiku", "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            "choices": [{"message": {"content": f"it is {KEY}" if where == "text" else "fine"}}]}
+    server = Server(httpx.Response(200, json=body, headers={"X-Trioditis-Model": KEY} if where == "header" else {}))
+    client, _, _ = make(home, server, env={"NINSHUBUR_ROUTER_KEY": KEY})
+    try:
+        seen = repr(run(call(client)))
+    except LLMError as e:
+        seen = e.message
+    assert KEY not in seen + (home / "logs" / "llm.jsonl").read_text() and "[key]" in seen

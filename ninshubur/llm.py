@@ -250,13 +250,20 @@ def _cost(call: Spend) -> dict:
         {"usd_estimated": round(call.usd_estimated, 6)} if call.usd_estimated else {})
 
 
-def _error_message(resp: httpx.Response) -> str:
+def _without_key(text: str, key: str | None) -> str:
+    """A server's text without the API key it was sent: some repeat it in what they answer."""
+    return text.replace(key, "[key]") if key else text
+
+
+def _error_message(resp: httpx.Response, key: str | None) -> str:
+    """The server's own words, for the terminal: without the key, and without line breaks or terminal codes."""
     try:
         err = resp.json().get("error")
         msg = err.get("message") if isinstance(err, dict) else err
-        return str(msg or "")[:200]
     except (ValueError, AttributeError):
         return ""
+    text = _without_key(str(msg or ""), key)[:200]  # the key first: a cut could leave half of it
+    return "".join(c if c.isprintable() else " " for c in text)
 
 
 class _Hold:
@@ -403,7 +410,7 @@ class LLMClient:
         if response_format:
             body["response_format"] = response_format
         headers = {"Content-Type": "application/json"}
-        key = self.env.get(slot.api_key_env) if slot.api_key_env else None
+        key = self._key(slot)
         if key:
             headers["Authorization"] = f"Bearer {key}"
         if session_id:
@@ -412,6 +419,9 @@ class LLMClient:
         limit = self._limits.setdefault(slot.name, asyncio.Semaphore(slot.concurrency))
         async with limit:
             return await self._send(slot, body, headers, ref, session_id, est=est, spend=spend)
+
+    def _key(self, slot: Slot) -> str | None:
+        return (self.env.get(slot.api_key_env) or None) if slot.api_key_env else None
 
     async def embed(self, texts: list[str], *, ref: str | None = None) -> list[list[float]]:
         """One vector per text, in the texts' order, from ``llm.local.embed_model``. Local only, so any text may go."""
@@ -438,8 +448,10 @@ class LLMClient:
         last: LLMError | None = None
         call = Spend(parent=spend)
         for attempt in range(1, MAX_TRIES + 1):
+            asked = self.now()
             try:
                 hold = await self._room(slot, est, call, ref)
+                started += self.now() - asked  # the wait for other calls says nothing about how fast the model answers
             except LLMError as e:
                 if last is None:
                     self._log(slot, ref, session_id, attempts=attempt - 1, error=e.code, **_cost(call))
@@ -479,7 +491,7 @@ class LLMClient:
                 return self._accept(slot, resp, started, attempt, ref, session_id, call)
             if hold:
                 hold.release() if 300 <= status < 500 or status in UNBILLED_5XX else hold.keep()
-            msg = _error_message(resp)
+            msg = _error_message(resp, self._key(slot))
             if status == 429:
                 if "budget" in msg.lower():
                     self._log(slot, ref, session_id, status=status, attempts=attempt, error="budget_spent", **_cost(call))
@@ -548,15 +560,19 @@ class LLMClient:
         except (ValueError, KeyError, IndexError, TypeError) as e:
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response", **_cost(call))
             raise LLMError("bad_response", f"not an OpenAI chat completion ({type(e).__name__})") from e
+        key = self._key(slot)
+        if len(key or "") >= 8:  # a shorter one is a stand-in like "none", and an ordinary word in an answer
+            text = _without_key(text, key)
         header_model = _other_model(slot, resp)
         if header_model is not None:
+            header_model = _without_key(header_model, key)
             # The router answered with a different model than we asked for (fallback): the result would be
             # attributed to the wrong model in the evaluation, so it is rejected.
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="model_mismatch", model_reported=header_model,
                       **_cost(call))
             raise LLMError("model_mismatch", f"asked for {slot.model}, router used {header_model}")
         latency = int((self.now() - started) * 1000)
-        reported = resp.headers.get("X-Trioditis-Model") or str(data.get("model") or slot.model)
+        reported = _without_key(resp.headers.get("X-Trioditis-Model") or str(data.get("model") or slot.model), key)
         self._log(slot, ref, session_id, status=200, attempts=attempt, latency_ms=latency, model_reported=reported,
                   **{"tokens_in": call.tokens_in, "tokens_out": call.tokens_out, "usd": 0.0, **_cost(call)})
         return Reply(text=text, model=reported, input_tokens=call.tokens_in, output_tokens=call.tokens_out, usd=call.usd,
