@@ -121,8 +121,16 @@ function state(row) {
   for (const f of fs) { const a = S.a[akey(row, f.name)]; if (a && (a.flag || a.value.trim())) k++; }
   return k === 0 ? "" : k === fs.length ? "done" : "part";
 }
+function take() {   // the sheet may be open in another tab too: its answers come in before this tab writes or exports
+  const o = JSON.parse(localStorage.getItem(KEY) || "{}");
+  Object.assign(S.a, o.a);
+  S.exported = o.exported || S.exported;
+}
 function save() {
   localStorage.setItem(KEY, JSON.stringify(S));
+  savedLine();
+}
+function savedLine() {
   $("saved").textContent = "Saved in this browser" + (S.exported ? " · last export " + S.exported : " · not exported yet");
 }
 function counts() {
@@ -180,6 +188,7 @@ function card() {
     ns.appendChild(cb); ns.appendChild(document.createTextNode("Not on the page"));
     inp.disabled = cb.checked;
     const put = () => {
+      take();
       S.a[k] = {value: inp.value, flag: cb.checked ? "not_shown" : "", at: new Date().toISOString()};
       inp.disabled = cb.checked; save(); counts(); markStrip();
     };
@@ -210,10 +219,11 @@ function focusFirst() {
 }
 function go(i) {
   if (i < 0 || i >= D.rows.length) return;
-  S.at = i; S.cur = rkey(D.rows[i]); save(); card(); markStrip(); focusFirst();
+  take(); S.at = i; S.cur = rkey(D.rows[i]); save(); card(); counts(); markStrip(); focusFirst();
 }
 function csvCell(v) { v = String(v); return /[",\n\r]/.test(v) || /^[=+\-@]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
 function exportCsv() {
+  take();
   const lines = ["sheet,n,source,id,field,value,flag,at"];
   for (const r of D.rows) for (const f of fieldsOf(r)) {
     const a = S.a[akey(r, f.name)];
@@ -240,6 +250,17 @@ $("helpbtn").addEventListener("click", toggleHelp);
 $("export").addEventListener("click", exportCsv);
 $("prev").addEventListener("click", () => go(S.at - 1));
 $("next").addEventListener("click", () => go(S.at + 1));
+window.addEventListener("storage", e => {   // another tab saved: show its answers, without moving this tab
+  if (e.key !== KEY) return;
+  take();
+  for (const inp of $("card").querySelectorAll("input[type=text]")) {
+    const a = S.a[akey(D.rows[S.at], inp.dataset.f)];
+    if (!a) continue;
+    if (inp.value !== a.value) inp.value = a.value;
+    inp._cb.checked = inp.disabled = a.flag === "not_shown";
+  }
+  counts(); markStrip(); savedLine();
+});
 document.addEventListener("keydown", e => {
   const inText = e.target instanceof HTMLInputElement && e.target.type === "text";
   if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey && (inText || e.target === document.body)) {

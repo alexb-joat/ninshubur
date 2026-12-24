@@ -6,6 +6,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -244,3 +247,20 @@ def test_answers_from_another_sheet_or_a_bad_header_are_refused(tmp_path):
     p.write_text("a,b\n1,2\n")
     with pytest.raises(ValueError, match="export it again"):
         A.read_answers(p, "mine")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="runs the page's script in Node")
+@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
+def test_two_tabs_of_one_sheet_keep_each_others_answers(tmp_path, events):
+    fields = {"alpha": (A.Field("status", "Status"),)}
+    some = [A.Record("alpha", f"a{i}", f"https://alpha.example/a{i}", "2026-12-07T13:00:00Z", {"status": "x"}) for i in range(3)]
+    page = tmp_path / "sheet.html"
+    page.write_text(A.render_sheet(some, fields, seed=1), encoding="utf-8")
+    script = Path(__file__).with_name("blind_check_tabs.js")
+    run = subprocess.run(["node", str(script), str(page), *(["events"] if events else [])], capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stderr[-800:]
+    got = json.loads(run.stdout)
+    assert got["saved"] == ["first", "second", "third"] and got["shown"] == "first"
+    assert got["last"] == ["changed", "second", "third"]
+    assert got["exported"] == ["changed", "latest", "second"] and got["line"]
+    assert got["live"] is events and got["count"] == "3 of 3 done"
