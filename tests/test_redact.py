@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from ninshubur.analyze.qualify import _flat
 from ninshubur.redact import PLACEHOLDERS, redact
 
 CASES = [
@@ -69,3 +70,74 @@ def test_no_address_survives_in_a_mixed_post():
     for leak in ("acme.example/jobs", "sam.lee@", "@samlee", "010-0199", "acme dot example"):
         assert leak not in out
     assert out.startswith("Acme | Remote (EU) | Full-time | [link]")
+
+
+# A personal profile address written without "https://" or "www.".
+BARE_PROFILES = [
+    ("linkedin.com/in/ada-sample", "[link]"),
+    ("Profile: linkedin.com/in/ben-invented/ (open)", "Profile: [link] (open)"),
+    ("m.linkedin.com/in/cara-madeup", "[link]"),
+    ("uk.linkedin.com/in/dan-notreal", "[link]"),
+    ("rs.linkedin.com/in/eva-fiction?trk=x#about", "[link]"),
+    ("LINKEDIN.COM/IN/FAY-SAMPLE", "[link]"),
+    ("LinkedIn.com/In/Gus-Invented.", "[link]."),
+    ("(linkedin.com/in/hal-madeup)", "([link])"),
+    ("[linkedin.com/in/ida-notreal]", "[[link]]"),
+    ("<linkedin.com/in/jon-fiction>", "<[link]>"),
+    ('"linkedin.com/in/kim-sample"', '"[link]"'),
+    ("see linkedin.com/in/lea-invented, then apply", "see [link], then apply"),
+    ("is it linkedin.com/in/max-madeup?", "is it [link]?"),
+    ("reach me:linkedin.com/in/nia-notreal!", "reach me:[link]!"),
+    ("//linkedin.com/in/oto-fiction", "//[link]"),
+    ("linkedin.com/pub/pia-sample/1/2b/3c4", "[link]"),
+    ("linkedin.com/in/%D0%B0%D0%BD%D0%B0", "[link]"),
+    ("linkedin.com/in/żaneta-invented-12a", "[link]"),
+    ("Acme|linkedin.com/in/rex-madeup|Remote", "Acme|[link]"),
+    ("mobile.linkedin.com/in/sia-notreal", "mobile.[link]"),
+    ("first linkedin.com/in/tom-fiction and uk.linkedin.com/in/una-sample", "first [link] and [link]"),
+    ("hyphenated_and_dots: linkedin.com/in/vic.sample_2;", "hyphenated_and_dots: [link];"),
+]
+
+
+@pytest.mark.parametrize("raw, want", BARE_PROFILES)
+def test_bare_profile_addresses_are_replaced(raw: str, want: str):
+    r = redact(raw)
+    assert r.text == want and r.counts == {"link": want.count("[link]")}
+    assert redact(r.text).text == r.text
+
+
+@pytest.mark.parametrize("raw", [
+    "linkedin.com/company/acme-invented",
+    "uk.linkedin.com/company/acme-invented/jobs",
+    "linkedin.com/jobs/view/1234567",
+    "linkedin.com/school/invented-university",
+    "linkedin.com/showcase/acme-tools",
+    "linkedin.com/feed/",
+    "linkedin.com",
+    "linkedin.com/in/",
+    "linkedin.com/in/.",
+    "Paste your linkedin.com/in/ address into the form",
+    "We post roles on LinkedIn and on our own page",
+    "notlinkedin.com/in/ada-sample",
+    "not-linkedin.com/in/ada-sample",
+    "linkedin.com.acme.example/in/ada-sample",
+    "linkedin.company/in/ada-sample",
+    "acme.example/jobs/platform-engineer",
+    "acme.example/in/office",
+    "careers.acme.example/openings?id=7",
+    "jobs.lever.co/acme-invented/0000",
+    "boards.greenhouse.io/acmeinvented/jobs/1",
+    "Work in/around Berlin, in/out days are flexible",
+    "Our stack: Linux, Postgres, and LinkedIn/Indeed ads.",
+    "Join us in.Get started/in minutes",
+    "Built with node.js/TypeScript and in-house tools",
+])
+def test_company_job_and_plain_text_stay(raw: str):
+    r = redact(raw)
+    assert r.text == raw and r.counts == {}
+
+
+@pytest.mark.parametrize("hidden", ["\u200b", "\u200c", "\u2060", "\ufeff", "\u00ad", "\u200b" * 5])
+def test_a_bare_profile_address_broken_by_hidden_characters_does_not_reach_a_model(hidden: str):
+    line, n = _flat(f"ask linked{hidden}in.com/in/ada{hidden}-sample today", 200)
+    assert line == "ask [link] today" and n == 1

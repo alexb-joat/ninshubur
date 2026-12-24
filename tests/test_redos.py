@@ -27,6 +27,8 @@ def _timed(fn, arg):
     ("email run", lambda s: redact.redact(s), "a" * (N // 2) + "@" + "b" * (N // 2)),
     ("spelt dotted run", lambda s: redact.redact(s), "a." * (N // 2) + "@"),
     ("spelt hyphen run", lambda s: redact.redact(s), "x at " + "b-" * (N // 2)),
+    ("profile address run", lambda s: redact.redact(s), "linkedin.com/in/" * (N // 16)),
+    ("profile label run", lambda s: redact.redact(s), "uk.linkedin.com/" * (N // 16)),
     ("people email count", people._EMAIL.findall, "a" * (N // 2) + "@" + "b" * (N // 2)),
     ("blank lines", detectors.scan_text, " \n" * (N // 2)),
     ("blank run in reply", qualify.parse_reply, "{" + " " * (3 * N) + "x}"),
