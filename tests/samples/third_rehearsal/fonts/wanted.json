@@ -1,0 +1,38 @@
+{
+ "note": "What a person would copy from the pages, written with the pages. asked false: not what the question asks for. A value the page does not give is left out.",
+ "topics": {
+  "fonts": [
+   {"name": "Harrow Sans", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/harrow-sans/", "designer": "Inés Valcárcel", "licence": "SIL Open Font License 1.1", "styles": "18", "scripts": "Latin, Greek, Cyrillic"}},
+   {"name": "Pellam Serif", "asked": true, "also": ["https://freefaces.lanternhill.example/"], "values": {"url": "https://www.quillmarktype.example/product/pellam-serif/", "designer": "Tobiah Renk", "licence": "SIL Open Font License 1.1", "styles": "8", "scripts": "Latin"}},
+   {"name": "Ferry & Finch Display", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/ferry-finch-display/", "designer": "Noor Haddadi", "licence": "SIL Open Font License 1.1", "styles": "1", "scripts": "Latin"}},
+   {"name": "Costermonger", "asked": false, "why": "paid", "values": {"url": "https://www.quillmarktype.example/product/costermonger/"}},
+   {"name": "Marrowby Mono", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/marrowby-mono/", "designer": "Inés Valcárcel", "licence": "Apache License 2.0", "styles": "4", "scripts": "Latin, Cyrillic"}},
+   {"name": "Little Auk", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/little-auk/", "designer": "Dagny Oru", "licence": "Quillmark Free Licence", "styles": "3", "scripts": "Latin"}},
+   {"name": "Sable Rounded", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/sable-rounded/", "designer": "Tobiah Renk", "licence": "SIL Open Font License 1.1", "styles": "6", "scripts": "Latin, Vietnamese"}},
+   {"name": "Vesper Kufi", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/vesper-kufi/", "designer": "Noor Haddadi", "licence": "SIL Open Font License 1.1", "styles": "5", "scripts": "Arabic, Latin"}},
+   {"name": "Quillmark Icons", "asked": false, "why": "icon set, not a typeface", "values": {"url": "https://www.quillmarktype.example/product/quillmark-icons/"}},
+   {"name": "Gannet Text", "asked": false, "why": "paid; the free file is a trial", "values": {"url": "https://www.quillmarktype.example/product/gannet-text/"}},
+   {"name": "Oxlip", "asked": true, "values": {"url": "https://www.quillmarktype.example/product/oxlip/", "designer": "Dagny Oru", "licence": "SIL Open Font License 1.1", "styles": "2"}},
+   {"name": "Brindlecombe", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/brindlecombe", "designer": "Hollis Type Works", "licence": "OFL", "styles": "12", "scripts": "Latin"}},
+   {"name": "Sørvik Grotesk", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/sorvik-grotesk", "designer": "Marte Lindqvist", "licence": "OFL", "styles": "14", "scripts": "Latin, Greek"}},
+   {"name": "Tamsin Hand", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/tamsin-hand", "designer": "R. Abellard", "licence": "CC0", "styles": "1", "scripts": "Latin"}},
+   {"name": "Cobalt Slab", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/cobalt-slab", "designer": "Hollis Type Works", "licence": "OFL", "styles": "10", "scripts": "Latin, Cyrillic"}},
+   {"name": "Nimbus Yard", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/nimbus-yard", "licence": "Public domain", "styles": "2", "scripts": "Latin"}},
+   {"name": "Juniper Code", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/juniper-code", "designer": "Kwame Ostrander", "licence": "MIT", "styles": "4", "scripts": "Latin, Greek, Cyrillic"}},
+   {"name": "Dovetail Gothic", "asked": false, "why": "personal use only", "values": {"url": "https://freefaces.lanternhill.example/get/dovetail-gothic"}},
+   {"name": "Wrenfield", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/wrenfield", "designer": "Marte Lindqvist", "licence": "OFL", "scripts": "Latin, Hebrew"}},
+   {"name": "Akara", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/akara", "designer": "Chidi Nwosu-Bell", "licence": "OFL", "styles": "7", "scripts": "Latin, Ethiopic"}},
+   {"name": "Saltmarsh", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/saltmarsh", "designer": "Atelier Mirelle", "licence": "OFL", "styles": "9", "scripts": "Latin"}},
+   {"name": "Monsoon Devanagari", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/monsoon-devanagari", "designer": "Priya Kelkar", "licence": "OFL", "styles": "5", "scripts": "Devanagari, Latin"}},
+   {"name": "Larkspur Script", "asked": true, "values": {"url": "https://freefaces.lanternhill.example/get/larkspur-script", "designer": "R. Abellard", "licence": "Free for commercial use (author's own terms)", "styles": "1", "scripts": "Latin"}},
+   {"name": "Blackthorn Pro", "asked": false, "why": "trial only; commercial use is paid", "values": {"url": "https://freefaces.lanternhill.example/get/blackthorn-pro"}},
+   {"name": "Heronry", "asked": true, "values": {"url": "https://otterby.example/type/#heronry", "designer": "Sam Iqbal", "licence": "SIL OFL", "styles": "6", "scripts": "Latin"}},
+   {"name": "Mudlark Stencil", "asked": true, "values": {"url": "https://otterby.example/type/#mudlark", "designer": "Jo Pereira", "licence": "SIL OFL", "styles": "2", "scripts": "Latin"}},
+   {"name": "Ilka", "asked": true, "values": {"url": "https://otterby.example/type/#ilka", "designer": "Ágota Berényi", "licence": "SIL OFL", "styles": "16", "scripts": "Latin, Cyrillic, Greek"}},
+   {"name": "Kestrel Icons", "asked": false, "why": "icon set", "values": {"url": "https://otterby.example/type/#kestrel"}},
+   {"name": "Teasel", "asked": true, "values": {"url": "https://otterby.example/type/#teasel", "designer": "Sam Iqbal", "licence": "CC0", "styles": "1", "scripts": "Latin"}},
+   {"name": "Bellwether", "asked": false, "why": "paid", "values": {"url": "https://otterby.example/type/#bellwether"}},
+   {"name": "Gorse Text", "asked": true, "values": {"url": "https://otterby.example/type/#gorse", "designer": "Ágota Berényi", "licence": "SIL OFL", "styles": "4", "scripts": "Latin, Armenian"}}
+  ]
+ }
+}

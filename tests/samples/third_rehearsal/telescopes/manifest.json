@@ -1,0 +1,38 @@
+{
+ "note": "Invented pages on reserved .example hosts for second-hand telescopes, written without reading the program that reads them (24 Dec 2026).",
+ "hosts": {
+  "www.fernhollowoptics.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/": {"file": "index.html", "type": "text/html; charset=utf-8"},
+    "/collections/used-telescopes": {"file": "collections_used-telescopes.html", "type": "text/html; charset=utf-8"},
+    "/collections/used-telescopes?page=2": {"file": "collections_used-telescopes_page-2.html", "type": "text/html; charset=utf-8"},
+    "/products/calder-80ed-refractor": {"file": "products_calder-80ed-refractor.html", "type": "text/html; charset=utf-8"},
+    "/products/orrin-8-dobsonian": {"file": "products_orrin-8-dobsonian.html", "type": "text/html; charset=utf-8"},
+    "/products/vesper-127-maksutov": {"file": "products_vesper-127-maksutov.html", "type": "text/html; charset=utf-8"},
+    "/products/calder-102-ed-doublet": {"file": "products_calder-102-ed-doublet.html", "type": "text/html; charset=utf-8"},
+    "/products/harrier-925-sct": {"file": "products_harrier-925-sct.html", "type": "text/html; charset=utf-8"},
+    "/products/orrin-10-truss-dobsonian": {"file": "products_orrin-10-truss-dobsonian.html", "type": "text/html; charset=utf-8"},
+    "/products/plossl-eyepiece-set": {"file": "products_plossl-eyepiece-set.html", "type": "text/html; charset=utf-8"},
+    "/products/orrin-6-dobsonian": {"file": "products_orrin-6-dobsonian.html", "type": "text/html; charset=utf-8"},
+    "/products/petrel-60-h-alpha-solar": {"file": "products_petrel-60-h-alpha-solar.html", "type": "text/html; charset=utf-8"},
+    "/products/marlin-150-newtonian-ota": {"file": "products_marlin-150-newtonian-ota.html", "type": "text/html; charset=utf-8"},
+    "/products/vesper-90-travel-refractor": {"file": "products_vesper-90-travel-refractor.html", "type": "text/html; charset=utf-8"},
+    "/products/calder-130-apo-triplet": {"file": "products_calder-130-apo-triplet.html", "type": "text/html; charset=utf-8"},
+    "/products/eq5-style-equatorial-mount": {"file": "products_eq5-style-equatorial-mount.html", "type": "text/html; charset=utf-8"},
+    "/pages/about": {"file": "pages_about.html", "type": "text/html; charset=utf-8"},
+    "/pages/contact": {"file": "pages_contact.html", "type": "text/html; charset=utf-8"},
+    "/policies/privacy": {"file": "policies_privacy.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "tarnbrookastro.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/": {"file": "index.html", "type": "text/html; charset=utf-8"},
+    "/sales": {"file": "sales.html", "type": "text/html; charset=utf-8"},
+    "/sales/page-2": {"file": "sales_page-2.html", "type": "text/html; charset=utf-8"},
+    "/rules": {"file": "rules.html", "type": "text/html; charset=utf-8"}
+   }
+  }
+ }
+}

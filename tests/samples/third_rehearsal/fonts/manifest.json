@@ -1,0 +1,41 @@
+{
+ "note": "Invented pages on reserved .example hosts, written without reading the code that reads them (24 Dec 2026).",
+ "hosts": {
+  "www.quillmarktype.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/fonts/": {"file": "fonts.html", "type": "text/html; charset=utf-8"},
+    "/fonts/page/2/": {"file": "fonts_page-2.html", "type": "text/html; charset=utf-8"},
+    "/product/harrow-sans/": {"file": "product_harrow-sans.html", "type": "text/html; charset=utf-8"},
+    "/product/pellam-serif/": {"file": "product_pellam-serif.html", "type": "text/html; charset=utf-8"},
+    "/product/ferry-finch-display/": {"file": "product_ferry-finch-display.html", "type": "text/html; charset=utf-8"},
+    "/product/costermonger/": {"file": "product_costermonger.html", "type": "text/html; charset=utf-8"},
+    "/product/marrowby-mono/": {"file": "product_marrowby-mono.html", "type": "text/html; charset=utf-8"},
+    "/product/little-auk/": {"file": "product_little-auk.html", "type": "text/html; charset=utf-8"},
+    "/product/sable-rounded/": {"file": "product_sable-rounded.html", "type": "text/html; charset=utf-8"},
+    "/product/vesper-kufi/": {"file": "product_vesper-kufi.html", "type": "text/html; charset=utf-8"},
+    "/product/quillmark-icons/": {"file": "product_quillmark-icons.html", "type": "text/html; charset=utf-8"},
+    "/product/gannet-text/": {"file": "product_gannet-text.html", "type": "text/html; charset=utf-8"},
+    "/product/oxlip/": {"file": "product_oxlip.html", "type": "text/html; charset=utf-8"},
+    "/licences/": {"file": "licences.html", "type": "text/html; charset=utf-8"},
+    "/about/": {"file": "about.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "freefaces.lanternhill.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/": {"file": "index.html", "type": "text/html; charset=utf-8"},
+    "/news.html": {"file": "news.html", "type": "text/html; charset=utf-8"},
+    "/about.html": {"file": "about.html", "type": "text/html; charset=utf-8"},
+    "/privacy.html": {"file": "privacy.html", "type": "text/html; charset=utf-8"}
+   }
+  },
+  "otterby.example": {
+   "default": {"status": 404, "body": "not found"},
+   "paths": {
+    "/type/": {"file": "type.html", "type": "text/html; charset=utf-8"},
+    "/contact/": {"file": "contact.html", "type": "text/html; charset=utf-8"}
+   }
+  }
+ }
+}
