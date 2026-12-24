@@ -26,6 +26,7 @@ import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
 from . import admission, control, heartbeat, lockfile, sdnotify
@@ -65,6 +66,12 @@ def unusable_setting(src: SourceConfig) -> tuple[str, str] | None:
         j(src.params)
     except (TypeError, ValueError):
         return "params", "its params can't be stored: every key must be text"
+    stored = {"owner": None, "owner_url": None, "terms_url": None, "licence": None, "rate_limit": None, "reviewed_by": None,
+              "expected_content_type": src.expected_content_type, "schema": src.schema_id}
+    for key, value in stored.items():  # each is one column of the source's row
+        value = src.trust.get(key) if value is None else value
+        if value is not None and not isinstance(value, (str, int, float, date)):
+            return f"trust.{key}", f"its trust.{key} must be a single value, not a list or a mapping"
     return None
 
 

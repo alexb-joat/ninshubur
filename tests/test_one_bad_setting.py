@@ -57,13 +57,19 @@ def test_the_daemon_tick_goes_on_and_the_reason_goes_once_the_setting_is_right(h
     assert not [r for r in health.check(home, NOW).why if r.code == "source_failed"]
 
 
-@pytest.mark.parametrize("change,setting", [({"adapter": "greenhose"}, "adapter"), ({"params": {"boards": ["acme"], 2026: "x"}}, "params")])
+@pytest.mark.parametrize("change,setting", [({"adapter": "greenhose"}, "adapter"), ({"params": {"boards": ["acme"], 2026: "x"}}, "params"),
+                                            ({"trust": {"owner": ["Acme"]}}, "trust.owner"),
+                                            ({"trust": {"licence": {"a": "b"}}}, "trust.licence")])
 def test_a_source_that_cannot_be_set_up_is_left_out_and_named(home, change, setting):
     write_config(home)
     env = Env(home, routes_with_hn())  # admitted while its config was right
     path = home / "config.yaml"
     cfg = yaml.safe_load(path.read_text())
-    cfg["sources"]["acme-jobs"].update(change)
+    for key, value in change.items():
+        if key == "trust":
+            cfg["sources"]["acme-jobs"]["trust"].update(value)
+        else:
+            cfg["sources"]["acme-jobs"][key] = value
     path.write_text(yaml.safe_dump(cfg, sort_keys=False))
     env = Env(home, routes_with_hn(), admit=False)
     stop = asyncio.Event()
@@ -79,3 +85,4 @@ def test_a_source_that_cannot_be_set_up_is_left_out_and_named(home, change, sett
     text = " ".join(r.text for r in health.check(home, NOW, unusable=health.unusable(env.cfg)).why)
     assert "acme-jobs" in text and f"its {setting}" in text
     assert "greenhose" not in text
+
