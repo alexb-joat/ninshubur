@@ -45,7 +45,7 @@ def answer(path, answers: dict[int, tuple[str, str]], *, delimiter=",", bom=True
         body[n - 1][fits], body[n - 1][wrong] = a, b
     buf = io.StringIO()
     csv.writer(buf, delimiter=delimiter).writerows([[*r, *([""] if extra else [])] for r in [head, *body]])
-    path.write_text(("\ufeff" if bom else "") + buf.getvalue(), encoding="utf-8")
+    path.write_text(("\ufeff" if bom else "") + buf.getvalue(), encoding="utf-8", newline="")  # csv writes CR LF by itself
 
 
 def test_the_sheet_has_the_page_to_look_at_the_fields_and_three_columns_to_fill(shelf, home, tmp_path, capsys):
