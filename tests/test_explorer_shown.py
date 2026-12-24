@@ -130,6 +130,15 @@ def test_an_ordinary_place_is_not_taken_for_a_street(value):
     assert read(f"{OWN}<h1>Skiff</h1><p>Place: {value}</p>", fields=PEOPLE)[0].get("place") == value
 
 
+def test_a_word_with_ean_in_it_does_not_switch_the_phone_check_off():
+    for value in ("Clean, call Jean 0777 123456", "ocean swimmer, 0777 123456", "European spec 0777 123456"):
+        assert shown.reaches_a_person(value, "condition")
+        assert shown.reaches_a_person("0777 123456", value.split()[0])
+    for label in ("ISBN", "isbn_13", "EAN13", "ean code", "GTIN-14", "barcodes"):
+        assert not shown.reaches_a_person("0 306 40615 2", label)
+    assert not shown.reaches_a_person("ISBN: 0 306 40615 2")
+
+
 def test_an_isbn_is_not_taken_for_a_phone_number():
     fields = {**FIELDS, "isbn": {"type": "str"}}
     assert read(f"{OWN}<h1>Skiff</h1><p>ISBN: 0 306 40615 2</p>", fields=fields)[0]["isbn"] == "0 306 40615 2"

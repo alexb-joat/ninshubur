@@ -63,7 +63,8 @@ _SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|upl
 _DIALLED =re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
 _NUMERIC_DATE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}")
 _EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
-_ISBN = re.compile(r"isbn|issn|ean|gtin|barcode", re.I)   # its digits stand in groups as a phone number's do
+# Its digits stand in groups as a phone number's do. A whole word only: "Clean" and "Jean" have "ean" in them.
+_ISBN = re.compile(r"(?<![^\W\d_])(?:isbn|issn|ean|gtin|barcode)s?(?![^\W\d_])", re.I)
 # A street is told by a house number beside a street word, in any field. The words are the common ones of a few languages, so some get through.
 _NOT_A_ROAD = r"(?!(?:off|on|for|by|the|per|and|miles?|km|days?|weeks?|months?|hours?|years?)\b)"
 _STREET = re.compile(
