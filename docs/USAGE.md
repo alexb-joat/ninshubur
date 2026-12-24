@@ -929,9 +929,28 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
   page that says it only in a sentence ("she is in our Leeds yard") still gets the business's town, which can be wrong. A town in a footer is
   not read, because there a town and a person's name look the same.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `640 cm (outside)`, `12,5 kg`. Say the unit
+  in the field's name (`length_cm`, `weight_kg`, `age_months`, `miles`) or in a label you name (`Beam (cm)`): `6.4 m` then gives 640, and
+  `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
+  centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
+- Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` and `1,649 km` stay empty: they say more, or can be read in two ways. In an `int`
+  field a comma before three digits marks thousands (`91,450 miles`). A phone number, an order number or a year beside words fills no
+  size, and a field with a name for a price reads no remarks. The words it knows are from twelve languages; one it does not know, in a
+  remark that changes the number, can get through.
+- A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
+  maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
+  weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
-  which number is the day (`14/01/2027`).
-- A page may say `Rolling`, `Open all year` or `15 January` where the order asks for a `date`. The date stays empty, because it is none. To keep
+  which number is the day (`14/01/2027`). With a time, a weekday or a remark around it the day is read too, in the twelve languages:
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 (Kassel)`. The field stays empty when the remark moves the day
+  (`postponed`, `tbc`, `or later`), when there is a second date, or when the weekday is another day's.
+- `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
+  it. The weekday must fit. Without a weekday the date stays empty for a deadline (a grant for 2027 often closes in 2026), when the year
+  is in the name of the thing itself, and in a list that runs over New Year; `Season 2027` and `2026/27` give no year.
+- `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
+  5th, `end`, `end_date`, `closes` or `last_day` the 9th. `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
+  and a `deadline`.
+- A page may say `Rolling`, `Open all year` or `15 January` without a year where the order asks for a `date`. The date stays empty, because it is none. To keep
   the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`
   for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
   words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.
@@ -995,15 +1014,22 @@ stay together from the page to the file:
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
-  and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
+  and a quarter in one country, one and a quarter in another), a range or `from £5` (but see below), a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
+- A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
+  The words are a closed list in the twelve languages.
+- A remark that says what the price is for counts only when the field's name says the same: `£45 per night` fills `price_per_night` and
+  not `price`, `£200 deposit` fills `deposit`, `£40 ex VAT` fills `price_ex_vat`. `from £45` fills `price_from` or `min_price`, and a
+  range such as `£45–£60` gives its lower end to `price_min` and its upper end to `price_max`. In every other field these stay empty: `£40 plus VAT`,
+  `£12 members`, `£5 each`. To keep the page's words, map a second field of type `str` to the same place. `Free` fills no `money`
+  field, as it names no currency.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways. Only pounds: petrol is priced with three decimals in euros
   and dollars (`1,649 €` a litre). A page that writes decimals with a comma and quotes pounds to three of them (`1,476 £`) is read wrong.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
   would make two rows of one record.
-- The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+- The type `float` takes no currency, and Try says so when a price has a currency with it.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.

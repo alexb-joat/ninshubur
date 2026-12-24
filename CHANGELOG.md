@@ -19,6 +19,15 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An order reads a page about one thing that has no structured data: its one main heading is the name, the page's address the link, and the facts under the heading fill the fields. It needs at least two of the order's fields and a third of them. A contact page, a page of "our" things, a person's page and a page whose labels have two values each give nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: `06.12.34.56.78`, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, `1,649 km`, a phone number or a year beside words fill nothing.
+
+- A `date` field reads a day with an hour, a weekday or a remark around it, in twelve languages: `Fri 12 March 2027, 7 pm`, `12 de marzo de 2027`. `5–9 March 2027` fills only a field whose name says first or last day (`start`, `end_date`). A postponed day, two dates, and a weekday that is another day's fill nothing.
+
+- A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The weekday must fit, and where the year may be another one (a deadline, a list over New Year, `2026/27`) the field stays empty.
+
+- A `money` field reads a price with a remark that leaves it what it was: `25 euro`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`. A price per night, a deposit, `from £45` or one end of `£45–£60` fills only a field whose name asks for it (`price_per_night`, `deposit`, `price_from`, `price_max`); `£40 plus VAT` and `£12 members` fill no `price`.
+
+- A `bool` field reads a yes or a no at the start of a text, in twelve languages: `Yes`, `Nein, leider`, `Да`. `No charge` is no "no", and `Yes, but only on weekdays` leaves the field empty.
 
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
