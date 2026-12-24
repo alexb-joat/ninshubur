@@ -253,8 +253,8 @@ def _utc_day(at: float) -> str:
     return time.strftime("%Y-%m-%d UTC", time.gmtime(at))
 
 
-def _what_happened(answer: dict | None) -> str:
-    """Why the newest answer about an ingredient's label gave none to show, as one sentence."""
+def _what_happened(answer: dict | None, asked: str = "label") -> str:
+    """Why the last request for an ingredient's label (or its recalls) gave nothing to show, as one sentence."""
     if not answer:
         return "It is not known when openFDA was last asked for it."
     code, seen = answer["code"], answer["seen"]
@@ -265,7 +265,7 @@ def _what_happened(answer: dict | None) -> str:
             what = f"openFDA gave a label dated {seen['day']}" if seen["day"] else "openFDA gave a label without a usable date"
             what += ", but the detectors flagged its text, so it is not shown" if seen["flagged"] else ", but it is held or was not stored"
     elif code == "http_404":
-        what = "openFDA answered 404, which is what it says when it finds no label"
+        what = "openFDA answered 404, which is what it says when it finds no " + asked
     elif code.startswith("http_"):
         what = f"openFDA answered with the error {code.removeprefix('http_')}"
     elif code.startswith("refused:"):
@@ -324,6 +324,28 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
         if text and note:
             out.append(f"    [{note}]")
     return out + _read_lines(at)
+
+
+def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict | None) -> list[str]:
+    """How many recalls are shown, of how many openFDA found, and which of its last answer are missing here."""
+    seen = answer["seen"] if answer and answer["ok"] else None
+    if not seen or "rows" not in seen:
+        return [f"  NOT KNOWN TO BE ALL RECALLS. {_what_happened(answer, 'recall')} What follows was read before." if shown
+                else f"  no recall to show. {_what_happened(answer, 'recall')}"]
+    day, numbers = _utc_day(answer["good"]), set(seen["numbers"])
+    here = {r["attrs"]["recall_number"] for r in shown}
+    found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {name} on {day}"
+    if here <= numbers:
+        out = [f"  showing {len(here)} of the {found}"]
+    else:
+        out = [f"  showing {len(here)}, {len(here & numbers)} of them among the {found}; the others were read before or for another name"]
+    longer = {r["attrs"]["recall_number"] for r in every if name not in r["attrs"]["ingredients"]} & numbers
+    if longer:
+        out.append(f"  {len(longer)} more in that answer name only a longer listed name, not {name}")
+    if missing := seen["rows"] - len(here & numbers) - len(longer):
+        out.append(f"  {missing} of the {seen['rows']} in that answer {'is' if missing == 1 else 'are'} not shown: flagged by the detectors, held, "
+                   "or in a form Ninshubur can't read")
+    return out
 
 
 def _recall_lines(row: dict) -> list[str]:
@@ -488,21 +510,18 @@ class OpenFda:
                              "seen": (seen if ok else None) or was.get("seen")}  # without a new answer the last one still holds
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
-        res = self._parse(src, fetched, now)
-        first = res.items[0] if res.items else None
-        self._seen[fetched.plan.key] = {"at": fetched.fetched_at or now, "made": len(res.items),
-                                        "flagged": bool(first and first.taint_severity), "day": first.attrs.get("label_date") if first else None}
-        return res
-
-    def _parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         _, what, name = fetched.plan.key.split(":", 2)
+        res, facts = ParseResult(projection=Projection()), {}
         try:
             data = fetched.json()
         except (ValueError, UnicodeDecodeError) as e:
-            p = Projection()
-            p.findings.append(Finding("high", "not_json", str(e)[:80]))
-            return ParseResult(projection=p)
-        return (self._recalls if what == "recall" else self._labels)(src, name, data, now)
+            res.projection.findings.append(Finding("high", "not_json", str(e)[:80]))
+        else:
+            res, facts = self._recalls(src, name, data, now) if what == "recall" else (self._labels(src, name, data, now), {})
+        first = res.items[0] if res.items else None
+        self._seen[fetched.plan.key] = {"at": fetched.fetched_at or now, "made": len(res.items), "flagged": bool(first and first.taint_severity),
+                                        "day": first.attrs.get("label_date") if first else None, **facts}
+        return res
 
     def _labels(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
         """One item for the ingredient: its newest label, with how many labels openFDA has."""
@@ -537,8 +556,9 @@ class OpenFda:
             res.items.append(apply_taint(item, row))
         return res
 
-    def _recalls(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
-        """One item per recall. A product with two of the listed ingredients comes in both answers and is the same item."""
+    def _recalls(self, src: SourceConfig, name: str, data, now: float) -> tuple[ParseResult, dict]:
+        """One item per recall, and what the answer held: {"rows", "numbers" of the recalls that can be shown, "total"}. A product
+        with two of the listed ingredients comes in both answers and is the same item."""
         raws: dict[str, dict] = {}
         if isinstance(data, dict) and isinstance(data.get("results"), list):
             texts = ("product_description", "reason_for_recall")
@@ -561,13 +581,16 @@ class OpenFda:
                 attrs={"ingredients": of, "recall_number": number, "report_date": day, "classification": row.get("classification"),
                        "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")),
                        "tags_left_out": [f for f in ("product_description", "reason_for_recall") if f in row and _tag_lost(raw, f)],
-                       "warning": WARNING},
+                       "reading": READING, "warning": WARNING},
                 legal_basis=src.legal_basis,
             )
             res.items.append(apply_taint(item, row))
-        if (total := _total(data, len(proj.rows))) > len(proj.rows):
-            res.notes.append(f"{name}: the newest {len(proj.rows)} of {total} recalls are kept")
-        return res
+        given = data.get("results") if isinstance(data, dict) else None
+        facts = {"rows": len(given) if isinstance(given, list) else 0, "total": _total(data, len(proj.rows)),
+                 "numbers": sorted({i.attrs["recall_number"] for i in res.items if i.taint_severity is None})}
+        if facts["total"] > len(facts["numbers"]):
+            res.notes.append(f"{name}: {len(facts['numbers'])} of {facts['total']} recalls are kept")
+        return res, facts
 
     def listing(self, src: SourceConfig, rows: list[dict], state: dict) -> list[str]:
         """What `ninshubur run` prints of this source's stored items: each label, its recalls, then every two of the labels
@@ -577,16 +600,16 @@ class OpenFda:
         answers = {n: kept.get(f"openfda:label:{n}") for n in names}
         every = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
         labels = {n: r for n, r in every.items() if r["attrs"].get("reading") == READING}
+        recalls = [r for r in rows if r["kind"] == "drug_recall" and r["attrs"].get("reading") == READING]
         out: list[str] = []
         for n in names:
             none = (f"{n}: no label to show. " + ("The stored one was read by another version of Ninshubur, which kept other facts; run again "
                                                   "with --force." if n in every else _what_happened(answers[n])))
             out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [none])]
-            recalls = [r for r in rows if r["kind"] == "drug_recall" and n in r["attrs"]["ingredients"]]
-            for r in sorted(recalls, key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]:
+            shown = sorted((r for r in recalls if n in r["attrs"]["ingredients"]), key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]
+            out += _recalls_head(n, shown, recalls, kept.get(f"openfda:recall:{n}"))
+            for r in shown:
                 out += _recall_lines(r)
-            if not recalls:
-                out.append(f"  recalls of products with {n}: none stored (openFDA found none, or was not asked, or they were dropped or are held)")
         for a, b in combinations(names, 2):
             out += ["", *_pair_lines(a, b, labels, answers, names)]
         return out

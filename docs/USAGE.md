@@ -313,7 +313,8 @@ What it reads and how it reads:
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
   whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed
   name in there is still found.
-- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
+- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason. The first
+  line says how many are shown of how many openFDA found, and how many of its last answer are missing here.
 - **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
   around a listed name. No model writes, sums up, scores or embeds these texts.
 - **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked

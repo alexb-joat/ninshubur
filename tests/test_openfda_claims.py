@@ -280,3 +280,35 @@ def test_two_listed_names_that_differ_only_in_the_salt_are_not_set_against_each_
 def test_what_counts_as_the_name_without_its_salt(name, plain):
     from ninshubur.adapters.openfda import _plain
     assert _plain(name) == plain
+
+
+# -- finding 6: how many recalls are shown, of how many --------------------------------------------------------------------
+def test_the_recalls_shown_are_counted_against_what_openfda_found():
+    out = Shelf(A).label(A).read("recall", A, _body(_recall(A), total=57)).out()
+    assert f"  showing 1 of the 57 recalls openFDA found for {A} on 2026-10-12 UTC\n" in out and "not shown" not in out
+
+
+def test_a_recall_of_the_answer_that_is_not_shown_is_counted():
+    rows = [_recall(A, i) for i in range(1, 4)] + [_recall(A, 4, reason_for_recall="Too much TNFα."), _recall(A, 5, recall_number="x y")]
+    shelf = Shelf(A).label(A).read("recall", A, _body(*rows, total=57))
+    assert f"  showing 3 of the 57 recalls openFDA found for {A} on" in shelf.out()
+    assert "  2 of the 5 in that answer are not shown: flagged by the detectors, held, or in a form Ninshubur can't read" in shelf.out()
+    out = shelf.read("recall", A, _body(_recall(A, 1, reason_for_recall="Worse than thought (TNFα)."), _recall(A, 2), total=57), at=NOW + DAY).out()
+    assert f"  showing 3, 1 of them among the 57 recalls openFDA found for {A} on 2026-10-13 UTC; the others were read before" in out
+    assert "  1 of the 2 in that answer is not shown" in out                                # its older text is, and is not counted as it
+
+
+def test_a_recall_under_a_longer_listed_name_is_counted_there():
+    out = Shelf(SHORT, LONG).read("recall", SHORT, _body(_recall("Ethyl dolin", 1), _recall("Dolin", 2))).out()
+    assert f"  showing 1 of the 2 recalls openFDA found for {SHORT} on" in out and "not shown" not in out
+    assert f"  1 more in that answer name only a longer listed name, not {SHORT}" in out
+
+
+def test_recalls_that_could_not_be_asked_for_again_are_not_called_complete():
+    shelf = Shelf(A).label(A).read("recall", A, _body(_recall(A)))
+    plan = next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if ":recall:" in p.key)
+    shelf.adapter.update_state(shelf.state, plan, ok=False, codes=("http_500",), now=NOW + DAY)
+    assert "  NOT KNOWN TO BE ALL RECALLS. On 2026-10-13 UTC openFDA answered with the error 500. What follows was read before." in shelf.out()
+    shelf.items = {k: r for k, r in shelf.items.items() if r["kind"] == "drug_label"}
+    shelf.adapter.update_state(shelf.state, plan, ok=False, codes=("http_404",), now=NOW + DAY)
+    assert "  no recall to show. On 2026-10-13 UTC openFDA answered 404, which is what it says when it finds no recall." in shelf.out()

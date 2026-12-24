@@ -147,7 +147,7 @@ def test_more_recalls_than_kept_is_said():
     body = json.loads(load_sample("openfda/enforcement_examplamine.json"))
     assert _read("recall", "examplamine", body).notes == []
     body["meta"]["results"]["total"] = 57
-    assert _read("recall", "examplamine", body).notes == ["examplamine: the newest 2 of 57 recalls are kept"]
+    assert _read("recall", "examplamine", body).notes == ["examplamine: 2 of 57 recalls are kept"]
 
 
 def test_a_recall_text_passes_the_detectors_and_a_bad_number_gives_no_item():
@@ -265,7 +265,7 @@ def test_a_silent_label_with_a_section_that_could_not_be_read_is_not_checked():
 def test_no_stored_recall_is_said():
     src = _src(["examplamine"])
     out = _lines(src, _read("label", "examplamine", _label_body(), src))
-    assert "recalls of products with examplamine: none stored (openFDA found none, or was not asked, or" in out
+    assert "  no recall to show. It is not known when openFDA was last asked for it." in out
 
 
 @pytest.mark.parametrize("day", ["20261399", "March 2026", None, 5])
