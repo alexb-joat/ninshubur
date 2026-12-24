@@ -59,7 +59,7 @@ PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")   # ``orders.PATH_PA
 NOT_LISTED = frozenset({"@type", "@context", "@graph"})
 # Properties schema.org gives for a person in a role: their plain texts are not listed, as an order reads no person fields, and an object
 # inside one is entered only when the page gives it a type (an organization that organizes; a Person is never entered).
-PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "director", "editor", "employee",
+PERSONAL = frozenset({"actor", "alumni", "attendee", "author", "composer", "contributor", "creator", "designer", "director", "editor", "employee",
                       "founder", "illustrator", "instructor", "member", "organizer", "performer", "reviewedBy", "translator"})
 # Parts of a person's name and contact details, on whatever object a page puts them: never listed or entered.
 NAME_PARTS = ("givenname", "familyname", "additionalname", "middlename", "firstname", "lastname", "surname", "honorificprefix",

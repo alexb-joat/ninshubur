@@ -162,6 +162,16 @@ def test_a_label_for_a_seller_fills_no_field_of_that_name(word):
     assert read(page, fields=FIELDS | {word.casefold(): {"type": "str"}}) == [{"name": "Skiff", "url": BASE}]
 
 
+@pytest.mark.parametrize(("field", "label"), [
+    ("designer", "Designer"), ("designer", "Designers"), ("designers", "Designer"), ("type_designer", "Type designer"), ("designed_by", "Designed by"),
+    ("design_by", "Design by"), ("designer_or_foundry", "Foundry"), ("designer", "Diseñadora"), ("created_by", "Created by"),
+])
+def test_a_designer_is_a_person_as_an_author_is(field, label):
+    page = f"{OWN}<h1>Skiff</h1><p>{label}: Jane Roe</p><p>Design: clinker</p><p>Hull: larch</p>"
+    assert read(page, fields=FIELDS | {field: {"type": "str"}}) == [{"name": "Skiff", "url": BASE, "hull": "larch"}]
+    assert read(page, fields=FIELDS | {"design": {"type": "str"}})[0]["design"] == "clinker"   # how it is made is no person
+
+
 @pytest.mark.parametrize("column", ["Telefon", "Cell", "Contact", "Téléphone", "Kontakt", "E-Mail", "Teléfono", "WhatsApp", "Телефон"])
 def test_a_table_of_people_is_not_read(column):
     head = f"<tr><th>Name</th><th>Location</th><th>Condition</th><th>Price</th><th>{column}</th></tr>"

@@ -54,14 +54,15 @@ _REACH = re.compile(r"e?mail\w*|e?mejl|epost|courriel|correo|(tele)?phone\w*|t[e
                     r"телефон\w*|тел|почта|контакт\w*")
 # No field is filled from a label that names a person or an address: an order's person fields are off, and main takes nothing of a Person.
 _PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlord", "landlady", "agent", "person", "member", "author", "creator",
-                       "artist", "performer", "host", "organiser", "organizer", "employee", "advertiser",
+                       "artist", "designer", "designerin", "gestalter", "gestalterin", "diseñador", "diseñadora",
+                       "performer", "host", "organiser", "organizer", "employee", "advertiser",
                        "instructor", "teacher", "tutor", "speaker", "founder", "guardian", "dealer", "manager", "proprietor",
                        "address", "street", "postcode", "zip",
                        "verkäufer", "verkäuferin", "verkaeufer", "händler", "besitzer", "eigentümer", "ansprechpartner", "vendeur", "vendeuse",
                        "propriétaire", "vendedor", "vendedora", "propietario", "venditore", "proprietario", "verkoper", "eigenaar", "säljare",
                        "sælger", "selger", "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец",
                        "продавац", "власник"})
-_SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written) by\b", re.I)
+_SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written|designed|design|created) by\b", re.I)
 # An order may name a label for a field itself (``how.structured.labels``). These are refused there too, as no word of the field's name vouches
 # for them. The first are asked beside "name": "First name", "Full name".
 _NAME_PARTS = frozenset({"first", "given", "last", "middle", "family", "maiden", "full"})
