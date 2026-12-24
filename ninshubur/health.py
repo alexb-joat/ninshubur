@@ -5,7 +5,9 @@
 Seven rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
-``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
+``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait that it may read
+                    now: ``degraded``. A URL held back by its site's pages a day or by its order (paused, finished, out of
+                    pages today) does not count, and a run that found nothing to read starts the time again.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
@@ -163,16 +165,45 @@ def _main_conn(home: Path) -> sqlite3.Connection | None:
         return None
 
 
+def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int, float]:
+    """The queued URLs the explorer may read now, by the rules of ``Frontier.next_batch`` and ``cycle.order_batch``: how many, and
+    since when the oldest has been queued (0 and ``now`` when there is none)."""
+    from .explorer.frontier import Limits, stage_day_cap
+    from .explorer.reach import orders as reach_orders
+    today = heartbeat.utc_day(now)
+    found = conn.execute("""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
+                                   MIN(f.added_at) AS oldest, COUNT(*) AS n
+                            FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
+                            WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' GROUP BY f.site, f.order_id""").fetchall()
+    try:
+        limits = Limits.from_policy(Policy.load(home))
+        found = [r for r in found if r["day"] != today or r["pages"] < stage_day_cap(r["stage"], limits)]
+    except (PolicyError, ValueError, TypeError):
+        pass  # the explorer does not start on a broken policy either: whatever is queued waits
+    if any(r["oid"] is not None for r in found):
+        left = reach_orders.running(home, conn, now).left
+        found = [r for r in found if r["oid"] is None or left.get(r["oid"], 0) > 0]
+    return sum(r["n"] for r in found), min((float(r["oldest"]) for r in found), default=now)
+
+
+def _nothing_to_read_at(home: Path, since: float, now: float) -> float:
+    """When the explorer last ran after ``since`` and found nothing it may read (``since`` when it did not)."""
+    beats = heartbeat.read(home, max(since, now - heartbeat.KEEP_DAYS * 86400), now)
+    return max([since, *(float(b["at"]) for b in beats if b["who"] == "explorer" and not b.get("due"))])
+
+
 def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     conn = _explorer_conn(home)
     if conn is None:
         return None
     try:
-        waiting = conn.execute("SELECT MIN(added_at) AS oldest, COUNT(*) AS n FROM explorer_frontier WHERE status='queued'").fetchone()
-        if not waiting or not waiting["n"]:
+        last = float(conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"] or 0.0)
+        if heartbeat.awake_s(excused, last, now) <= IDLE_AWAKE_S:
             return None
-        last = conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"]
-        since = float(last if last is not None else waiting["oldest"])
+        n, oldest = _readable_now(home, conn, now)
+        if not n:
+            return None
+        since = _nothing_to_read_at(home, max(last, oldest), now)
         idle = heartbeat.awake_s(excused, since, now)
         if idle <= IDLE_AWAKE_S:
             return None
@@ -183,7 +214,7 @@ def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -
     finally:
         conn.close()
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
-                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.{spent}", since, "degraded")
+                                   f"{n} {'URL waits' if n == 1 else 'URLs wait'}.{spent}", since, "degraded")
 
 
 def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:

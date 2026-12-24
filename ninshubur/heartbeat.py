@@ -41,8 +41,12 @@ def beat_dir(home: Path, who: str = "daemon") -> Path:
     return Path(home) / (EXPLORER_DIR if who == "explorer" else DIR)
 
 
+def utc_day(at: float) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(at))
+
+
 def day_file(home: Path, at: float, who: str = "daemon") -> Path:
-    return beat_dir(home, who) / (time.strftime("%Y-%m-%d", time.gmtime(at)) + ".jsonl")
+    return beat_dir(home, who) / (utc_day(at) + ".jsonl")
 
 
 def clean_why(why: str) -> str:
@@ -52,11 +56,12 @@ def clean_why(why: str) -> str:
 
 def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s: float, why: str = "",
          online: bool | None = None, awake: bool = True, slept_s: float = 0.0, boot: float | None = None,
-         took_s: float | None = None, slow: str = "", slow_s: float = 0.0) -> None:
+         took_s: float | None = None, slow: str = "", slow_s: float = 0.0, began: float | None = None) -> None:
     """Append one beat. ``online`` is None when the process did not ask. ``period_s`` is how often this process expects
     to beat (the daemon's tick; the explorer's timer), which is how ``uptime`` knows how many beats are missing.
     ``took_s`` (the daemon's: how long its tick ran before this beat) and ``slow``/``slow_s`` (the tick's slowest step and
-    its seconds, a ``StepClock``'s) are written only when ``took_s`` is given: ``uptime`` names a pause's cause by them."""
+    its seconds, a ``StepClock``'s) are written only when ``took_s`` is given: ``uptime`` names a pause's cause by them.
+    ``began`` (the explorer's: when its run started) is written only when given."""
     if who not in WHO:
         raise ValueError(f"who must be one of {WHO}")
     rec = {"at": round(float(now), 3), "who": who, "awake": bool(awake), "online": online, "due": bool(due),
@@ -64,6 +69,8 @@ def beat(home: Path, who: str, *, now: float, due: bool, worked: bool, period_s:
            "boot": None if boot is None else round(float(boot))}
     if took_s is not None:
         rec.update(took_s=round(float(took_s), 1), slow=clean_why(slow), slow_s=round(float(slow_s), 1))
+    if began is not None:
+        rec["began"] = round(float(began), 3)
     try:
         path = day_file(home, now, who)
         new_day = not path.exists()
@@ -85,9 +92,12 @@ def halt_code(halted: str | None) -> str:
     return "halted" if text else ""
 
 
-def explorer_beat(home: Path, *, now: float, due: bool, worked: bool, why: str = "", online: bool | None = None) -> None:
-    """One beat for one ``explore run``: ``due`` is whether URLs were waiting, ``worked`` whether it read a page."""
-    beat(home, "explorer", now=now, due=due, worked=worked, why=why, online=online, period_s=EXPLORER_PERIOD_S)
+def explorer_beat(home: Path, *, now: float, due: bool, worked: bool, why: str = "", online: bool | None = None,
+                  began: float | None = None) -> None:
+    """One beat for one ``explore run``: ``due`` is whether there was a URL it may read now, ``worked`` whether it read a page.
+    Before 25 Dec 2026 ``due`` was any queued URL, also one held back by its site's pages a day or a paused order; those beats
+    have no ``began``."""
+    beat(home, "explorer", now=now, due=due, worked=worked, why=why, online=online, period_s=EXPLORER_PERIOD_S, began=began)
 
 
 def boot_time(now: float, *, uptime_file: str = "/proc/uptime") -> float | None:
@@ -166,7 +176,7 @@ def awake_s(excused_iv: list[tuple[float, float]], a: float, b: float) -> float:
 
 
 def _prune(folder: Path, now: float) -> None:
-    keep_from = time.strftime("%Y-%m-%d", time.gmtime(now - KEEP_DAYS * 86400))
+    keep_from = utc_day(now - KEEP_DAYS * 86400)
     try:
         for p in folder.glob("*.jsonl"):
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem) and p.stem < keep_from:

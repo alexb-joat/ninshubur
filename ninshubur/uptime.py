@@ -87,6 +87,9 @@ class Report:
     # The part of the window before the first real explorer heartbeat, rebuilt by ``uptime_backfill`` from the explorer's
     # frontier. Counted on its own, never added to the real streams above. None when no reconstruction was made.
     reconstructed: Report | None = None
+    # Lost explorer runs with no reason, from before beats said when a run began: "due" was any queued URL then, so a run with
+    # nothing it was allowed to read looks the same as a run that failed. Counted as lost, and said.
+    unsure_runs: int = 0
 
     def as_json(self) -> dict:
         out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
@@ -96,6 +99,8 @@ class Report:
                "why_lost": dict(self.why_lost),
                "pauses": [{"who": p.who, "at": p.at, "gap_s": round(p.gap_s, 1), "cycles": p.cycles, "cause": p.cause,
                            "cause_s": p.cause_s} for p in self.pauses]}
+        if self.unsure_runs:
+            out["unsure_runs"] = self.unsure_runs
         if self.reconstructed is not None:
             out["reconstructed"] = {"source": uptime_backfill.SOURCE, "awake_known": False, **self.reconstructed.as_json()}
         return out
@@ -122,6 +127,8 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
             setattr(st, kind, getattr(st, kind) + 1)
             if kind == "lost":
                 rep.why_lost[b.get("why") or "unknown"] = rep.why_lost.get(b.get("why") or "unknown", 0) + 1
+                if who == "explorer" and not b.get("why") and "began" not in b and not b.get("reconstructed"):
+                    rep.unsure_runs += 1
             after = mine[i + 1] if i + 1 < len(mine) else None
             nxt = after["at"] if after else now
             period = float(b["period_s"]) or 1.0
@@ -296,4 +303,7 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
     if rep.why_lost:
         top = sorted(rep.why_lost.items(), key=lambda kv: -kv[1])[:5]
         out.append("  lost with a reason: " + ", ".join(f"{k} {v}" for k, v in top))
+    if rep.unsure_runs:
+        out.append(f"  not sure  {rep.unsure_runs} of the explorer's lost runs were written by an older version, which gave no reason: "
+                   "they failed, or had nothing they were allowed to read (a site's pages for the day used up, an order paused)")
     return out
