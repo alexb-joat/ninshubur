@@ -13,7 +13,8 @@
 
   const S = {
     loaded: false, loading: false, error: '', profiles: [], profile: '', defaults: ['yes', 'no', 'unsure'],
-    saved: null, hash: '', form: null, drafts: {},
+    saved: null, form: null, base: null, // the file's block, the form, and the block the form started from
+    drafts: {}, // profile -> {form, base}, only where something was typed
     preview: null, previewing: false, previewSeq: 0,
     tried: null, info: null, rows: [], running: false, runningKey: null, tryError: '', filter: 'all', samples: 'decided',
   };
@@ -47,6 +48,22 @@
     const a = norm(toBlock(S.form)), b = norm(S.saved);
     return FIELDS.filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k]));
   }
+  /* The question was saved elsewhere (another tab, an editor) after this edit was started: nothing is applied until the person
+     has seen the edit against the question the file holds now. */
+  const stale = () => changed().length > 0 && JSON.stringify(norm(S.base)) !== JSON.stringify(norm(S.saved));
+  function rebase() {
+    S.base = S.saved;
+    if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else delete S.drafts[S.profile];
+  }
+  /* The server refused because the file holds another question than the edit started from, and sent that question along. */
+  function savedElsewhere(res) {
+    if (res.ok || !res.body || res.body.saved === undefined) return false;
+    S.saved = res.body.saved;
+    if (!changed().length) rebase();
+    S.preview = null;
+    markChanged(); drawHead(); drawPreview(); drawTryHead();
+    return true;
+  }
 
   /* ---- loading ---- */
   async function load(profile) {
@@ -62,9 +79,10 @@
       if (!one.ok) S.error = one.body.error || 'The profile could not be read.';
       else {
         S.saved = one.body.block || null;
-        S.hash = one.body.hash || '';
-        S.form = S.drafts[S.profile] || fromBlock(S.saved);
-        S.drafts[S.profile] = S.form;
+        const kept = S.drafts[S.profile];
+        S.form = kept ? kept.form : fromBlock(S.saved);
+        S.base = kept ? kept.base : S.saved;
+        if (!changed().length) rebase();
       }
     }
     S.loading = false;
@@ -88,13 +106,14 @@
   }
   async function askPreview() {
     if (!S.form || !S.profile) return;
-    if (!changed().length) { S.preview = null; S.previewing = false; drawPreview(); drawHead(); return; }
+    if (!changed().length || stale()) { S.preview = null; S.previewing = false; drawPreview(); drawHead(); return; }
     const seq = ++S.previewSeq;
     S.previewing = true;
     drawPreview();
-    const res = await X.post('/api/qualify/preview', { profile: S.profile, block: toBlock(S.form) });
+    const res = await X.post('/api/qualify/preview', { profile: S.profile, block: toBlock(S.form), saved: S.base });
     if (seq !== S.previewSeq) return;
     S.previewing = false;
+    if (savedElsewhere(res)) return;
     S.preview = res;
     drawPreview();
   }
@@ -189,6 +208,7 @@
     for (const k of ['subject', 'labels', 'question']) els.inputs[k].classList.toggle('on', c.includes(k));
   }
   function edited() {
+    if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else rebase();
     markChanged();
     drawHead();
     S.previewing = true;
@@ -214,7 +234,12 @@
     let body;
     if (!S.form) body = h('p', { class: 'empty' }, '—');
     else if (!n) body = h('p', { class: 'empty' }, 'No change yet. Edit the question on the left; the change shows here line by line before anything is written.');
-    else if (S.previewing || !S.preview) body = h('p', { class: 'empty' }, 'Reading the change…');
+    else if (stale()) {
+      const compare = h('button', { class: 'btn sm', type: 'button' }, 'Compare with the saved question');
+      compare.addEventListener('click', () => { rebase(); S.previewing = true; drawPreview(); schedulePreview(0); });
+      body = h('div', { role: 'status' }, h('p', null, st('warn', 'Saved elsewhere'), ' The saved question of ' + S.profile + ' changed after you started this edit. Your edit is still in the boxes.'),
+        h('p', null, compare), h('p', { class: 'dim small' }, 'Discard loads the saved question instead.'));
+    } else if (S.previewing || !S.preview) body = h('p', { class: 'empty' }, 'Reading the change…');
     else if (!S.preview.ok) {
       const b = S.preview.body || {};
       const why = b.refusals && b.refusals.length ? b.refusals : [b.error || 'The change could not be checked.'];
@@ -222,7 +247,7 @@
     } else if (S.preview.body.nothing) body = h('p', { class: 'empty' }, 'The saved question already reads exactly like this; the file is left as it is.');
     else body = h('div', { class: 'pp-diff', role: 'region', 'aria-label': 'What changes in profiles.yaml', tabindex: 0 }, diffLines(S.preview.body.diff));
     const discard = h('button', { class: 'btn', type: 'button', disabled: !n }, 'Discard');
-    discard.addEventListener('click', () => { S.form = fromBlock(S.saved); S.drafts[S.profile] = S.form; S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });
+    discard.addEventListener('click', () => { S.form = fromBlock(S.saved); rebase(); S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });
     const tryB = h('button', { class: 'btn', type: 'button', disabled: !canTry() }, 'Try it');
     tryB.addEventListener('click', tryFlow);
     const apply = h('button', { class: 'btn pri', type: 'button', disabled: !(n && validEdit()) }, 'Apply…');
@@ -243,9 +268,9 @@
   function applyFlow() {
     const block = toBlock(S.form);
     X.ask({
-      title: 'Change the question of ' + S.profile + '?', path: '/api/qualify', payload: { profile: S.profile, block },
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff),
-      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
+      title: 'Change the question of ' + S.profile + '?', path: '/api/qualify', payload: { profile: S.profile, block, saved: S.base },
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: savedElsewhere,
+      done: (res) => { if (savedElsewhere(res)) return; if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
     });
   }
   function undoFlow() {

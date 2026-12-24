@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Alex Bubnov
+/* What a person presses on the page, one scenario per name: `node page_clicks.js NAME PORT TOKEN` prints what the page said as
+   one JSON object. tests/test_page_clicks.py starts the server, runs them and says what is right. */
+'use strict';
+const { $, api, boot, button, dialog, getj, hold, net, press, sleep, text, until } = require('./page_dom.js');
+
+/* ---- the Prompts page ---- */
+const prompts = () => $('pg-prompts');
+const box = () => prompts().querySelector('textarea');
+const chip = () => { const c = prompts().querySelector('.chip'); return c ? text(c) : ''; };
+const questionOf = async (profile) => (await getj('/api/qualify?profile=' + profile)).block.question;
+async function openPrompts() {
+  boot({ hash: '#prompts' });
+  await until('the first question', box);
+}
+async function pick(profile) {
+  button(prompts(), new RegExp('^' + profile + '$')).click();
+  await until(profile + ' on the page', () => box() && text($('p2-h')).includes(profile + '.qualify'));
+}
+async function otherTab(profile, question) {
+  const { block } = await getj('/api/qualify?profile=' + profile);
+  const asked = { profile, block: { ...block, question } };
+  const { before } = await api('/api/qualify', asked);
+  return api('/api/qualify', { ...asked, expect: before, confirm: true });
+}
+
+const scenarios = {
+  async prompts_untouched_profile() {
+    await openPrompts();
+    await pick('beta');
+    await otherTab('alpha', 'Second question of alpha?');
+    await pick('alpha');
+    return { box: box().value, chip: chip() };
+  },
+
+  async prompts_typed_then_saved_elsewhere() {
+    await openPrompts();
+    box().type('My own question of alpha?');
+    await pick('beta');
+    await otherTab('alpha', 'Second question of alpha?');
+    await pick('alpha');
+    const back = { box: box().value, page: text(prompts()), apply: !button(prompts(), /^Apply…/).disabled };
+    await press(prompts, /^Compare/);
+    const diff = await until('the diff', () => prompts().querySelector('.pp-diff'));
+    const compared = { diff: text(diff), apply: !button(prompts(), /^Apply…/).disabled };
+    button(prompts(), /^Discard/).click();
+    return { back, compared, discarded: box().value, chip: chip(), file: await questionOf('alpha') };
+  },
+
+  async prompts_saved_elsewhere_while_open() {
+    await openPrompts();
+    await otherTab('alpha', 'Second question of alpha?');
+    box().type('My own question of alpha?');
+    const page = await until('the refusal', () => /changed/.test(text($('p2-body'))) && text($('p2-body')));
+    button(prompts(), /^Discard/).click();
+    await until('the saved question', () => box() && box().value.startsWith('Second'));
+    return { page, chip: chip(), file: await questionOf('alpha') };
+  },
+
+  async prompts_saved_elsewhere_under_the_dialog() {
+    await openPrompts();
+    box().type('My own question of alpha?');
+    await press(prompts, /^Apply…/);
+    await until('the preview', () => dialog() && !button(dialog(), /^Apply the change/).disabled);
+    await otherTab('alpha', 'Second question of alpha?');
+    await press(dialog, /^Apply the change/);
+    await until('the answer', () => button(dialog(), /^Close/));
+    return { dialog: text(dialog()), file: await questionOf('alpha') };
+  },
+};
+
+(async () => {
+  const [name, port, token] = process.argv.slice(2);
+  Object.assign(net, { base: 'http://127.0.0.1:' + port, token });
+  process.stdout.write(JSON.stringify(await scenarios[name]()), () => process.exit(0));
+})().catch((e) => { console.error(e); process.exit(1); });

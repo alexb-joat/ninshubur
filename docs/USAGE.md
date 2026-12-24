@@ -1170,7 +1170,9 @@ scorecards. Both draw from the routes below, which also work on their own. Every
 key, a question shorter than 10 characters or a label list of the wrong length is refused with the same message
 `ninshubur qualify` would give) and returns a diff of the file. Nothing is written. `POST /api/qualify` with the same body plus
 `"confirm": true` and `"expect": <the hash the preview returned>` writes it; when the file changed since the preview it refuses
-(409) and asks you to preview again.
+(409) and asks you to preview again. The page also sends `"saved"`, the block your edit started from, with both calls. When
+another tab or an editor saved a different question for that profile by then, the answer is 409 with the block the file holds
+now; your edit stays in its boxes, and you compare it with the saved question or discard it.
 
 The write replaces only that profile's `qualify:` lines. Every other byte of `profiles.yaml` stays as it was: comments, other
 profiles, an `icp:` block. When the block can't be found safely (YAML anchors, a flow-style `{...}` block, a duplicate key)

@@ -67,7 +67,8 @@
 
   /* ---- preview, then the one button that says what it does ----
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
-     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res). */
+     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
+     the preview itself is refused. */
   let owner = 0;
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
@@ -109,6 +110,7 @@
       if (!mine()) return;
       preview = res;
       draw(res, res.ok && o.extra ? o.extra(res.body) : null);
+      if (!res.ok && o.refused) o.refused(res);
       if (typeof o.confirmText === 'function') go.textContent = o.confirmText(res.body);
       go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
       if (!go.disabled) go.focus();

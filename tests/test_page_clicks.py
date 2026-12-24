@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""What the page says after a click, and what the click wrote. The page's own scripts run in Node on a small stand-in for the
+browser's page (tests/page_dom.js) and talk to a real ``web.Site`` on an invented data folder; tests/page_clicks.js holds the
+clicks. Mostly two tabs, late answers and lost ones: the page must say what is true, and a save may only change what was seen."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from ninshubur.db import connect
+from tests.conftest import write_config
+from tests.test_web import Page
+
+NODE = shutil.which("node")
+CLICKS = Path(__file__).with_name("page_clicks.js")
+PROFILES = "profiles:\n" + "".join(f"""\
+  {name}:
+    keywords: [platform]
+    qualify:
+      question: First question of {name}?
+      must: [rule one of {name}]
+""" for name in ("alpha", "beta", "gamma"))
+
+pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed: the page's scripts were not run")
+
+
+@pytest.fixture
+def clicks(home):
+    """Run one scenario against a fresh site; returns what it printed."""
+    write_config(home)
+    (home / "profiles.yaml").write_bytes(PROFILES.encode())
+    connect(home).close()
+    page = Page(home)
+
+    def run(name: str) -> dict:
+        got = subprocess.run([NODE, str(CLICKS), name, str(page.port), page.site.token],  # noqa: S603
+                             capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+        assert got.returncode == 0, got.stderr[-2000:]
+        return json.loads(got.stdout)
+
+    yield run
+    page.close()
+
+
+# --- Prompts: a question saved in another tab ----------------------------------------------------------
+def test_a_profile_only_looked_at_shows_the_saved_question_on_return(clicks):
+    got = clicks("prompts_untouched_profile")
+    assert got == {"box": "Second question of alpha?", "chip": ""}
+
+
+def test_an_edit_waits_when_its_question_was_saved_elsewhere(clicks):
+    got = clicks("prompts_typed_then_saved_elsewhere")
+    assert got["back"]["box"] == "My own question of alpha?" and got["back"]["apply"] is False
+    assert "The saved question of alpha changed after you started this edit." in got["back"]["page"]
+    assert "Second question of alpha?" in got["compared"]["diff"] and got["compared"]["apply"] is True
+    assert got["discarded"] == got["file"] == "Second question of alpha?" and got["chip"] == ""
+
+
+def test_an_open_profile_saved_elsewhere_is_refused_and_discard_reads_it_again(clicks):
+    got = clicks("prompts_saved_elsewhere_while_open")
+    assert "The saved question of alpha changed after you started this edit." in got["page"]
+    assert got["file"] == "Second question of alpha?" and got["chip"] == ""
+
+
+def test_a_question_saved_elsewhere_under_the_apply_dialog_stays(clicks):
+    got = clicks("prompts_saved_elsewhere_under_the_dialog")
+    assert "Not done" in got["dialog"] and "changed" in got["dialog"]
+    assert got["file"] == "Second question of alpha?"
