@@ -43,7 +43,7 @@ from .labelsheet import meta_path as label_meta_path
 from .labelsheet import read_sheet as read_label_sheet
 from .labelsheet import write as write_label_sheet
 from .live import HUB
-from .llm import LLMClient, LLMError
+from .llm import LLMClient, LLMError, reply_limit, slot_from_config
 from .logs import write_private
 from .look import add_command as add_look_command
 from .ordercli import add_commands as add_order_commands
@@ -276,6 +276,16 @@ def cmd_resume(args, app) -> int:
     return 0
 
 
+def _paid_models(cfg) -> list[tuple[str, str | None]]:
+    """The slot and name of every model an enabled remote slot can be asked for."""
+    out: list[tuple[str, str | None]] = []
+    if cfg.get("llm", "router", "enabled"):
+        out += [("router", str(m)) for m in cfg.get("llm", "router", "models", default={}) or {}]
+    if cfg.get("llm", "cloud", "enabled"):
+        out.append(("cloud", None))
+    return out
+
+
 def cmd_check(args, app: App) -> int:
     print(f"ninshubur {__version__}")
     print(f"home      {app.home}")
@@ -309,6 +319,12 @@ def cmd_check(args, app: App) -> int:
     if app.suggester.aliases_error:
         print(f"  aliases: {app.suggester.aliases_error}")
         bad += 1
+    for slot, model in _paid_models(app.cfg):  # the same functions `qualify` asks, so the two can't disagree
+        try:
+            reply_limit(slot_from_config(app.cfg, slot, model), 1)
+        except LLMError as e:
+            print(f"  model {model or '(none)'} on slot {slot}: {e.message}")
+            bad += 1
     print("llm       local endpoint configured; Tier B/C off in this phase")
     print("ok" if bad == 0 else f"{bad} problem(s)")
     return 0 if bad == 0 else 1
@@ -1363,7 +1379,7 @@ def cmd_qualify(args, app: App) -> int:
         print("interrupted: what was answered is kept, and the next run asks the rest", file=sys.stderr)
         return 130
     if args.json:
-        print(json.dumps({"run_id": rep.run_id, "status": rep.status, "asked": rep.asked, "answered": rep.answered,
+        print(json.dumps({"run_id": rep.run_id, "status": rep.status, "detail": rep.detail, "asked": rep.asked, "answered": rep.answered,
                           "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd,
                           "usd_estimated": rep.usd_estimated, "input_tokens": rep.input_tokens,
                           "output_tokens": rep.output_tokens, "labels": dict(rep.labels), "errors": dict(rep.errors)}, indent=2))
@@ -1380,7 +1396,8 @@ def cmd_qualify(args, app: App) -> int:
               file=sys.stderr)
         return 1
     if rep.status != "done":
-        print(f"the run stopped early ({rep.status.split(':', 1)[1]}); what was answered is kept, and the next run asks the rest",
+        why = f": {rep.detail}" if rep.detail else ""
+        print(f"the run stopped early ({rep.status.split(':', 1)[1]}){why}; what was answered is kept, and the next run asks the rest",
               file=sys.stderr)
         return 1
     return 0

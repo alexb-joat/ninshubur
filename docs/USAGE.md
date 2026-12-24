@@ -485,19 +485,27 @@ A company whose evidence, question and model are unchanged since its last good a
 again; `--again` asks anyway. `--limit N` asks only the first N.
 
 **Cost.** The local model is the default and costs nothing. A remote slot (`--slot router` or
-`cloud`) runs only with `--max-usd`, and the run stops before a batch whose worst case could pass
-the cap; what was answered is kept and the next run asks the rest. The estimate counts four
-characters per token, so read it as a guide. The daily caps under `llm.caps` apply as well. The only
+`cloud`) runs only with `--max-usd`. Near the cap it asks fewer companies side by side, and it stops when the
+worst case of a single one could pass the cap; what was answered is kept and the next run asks the rest. The daily caps under `llm.caps` apply as well. The only
 network call is to the slot's `base_url`.
 
 Every try that may have cost money counts, also when its answer is thrown away or never comes. Where the
 server gives no usable token counts, the call timed out or the program was stopped, the real cost isn't
 known: the estimate for that try counts (its longest allowed reply included), and the run's last line,
 `ninshubur budget` and the logs say how much of a cost is an estimate. A try that was refused, or never
-reached the server, counts nothing. If your provider bills less than the estimate, the caps stop a
-run earlier than they had to.
+reached the server, counts nothing.
 
-Calls that run at the same time share the daily caps, also from two programs. A second `qualify` of the same
+The estimate counts four bytes of text per token and the longest allowed reply. It can miss either way. It is usually too
+high, because most replies are far shorter than the limit; then the caps stop a run earlier than they had to. It can be
+too low where a model needs more tokens for a text than that, as may happen with Chinese, Japanese or long numbers; then
+a call without token counts may have cost more than was booked.
+
+When a server times out or fails and the cap has no room for another try, the run stops with the server's fault as the
+reason (`stopped:timeout`, `stopped:http_502`), and the sentence behind it names the cap.
+
+Calls that run at the same time share the daily caps, also from two programs. A call without room waits for the calls
+of its own program that are out, because most cost far less than was set aside for them. It does not wait for another
+program: then the run stops, and the next one asks the rest. A second `qualify` of the same
 profile, question and model is refused while the first one runs, because both would pay for every company.
 
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own

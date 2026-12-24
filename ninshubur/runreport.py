@@ -303,11 +303,14 @@ def _llm(r: _Reader, since: float | None) -> dict:
     by_model: dict[str, dict] = {}
     guess = "usd_estimated" if any(c[1] == "usd_estimated" for c in r.all("PRAGMA table_info(llm_runs)")) else "0"  # older schema
     sql = ("SELECT model, COUNT(*), COALESCE(SUM(answered), 0), COALESCE(SUM(failed), 0), COALESCE(SUM(input_tokens), 0), "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-           f"COALESCE(SUM(output_tokens), 0), COALESCE(SUM(usd), 0), COALESCE(SUM({guess}), 0) FROM llm_runs{w} GROUP BY model")
-    for model, runs, answered, failed, tin, tout, usd, est in r.all(sql, p):
+           f"COALESCE(SUM(output_tokens), 0), COALESCE(SUM(usd), 0), COALESCE(SUM({guess}), 0), "
+           # not known: a run that never wrote its end (killed, or still going), and one of a remote model with answers and no figures
+           "COALESCE(SUM(slot<>'local' AND (finished_at IS NULL OR (answered>0 AND usd=0 AND input_tokens+output_tokens=0))), 0) "
+           f"FROM llm_runs{w} GROUP BY model")
+    for model, runs, answered, failed, tin, tout, usd, est, unknown in r.all(sql, p):
         row = by_model.setdefault(model if _MODEL_NAME.match(str(model)) else "other (not a plain model name)",
                                   {"runs": 0, "answered": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "usd_as_recorded": 0.0,
-                                   "usd_estimated": 0.0})
+                                   "usd_estimated": 0.0, "runs_cost_not_known": 0})
         row["runs"] += runs
         row["answered"] += answered
         row["failed"] += failed
@@ -315,6 +318,7 @@ def _llm(r: _Reader, since: float | None) -> dict:
         row["output_tokens"] += tout
         row["usd_as_recorded"] = round(row["usd_as_recorded"] + usd, 6)
         row["usd_estimated"] = round(row["usd_estimated"] + est, 6)
+        row["runs_cost_not_known"] += unknown
     return {"by_model": dict(sorted(by_model.items())), "runs": sum(v["runs"] for v in by_model.values())}
 
 
@@ -372,6 +376,13 @@ def _counts(d: dict[str, int], label: str) -> str:
         return "None.\n"
     body = [[k, f"{v:,}"] for k, v in d.items()]
     return _table([label, "count"], body) + "\n"
+
+
+def _recorded(v: dict) -> str:
+    """The cost cell of a model. $0.0000 would read as free where a run's cost is not known."""
+    if not v["runs_cost_not_known"]:
+        return f"{v['usd_as_recorded']:.4f}"
+    return f"at least {v['usd_as_recorded']:.4f}" if v["usd_as_recorded"] else "not known"
 
 
 def _skip(sec: dict) -> str | None:
@@ -491,11 +502,14 @@ def render_markdown(rep: dict) -> str:
         out.append("None in the window.\n")
     else:
         out.append(f"{ll['runs']:,} runs of `ninshubur qualify`. The cost column is the sum of what each run recorded as its USD, as recorded, "
-                   "not a bill. The last column is the part of it that is Ninshubur's own estimate, for calls whose real cost is not known.\n")
+                   "not a bill. Beside it is the part that is Ninshubur's own estimate, for calls whose real cost is not known. The last "
+                   "column counts the runs whose own total is not known: killed or still going, or with answers but no token counts. "
+                   "Versions that recorded no estimates also left out what timeouts and rejected answers cost.\n")
         out.append(_table(["model", "runs", "answered", "failed", "input tokens", "output tokens", "USD (as recorded)",
-                           "of it estimated"],
+                           "of it estimated", "runs, cost not known"],
                           [[m, f"{v['runs']:,}", f"{v['answered']:,}", f"{v['failed']:,}", f"{v['input_tokens']:,}", f"{v['output_tokens']:,}",
-                            f"{v['usd_as_recorded']:.4f}", f"{v['usd_estimated']:.4f}"] for m, v in ll["by_model"].items()]) + "\n")
+                            _recorded(v), f"{v['usd_estimated']:.4f}",
+                            f"{v['runs_cost_not_known']:,}"] for m, v in ll["by_model"].items()]) + "\n")
 
     ex = s["explorer"]
     out.append("## Explorer ladder\n")

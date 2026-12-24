@@ -23,7 +23,7 @@ module or in its prompt knows what the subjects are. One call per subject:
 
 Money. ``plan()`` estimates a run without sending anything. A remote model runs only under ``max_usd``,
 and the run stops before a batch whose worst case (every answer needing its retry) could pass it. The
-estimate counts four characters per token, so it is a guide, not a meter; the ledger holds the real cost, or the
+estimate counts four bytes of text per token, so it is a guide, not a meter; the ledger holds the real cost, or the
 estimate, marked as one, where the real cost is not known (``llm.py``). No single try goes out past ``max_usd`` either.
 
 The only network call is ``LLMClient.chat`` to the slot's configured ``base_url``.
@@ -45,7 +45,7 @@ from .. import lockfile
 from ..config import Config, amount
 from ..db import j, rows, uj
 from ..detectors import load_json
-from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, reply_limit, slot_from_config
+from ..llm import BYTES_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, reply_limit, slot_from_config, text_bytes
 from ..profiles import Profile, Qualify
 from ..redact import redact
 from ..schemas import get_schema, project, sanitize_str
@@ -382,7 +382,7 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
              again=again)
     for s in todo:
         msgs = build_messages(q, s)
-        p.input_tokens += sum(len(m["content"]) for m in msgs) // CHARS_PER_TOKEN
+        p.input_tokens += text_bytes(msgs) // BYTES_PER_TOKEN
         p.output_tokens += reply_limit(slot, MAX_REPLY_TOKENS)
         p.per_subject_usd[s.key] = estimate_usd(slot, msgs, MAX_REPLY_TOKENS)
     p.usd = sum(p.per_subject_usd.values())
@@ -394,7 +394,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
 class RunReport:
     run_id: int
     status: str = "running"  # then done, failed (every subject was asked and none answered) or stopped:<why>
-    asked: int = 0
+    detail: str = ""  # why it stopped, in words
+    asked: int = 0    # subjects a request went out for; one cut off by a stop is in neither answered nor failed
     answered: int = 0
     failed: int = 0
     unchanged: int = 0
@@ -458,6 +459,11 @@ def _store(conn: sqlite3.Connection, run_id: int, p: Plan, r: dict, now: float) 
          r["output_tokens"], r["usd"], r["usd_estimated"], r["latency_ms"], now))
 
 
+def _server_fault(code: str | None) -> bool:
+    """True for a failure that is the server's or the network's, not the answer's."""
+    return code in ("timeout", "transport") or (code or "").startswith("http_5")
+
+
 class _Busy(Exception):
     pass
 
@@ -507,9 +513,12 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
 
     async def ask(s: Subject) -> None:
         """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
-        r = await _ask(client, p.slot, q, s, rep.run_id, now, Spend(parent=spend))
+        own = Spend(parent=spend)
+        try:
+            r = await _ask(client, p.slot, q, s, rep.run_id, now, own)
+        finally:
+            rep.asked += 1 if own.sent else 0
         _store(conn, rep.run_id, p, r, now())
-        rep.asked += 1
         if r["status"] == "ok":
             rep.answered += 1
             rep.labels[r["label"]] += 1
@@ -517,24 +526,40 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
             rep.failed += 1
             rep.errors[r["error"] or "failed"] += 1
         rep.results.append(r)
+        # A killed run gets no other chance to write its sums. What is out now counts at its estimate, as in the ledger.
+        conn.execute("UPDATE llm_runs SET answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?, usd_estimated=? WHERE id=?",
+                     (rep.answered, rep.failed, spend.tokens_in, spend.tokens_out, spend.usd + max(0.0, spend.held),
+                      spend.usd_estimated + max(0.0, spend.held), rep.run_id))
         if on_result:
             on_result(r)
 
     try:
-        for i in range(0, len(p.todo), step):
+        i = 0
+        while i < len(p.todo):
             batch = p.todo[i:i + step]
             if max_usd is not None and not p.slot.local:
-                worst = 2 * sum(p.per_subject_usd.get(s.key, 0.0) for s in batch)
-                if spend.usd + worst > max_usd:
-                    status = "stopped:max_usd"
+                # Fewer side by side when the cap has no room for the worst case of all: most answers cost far less.
+                while batch and spend.usd + 2 * sum(p.per_subject_usd.get(s.key, 0.0) for s in batch) > max_usd:
+                    batch = batch[:-1]
+                if not batch:
+                    last = [r["error"] for r in rep.results[-step:]]
+                    dead = bool(last) and all(_server_fault(e) for e in last)  # then that is why the money is gone
+                    status = f"stopped:{last[-1] if dead else 'max_usd'}"
+                    rep.detail = (f"the last calls failed with {last[-1]}, and " if dead else "") + (
+                        f"there is no room for another company under the cap of ${max_usd:.4f}: ${spend.usd:.4f} is spent, and one may "
+                        f"cost up to ${2 * p.per_subject_usd.get(p.todo[i].key, 0.0):.4f}")
                     break
             got = await asyncio.gather(*(ask(s) for s in batch), return_exceptions=True)
-            stop = next((r for r in got if r is not None), None)
+            i += len(batch)
+            stops = [r for r in got if r is not None]
+            # A sibling that only met the cap says less than one that names what used it up.
+            stop = min(stops, key=lambda e: isinstance(e, LLMError) + (isinstance(e, LLMError) and e.code in ("max_usd", "budget_spent")),
+                       default=None)
             if stop is not None:
                 if not isinstance(stop, LLMError):
                     status = f"stopped:{type(stop).__name__}"
                     raise stop
-                status = f"stopped:{stop.code}"
+                status, rep.detail = f"stopped:{stop.code}", stop.message
                 break
         else:
             status = "failed" if rep.asked and not rep.answered else "done"

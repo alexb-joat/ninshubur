@@ -39,12 +39,12 @@ from typing import Any
 import httpx
 
 from .config import amount
-from .db import ledger_add, ledger_sum, write_lock
+from .db import ledger_add, ledger_estimated, ledger_sum, write_lock
 from .logs import JsonlLog
 
 MAX_TRIES = 4
 MAX_RETRY_AFTER_S = 60.0
-CHARS_PER_TOKEN = 4  # rough estimate for the pre-call budget check only; real counts come from the response
+BYTES_PER_TOKEN = 4  # rough: UTF-8 bytes, so that Cyrillic or Chinese is not taken for as few tokens as English
 REMOTE_SLOTS = ("router", "cloud")
 SLOTS = ("local",) + REMOTE_SLOTS
 FATAL_STATUSES = {400, 401, 403, 404, 413, 415, 422}
@@ -87,7 +87,7 @@ class Slot:
 
 @dataclass(frozen=True)
 class Estimate:
-    """What one try may cost, from four characters per token and the longest reply allowed."""
+    """What one try may cost, from four bytes of text per token and the longest reply allowed."""
     usd: float
     tokens_in: int
     tokens_out: int
@@ -101,6 +101,7 @@ class Spend:
     tokens_in: int = 0          # as the server reported them; tokens that were only estimated are not in here
     tokens_out: int = 0
     held: float = 0.0           # estimates of tries that are out now
+    sent: int = 0               # tries that went out
     cap: float | None = None    # no try starts that could take usd past this
     parent: Spend | None = None
 
@@ -112,6 +113,12 @@ class Spend:
             s.tokens_in += tokens_in
             s.tokens_out += tokens_out
             s.held += held
+            s = s.parent
+
+    def went_out(self) -> None:
+        s: Spend | None = self
+        while s is not None:
+            s.sent += 1
             s = s.parent
 
     def check(self, estimate: float) -> None:
@@ -180,17 +187,22 @@ def reply_limit(slot: Slot, max_tokens: int) -> int:
     limits = [slot.params[k] for k in ("max_tokens", "max_completion_tokens") if k in slot.params]
     if "max_tokens" not in slot.params:
         limits.append(max_tokens)
+    elif len(limits) == 2 and limits[0] is None:  # an empty max_tokens leaves the limit to the other one
+        limits = limits[1:]
     good = [n for n in limits if isinstance(n, int) and not isinstance(n, bool) and n >= 1]
     if len(good) < len(limits) and not slot.local:
-        raise LLMError("bad_params", f"llm.{slot.name}: params.max_tokens and max_completion_tokens of model {slot.model!r} "
-                       "must be whole numbers of 1 or more", fatal=True)
+        raise LLMError("bad_params", f"llm.{slot.name}: params.max_tokens or max_completion_tokens of model {slot.model!r} "
+                       "sets no limit: give a whole number of 1 or more", fatal=True)
     return max(good, default=max_tokens)
+
+
+def text_bytes(messages: list[dict]) -> int:
+    return sum(len(str(m.get("content", "")).encode("utf-8", "replace")) for m in messages)
 
 
 def estimate_usd(slot: Slot, messages: list[dict], max_tokens: int) -> float:
     max_tokens = reply_limit(slot, max_tokens)
-    chars = sum(len(str(m.get("content", ""))) for m in messages)
-    return (chars / CHARS_PER_TOKEN) * slot.price_in / 1e6 + max_tokens * slot.price_out / 1e6
+    return (text_bytes(messages) / BYTES_PER_TOKEN) * slot.price_in / 1e6 + max_tokens * slot.price_out / 1e6
 
 
 def _count(value: Any) -> int | None:
@@ -252,8 +264,8 @@ class _Hold:
     that is killed in between leaves the estimate, which is the right record: the call may have cost that much. It
     leaves the daily caps after 24 hours like any other row."""
 
-    def __init__(self, conn, est: Estimate, call: Spend, ref: str, ts: float):
-        self.conn, self.est, self.call = conn, est, call
+    def __init__(self, conn, est: Estimate, call: Spend, ref: str, ts: float, ended: Callable[[], None]):
+        self.conn, self.est, self.call, self.ended = conn, est, call, ended
         self.usd_row = ledger_add(conn, "llm_usd", est.usd, ref, ts, estimated=True)
         self.tokens_row = ledger_add(conn, "llm_tokens", est.tokens_in + est.tokens_out, ref, ts, estimated=True)
         call.add(0.0, held=est.usd)
@@ -261,11 +273,20 @@ class _Hold:
     def keep(self) -> None:
         """The real cost will never be known: the estimate counts."""
         self.call.add(self.est.usd, estimated=True, held=-self.est.usd)
+        self.end()
 
     def release(self) -> None:
         """The try cost nothing."""
-        self.conn.execute("DELETE FROM budget_ledger WHERE id IN (?,?)", (self.usd_row, self.tokens_row))
-        self.call.add(0.0, held=-self.est.usd)
+        try:
+            self.conn.execute("DELETE FROM budget_ledger WHERE id IN (?,?)", (self.usd_row, self.tokens_row))
+            self.call.add(0.0, held=-self.est.usd)
+        finally:
+            self.end()
+
+    def end(self) -> None:
+        """Tell the calls that wait for room, once, however the try ended: one that is never told would wait for ever."""
+        ended, self.ended = self.ended, lambda: None
+        ended()
 
     def settle(self, usd: float, tokens: int, *, usd_estimated: bool, tokens_estimated: bool) -> None:
         sql = "UPDATE budget_ledger SET amount=?, estimated=? WHERE id=?"
@@ -287,6 +308,8 @@ class LLMClient:
         self._client = httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=False, verify=True,
                                          headers={"User-Agent": cfg.user_agent})
         self._limits: dict[str, asyncio.Semaphore] = {}
+        self._out = 0                     # tries of this client that are out now, with their estimates set aside
+        self._freed = asyncio.Event()     # set, and replaced, when one of them ends
         self._local_checked: bool | None = None
 
     async def aclose(self) -> None:
@@ -305,10 +328,13 @@ class LLMClient:
 
     def _check_caps(self, estimate: float, est_tokens: int) -> None:
         usd, tokens = self.spent_today()
+        guess = ledger_estimated(self.conn, "llm_usd", self.now() - 86400)
+        why = (f" (${guess:.4f} of that is an estimate, for calls that are out or whose real cost is not known; "
+               "each counts for 24 hours)") if guess else ""
         cap_usd = float(self.cfg.get("llm", "caps", "daily_usd", default=0) or 0)
         cap_tokens = float(self.cfg.get("llm", "caps", "daily_tokens", default=0) or 0)
         if usd + estimate > cap_usd:
-            raise BudgetSpent(f"daily LLM budget: spent ${usd:.4f} + this call up to ${estimate:.4f} > cap ${cap_usd:.2f}")
+            raise BudgetSpent(f"daily LLM budget: spent ${usd:.4f}{why} + this call up to ${estimate:.4f} > cap ${cap_usd:.2f}")
         if cap_tokens and tokens + est_tokens > cap_tokens:
             raise BudgetSpent(f"daily LLM tokens: {tokens:.0f} + up to {est_tokens} > cap {cap_tokens:.0f}")
 
@@ -320,7 +346,25 @@ class LLMClient:
         call.check(est.usd)
         with write_lock(self.conn):  # check and booking in one step, or another program could spend the same room in between
             self._check_caps(est.usd, est.tokens_in + est.tokens_out)
-            return _Hold(self.conn, est, call, ref or f"llm:{slot.name}:{slot.model}", self.now())
+            hold = _Hold(self.conn, est, call, ref or f"llm:{slot.name}:{slot.model}", self.now(), self._ended)
+        self._out += 1
+        return hold
+
+    def _ended(self) -> None:
+        self._out -= 1
+        self._freed.set()
+        self._freed = asyncio.Event()
+
+    async def _room(self, slot: Slot, est: Estimate | None, call: Spend, ref: str | None) -> _Hold | None:
+        """``_hold``, waiting while this client's own tries are out: most give back nearly all they set aside. Refused only
+        when the try doesn't fit with none of them out."""
+        while True:
+            try:
+                return self._hold(slot, est, call, ref)
+            except LLMError:
+                if not self._out:
+                    raise
+            await self._freed.wait()
 
     async def verify_local(self) -> None:
         """Refuse a 'local' endpoint that is really a router. Checked once per client."""
@@ -353,7 +397,7 @@ class LLMClient:
             await self.verify_local()
         est = None if slot.local else Estimate(
             estimate_usd(slot, messages, max_tokens),
-            sum(len(str(m.get("content", ""))) for m in messages) // CHARS_PER_TOKEN, reply_limit(slot, max_tokens))
+            text_bytes(messages) // BYTES_PER_TOKEN, reply_limit(slot, max_tokens))
 
         body: dict[str, Any] = {"model": slot.model, "messages": messages, "max_tokens": max_tokens, **slot.params}
         if response_format:
@@ -395,18 +439,29 @@ class LLMClient:
         call = Spend(parent=spend)
         for attempt in range(1, MAX_TRIES + 1):
             try:
-                hold = self._hold(slot, est, call, ref)
+                hold = await self._room(slot, est, call, ref)
             except LLMError as e:
-                self._log(slot, ref, session_id, attempts=attempt - 1, error=e.code, **_cost(call))
-                raise
+                if last is None:
+                    self._log(slot, ref, session_id, attempts=attempt - 1, error=e.code, **_cost(call))
+                    raise
+                # The cap has no room for a retry. Why one is needed is the news, so that is what the error names.
+                self._log(slot, ref, session_id, attempts=attempt - 1, error=last.code, stopped_by=e.code, **_cost(call))
+                raise LLMError(last.code, f"the last try failed with {last.code} ({last.message}), and there is no room for another: "
+                               f"{e.message}", fatal=True, status=last.status) from e
+            call.went_out()
             try:
                 resp = await self._client.post(url, json=body, headers=headers, timeout=slot.timeout_s)
             except httpx.TransportError as e:
-                last = LLMError("transport", type(e).__name__)
+                last = LLMError("timeout" if isinstance(e, httpx.TimeoutException) else "transport", type(e).__name__)
                 if hold:
                     hold.release() if isinstance(e, NOT_SENT) else hold.keep()
                 await self._backoff(attempt)
                 continue
+            except httpx.DecodingError as e:  # an answer came and can't be unpacked: another try would pay again
+                if hold:
+                    hold.keep()
+                self._log(slot, ref, session_id, attempts=attempt, error="bad_response", **_cost(call))
+                raise LLMError("bad_response", f"the answer could not be unpacked ({type(e).__name__})") from e
             except BaseException as e:  # Ctrl-C and the like: the request is out, so it may cost money
                 if hold:
                     hold.keep()
@@ -416,7 +471,11 @@ class LLMClient:
             if status == 200:
                 if accept is not None:
                     return accept(slot, resp, started, attempt, ref, session_id)
-                self._settle(slot, resp, hold, call, ref)  # before anything can reject the answer: it is paid for either way
+                try:  # before anything can reject the answer: it is paid for either way
+                    self._settle(slot, resp, hold, call, ref)
+                finally:
+                    if hold:
+                        hold.end()
                 return self._accept(slot, resp, started, attempt, ref, session_id, call)
             if hold:
                 hold.release() if 300 <= status < 500 or status in UNBILLED_5XX else hold.keep()

@@ -10,6 +10,7 @@ import json
 
 import httpx
 import pytest
+import yaml
 
 from ninshubur.analyze import qualify as Q
 from ninshubur.db import SCHEMA_VERSION, connect, j, one, rows
@@ -371,7 +372,8 @@ def test_a_run_stops_at_its_cap_whatever_the_answers_look_like(home, answer):
     write_cfg(home, caps={"daily_usd": 1000, "daily_tokens": 10**9})
     server = Server(answer)
     _, rep, conn = run_once(home, server, [subject(f"company:c{i:02}") for i in range(40)], max_usd=0.02)
-    assert rep.status == "stopped:max_usd" and len(server.requests) < 16
+    late = isinstance(answer, httpx.ReadTimeout)  # a server that does not answer is the cause, not the cap
+    assert rep.status == ("stopped:timeout" if late else "stopped:max_usd") and len(server.requests) < 16
     assert 0 < rep.usd <= 0.02
     assert one(conn, "SELECT SUM(amount) AS s FROM budget_ledger WHERE kind='llm_usd'")["s"] == pytest.approx(rep.usd)
 
@@ -485,6 +487,63 @@ def test_an_odd_answer_fails_its_subject_and_not_the_run(home, odd, cause):
     server = Server(lambda request: odd if "company:bad" in request.content.decode() else reply())
     _, rep, _ = run_once(home, server, [subject("company:bad"), subject("company:good")])
     assert (rep.status, rep.answered, dict(rep.errors)) == ("done", 1, {cause: 1})
+
+
+@pytest.mark.parametrize("caps", [{"daily_usd": 0.5, "daily_tokens": 300000}, {"daily_usd": 50, "daily_tokens": 10**8}])
+def test_a_run_with_long_replies_allowed_goes_on_to_the_end(home, caps):
+    """The shipped caps and concurrency, $3 / $15 and 9,000 reply tokens: one call may cost $0.14 and really costs $0.006."""
+    write_cfg(home, caps=caps, router={"concurrency": 4, "models": {
+        "haiku": {"price_usd_per_mtok": {"input": 3.0, "output": 15.0}, "params": {"max_tokens": 9000}}}})
+
+    async def slow(request):
+        await asyncio.sleep(0.01)
+        return reply(tin=1000, tout=200)
+
+    _, rep, _ = run_once(home, Server(slow), [subject(f"company:c{i:02}") for i in range(12)], max_usd=5 if caps["daily_usd"] < 1 else 0.5)
+    assert (rep.status, rep.answered, rep.usd) == ("done", 12, pytest.approx(0.072))
+
+
+def test_the_plan_counts_bytes(home):
+    write_cfg(home)
+    def plan_of(ch: str) -> Q.Plan:
+        s = Q.Subject(key="company:a", name="A", lines=(ch * 400,), item_ids=(1,), total=1)
+        client, conn, _ = make(home, Server(reply()))
+        return Q.plan(conn, client.cfg, PROFILE, [s], slot_name="router", model="haiku")
+    assert plan_of("公").input_tokens - plan_of("a").input_tokens == 200
+
+
+@pytest.mark.parametrize("cap", [0.012, 0.2])
+def test_a_dead_server_is_the_cause_of_the_stop_and_its_companies_were_asked(home, cap):
+    write_cfg(home, caps={"daily_usd": 1000, "daily_tokens": 10**9})
+    seen: set[str] = set()
+
+    def dead(request):
+        seen.add(request.content.decode())
+        return httpx.Response(502)
+
+    # One name each, so that the requests can be told apart; a retry sends the same one again.
+    subjects = [Q.Subject(key=f"company:c{i:02}", name=f"Firm {i:02}", lines=("[1] x",), item_ids=(1,), total=1) for i in range(40)]
+    _, rep, conn = run_once(home, Server(dead), subjects, max_usd=cap)
+    assert rep.status == "stopped:http_502" and "http_502" in rep.detail and "no room" in rep.detail
+    assert rep.asked == len(seen) >= 2
+    assert one(conn, "SELECT status FROM llm_runs")["status"] == "stopped:http_502" and rep.usd <= cap
+
+
+def test_the_run_row_is_up_to_date_after_each_answer(home):
+    """A killed run gets no chance to write its sums at the end."""
+    write_cfg(home, router={"concurrency": 1})
+    client, conn, clock = make(home, Server(reply()))
+    seen = []
+
+    async def go():
+        try:
+            p = Q.plan(conn, client.cfg, PROFILE, [subject("company:a"), subject("company:b")], slot_name="router", model="haiku")
+            await Q.run(conn, client, PROFILE, p, max_usd=1.0, now=clock.now, on_result=lambda r: seen.append(one(conn, "SELECT * FROM llm_runs")))
+        finally:
+            await client.aclose()
+
+    asyncio.run(go())
+    assert [(r["status"], r["answered"], r["input_tokens"], round(r["usd"], 6)) for r in seen] == [("running", 1, 1000, 0.002), ("running", 2, 2000, 0.004)]
 
 
 def test_an_estimated_cost_is_recorded_as_one(home):
@@ -627,6 +686,29 @@ def test_cli_dry_run_then_run_then_show(cli, home):
     assert code == 0 and len(json.loads(out)) == n
     code, out = cli("qualify", "--profile", "agency-eu", "--again", "--limit", "1", "--json")
     assert code == 0 and json.loads(out[out.index("{\n"):])["asked"] == 1
+
+
+@pytest.mark.parametrize("params, code", [({"max_tokens": None}, 1), ({"max_tokens": "many"}, 1), ({"max_tokens": None, "max_completion_tokens": 2000}, 0)])
+def test_check_refuses_the_model_settings_that_qualify_refuses(cli, home, params, code):
+    path = home / "config.yaml"
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8"))
+    cfg["llm"]["router"]["models"]["haiku"]["params"] = params
+    path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    got, out = cli("check")
+    assert got == code and ("params.max_tokens" in out) == bool(code)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0  # the crawl does not depend on it
+    assert (cli("qualify", "--profile", "agency-eu", "--slot", "router", "--model", "haiku", "--dry-run")[0] == 2) == bool(code)
+
+
+def test_cli_names_a_dead_server_and_what_failed_calls_hold(cli, monkeypatch):
+    async def no_wait(self, attempt):
+        return None
+
+    monkeypatch.setattr(LLMClient, "_backoff", no_wait)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    cli.server.answers = [httpx.Response(502)]
+    code, out = cli("qualify", "--profile", "agency-eu", "--slot", "router", "--model", "haiku", "--max-usd", "0.004")
+    assert code == 1 and "stopped:http_502: asked 1 of 1" in out and "the last try failed with http_502" in out
 
 
 @pytest.mark.parametrize("cap", ["nan", "inf", "-inf", "-1", "", "ten"])

@@ -305,7 +305,7 @@ def ledger_sum(conn: sqlite3.Connection, kind: str, since: float) -> float:
 
 
 def ledger_estimated(conn: sqlite3.Connection, kind: str, since: float) -> float:
-    """The part of ``ledger_sum`` that is this program's own estimate. 0 on a database from before schema 11 opened read-only."""
+    """The part of ``ledger_sum`` that is this program's own estimate. 0 on a database without that column, opened read-only."""
     try:
         row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM budget_ledger WHERE kind=? AND ts>=? AND estimated=1",
                            (kind, since)).fetchone()

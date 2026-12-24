@@ -355,14 +355,15 @@ def test_retries_stop_at_the_daily_cap(home):
     write_cfg(home, caps={"daily_usd": 0.025})
     server = Server(httpx.ReadTimeout("late"))
     client, conn, _ = make(home, server)
-    with pytest.raises(BudgetSpent):
+    with pytest.raises(LLMError) as e:  # named after the server's fault, which is why the money went
         run(call(client))
+    assert e.value.code == "timeout" and e.value.fatal and "no room" in e.value.message
     assert len(server.requests) == 2 and ledger_sum(conn, "llm_usd", 0) <= 0.025
 
 
 @pytest.mark.parametrize("caps", [{"daily_usd": 0.0025}, {"daily_tokens": 1300}])
 def test_calls_side_by_side_share_the_daily_caps(home, caps):
-    """One call may cost $0.0020 or 1,200 tokens: there is room for one, also when four ask at the same moment."""
+    """One call may cost $0.0020 or 1,200 tokens, and does: there is room for one, also when four ask at the same moment."""
     write_cfg(home, caps=caps, router={"concurrency": 4})
 
     async def slow(request):
@@ -381,6 +382,118 @@ def test_calls_side_by_side_share_the_daily_caps(home, caps):
 
     got = run(four())
     assert len(server.requests) == 1 and sorted(type(r).__name__ for r in got) == ["BudgetSpent"] * 3 + ["Reply"]
+
+
+async def slow_and_cheap(request):
+    await asyncio.sleep(0.01)
+    return ok(tin=100, tout=20)
+
+
+@pytest.mark.parametrize("caps, run_cap", [({"daily_usd": 0.025}, None), ({"daily_tokens": 3000}, None), ({}, 0.025)])
+def test_a_call_waits_for_the_room_its_siblings_give_back(home, caps, run_cap):
+    """Each call sets $0.0100 or 2,000 tokens aside and really costs a fraction. Two fit side by side, or one: the others
+    wait for them. Being refused for a sibling's estimate ended runs at one per cent of the day's budget."""
+    write_cfg(home, caps=caps, router={"concurrency": 4})
+    client, conn, _ = make(home, Server(slow_and_cheap))
+    spend = Spend(cap=run_cap)
+
+    async def eight():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                client.chat("router", [{"role": "user", "content": "x"}], model="haiku", spend=spend) for _ in range(8))), 5)
+        finally:
+            await client.aclose()
+
+    assert len(run(eight())) == 8 and spend.usd == pytest.approx(8 * 0.0002)
+
+
+def test_a_waiting_call_is_refused_when_no_room_comes_back(home):
+    """Nobody waits for ever: the first call's answer never says what it cost, so its estimate stays."""
+    write_cfg(home, caps={"daily_usd": 0.015})
+    client, conn, _ = make(home, Server(answer()))
+
+    async def two():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                client.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(2)), return_exceptions=True), 5)
+        finally:
+            await client.aclose()
+
+    first, second = run(two())
+    assert first.usd_estimated and isinstance(second, BudgetSpent)
+    assert "of that is an estimate" in second.message and "24 hours" in second.message
+
+
+def test_two_programs_with_calls_side_by_side_never_pass_one_daily_cap(home):
+    write_cfg(home, caps={"daily_usd": 0.025}, router={"concurrency": 4})
+    worst = []
+
+    async def watched(request):
+        worst.append(ledger_sum(conn, "llm_usd", 0))
+        await asyncio.sleep(0.01)
+        return ok(tin=1000, tout=1000)
+
+    (a, conn, _), (b, _, _) = make(home, Server(watched)), make(home, Server(watched))
+
+    async def both():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                c.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(6) for c in (a, b)),
+                return_exceptions=True), 5)
+        finally:
+            await a.aclose()
+            await b.aclose()
+
+    got = run(both())
+    assert {type(r).__name__ for r in got} == {"Reply", "BudgetSpent"}
+    assert max(worst) <= 0.025 and ledger_sum(conn, "llm_usd", 0) <= 0.025
+
+
+@pytest.mark.parametrize("text, tokens", [("abcd" * 100, 100), ("я" * 400, 200), ("公" * 400, 300)])
+def test_the_estimate_counts_bytes_so_text_that_is_not_latin_is_not_booked_far_too_low(home, text, tokens):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer()))
+
+    async def go():
+        try:
+            await client.chat("router", [{"role": "user", "content": text}], model="haiku", max_tokens=10)
+        finally:
+            await client.aclose()
+
+    run(go())
+    assert booked(conn, "llm_tokens") == [(tokens + 10, 1)] and booked(conn) == [(pytest.approx(tokens / 1e6 + 10 * 5 / 1e6), 1)]
+
+
+def test_an_empty_max_tokens_beside_a_real_limit_is_accepted(home):
+    """The way to keep our own number out of a request to a model that takes only max_completion_tokens."""
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": {"max_tokens": None, "max_completion_tokens": 4000}}}})
+    server = Server(answer())
+    client, conn, _ = make(home, server)
+    run(call(client, max_tokens=300))
+    assert booked(conn) == [(pytest.approx(estimate(4000)), 1)] and json.loads(server.requests[0].content)["max_tokens"] is None
+
+
+@pytest.mark.parametrize("failure, cause", [(httpx.Response(502), "http_502"), (httpx.ReadTimeout("late"), "timeout")])
+def test_a_retry_the_cap_has_no_room_for_names_the_failure_before_it(home, failure, cause):
+    write_cfg(home, caps={"daily_usd": 0.015})
+    client, _, _ = make(home, Server(failure))
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert e.value.code == cause and e.value.fatal and "no room" in e.value.message
+    rec = json.loads((home / "logs" / "llm.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert (rec["error"], rec["stopped_by"], rec["attempts"]) == (cause, "budget_spent", 1)
+
+
+def test_a_reply_that_cannot_be_unpacked_is_a_bad_response_and_counts(home):
+    write_cfg(home)
+
+    def broken(request):
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"not gzip"))
+
+    client, conn, _ = make(home, Server(broken))
+    with pytest.raises(LLMError, match="bad_response") as e:
+        run(call(client))
+    assert not e.value.fatal and booked(conn) == [(pytest.approx(estimate()), 1)]
 
 
 def test_two_programs_share_the_daily_caps(home):
