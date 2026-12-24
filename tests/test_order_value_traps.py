@@ -95,3 +95,27 @@ def test_a_year_with_the_place_its_own_record_gives():
     ("berth_count", "6 berths", 6), ("class_size", "Class size: 12", 12), ("rooms_total", "5 rooms in total", 5)])
 def test_a_number_with_the_noun_its_field_counts(field, text, want):
     assert read(field, "int", text) == want
+
+
+@pytest.mark.parametrize("field,text,want", [
+    ("weight_kg", "85 kg net", 85), ("weight_kg", "85 kg netto", 85), ("net_weight_kg", "85 kg (net)", 85), ("gross_weight_kg", "92 kg gross", 92),
+    ("gewicht_kg", "92 kg brutto", None), ("load_kg", "85 kg net", None), ("total_weight_kg", "85 kg net", None), ("weight_kg", "85 kg, net price", None),
+    ("weight_kg", "85 kg net net", None), ("height_cm", "85 cm net", None)])
+def test_a_weight_that_says_net_or_gross(field, text, want):
+    assert read(field, "int", text) == want
+
+
+@pytest.mark.parametrize("text,want", [
+    ("4 bedrooms (one on the ground floor)", 4), ("4 bedrooms (two en suite)", 4), ("4 Schlafzimmer (eins im Erdgeschoss)", 4),
+    ("4 bedrooms (four en suite)", None), ("4 bedrooms (one on the ground floor soon)", None), ("4 bedrooms (one not on the ground floor)", None),
+    ("4 bedrooms (one)", None), ("4 bedrooms (plus one on the top floor)", None), ("4 bedrooms (another on the top floor)", None),
+    ("4 beds (one double)", None), ("4 (2 en suite)", None), ("4 bedrooms (one on the first floor) sold", None)])
+def test_a_bracket_about_some_of_the_rooms(text, want):
+    field = "schlafzimmer" if "Schlaf" in text else "bedrooms"
+    assert read(field, "int", text) == want
+
+
+def test_a_time_in_minutes_and_seconds_and_a_polish_ticket():
+    assert read("duration_min", "float", "3 min 30 s") == 3.5
+    assert read("duration_min", "float", "3 min 75 s") is None
+    assert read("price", "money", "80 zł za bilet") == "80 PLN"

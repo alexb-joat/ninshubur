@@ -53,8 +53,8 @@ _UNIT_NAMES = _WRITTEN | _names("""
     week: weekly wöchentlich
     month: monthly monatlich mensuel mensual mensile
     seat: seat place ticket entry participant sitz sitzplatz platz karte ticket teilnehmer teilnehmerin billet entrée participant participante entrada
-        plaza biglietto posto partecipante deelnemer kaartje biljett deltagare billett billet deltaker deltager bilet miejsce uczestnik karta mesto
-        место билет участник
+    seat: plaza biglietto posto partecipante deelnemer kaartje biljett deltagare billett billet deltaker deltager bilet miejsce uczestnik karta mesto
+    seat: место билет участник
     year: yearly annual annually jährlich annuel anual annuo
     h: hourly
 """)

@@ -289,6 +289,41 @@ def _same(a: str, b: str) -> bool:
     return a == b or len(a) >= 3 and b[len(a):] in ("s", "es", "e", "n", "en", "er") and b.startswith(a)
 
 
+# "85 kg net" fills a field for a weight whose name says nothing else of it, and "gross" only one that says so.
+_NET, _GROSS = frozenset("net nett netto нетто".split()), frozenset("gross brutto lordo bruto брутто".split())
+_A_WEIGHT = frozenset("weight gewicht mass masse poids peso vikt vaegt vekt waga tezina".split())
+# "4 bedrooms (one on the ground floor)": a bracket that says of some of them where they are or what kind, and nothing else.
+_SOME_OF_THEM = {w: n for n, words in enumerate(("one ein eine eins einer eines un une uno una een en ett jeden jedna",
+                                                 "two zwei deux dos due twee två to dwa dwie",
+                                                 "three drei trois tres tre drie trzy", "four vier quatre cuatro quattro fyra fire cztery"), 1)
+                 for w in words.split()}
+_ROOM_WORDS = frozenset("""
+    on in at the floor ground first second third top upper lower level basement attic loft downstairs upstairs en suite ensuite double single twin
+    im am erdgeschoss obergeschoss dachgeschoss untergeschoss keller ersten zweiten stock etage unten oben doppelzimmer einzelzimmer
+    au à la rez de chaussée premier étage sous sol double simple bas haut
+    planta baja primera arriba abajo piano terra primo secondo
+""".split())
+_ITS_ROOMS = re.compile(r"\s*[^\W\d_]+(?: [^\W\d_]+)?\s*(\(([^\W\d_]+)((?:[ -][^\W\d_]+)+)\))\.?")
+_IS_A_ROOM = frozenset("bedroom bedrooms bathroom bathrooms room rooms shower showers toilet toilets schlafzimmer badezimmer zimmer chambre chambres "
+                       "habitación habitaciones dormitorio dormitorios camera camere".split())
+
+
+def _without_its_rooms(after: str, n: str) -> str:
+    """The words after a number of rooms, without a bracket that says where one of them is or what kind it is."""
+    m = _ITS_ROOMS.fullmatch(after.casefold())
+    if not m or not set(_words(after[:m.start(1)])) & _IS_A_ROOM or not n.isdecimal() or not _SOME_OF_THEM.get(m[2], 99) < int(n):
+        return after
+    return after[:m.start(1)] if set(_words(m[3])) <= _ROOM_WORDS else after
+
+
+def _of_the_weight(words: list[str], own: list[str], labels: tuple[str, ...]) -> frozenset[str]:
+    """Net or gross, the word that says of a weight what the field asks for."""
+    if set(own) - _A_WEIGHT - _NET - _GROSS - _ASKED.keys() - _LAST_ONLY.keys() or not set(own) & (_A_WEIGHT | _NET | _GROSS):
+        return frozenset()
+    told = set(own).union(*map(_words, labels))
+    return (_NET if not told & _GROSS else _GROSS if not told & _NET else frozenset()) if len(words) == 1 else frozenset()
+
+
 def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
     """The words of a remark that a field's name or its labels cover. The name counts by its noun, the last word of it that is no unit and no
     word for a count: ``guest_rooms`` counts rooms, so "12 guests" is not its number, and ``group_size`` counts no groups. A label of
@@ -395,7 +430,7 @@ def _plain(n: Fraction) -> float:
 
 _RANGE = re.compile(r"([0-9][0-9.,'’]*)(\s*[^\W\d_]{1,12}(?:/h)?\.?)?(\s*[-–—]\s*|\s+(?:to|bis|à|a|al|tot|till|til|do|до)\s+)([0-9][0-9.,'’]*)(.*)")
 _MOST, _LEAST = frozenset("max maximum maximal most highest upto".split()), frozenset("min minimum minimal least lowest".split())
-_STEPS = {("h", "min"): 60, ("min", "s"): 60, ("ft", "in"): 12, ("lb", "oz"): 16, ("kg", "g"): 1000, ("m", "cm"): 100}
+_STEPS = {("h", "min"): 60, ("min", "sec"): 60, ("ft", "in"): 12, ("lb", "oz"): 16, ("kg", "g"): 1000, ("m", "cm"): 100}
 _UNIT_THERE = re.compile(rf"\s?({_LONGEST_FIRST})(?![^\W\d_]|[²³]|/(?!\s?[0-9]))\.?", re.IGNORECASE)
 _AND = re.compile(r"\s*(?:(?:and|und|et|y|e|en|og|och|i|и)\s+)?")
 
@@ -477,7 +512,10 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = (), named
         return None, ""
     if any(unicodedata.category(c) == "Sc" for c in s):
         return None, ""
+    after = _without_its_rooms(after, m[0])
     said = _words(after)
+    if unit and _UNITS[unit][0] == "mass" and set(said) <= _of_the_weight(said, own, labels):
+        said, after = [], ""
     if set(said) & (_CHANGES | MONTHS.keys()) - grown:
         return None, ""
     a_year = bool(_YEARS & set(own))

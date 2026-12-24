@@ -926,7 +926,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   size, and a field with a name for a price reads no remarks. After the number only
   a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
   field empty, as it may be another thing's number: `6 berths` for `cabins`, `12 guests` for `guest_rooms`, `30 min break`. So harmless remarks are lost too, such as
-  `4 bedrooms (one downstairs)`. If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
+  `6 berths, freshly painted`. Two remarks are known: `net` after a weight, when the field's name does not ask for another one (`gross` needs
+  that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`). If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
   weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
