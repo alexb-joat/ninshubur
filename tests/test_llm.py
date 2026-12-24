@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -14,8 +15,8 @@ import pytest
 import yaml
 
 from ninshubur.config import ConfigError, load_config
-from ninshubur.db import connect, ledger_add, ledger_sum
-from ninshubur.llm import BudgetSpent, LLMClient, LLMError, Refused, slot_from_config
+from ninshubur.db import connect, db_path, ledger_add, ledger_sum
+from ninshubur.llm import BudgetSpent, Estimate, LLMClient, LLMError, Refused, Spend, slot_from_config
 from ninshubur.policy import Policy
 from tests.conftest import NOW
 
@@ -313,6 +314,53 @@ def test_retries_stop_at_the_daily_cap(home):
     with pytest.raises(BudgetSpent):
         run(call(client))
     assert len(server.requests) == 2 and ledger_sum(conn, "llm_usd", 0) <= 0.025
+
+
+@pytest.mark.parametrize("caps", [{"daily_usd": 0.0025}, {"daily_tokens": 1300}])
+def test_calls_side_by_side_share_the_daily_caps(home, caps):
+    """One call may cost $0.0020 or 1,200 tokens: there is room for one, also when four ask at the same moment."""
+    write_cfg(home, caps=caps, router={"concurrency": 4})
+
+    async def slow(request):
+        await asyncio.sleep(0.02)
+        return ok(tin=1000, tout=200)
+
+    server = Server(slow)
+    client, conn, _ = make(home, server)
+
+    async def four():
+        try:
+            return await asyncio.gather(*(client.chat("router", [{"role": "user", "content": "x" * 4000}], model="haiku", max_tokens=200)
+                                          for _ in range(4)), return_exceptions=True)
+        finally:
+            await client.aclose()
+
+    got = run(four())
+    assert len(server.requests) == 1 and sorted(type(r).__name__ for r in got) == ["BudgetSpent"] * 3 + ["Reply"]
+
+
+def test_two_programs_share_the_daily_caps(home):
+    """The check and the booking are one step in the database, so no other program can spend the same room in between."""
+    write_cfg(home, caps={"daily_usd": 0.0025})
+    a, conn, _ = make(home, Server(ok()))
+    b, _, _ = make(home, Server(ok()))
+    est = Estimate(0.002, 1000, 200)
+    inside = {}
+
+    def other_program() -> float:
+        if not inside:
+            inside["conn"] = sqlite3.connect(db_path(home), timeout=0.05, isolation_level=None)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                inside["conn"].execute("INSERT INTO budget_ledger(ts, kind, amount) VALUES (?, 'llm_usd', 0.002)", (NOW,))
+            inside["conn"].close()
+        return NOW
+
+    a.now = other_program
+    a._hold(slot_from_config(a.cfg, "router", "haiku"), est, Spend(), None)
+    assert inside
+    with pytest.raises(BudgetSpent):
+        b._hold(slot_from_config(b.cfg, "router", "haiku"), est, Spend(), None)
+    assert not conn.in_transaction and not b.conn.in_transaction
 
 
 def test_a_cancelled_call_stays_in_the_ledger_as_an_estimate_for_a_day(home):

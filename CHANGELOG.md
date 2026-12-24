@@ -31,6 +31,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Fixed
 
 - `--max-usd` and the daily caps under `llm.caps` count every model call that may have cost money. An answer without usable token counts, one from another model than asked, one that can't be read, a timeout, most server errors and a stopped program were booked as $0, so a run could go on past its cap. Where the real cost isn't known, Ninshubur's own estimate counts, and `qualify`, `budget`, the budgets on the page, `export run-report` and `logs/llm.jsonl` say which part is an estimate. The caps are checked again before each retry, so a run on a server that answers late stops sooner than before.
+- Calls that run side by side, in one program or in two, can no longer pass a daily model cap together: each call's estimate is set aside in the ledger before it goes out. What a killed program had set aside counts for 24 hours, like any other cost.
+- A second `ninshubur qualify` for the same profile, question and model is refused with a sentence while the first one runs. Both used to pay for every company.
 - A model's token counts that are text or not a number no longer end a `qualify` run with a Python error.
 - The page's Stop and Resume no longer say "the action failed" after doing it when the reason holds half an emoji, as a cut-off paste can leave, and they write their log line. A setting whose note holds one is saved. The half shows as �.
 - A source with a `params` setting it can't use (`queries:` left empty, `events_per_day: twenty`) no longer ends the daemon's tick, and with it every other source, the clean-up and the sinks. Only that source stops and backs off; `run` and `health` name it and the setting.

@@ -3,11 +3,12 @@
 """SQLite store: schema, ordered migrations, 0600 file, WAL, parameterised access only."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -271,6 +272,22 @@ def uj(s: str | None, default: Any = None) -> Any:
         return json.loads(s)
     except ValueError:
         return default if default is not None else {}
+
+
+@contextlib.contextmanager
+def write_lock(conn: sqlite3.Connection) -> Iterator[None]:
+    """One transaction that no other program can write into the middle of. Inside a transaction that is already open it adds
+    nothing: that one has its own end."""
+    if conn.in_transaction:
+        yield
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 def ledger_add(conn: sqlite3.Connection, kind: str, amount: float, ref: str | None = None, ts: float | None = None,

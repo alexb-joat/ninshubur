@@ -38,8 +38,10 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
+from .. import lockfile
 from ..config import Config
 from ..db import j, rows, uj
 from ..detectors import load_json
@@ -350,6 +352,7 @@ class Plan:
     output_tokens: int = 0             # ceiling for todo, one call each
     usd: float = 0.0                   # estimate for todo, one call each
     per_subject_usd: dict[str, float] = field(default_factory=dict)
+    again: bool = False                # asked for with --again: subjects with a good answer are in todo too
 
     @property
     def worst_usd(self) -> float:
@@ -375,7 +378,8 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     unchanged = len(subjects) - len(todo)
     if limit is not None:
         todo = todo[:max(0, limit)]
-    p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged)
+    p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged,
+             again=again)
     for s in todo:
         msgs = build_messages(q, s)
         p.input_tokens += sum(len(m["content"]) for m in msgs) // CHARS_PER_TOKEN
@@ -454,14 +458,40 @@ def _store(conn: sqlite3.Connection, run_id: int, p: Plan, r: dict, now: float) 
          r["output_tokens"], r["usd"], r["usd_estimated"], r["latency_ms"], now))
 
 
+class _Busy(Exception):
+    pass
+
+
+def run_lock(home: Path, p: Plan) -> Path:
+    """The lock file of a run: one per profile, model and question, so another model or question may run beside it."""
+    key = hashlib.sha256(j([p.profile, p.slot.model, p.prompt_hash]).encode("utf-8")).hexdigest()[:16]
+    return home / f"qualify-{key}.lock"
+
+
 async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: Plan, *, max_usd: float | None = None,
               now: Callable[[], float] = time.time, on_result: Callable[[dict], None] | None = None) -> RunReport:
-    """Ask every subject in ``p.todo``. Each answer is stored as it arrives, so a stopped run keeps its work."""
+    """Ask every subject in ``p.todo``. Each answer is stored as it arrives, so a stopped run keeps its work. A second run of
+    the same question on the same model is refused while one is going: both would pay for every subject."""
     q = profile.qualify
     if q is None:
         raise LLMError("no_qualify_block", f"profile {profile.name} has no qualify: block", fatal=True)
     if not p.slot.local and max_usd is None:
         raise LLMError("no_cap", "a remote model runs only under a cap: pass max_usd (the plan shows the estimate)", fatal=True)
+    try:
+        with lockfile.held(run_lock(client.home, p), _Busy, renew_s=60):
+            if not p.again:  # another run may have answered some of them between the plan and the lock
+                known = asked_before(conn, p.profile, p.slot.model, p.prompt_hash)
+                left = [s for s in p.todo if (s.key, s.evidence_hash) not in known]
+                p.unchanged += len(p.todo) - len(left)
+                p.todo = left
+            return await _run(conn, client, q, p, max_usd, now, on_result)
+    except _Busy:
+        raise LLMError("already_running", f"another qualify run is asking {p.slot.model} the same question for profile {p.profile}; "
+                       "wait for it, or stop it first", fatal=True) from None
+
+
+async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan, max_usd: float | None,
+               now: Callable[[], float], on_result: Callable[[dict], None] | None) -> RunReport:
     cur = conn.execute(
         "INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at, subjects, unchanged, max_usd) VALUES (?,?,?,?,?,?,?,?,?)",
         (TASK, p.profile, p.slot.name, p.slot.model, p.prompt_hash, now(), len(p.todo), p.unchanged, max_usd))

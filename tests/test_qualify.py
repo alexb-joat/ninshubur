@@ -376,6 +376,59 @@ def test_a_run_stops_at_its_cap_whatever_the_answers_look_like(home, answer):
     assert one(conn, "SELECT SUM(amount) AS s FROM budget_ledger WHERE kind='llm_usd'")["s"] == pytest.approx(rep.usd)
 
 
+def test_a_second_run_of_the_same_question_is_refused_while_one_runs(home):
+    """Two runs at once asked, and paid for, every company twice."""
+    write_cfg(home)
+
+    async def slow(request):
+        await asyncio.sleep(0.05)
+        return reply()
+
+    server = Server(slow)
+    client, conn, clock = make(home, server)
+    other = Profile(name="acme", qualify=Qualify(question="Is this organisation in scope for the audit?"))
+    subs = [subject(f"company:{c}") for c in "abcdefgh"]
+
+    async def go():
+        try:
+            return await asyncio.gather(*(Q.run(conn, client, prof, Q.plan(conn, client.cfg, prof, subs, slot_name="router", model="haiku"),
+                                                max_usd=1.0, now=clock.now) for prof in (PROFILE, PROFILE, other)), return_exceptions=True)
+        finally:
+            await client.aclose()
+
+    first, second, third = asyncio.run(go())
+    assert first.answered == 8 and third.answered == 8 and len(server.requests) == 16
+    assert isinstance(second, LLMError) and second.code == "already_running" and "acme" in second.message
+    assert one(conn, "SELECT COUNT(*) AS n FROM llm_runs")["n"] == 2 and not list(home.glob("*.lock"))
+
+
+def test_a_run_leaves_out_what_another_run_answered_since_its_plan(home):
+    write_cfg(home)
+    server = Server(reply())
+    client, conn, clock = make(home, server)
+    a, b = subject("company:a"), subject("company:b")
+
+    async def go():
+        try:
+            late, again = (Q.plan(conn, client.cfg, PROFILE, [a, b], slot_name="router", model="haiku", again=x) for x in (False, True))
+            await Q.run(conn, client, PROFILE, Q.plan(conn, client.cfg, PROFILE, [a], slot_name="router", model="haiku"), max_usd=1.0, now=clock.now)
+            return [await Q.run(conn, client, PROFILE, p, max_usd=1.0, now=clock.now) for p in (late, again)]
+        finally:
+            await client.aclose()
+
+    late, again = asyncio.run(go())
+    assert (late.asked, late.unchanged) == (1, 1) and again.asked == 2 and len(server.requests) == 4
+
+
+def test_a_killed_run_does_not_block_the_next_one(home):
+    write_cfg(home)
+    server = Server(reply())
+    p, _, _ = run_once(home, server, [subject()])
+    lock = Q.run_lock(home, p)
+    lock.write_text("pid 999999999\n", encoding="utf-8")
+    assert run_once(home, server, [subject()], again=True)[1].answered == 1 and not lock.exists()
+
+
 def test_an_estimated_cost_is_recorded_as_one(home):
     write_cfg(home)
     p, rep, conn = run_once(home, Server(no_usage()), [subject()])

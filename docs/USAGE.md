@@ -496,6 +496,9 @@ known: the estimate for that try counts (its longest allowed reply included), an
 reached the server, counts nothing. If your provider bills less than the estimate, the caps stop a
 run earlier than they had to.
 
+Calls that run at the same time share the daily caps, also from two programs. A second `qualify` of the same
+profile, question and model is refused while the first one runs, because both would pay for every company.
+
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own
 `config.yaml`, set `enabled: true`, point `base_url` at your router, and list under `models` each model you will ask
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur

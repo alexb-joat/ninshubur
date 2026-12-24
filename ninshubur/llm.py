@@ -38,7 +38,7 @@ from typing import Any
 
 import httpx
 
-from .db import ledger_add, ledger_sum
+from .db import ledger_add, ledger_sum, write_lock
 from .logs import JsonlLog
 
 MAX_TRIES = 4
@@ -263,6 +263,7 @@ class LLMClient:
         import os
         self.conn, self.policy, self.cfg = conn, policy, cfg
         self.now, self.sleep = now, sleep
+        self.home = Path(home)
         self.env = env if env is not None else os.environ
         self.log = JsonlLog(Path(home) / "logs" / "llm.jsonl")
         self._client = httpx.AsyncClient(transport=transport, follow_redirects=False, trust_env=False, verify=True,
@@ -299,8 +300,9 @@ class LLMClient:
         if est is None:
             return None
         call.check(est.usd)
-        self._check_caps(est.usd, est.tokens_in + est.tokens_out)
-        return _Hold(self.conn, est, call, ref or f"llm:{slot.name}:{slot.model}", self.now())
+        with write_lock(self.conn):  # check and booking in one step, or another program could spend the same room in between
+            self._check_caps(est.usd, est.tokens_in + est.tokens_out)
+            return _Hold(self.conn, est, call, ref or f"llm:{slot.name}:{slot.model}", self.now())
 
     async def verify_local(self) -> None:
         """Refuse a 'local' endpoint that is really a router. Checked once per client."""
