@@ -8,6 +8,7 @@ in JSON-LD, used cars in microdata), one page with Person objects at every depth
 from __future__ import annotations
 
 import json
+import random
 import time
 from pathlib import Path
 
@@ -459,3 +460,125 @@ def test_one_id_told_thousands_of_times_costs_in_step_with_the_page():
         return time.perf_counter() - began
     small, large = min(seconds(700) for _ in range(3)), min(seconds(5600) for _ in range(3))
     assert large < max(small, 0.002) * 30   # eight times the nodes; copying the node each time made it about 64 times the work
+
+
+# -- a part told inside its whole, a price told as a specification, a block in a wrapper ----------------------------------------------
+def _how(kind: str, *money: str, **paths: str) -> dict:
+    return {"structured": {"types": [kind], "map": paths, **({"money": list(money)} if money else {})}}
+
+
+def test_a_part_told_inside_its_whole_has_the_whole_when_it_does_not_name_it():
+    lesson = _how("Lesson", name="name", within="partOfCourse.name", any="isPartOf.name")
+    course = {"@type": "NightCourse", "name": "Knots", "lesson": [{"@type": "Lesson", "name": "Bowline"}],
+              "lessons": {"@type": "Lesson", "name": "Splice", "partOfCourse": {"@type": "Course", "name": "Ropes"}},
+              "hasPart": [{"@type": "Lesson", "name": "Hitch"}]}
+    assert mapped(ld_doc(course), BASE, lesson) == [
+        {"name": "Bowline", "within": "Knots", "any": "Knots"},
+        {"name": "Splice", "within": "Ropes", "any": "Knots"},   # its own word comes first
+        {"name": "Hitch", "within": "Knots", "any": "Knots"}]
+
+
+def test_a_part_of_a_part_has_the_whole_of_the_kind_the_path_names():
+    nested = {"@type": "BookSeries", "name": "Tides", "containsVolume": {"@type": "Volume", "name": "Two", "chapter": {"@type": "Chapter", "name": "Ebb"}}}
+    how = _how("Chapter", name="name", volume="partOfVolume.name", series="partOfSeries.name", nearest="isPartOf.name", other="partOfIssue.name")
+    assert mapped(ld_doc(nested), BASE, how) == [{"name": "Ebb", "volume": "Two", "series": "Tides", "nearest": "Two"}]
+
+
+@pytest.mark.parametrize("blob", [
+    {"@type": "Course", "name": "Knots", "isSimilarTo": {"@type": "Lesson", "name": "Bowline"}},          # beside it, not a part of it
+    {"@type": "Course", "name": "Knots", "about": [{"@type": "Lesson", "name": "Bowline"}]},
+    [{"@type": "Course", "name": "Knots"}, {"@type": "Lesson", "name": "Bowline"}],                        # on one page, not inside
+    {"@type": "Person", "name": "Jane Roe", "lesson": {"@type": "Lesson", "name": "Bowline"}},
+    {"@type": ["Course", "Person"], "name": "Jane Roe", "hasPart": {"@type": "Lesson", "name": "Bowline"}},
+])
+def test_a_thing_that_is_not_told_as_a_part_has_no_whole(blob):
+    got = mapped(ld_doc(blob), BASE, _how("Lesson", name="name", within="partOfCourse.name", any="isPartOf.name"))
+    assert got in ([], [{"name": "Bowline"}])
+    assert "Jane Roe" not in list(walk_strings(got))
+
+
+def test_many_parts_deep_in_wholes_cost_no_more_than_the_page():
+    deep = {"@type": "Lesson", "name": "last"}
+    for i in range(12):
+        deep = {"@type": "Unit", "name": f"u{i}", "hasPart": [*({"@type": "Lesson", "name": f"{i}-{k}"} for k in range(100)), deep]}
+    deep["x" * 100_000 + "1"] = {"@type": "Lesson", "name": "under a long name"}
+    t0 = time.perf_counter()
+    got = mapped(ld_doc(deep), BASE, _how("Lesson", name="name", within="partOfCourse.name"))
+    assert len(got) == ex.MAX_RECORDS and time.perf_counter() - t0 < 2.0
+
+
+def test_a_price_told_only_as_a_price_specification_is_the_offers_price():
+    offer = {"@type": "Offer", "priceSpecification": {"@type": "UnitPriceSpecification", "price": 840, "priceCurrency": "GBP", "unitText": "MONTH"}}
+    how = _how("Room", "rent", name="name", rent="offers.price", currency="offers.priceCurrency")
+    want = [{"name": "Attic", "rent": "840 GBP", "currency": "GBP"}]
+    for offers in (offer, [offer], {**offer, "priceSpecification": [offer["priceSpecification"]]}):
+        assert mapped(ld_doc({"@type": "Room", "name": "Attic", "offers": offers}), BASE, how) == want
+    graph = {"@graph": [{"@type": "Room", "name": "Attic", "offers": {"@id": "#o"}}, {"@id": "#o", **offer, "priceSpecification": {"@id": "#p"}},
+                        {"@id": "#p", **offer["priceSpecification"]}]}
+    assert mapped(ld_doc(graph), BASE, how) == want
+    assert mapped(ld_doc({**offer, "name": "Let"}), BASE, _how("Offer", "rent", name="name", rent="price")) == [{"name": "Let", "rent": "840 GBP"}]
+    outside = {**offer, "priceCurrency": "GBP", "priceSpecification": {"price": 840}}   # the currency on the offer
+    assert mapped(ld_doc({"@type": "Room", "name": "Attic", "offers": outside}), BASE, how) == want
+
+
+@pytest.mark.parametrize("offer", [
+    {"price": "900", "priceCurrency": "GBP", "priceSpecification": {"price": 840, "priceCurrency": "GBP"}},   # the offer's own price
+])
+def test_an_offers_own_price_comes_before_its_specification(offer):
+    how = _how("Room", "rent", name="name", rent="offers.price")
+    assert mapped(ld_doc({"@type": "Room", "name": "Attic", "offers": offer}), BASE, how) == [{"name": "Attic", "rent": "900 GBP"}]
+
+
+@pytest.mark.parametrize("spec", [
+    [{"price": 840, "priceCurrency": "GBP"}, {"price": 700, "priceCurrency": "GBP"}],                          # two prices: none is picked
+    {"price": 840, "priceCurrency": "GBP", "priceType": "https://schema.org/StrikethroughPrice"},              # a price it no longer has
+    {"minPrice": 700, "maxPrice": 840, "priceCurrency": "GBP"},
+    "840 a month",
+])
+def test_a_price_specification_that_leaves_a_choice_gives_no_price(spec):
+    how = _how("Room", "rent", name="name", rent="offers.price")
+    assert mapped(ld_doc({"@type": "Room", "name": "Attic", "offers": {"priceSpecification": spec}}), BASE, how) == [{"name": "Attic"}]
+
+
+@pytest.mark.parametrize(("before", "after"), [
+    ("//<![CDATA[\n", "\n//]]>"), ("/* <![CDATA[ */", "/* ]]> */"), ("<![CDATA[", "]]>"), ("<!--\n", "\n-->"), ("\n <!-- ", " //-->\n"),
+])
+def test_a_json_ld_block_in_the_wrapper_old_templates_put_around_scripts_is_read(before, after):
+    raw = before + json.dumps({"@type": "Room", "name": "Attic <!-- 2 --> ]]>"}) + after
+    doc = parse_html("<script type='application/ld+json'>" + raw + "</script>")
+    assert mapped(doc, BASE, _how("Room", name="name")) == [{"name": "Attic <!-- 2 --> ]]>"}]
+
+
+@pytest.mark.parametrize("raw", ['//<![CDATA[\n{"@type": "Room", "name": "A"', 'var x = {"@type": "Room", "name": "A"};',
+                                 "//<![CDATA[\n//]]>", "<!--" * 5000, "<!--" + " " * 50_000, "//" + " " * 50_000])
+def test_a_block_that_is_no_json_inside_its_wrapper_still_gives_nothing(raw):
+    doc, t0 = parse_html("<script type='application/ld+json'>" + raw + "</script>"), time.perf_counter()
+    assert mapped(doc, BASE, _how("Room", name="name")) == [] and time.perf_counter() - t0 < 0.5
+
+
+def test_an_offer_with_no_price_in_any_form_gives_the_record_without_one():
+    how = _how("Room", "rent", name="name", rent="offers.price", currency="offers.priceCurrency")
+    for offers in ({"@type": "Offer"}, {"priceCurrency": "GBP"}, [{"@type": "Offer"}, "ask us"], {"priceSpecification": None}, "ask us", []):
+        [rec] = mapped(ld_doc({"@type": "Room", "name": "Attic", "offers": offers}), BASE, how)
+        assert rec["name"] == "Attic" and "rent" not in rec, offers
+
+
+def test_no_shape_of_offers_parts_and_pointers_stops_the_reader():
+    rng = random.Random(1224)
+    names = ["offers", "price", "priceCurrency", "priceSpecification", "priceType", "hasPart", "isPartOf", "partOfSeries", "lesson", "name", "@id", "@type"]
+    plain = [None, True, 0, 840, 1.5, "", "840", "GBP", "#a", "#b", "Lesson", "BookSeries", "Person", ["Lesson", "Offer"], [], {}]
+
+    def shape(depth: int):
+        kind = rng.random()
+        if depth == 0 or kind < 0.35:
+            return rng.choice(plain)
+        if kind < 0.5:
+            return [shape(depth - 1) for _ in range(rng.randint(0, 3))]
+        return {n: shape(depth - 1) for n in rng.sample(names, rng.randint(1, 6))}
+    how = _how("Lesson", "price", "own", name="name", price="offers.price", currency="offers.priceCurrency", own="price",
+               series="partOfSeries.name", whole="isPartOf")
+    read = 0
+    for _ in range(3000):
+        lesson = {"@type": "Lesson", "name": "Bowline", **{n: shape(3) for n in rng.sample(names[:9], 4)}}
+        read += len(mapped(ld_doc({"@graph": [{"@type": "BookSeries", "name": "Tides", "hasPart": [lesson, shape(3)]}, shape(4)]}), BASE, how))
+    assert read >= 3000
