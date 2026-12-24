@@ -60,7 +60,9 @@ main{max-width:760px;margin:0 auto;padding:18px 16px 60px}
 .nav{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
 .nav .sp{flex:1}
 .saved{font-size:13px;color:var(--ink2)}
-.saved.bad{color:var(--warn);font-weight:700}
+/* always in the window, and room for it under the last button and the field being typed in */
+.saved.bad{position:fixed;left:0;right:0;bottom:0;padding:10px 20px;background:var(--surface);border-top:1px solid var(--warn);color:var(--warn);font-weight:700}
+html:has(.saved.bad){scroll-padding-bottom:110px}main:has(.saved.bad){padding-bottom:120px}
 .end{background:var(--okbg);border:1px solid var(--ok);border-radius:10px;padding:14px 18px;margin-bottom:16px}
 .end b{color:var(--ink)}
 #help{position:fixed;right:16px;top:60px;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:14px}
@@ -129,7 +131,9 @@ function read(k) { try { return localStorage.getItem(k); } catch { return null; 
 function write(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
 function take() {   // the sheet may be open in another tab too: its answers come in before this tab writes or exports
   const o = JSON.parse(read(KEY) || "{}");
-  for (const k in o.a) if (!unsaved.has(k)) S.a[k] = o.a[k];   // an answer not stored yet is newer than the stored one
+  for (const k in o.a) {   // of an answer not stored yet and the stored one, the later one stays
+    if (!unsaved.has(k) || o.a[k].at > S.a[k].at) { S.a[k] = o.a[k]; unsaved.delete(k); }
+  }
   S.exported = (failed && S.exported) || o.exported || S.exported;
 }
 function save() {

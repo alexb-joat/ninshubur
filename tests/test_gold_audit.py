@@ -281,3 +281,12 @@ def test_an_answer_the_browser_cannot_save_stays_in_the_page_and_is_exported(tmp
     assert got["count"] == "2 of 3 done" and got["late"]
     assert got["told"] == 1 and "export the CSV" in got["line"]
     assert got["saved"] == ["corrected", "second"] and got["after"].startswith("Saved in this browser · last export")
+
+
+@in_node
+@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
+@pytest.mark.parametrize("fault", ["full", "blocked"])
+def test_the_answer_given_last_wins_when_one_tab_could_not_save(tmp_path, fault, events):
+    got = _in_tabs(tmp_path, fault, *(["events"] if events else []))
+    assert got["savedLast"] == ["saved"] * 3         # exported by the first tab, by the second, and in the storage
+    assert got["unsavedLast"] == ["unsaved"] * 3

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
-// Runs a blind-check page's own script in two tabs that share one storage: node blind_check_tabs.js PAGE.html [events|full|blocked]
+// Runs a blind-check page's own script in two tabs that share one storage: node blind_check_tabs.js PAGE.html [events|full|blocked] [events]
 // A small stand-in for the page's elements; with "events" the other tab hears of each save, as browsers tell it.
 // With "full" or "blocked" the storage fails after the page has opened: no save works, or no reading either.
 "use strict";
 const fs = require("fs"), vm = require("vm");
-const html = fs.readFileSync(process.argv[2], "utf8"), events = process.argv[3] === "events";
+const html = fs.readFileSync(process.argv[2], "utf8"), events = process.argv.includes("events");
 const data = html.split('<script id="data" type="application/json">')[1].split("</script>")[0];
 const code = html.split("<script>")[1].split("</script>")[0];
 const store = {}, tabs = [];
@@ -74,8 +74,22 @@ function failing(kind) {
   return out;
 }
 
+const tick = () => { const t = Date.now(); while (Date.now() <= t); };   // the next answer gets a later time
+
+function bothAnswer(kind, unsavedFirst) {   // the same field: one tab can't save its answer, the other tab can
+  for (const k in store) delete store[k];
+  tabs.length = 0;
+  const a = tab(), b = tab();
+  const fails = () => { fault = kind; a.type(0, "unsaved"); fault = ""; tick(); };
+  const saves = () => { b.type(0, "saved"); tick(); };
+  if (unsavedFirst) { fails(); saves(); } else { saves(); fails(); }
+  const got = [a.exported(), b.exported()].flat();
+  return [...got, ...saved()];
+}
+
 if (process.argv[3] === "full" || process.argv[3] === "blocked") {
-  console.log(JSON.stringify(failing(process.argv[3])));
+  const kind = process.argv[3];
+  console.log(JSON.stringify({...failing(kind), savedLast: bothAnswer(kind, true), unsavedLast: bothAnswer(kind, false)}));
   process.exit(0);
 }
 const out = {}, one = tab(), two = tab();
