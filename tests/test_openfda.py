@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+from ninshubur.__main__ import main
+from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter, listing
 from ninshubur.config import SourceConfig
-from tests.conftest import NOW, load_sample, trust
+from ninshubur.items import NO_MODEL_KINDS
+from tests.conftest import NOW, SAMPLES, load_sample, trust, write_config, write_profiles
 
 BOTH = ["examplamine", "samplitol"]
 WARNING = "Do not rely on openFDA to make decisions regarding medical care."
@@ -146,3 +148,93 @@ def test_a_recall_text_passes_the_detectors_and_a_bad_number_gives_no_item():
     body["results"][1]["recall_number"] = '1" OR x:"2'
     (item,) = _read("recall", "examplamine", body).items
     assert item.taint_severity == "high"
+
+
+# -- how it reads --------------------------------------------------------------------------------------------------
+def _rows(*results) -> list[dict]:
+    return [{"kind": i.kind, "title": i.title, "url": i.url, "text": i.text, "published_at": i.published_at, "attrs": i.attrs}
+            for r in results for i in r.items]
+
+
+def _lines(src, *results) -> str:
+    return "\n".join(listing(get_adapter("openfda"), src, _rows(*results)))
+
+
+def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
+    src = _src(["examplamine"])
+    out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
+                 _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
+    assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
+    assert "label date 2026-03-12, the newest of 214 labels" in out and "drugInfo.cfm?setid=11111111-" in out
+    assert "recall D-0002-2026, Class II, 2026-09-02" in out and "failed dissolution test" in out
+    assert out.count(WARNING) == 3                                        # the label and each of the two recalls
+
+
+def test_two_labels_stand_side_by_side_and_the_name_is_marked():
+    out = _lines(_src(), *(_read("label", n, load_sample(f"openfda/label_{n}.json")) for n in BOTH))
+    assert "examplamine and samplitol: the examplamine label names samplitol in its drug interactions" in out
+    head = next(line for line in out.splitlines() if " | " in line)
+    assert "examplamine: drug interactions" in head and "samplitol: drug interactions" in head
+    assert ">>Samplitol<<" in out and ">>samplitol<<" in out and "marks >> << were added by Ninshubur" in out
+
+
+def test_no_name_found_reads_not_mentioned_and_never_no_interaction():
+    out = _lines(_src(), *(_read("label", n, _label_body(set_id=f"{i}3333333-3333-4333-8333-333333333333")) for i, n in enumerate(BOTH)))
+    assert "examplamine and samplitol: not mentioned in these labels\n" in out and " | " in out
+    assert "A label can name a group of medicines instead of each one." in out
+    low = out.lower()
+    assert "no interaction" not in low and "safe" not in low and "can be taken" not in low
+
+
+def test_an_absent_unread_or_cut_section_and_a_missing_label_are_said():
+    src = _src()
+    a = _read("label", "examplamine", _label_body(drug_interactions=["word " * 3000 + "samplitol"], contraindications={"a": 1}))
+    out = _lines(src, a)
+    assert "boxed warning: openFDA lists no such section for this label" in out
+    assert "contraindications: openFDA gave this section in a form Ninshubur can't read" in out
+    assert "[cut at 9,999 characters; the whole section is at the link]" in out
+    assert "samplitol: no label to show" in out and "not compared, there is no label to show for samplitol" in out
+    b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333"))
+    assert "the examplamine label names samplitol in its drug interactions" in _lines(src, a, b)     # found after the cut
+
+
+def test_a_label_read_before_a_name_was_listed_is_not_compared():
+    old = _read("label", "examplamine", _label_body(), _src(["examplamine"]))
+    out = _lines(_src(), old, _read("label", "samplitol", _label_body()))
+    assert "not compared yet" in out and "not mentioned" not in out
+
+
+def test_run_on_the_replay_samples_lists_labels_and_recalls(home, capsys, monkeypatch):
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home, {"us-drug-labels": {"adapter": "openfda", "params": {"ingredients": BOTH}, "trust": trust(0, "fda_label.v1")}})
+    write_profiles(home)
+    assert main(["run", "--replay", str(SAMPLES)]) == 0
+    out = capsys.readouterr().out
+    assert "stored 4 dropped 0 held 0" in out                              # two labels, two recalls
+    for part in ("samplitol raises examplamine levels", "label date 2026-03-12", "https://dailymed.nlm.nih.gov/", WARNING, "D-0001-2025"):
+        assert part in out
+
+
+def test_no_model_is_given_a_label_or_a_recall(home):
+    import asyncio
+
+    from ninshubur.analyze import embed
+    from ninshubur.db import connect
+    conn = connect(home)
+    for i, kind in enumerate((*NO_MODEL_KINDS, "news")):
+        conn.execute("INSERT INTO items(uid, source, kind, title, url, text, first_seen_at, last_seen_at, fetched_at, attrs, legal_basis) "
+                     "VALUES (?,'s',?,?,'https://x.example/','t',1,1,1,'{}','public_business_info')", (str(i), kind, kind))
+    counts = asyncio.run(embed.fill(conn, None, "m", {}, prefixes=("", ""), dry_run=True))
+    assert counts["items"] == 1
+
+
+def test_of_three_ingredients_only_the_pairs_that_name_each_other_stand_side_by_side():
+    src = _src([*BOTH, "thirdine"])
+    out = _lines(src, *(_read("label", n, load_sample(f"openfda/label_{n}.json"), src) for n in BOTH), _read("label", "thirdine", _label_body(), src))
+    assert sum(" | " in line and ": drug interactions" in line for line in out.splitlines()) == 1
+    assert "examplamine and thirdine: not mentioned in these labels" in out and "samplitol and thirdine: not mentioned in these labels" in out
+
+
+def test_no_stored_recall_is_said():
+    src = _src(["examplamine"])
+    assert "recalls of products with examplamine: none stored" in _lines(src, _read("label", "examplamine", _label_body(), src))

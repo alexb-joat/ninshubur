@@ -18,6 +18,10 @@ ITEM_KINDS = frozenset({
 })
 
 
+# Shown in the source's own words only: no model embeds, scores or writes about these.
+NO_MODEL_KINDS = ("drug_label", "drug_recall")
+
+
 def item_uid(source: str, canonical_id: str) -> str:
     return hashlib.sha256(f"{source}:{canonical_id}".encode()).hexdigest()[:32]
 

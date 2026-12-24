@@ -8,6 +8,8 @@ interprets them, and no model does (``items.NO_MODEL_KINDS``). One request per i
 from __future__ import annotations
 
 import re
+import textwrap
+from itertools import combinations, zip_longest
 from urllib.parse import quote
 
 from ..config import SourceConfig
@@ -104,6 +106,83 @@ def _total(data: dict, at_least: int) -> int:
     return max(n, at_least) if isinstance(n, int) and not isinstance(n, bool) else at_least
 
 
+def _wrapped(text: str, indent: str = "    ") -> list[str]:
+    return textwrap.wrap(text, 110, initial_indent=indent, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False)
+
+
+def _day_and_count(at: dict) -> str:
+    n = at["labels_found"]
+    return f"label date {at['label_date'] or 'not given'}, " + (
+        "the only label openFDA has for it" if n == 1 else f"the newest of {n} labels openFDA has for it")
+
+
+def _section(row: dict, field: str) -> tuple[str, str]:
+    """(the label's words in ``field``, what a reader has to know about them); without words, the second says why."""
+    at = row["attrs"]
+    text = (row["text"] if field == "drug_interactions" else at.get(field)) or ""
+    if field in at["unread"]:
+        return "", "openFDA gave this section in a form Ninshubur can't read; open the link"
+    if not text:
+        return "", "openFDA lists no such section for this label"
+    notes = []
+    if field in at["cut"]:
+        notes.append(f"cut at {len(text):,} characters; the whole section is at the link")
+    if field in at["tags_left_out"]:
+        notes.append("a part between < and > was left out; the whole section is at the link")
+    return text, "; ".join(notes)
+
+
+def _label_lines(name: str, row: dict) -> list[str]:
+    at = row["attrs"]
+    out = [f"{name}: {row['title']}", f"  active ingredients on the label: {at['active_ingredients'] or 'not given'}",
+           f"  {_day_and_count(at)}", f"  link: {row['url']}", f"  openFDA's warning: {at['warning']}"]
+    for field in ("boxed_warning", "drug_interactions", "contraindications"):
+        text, note = _section(row, field)
+        out.append(f"  {SECTIONS[field]}, in the label's own words:" if text else f"  {SECTIONS[field]}: {note}")
+        out += _wrapped(text)
+        if text and note:
+            out.append(f"    [{note}]")
+    return out
+
+
+def _recall_lines(row: dict) -> list[str]:
+    at = row["attrs"]
+    cut = "; ".join(f"{'product' if f == 'product_description' else 'reason'} cut at 1,000 characters" for f in at["cut"])
+    return [f"  recall {at['recall_number']}, {at['classification'] or 'class not given'}, {at['report_date'] or 'no date given'}",
+            *_wrapped(f"product: {at['product']}"), *_wrapped(f"reason: {row['text'] or 'not given'}"), *([f"    [{cut}; see the link]"] if cut else []),
+            f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
+
+
+def _column(name: str, row: dict, other: str) -> list[str]:
+    text, note = _section(row, "drug_interactions")
+    marked = _name_in(other).sub(lambda m: f">>{m.group()}<<", text)
+    parts = [f"{name}: drug interactions", _day_and_count(row["attrs"]), row["url"], "", marked, f"[{note}]" if note else ""]
+    return [line for i, part in enumerate(parts) for line in (textwrap.wrap(part, 54) or ([""] if i == 3 else []))]
+
+
+def _pair_lines(a: str, b: str, labels: dict[str, dict], *, always: bool) -> list[str]:
+    """What the two labels say of each other, by name only. It never says that two medicines go together: finding no name is
+    reported as finding no name."""
+    head = f"{a} and {b}: "
+    if missing := [n for n in (a, b) if n not in labels]:
+        return [f"{head}not compared, there is no label to show for {' or '.join(missing)}"]
+    if any(o not in labels[n]["attrs"]["looked_for"] for n, o in ((a, b), (b, a))):
+        return [f"{head}not compared yet, a label was read before the other name was listed; run again with --force"]
+    named = [(n, o, labels[n]["attrs"]["mentions"].get(o)) for n, o in ((a, b), (b, a))]
+    out = [f"{head}the {n} label names {o} in its {' and '.join(SECTIONS[s] for s in where)}" for n, o, where in named if where]
+    if not out:
+        unread = [n for n in (a, b) if labels[n]["attrs"]["unread"]]
+        out = [f"{head}not mentioned in these labels" + (f" (a section of the {' and '.join(unread)} label could not be read)" if unread else ""),
+               "  This says only that neither name was found. A label can name a group of medicines instead of each one."]
+        if not always:
+            return out
+    left, right = _column(a, labels[a], b), _column(b, labels[b], a)
+    out += [f"  {x:<54} | {y}".rstrip() for x, y in zip_longest(left, right, fillvalue="")]
+    if any(where for _, _, where in named):
+        out.append("  The marks >> << were added by Ninshubur; the words are the label's.")
+    return [*out, f"  openFDA's warning: {WARNING}"]
+
+
 @register
 class OpenFda:
     spec = AdapterSpec(
@@ -194,3 +273,20 @@ class OpenFda:
         if (total := _total(data, len(proj.rows))) > len(proj.rows):
             res.notes.append(f"{name}: the newest {len(proj.rows)} of {total} recalls are kept")
         return res
+
+    def listing(self, src: SourceConfig, rows: list[dict]) -> list[str]:
+        """What `ninshubur run` prints of this source's stored items: each label, its recalls, then each two labels compared. Two
+        listed ingredients are always shown side by side; of three or more, the pairs where one label names the other."""
+        names = ingredients(src.params)[0]
+        labels = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
+        out: list[str] = []
+        for n in names:
+            out += ["", *(_label_lines(n, labels[n]) if n in labels else [f"{n}: no label to show (openFDA found none, or it was dropped or is held)"])]
+            recalls = [r for r in rows if r["kind"] == "drug_recall" and n in r["attrs"]["ingredients"]]
+            for r in sorted(recalls, key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]:
+                out += _recall_lines(r)
+            if not recalls:
+                out.append(f"  recalls of products with {n}: none stored")
+        for a, b in combinations(names, 2):
+            out += ["", *_pair_lines(a, b, labels, always=len(names) == 2)]
+        return out
