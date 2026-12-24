@@ -27,6 +27,24 @@ MAX_INGREDIENTS = 10
 RECALLS = 20  # the newest ones per ingredient
 MAX_BYTES = 4_000_000  # one label can hold long tables, each also as HTML
 SECTIONS = {"drug_interactions": "drug interactions", "contraindications": "contraindications", "boxed_warning": "boxed warning"}
+# openFDA's names for the parts of a label, prescription and non-prescription. Written from general knowledge of its field list, not
+# checked against the service, so nothing rests on it but the words printed: a part with any other name is read all the same.
+KNOWN = frozenset("""abuse accessories active_ingredient adverse_reactions animal_pharmacology_and_or_toxicology ask_doctor
+    ask_doctor_or_pharmacist boxed_warning carcinogenesis_and_mutagenesis_and_impairment_of_fertility clinical_pharmacology
+    clinical_studies components contraindications controlled_substance dependence description do_not_use dosage_and_administration
+    dosage_forms_and_strengths drug_abuse_and_dependence drug_and_or_laboratory_test_interactions drug_interactions
+    general_precautions geriatric_use how_supplied inactive_ingredient indications_and_usage information_for_patients
+    instructions_for_use keep_out_of_reach_of_children labor_and_delivery laboratory_tests mechanism_of_action microbiology
+    nonclinical_toxicology nonteratogenic_effects nursing_mothers other_safety_information overdosage
+    package_label_principal_display_panel patient_medication_information pediatric_use pharmacodynamics pharmacogenomics
+    pharmacokinetics precautions pregnancy pregnancy_or_breast_feeding purpose questions recent_major_changes references risks
+    route safe_handling_warning spl_medguide spl_patient_package_insert spl_product_data_elements spl_unclassified_section
+    stop_use storage_and_handling teratogenic_effects use_in_specific_populations user_safety_warnings warnings
+    warnings_and_cautions when_using""".split())
+NOT_TEXT = frozenset({"id", "set_id", "version", "effective_time", "openfda"})  # a label's numbers and names; all else is a section
+NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
+OTHER = "other"
+READING = 2  # what a stored item's attributes hold; one stored by an older reader is not shown, because it knows less
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,59}")
 # The schema takes what stands between < and > for an HTML tag, so "if below <30 or above >60" would lose its middle. A < before
 # a number is a comparison and never opens a tag: it passes the schema as a look-alike and is written back after it.
@@ -77,6 +95,35 @@ def _comparisons(value):
     return _LESS.sub(_LESS_KEPT, value) if isinstance(value, str) else value
 
 
+def _text(value, sep: str = "\n"):
+    """A text of the label as one string; None stays None. Anything else comes back in a list, which the schema refuses: it would
+    take a bare number for text."""
+    value = _joined(value, sep)
+    return value if value is None or isinstance(value, (str, list, dict)) else [value]
+
+
+def _parts(rec: dict) -> tuple[list[tuple[str, str]], list[str]]:
+    """([(section, its text)], [the sections that can't be read]) of everything in the label that can name a medicine. A field name
+    comes from the answer, so one Ninshubur doesn't know is only counted."""
+    read: list[tuple[str, str]] = []
+    unread: list[str] = []
+    names = rec.get("openfda")
+    fields = [(k if k in KNOWN or k.removesuffix("_table") in KNOWN else OTHER, v) for k, v in rec.items() if k not in NOT_TEXT]
+    if isinstance(names, dict):
+        fields += [(NAMES, names.get(k)) for k in ("brand_name", "generic_name", "substance_name")]
+    elif names is not None:
+        unread.append(NAMES)
+    for section, value in fields:
+        text = _comparisons(_text(value))
+        if text is None or text == "" or text == []:
+            continue
+        if not isinstance(text, str) or sanitize_str(text) is None:
+            unread.append(section)
+        elif text.strip():
+            read.append((section, text))
+    return read, sorted(unread)
+
+
 def _whole(raw: dict, field: str) -> str:
     """The field's text as the schema cleans it, without its length limit."""
     value = raw.get(field)
@@ -89,16 +136,26 @@ def _tag_lost(raw: dict, field: str) -> bool:
     return isinstance(value, str) and bool(_TAG.search(value) or _TAG.search(html.unescape(_TAG.sub(" ", value))))
 
 
-def _found_in(raw: dict, field: str, name: re.Pattern[str]) -> str | None:
-    """How the field names a medicine: "text", in the words the schema keeps; "raw", only with what stands between < and > (a name
-    in there, or one that marks cut in two); None, not at all."""
-    value = raw.get(field)
-    if not isinstance(value, str):
-        return None
-    if name.search(_whole(raw, field)):
-        return "text"
-    whole = strip_invisible(html.unescape(unicodedata.normalize("NFC", value)))
-    return "raw" if name.search(whole) or name.search(_TAG.sub("", whole)) else None
+def _sections(parts: list[tuple[str, str]]) -> list[str]:
+    """The sections read, each once; those without a known name as often as there are."""
+    found = [section for section, _ in parts]
+    return sorted(set(found) - {OTHER}) + [OTHER] * found.count(OTHER)
+
+
+def _mentions(parts: list[tuple[str, str]], names: list[str]) -> dict[str, dict[str, str]]:
+    """{name: {section: how}} for the names that the label has. How: "text", in the words the schema keeps; "raw", only with what
+    stands between < and > (a name in there, or one that marks cut in two)."""
+    out: dict[str, dict[str, str]] = {}
+    views = [(section, sanitize_str(text, len(text) + 1) or "", strip_invisible(html.unescape(unicodedata.normalize("NFC", text))))
+             for section, text in parts]
+    for name in names:
+        find = _name_in(name).search
+        for section, kept, whole in views:
+            if find(kept):
+                out.setdefault(name, {})[section] = "text"
+            elif find(whole) or find(_TAG.sub("", whole)):
+                out.setdefault(name, {}).setdefault(section, "raw")
+    return out
 
 
 def _kept(row: dict, field: str) -> str | None:
@@ -109,9 +166,9 @@ def _kept(row: dict, field: str) -> str | None:
 def _flat(rec: dict) -> dict:
     """The label with its texts as strings, so the schema scans every one of them (it does not scan lists)."""
     names = rec.get("openfda") if isinstance(rec.get("openfda"), dict) else {}
-    return {**rec, **{s: _comparisons(_joined(rec.get(s), "\n")) for s in SECTIONS},
-            "brand_names": _joined(names.get("brand_name"), ", "), "generic_names": _joined(names.get("generic_name"), ", "),
-            "active_ingredients": _joined(names.get("substance_name"), ", ")}
+    return {**rec, **{s: _comparisons(_text(rec.get(s))) for s in SECTIONS},
+            "brand_names": _text(names.get("brand_name"), ", "), "generic_names": _text(names.get("generic_name"), ", "),
+            "active_ingredients": _text(names.get("substance_name"), ", ")}
 
 
 def _cut(raw: dict, row: dict, fields) -> list[str]:
@@ -204,7 +261,7 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
         out += _wrapped(text)
         if text and note:
             out.append(f"    [{note}]")
-    return out
+    return out + _read_lines(at)
 
 
 def _recall_lines(row: dict) -> list[str]:
@@ -225,9 +282,38 @@ def _column(name: str, row: dict, other: str, answer: dict | None) -> list[str]:
     return [line for i, part in enumerate(parts) for line in (textwrap.wrap(part, 54) or ([""] if i == 3 else []))]
 
 
+def _words(section: str) -> str:
+    return {NAMES: "product names and active ingredients", OTHER: "section without a name Ninshubur knows"}.get(section, section.replace("_", " "))
+
+
+def _listed(sections: list[str]) -> str:
+    """The sections by name, those without a known one last and counted."""
+    known, others = sorted({_words(s) for s in sections if s != OTHER}), sections.count(OTHER)
+    return ", ".join(known + ([f"{others} sections without a name Ninshubur knows" if others > 1 else _words(OTHER)] if others else []))
+
+
+def _all(n: int) -> str:
+    return "the only section" if n == 1 else f"all {n} sections"
+
+
+def _read_lines(at: dict) -> list[str]:
+    """Which sections of the label the other listed names were looked for in, and which could not be read."""
+    out = []
+    if at["looked_for"]:
+        sections = [s for s in at["sections"] if s != NAMES]
+        bad = sum(s != NAMES for s in at["unread"])
+        some = f"{len(sections)} of the {len(sections) + bad} sections" if bad else _all(len(sections))
+        where = [f"in {some} openFDA gives: {_listed(sections)}"] if sections else []
+        where += ["in its product names and active ingredients"] if NAMES in at["sections"] else []
+        out.append("  looked for the other names " + ("; also ".join(where) or "nowhere, openFDA gives no text for this label"))
+    if at["unread"]:
+        out.append(f"  could not be read: {_listed(at['unread'])}")
+    return out
+
+
 def _named_in(where: dict[str, str]) -> str:
     raw = " (in the raw text only, with the parts between < and >)"
-    return " and ".join(SECTIONS[s] + (raw if how == "raw" else "") for s, how in where.items())
+    return " and ".join(_words(s) + (raw if how == "raw" else "") for s, how in where.items())
 
 
 def _unchecked(name: str, other: str, row: dict, answer: dict | None) -> list[str]:
@@ -239,8 +325,14 @@ def _unchecked(name: str, other: str, row: dict, answer: dict | None) -> list[st
     if not _is_newest(row, answer):
         why.append("it is not known to be the newest")
     if at["unread"]:
-        why.append("a section of it could not be read")
+        why.append(f"a section of it could not be read ({_listed(at['unread'])})")
+    if not any(s != NAMES for s in at["sections"]) and not at["unread"]:
+        why.append("openFDA gives no section with text for it")
     return why
+
+
+def _count(row: dict) -> int:
+    return sum(s != NAMES for s in row["attrs"]["sections"])
 
 
 def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict]) -> list[str]:
@@ -254,12 +346,16 @@ def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict
             out.append(f"{head}not checked for {o} in the {n} label, there is no label to show")
         elif where := labels[n]["attrs"]["mentions"].get(o):
             out.append(f"{head}the {n} label names {o} in its {_named_in(where)}")
+            if elsewhere := [s for s in where if s not in SECTIONS and s != NAMES]:
+                out.append(f"  not printed by Ninshubur, read it at the link of the {n} label: {_listed(elsewhere)}")
         elif why := _unchecked(n, o, labels[n], answers.get(n)):
             out.append(f"{head}the {n} label was not checked for {o}: {'; '.join(why)}")
         else:
-            silent.append(f"{head}{o} is not mentioned in the {n} label")
+            silent.append(f"{head}{o} is not mentioned in the {n} label (looked for in {_all(_count(labels[n]))} openFDA gives)")
     if len(silent) == 2:
         out = [f"{head}not mentioned in these labels",
+               f"  Read for this: {_all(_count(labels[a]))} openFDA gives of the {a} label and {_all(_count(labels[b]))} it gives of the "
+               f"{b} label, as named under each label.",
                "  This says only that neither name was found. A label can name a group of medicines instead of each one."]
     else:
         out += silent
@@ -325,17 +421,19 @@ class OpenFda:
 
     def _labels(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
         """One item for the ingredient: its newest label, with how many labels openFDA has."""
+        rec: dict = {}
         raw: dict = {}
         found = data.get("results") if isinstance(data, dict) else None
         if isinstance(found, list) and (labels := [r for r in found if isinstance(r, dict)]):
-            raw = _flat(max(labels, key=lambda r: parse_when(r.get("effective_time")) or 0))
+            rec = max(labels, key=lambda r: parse_when(r.get("effective_time")) or 0)
+            raw = _flat(rec)
             data = {**data, "results": [raw]}
         proj = project(data, get_schema("fda_label.v1"), now, allowlisted_hosts=(HOST,))
         res = ParseResult(projection=proj)
-        for row in proj.rows:
+        parts, unread = _parts(rec)
+        for row in proj.rows if rec else []:
             day = written_day(row.get("effective_time"))
             others = [n for n in ingredients(src.params)[0] if n != name]
-            mentions = {o: where for o in others if (where := {s: how for s in SECTIONS if (how := _found_in(raw, s, _name_in(o)))})}
             item = Item(
                 uid=item_uid(src.name, f"label:{name}"), source=src.name, kind="drug_label",
                 title=f"{row.get('brand_names') or row.get('generic_names') or name}: US drug label, {day or 'no date given'}",
@@ -344,9 +442,9 @@ class OpenFda:
                 attrs={"ingredient": name, "set_id": row["set_id"], "label_date": day, "labels_found": _total(data, 1),
                        **{k: row.get(k) for k in ("brand_names", "generic_names", "active_ingredients")},
                        **{k: _kept(row, k) for k in ("contraindications", "boxed_warning")},
-                       "cut": _cut(raw, row, SECTIONS), "unread": [s for s in SECTIONS if raw.get(s) is not None and s not in row],
+                       "cut": _cut(raw, row, SECTIONS), "unread": unread, "sections": _sections(parts),
                        "tags_left_out": [s for s in SECTIONS if s in row and _tag_lost(raw, s)],
-                       "looked_for": others, "mentions": mentions, "warning": WARNING},
+                       "looked_for": others, "mentions": _mentions(parts, others), "reading": READING, "warning": WARNING},
                 legal_basis=src.legal_basis,
             )
             res.items.append(apply_taint(item, row))
@@ -389,10 +487,13 @@ class OpenFda:
         names = ingredients(src.params)[0]
         kept = state.get("answers") or {}
         answers = {n: kept.get(f"openfda:label:{n}") for n in names}
-        labels = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
+        every = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
+        labels = {n: r for n, r in every.items() if r["attrs"].get("reading") == READING}
         out: list[str] = []
         for n in names:
-            out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [f"{n}: no label to show. {_what_happened(answers[n])}"])]
+            none = (f"{n}: no label to show. " + ("The stored one was read by another version of Ninshubur, which kept other facts; run again "
+                                                  "with --force." if n in every else _what_happened(answers[n])))
+            out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [none])]
             recalls = [r for r in rows if r["kind"] == "drug_recall" and n in r["attrs"]["ingredients"]]
             for r in sorted(recalls, key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]:
                 out += _recall_lines(r)

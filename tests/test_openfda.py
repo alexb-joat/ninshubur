@@ -41,9 +41,9 @@ def _read(what: str, name: str, body, src: SourceConfig | None = None):
     return res
 
 
-def _label_body(**over) -> dict:
+def _label_body(name: str = "examplamine", **over) -> dict:
     rec = {"set_id": "33333333-3333-4333-8333-333333333333", "effective_time": "20260101",
-           "openfda": {"substance_name": ["EXAMPLAMINE"]}, "drug_interactions": ["Invented text."], **over}
+           "openfda": {"substance_name": [name.upper()]}, "drug_interactions": ["Invented text."], **over}
     return {"meta": {"results": {"total": 1}}, "results": [{k: v for k, v in rec.items() if v is not None}]}
 
 
@@ -79,7 +79,7 @@ def test_many_labels_of_one_ingredient_give_the_newest_with_the_count():
     assert item.text.startswith("7 DRUG INTERACTIONS 7.1 Samplitol") and "allergy" in at["contraindications"] and "INVENTED" in at["boxed_warning"]
     assert item.url == "https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=11111111-1111-4111-8111-111111111112"
     assert at["warning"] == WARNING
-    assert "Invented Labs" not in json.dumps(at) and "package" not in json.dumps(at)      # only the declared fields are kept
+    assert "Invented Labs" not in json.dumps(at) and "Invented package text" not in json.dumps(at)      # only the declared fields are kept
 
 
 def test_an_old_label_keeps_its_date():
@@ -188,7 +188,7 @@ def test_two_labels_stand_side_by_side_and_the_name_is_marked():
 
 
 def test_no_name_found_reads_not_mentioned_and_never_no_interaction():
-    out = _lines(_src(), *(_read("label", n, _label_body(set_id=f"{i}3333333-3333-4333-8333-333333333333")) for i, n in enumerate(BOTH)))
+    out = _lines(_src(), *(_read("label", n, _label_body(n, set_id=f"{i}3333333-3333-4333-8333-333333333333")) for i, n in enumerate(BOTH)))
     assert "examplamine and samplitol: not mentioned in these labels\n" in out and " | " in out
     assert "A label can name a group of medicines instead of each one." in out
     low = out.lower()
@@ -203,13 +203,13 @@ def test_an_absent_unread_or_cut_section_and_a_missing_label_are_said():
     assert "contraindications: openFDA gave this section in a form Ninshubur can't read" in out
     assert "[cut at 9,999 characters; the whole section is at the link]" in out
     assert "samplitol: no label to show" in out and "not checked for examplamine in the samplitol label, there is no label to show" in out
-    b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333"))
+    b = _read("label", "samplitol", _label_body("samplitol", set_id="43333333-3333-4333-8333-333333333333"))
     assert "the examplamine label names samplitol in its drug interactions" in _lines(src, a, b)     # found after the cut
 
 
 def test_a_label_read_before_a_name_was_listed_is_not_compared():
     old = _read("label", "examplamine", _label_body(), _src(["examplamine"]))
-    out = _lines(_src(), old, _read("label", "samplitol", _label_body()))
+    out = _lines(_src(), old, _read("label", "samplitol", _label_body("samplitol")))
     assert "the examplamine label was not checked for samplitol: it was read before samplitol was listed; run again with --force" in out
     assert "not mentioned in these labels" not in out and "samplitol is not mentioned" not in out
 
@@ -240,7 +240,7 @@ def test_no_model_is_given_a_label_or_a_recall(home):
 
 def test_of_three_ingredients_every_pair_stands_side_by_side():
     src = _src([*BOTH, "thirdine"])
-    out = _lines(src, *(_read("label", n, load_sample(f"openfda/label_{n}.json"), src) for n in BOTH), _read("label", "thirdine", _label_body(), src))
+    out = _lines(src, *(_read("label", n, load_sample(f"openfda/label_{n}.json"), src) for n in BOTH), _read("label", "thirdine", _label_body("thirdine"), src))
     heads = [line for line in out.splitlines() if " | " in line and ": drug interactions" in line]
     assert [[n for n in (*BOTH, "thirdine") if f"{n}: drug" in h] for h in heads] == [BOTH, ["examplamine", "thirdine"], ["samplitol", "thirdine"]]
     assert "examplamine and thirdine: not mentioned in these labels" in out and "samplitol and thirdine: not mentioned in these labels" in out
@@ -258,8 +258,8 @@ def test_a_name_in_one_label_only_is_found_whichever_comes_first_and_the_silent_
 
 def test_a_silent_label_with_a_section_that_could_not_be_read_is_not_checked():
     a = _read("label", "examplamine", _label_body(drug_interactions=["Invented text on samplitol."]))
-    b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333", contraindications={"a": 1}))
-    assert "the samplitol label was not checked for examplamine: a section of it could not be read" in _lines(_src(), a, b)
+    b = _read("label", "samplitol", _label_body("samplitol", set_id="43333333-3333-4333-8333-333333333333", contraindications={"a": 1}))
+    assert "the samplitol label was not checked for examplamine: a section of it could not be read (contraindications)" in _lines(_src(), a, b)
 
 
 def test_no_stored_recall_is_said():

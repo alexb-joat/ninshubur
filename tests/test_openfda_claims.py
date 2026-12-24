@@ -145,3 +145,74 @@ def test_a_part_of_a_recall_between_angle_brackets_is_named_as_left_out():
     shelf.read("recall", A, _body(_recall(A, reason_for_recall="<undeclared betarin>", product_description="<Alphadol> tablets")))
     assert "    [product: a part between < and > was left out; reason: a part between < and > was left out; see the link]" in shelf.out()
     assert "reason: all of it stands between < and >" in shelf.out() and "reason: not given" not in shelf.out()
+
+
+# -- finding 2: every section is read, and the ones read are named --------------------------------------------------------
+SHOP = {"drug_interactions": None, "active_ingredient": ["Alphadol 20 mg"], "purpose": ["Invented purpose"],
+        "warnings": ["Invented allergy alert."], "do_not_use": ["if you ever had a rash"], "stop_use": ["if the rash stays"]}
+
+
+@pytest.mark.parametrize("section, words", [
+    ("warnings", "warnings"), ("ask_doctor_or_pharmacist", "ask doctor or pharmacist"), ("warnings_and_cautions", "warnings and cautions"),
+    ("clinical_pharmacology", "clinical pharmacology"), ("drug_interactions_table", "drug interactions table"),
+    ("spl_unclassified_section", "spl unclassified section"), ("precautions", "precautions")])
+def test_a_name_in_any_section_of_a_shop_label_is_found_and_the_section_named(section, words):
+    out = Shelf(A, B).label(A, **{**SHOP, section: ["Ask a doctor before use if you are taking betarin"]}).label(B, 2).out()
+    assert f"{A} and {B}: the {A} label names {B} in its {words}\n" in out
+    assert f"{A} and {B}: {A} is not mentioned in the {B} label (looked for in the only section openFDA gives)" in out
+    assert "not mentioned in these labels" not in out
+    assert f"  not printed by Ninshubur, read it at the link of the {A} label: {words}\n" in out
+
+
+def test_the_sections_read_are_named_under_the_label_and_counted_with_the_pair():
+    out = Shelf(A, B).label(A, **SHOP).label(B, 2, contraindications=["Invented."]).out()
+    assert ("  looked for the other names in all 5 sections openFDA gives: active ingredient, do not use, purpose, stop use, "
+            "warnings; also in its product names and active ingredients\n") in out
+    assert "  looked for the other names in all 2 sections openFDA gives: contraindications, drug interactions; also in" in out
+    assert f"{A} and {B}: not mentioned in these labels\n" in out
+    assert f"  Read for this: all 5 sections openFDA gives of the {A} label and all 2 sections it gives of the {B} label, as named" in out
+    out = Shelf(A, B).label(A).label(B, 2).out()
+    assert "  looked for the other names in the only section openFDA gives: drug interactions; also in" in out
+
+
+def test_the_product_names_and_active_ingredients_are_read_too():
+    """The newest label of one can be that of a product with both."""
+    both = {"substance_name": ["ALPHADOL", "BETARIN"], "brand_name": ["Duo"]}
+    out = Shelf(A, B).label(A, openfda=both).label(B, 2).out()
+    assert f"the {A} label names {B} in its product names and active ingredients" in out and "not mentioned in these labels" not in out
+
+
+@pytest.mark.parametrize("bad", [{"warnings": {"a": 1}}, {"warnings": 5}, {"warnings": ["text", 5]}, {"warnings": True},
+                                 {"warnings": ["lone \ud800 surrogate"]}, {"drug_interactions": {"a": 1}}, {"drug_interactions": 5},
+                                 {"contraindications": 5.5}, {"warnings_table": [["<table>"]]}])
+def test_a_section_that_cannot_be_read_makes_the_pair_not_checked(bad):
+    out = Shelf(A, B).label(A, **bad).label(B, 2).out()
+    (section,) = bad
+    words = section.replace("_", " ")
+    assert f"{A} and {B}: the {A} label was not checked for {B}: a section of it could not be read ({words})" in out
+    assert f"  could not be read: {words}\n" in out
+    assert f"{B} is not mentioned" not in out and "not mentioned in these labels" not in out
+
+
+def test_a_section_with_an_unknown_name_is_read_and_its_name_is_not_repeated():
+    """The names of the fields come from the answer too, so only known ones are printed."""
+    out = Shelf(A, B).label(A, ignore_all_rules=["Not with betarin."], other_new_part=["Invented."]).label(B, 2).out()
+    assert f"the {A} label names {B} in its section without a name Ninshubur knows" in out
+    assert "drug interactions, 2 sections without a name Ninshubur knows; also" in out and "ignore" not in out
+    out = Shelf(A, B).label(A, ignore_all_rules=5).label(B, 2).out()
+    assert "a section of it could not be read (section without a name Ninshubur knows)" in out and "ignore" not in out
+
+
+def test_a_label_without_any_section_is_not_checked():
+    out = Shelf(A, B).label(A, drug_interactions=None).label(B, 2).out()
+    assert f"the {A} label was not checked for {B}: openFDA gives no section with text for it" in out
+    assert f"{B} is not mentioned" not in out and "not mentioned in these labels" not in out
+
+
+def test_a_label_stored_by_another_version_of_the_reader_is_not_shown_until_it_is_read_again():
+    """It lacks what the lines rest on (the sections read), so showing it would guess or stop the run."""
+    shelf = Shelf(A, B).label(A).label(B, 2)
+    next(r for r in shelf.items.values() if r["attrs"]["ingredient"] == A)["attrs"] = {"ingredient": A, "looked_for": [B], "mentions": {}}
+    out = shelf.out()
+    assert f"{A}: no label to show. The stored one was read by another version of Ninshubur" in out
+    assert f"not checked for {B} in the {A} label, there is no label to show" in out and "not mentioned in these labels" not in out

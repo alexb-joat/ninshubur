@@ -317,10 +317,16 @@ What it reads and how it reads:
 - **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
   around a listed name. No model writes, sums up, scores or embeds these texts.
 - **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked
-  for both ways and in the whole sections, also past a cut: one label can name a medicine whose own label says nothing back, so
-  Ninshubur says which one does and which one doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
-- **"not mentioned in these labels"** means that neither name was found in those sections of those two labels, and nothing more. It
-  doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
+  for both ways: one label can name a medicine whose own label says nothing back, so Ninshubur says which one does and which one
+  doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
+- **Where the names are looked for.** In every section openFDA gives of the label, whole, also past a cut, and in its product names
+  and active ingredients. Labels of medicines sold without a prescription often have no drug interactions section and name other
+  medicines in their warnings. The sections are named under each label. Only three of them are printed; when the name stands in
+  another one, the pair names that section, and you read it at the label's link.
+- **"not mentioned in these labels"** means that neither name was found in the sections named under those two labels, and nothing
+  more. It doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
+- **"not checked"** stands there instead when finding no name would prove nothing: a section came in a form Ninshubur can't read, or
+  there is no label or no section to look in. The line says which.
 - **No match is an error here.** openFDA answers 404 when it finds nothing, so an ingredient without a recall counts under `errors`
   in the run line. Such an address is asked less and less often, and after five such answers in a row not at all (`health` then says
   that an address is gone). A recall published after that isn't seen until `ninshubur sources review us-drug-labels --clear`.
