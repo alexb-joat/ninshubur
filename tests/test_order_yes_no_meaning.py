@@ -104,3 +104,27 @@ def test_an_unquoted_on_or_off_is_refused_with_the_reason(words):
     spec = yaml.safe_load(f"means_yes: {words if isinstance(words, str) else '[' + words[0] + ']'}")
     with pytest.raises(orders.OrderError, match="true or false; put quotes"):
         _order(**spec)
+
+
+@pytest.mark.parametrize("label, text", [
+    ("Levy", "Included"), ("Toeslag", "Included"), ("Gebyrer", "Included"), ("Vetado fumar", "Allowed"), ("Drone moratorium", "Allowed"),
+    ("", "Included"), ("", "Allowed"), ("", "Permitted"), ("", "Forbidden"), ("", "Not allowed"), ("", "Not included"), ("", "Required"),
+    ("Curfew", "Not allowed"), ("Parking suspension", "None"), ("Fire restrictions", "None"), ("Parkbeschränkung", "Keine"),
+    ("", "Not available, on a lead"),
+])
+def test_a_plain_thing_reads_only_whether_it_is_available_or_none(label, text):
+    assert read_fields(_order("smoking", label), {"smoking": text})[0].get("smoking") is None
+
+
+@pytest.mark.parametrize("name, label, text, answer", [
+    ("parking", "", "Available", True), ("parking", "", "Not available", False), ("parking", "", "None", False),
+    ("parking", "Parking", "None", False), ("smoking", "Smoking allowed", "Forbidden", False), ("lunch", "Lunch included", "Included", True),
+])
+def test_a_plain_thing_and_a_label_that_asks(name, label, text, answer):
+    assert read_fields(_order(name, label), {name: text})[0].get(name) is answer
+
+
+def test_an_order_s_own_words_give_a_plain_thing_included():
+    order = _order("projector", means_yes=["Included"], means_no=["Not included"])
+    assert read_fields(order, {"projector": "Included"})[0]["projector"] is True
+    assert read_fields(order, {"projector": "Not included"})[0]["projector"] is False

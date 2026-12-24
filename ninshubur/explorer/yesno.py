@@ -4,7 +4,8 @@
 
 Three readings, in this order. The order's own words for the field (``means_yes``, ``means_no``). A yes or a no at the start
 (``values.answer``), also before a count of places, a clock time or "staff only". A few plain words of meaning that fit what the field's
-name or labels say it asks: is it required, allowed, included, available. A word counts only as the whole cell, the cell after the
+name or labels say it asks: is it required, allowed, included. A plain thing (``parking``) is
+read only as available, not available or none. A word counts only as the whole cell, the cell after the
 field's own words ("Booking required"), or before a mark and one of a few remarks that leave it as it is. A field that asks the opposite
 (``fee_free``, ``no_dogs``, ``closed``) is given none of the built-in words of meaning. Nothing is read from a sentence, and no
 negation is turned round: each "not ..." is listed. The languages are those of ``values``."""
@@ -76,6 +77,9 @@ _ASKS = {kind: frozenset(text.split()) for kind, text in {
     "available": """available availability verfügbar vorhanden disponible disponibilidad disponibilité disponibile disponibilità
         beschikbaar tillgänglig tilgængelig tilgjengelig dostępne dostupno доступно доступен наличие""",
 }.items()}
+# A field's name is written without accents (``hund_tillatet``), so each asking word counts without them too.
+_ASKS = {kind: words | {"".join(c for c in unicodedata.normalize("NFD", w) if not unicodedata.combining(c)) for w in words}
+         for kind, words in _ASKS.items()}
 # A name or a label with a word of a ban, of an absence, of "not" or of "free of" asks the opposite, or turns an answer round: no built-in
 # word of meaning is read for it. Whole words first, then the beginnings, the parts and the ends of compounds.
 _OPPOSITE = frozenset("""no not non never without free ban bans banned banning restricted excluded exclude excludes exempt exemption optional
@@ -111,7 +115,8 @@ _HOURS = re.compile(rf"(?:(?:until|till|from|bis|ab|à partir de|jusqu'à|hasta|
                     rf"{_CLOCK}(?: ?[-–—] ?{_CLOCK})?")
 _ONLY = re.compile(rf"(?:{_PEOPLE}) only")
 # The only other remarks a word of meaning, built in or the order's, stands before: any other may narrow it ("Allowed, in the garden").
-_PLAIN = re.compile(r"sorry|all year(?: round)?|all day|year[- ]round|at (?:the )?(?:desk|reception|entrance)|on (?:a )?(?:lead|leash)|on leads")
+_PLAIN = re.compile(r"sorry|all year(?: round)?|all day|year[- ]round|at (?:the )?(?:desk|reception|entrance)")
+_LEAD = re.compile(r"on (?:a )?(?:lead|leash)|on leads")   # after a yes only: "not available, on a lead" is no plain no
 _LEADING = re.compile(r"([^\W\d_]+)(?: ?[,:] ?| ?\( ?| ?[–—] ?| - )(.+)")
 _MARK = re.compile(r" ?[,(;] ?| ?[–—] ?| - |[.!] ")   # not a colon: what follows one is often a list ("Allowed: guide dogs")
 
@@ -156,7 +161,7 @@ def _remark(cell: str, phrase: str) -> str | None:
 
 def _fits(remark: str, said: bool) -> bool:
     """Whether what follows a mark leaves the answer ``said`` as it is: nothing, a count of places for a yes, or one of a few remarks."""
-    return not remark or said and bool(_COUNT.fullmatch(remark)) or bool(_PLAIN.fullmatch(remark))
+    return not remark or said and bool(_COUNT.fullmatch(remark) or _LEAD.fullmatch(remark)) or bool(_PLAIN.fullmatch(remark))
 
 
 def _own(cell: str, yes: list[str], no: list[str]) -> tuple[bool | None, str] | None:
@@ -196,15 +201,19 @@ def _meaning(name: str, labels: tuple[str, ...], cell: str) -> tuple[bool | None
     kinds = {kind for kind, words in _ASKS.items() for w in said if w in words or kind == "required" and w.endswith("pflicht")}
     if len(kinds) > 1:
         return None, ""
+    # "none" denies what the label names: for a thing or a limit it is read only where the labels add no word to the field's name
+    named = set(said) <= set(values._WORD.findall(plain(name.replace("_", " "))))
     if kinds:
         yes, no = _SAYS[next(iter(kinds))]
         if kinds != {"allowed"}:
             no = no | _NONE
-    elif any(w in _COSTS or w in _LIMITS or w.startswith(_COSTS_START) or w.endswith(_COSTS_END) for w in said):
+    elif any(w in _COSTS or w.startswith(_COSTS_START) or w.endswith(_COSTS_END) for w in said):
         yes, no = frozenset(), _NONE
-    else:   # a thing: it is there, or it is not; whether it "is required" says nothing, and "not included" may mean at a price
-        yes = _SAYS["available"][0] | _SAYS["allowed"][0] | _SAYS["included"][0]
-        no = _SAYS["available"][1] | _SAYS["allowed"][1] | _NONE
+    elif set(said) & _LIMITS:
+        yes, no = frozenset(), _NONE if named else frozenset()
+    else:   # a plain thing: is it there? "Included", "allowed" or "required" beside it may speak of a price or a ban in words no list has
+        yes = _SAYS["available"][0]
+        no = _SAYS["available"][1] | (_NONE if named else frozenset())
     # the whole name or a whole label may stand before the word of meaning ("Booking required", "Dogs not allowed", "Parking available"),
     # never a part of one, which names another thing ("Baby allowed" says nothing of a baby cot)
     asks = frozenset().union(*_ASKS.values())

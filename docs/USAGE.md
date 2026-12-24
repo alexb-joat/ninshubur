@@ -943,8 +943,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   `str` to the same place.
 - A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:
   `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
-  `Included`, `Not included`, `Extra`. A plain thing such as `parking`: `Available`, `Permitted`, `Included`, or `Not available`,
-  `Forbidden`, `None`; `Required` and `Optional` say nothing about it. The word stands alone, or after the field's own words (`Booking
+  `Included`, `Not included`, `Extra`. A plain thing such as `parking`, where neither the name nor a label asks a question, reads only `Available`,
+  `Not available` and `None` (`None` only when its labels add no word to its name). `Included` or `Allowed` beside it can be about a
+  price or a ban, so name them for the field if you want them: `projector: {type: bool, means_yes: [Included], means_no: [Not included]}`.
+  The word stands alone, or after the field's own words (`Booking
   required`); a remark behind it leaves the field empty, except a few such as `(all year)` or `(20 spaces)`. A field whose name or
   label has a word for a ban, an absence, "not" or "free of" (`fee_free`, `no_dogs`, `Rauchverbot`, `Zakaz palenia`) gets none of these
   words, and a field about a price, a fee or a deposit, or about restrictions, reads only `None`. Those words are closed lists in the twelve

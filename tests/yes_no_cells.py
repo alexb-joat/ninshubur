@@ -41,7 +41,6 @@ hund_tillatt | | Tillatt
 psy_dozwolone | | Dozwolone
 psi_dozvoljeni | | Dozvoljeno
 dogs | Собаки разрешены | Разрешено
-camping | | Permitted
 dogs_welcome | | Allowed
 breakfast_included | | Included
 breakfast_included | | Included.
@@ -67,7 +66,6 @@ wifi | | Tilgængelig
 wifi | | Dostępne
 wifi | | Dostupno
 wifi | | Доступно
-shower | | Included
 parking | | Yes, 20 spaces
 parking | | Yes (12 places)
 parking | | Yes - 8 bays
@@ -116,7 +114,6 @@ hunde_tilladt | | Forbudt
 psy_dozwolone | | Zabronione
 psi_dozvoljeni | | Zabranjeno
 dogs | Собаки разрешены | Запрещено
-camping | | Forbidden
 breakfast_included | | Not included
 breakfast_included | | Excluded
 breakfast_included | | Extra
@@ -152,6 +149,9 @@ parking | | No – members only
 """
 
 EMPTY = """
+camping | | Forbidden
+shower | | Included
+camping | | Permitted
 parking | | Optional
 parking | | Required
 parking | | Obligatory
