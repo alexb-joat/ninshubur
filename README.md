@@ -26,15 +26,6 @@ What it finds becomes timed, costed suggestions you accept or dismiss. What coun
 
 <br>
 
-**Measured: not yet as a filter.** Ninshubur's one model step (`ninshubur qualify`, run by hand) was checked against one person's labels. With the pre-registered prompt, the best Claude model (Opus 5.5) agreed with the labeller on 67 of 100 companies, against 68 for a rater that always says "no" (gap -1.0 points, 95% interval -11.0 to +9.0): not shown better. It found 7 of the 11 companies that person would say yes to, but also said yes to many they wouldn't, at $0.0075 per company assessed at list price. The method, a second sample and the limits are in [docs/case-study.md](docs/case-study.md).
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/img/crawler-screen-dark.png">
-  <img alt="The Crawler screen after a Look now at an invented job board. Left: the JSON the crawler received, with kept fields highlighted, undeclared keys struck through as never stored, and rows shaded where a prompt injection, a shell command, a hidden character and a missing or unsafe URL were caught, each with its reason. Right: the nine steps from robots.txt to done, with the taint step chosen." src="docs/img/crawler-screen-light.png" width="860">
-</picture>
-
-<sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`ninshubur demo`), not from live data.</sub>
-
 **Try it in one command.** [pipx](https://pipx.pypa.io) downloads it from PyPI; after that nothing connects beyond this machine. It builds a throwaway data folder with invented companies, runs the real pipeline on replay fixtures with a stand-in model, and opens the page. Your own data folder is never read.
 
 ```bash
@@ -48,15 +39,7 @@ pipx run ninshubur demo   # Ctrl+C stops it and removes the folder
 
 <sub>One Look now at the demo's invented job board, recorded from `ninshubur demo` 0.3.1 in Chromium.</sub>
 
-**Try the CLI offline** from a clone, after `pip install -e .` (the [quick start](#quick-start) sets up a real installation):
-
-```bash
-export NINSHUBUR_HOME=$(mktemp -d) NINSHUBUR_CONFIG=config.example.yaml NINSHUBUR_PROFILES=profiles.example.yaml
-ninshubur run --replay tests/samples   # the real pipeline on the shipped samples, no network
-ninshubur suggest --top 3              # ranked suggestions with value, cost and evidence
-```
-
-The two `provider-docs` lines of that run count errors: a replay has no pages for those two sources, so nothing is read for them.
+**Measured: not yet as a filter.** Asked which of 100 companies fit, its one model step agreed with a person on 67, against 68 for a rater that always says "no": not shown better. [How it was measured](docs/case-study.md), with the costs and limits.
 
 ## What it looks like
 
@@ -102,6 +85,8 @@ Phase 1 (policy core, rules-only analysis): `confs_tech`, `greenhouse`, `ashby`,
 `hiring_signal_outreach`, `tool_outage`; ICS calendar sink; Markdown/HTML/CSV exports; CLI. One LLM call, run by hand: `ninshubur qualify` asks a model the
 profile's own question about each company and keeps only answers that cite evidence lines it was shown (local model by default; see docs/USAGE.md, 6c).
 
+**The model step, measured: not yet as a filter.** `ninshubur qualify` was checked against one person's labels. With the pre-registered prompt, the best Claude model (Opus 5.5) agreed with the labeller on 67 of 100 companies, against 68 for a rater that always says "no" (gap -1.0 points, 95% interval -11.0 to +9.0): not shown better. It found 7 of the 11 companies that person would say yes to, but also said yes to many they wouldn't, at $0.0075 per company assessed at list price. The method, a second sample and the limits are in [docs/case-study.md](docs/case-study.md).
+
 ## Quick start
 
 `pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository, and `bench` runs only from the clone:
@@ -128,9 +113,26 @@ ninshubur serve                     # its own page at http://127.0.0.1:8790/ (th
 The first `sources test --all` refuses `event-sites` and exits 1: that source reads the sites of events another source has stored,
 and there are none yet. Run `ninshubur sources test event-sites` after the first `run`, and the next `run` reads it too.
 
+**Try the CLI offline** from a clone, after `pip install -e .`, in a temporary data folder:
+
+```bash
+export NINSHUBUR_HOME=$(mktemp -d) NINSHUBUR_CONFIG=config.example.yaml NINSHUBUR_PROFILES=profiles.example.yaml
+ninshubur run --replay tests/samples   # the real pipeline on the shipped samples, no network
+ninshubur suggest --top 3              # ranked suggestions with value, cost and evidence
+```
+
+The two `provider-docs` lines of that run count errors: a replay has no pages for those two sources, so nothing is read for them.
+
 ## The page
 
 New in 0.3.0. `ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (this machine only, port 8790): the crawler on or off, the two lines the data travels (admitted sources to suggestions, and the explorer's trial ladder with its breaker), every source with its health and why it is paused, the day's budgets, and the settings. It changes nothing until you press a button and confirm a preview: **Stop all fetching** (also `ninshubur stop "reason"` and `ninshubur resume`, a `STOP` file that every fetch checks), pause or resume a source, close the explorer's breaker, apply or undo a setting. The page opens the database read-only and uses only the standard library. How it is secured, the JSON it draws from (`ninshubur status --json`) and the contract for framing it inside another page are in docs/USAGE.md, section 8b.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/crawler-screen-dark.png">
+  <img alt="The Crawler screen after a Look now at an invented job board. Left: the JSON the crawler received, with kept fields highlighted, undeclared keys struck through as never stored, and rows shaded where a prompt injection, a shell command, a hidden character and a missing or unsafe URL were caught, each with its reason. Right: the nine steps from robots.txt to done, with the taint step chosen." src="docs/img/crawler-screen-light.png" width="860">
+</picture>
+
+<sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`ninshubur demo`), not from live data.</sub>
 
 Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c). One command does keep pages: `ninshubur gold build` saves the pages of an evaluation set you ask for, only under `gold/` in your data folder, readable by your user only, for at most 90 days, and `ninshubur forget NAME` deletes the ones that show the name (docs/USAGE.md, section 8g).
 

@@ -378,10 +378,25 @@ def test_a_list_of_one_is_left_out_too_and_the_reason_does_not_say_several(home,
 
 
 def test_a_value_the_hand_off_would_refuse_is_shown_with_its_reason(home, policy):
-    res = Rig(home, policy, body=_dataset(publisher={"name": "P" * 501})).go()
+    text = ORDER.replace("publisher: {type: str}", "publisher: {type: str, required: true}")
+    res = Rig(home, policy, body=_dataset(publisher={"name": "P" * 501})).go(o=order(text))
     pub = next(f for f in res.records[0].fields if f.name == "publisher")
     assert pub.problem == "field_too_large" and not res.records[0].handed_off
     assert "(the hand-off would refuse it: field_too_large)" in "\n".join(ordertry.lines(res))
+
+
+def test_a_value_over_the_size_of_an_optional_field_is_left_out_and_the_record_is_kept(home, policy):
+    res = Rig(home, policy, body=_dataset(publisher={"name": "P" * 501})).go()
+    pub = next(f for f in res.records[0].fields if f.name == "publisher")
+    assert pub.left_out and pub.problem == "" and res.records[0].handed_off
+    assert "(left out: longer than this field takes (200 characters))" in "\n".join(ordertry.lines(res))
+
+
+def test_a_link_the_url_rules_refuse_is_shown_as_left_out_and_not_as_missing(home, policy):
+    res = Rig(home, policy, body=_dataset(url="https://127.0.0.1/x")).go()
+    page = next(f for f in res.records[0].fields if f.name == "page")
+    assert (page.left_out, page.left_why, page.value) == (True, "a link the URL rules refuse", None) and not res.records[0].handed_off
+    assert "(left out: a link the URL rules refuse, required)" in "\n".join(ordertry.lines(res))
 
 
 def test_a_record_without_a_required_field_would_not_be_handed_off(home, policy):

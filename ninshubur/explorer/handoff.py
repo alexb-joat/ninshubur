@@ -49,6 +49,7 @@ from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str
 from .caps import OPTIONAL_KEYS, RECORD_CAPS
+from .traps import canonical
 
 VERSION = 1
 ORDER_VERSION = 2
@@ -97,11 +98,21 @@ def record_id(r: dict) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
+def _same_link(value):
+    try:
+        return canonical(value) if isinstance(value, str) else value
+    except ValueError:  # not an address: the line check refuses it, so its id is never used
+        return value
+
+
 def order_record_id(order: order_files.Order, fields: dict, site: str) -> str:
     """The same record read again gets the same id: the order, the site and the values of its required fields (all of its
-    fields when none is required), so a changed price updates the record main holds instead of adding another."""
+    fields when none is required), so a changed price updates the record main holds instead of adding another. A link counts by its
+    canonical form (``traps.canonical``: no tracking parameters, the query sorted), so a list that links to a page with
+    ``?utm_source=list`` names the same record as the page itself."""
     names = order.required or sorted(fields)
-    key = json.dumps([order.id, site, [[n, fields.get(n)] for n in names]], sort_keys=True, ensure_ascii=False, default=str)
+    key = json.dumps([order.id, site, [[n, _same_link(fields.get(n)) if order.fields.get(n, {}).get("type") == "url" else fields.get(n)]
+                                       for n in names]], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
@@ -352,6 +363,33 @@ def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, 
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
+def _still_fits(value, spec: dict) -> bool:
+    """Whether a value main stored for a field is still what the order declares for it (its person may have edited the order since)."""
+    t = spec["type"]
+    if t in ("date", "datetime"):  # stored as a time, see ``schemas.project``
+        return type(value) in (int, float)
+    return not _order_field(value, spec)
+
+
+def _keep_from_other_pages(conn: sqlite3.Connection, item: Item, order: order_files.Order) -> None:
+    """Fill the fields this page did not give with what another page gave for the same record, so a list that only names a thing does
+    not empty what the thing's own page said. ``attrs["read_on"]`` keeps the page of each field that is not from the item's ``page``:
+    a field goes empty when the page it was read on is read again without it. A value both pages give is the latest one's. Nothing is
+    kept from a record a detector flagged."""
+    held = one(conn, "SELECT attrs, tainted FROM items WHERE uid=?", (item.uid,))
+    if held is None or held["tainted"]:
+        return
+    old = json.loads(held["attrs"] or "{}")
+    values, page, had = item.attrs["fields"], item.attrs["page"], old.get("read_on") or {}
+    read_on = {}
+    for n, v in (old.get("fields") or {}).items():
+        source = had.get(n, old.get("page"))
+        if n not in values and source != page and n in order.fields and _still_fits(v, order.fields[n]):
+            values[n], read_on[n] = v, source
+    if read_on:
+        item.attrs["read_on"] = read_on
+
+
 class _Orders:
     """The running and paused orders, read from the data folder the first time a version 2 line asks (a tick with only version 1
     lines, or none, never opens the orders folder), and the stretches a paused one ran, read the first time one is asked for."""
@@ -536,6 +574,8 @@ class Inbox:
                 if dry_run:
                     n_stored += 1
                     continue
+                if order is not None:
+                    _keep_from_other_pages(self.conn, item, order)
                 if not source_ready:
                     ing = ing or Ingestor(self.conn, self.policy, cfg, self.home, now=self.now)
                     ing.ensure_source(SOURCE, SPEC)

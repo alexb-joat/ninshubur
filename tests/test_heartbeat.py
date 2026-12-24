@@ -342,34 +342,81 @@ def test_each_process_is_read_only_from_its_own_folder(tmp_path):
 
 
 # -- a crawl that outlasts a tick beats during the crawl, tied to progress ---------------------------------------------
-TICK = 1.0  # real seconds: the daemon's period in these tests, so a "100 s crawl of 30 s ticks" is 3.33 s of 1 s ticks.
-#             A crawl's first beat comes 1.4 periods after the last one and 1.5 is lost, so a runner may be 0.1 s late
+TICK = 30.0  # the daemon's own period, on a clock that only moves when the loop would sleep (see ``_StandInClock``)
 
 
-def _crawls(env, crawls):
+class _StandInClock:
+    """The loop's sleeps move this clock instead of waiting, so a slow machine can't make a beat late. On the real clock
+    these tests failed on a Windows runner that stalled for over 0.1 s: four beats of a working crawl counted as lost."""
+
+    def __init__(self, monkeypatch):
+        import asyncio
+        import time
+        self.t, self.wall = 1000.0, time.time()
+        clock = self
+
+        class Loop(asyncio.SelectorEventLoop):
+            def __init__(self):
+                super().__init__()
+                real = self._selector.select
+
+                def select(timeout=None):
+                    if timeout and timeout > 0:
+                        clock.t += timeout
+                    return real(0)
+                self._selector.select = select
+
+            def time(self):
+                return clock.t
+
+        async def inline(f, /, *args, **kw):  # no threads: this clock would run past a thread's work
+            return f(*args, **kw)
+
+        self.loop = Loop
+        monkeypatch.setattr(time, "monotonic", lambda: self.t)
+        monkeypatch.setattr(time, "time", self.now)
+        if hasattr(time, "CLOCK_BOOTTIME"):  # the sleep meter's clock: this stand-in machine is never suspended
+            monkeypatch.setattr(time, "clock_gettime", lambda _clock: self.t)
+        monkeypatch.setattr(asyncio, "to_thread", inline)
+
+    def now(self):
+        return self.wall + self.t - 1000.0
+
+    def run(self, coro):
+        import asyncio
+        loop = self.loop()
+        try:
+            asyncio.set_event_loop(loop)
+            return loop.run_until_complete(coro)
+        finally:
+            asyncio.set_event_loop(None)
+            loop.close()
+
+
+def _crawls(env, monkeypatch, crawls):
     """Replace the crawl with fakes: each ``(seconds, every)`` lasts ``seconds`` and finishes a request (a ``fetches``
-    row, which is what a finished request leaves) every ``every`` seconds (None: it finishes none). Runs two ticks."""
+    row, which is what a finished request leaves) every ``every`` seconds (None: it finishes none). Runs one tick each."""
     import asyncio
-    import time
+    clock = _StandInClock(monkeypatch)
     todo = list(crawls)
-    env.scheduler.now = time.time  # the beats carry real time, so the fakes below and uptime.read share a clock
+    env.scheduler.now = clock.now  # the beats and uptime.read share the stand-in clock
 
     async def run_once(**_):
         seconds, every = todo.pop(0)
-        end = time.monotonic() + seconds
-        while time.monotonic() < end:
+        end = clock.t + seconds
+        while clock.t < end:
             if every:
                 env.conn.execute("INSERT INTO fetches(ts, source, url, status) VALUES (?,?,?,?)",
-                                 (time.time(), "confs", "https://example.invalid/p", 200))
-            await asyncio.sleep(every or 0.02)
+                                 (clock.now(), "confs", "https://example.invalid/p", 200))
+            await asyncio.sleep(every or 0.5)
 
     async def go():
         stop = asyncio.Event()
         ticks = []
         env.scheduler.run_once = run_once
         env.scheduler.after_tick = lambda: (ticks.append(1), len(ticks) == len(crawls) and stop.set())
-        await asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=TICK), 30)
-    asyncio.run(go())
+        await asyncio.wait_for(env.scheduler.daemon(stop=stop, tick_s=TICK), TICK * 40)
+    clock.run(go())
 
 
 def _uptime_of(home):
@@ -379,16 +426,16 @@ def _uptime_of(home):
     return uptime.read(home, time.time(), 1)
 
 
-def test_a_crawl_of_a_hundred_seconds_with_requests_finishing_is_never_lost(home):
+def test_a_crawl_of_a_hundred_seconds_with_requests_finishing_is_never_lost(home, monkeypatch):
     env = _daemon_env(home)
-    _crawls(env, [(TICK * 100 / 30, 0.03)] * 2)
+    _crawls(env, monkeypatch, [(100, 1)] * 2)
     r = _uptime_of(home).streams["daemon"]
     assert r.lost == 0 and r.worked >= 2
 
 
-def test_a_crawl_with_no_progress_for_five_periods_loses_those_periods_with_their_own_why(home):
+def test_a_crawl_with_no_progress_for_five_periods_loses_those_periods_with_their_own_why(home, monkeypatch):
     env = _daemon_env(home)
-    _crawls(env, [(0.0, None), (TICK * 5.9, None)])  # beats 0.4 (not judged), then 1.4 to 5.4: half a period to either side
+    _crawls(env, monkeypatch, [(0.0, None), (TICK * 5.9, None)])  # beats 0.4 (not judged), then 1.4 to 5.4: half a period to either side
     rep = _uptime_of(home)
     assert rep.why_lost.get("crawl_stalled") == 5
     assert rep.streams["daemon"].lost == 5

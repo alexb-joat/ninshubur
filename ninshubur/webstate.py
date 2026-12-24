@@ -442,9 +442,36 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
     return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
 
 
+def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
+    """Page URL -> when a read of it last had a record refused or a field left out, and why, as plain lines (``orderfill.page_events``).
+    Their words are the code's and the order's own field names."""
+    from . import orderfill
+    out: dict[str, tuple[float, list[str]]] = {}
+    for url, e in orderfill.page_events(home, order_id).items():
+        lines = []
+        for key in ("refused", "left_out"):
+            for why, n in e[key].items():
+                records = f"{n} record" + ("" if n == 1 else "s")
+                name, _, rest = why.partition(": ")
+                lines.append(clean(f"{records} refused: {why}" if key == "refused" else f"{name} left out of {records}: {rest}", 200))
+        out[url] = e["at"], lines
+    return out
+
+
+def order_fill(home: Path, order, now: float) -> dict:
+    """How full each field of the order's rows is and why not (``orderfill.fill``), over every row, not only those the page shows."""
+    from . import orderfill
+    got = orderfill.fill(home, order, order_table_raw(home, order, now)["rows"])
+    for f in got["fields"]:
+        f["left_out"] = [{**x, "why": clean(x["why"], 200)} for x in f["left_out"]]
+    got["refused"] = [{**x, "why": clean(x["why"], 200)} for x in got["refused"]]
+    return got
+
+
 def order_trace(home: Path, order_id: str, now: float) -> dict:
     """The order's last ``TRACE_STEPS`` pages, newest first: when, which host, how far the page got (queued, fetched, read, handed off)
-    and, for a page that gave nothing, the cause. A page's URL is not sent, only its host."""
+    and, for a page that gave nothing, the cause. ``why`` says for a page that was read which records were refused and which fields were
+    left out (``_page_whys``). A page's URL is not sent, only its host."""
     from . import orders
     conn = _explorer_ro(home)
     try:
@@ -458,6 +485,7 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
     for r in orders.record_lines(home, order_id):
         if isinstance(r.get("page"), str):
             per_page[r["page"]] = per_page.get(r["page"], 0) + 1
+    whys = _page_whys(home, order_id)
     out = []
     for url, host, status, added, fetched, outcome in rows_:
         if fetched is None:
@@ -469,7 +497,10 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
                 step, result = "handed off", f"{n} record" + ("" if n == 1 else "s")
         else:
             step, result, loss, at = "fetched", "", clean(str(outcome or status or "unknown"), 60), fetched
-        out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss})
+        why_at, why = whys.get(url[:300], (0.0, []))
+        # a line from before this read (less a second, as the log rounds its times) is about an earlier one, which this read replaced
+        out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss,
+                    "why": why if step in ("read", "handed off") and why_at >= fetched - 1 else []})
     return {"steps": out, "last_read_at": last_read[0][0] if last_read and last_read[0][0] else None, "shown": TRACE_STEPS}
 
 
@@ -615,7 +646,8 @@ def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
     fc = forecast.forecast(order, home, now)
     return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
                  "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
-                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now), "audit": _audit_rows(home, order.id),
+                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now),
+                 "fill": order_fill(home, order, now), "audit": _audit_rows(home, order.id),
                  "next_run": next_run(home, now), "required": order.required}
 
 

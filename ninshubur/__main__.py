@@ -47,6 +47,7 @@ from .llm import LLMClient, LLMError
 from .logs import write_private
 from .look import add_command as add_look_command
 from .ordercli import add_commands as add_order_commands
+from .ordersheet import add_verbs as add_order_sheet_verbs
 from .ordertry import add_verbs as add_order_try_verbs
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
@@ -1693,6 +1694,7 @@ def build_parser() -> argparse.ArgumentParser:
     order_verbs = add_order_commands(sub)  # `order`: new, edit, preview, apply, pause, resume, list, log, undo (ordercli.py)
     add_recipe_commands(sub)  # `recipe`: import, list, show, retire, undo, check (recipecli.py)
     add_order_try_verbs(order_verbs)  # `order try`, `order results` (ordertry.py)
+    add_order_sheet_verbs(order_verbs)  # `order sheet`, `order score` (ordersheet.py)
     add_look_command(sub)
     evp = sub.add_parser("evaluate", help="score stored qualify answers (and filled sheet copies) against a labelled sheet")
     evp.add_argument("--sheet", required=True, help="the labelled sheet (its meta file beside it, or --meta)")

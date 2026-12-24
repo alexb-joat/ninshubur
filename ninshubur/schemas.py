@@ -12,7 +12,7 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
@@ -493,6 +493,41 @@ def parse_when(value: Any) -> float | None:
                 return datetime(int(m.group("y")), month, int(m.group("d")), tzinfo=UTC).timestamp()
             except ValueError:
                 return None
+    return None
+
+
+_CLOCK = r"(?:(?:,\s*|\s+)\d{1,2}:\d{2}(?::\d{2})?(?:\s*(?:Z|[A-Z]{3,4}|[+-]\d{2}:?\d{2}))?)?"   # a time after the day, not read here
+_DAY_FORMS = tuple(re.compile(rf"(?:[A-Za-z]{{3,9}}\.?,?\s+)?{form}{_CLOCK}", re.ASCII) for form in (
+    r"(?P<d>\d{1,2})(?:st|nd|rd|th)?\s+(?P<m>[A-Za-z]{3,9})\.?,?\s+(?P<y>\d{4})",      # 4 May 2024, Sat, 04 May 2024 10:30:00 +0100
+    r"(?P<m>[A-Za-z]{3,9})\.?\s+(?P<d>\d{1,2})(?:st|nd|rd|th)?,?\s+(?P<y>\d{4})"))    # May 4, 2024
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ].+)?|\d{8}(?:T.+)?", re.ASCII)
+_YEAR_FIRST = re.compile(r"(?P<y>\d{4})([/.])(?P<m>\d{1,2})\2(?P<d>\d{1,2})", re.ASCII)
+_MONTH_WORDS = {**_MONTHS, **{m[:3]: i for m, i in _MONTHS.items()}, "sept": 9}
+_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def written_day(value: Any) -> str | None:
+    """The calendar day a text names, as ``YYYY-MM-DD``, or None. It is the day as written: a time and its offset after it never move
+    it to the day before or after (``2024-05-04T23:30-05:00`` is 2024-05-04). Read are the ISO form, the year first with slashes or
+    dots, and a day with its month in English words, the full word or its usual short form (``4 May 2024``, ``Sat, 04 May 2024
+    10:30:00 GMT``, ``May 4th, 2024``). Never guessed, so None: a month and a year, a year alone, a week, ``04/05/2024`` (April or
+    May), a day the calendar does not have, and any other text."""
+    if not isinstance(value, str) or not value.strip() or len(value) > 64:
+        return None
+    s = value.strip()
+    try:
+        if _ISO_DAY.fullmatch(s):
+            return datetime.fromisoformat(s.replace("Z", "+00:00")).date().isoformat()
+        if m := _YEAR_FIRST.fullmatch(s):
+            return date(int(m["y"]), int(m["m"]), int(m["d"])).isoformat()
+        for form in _DAY_FORMS:
+            if (m := form.fullmatch(s)) and (month := _MONTH_WORDS.get(m["m"].lower())):
+                first = s[:m.start("d") if form is _DAY_FORMS[0] else m.start("m")].strip(" ,.\t\n").lower()
+                if first and not any(first == w or first in (w[:3], w[:4], w[:5]) for w in _WEEKDAYS):
+                    return None   # a word before the day that is no weekday: this text says more than a date
+                return date(int(m["y"]), month, int(m["d"])).isoformat()
+    except ValueError:
+        pass
     return None
 
 

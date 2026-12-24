@@ -86,6 +86,12 @@ def test_static_a_try_says_why_a_field_is_left_out_and_does_not_count_it_as_fill
     assert "x.value !== undefined && !x.left_out).length" in js
 
 
+def test_static_the_records_panel_says_how_full_each_field_is_before_the_rows():
+    js = src("orders.js")
+    assert js.index("fillBox(o, d.fill),") < js.index("t.rows.length ? X.orderTable(")
+    assert "'left out of ' + plural(l.records, 'record', 'records') + ': ' + l.why" in js and "' not in the table: ' + r.why" in js
+
+
 def test_static_csv_and_json_are_shown_as_text_to_copy_and_no_script_makes_a_url():
     panels = src("panels.js")
     assert "showOrderFile" in panels and "createObjectURL" not in panels and "download" not in panels.replace("no download", "")

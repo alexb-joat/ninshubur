@@ -42,7 +42,7 @@ from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
 from .caps import RECORD_CAPS
 
 VERSION = 1
-KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang"}
+KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
 MAX_LINKS = 200
 MAX_URL = 2048
 MAX_RECORDS = 50
@@ -403,26 +403,30 @@ def _read(obj, fields: dict[str, tuple[str, ...]], base: str) -> dict:
     return out
 
 
+# Where HTML keeps the value of an ``itemprop`` when it is not the element's text (the microdata section of the HTML standard), for the
+# elements the parser keeps.
+_MD_ATTR = {"a": "href", "area": "href", "link": "href", "img": "src", "source": "src", "track": "src", "data": "value", "meter": "value"}
+
+
 def _md_value(c: Node, budget: list[int]) -> str:
-    """An itemprop's value as microdata gives it: ``content``, else ``datetime``, else an anchor's ``href``, else its text
-    (read until it is long enough, and counted against the page's visit budget)."""
+    """An itemprop's value as microdata gives it: ``content``, else ``datetime``, else the attribute its element keeps the value in
+    (``_MD_ATTR``: a link's ``href``, an image's ``src``, the ``value`` of ``data``), else its text in the order of the page (read until
+    it is long enough, and counted against the page's visit budget)."""
     a = c.attrs
-    if a.get("content"):
-        return a["content"]
-    if a.get("datetime"):
-        return a["datetime"]
-    if c.tag == "a" and a.get("href"):
-        return a["href"]
+    for name in ("content", "datetime", _MD_ATTR.get(c.tag, "")):
+        if a.get(name):
+            return a[name]
     parts, total = [], 0
-    stack = [c]
+    stack: list[Node | str] = [c]
     while stack and budget[0] > 0 and total < MAPPED_CAPS["value"]:
         n = stack.pop()
+        if isinstance(n, str):
+            if n.strip():
+                parts.append(n)
+                total += len(n)
+            continue
         budget[0] -= 1
-        for t in n.texts:
-            if t.strip():
-                parts.append(t)
-                total += len(t)
-        stack.extend(reversed(n.children))
+        stack.extend(reversed(in_page_order(n)))
     return " ".join(parts)
 
 
