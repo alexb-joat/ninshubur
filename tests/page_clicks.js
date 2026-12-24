@@ -249,6 +249,19 @@ const scenarios = {
     await sleep(300);
     return { before, after: text(pane()) };
   },
+
+  async stopped_yesterday() {
+    let ahead = 0;
+    const { refresh } = boot({ now: () => Date.now() + ahead * 1000 });
+    await press(() => $('stopwrap'), /Stop all fetching/);
+    await press(() => $('dlg-acts'), /Stop all fetching/);
+    const during = await until('the notice', () => /today/.test(text($('notices'))) && text($('notices')));
+    ahead = 26 * 3600;
+    net.rules.push({ match: (path) => path === '/api/state', edit: (json) => ({ ...json, generated_at: json.generated_at + ahead }) });
+    refresh();
+    await sleep(500);
+    return { during, after: text($('notices')) };
+  },
 };
 
 (async () => {

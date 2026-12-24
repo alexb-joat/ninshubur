@@ -77,6 +77,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Look now says how the look ended. A look that failed, was refused or was stopped was called "Done"; the page now gives the reason, and says when the end did not reach it.
 - Apply on the Settings section writes the values its preview shows. A value typed while an apply was on its way was dropped without a word; it now stays as a waiting change with its own preview.
 - The Results tab drops an answer that comes after another window or profile was picked. All-time numbers could stand under "the last 7 days".
+- A page left open overnight no longer calls yesterday "today": the notices, the status line, the sources and the explorer are drawn again when the day changes.
 
 ## 0.3.2 - 2026-12-19
 

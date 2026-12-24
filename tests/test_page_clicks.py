@@ -157,3 +157,8 @@ def test_apply_writes_the_values_on_screen_and_keeps_the_one_typed_after(clicks,
 def test_a_late_answer_never_puts_all_time_numbers_under_seven_days(crawled):
     got = crawled("results_window_changed_twice")
     assert got["after"] == got["before"]
+
+
+def test_yesterdays_stop_is_not_called_today(clicks):
+    got = clicks("stopped_yesterday")
+    assert "today" in got["during"] and "By the web page" in got["after"] and "today" not in got["after"]

@@ -470,12 +470,13 @@
   function render() {
     const d = state;
     TZ = d.timezone || 'UTC';
-    once('pills', [d.crawler, d.explorer, d.stop, TZ], () => pills(d));
-    once('notices', [d.stop, d.gaps, d.warnings], () => notices(d));
+    const day = dayOf(d.generated_at); // a time drawn as "today" is drawn again the next day
+    once('pills', [d.crawler, d.explorer, d.stop, TZ, day], () => pills(d));
+    once('notices', [d.stop, d.gaps, d.warnings, day], () => notices(d));
     once('map', [d.stops, lens, pending, d.explorer, d.sources && d.sources.length, d.stop, d.budgets], () => drawMap(d));
-    once('s1', [d.sources, d.totals, d.stop, d.stops[0], [...open_]], () => drawS1(d));
+    once('s1', [d.sources, d.totals, d.stop, d.stops[0], [...open_], day], () => drawS1(d));
     once('bud', [d.budgets], () => drawBudgets(d));
-    once('e', [d.explorer, d.stop, showAttempts], () => drawExplorer(d));
+    once('e', [d.explorer, d.stop, showAttempts, day], () => drawExplorer(d));
     once('s5', [d.settings, allSettings], () => drawSettings(d));
     put($('foot'), 'Read ' + hhmm(d.generated_at) + ' (' + TZ + ') · refreshes every ' + REFRESH_MS / 1000 + ' s while this tab is open · Ninshubur v' + d.version +
       ' · this machine only. Numbers come from this data folder; where one cannot be read the page says so.');
