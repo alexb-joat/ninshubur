@@ -70,7 +70,7 @@ class IcsSink:
 
     def write_all(self) -> Path:
         accepted = rows(self.conn, "SELECT * FROM suggestions WHERE status='accepted' ORDER BY deadline")
-        write_private(self.path, render(accepted, self.now()))
+        write_private(self.path, render(accepted, self.now()), newline="")  # calendar files end their lines with CR LF, on Windows too
         return self.path
 
     def push(self, suggestion: dict, event: str) -> str | None:
