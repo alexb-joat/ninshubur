@@ -15,6 +15,7 @@ once crawled (a health reason) goes through ``redact`` and is cut short. Where a
 from __future__ import annotations
 
 import ipaddress
+import re
 import sqlite3
 import unicodedata
 from pathlib import Path
@@ -611,15 +612,22 @@ def order_table_raw(home: Path, order, now: float) -> dict:
         conn.close()
 
 
+_ONE_LINK = re.compile(r"https?://\S+")
+
+
 def _link_text(v: str) -> str:
     """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``."""
-    sp = urlsplit(v)
+    try:
+        sp = urlsplit(v)
+    except ValueError:   # a text field's own words, never checked as an address
+        return clean(v, 80)
     return clean((sp.hostname or "") + sp.path, 80) if sp.scheme in ("http", "https") and sp.hostname else clean(v, 80)
 
 
 def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROWS) -> dict:
     """The table for the page: at most ``limit`` rows (``total`` says how many there are). Cells are crawled text, so each goes through
-    ``clean`` (a ``url`` field shows as host and path); the page draws them as text."""
+    ``clean`` (a ``url`` field shows as host and path, and so does a text that is one link and nothing else, such as a licence's address,
+    which ``clean`` would show as ``[link]``); the page draws them as text."""
     table = order_table_raw(home, order, now)
     total = len(table["rows"])
     rows_ = table["rows"] if limit is None else table["rows"][:limit]
@@ -630,7 +638,10 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
             return v
         if isinstance(v, dict):   # a money value: the amount and its currency in one cell
             v = money.text(v)
-        one = _link_text if kinds.get(name) == "url" else (lambda x: clean(x, 200))
+
+
+        def one(x: Any) -> Any:
+            return _link_text(x) if kinds.get(name) == "url" or isinstance(x, str) and _ONE_LINK.fullmatch(x) else clean(x, 200)
         return [one(x) for x in v] if isinstance(v, list) else one(v)
     for r in rows_:
         r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}

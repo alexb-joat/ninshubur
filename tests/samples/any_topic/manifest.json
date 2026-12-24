@@ -140,6 +140,166 @@
      "type": "text/html; charset=utf-8"
     }
    }
+  },
+  "funds.harrowby.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/contact": {
+     "file": "contact.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/grants/buildings": {
+     "file": "buildings.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/grants/small": {
+     "file": "small.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "aid.dunmara.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "data.tarnwater.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/datasets": {
+     "file": "datasets.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/datasets/page/2": {
+     "file": "datasets-2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/about": {
+     "file": "about.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/linn-stell": {
+     "file": "linn-stell.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/linn-moss": {
+     "file": "linn-moss.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/orrin-mouth": {
+     "file": "orrin-mouth.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/orrin-bridge": {
+     "file": "orrin-bridge.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/carse-weir": {
+     "file": "carse-weir.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/carse-mill": {
+     "file": "carse-mill.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/varne-top": {
+     "file": "varne-top.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/varne-low": {
+     "file": "varne-low.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/tor-loch": {
+     "file": "tor-loch.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/birks-spring": {
+     "file": "birks-spring.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/ewe-ford": {
+     "file": "ewe-ford.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/ewe-snow": {
+     "file": "ewe-snow.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/drift-peat": {
+     "file": "drift-peat.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/ridge-rain": {
+     "file": "ridge-rain.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/col-storm": {
+     "file": "col-storm.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/saddle-ice": {
+     "file": "saddle-ice.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/heather-well": {
+     "file": "heather-well.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/scree-tarn": {
+     "file": "scree-tarn.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/last-ferry": {
+     "file": "last-ferry.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/dataset/cairn-pools": {
+     "file": "cairn-pools.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "pantry.quillon.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "jars.velmont.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
   }
  }
 }

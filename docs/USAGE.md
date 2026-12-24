@@ -810,6 +810,11 @@ the type of data into How. Change the field's name, type or "required" in What.
 try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
 differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
 
+Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works; the list shows such a path as `funder.@id`, so write
+the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
+page's one heading is the record's name. An image given as an object is its file's address. `-`, `N/A`, `null` and `undefined` count as no value.
+
 ## 6i. Empty cells in an order's rows
 
 Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
