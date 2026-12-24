@@ -409,7 +409,7 @@ speaker, sponsor, exhibitor, partner, lineup or agenda. At most 20 events a day 
 re-crawled weekly, held events once. Pages on another host (a separate speakers site, a ticketing
 platform) are never fetched; they appear in `sources candidates` for a human.
 
-**What is kept.** Per person: name, title, company, talk, role, and a public LinkedIn profile URL if
+**What is kept.** Per person: name, title, company, role, and a public LinkedIn profile URL if
 the page shows one (stored as text, never visited: LinkedIn is a denied host). Per organisation:
 name, website domain (never visited), role (sponsor, exhibitor, partner, organizer). Emails, phone
 numbers, photos, bios and addresses on a page are counted and discarded. Person rows are deleted by
@@ -1051,9 +1051,10 @@ the same for a company and also removes its stored postings, signals and qualify
   never asked for again for that record, a later page that shows the name (at any number of words) is not
   saved, and a record whose address or API values name it is not asked for.
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
-  records not seen for 12 months, snapshots older than 30 days, quarantine rows older than 90 days and saved
+  records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
   evaluation pages older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
+  A shorter `months` reaches a stored person record only when that person is seen again.
   `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a
   value below 60 is refused with the fix (section 7, "Your own policy").
 

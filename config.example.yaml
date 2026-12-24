@@ -28,7 +28,6 @@ llm:
 
 budgets: {daily_bytes: 200000000, daily_human_minutes: 45, hourly_rate_usd: 60}
 scheduler: {tick_s: 30, max_concurrent_sources: 4, per_host_rps: 1.0, boost_cooldown_s: 600, jitter: 0.10}
-retention_months: 12
 corroboration_value_usd: 300
 
 # Costs used for ranking (USD and minutes). Tune these to your reality; the formula is shown in every suggestion.
