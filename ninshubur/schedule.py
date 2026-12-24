@@ -104,7 +104,7 @@ def failed_text(name: str, state: dict) -> str | None:
     failed = f"it failed ({rec.get('error')} at {rec.get('where')})"
     what = (f"its setting params.{setting} can't be used; correct it in config.yaml" if setting
             else f"{failed}; its params in config.yaml may be wrong" if setting == "" else failed)
-    return f"Source {name} is not being read: {what}. `ninshubur run --only {name}` tries it again."
+    return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
 @dataclass
@@ -731,7 +731,7 @@ class Scheduler:
         row = self.ingestor.ensure_source(src, spec)
         report = RunReport(source=name, health=row["health"])
         now = self.now()
-        if spec.on_demand:   # `run --only NAME` too: a page source plans one admission probe page, not a crawl
+        if spec.on_demand:   # `run --source NAME` too: a page source plans one admission probe page, not a crawl
             report.note = f"not fetchable: {spec.name} pages are asked for by a command (`ninshubur gold build`), not by a run"
             return report
         if row["health"] not in ("ok", "suspect"):
