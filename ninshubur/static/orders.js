@@ -232,8 +232,8 @@
     }
     return h('span', { class: 'dim small' }, 'waits for Alex');
   }
-  /* Records are counted as they are stored; the table can have fewer, and this says why. */
-  const shownText = (r) => (r.left_out_by_words ? n0(r.in_table) + ' in the table, ' + n0(r.left_out_by_words) + " left out by the order's words" : null);
+  /* The stored rows, in the table or not. "Records" beside it is another count: the hand-off files of the last 14 days. */
+  const shownText = (r) => (r.left_out_by_words ? n0(r.in_table + r.left_out_by_words) + (r.in_table + r.left_out_by_words === 1 ? ' stored row: ' : ' stored rows: ') + n0(r.in_table) + ' in the table, ' + n0(r.left_out_by_words) + " left out by the order's words" : null);
   function orderRow(r, l) {
     const open = h('button', { class: 'or-open', type: 'button' }, r.title);
     open.addEventListener('click', () => go('order', r.id));
@@ -705,7 +705,7 @@
     else if (o.state === 'paused' || o.state === 'done') { act = h('button', { class: 'btn pri', type: 'button' }, 'Resume', kbd('p')); act.addEventListener('click', () => moveFlow(o.id, 'resume')); }
     else if (o.state === 'draft') { act = h('button', { class: 'btn pri', type: 'button' }, 'Apply…'); act.addEventListener('click', () => applyFlow({ id: o.id, expect: d.hash }, () => loadOne(o.id))); }
     const frac = pr ? (pr.records_of ? pr.records / pr.records_of : pr.days_of ? (pr.day - 1) / pr.days_of : 0) : 0;
-    const prog = [pr && pr.records_of ? n0(pr.records) + ' of ' + n0(pr.records_of) + ' records' : r.left_out_by_words ? plural(r.records, 'record', 'records') : null,
+    const prog = [pr && pr.records_of ? n0(pr.records) + ' of ' + n0(pr.records_of) + ' records' : null,
       shownText(r), pr && pr.days_of ? 'day ' + pr.day + ' of ' + pr.days_of : null].filter(Boolean).join(' · ') || null;
     const undo = h('button', { class: 'btn sm', type: 'button' }, 'Undo last change…');
     undo.addEventListener('click', () => undoFlow());

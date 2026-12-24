@@ -32,9 +32,17 @@ MIN_LETTERS = 2          # letters or digits it needs: one letter alone would hi
 _NOT = ("not", "no", "non", "never", "nicht", "nie", "pas", "jamais", "nao", "nunca", "mai", "niet", "nooit", "inte", "ikke", "ej", "не", "ні",
         "ne", "nije", "nisu", "није", "нису", "neni", "nem", "δεν", "μη", "غير", "لم", "ليس", "לא", "नहीं", "未", "不", "没", "沒", "非", "ไม่",
         "neither", "nor", "without", "kein", "keine", "keinen", "keinem", "keiner", "keines", "keinerlei", "ohne",
-        "ei", "nu", "nincs", "chua", "khong")   # Finnish, Romanian ("now" in Dutch and Swedish), Hungarian, Vietnamese
-_BETWEEN = ("yet", "been", "encore", "ancora", "todavia", "aun", "ainda", "jos", "још", "ще", "еще", "longer", "mehr", "piu")
-_OR = ("or", "oder", "ou", "o", "of", "eller", "или", "або", "ili", "sau", "tai", "hoac")
+        "ei", "nu", "nincs", "chua", "khong",   # Finnish, Romanian ("now" in Dutch and Swedish), Hungarian, Vietnamese
+        # without
+        "sans", "senza", "sin", "sem", "zonder", "uten", "uden", "utan", "без", "bez", "fara", "χωρίς",
+        # no, before a noun
+        "geen", "ingen", "inga", "inget", "intet", "aucun", "aucune", "nessun", "nessuna", "ningun", "ninguna", "nenhum", "nenhuma",
+        # neither
+        "weder", "ni", "ни", "varken", "hverken", "verken")
+_BETWEEN = ("yet", "been", "any", "encore", "ancora", "todavia", "aun", "ainda", "jos", "још", "ще", "еще", "viela", "enaa",
+            "longer", "mehr", "piu", "meer", "langre", "lenger", "længere", "vise", "више",
+            "esta", "es", "ha", "sido", "foi", "e", "stato", "stata", "este", "ole", "jest", "был", "была", "было")   # "não está", "non è stato"
+_OR = ("or", "oder", "ou", "o", "of", "eller", "или", "або", "ili", "sau", "tai", "hoac", "noch")   # "noch" alone is "still": it needs its "weder"
 _OR_REACH = 3            # how many words before the "or" the "not" may be about: "not on hold or sold"
 _ANSWER = ("no", "nein", "non", "nej", "nee", "nie", "nao", "нет", "ні", "не", "ne", "nem", "ei", "nu", "khong", "hayir")   # "Sold: no"
 _HYPHENS = ("-", "\u2010", "\u2011")
@@ -136,6 +144,8 @@ def _denied(words: tuple[str, ...], gaps: tuple[str, ...], at: int) -> bool:
         return True
     if before == "no" and words[at][0].isdigit():   # number 5
         return False
+    if before == "plus" and at > 2 and words[at - 3] in ("n", "ne"):   # "n'est plus réservé", and not "le plus vendu"
+        return True
     if before.endswith("n't") or any(words[max(0, at - len(d)):at] == d for d in _DENY):
         return True
     return before in _BETWEEN and _denied(words, gaps, at - 1)

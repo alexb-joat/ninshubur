@@ -300,6 +300,38 @@ def test_a_no_that_speaks_of_something_else_changes_nothing(word, cell):
     assert hit(word, cell)
 
 
+@pytest.mark.parametrize("word, stays, goes", [
+    # without, no
+    ("caution", "sans caution", "sans frais, caution 200"), ("cauzione", "senza cauzione", "senza spese, cauzione 200"),
+    ("fianza", "sin fianza", "sin muebles, fianza 200"), ("vendido", "sem vendido", "sem taxas, vendido"), ("borg", "geen borg", "geen huisdieren, borg 200"),
+    ("borg", "zonder borg", "zonder meubels, borg 200"), ("depositum", "uten depositum", "uten møbler, depositum 200"),
+    ("depositum", "uden depositum", "uden møbler, depositum 200"), ("deposition", "utan deposition", "utan möbler, deposition 200"),
+    ("reservation", "ingen reservation", "ingen rabatt, reservation krävs"), ("залог", "без залог", "без мебели, залог 200"),
+    ("depozit", "bez depozit", "bez mebli, depozit 200"), ("garantie", "fără garantie", "fără mobilă, garantie 200"),
+    ("εγγύηση", "χωρίς εγγύηση", "χωρίς έπιπλα, εγγύηση 200"), ("caution", "aucune caution", "aucune visite, caution 200"),
+    ("prenotazione", "nessuna prenotazione", "nessuna spesa, prenotazione fatta"), ("reserva", "ninguna reserva", "ninguna visita, reserva hecha"),
+    ("reserva", "nenhuma reserva", "nenhuma visita, reserva feita"), ("deposit", "without any deposit", "any deposit"),
+    # no longer
+    ("gereserveerd", "niet meer gereserveerd", "meer gereserveerd"), ("reserverad", "ej längre reserverad", "längre reserverad"),
+    ("reservert", "ikke lenger reservert", "lenger reservert"), ("reserveret", "ikke længere reserveret", "længere reserveret"),
+    ("réservé", "n'est plus réservé", "le plus réservé"), ("vendus", "ils ne sont plus vendus", "les plus vendus"),
+    ("reservado", "ya no está reservado", "ya está reservado"), ("rezervisano", "nije više rezervisano", "više rezervisano"),
+    # a verb or an adverb between
+    ("reservado", "não está reservado", "está reservado"), ("venduto", "non è venduto", "è venduto"), ("vendido", "no ha sido vendido", "ha sido vendido"),
+    ("vendido", "não foi vendido", "foi vendido"), ("vandut", "nu este vândut", "este vândut"), ("myyty", "ei vielä myyty", "vielä myyty"),
+    ("myyty", "ei ole myyty", "on myyty"), ("sprzedany", "nie jest sprzedany", "jest sprzedany"), ("продан", "не был продан", "был продан"),
+    ("venduto", "non è stato venduto", "disponibile e venduto"),
+    # neither ... nor
+    ("verkauft", "weder verkauft noch reserviert", "verkauft, weder neu noch schön"), ("reserviert", "weder verkauft noch reserviert", "noch reserviert"),
+    ("vendu", "ni vendu ni réservé", "vendu, ni repris ni échangé"), ("réservé", "ni vendu ni réservé", "vendu, réservé"),
+    ("såld", "varken såld eller reserverad", "såld eller reserverad"), ("reserverad", "varken såld eller reserverad", "såld eller reserverad"),
+    ("solgt", "hverken solgt eller reserveret", "solgt eller reserveret"), ("solgt", "verken solgt eller reservert", "solgt eller reservert"),
+    ("продан", "ни продан, ни забронирован", "продан, ни разу не бит"),
+])
+def test_without_no_longer_and_neither_in_the_other_languages(word, stays, goes):
+    assert not hit(word, stays) and hit(word, goes)
+
+
 def test_plus_and_hash_straight_after_a_letter_belong_to_the_word():
     assert not hit("C++ developer", "C developer") and not hit("C developer", "C++ developer") and not hit("C# developer", "C++ developer")
     assert hit("C++ developer", "Senior C++ Developer") and hit("c++", "C++17, Qt") and hit("C#", "C#/.NET")
@@ -366,10 +398,21 @@ def test_the_list_says_how_many_records_are_in_the_table_and_why(lot, home, page
     assert row["in_table"] == 4 and row["left_out_by_words"] == 3
     capsys.readouterr()
     assert main(["order", "list"]) == 0
-    assert "records 0 (0 today), 4 in the table (3 left out by the order's words)  pages" in capsys.readouterr().out
+    # the first count is of the hand-off files of the last 14 days, the second of the rows in the database: two counts, each with its name
+    assert "records 0 (0 today); 7 stored rows: 4 in the table, 3 left out by the order's words  pages" in capsys.readouterr().out
     save(home, van())
     assert main(["order", "list"]) == 0
     assert "in the table" not in capsys.readouterr().out
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed: the label was not run")
+def test_the_page_names_the_stored_rows_as_the_command_does():
+    js = (Path(web.__file__).parent / "static" / "orders.js").read_text(encoding="utf-8")
+    [label] = [x for x in js.splitlines() if x.startswith("  const shownText =")]
+    code = f"const n0 = String;\n{label}\nconsole.log(JSON.stringify([shownText({{ in_table: 4, left_out_by_words: 3 }}), shownText({{}})]));"
+    out = subprocess.run([shutil.which("node"), "-e", code], capture_output=True, text=True, timeout=30, check=True)  # noqa: S603
+    assert json.loads(out.stdout) == ["7 stored rows: 4 in the table, 3 left out by the order's words", None]
+    assert js.count("shownText(r)") >= 2   # the Orders list and the order's page
 
 
 # -- the page's own script -------------------------------------------------------------------------------------------------

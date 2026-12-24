@@ -284,14 +284,15 @@ def _row(order: Order, home: Path, now: float) -> dict:
 
 
 def _shown(order: Order, home: Path) -> dict:
-    """How many rows the order's table has, and how many its words left out of it; {} when they left out none. ``records`` and the stop rule
-    count both, because both are stored."""
+    """How many of the order's stored rows are in its table, and how many its words left out; {} when they left out none. ``records`` and the
+    stop rule don't look at the words, and they count something else: the hand-off files of the last 14 days."""
     words = _words_facts(order, home)
     return {"in_table": words["of"] - words["rows"], "left_out_by_words": words["rows"]} if words and words["rows"] else {}
 
 
 def _shown_text(r: dict) -> str:
-    return f"{r['in_table']} in the table ({r['left_out_by_words']} left out by the order's words)" if "in_table" in r else ""
+    n, gone = r["in_table"], r["left_out_by_words"]
+    return f"{_plural(n + gone, 'stored row')}: {n} in the table, {gone} left out by the order's words"
 
 
 def _yield_text(r: dict) -> str:
@@ -306,7 +307,7 @@ def cmd_list(args, _app) -> int:
     done = orders.finish_met(home, now)
     good, bad = orders.load_all(home)
     rows = [_row(o, home, now) for o in sorted(good, key=lambda o: o.id)]
-    said = {r["id"]: f", {_shown_text(r)}" if "in_table" in r else "" for r in rows}
+    said = {r["id"]: f"; {_shown_text(r)}" if "in_table" in r else "" for r in rows}
     text = [f"{r['state']:<8} {r['id']:<24} records {r['records']} ({r['records_today']} today){said[r['id']]}  pages {r['pages_today']}/{r['pages_quota']}  "
             f"yield {_yield_text(r)}  last {_iso(r['last_record']) or '-'}  {r['title'][:50]}" for r in rows]
     text += [f"refused   {name}: {why}" for name, why in sorted(bad.items())]
