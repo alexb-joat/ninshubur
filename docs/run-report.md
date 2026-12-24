@@ -20,8 +20,8 @@ The footer of the page says which tables were read and the command that rebuilds
   fetch* counts UTC calendar days that have a `fetches` row. *Days fetched without human feedback* counts those days
   on which no row of `feedback` (your `accept`, `dismiss` and `done` decisions) was recorded. It says how many days of
   fetching have no recorded human decision beside them; it does not say whether anyone was looking.
-- **Fetches.** One row per request the fetcher logged. *Status class* is the HTTP status divided into 1xx to 5xx;
-  *no response* is a fetch that has no status (refused by the gate before any request, or the network failed).
+- **Fetches.** One row per page the fetcher asked for (robots.txt requests and redirect hops get none of their own). *Status class* is the HTTP status divided into 1xx to 5xx;
+  *no response* is a fetch that has no status (the request got no HTTP answer, as when the network failed).
   *By adapter* joins each fetch to the adapter of its source, so the page names the adapter (`greenhouse`, `lever`,
   and so on) and never the source; *non-2xx* is any response that is not a 2xx. A fetch whose source is no longer in `sources` is counted under "source no longer in
   the database". *With an error recorded* counts rows whose `error` column is not empty; the text is never printed.
@@ -30,8 +30,9 @@ The footer of the page says which tables were read and the command that rebuilds
   the 90th percentile (nearest rank) and the longest duration, the median per adapter, and the runs. A run is a
   cluster of fetches with no more than 600 s between one and the next; its wall clock is the time from its first fetch
   to its last, so a run of one fetch is 0 s and the time before the first request is not counted.
-- **Refusals and quarantines.** *Fetches the gate refused* are rows whose error is `refused:<code>`; the code is one
-  of the gate's closed list (`robots_disallow`, `host_not_in_spec`, the `url_*` codes, and so on). *Findings recorded on
+- **Refusals and quarantines.** *Fetches the gate refused* are rows whose error is `refused:<code>`: a redirect the
+  gate would not follow (`robots_disallow`, a `url_*` code, and so on). A request refused before it is sent gets no row;
+  it is in `logs/policy.jsonl`. *Findings recorded on
   fetched documents* are rows whose error is a list of detector codes. *Quarantine records* are rows of `quarantine`,
   counted by their severity (`medium`, `high`, `integrity`) and by each detector code they carry (one record can carry
   several, so the code counts can add up to more than the record count). A code or severity outside the closed lists

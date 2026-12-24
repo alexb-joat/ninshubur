@@ -242,12 +242,13 @@ def test_a_tick_that_waits_for_another_crawl_beats_crawl_busy(home):
 
 
 def test_a_tick_beats_how_long_it_took_and_its_slowest_step(home, monkeypatch):
-    import time
-    env = _daemon_env(home)
-    monkeypatch.setattr(env.scheduler, "retention_sweep", lambda: time.sleep(0.3))
+    env, real, now = _daemon_env(home), heartbeat.StepClock, [0.0]
+    # Only the sweep moves this clock: on a slow runner the crawl itself once took longer than a real 0.3 s sweep.
+    monkeypatch.setattr(heartbeat, "StepClock", lambda: real(lambda: now[0]))
+    monkeypatch.setattr(env.scheduler, "retention_sweep", lambda: now.__setitem__(0, now[0] + 0.3))
     _tick(env)
     (b,) = _beats(home)
-    assert (b["slow"], b["slow_s"] >= 0.3, b["took_s"] >= b["slow_s"]) == ("sweep", True, True)
+    assert (b["slow"], b["slow_s"], b["took_s"]) == ("sweep", 0.3, 0.3)
 
 
 def test_the_step_clock_names_the_slowest_step():

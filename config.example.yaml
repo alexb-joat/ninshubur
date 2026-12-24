@@ -28,7 +28,6 @@ llm:
 
 budgets: {daily_bytes: 200000000, daily_human_minutes: 45, hourly_rate_usd: 60}
 scheduler: {tick_s: 30, max_concurrent_sources: 4, per_host_rps: 1.0, boost_cooldown_s: 600, jitter: 0.10}
-retention_months: 12
 corroboration_value_usd: 300
 
 # Costs used for ranking (USD and minutes). Tune these to your reality; the formula is shown in every suggestion.
@@ -220,8 +219,8 @@ sources:
   # Example feed source: any RSS 2.0 or Atom 1.0 feed a site publishes. List up to 5 https feed URLs in params.feeds;
   # exactly those hosts are read, nothing a feed links to is ever fetched (an entry's link to another host only
   # becomes a candidate you can admit yourself). Kept per entry: id, title, https link, dates, a text summary
-  # (500 characters); no author. A feed that declares a DOCTYPE or ENTITY is refused before it is parsed, and one
-  # with more than 100 entries is flagged. Tier 2, because what a site says about itself is its own claim.
+  # (500 characters); no author. A feed that declares a DOCTYPE or ENTITY is refused before it is parsed; of a feed
+  # with more than 100 entries, only the newest 100 are read. Tier 2, because what a site says about itself is its own claim.
   # Replace the example URLs and the owner and terms links with the site's own, and read its terms before admitting it.
   # example-news:
   #   adapter: feed
