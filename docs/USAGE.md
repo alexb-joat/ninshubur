@@ -876,13 +876,16 @@ stay together from the page to the file:
 | `620 EUR` | 620 EUR | `620`, `EUR` |
 | `1675.00`, with `priceCurrency: GBP` in the page's markup | 1675 GBP | `1675`, `GBP` |
 | `£1,400.00` | 1400 £ | `1400`, `£` |
+| `£13,650` | 13650 £ | `13650`, `£` |
 | `£1,400.00`, with `priceCurrency: GBP` in the markup | 1400 GBP | `1400`, `GBP` |
 
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
-- Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250` and `£1,250` are a thousand
+- Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
   and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
+- With `£` or `GBP`, a comma before exactly three digits marks thousands. Only pounds: petrol is priced with three decimals in euros
+  and dollars (`1,649 €` a litre). A page that writes decimals with a comma and quotes pounds to three of them (`1,476 £`) is read wrong.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
