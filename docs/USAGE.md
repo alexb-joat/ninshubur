@@ -357,7 +357,7 @@ a call for papers you accepted whose deadline moves. The suggestion and its cale
 you accepted it for, as long as the new deadline is at least three days away, and the title, steps and link are brought
 up to date with it. While the deadline stays, a changed link or place of an accepted call isn't shown. When the source
 or the record is on hold, only an earlier deadline gets in, no text; a later one doesn't. `ninshubur suggest --held`
-then lists the call with the day the source gives now. A deadline later than the day you decided on starts a new
+then lists the call with the day the source gives now, and the text follows once the hold ends. A deadline later than the day you decided on starts a new
 suggestion. A conference whose start day changes counts as another event, so it and its call
 for papers are suggested again. A conference has two suggestions, one before it and one after it. A renamed profile
 starts without decisions. Databases from before this change hold a copy per week: the next `run` keeps one, sets the

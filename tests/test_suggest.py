@@ -869,6 +869,29 @@ def test_a_suspect_source_never_moves_an_accepted_deadline_later(home):
     assert states(env.conn) == [("client-a", "accepted"), ("client-a", "expired")]
 
 
+def test_a_link_that_changed_during_a_hold_arrives_when_the_hold_ends_and_not_before(home):
+    env, sug = company_env(home, ONE)
+    item = add_cfp(env.conn, days=45)
+    sug.build_all()
+    decide(env)
+    env.conn.execute("UPDATE items SET held=1, title='PyFest moved', attrs=json_set(attrs, '$.cfpUrl', 'https://new.example/cfp')")
+    set_deadline(env.conn, item, NOW + 30 * DAY)
+    for held, tainted in ((1, 0), (1, 1), (0, 1), (1, 0)):  # one of two reasons to hold gone is still a hold
+        env.conn.execute("UPDATE items SET held=?, tainted=?", (held, tainted))
+        sug.build_all()
+        row = json.dumps(sug.get(1))
+        assert sug.get(1)["deadline"] == NOW + 30 * DAY and "new.example" not in row and "moved" not in row
+        assert "new.example" not in calendar(env, home).replace("\n ", "")
+    env.conn.execute("UPDATE items SET held=0, tainted=0")
+    sug.build_all()
+    freed = sug.get(1)
+    assert freed["status"] == "accepted" and freed["deadline"] == NOW + 30 * DAY and "moved" in freed["title"]
+    assert any("https://new.example/cfp" in step for step in freed["steps"]) and held_calls(sug) == []
+    env.clock.advance(DAY)
+    sug.build_all()
+    assert sug.get(1) == freed  # written once, not at every build
+
+
 def test_a_held_copy_you_dismissed_stays_dismissed_and_the_date_still_follows(home):
     env, sug = company_env(home, ONE)
     item = add_cfp(env.conn, days=45)

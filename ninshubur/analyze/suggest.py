@@ -679,16 +679,21 @@ class Suggester:
 
     def _follow_deadline(self, s: Suggestion) -> bool:
         """Whether the decided row ``s`` continues has to be written again: only an accepted call for papers whose deadline is
-        now another day, not later than the day it was accepted for. ``s`` then keeps the start of the accepted window, and
+        now another day than its text was written for, not later than the day it was accepted for. ``s`` then keeps the start of the accepted window, and
         the evidence decided on stays first, with today's after it. Everything else a person decided stays as it was then:
         text that turned tainted or held since must not get into the calendar, and a window that starts "now" must not move
         on with every build."""
         if s.kind != "cfp_submit" or s.status == "held" or s.best_window is None:
             return False
         row = one(self.conn, "SELECT status, deadline, best_window_start, evidence FROM suggestions WHERE id=?", (s.id,))
-        if row is None or row["status"] != "accepted" or _d(row["deadline"]) == _d(s.deadline):
+        if row is None or row["status"] != "accepted":
             return False
-        first = uj(row["evidence"], [])[:1]
+        seen = uj(row["evidence"], [])
+        # a date taken over during a hold (_follow_held) left the evidence alone: the text of that day is still to come
+        written = (seen[-1].get("values") or {}).get("cfpEndDate") if seen else None
+        if _d(row["deadline"]) == _d(s.deadline) == (written or _d(s.deadline)):
+            return False
+        first = seen[:1]
         day = (first[0].get("values") or {}).get("cfpEndDate") if first else None
         if not _covered(_d(s.deadline), {"date": day or _d(row["deadline"])}):
             return False
