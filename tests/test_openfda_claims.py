@@ -56,7 +56,7 @@ class Shelf:
 
 
 # -- finding 1: an old label is never called the newest ----------------------------------------------------------------
-def _runs(home, monkeypatch, capsys, *answers, names=(A, B)) -> list[str]:
+def _runs(home, monkeypatch, capsys, *answers, names=(A, B), recalls=None) -> list[str]:
     """What each `ninshubur run --force` prints, three days apart; an answer is openFDA's for A's label, B's stays the same."""
     write_config(home, {"fda": {"adapter": "openfda", "params": {"ingredients": list(names)}, "trust": trust(0, "fda_label.v1")}})
     write_profiles(home)
@@ -69,9 +69,13 @@ def _runs(home, monkeypatch, capsys, *answers, names=(A, B)) -> list[str]:
     for answer in answers:
         def label(req, answer=answer):
             got = answer if A in str(req.url) else {"body": json.dumps(_body(_label(B, 2)))}
-            return httpx.Response(got.get("status", 200), text=got["body"], headers={"content-type": "application/json"})
-        transport = make_transport({("api.fda.gov", "/robots.txt"): {"status": 404}, ("api.fda.gov", "/drug/label.json"): label,
-                                    ("api.fda.gov", "/drug/enforcement.json"): {"status": 404, "body": "{}"}})
+            if answer.get("stop") and B in str(req.url):
+                (home / "STOP").write_text("{}")  # `ninshubur stop` while the run is going
+            raw = got["body"] if isinstance(got["body"], bytes) else got["body"].encode()
+            return httpx.Response(got.get("status", 200), content=raw, headers={"content-type": got.get("type", "application/json"),
+                                                                              **got.get("headers", {})})
+        transport = make_transport({("api.fda.gov", "/robots.txt"): answer.get("robots", {"status": 404}),
+                                    ("api.fda.gov", "/drug/label.json"): label, ("api.fda.gov", "/drug/enforcement.json"): recalls or {"status": 404, "body": "{}"}})
 
         def app(transport=transport, **kw):
             made = real(transport=transport, **kw)
@@ -104,6 +108,44 @@ def test_an_old_label_is_never_called_the_newest_and_says_why_and_when_it_was_re
     assert f"{A} and {B}: the {A} label was not checked for {B}: it is not known to be the newest" in then
     assert f"label date 2025-01-01, read on {day0} UTC: the newest of the 2 labels" in first
     assert f"{A} and {B}: not mentioned in these labels" in first
+
+QUARANTINES = {
+    "over-size": {"body": json.dumps(_body(_label(A, effective_time="20260520", drug_interactions=["x" * 4_100_000]), total=2))},
+    "html-type": {"body": "<html>Invented error page</html>", "type": "text/html"},
+    "off-host": {"body": "", "status": 302, "headers": {"location": "https://elsewhere.invalid/x"}},
+    "bad-utf8": {"body": b"\xff\xfe\xfa invented"},
+}
+
+
+@pytest.mark.parametrize("second", QUARANTINES.values(), ids=QUARANTINES.keys())
+def test_an_answer_that_quarantines_the_source_leaves_nothing_certain(home, monkeypatch, capsys, second):
+    """The crawl ends there: neither the failed address nor those not asked any more may be read as answered."""
+    first, then = _runs(home, monkeypatch, capsys, OLD, second)
+    assert "health quarantined" in then
+    assert "not mentioned in these labels" in first and "not mentioned in these labels" not in then
+    assert "the newest of the" not in then and "the only label" not in then
+    assert then.count("NOT KNOWN TO BE THE NEWEST LABEL.") == 2
+    assert "openFDA's answer could not be read, and the source was quarantined for it" in then
+    assert "Ninshubur did not ask openFDA, because an earlier answer in that run had quarantined the source" in then
+    assert f"the {A} label was not checked for {B}: it is not known to be the newest" in then
+    assert f"the {B} label was not checked for {A}: it is not known to be the newest" in then
+    assert "finds no recall" not in then and "showing 0 of" not in then
+
+
+def test_a_run_stopped_in_the_middle_keeps_what_it_had_heard(home, monkeypatch, capsys):
+    first, then = _runs(home, monkeypatch, capsys, OLD, {"status": 500, "body": "x", "stop": True})
+    assert "the newest of the 2 labels" in first
+    assert "the newest of the 2" not in then and "not mentioned in these labels" not in then
+    assert "openFDA answered with the error 500" in then
+
+
+def test_a_run_that_robots_refuses_does_not_call_an_old_label_the_newest(home, monkeypatch, capsys):
+    refused = {**OLD, "robots": {"body": "User-agent: *\nDisallow: /\n", "headers": {"content-type": "text/plain"}}}
+    first, then = _runs(home, monkeypatch, capsys, OLD, refused)
+    assert "the newest of the 2 labels" in first
+    assert "the newest of the 2" not in then and "not mentioned in these labels" not in then
+    assert "one of its own rules refused the request" in then
+
 
 # -- finding 3: what stands between < and > ----------------------------------------------------------------------------
 @pytest.mark.parametrize("text", ["Do not combine with &lt;strong inhibitors such as betarin&gt; at any dose.",

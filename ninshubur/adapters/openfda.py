@@ -301,6 +301,10 @@ def _what_happened(answer: dict | None, asked: str = "label") -> str:
         what = f"openFDA answered with the error {code.removeprefix('http_')}"
     elif code.startswith("refused:"):
         what = "Ninshubur did not ask openFDA, because one of its own rules refused the request"
+    elif code == "quarantined":
+        what = "openFDA's answer could not be read, and the source was quarantined for it"
+    elif code == "not_asked":
+        what = "Ninshubur did not ask openFDA, because an earlier answer in that run had quarantined the source"
     elif code == "read_error":
         what = "openFDA answered, but Ninshubur failed to read the answer"
     else:
