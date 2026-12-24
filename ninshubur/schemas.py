@@ -464,7 +464,10 @@ _MONTHS = {m.lower(): i for i, m in enumerate(
 def parse_when(value: Any) -> float | None:
     """Strict: ISO 8601, RFC 2822, ``Month D, YYYY``. Returns a UTC epoch or None. Never guesses."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        v = float(value)
+        try:
+            v = float(value)
+        except OverflowError:  # a JSON integer may have hundreds of digits
+            return None
         if v > 1e12:  # milliseconds
             v /= 1000.0
         return v if 0 < v < 4e9 else None
@@ -482,7 +485,7 @@ def parse_when(value: Any) -> float | None:
         d = parsedate_to_datetime(s)
         if d is not None:
             return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
         pass
     m = _MONTH_D_Y.match(s)
     if m:
