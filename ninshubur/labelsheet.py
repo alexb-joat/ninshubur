@@ -27,6 +27,8 @@ import csv
 import hashlib
 import io
 import json
+import os
+import re
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -224,9 +226,17 @@ def write(subjects: list[Subject], profile: Profile, home: Path, *, sample: int,
         sheet = Sheet(rows=sheet.rows, strata=sheet.strata, population=sheet.population, seed=sheet.seed,
                       asked=sheet.asked, excluded=excluded)
     meta = render_meta(sheet, profile, now)
-    sheet = replace(sheet, set_aside=_set_aside(meta_path(path), meta))
+    if force:
+        sheet = replace(sheet, set_aside=_set_aside(meta_path(path), meta))
+        write_private(meta_path(path), meta)
+    else:     # of two draws to one path at once, the one that makes the meta file writes the sheet
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(os.open(meta_path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(meta)
+        except FileExistsError:
+            raise LabelSheetError(f"another draw is writing {path}; choose another file with -o") from None
     write_private(path, render_csv(sheet))
-    write_private(meta_path(path), meta)
     return path, sheet
 
 
@@ -270,6 +280,12 @@ def _unguard(cell: str) -> str:
     if cell.startswith("'") and _cell(cell[1:]) == cell:
         return cell[1:]
     return cell
+
+
+def row_number(cell: str) -> int | None:
+    """A sheet's row number, also as a spreadsheet may write it (``1.0``, ``1,0``). ``1,000`` can be a thousand, so it is none."""
+    m = re.fullmatch(r"([0-9]{1,9})(?:[.,]0{1,2})?", cell.strip())
+    return int(m[1]) if m else None
 
 
 def _evidence_lines(cell: str, row: int) -> tuple[str, ...]:
@@ -324,9 +340,8 @@ def read_sheet(path: Path, meta: dict | None = None) -> FilledSheet:
     for rec in reader:
         if not any((v or "").strip() for k, v in rec.items() if k):
             continue  # a blank line a spreadsheet left at the end
-        try:
-            n = int(str(rec["row"]).strip())
-        except ValueError:
+        n = row_number(str(rec["row"]))
+        if n is None:
             raise LabelSheetError(f"{path.name}: row number {rec['row']!r} is not a number; keep the row column as drawn") from None
         m = want.get(n)
         if m is None or n in seen:

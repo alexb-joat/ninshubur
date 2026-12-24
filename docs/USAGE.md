@@ -859,16 +859,17 @@ are empty though the page gives the value, and a note. `order sheet` prints a no
 20 of 20 rows answered; the order has 143 rows now
   what was asked for        18 of 20  90% [70–97]
   nothing wrong or missing  15 of 18  83% [61–94], of the rows that fit
-in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn
+in brackets: where the share of all the rows the sheet was drawn from lies with 95% confidence, if the answered rows are the ones drawn
 columns with errors, in the rows that fit
   price  wrong in 1 of 14; empty in 2 of 4 though the page gives it
 ```
 
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
 table says when), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
-says how many, and its shares are about the rows the sheet was drawn from. A row number that is there twice, as when two people's copies
-are joined, is refused: keep one of the two. A sheet that is there already is never written over. Neither command fetches anything or
-changes the order's records.
+says how many. The shares are about the rows the sheet was drawn from, not about rows the order found later. Copies of one sheet that
+several people filled can be joined in one file: a line without an answer gives way to an answered one, the same answer twice counts once,
+and two answers that differ are refused with both named. Two different draws are scored each in its own file. A sheet that is there
+already is never written over. Neither command fetches anything or changes the order's records.
 
 ## 6k. Orders: prices, and when an order stops
 

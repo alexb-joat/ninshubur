@@ -352,6 +352,37 @@ def test_a_meta_file_that_is_not_one_is_refused_with_a_sentence(home, meta):
         L.read_sheet(path)
 
 
+@pytest.mark.parametrize("zero", [".0", ",0", ".00"])
+def test_a_row_number_a_spreadsheet_wrote_with_a_decimal_is_read(home, zero):
+    path, _ = L.write(population(), PROFILE, home, sample=3, seed=7, now=NOW)
+    fill(path, {n: "fit" for n in (1, 2, 3)}, edit=lambda r: r.update(row=r["row"] + zero))
+    assert [r.row for r in L.read_sheet(path).rows] == [1, 2, 3]
+
+
+def test_a_thousand_is_not_row_one():
+    assert [L.row_number(x) for x in ("1", " 12 ", "7.0", "1,000", "1.5", "-1", "", "x")] == [1, 12, 7, None, None, None, None, None]
+
+
+def test_two_draws_to_one_path_at_once_leave_one_whole_pair(home, monkeypatch):
+    real, other = L.draw, []
+
+    def draw(subjects, sample, seed):
+        monkeypatch.setattr(L, "draw", real)      # the other draw starts and ends while this one is under way
+        other.append(L.write(population(), PROFILE, home, sample=6, seed=7, now=NOW)[0])
+        return real(subjects, sample, seed)
+
+    monkeypatch.setattr(L, "draw", draw)
+    with pytest.raises(L.LabelSheetError, match="another draw"):
+        L.write(population(), PROFILE, home, sample=4, seed=7, now=NOW)
+    assert len(L.read_sheet(other[0]).rows) == 6
+
+
+def test_a_sheet_drawn_and_filled_before_these_checks_reads_as_it_did():
+    """``filled_sheets/label-sheet-acme.csv`` and its meta file were written by the code before them (2658aa6)."""
+    got = L.read_sheet(SAMPLES / "filled_sheets" / "label-sheet-acme.csv")
+    assert [r.label for r in got.rows] == ["fit", "no_fit", "fit", "no_fit", "fit", "fit"]
+
+
 @pytest.mark.parametrize("mark", [";", "\t"])
 def test_a_sheet_saved_with_another_separator_reads_the_same(home, mark):
     path, sheet = L.write([subj(1, 3, name="Vela; Sons, Ltd"), subj(2, 2)], PROFILE, home, sample=2, seed=7, now=NOW)
