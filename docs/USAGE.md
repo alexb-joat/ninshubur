@@ -868,7 +868,7 @@ other names, such as a seller's, are.
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
-page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
+page's one heading (without one, its title) is the record's name. When different records name one page as their own, none of them gets it. Two or more things on a list that say nothing of an address, each with its own name, get the list's address. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
 **Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
 list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
@@ -903,6 +903,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes
   from a heading such as `Contact`, `Our bells` or `Price list`, from a page where a label has two values, or from one that looks like a
   person's (a name for a heading, and a phone number or an occupation under it). A page of a shop or a museum with the same labels can give a row.
+- A page with structured data for several things fills what they leave empty from the table row or the block with the same name, when that name
+  is there once on both sides and the addresses don't differ. When the structured records have only a name and a link, rows that share no word
+  of their names and no address with them give records too.
+- The name is what the order reads from `name`, or else from `headline`, `title` or `legalName`, or a field called `name` or `title`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,

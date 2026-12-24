@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An order for jobs or articles reads labels, tables and blocks too: its name may come from `title`, `headline` or `legalName`, where only `name` counted before. A page without a main heading is known by its title. When a page lists several things in its structured data and gives none of them an address, they get the page's own. Structured records that leave fields empty are filled from the table row or block with the same name, and records with nothing but a name and a link no longer hide the page's table. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+
 - An order reads a page about one thing that has no structured data: its one main heading is the name, the page's address the link, and the facts under the heading fill the fields. It needs at least two of the order's fields and a third of them. A contact page, a page of "our" things, a person's page and a page whose labels have two values each give nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: `06.12.34.56.78`, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.

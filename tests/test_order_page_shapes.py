@@ -28,6 +28,13 @@ def order(names: str, types: str = "Product", name: str = "name", **labels) -> d
     return {"fields": fields, "how": {**HOW, "structured": structured}}
 
 
+def mapped(*paths: str) -> dict:
+    """An order for a name, an address, a metal and a weight that reads these fields from the property of the same name."""
+    o = order("name url metal weight")
+    o["how"]["structured"]["map"].update({p: p for p in paths})
+    return o
+
+
 def ld(kind: str, **more) -> str:
     return f'<script type="application/ld+json">{json.dumps({"@context": "https://schema.org", "@type": kind, **more})}</script>'
 
@@ -83,3 +90,71 @@ def test_a_page_that_is_not_surely_about_one_thing_gives_nothing(page):
 def test_what_the_page_says_it_is_goes_first(head):
     assert read(f"<h1>Tenor bell</h1>{FACTS}", head=head) == []
     assert read(f"<h1>Tenor bell</h1>{FACTS}", head=ld("Article", author={"@type": "Person", "name": "Jane Roe"})) == [TENOR]
+
+    marked = '<div itemscope itemtype="https://schema.org/Person"><h1 itemprop="name">Tenor bell</h1></div>'
+    assert read(f"{marked}{FACTS}") == []
+
+
+# -- the name under another property, the page's own address, bare structured records ---------------------------------------------
+@pytest.mark.parametrize(("kind", "prop"), [("JobPosting", "title"), ("Article", "headline"), ("Organization", "legalName"), ("Demand", "itemOffered.name")])
+def test_an_order_whose_name_is_another_property_reads_labels_too(kind, prop):
+    o = order("name url metal weight", kind, prop)
+    told = {"itemOffered": {"name": "Tenor bell"}} if "." in prop else {prop: "Tenor bell"}
+    want = [{"name": "Tenor bell", "url": BASE, "metal": "bronze", "weight": "412 kg"}]
+    assert read(f"<h1>Tenor bell</h1>{FACTS}", **o) == want
+    assert read(f"<h1>Tenor bell</h1>{FACTS}", head=ld(kind, **told), **o) == want
+    table = "<table><tr><th>Name</th><th>Metal</th><th>Weight</th></tr><tr><td>Treble</td><td>iron</td><td>90 kg</td></tr></table>"
+    assert read(table, **o) == [{"name": "Treble", "url": BASE, "metal": "iron", "weight": "90 kg"}]
+
+
+def test_a_page_without_a_main_heading_is_known_by_its_title():
+    bell = ld("Product", name="Tenor bell")
+    assert read("<p>Bronze.</p>", head=f"<title>Tenor bell | Bell Yard</title>{bell}") == [{"name": "Tenor bell", "url": BASE}]
+    for title in ("Bells | Bell Yard", "Tenor bells"):
+        assert read("<p>Bronze.</p>", head=f"<title>{title}</title>{bell}") == [{"name": "Tenor bell"}]
+
+
+def test_things_of_a_list_without_addresses_get_the_list_s():
+    two = ld("Product", name="Tenor bell") + ld("Product", name="Treble bell")
+    assert read("<h1>Bells</h1>", head=two) == [{"name": "Tenor bell", "url": BASE}, {"name": "Treble bell", "url": BASE}]
+    # one is the page's own thing, one says an address that is none, two have one name: nothing is said of the others' addresses
+    assert read("<h1>Tenor bell</h1>", head=two) == [{"name": "Tenor bell", "url": BASE}, {"name": "Treble bell"}]
+    assert read("<h1>Bells</h1>", head=ld("Product", name="Tenor bell") + ld("Product", name="Treble bell", url="javascript:x")) == [
+        {"name": "Tenor bell"}, {"name": "Treble bell"}]
+    assert all("url" not in r for r in read("<h1>Bells</h1>", head=two + ld("Product", name="Tenor bell", weight="3 kg"), **mapped("weight")))
+
+
+TABLE = ("<h1>Bells</h1><table><tr><th>Name</th><th>Metal</th><th>Weight</th></tr><tr><td><a href='/tenor'>Tenor bell</a></td><td>bronze</td><td>412 kg</td></tr>"
+         "<tr><td><a href='/treble'>Treble bell</a></td><td>iron</td><td>90 kg</td></tr></table>")
+TWO = order("name url metal weight")
+
+
+def test_bare_structured_records_get_what_the_table_shows():
+    head = ld("Product", name="Tenor bell", url="https://bells.example/tenor") + ld("Product", name="Treble bell | Bell Yard")
+    assert read(TABLE, head=head, **TWO) == [
+        {"name": "Tenor bell", "url": "https://bells.example/tenor", "metal": "bronze", "weight": "412 kg"},
+        {"name": "Treble bell | Bell Yard", "url": "https://bells.example/treble", "metal": "iron", "weight": "90 kg"}]
+
+
+@pytest.mark.parametrize("head", [
+    ld("Product", name="Tenor bell", url="https://bells.example/other-tenor") + ld("Product", name="Angelus"),     # one name, two addresses
+    ld("Product", name="Tenor bell") + ld("Product", name="Tenor bell", color="green"),                            # which of the two is not said
+])
+def test_a_row_goes_to_no_record_when_it_is_not_surely_the_same_thing(head):
+    o = mapped("weight")
+    o["fields"]["color"], o["how"]["structured"]["map"]["color"] = STR, "color"
+    assert all("metal" not in r for r in read(TABLE, head=head, **o) if r["name"] == "Tenor bell")
+
+
+def test_a_table_beside_a_bare_record_of_something_else_is_read():
+    got = read(TABLE, head=ld("Product", name="Gift voucher", url="https://bells.example/voucher"), **TWO)
+    assert [r["name"] for r in got] == ["Gift voucher", "Tenor bell", "Treble bell"]
+    assert len(read(TABLE, head=ld("Product", name="Gift voucher", weight="1 g"), **mapped("weight"))) == 1       # a record with facts goes first, as before
+    assert len(read(TABLE, head=ld("Product", name="The tenor bell of 1902"), **TWO)) == 1        # perhaps the same bell under another name
+
+
+def test_a_field_that_meets_a_person_is_not_filled_from_a_row():
+    o = order("name url metal weight")
+    o["how"]["structured"]["map"]["metal"] = "maker.name"
+    head = ld("Product", name="Tenor bell", maker={"@type": "Person", "name": "Jane Roe"}) + ld("Product", name="Treble bell")
+    assert all("metal" not in r for r in read(TABLE, head=head, **o))
