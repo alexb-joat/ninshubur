@@ -9,6 +9,7 @@ import random
 import pytest
 
 from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+from ninshubur.adapters.provider_docs import parse_page
 from ninshubur.config import SourceConfig
 from ninshubur.items import item_uid
 from ninshubur.schemas import SCHEMAS, get_schema, parse_when, project
@@ -109,3 +110,26 @@ def test_json_ld_with_an_odd_type_does_not_stop_the_event_page(odd_type):
                      {"@type": "Event", "sponsor": {"name": "Ld Co"}}])
     res = event_page(f'<script type="application/ld+json">{ld}</script>')
     assert [e.name for e in res.items[0].entities] == ["Ld Co"]
+
+
+@pytest.mark.parametrize("page, md, ids", [
+    ("models-overview", "| Feature | A | B |\n| Claude API ID | a-1 | b-2 |\n| Context window | 1M |\n| Max output |\n"
+                        "| Default effort | high |\n| Retirement |\n", ["a-1", "b-2"]),
+    ("pricing", "| Model | Base input |\n| Claude A (over , tokens) | $1 | - | - | - | $2 |\n| Claude B | $1 | - | - | - | $2 |\n",
+     ["claude-b"]),
+])
+def test_a_table_with_a_short_row_or_a_bare_comma_is_still_read(page, md, ids):
+    assert [r["model_id"] for r in parse_page("anthropic", page, md)] == ids
+
+
+def test_a_model_page_with_punctuation_where_numbers_stand_keeps_what_it_can_read():
+    md = ("Model ID: `gpt-x`\na large, context window and, max output tokens\n"
+          "| Input | $. | 1M tokens |\n| Output | $1.2.3 | 1M tokens |\n")
+    assert parse_page("openai", "model-pages", md) == [{"model_id": "gpt-x", "status": "active"}]
+
+
+def test_a_long_context_multiplier_that_is_no_number_is_left_out():
+    md = ("Model ID: `gpt-x`\n| Input | $2 | 1M tokens |\n| Output | $8 | 1M tokens |\n"
+          "Prompts with more than 200K input tokens are priced at ..x input and 1.5x output.\n")
+    (row,) = parse_page("openai", "model-pages", md)
+    assert row["input_per_mtok"] == 2 and "long_context_input" not in row
