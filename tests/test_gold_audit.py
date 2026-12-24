@@ -258,7 +258,7 @@ def _in_tabs(tmp_path, *mode: str) -> dict:
     page = tmp_path / "sheet.html"
     page.write_text(A.render_sheet(some, fields, seed=1), encoding="utf-8")
     script = Path(__file__).with_name("blind_check_tabs.js")
-    run = subprocess.run(["node", str(script), str(page), *mode], capture_output=True, text=True, timeout=60)
+    run = subprocess.run(["node", str(script), str(page), *mode], capture_output=True, encoding="utf-8", timeout=60)
     assert run.returncode == 0, run.stderr[-800:]
     return json.loads(run.stdout)
 
