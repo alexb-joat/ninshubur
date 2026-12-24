@@ -13,6 +13,7 @@ import pytest
 import ninshubur.__main__ as cli
 from ninshubur.__main__ import main
 from ninshubur.adapters.base import Fetched, get_adapter, listing
+from ninshubur.adapters.openfda import ingredients
 from ninshubur.config import SourceConfig
 from tests.conftest import NOW, make_transport, public_resolver, trust, write_config, write_profiles
 
@@ -174,6 +175,40 @@ def test_no_recall_of_a_salted_name_says_what_was_asked():
     shelf.adapter.update_state(shelf.state, next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if ":recall:" in p.key),
                                ok=False, codes=("http_404",), now=NOW)
     assert f'finds no recall. The search is for {B}, the listed name without "sodium".' in shelf.out()
+
+
+# -- names with a full stop, an apostrophe or a hyphen -----------------------------------------------------------------
+WORT = ["st. john's wort", "st. john\u2019s wort", "st johns wort", "St John's wort", "st.john's wort", "St. Johns-wort"]
+
+
+@pytest.mark.parametrize("listed", WORT)
+@pytest.mark.parametrize("written", WORT)
+def test_every_spelling_of_a_name_with_a_stop_and_an_apostrophe_is_listed_and_found(listed, written):
+    name = listed.lower()
+    assert ingredients({"ingredients": [listed]}) == ([name], [])
+    out = Shelf(A, name).label(A, drug_interactions=[f"Do not use with {written}."]).label(name, 2).out()
+    assert f"the {A} label names {name} in its drug interactions" in out
+    assert "not mentioned in these labels" not in out
+
+
+@pytest.mark.parametrize("listed, written", [("co-trimoxazole", "cotrimoxazole"), ("co-trimoxazole", "Co trimoxazole")])
+def test_a_hyphenated_name_is_found_joined_or_apart(listed, written):
+    out = Shelf(A, listed).label(A, drug_interactions=[f"Do not use with {written}."]).label(listed, 2).out()
+    assert f"the {A} label names {listed} in its drug interactions" in out
+
+
+def test_a_label_of_a_name_with_an_apostrophe_is_that_medicines_own_however_it_is_spelled():
+    out = Shelf("st johns wort").label("st johns wort", openfda={"substance_name": ["ST. JOHN'S WORT"]}).out()
+    assert "CAN BE THE LABEL OF ANOTHER MEDICINE" not in out
+
+
+def test_two_spellings_of_one_name_count_once():
+    assert ingredients({"ingredients": WORT})[0] == [WORT[0]]
+
+
+def test_a_full_stop_that_ends_a_sentence_does_not_join_two_words_into_a_name():
+    out = Shelf(A, "betarin gammarol").label(A, drug_interactions=["Avoid betarin. Gammarol is fine."]).out()
+    assert "names betarin gammarol" not in out
 
 
 # -- finding 3: what stands between < and > ----------------------------------------------------------------------------

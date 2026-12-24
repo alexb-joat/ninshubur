@@ -306,8 +306,10 @@ openFDA has none for it, the source is refused.
 
 What it reads and how it reads:
 
-- **Names.** The active ingredient, not the brand: plain letters, digits, spaces and hyphens. Any other name is left out, and
-  `sources add` and `run` say so.
+- **Names.** The active ingredient, not the brand: plain letters, digits, spaces, hyphens, full stops and apostrophes. Any other
+  name is left out, and `sources add` and `run` say so. In labels and recalls, St. John's wort is found however its full stop,
+  apostrophe and hyphens are written (st johns wort). openFDA itself is asked for the name as you list it, so give the usual
+  spelling.
 - **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
   combines several ingredients; the active ingredients openFDA gives for it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the

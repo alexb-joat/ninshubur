@@ -56,7 +56,9 @@ OXIDES = frozenset({"oxide", "hydroxide"})  # part of a plain substance's name (
 NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
 OTHER = "other"
 READING = 2  # what a stored item's attributes hold; one stored by an older reader is not shown, because it knows less
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,59}")
+_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .'\u2018\u2019-]{0,59}")
+_APOSTROPHES = "'\u2018\u2019\u02bc\u00b4\u2032"  # as typed, curly, and the marks that stand in for them
+_BARE = str.maketrans("", "", _APOSTROPHES)
 # The schema takes what stands between < and > for an HTML tag, so "if below <30 or above >60" would lose its middle. A < before
 # a number is a comparison and never opens a tag: it passes the schema as a look-alike and is written back after it.
 _LESS = re.compile(r"(?:<|&lt;)(?=\s*[=\d.])")
@@ -67,7 +69,8 @@ _TAG = re.compile(r"<[^>]{0,500}>")
 
 def ingredients(params: dict) -> tuple[list[str], list[str]]:
     """(usable ingredient names in lower case, problems in plain words). A name goes into a search query, so only plain letters,
-    digits, spaces and hyphens are taken; repeats count once, and at most MAX_INGREDIENTS are used."""
+    digits, spaces, hyphens, full stops and apostrophes are taken; repeats count once, also in another spelling of those marks,
+    and at most MAX_INGREDIENTS are used."""
     raw = params.get("ingredients")
     if raw is None:
         return [], ["params.ingredients is missing: list the active ingredients, e.g. ingredients: [first name, second name]"]
@@ -78,8 +81,9 @@ def ingredients(params: dict) -> tuple[list[str], list[str]]:
     for given in raw:
         name = given.strip(" ").lower() if isinstance(given, str) else ""
         if not _NAME.fullmatch(name):
-            problems.append(f"ingredient {str(given)[:60]!r} refused: only plain letters, digits, spaces and hyphens, at most 60")
-        elif name in names:
+            problems.append(f"ingredient {str(given)[:60]!r} refused: only plain letters, digits, spaces, hyphens, "
+                            "full stops and apostrophes, at most 60")
+        elif "".join(_split(name)) in ["".join(_split(n)) for n in names]:
             continue
         elif len(names) >= MAX_INGREDIENTS:
             problems.append(f"ingredient {name!r} ignored: at most {MAX_INGREDIENTS} per source")
@@ -89,15 +93,28 @@ def ingredients(params: dict) -> tuple[list[str], list[str]]:
 
 
 def _name_in(name: str) -> re.Pattern[str]:
-    """``name`` as whole words, whatever the case; a space or hyphen in it matches either, and any dash. A digit right behind a word
-    of four letters or more is a footnote mark (betarin1), behind a shorter one it is part of the name (vitamin b12)."""
-    words = _split(name)
-    end = "A-Za-z" if words and re.fullmatch(r"[a-z]{4,}", words[-1]) else "A-Za-z0-9"
-    return re.compile(rf"(?<![A-Za-z0-9]){_DASHES.join(words)}(?![{end}])", re.IGNORECASE)
+    """``name`` as whole words, whatever the case; a space or hyphen in it matches either, and any dash, and where the name has a
+    hyphen the two parts may also be joined. Apostrophes and hyphens inside a word don't count (John's, co-trimoxazole for
+    cotrimoxazole), nor does a full stop behind a word of up to three letters (St. John); behind a longer one it ends a sentence.
+    A digit right behind a word of four letters or more is a footnote mark (betarin1), behind a shorter one it is part of the name
+    (vitamin b12)."""
+    parts = re.split(r"([ .-]+)", name.lower().translate(_BARE).strip(" .-"))
+    inside = rf"[{_APOSTROPHES}\-\u2010\u2011]?"
+    pattern = ""
+    for i, part in enumerate(parts):
+        if i % 2 == 0:
+            pattern += "".join((inside if k and c.isalpha() and part[k - 1].isalpha() else "") + c for k, c in enumerate(part))
+        elif not part.strip("-"):
+            pattern += _DASHES[:-1] + "*"
+        else:
+            pattern += rf"(?:\.(?:{_DASHES[:-1]}*)|{_DASHES})" if len(parts[i - 1]) <= 3 else _DASHES
+    end = "A-Za-z" if re.fullmatch(r"[a-z]{4,}", parts[-1]) else "A-Za-z0-9"
+    return re.compile(rf"(?<![A-Za-z0-9]){pattern}(?![{end}])", re.IGNORECASE)
 
 
 def _split(name: str) -> list[str]:
-    return [w for w in re.split(r"[ -]+", name.lower()) if w]
+    """The words of a name, the same for every spelling of its apostrophes, full stops and hyphens."""
+    return [w for w in re.split(r"[ .-]+", name.lower().translate(_BARE)) if w]
 
 
 def _plain(name: str) -> str:
@@ -108,7 +125,7 @@ def _plain(name: str) -> str:
         words.pop()
     if len(words) > 1 and words[0] in METALS:
         words = words[1:]
-    return name if all(w in SALTS or w in OXIDES for w in words) else " ".join(words)
+    return name if words == _split(name) or all(w in SALTS or w in OXIDES for w in words) else " ".join(words)
 
 
 def _dropped(name: str) -> str:
@@ -142,6 +159,11 @@ class _Finder:
 
     def mark(self, text: str) -> str:
         return self.pattern.sub(lambda m: f">>{m.group()}<<" if self.rank(self._which(m)) < 2 else m.group(), text)
+
+
+def _query(name: str) -> str:
+    """The name as it is asked for: with the plain apostrophe, whichever one was typed."""
+    return re.sub(f"[{_APOSTROPHES}]", "'", name)
 
 
 def _url(endpoint: str, search: str, sort: str = "", limit: int = 1) -> str:
@@ -557,9 +579,9 @@ class OpenFda:
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         out = []
         for n in ingredients(src.params)[0]:
-            out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{n}"', "effective_time"), key=f"openfda:label:{n}",
+            out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{_query(n)}"', "effective_time"), key=f"openfda:label:{n}",
                                  purpose=f"newest US label with {n}", max_bytes=MAX_BYTES))
-            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{_plain(n)}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
+            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{_query(_plain(n))}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
                                  purpose=f"US recalls of products with {n}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
         return out
 
