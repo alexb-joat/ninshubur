@@ -165,9 +165,7 @@ class EventSites:
             cands: list[tuple[tuple, str, str]] = []
             seen: set[str] = set()
             for href, text, _ in doc.links():
-                target = urljoin(page_url, href.strip())
-                if "#" in target:
-                    target = target.split("#", 1)[0]
+                target = _join(page_url, href)
                 if not target or target in seen or target.rstrip("/") == page_url.rstrip("/"):
                     continue
                 seen.add(target)
@@ -195,7 +193,7 @@ class EventSites:
                     continue
                 used_prefix.add(prefix)
                 n += 1
-                text = next((t for h, t, _ in doc.links() if urljoin(page_url, h.strip()).split("#", 1)[0] == target), "")
+                text = next((t for h, t, _ in doc.links() if _join(page_url, h) == target), "")
                 res.followups.append(FetchPlan(url=target, key=f"event_sites:{uid}:{n}", max_bytes=2_000_000,
                                                expected_content_type="text/html", purpose=f"{(text or 'page')[:40]} of {fetched.plan.purpose[16:60]}",
                                                derived_from=page_url, anchor_text=(text or "")[:80]))
@@ -220,6 +218,14 @@ class EventSites:
         if bad:
             st["flagged"] = sorted(set(st.get("flagged", [])) | set(bad))
             st["flagged_at"] = now
+
+
+def _join(page_url: str, href: str) -> str:
+    """The address a link names, without its fragment; "" for one that cannot be read (``http://[``)."""
+    try:
+        return urljoin(page_url, href.strip()).split("#", 1)[0]
+    except ValueError:
+        return ""
 
 
 def _slug(name: str) -> str:

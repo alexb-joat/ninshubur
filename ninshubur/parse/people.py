@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
 
 from ..detectors import scan_text
-from .htmltree import Doc, Node, card_groups, json_ld, microdata, walk_ld
+from ..policy import host_of
+from .htmltree import Doc, Node, card_groups, iter_nodes, json_ld, microdata, walk_ld
 
 MAX_ROWS = 300
 SECTION_TERMS = {"sponsor": "sponsor", "exhibitor": "exhibitor", "partner": "partner", "organizer": "organizer", "organiser": "organizer"}
@@ -126,23 +126,37 @@ def _ld_orgs(data, out: list[dict]) -> None:
                 if name:
                     domain = None
                     if isinstance(o, dict) and isinstance(o.get("url"), str):
-                        domain = (urlsplit(o["url"]).hostname or "").lower() or None
+                        domain = host_of(o["url"]) or None
                     out.append({"name": name, "domain": domain, "role": role, "layer": "jsonld"})
 
 
-def _section_role(node: Node) -> str | None:
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5"})
+
+
+def _first_headings(root: Node) -> dict[int, Node]:
+    """For every node that has one, the first heading of its subtree in page order, keyed by ``id``. One pass from the
+    leaves up: searching each ancestor's subtree for every card group took minutes on a deeply nested page."""
+    out: dict[int, Node] = {}
+    for n in reversed(list(iter_nodes(root))):  # a node comes after all of its descendants
+        h = n if n.tag in _HEADINGS else next((out[id(c)] for c in n.children if id(c) in out), None)
+        if h is not None:
+            out[id(n)] = h
+    return out
+
+
+def _section_role(node: Node, headings: dict[int, Node]) -> str | None:
     """Role implied by the nearest heading/anchor/class text above this node, if it names a sponsor-like section."""
     for n in [node, *node.ancestors()]:
         hay = (n.attrs.get("class", "") + " " + n.attrs.get("name", "")).lower()
         for term, role in SECTION_TERMS.items():
             if term in hay:
                 return role
-        for h in n.find_all(pred=lambda x: x.tag in ("h1", "h2", "h3", "h4", "h5")):
+        h = headings.get(id(n))
+        if h is not None:
             t = h.text(80).lower()
             for term, role in SECTION_TERMS.items():
                 if term in t:
                     return role
-            break
     return None
 
 
@@ -182,16 +196,17 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
     out.extend(best)
 
 
-def _section_orgs(doc: Doc, page_host: str, out: list[dict], ext: Extraction) -> None:
+def _section_orgs(doc: Doc, page_host: str, out: list[dict], ext: Extraction,
+                  headings: dict[int, Node]) -> None:
     seen: set[str] = set()
     for group in card_groups(doc, min_size=2):
-        role = _section_role(group[0].parent) if group[0].parent else None
+        role = _section_role(group[0].parent, headings) if group[0].parent else None
         if not role:
             continue
         for card in group:
             name = domain = None
             for a in card.find_all("a"):
-                h = (urlsplit(a.attrs.get("href", "")).hostname or "").lower()
+                h = host_of(a.attrs.get("href", ""))
                 if h and h != page_host and not h.endswith("." + page_host) and "linkedin.com" not in h:
                     domain = h[4:] if h.startswith("www.") else h
                     ext.external_hosts.append((h, a.attrs["href"]))
@@ -218,12 +233,13 @@ def _section_orgs(doc: Doc, page_host: str, out: list[dict], ext: Extraction) ->
 
 def extract(doc: Doc, page_url: str) -> Extraction:
     ext = Extraction()
-    page_host = (urlsplit(page_url).hostname or "").lower()
+    page_host = host_of(page_url)
     text = doc.text(200_000)
     ext.contact_data = len(_EMAIL.findall(text)) + len(_PHONE.findall(text))
 
     persons: list[dict] = []
     orgs: list[dict] = []
+    headings = _first_headings(doc.root)
     for data in json_ld(doc):
         _ld_persons(data, "speaker", persons)
         _ld_orgs(data, orgs)
@@ -237,8 +253,8 @@ def extract(doc: Doc, page_url: str) -> Extraction:
                 persons.append({"name": p["name"], "title": p.get("jobTitle"), "company": p.get("worksFor") or p.get("affiliation"),
                                 "handle": normalise_handle(p.get("sameAs") or p.get("url")), "role": "speaker", "layer": "microdata"})
             elif md["type"] == "Organization" and md["props"].get("name"):
-                role = _section_role(md["node"]) or "sponsor"
-                orgs.append({"name": md["props"]["name"], "domain": (urlsplit(md["props"].get("url", "")).hostname or "").lower() or None,
+                role = _section_role(md["node"], headings) or "sponsor"
+                orgs.append({"name": md["props"]["name"], "domain": host_of(md["props"].get("url", "")) or None,
                              "role": role, "layer": "microdata"})
         if 2 <= len(persons) <= MAX_ROWS * 2:
             ext.person_layer = "microdata"
@@ -249,7 +265,7 @@ def extract(doc: Doc, page_url: str) -> Extraction:
                 ext.person_layer = "cards"
     if len(persons) > MAX_ROWS:
         ext.notes.append(f"persons truncated from {len(persons)}")
-    _section_orgs(doc, page_host, orgs, ext)
+    _section_orgs(doc, page_host, orgs, ext, headings)
     # dedupe
     seen_p: set[str] = set()
     for p in persons:

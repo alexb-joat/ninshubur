@@ -16,7 +16,7 @@ from ..config import SourceConfig
 from ..items import DateRef, Item, apply_taint, item_uid
 from ..parse.feedxml import read_feed
 from ..policy import check_url, host_of, same_site
-from ..schemas import FIVE_YEARS, THREE_YEARS, Projection, get_schema, parse_when, plausible, project
+from ..schemas import FIVE_YEARS, THREE_YEARS, Projection, get_schema, parse_when, plausible, project, sanitize_str
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
 
 MAX_FEEDS = 5            # feed URLs per source: one source is one site or one reader's short list, not a crawl
@@ -67,6 +67,23 @@ def newest(rows: list[dict], cap: int) -> tuple[list[dict], int]:
         return ts if ts is not None else float("-inf")
     keep = sorted(range(len(rows)), key=lambda i: when(rows[i]), reverse=True)[:cap]
     return [rows[i] for i in sorted(keep)], len(rows) - cap
+
+
+def whole_ids(rows: list[dict]) -> list[dict]:
+    """The rows with every id in a form the schema keeps whole. An id is what tells two entries apart, and the text
+    sanitiser strips ``<...>`` and cuts at the field's cap, which made different guids one record. Such an id gets a hash
+    of what the feed wrote; every other one is left as it is, so stored records keep theirs."""
+    cap = int(get_schema("feed_entry.v1")["fields"]["id"]["max"])
+    out = []
+    for row in rows:
+        raw = row.get("id")
+        if raw is not None:
+            clean = sanitize_str(raw, len(raw) * 4) or ""
+            if len(clean) > cap or not clean or ("<" in raw and ">" in raw):
+                mark = "#" + hashlib.sha256(raw.encode()).hexdigest()[:32]
+                row = {**row, "id": clean[:cap - len(mark)].rstrip() + mark}
+        out.append(row)
+    return out
 
 
 def without_implausible_dates(rows: list[dict], now: float) -> tuple[list[dict], int]:
@@ -123,7 +140,7 @@ class Feed:
         schema = get_schema("feed_entry.v1")
         rows, left_out = without_implausible_dates(read.rows, now)
         rows, trimmed = newest(rows, int(schema["max_items"]))
-        proj = project(rows, schema, now, allowlisted_hosts=(feed_host,))
+        proj = project(whole_ids(rows), schema, now, allowlisted_hosts=(feed_host,))
         res = ParseResult(projection=proj)
         if trimmed:
             res.notes.append(f"{trimmed} older {'entry' if trimmed == 1 else 'entries'} of {feed_host} left out: "
