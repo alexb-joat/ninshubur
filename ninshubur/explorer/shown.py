@@ -374,6 +374,9 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
 
 _GOES_ON_AFTER = re.compile(r"[,:;&/(–—-]$|\b(?:and|of|the|or|for|with|in|und|der|die|das|von|mit|y|de|del|la|el|i|et|du)$", re.I)
 _COLON = re.compile(r"(?<!\d):|(?<=\d\d\d):|:(?!\d\d(?!\d))")   # none of a clock time
+_ALONE = frozenset({"p", "div", "li", "span", "b", "strong", "em", "small", "i"})
+_NUMBER_AND_WORD = re.compile(r"\(?(\d{1,3}(?:[.,]\d{1,3}){0,2}|\d{1,7})\s?([^\W\d_]{1,30})\)?")
+_UNITS = frozenset({"mm", "cm", "m", "km", "ft", "in", "g", "kg", "t", "lb", "ml", "l", "ha", "min", "h", "kw", "kwh", "w", "v", "kmh", "mph"})
 _AFTER_A_NAME = re.compile(r"^\s*[–—,;|·•-]+\s*")
 _COUNTS = re.compile(r"(\d{1,3})\s?[.)]\s+(?=[^\W\d_])")
 
@@ -403,7 +406,61 @@ def _pairs(nodes: list[Node], budget: list[int], names: Iterable[str] = (), name
                     if colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//"):
                         out.append((label, "" if _FILLER.fullmatch(value) else value, n))
     out += _shaped(nodes, {id(n) for _, _, n in out}, list(names), budget, named)
+    out += _numbers(nodes, [label for label, _, _ in out], list(names), budget, named)
     return [(label.rstrip(" :?"), value, n) for label, value, n in out if 0 < len(label) <= MAX_LABEL + 2]
+
+
+def _numbers(nodes: list[Node], labels: list[str], names: list[str], budget: list[int], named: Named) -> list[tuple[str, str, Node]]:
+    """A number that stands alone in its element with the word a field is called by (``36 seats``) or with the unit in its name (``940 m`` for
+    ``height_m``): once in all, not in a table or in running text, not after a text that may say what it is, and not where a label gives the
+    field. The word must be written as in the field's name, so ``3 boats`` is no ``boat``."""
+    parts = {f: f.casefold().split("_") for f in names}
+    units = [p[-1] for p in parts.values() if len(p) > 1 and p[-1] in _UNITS]
+    found: dict[str, list[tuple[str, str, Node]]] = {}
+    read: set[int] = set()
+    for n in nodes if names else []:
+        if n.parent is not None and id(n.parent) in read:
+            read.add(id(n))
+            continue
+        if budget[0] <= 0 or n.tag not in _ALONE or len(n.children) > 2:
+            continue
+        text = text_of(n, budget)
+        if len(text) > MAX_LABEL or not (m := _NUMBER_AND_WORD.fullmatch(text)):
+            continue
+        read.add(id(n))
+        number, word = m[1], m[2].casefold()
+        budget[0] -= len(names)
+        for f, own in parts.items():
+            unit = len(own) > 1 and own[-1] == word and units.count(word) == 1
+            if not unit and (word not in own or word in _UNITS or number == "1" or not matches(f, word, named)):
+                continue
+            before = _before(n, budget)
+            if before is None or set(words(before)) & set(words(word)) or unit and before and not any(c.isdigit() for c in before):
+                found.setdefault(f, []).append(("", "", n))   # not surely the field's, and then another one isn't either
+            else:
+                found.setdefault(f, []).append((f.replace("_", " "), f"{number} {m[2]}" if unit else number, n))
+    out = [one for told in found.values() if len(told) == 1 for one in told if one[0]]
+    budget[0] -= len(out) * len(labels)
+    return [one for one in out if budget[0] > 0 and not any(matches(one[0].replace(" ", "_"), label.rstrip(" :?"), named) for label in labels)]
+
+
+def _before(n: Node, budget: list[int]) -> str | None:
+    """The text just before an element in its block, "" after a heading or at the start; None when it stands in running text or in a table."""
+    while n.parent is not None:
+        if n.parent.tag in ("td", "th", "table", "tr", "dl", "dd"):
+            return None
+        kids = in_page_order(n.parent)
+        if len(kids) > MAX_HEADINGS or any(isinstance(k, str) and any(c.isalnum() for c in k) for k in kids):
+            return None
+        budget[0] -= len(kids)
+        at = next(i for i, k in enumerate(kids) if k is n)
+        for k in reversed(kids[:at]):
+            if not isinstance(k, str) and (text := text_of(k, budget)):
+                return "" if k.tag in _HEADINGS else text
+        if len(kids) > 1 or n.parent.tag not in _LINES:
+            return ""
+        n = n.parent
+    return ""
 
 
 def _one_by_one(line: str) -> list[str]:

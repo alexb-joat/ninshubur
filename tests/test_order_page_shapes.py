@@ -424,3 +424,48 @@ def test_the_colon_of_a_clock_time_marks_no_label(facts, want):
 def test_a_label_with_a_clock_time_in_it_is_not_cut_there():
     got = read("<h1>Rundgang</h1><p>Start 10:30<br>Preis: 4 €<br>Treffpunkt: Tor 2</p>", **order("name url start_10 preis treffpunkt"))
     assert "start_10" not in got[0]
+
+
+# -- a number beside its own word or unit, without a label ----------------------------------------------------------------------------
+HALL = order("name url seats height_m heating")
+
+
+def halls(facts: str) -> dict:
+    [got] = read(f"<h1>Dom kulture</h1><p>Heating: gas</p>{facts}", **HALL) or [{}]
+    return {n: v for n, v in got.items() if n in ("seats", "height_m")}
+
+
+@pytest.mark.parametrize("facts, want", [
+    ("<p>36 seats</p>", {"seats": "36"}),
+    ("<div><span>Main hall, 2nd floor</span><span>1,200 Seats</span></div>", {"seats": "1,200"}),
+    ("<h2>Details</h2><p>36 seats</p><p>(940 m)</p>", {"seats": "36", "height_m": "940 m"}),
+    ("<ul><li><b>36 seats</b></li></ul>", {"seats": "36"}),
+])
+def test_a_number_beside_the_field_s_own_word_is_its_value(facts, want):
+    assert halls(facts) == want
+
+
+@pytest.mark.parametrize("facts", [
+    "<p>Bring <b>36 seats</b> more</p>", "<p>We have 36 seats in all</p>",               # running text
+    "<p>36 seats</p><p>40 seats</p>", "<p>36 seats</p><p>36 seats</p>",                  # twice
+    "<div><span>Extra seats</span><span>4 seats</span></div>",                           # another label says what it is
+    "<div><span>Next station</span><span>940 m</span></div>", "<p>Way to the sea</p><p>940 m</p>",
+    "<p>Seat 36</p>", "<p>36 reserved seats</p>", "<p>2-4 seats</p>", "<p>36 metal</p>",
+    "<table><tr><td>Balcony</td><td>36 seats</td></tr></table>",
+])
+def test_a_number_that_may_mean_something_else_is_left_out(facts):
+    assert halls(facts) == {}
+
+
+def test_a_labelled_value_goes_before_a_number_alone():
+    assert halls("<p>Seats: 40</p><p>36 seats</p>") == {"seats": "40"}
+
+
+def test_a_unit_that_two_fields_share_tells_neither():
+    got = read("<h1>Bora</h1><p>Stoff: Nylon</p><p>Preis: 4 €</p><p>2 m</p>", **order("name url stoff preis length_m width_m"))
+    assert got == [{"name": "Bora", "url": BASE, "stoff": "Nylon", "preis": "4 €"}]
+
+
+def test_each_block_of_a_list_has_its_own_number():
+    page = "".join(f"<div><h3>{n}</h3><p>{k} Sitze</p><p>Preis: {k} €</p></div>" for n, k in (("Bora", 1), ("Jugo", 2)))
+    assert [r.get("sitze") for r in read(page, **order("name url sitze preis"))] == [None, "2"]   # "1 Sitze" is no way to write one

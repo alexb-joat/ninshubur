@@ -880,6 +880,10 @@ A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), besid
 in a box of its own beside the value's box, or before a dash (`Weight – 12 kg`). Where no colon marks the label, it counts only when it is one
 of the order's fields. A line in which it isn't clear where one value ends gives nothing.
 
+A number without a label counts when it stands alone with the field's own word (`36 seats` for `seats`) or with the unit in the field's name
+(`940 m` for `height_m`), once per thing. It stays out in running text or a table, when a text just before it may say what it is, and when two
+fields share the unit.
+
 When a site uses another word, name its label in the order file:
 
 ```yaml
