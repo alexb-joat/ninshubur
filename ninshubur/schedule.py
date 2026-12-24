@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import errno
 import hashlib
 import json
 import math
@@ -433,8 +434,20 @@ def followups(state) -> dict | None:
 # nothing, and systemd kills it (SIGABRT; PYTHONFAULTHANDLER prints each thread's stack) and Restart=on-failure starts it.
 WATCHDOG_LOST_TICKS = 20
 # Due and not worked, but not the daemon's fault, so a restart would not help: the machine is offline, or another
-# process holds the crawl (a manual `run`). ``uptime`` counts crawl_busy as lost; the watchdog does not.
-WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy"})
+# process holds the crawl (a manual `run`), or the disk is full. ``uptime`` counts the last two as lost; the watchdog
+# does not. After another storage error (``store_error``) it does: a new process opens the database anew.
+WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy", "disk_full"})
+
+
+STORE_WAIT_S = 300.0       # after a crawl that this computer could not store: 5 minutes, then twice as long each time,
+STORE_WAIT_MAX_S = 3600.0  # up to an hour. What a page answered is lost each time, so each try downloads it whole again
+
+
+def storage_code(e: Exception) -> str:
+    """``disk_full`` for a database or a file that can't grow (no space, a quota), else ``store_error``."""
+    full = (getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL if isinstance(e, sqlite3.Error)
+            else getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT))
+    return "disk_full" if full else "store_error"
 
 
 def feeds_watchdog(*, due: bool, worked: bool, why: str) -> bool:
@@ -505,6 +518,7 @@ class Scheduler:
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
+        self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._unusable: set[str] = set()  # sources already said to be impossible to set up
         self._config_stamp = self._stamp()
@@ -1182,6 +1196,14 @@ class Scheduler:
             if not crawl.done():
                 crawl.cancel()
 
+    def _store_wait(self) -> str:
+        """The code of a storage error the daemon still waits out before it asks a site again, or "". A clock set back
+        ends the wait early rather than stretching it."""
+        if self._store_failed is None:
+            return ""
+        n, code, at = self._store_failed
+        return code if 0 <= self.now() - at < min(STORE_WAIT_MAX_S, STORE_WAIT_S * 2 ** min(n - 1, 10)) else ""
+
     async def _daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
         stop = stop or asyncio.Event()
@@ -1206,19 +1228,24 @@ class Scheduler:
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
                 due = not stopped and bool(self.due(admitted_only=True))
-                why = "stop_file" if stopped else ""
+                why = "stop_file" if stopped else self._store_wait() if due else ""
                 steps.mark("due")
-                if not stopped and (not due or (online := await self.network_ready())):
+                if not why and (not due or (online := await self.network_ready())):
                     try:
                         await self._crawl_with_beats(tick, sleep, online,
                                                      None if beat_at is None else time.monotonic() - beat_at)
                         self.crawl_busy = False
                         worked = due
+                        if due:
+                            self._store_failed = None
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
                         if not self.crawl_busy:  # one line per wait, not one per tick
                             self.ingestor.policy_log.write({"event": "daemon_tick_waits_for_crawl", "holder": e.holder()})
                         self.crawl_busy = True
                         why = "crawl_busy"
+                    except (sqlite3.Error, OSError) as e:  # not the source's fault, so it stays due: the daemon waits instead
+                        self._store_failed = ((self._store_failed[0] if self._store_failed else 0) + 1, storage_code(e), self.now())
+                        raise
                 elif online is False:
                     why = "offline"
                 steps.mark("crawl")
