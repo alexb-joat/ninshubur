@@ -298,7 +298,7 @@
   function formFrom(o) {
     if (!o) {
       return { id: '', title: '', question: '', fields: [{ name: 'name', type: 'str', required: true, max: '', max_items: '', values: '' }, { name: 'url', type: 'url', required: true, max: '', max_items: '', values: '' }],
-        sites: '', search: '', sources: [], types: '', map: {}, ppd: '20', share: '10', stopRecords: '', stopDays: '', look: '7d' };
+        sites: '', search: '', sources: [], types: '', map: {}, labels: {}, ppd: '20', share: '10', stopRecords: '', stopDays: '', look: '7d' };
     }
     const sd = (o.how && o.how.structured) || null, stop = (o.much && o.much.stop) || {};
     return {
@@ -306,7 +306,7 @@
       fields: Object.entries(o.fields || {}).map(([name, s]) => ({ name, type: s.type, required: !!s.required, max: s.max === undefined ? '' : String(s.max),
         max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', ') })),
       sites: ((o.where && o.where.sites) || []).join('\n'), search: ((o.where && o.where.search) || []).join('\n'), sources: [...((o.where && o.where.sources) || [])],
-      types: sd ? sd.types.join(', ') : '', map: sd ? { ...sd.map } : {},
+      types: sd ? sd.types.join(', ') : '', map: sd ? { ...sd.map } : {}, labels: sd ? { ...sd.labels } : {},   // labels: named in the file only, kept here as they are
       ppd: String(o.much.pages_per_day), share: String(Math.round(o.much.budget_share * 10000) / 100),
       stopRecords: stop.records === undefined ? '' : String(stop.records), stopDays: stop.days === undefined ? '' : String(stop.days), look: o.much.look_again || '7d',
     };
@@ -329,6 +329,8 @@
       const map = {};
       for (const [k, v] of Object.entries(f.map)) if (String(v).trim() && fields[k]) map[k] = String(v).trim();
       how.structured = { types, map };
+      const labels = Object.fromEntries(Object.entries(f.labels).filter(([k]) => fields[k]));
+      if (Object.keys(labels).length) how.structured.labels = labels;
     }
     const much = { pages_per_day: num(f.ppd), budget_share: typeof num(f.share) === 'number' ? Math.round(num(f.share) * 100) / 10000 : num(f.share), look_again: f.look.trim() };
     const stop = {};
@@ -385,7 +387,7 @@
       const rowsEl = f.fields.map((r, i) => {
         const nm = h('input', { class: 'inp mono', type: 'text', maxlength: 32, 'aria-label': 'Field ' + (i + 1) + ' name', placeholder: 'name' });
         nm.value = r.name;
-        nm.addEventListener('input', () => { const old = r.name; r.name = nm.value; if (f.map[old] !== undefined && old !== r.name) { f.map[r.name] = f.map[old]; delete f.map[old]; } edited(); });
+        nm.addEventListener('input', () => { const old = r.name; r.name = nm.value; for (const m of [f.map, f.labels]) if (m[old] !== undefined && old !== r.name) { m[r.name] = m[old]; delete m[old]; } edited(); });
         const type = X.menu('Type of ' + (r.name || 'field ' + (i + 1)), types, r.type, (v) => { r.type = v; fill(i); edited(); });
         const req = h('input', { type: 'checkbox', 'aria-label': (r.name || 'field ' + (i + 1)) + ' is required' });
         req.checked = r.required;
@@ -467,7 +469,7 @@
     return {
       what: (f.title || 'untitled') + ' · ' + plural(fields.length, 'field', 'fields'),
       where: lines(f.sites).length + ' sites' + (lines(f.search).length ? ' · ' + plural(lines(f.search).length, 'search term', 'search terms') : '') + (f.sources.length ? ' · ' + f.sources.length + ' sources' : ''),
-      how: (split(f.types).length ? split(f.types).join(', ') + ' data (JSON-LD, then microdata)' : 'no structured types yet') + ' · recipes not built yet · person fields off',
+      how: (split(f.types).length ? split(f.types).join(', ') + ' data (JSON-LD, then microdata)' : 'no structured types yet') + (Object.keys(f.labels).length ? ' · labels named for ' + Object.keys(f.labels).join(', ') : '') + ' · recipes not built yet · person fields off',
       much: f.ppd + ' pages a day of ' + n0(((S.list || {}).explorer || {}).pages_cap) + ' · ' + f.share + '% of the byte budget' + (f.stopRecords !== '' || f.stopDays !== '' ? ' · stop at ' + [f.stopRecords !== '' ? f.stopRecords + ' records' : '', f.stopDays !== '' ? f.stopDays + ' days' : ''].filter(Boolean).join(' or ') : '') + ' · look again ' + f.look,
     };
   }

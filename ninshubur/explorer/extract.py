@@ -43,7 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
-from .shown import VISITS, beside
+from .shown import MAX_NAMED, VISITS, beside, refused, words
 from .shown import rows as shown_rows
 
 VERSION = 1
@@ -354,20 +354,34 @@ def _bare(name) -> str:
 SHOWN_ROOM = 1200   # characters the block may have with the names of the unmapped fields in it (a request line leaves about 1,900)
 
 
+def sent_size(how: dict, fields: dict[str, dict]) -> int:
+    """The characters an order's ``how`` block takes with the names of its unmapped fields and its dates in it (``sent_how``)."""
+    return len(json.dumps(_with_names(how, fields)))
+
+
+def _with_names(how: dict, fields: dict[str, dict]) -> dict:
+    s = how["structured"]
+    said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
+    return {**how, "structured": {**s, **_money(s, fields), **{k: v for k, v in said.items() if v}}}
+
+
+def _money(s: dict, fields: dict[str, dict]) -> dict:
+    names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"]
+    return {"money": names} if names else {}
+
+
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
     fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
     which are read only where the page shows their name as a label (``shown``), and of the dates. These two are left out when the block is large, so an order
-    that fits the request line without them still does. Without either, the order's own."""
+    that fits the request line without them still does. An order that names labels is refused instead when it is too large (``orders.parse``).
+    Without either, the order's own."""
     s = how.get("structured")
-    names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"] if s else []
-    out = {**how, "structured": {**s, "money": names}} if names else how
-    if s and how.get("recipes") != "on":
-        said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
-        more = {**out, "structured": {**out["structured"], **{k: v for k, v in said.items() if v}}}
-        if len(json.dumps(more)) <= SHOWN_ROOM:
-            return more
-    return out
+    if not s:
+        return how
+    if how.get("recipes") != "on" and sent_size(how, fields) <= SHOWN_ROOM:
+        return _with_names(how, fields)
+    return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
 
 
 def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]], frozenset[str]] | None:
@@ -770,7 +784,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
-            rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how))))
+            rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how), _named(how))))
     return recs
 
 
@@ -798,6 +812,14 @@ def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
 def _dates(how) -> list[str]:
     named = how["structured"].get("dates")
     return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+
+
+def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
+    """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
+    here too."""
+    told = how["structured"].get("labels")
+    return {n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := words(x)) and not refused(x))
+            for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {}
 
 
 def _with_room(rec: dict, more: dict[str, str]) -> dict[str, str]:
@@ -828,8 +850,10 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
     if not called or not names:
         return []
     page = _link(base, base)
+    named = _named(how)
+    heads = frozenset(label for n in called for label in named.get(n, ()))
     out: list[dict] = []
-    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how)):
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads):
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}

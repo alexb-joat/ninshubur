@@ -4,7 +4,8 @@
 
 About half of web pages carry no structured data, and many that do give only a name, a link and a price there. This reads the rest where the
 page itself says what a value is. A label counts for a field only when it has the field's own words (``matches``); a few words that mean the
-same on any page (``where`` and ``place``) count as one. Nothing is guessed: a label with two different values on one page gives none.
+same on any page (``where`` and ``place``) count as one. An order can also name a site's own label for a field (``named``), which is matched
+whole. Nothing is guessed: a label with two different values on one page gives none.
 
 A label counts only where it surely speaks of the thing: on a page about one thing, what follows a heading such as "Delivery" or "You may
 also like", or a link to another page, is not read. An empty cell is better than another thing's value.
@@ -16,7 +17,7 @@ one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import date
 from functools import lru_cache
 
@@ -27,6 +28,7 @@ VISITS = 200_000       # nodes one page's labels may visit, all walks together; 
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
 MAX_VALUE = 500        # extract.MAPPED_CAPS["value"] (a test keeps the two equal)
 MAX_LABEL = 40
+MAX_NAMED = 5          # labels an order may name for one field
 MAX_COLUMNS = 100
 MAX_HEADINGS = 500     # a page with more headings of one level is not read as cards
 _WS = re.compile(r"\s+")
@@ -60,7 +62,13 @@ _PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlo
                        "sælger", "selger", "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец",
                        "продавац", "власник"})
 _SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written) by\b", re.I)
-_DIALLED =re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
+# An order may name a label for a field itself (``how.structured.labels``). These are refused there too, as no word of the field's name vouches
+# for them. The first are asked beside "name": "First name", "Full name".
+_NAME_PARTS = frozenset({"first", "given", "last", "middle", "family", "maiden", "full"})
+_PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "actor", "attendee", "composer", "contributor", "director", "editor",
+                           "translator", "illustrator", "photographer", "trainer", "handler", "adopter", "foster", "fosterer", "carer", "curator",
+                           "staff"})
+_DIALLED = re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
 _NUMERIC_DATE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}")
 _EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
 # Its digits stand in groups as a phone number's do. A whole word only: "Clean" and "Jean" have "ean" in them.
@@ -94,6 +102,9 @@ _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upse
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
 _STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
+
+Named = Mapping[str, frozenset[tuple[str, ...]]]   # the labels an order names for its fields, each as its ``words``
+NONE: Named = {}
 
 _MONTHS = {m[:n]: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
                                            "november", "december"), 1) for n in (3, len(m))} | {"sept": 9}
@@ -152,6 +163,18 @@ def _reaches(labels: tuple[str, ...]) -> bool:
     return any(_REACH.fullmatch(w) for w in labels)
 
 
+def about_a_person(label: str) -> bool:
+    """Whether a label, or a field's name, is for a person, an address or a way to reach someone."""
+    said = words(label)
+    return bool(_SOLD_BY.search(label) or _PERSONAL & set(said) or _reaches(said))
+
+
+def refused(label: str) -> bool:
+    """Whether an order may not name this label for a field (``about_a_person`` and a few words more)."""
+    said = set(words(label))
+    return about_a_person(label) or bool(said & _PERSONAL_TOO or "name" in said and said & _NAME_PARTS)
+
+
 def reaches_a_person(value: str, label: str = "") -> bool:
     """Whether a value holds an e-mail address, a handle or a phone number, by the store's own patterns (``redact``) and two more. An ISBN,
     named so by its label or the value, is none."""
@@ -169,16 +192,17 @@ def _gives_a_street(value: str, label: str) -> bool:
     return bool(_STREET.search(value) or _STREET_TOO.search(value) or _PLACES & set(words(label.replace("_", " "))) and _HOUSE.search(value))
 
 
-def matches(field: str, label: str) -> bool:
+def matches(field: str, label: str, named: Named = NONE) -> bool:
     """Whether a label on a page names an order's field: the same words in any order; or fewer of them, when they have the field's main
     word and leave out only a vague one: ``Deadline`` for ``application_deadline``, ``Rooms`` for ``number_of_rooms``, but not ``Cost`` for
-    ``delivery_cost``; or any of the words in ``fee_or_stipend``."""
+    ``delivery_cost``; or any of the words in ``fee_or_stipend``; or a label the order names for the field, as a whole. None of these for a
+    field or a label that is about a person."""
     parts = field.casefold().split("_")
     f, said = words(field.replace("_", " ")), words(label)
-    if _SOLD_BY.search(label) or _SOLD_BY.search(field.replace("_", " ")):
+    if not f or not said or about_a_person(label) or about_a_person(field.replace("_", " ")):
         return False
-    if not f or not said or _PERSONAL & {*f, *said} or _reaches((*f, *said)):
-        return False
+    if said in named.get(field, ()):
+        return True
     if set(said) == set(f) or set(f) < set(said) and set(said) - set(f) <= _EXTRA:
         return True
     if not set(said) < set(f) or set(said) <= _GENERAL:
@@ -191,8 +215,13 @@ def matches(field: str, label: str) -> bool:
     return any(m and m[-1] in said for m in mains)
 
 
-def _said_in_full(field: str, label: str) -> bool:
-    return matches(field, label) and set(words(label)) == set(words(field.replace("_", " ")))
+def _said_in_full(field: str, label: str, named: Named = NONE) -> bool:
+    return matches(field, label, named) and (words(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
+
+
+def _as_a_place(field: str, named: Named) -> str:
+    """A field's name with the labels named for it, so a value read under "Location" has the checks for a place in a field of any name."""
+    return " ".join((field, *(w for label in sorted(named.get(field, ())) for w in label)))
 
 
 def _hides(n: Node) -> bool:
@@ -277,8 +306,9 @@ def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
     return [(label.rstrip(" :?"), value, n) for label, value, n in out if 0 < len(label) <= MAX_LABEL + 2]
 
 
-def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int]) -> dict[str, str]:
-    """The value of each field whose label is there with one value only. The field's exact words go before fewer of them.
+def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int], named: Named) -> dict[str, str]:
+    """The value of each field whose label is there with one value only. The field's exact words, and the labels the order names for it, go
+    before fewer of its words.
     Each different label is matched once; {} when the budget does not reach for all of them, as a second value may be among the rest."""
     said: dict[str, set[str]] = {}
     for label, v in pairs:
@@ -289,8 +319,8 @@ def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int]) ->
         return {}
     out: dict[str, str] = {}
     for name in names:
-        fits = [label for label in said if matches(name, label)]
-        full = [label for label in fits if _said_in_full(name, label)]
+        fits = [label for label in said if matches(name, label, named)]
+        full = [label for label in fits if _said_in_full(name, label, named)]
         found = set().union(*(said[label] for label in full or fits))
         if len(found) == 1:
             [out[name]] = found
@@ -365,7 +395,7 @@ def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
     return out
 
 
-def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str]) -> dict[str, str]:
+def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE) -> dict[str, str]:
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
     (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
     left out."""
@@ -374,10 +404,10 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str]) -> d
     for label, _ in pairs:
         key = " ".join(words(label))
         times[key] = times.get(key, 0) + 1
-    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget)
+    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget, named)
     if budget[0] <= 0:
         return {}
-    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, n) and not _gives_a_street(v, n)}
+    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, n) and not _gives_a_street(v, _as_a_place(n, named))}
     _dated([rec], dated)
     return rec
 
@@ -392,7 +422,17 @@ def _enough(rec: dict[str, str], names: list[str]) -> bool:
     return bool(rec) and 2 * len(rec) >= len(names)
 
 
-def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[tuple[str, str | None, dict[str, str]]]:
+def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
+    """The columns that hold the things' names: ``Name``, ``Item`` or ``Title``, and one the order names (``heads``). With a named one, none
+    when another column holds a part of a person's name, as beside "First name" a column "Family" is of people."""
+    said = [words(label) for label in labels]
+    if any(w in heads for w in said) and any(set(w) & _PERSONAL_TOO or "name" in w and set(w) & _NAME_PARTS for w in said):
+        return []
+    return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
+
+
+def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
+           heads: frozenset[tuple[str, ...]]) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
     if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
@@ -400,11 +440,11 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[
     labels = [text_of(c, budget) for c in head]
     if _of_people(labels):
         return []
-    called = [i for i, label in enumerate(labels) if set(words(label)) and set(words(label)) <= _NAMES]
+    called = _called(labels, heads)
     at: dict[str, int] = {}
     for name in names:
-        exact = [i for i, label in enumerate(labels) if _said_in_full(name, label)]
-        found = exact or [i for i, label in enumerate(labels) if matches(name, label)]
+        exact = [i for i, label in enumerate(labels) if _said_in_full(name, label, named)]
+        found = exact or [i for i, label in enumerate(labels) if matches(name, label, named)]
         if len(found) == 1:
             at[name] = found[0]
     if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names):
@@ -420,12 +460,13 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
         if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
-            rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], f)}
+            rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return out
 
 
-def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int]) -> list[tuple[str, str | None, dict[str, str]]]:
+def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
+           named: Named) -> list[tuple[str, str | None, dict[str, str]]]:
     """Blocks with one heading of this level each: the heading is the name, the labels in the block give the values."""
     heads = [n for n in nodes if n.tag == level]
     if not 2 <= len(heads) <= MAX_HEADINGS:
@@ -445,30 +486,31 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
-        rec = _taken(pairs, names, budget)
+        rec = _taken(pairs, names, budget, named)
         if (name and not _section(name) and _enough(rec, names) and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
-            rec = {f: v for f, v in rec.items() if not _gives_a_street(v, f)}
+            rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
     return out if len(out) >= 2 else []
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
-         dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+         dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset()) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
-    with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields."""
+    with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
+    ``heads`` are the labels the order names for the column of names."""
     nodes = list(_walk(doc.root, budget))
     out, aside = [], False
     for t in nodes:
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget)
+            found = _table(_rows(t, budget), names, link, budget, named, heads)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
-            out = _cards(nodes, level, names, link, budget)
+            out = _cards(nodes, level, names, link, budget, named)
             _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

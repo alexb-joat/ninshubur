@@ -30,6 +30,7 @@ how:
     types: [Course]
     map: {name: name, provider: provider.name, starts: hasCourseInstance.startDate,
           price: offers.price, language: inLanguage, url: url}
+    labels: {price: [Tuition]}   # optional: a site's own label for a field, where the page only shows the value (docs/USAGE.md, 6h)
   recipes: off                # on: read pages without structured data with a stored recipe (docs/design/recipes/SPEC.md)
   person_fields: off          # on only when every source is allowed person data (policy person_data)
 much:

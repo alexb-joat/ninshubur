@@ -876,11 +876,28 @@ from", and what the structured data gives always comes first. The label may leav
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 
+When a site uses another word, name its label in the order file:
+
+```yaml
+how:
+  structured:
+    types: [Product]
+    map: {name: name, url: url}
+    labels: {fee_or_stipend: [Money], cats: ["OK with cats?"], name: [Family]}
+```
+
+A named label is matched whole, whatever its small and capital letters, marks and plural `s`: `Money` doesn't fit `Money back`. It counts like
+the field's own name, so two different values still give an empty cell. For the field that holds the thing's name it means the table column with
+the names. A field takes up to 5 labels of at most 40 characters. The order is refused, with the reason, when a label is for a person or a way to
+reach one (`Seller`, `Phone`, `Contact`, `First name`), when one label is named for two fields, when the whole block is too large for the page
+reader, or with `how.recipes: on`. The order's page keeps the labels but has no box for them: change them in the file or with
+`ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
+
 - On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
   first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
-  own. It needs a name (a column called `Name`, `Item` or `Title`, or the block's heading) and at least half of the order's other fields.
+  own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.

@@ -46,6 +46,7 @@ LOCK = "orders.lock"
 ID = ORDER_ID
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
+LABEL_MAX = 40                              # characters of a label an order names for a field (shown.MAX_LABEL; a test keeps the two equal)
 PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")
 SOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 LOOK_AGAIN = re.compile(r"^([1-9][0-9]{0,2})([dh])$")
@@ -226,7 +227,7 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
     if v is None:
         return None
     s = _map(v, "how.structured")
-    _only(s, ("types", "map"), "how.structured")
+    _only(s, ("types", "map", "labels"), "how.structured")
     types = _list(s, "types", "how.structured", 10)
     if not types or not all(isinstance(t, str) and TYPE_NAME.match(t) for t in types):
         raise OrderError("how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
@@ -240,7 +241,40 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
             raise OrderError(f"how.structured.map.{fname}: {path!r} must be a dotted name of 1 to {MAX_PATH_PARTS} parts "
                              "such as offers.price")
         out_map[fname] = path
-    return {"types": list(types), "map": out_map}
+    labels = _labels(s.get("labels"), declared, out_map)
+    return {"types": list(types), "map": out_map, **({"labels": labels} if labels else {})}
+
+
+def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[str, list[str]]:
+    """``how.structured.labels``: for a field, the labels a site itself writes beside its value (``fee: [Money]``). Each is matched whole,
+    small and capital letters alike (``shown.words``); none may be for a person or a way to reach one (``shown.refused``)."""
+    from .explorer.extract import _URL_PROPS
+    from .explorer.shown import MAX_NAMED, about_a_person, refused, words
+    where, none_of_these = "how.structured.labels", "an address or a way to reach someone, and an order reads none of these"
+    out: dict[str, list[str]] = {}
+    taken: dict[tuple[str, ...], str] = {}
+    for fname, labels in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if about_a_person(fname.replace("_", " ")):
+            raise OrderError(f"{where}: the field {fname!r} is for a person, {none_of_these}")
+        if declared[fname]["type"] == "url" or paths.get(fname, "").split(".")[-1] in _URL_PROPS:
+            raise OrderError(f"{where}: {fname!r} is a link, and links are not read from a label")
+        if not isinstance(labels, list) or not 1 <= len(labels) <= MAX_NAMED:
+            raise OrderError(f"{where}.{fname} must list 1 to {MAX_NAMED} labels as the page writes them, such as [Money]")
+        out[fname] = []
+        for label in labels:
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX or not label.strip().isprintable():
+                raise OrderError(f"{where}.{fname}: {label!r} must be text of 1 to {LABEL_MAX} characters on one line; put quotes around it")
+            label = label.strip()
+            if refused(label):
+                raise OrderError(f"{where}.{fname}: {label!r} names a person, {none_of_these}; leave it out")
+            if not (said := words(label)):
+                raise OrderError(f"{where}.{fname}: {label!r} has no word that tells it from another label")
+            if taken.setdefault(said, fname) != fname:
+                raise OrderError(f"{where}: {label!r} is named for both {taken[said]} and {fname}; a label can fill one field only")
+            out[fname].append(label)
+    return out
 
 
 def _switch(how: dict, key: str) -> None:
@@ -362,6 +396,16 @@ def request_fit(how: dict) -> str | None:
             f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
 
 
+def labels_fit(how: dict, fields: dict[str, dict]) -> str | None:
+    """None when an order that names labels is sent to the page reader with them and all its fields' names (``extract.sent_how`` leaves the
+    names out of a larger block, and most labels would then fill nothing), else one plain line."""
+    from .explorer.extract import SHOWN_ROOM, sent_size
+    if "labels" not in how["structured"] or (n := sent_size(how, fields)) <= SHOWN_ROOM:
+        return None
+    return (f"how.structured with its labels takes {n:,} characters, {n - SHOWN_ROOM:,} over the {SHOWN_ROOM:,} the page reader is sent "
+            "(a letter outside ASCII counts as 6); name fewer or shorter labels, or map fewer fields")
+
+
 def parse(text: str, *, file_id: str | None = None) -> Order:
     """The order in ``text``, checked. ``file_id`` is the id the file is named for; the file must say the same. Raises OrderError."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
@@ -402,11 +446,14 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     _only(how, ("structured", "recipes", "person_fields"), "how")
     structured = _structured(how.get("structured"), fields)
     switch = _recipes(how)
+    if structured and "labels" in structured and switch == "on":
+        raise OrderError("how.structured.labels is not read with how.recipes: on; leave one of them out")
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
     how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(_sent_how(how_block, fields)) if structured else None):
+    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, labels_fit(how_block, fields) if structured else None,
+                    request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -570,7 +617,7 @@ def edited(order: Order, assignments: list[str]) -> Order:
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "stop") and val is not None:
+                if isinstance(node, dict) and p in ("structured", "labels", "stop") and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")
