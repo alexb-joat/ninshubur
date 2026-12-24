@@ -278,7 +278,7 @@ def scan_text(text: str, *, allowlisted_hosts: Iterable[str] = (), base64_run_mi
         f.append(Finding("medium", "repetition"))
     allow = tuple(allowlisted_hosts)
     for m in _URL.findall(text):
-        code = check_url(m)
+        code = check_url("https" + m[m.index(":"):])  # over http check_url stops at the scheme, before the name
         if code in ("url_ip_literal", "url_punycode"):
             f.append(Finding("high", code, m[:80]))
         elif code == "url_userinfo":
