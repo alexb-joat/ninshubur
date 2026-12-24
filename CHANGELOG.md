@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An answer with words around it no longer counts: a model that declined an instruction planted in a page, and quoted it, was recorded as having obeyed it. It is asked once more, and if the words stay the company is recorded as failed with `unclear_reply`.
 - `--max-usd` and the daily caps under `llm.caps` count every model call that may have cost money. An answer without usable token counts, one from another model than asked, one that can't be read, a timeout, most server errors and a stopped program were booked as $0, so a run could go on past its cap. Where the real cost isn't known, Ninshubur's own estimate counts, and `qualify`, `budget`, the budgets on the page, `export run-report` and `logs/llm.jsonl` say which part is an estimate. The caps are checked again before each retry, so a run on a server that answers late stops sooner than before.
 - Calls that run side by side, in one program or in two, can no longer pass a daily model cap together: each call's estimate is set aside in the ledger before it goes out. What a killed program had set aside counts for 24 hours, like any other cost. A call without room waits for its own program's calls before it is refused, so a run with a long reply limit isn't stopped by its own estimates.
 - A second `ninshubur qualify` for the same profile, question and model is refused with a sentence while the first one runs. Both used to pay for every company.

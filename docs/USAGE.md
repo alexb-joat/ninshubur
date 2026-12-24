@@ -472,10 +472,13 @@ What happens for each company:
    E-mail addresses, links with `://` or `www.`, @handles and phone numbers are replaced by placeholders before the
    line leaves the database; names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
-3. **Check.** The reply must be one JSON object with an allowed label and at least one cited line
+3. **Check.** The reply must be one JSON object, with no words around it (a code fence or a leading
+   `<think>` block is fine), with an allowed label and at least one cited line
    number, and every cited number must be a line that was shown. A reply that fails gets one
    retry; after that the company is recorded as failed with the cause (`not_json`, `bad_shape`,
-   `bad_label`, `no_citation`, `bad_citation`). A reason that trips a taint detector is dropped.
+   `bad_label`, `no_citation`, `bad_citation`, `unclear_reply`). `unclear_reply` means the object came with
+   other words: a model that declines an instruction planted in a page and quotes it sends the same object as
+   one that obeyed, so neither is taken as the answer. A reason that trips a taint detector is dropped.
 4. **Record.** Table `llm_runs` has one row per run (model, counts, tokens, cost, how it ended:
    `done`, `failed` when no company was answered, or `stopped:` with the reason),
    table `qualifications` one row per company and run (label, cited lines, the items behind the

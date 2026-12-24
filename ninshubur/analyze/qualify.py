@@ -92,6 +92,7 @@ SYSTEM_RANK = SYSTEM.replace('"evidence": [', '"fit": <whole number from 0 to 10
 
 RETRY_HINTS = {
     "not_json": "it was not a single JSON object",
+    "unclear_reply": "it had other text around the JSON object",
     "bad_shape": "it lacked a usable label or evidence list",
     "bad_label": "its label was not one of the allowed answers",
     "no_citation": "it cited no evidence line",
@@ -295,8 +296,15 @@ _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, l
 
 def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> Answer | str:
     """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
-    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name."""
-    body = _FENCE.sub("", (text or "").strip()).strip()
+    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name.
+
+    The reply must be the object and nothing else, apart from a code fence and a leading ``<think>`` block. Words around
+    it make it ``unclear_reply``: a model that declines a page's instruction and quotes it sends the same object as one
+    that obeyed, and code can't tell which of the two it reads."""
+    body = (text or "").strip()
+    if body.startswith("<think>") and "</think>" in body:
+        body = body.partition("</think>")[2].strip()
+    body = _FENCE.sub("", body).strip()
     start, end = body.find("{"), body.rfind("}")
     if start < 0 or end <= start:
         return "not_json"
@@ -317,6 +325,8 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> A
         if not v.isdecimal():  # isdigit() also takes "²", which int() does not
             return "bad_citation"
         cited.append(int(v))
+    if start > 0 or end < len(body) - 1:
+        return "unclear_reply"
     reason, note = row.get("reason"), None
     if row.get("_severity"):
         reason, note = None, "reason_dropped:" + ",".join(row.get("_taint") or ())
