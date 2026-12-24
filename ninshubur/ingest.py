@@ -377,13 +377,15 @@ class Ingestor:
                 self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
                                   (item_id, now, "kind", existing["kind"], it.kind))
             # a previously clean item never becomes un-held by a later suspect fetch; a held one is released on clean ingest
+            # a source that stops telling when it was published ("Posted 30+ Days Ago") does not take the known day away
             self.conn.execute(
-                """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=?, last_seen_at=?, attrs=?, attrs_hash=?, tainted=?,
-                   taint_codes=?, held=?, fetched_at=?, gone_at=NULL WHERE id=?""",
+                """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=COALESCE(?, published_at), last_seen_at=?, attrs=?, attrs_hash=?,
+                   tainted=?, taint_codes=?, held=?, fetched_at=?, gone_at=NULL WHERE id=?""",
                 (it.kind, it.title, it.url, it.text, it.published_at, now, attrs_json, attrs_hash, int(it.tainted),
                  ",".join(it.taint_codes), int(held), fetched_at, item_id))
             created = False
-        self.conn.execute("DELETE FROM item_dates WHERE item_id=?", (item_id,))
+        keep = "" if it.published_at is not None or any(d.kind == "posted" for d in it.dates) else " AND kind<>'posted'"
+        self.conn.execute(f"DELETE FROM item_dates WHERE item_id=?{keep}", (item_id,))  # noqa: S608 — a constant fragment
         for d in it.dates:
             self.conn.execute("INSERT OR IGNORE INTO item_dates(item_id, kind, at, end_at) VALUES (?,?,?,?)", (item_id, d.kind, d.at, d.end))
         for e in it.entities:

@@ -238,7 +238,8 @@ Eightfold and Phenom sites run on the company's own domain, so no pattern fits t
 `trust.hosts` exactly (lower case, no wildcard, no `https://`, no user name, no port) and a host that is not there gets no
 request. The run's note names what was refused. The items are `hiring` items with a title, a place, a link on the
 platform's own host and, where the platform gives one, the posted date; Workday gives only "3 days ago" and "30+ days ago",
-so the first becomes a day and the second is left without a date. Phenom and Atlassian descriptions are reduced to text and
+so the first becomes a day and the second is left without a date, unless an earlier read knew the day: a known day stays.
+Phenom and Atlassian descriptions are reduced to text and
 cut at 2000 characters; the others give none. A 429 from a site leaves that run without items from the request and
 the fetcher backs the host off; nothing is retried in the same run.
 
