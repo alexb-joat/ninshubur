@@ -632,9 +632,27 @@ class Scheduler:
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
-            if force or row["next_due_at"] <= now:
+            if force or row["next_due_at"] <= now or self._booked_by_a_clock_ahead(row, now):
                 out.append(row)
         return out
+
+    def _booked_by_a_clock_ahead(self, row: dict, now: float) -> bool:
+        """True, once, for a source that a run under a clock far ahead booked further off than its own intervals reach:
+        it is due now. Only an ordinary booking after a good run is pulled back. With anything that may be a wait a site
+        asked for (a failed run, an address with a streak, refused follow-up links) the booking stays: how much of that
+        wait has passed can't be known. A Retry-After is kept by the fetcher whatever the booking says."""
+        longest = max(int(row["interval_s"] or 0), int(row["max_interval_s"] or 0)) * (1 + self.jitter)
+        ran = row["last_run_at"]  # in the future: the proof that the clock that booked was ahead of this one
+        if not (ran and ran > now and row["next_due_at"] - now > longest and not int(row["fail_count"])):
+            return False
+        streaks, _, followups_rec, _ = read_records(uj(row["state"]))
+        if streaks or followups_rec:
+            return False
+        self.conn.execute("UPDATE sources SET next_due_at=?, last_run_at=NULL WHERE name=?", (now, row["name"]))
+        row["next_due_at"], row["last_run_at"] = now, None
+        self.ingestor.policy_log.write({"event": "clock_was_ahead", "source": row["name"],
+                                        "detail": "its last run is dated in the future; due now"})
+        return True
 
     def admission_refusal(self, src: SourceConfig) -> str | None:
         """Why ``src`` may not be fetched for want of a current admission record, or None. The one gate every
