@@ -91,7 +91,7 @@ def test_a_text_cut_at_the_cap_says_so_and_a_name_after_the_cut_still_counts():
     long = "word " * 3000 + "samplitol"
     (item,) = _read("label", "examplamine", _label_body(drug_interactions=[long])).items
     assert len(item.text) <= 10_000 and "samplitol" not in item.text
-    assert item.attrs["cut"] == ["drug_interactions"] and item.attrs["mentions"] == {"samplitol": ["drug_interactions"]}
+    assert item.attrs["cut"] == ["drug_interactions"] and item.attrs["mentions"] == {"samplitol": {"drug_interactions": "text"}}
 
 
 def test_a_label_text_passes_the_detectors_in_every_section():

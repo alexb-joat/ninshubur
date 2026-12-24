@@ -104,3 +104,44 @@ def test_an_old_label_is_never_called_the_newest_and_says_why_and_when_it_was_re
     assert f"{A} and {B}: the {A} label was not checked for {B}: it is not known to be the newest" in then
     assert f"label date 2025-01-01, read on {day0} UTC: the newest of 2 labels" in first
     assert f"{A} and {B}: not mentioned in these labels" in first
+
+# -- finding 3: what stands between < and > ----------------------------------------------------------------------------
+@pytest.mark.parametrize("text", ["Do not combine with &lt;strong inhibitors such as betarin&gt; at any dose.",
+                                  "Do not combine with <betarin> at any dose.", "Do not combine with &#60;betarin&#62; at any dose."])
+@pytest.mark.parametrize("section", ["drug_interactions", "contraindications", "boxed_warning"])
+def test_a_name_between_angle_brackets_is_found_and_the_part_left_out_is_named(section, text):
+    out = Shelf(A, B).label(A, **{section: [text]}).label(B, 2).out()
+    words = section.replace("_", " ")
+    assert "Do not combine with at any dose." in out
+    assert "[a part between < and > was left out; the whole section is at the link]" in out
+    assert f"{A} and {B}: the {A} label names {B} in its {words} (in the raw text only, with the parts between < and >)" in out
+    assert "not mentioned in these labels" not in out
+
+
+def test_a_name_that_formatting_marks_cut_in_two_is_found():
+    out = Shelf(A, B).label(A, drug_interactions=["Avoid <b>Bet</b>arin."]).label(B, 2).out()
+    assert f"the {A} label names {B} in its drug interactions (in the raw text only, with the parts between < and >)" in out
+
+
+def test_a_name_that_also_stands_in_the_plain_text_is_simply_named():
+    out = Shelf(A, B).label(A, drug_interactions=["Avoid betarin <see betarin>."]).label(B, 2).out()
+    assert f"the {A} label names {B} in its drug interactions\n" in out and ">>betarin<<" in out
+
+
+def test_a_section_that_is_all_between_angle_brackets_is_not_called_absent():
+    out = Shelf(A, B).label(A, contraindications=["<betarin>"]).label(B, 2).out()
+    assert "contraindications: all of this section stands between < and >, so none of it is shown; open the link" in out
+
+
+def _recall(name: str, i: int = 1, **over) -> dict:
+    rec = {"recall_number": f"D-000{i}-2026", "report_date": f"2026090{i}", "classification": "Class II",
+           "product_description": f"{name} tablets, invented", "reason_for_recall": "Invented reason.", **over}
+    return {k: v for k, v in rec.items() if v is not None}
+
+
+def test_a_part_of_a_recall_between_angle_brackets_is_named_as_left_out():
+    shelf = Shelf(A).label(A).read("recall", A, _body(_recall(A, reason_for_recall="Contains &lt;undeclared betarin&gt; residue.")))
+    assert "    [reason: a part between < and > was left out; see the link]" in shelf.out()
+    shelf.read("recall", A, _body(_recall(A, reason_for_recall="<undeclared betarin>", product_description="<Alphadol> tablets")))
+    assert "    [product: a part between < and > was left out; reason: a part between < and > was left out; see the link]" in shelf.out()
+    assert "reason: all of it stands between < and >" in shelf.out() and "reason: not given" not in shelf.out()

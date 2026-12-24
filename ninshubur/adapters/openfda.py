@@ -7,14 +7,16 @@ The texts are kept and shown as openFDA gives them, with the label's date and a 
 interprets them, and no model does (``items.NO_MODEL_KINDS``). One request per ingredient and endpoint, on one fixed host."""
 from __future__ import annotations
 
+import html
 import re
 import textwrap
 import time
+import unicodedata
 from itertools import combinations, zip_longest
 from urllib.parse import quote
 
 from ..config import SourceConfig
-from ..detectors import Finding
+from ..detectors import Finding, strip_invisible
 from ..items import Item, apply_taint, item_uid
 from ..schemas import Projection, get_schema, parse_when, project, sanitize_str, written_day
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
@@ -79,6 +81,24 @@ def _whole(raw: dict, field: str) -> str:
     """The field's text as the schema cleans it, without its length limit."""
     value = raw.get(field)
     return (sanitize_str(value, len(value) + 1) or "") if isinstance(value, str) else ""
+
+
+def _tag_lost(raw: dict, field: str) -> bool:
+    """Whether the schema's cleaning takes something between < and > out of the field; it looks before and after it decodes &lt;."""
+    value = raw.get(field)
+    return isinstance(value, str) and bool(_TAG.search(value) or _TAG.search(html.unescape(_TAG.sub(" ", value))))
+
+
+def _found_in(raw: dict, field: str, name: re.Pattern[str]) -> str | None:
+    """How the field names a medicine: "text", in the words the schema keeps; "raw", only with what stands between < and > (a name
+    in there, or one that marks cut in two); None, not at all."""
+    value = raw.get(field)
+    if not isinstance(value, str):
+        return None
+    if name.search(_whole(raw, field)):
+        return "text"
+    whole = strip_invisible(html.unescape(unicodedata.normalize("NFC", value)))
+    return "raw" if name.search(whole) or name.search(_TAG.sub("", whole)) else None
 
 
 def _kept(row: dict, field: str) -> str | None:
@@ -160,6 +180,8 @@ def _section(row: dict, field: str) -> tuple[str, str]:
     text = (row["text"] if field == "drug_interactions" else at.get(field)) or ""
     if field in at["unread"]:
         return "", "openFDA gave this section in a form Ninshubur can't read; open the link"
+    if not text and field in at["tags_left_out"]:
+        return "", "all of this section stands between < and >, so none of it is shown; open the link"
     if not text:
         return "", "openFDA lists no such section for this label"
     notes = []
@@ -187,9 +209,12 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
 
 def _recall_lines(row: dict) -> list[str]:
     at = row["attrs"]
-    cut = "; ".join(f"{'product' if f == 'product_description' else 'reason'} cut at 1,000 characters" for f in at["cut"])
+    names = {"product_description": "product", "reason_for_recall": "reason"}
+    notes = [*(f"{names[f]} cut at 1,000 characters" for f in at["cut"]),
+             *(f"{names[f]}: a part between < and > was left out" for f in at["tags_left_out"])]
+    reason = row["text"] or ("all of it stands between < and >" if "reason_for_recall" in at["tags_left_out"] else "not given")
     return [f"  recall {at['recall_number']}, {at['classification'] or 'class not given'}, {at['report_date'] or 'no date given'}",
-            *_wrapped(f"product: {at['product']}"), *_wrapped(f"reason: {row['text'] or 'not given'}"), *([f"    [{cut}; see the link]"] if cut else []),
+            *_wrapped(f"product: {at['product']}"), *_wrapped(f"reason: {reason}"), *([f"    [{'; '.join(notes)}; see the link]"] if notes else []),
             f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
 
 
@@ -198,6 +223,11 @@ def _column(name: str, row: dict, other: str, answer: dict | None) -> list[str]:
     marked = _name_in(other).sub(lambda m: f">>{m.group()}<<", text)
     parts = [f"{name}: drug interactions", _day_and_count(row, answer), row["url"], "", marked, f"[{note}]" if note else ""]
     return [line for i, part in enumerate(parts) for line in (textwrap.wrap(part, 54) or ([""] if i == 3 else []))]
+
+
+def _named_in(where: dict[str, str]) -> str:
+    raw = " (in the raw text only, with the parts between < and >)"
+    return " and ".join(SECTIONS[s] + (raw if how == "raw" else "") for s, how in where.items())
 
 
 def _unchecked(name: str, other: str, row: dict, answer: dict | None) -> list[str]:
@@ -223,7 +253,7 @@ def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict
         if n not in labels:
             out.append(f"{head}not checked for {o} in the {n} label, there is no label to show")
         elif where := labels[n]["attrs"]["mentions"].get(o):
-            out.append(f"{head}the {n} label names {o} in its {' and '.join(SECTIONS[s] for s in where)}")
+            out.append(f"{head}the {n} label names {o} in its {_named_in(where)}")
         elif why := _unchecked(n, o, labels[n], answers.get(n)):
             out.append(f"{head}the {n} label was not checked for {o}: {'; '.join(why)}")
         else:
@@ -305,7 +335,7 @@ class OpenFda:
         for row in proj.rows:
             day = written_day(row.get("effective_time"))
             others = [n for n in ingredients(src.params)[0] if n != name]
-            mentions = {o: where for o in others if (where := [s for s in SECTIONS if _name_in(o).search(_whole(raw, s))])}
+            mentions = {o: where for o in others if (where := {s: how for s in SECTIONS if (how := _found_in(raw, s, _name_in(o)))})}
             item = Item(
                 uid=item_uid(src.name, f"label:{name}"), source=src.name, kind="drug_label",
                 title=f"{row.get('brand_names') or row.get('generic_names') or name}: US drug label, {day or 'no date given'}",
@@ -315,7 +345,7 @@ class OpenFda:
                        **{k: row.get(k) for k in ("brand_names", "generic_names", "active_ingredients")},
                        **{k: _kept(row, k) for k in ("contraindications", "boxed_warning")},
                        "cut": _cut(raw, row, SECTIONS), "unread": [s for s in SECTIONS if raw.get(s) is not None and s not in row],
-                       "tags_left_out": [s for s in SECTIONS if s in row and _TAG.search(raw[s])],
+                       "tags_left_out": [s for s in SECTIONS if s in row and _tag_lost(raw, s)],
                        "looked_for": others, "mentions": mentions, "warning": WARNING},
                 legal_basis=src.legal_basis,
             )
@@ -343,7 +373,9 @@ class OpenFda:
                 title=f"{row.get('classification') or 'Unclassified'} recall, {day or 'no date given'}: {product[:120]}",
                 url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=parse_when(row.get("report_date")),
                 attrs={"ingredients": of, "recall_number": number, "report_date": day, "classification": row.get("classification"),
-                       "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")), "warning": WARNING},
+                       "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")),
+                       "tags_left_out": [f for f in ("product_description", "reason_for_recall") if f in row and _tag_lost(raw, f)],
+                       "warning": WARNING},
                 legal_basis=src.legal_basis,
             )
             res.items.append(apply_taint(item, row))

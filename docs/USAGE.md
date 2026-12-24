@@ -311,7 +311,8 @@ What it reads and how it reads:
 - **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
   combines several ingredients; the active ingredients on it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
-  whole label on DailyMed.
+  whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed
+  name in there is still found.
 - **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
 - **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
   around a listed name. No model writes, sums up, scores or embeds these texts.
