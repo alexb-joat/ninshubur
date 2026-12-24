@@ -369,3 +369,22 @@ def test_the_preview_names_every_company_that_goes_with_the_one_typed(cli, home)
 
 def test_the_preview_does_not_call_a_spelling_of_the_name_another_company(cli, home):
     assert "other company name(s)" not in cli("forget", "company", "ACME, Inc.", "--dry-run")[1]
+
+
+@pytest.mark.parametrize("etype", ["person", "company"])
+def test_the_preview_says_a_namesake_stays_out_and_where_the_name_may_remain(cli, etype):
+    out = cli("forget", etype, "Quillfeather", "--dry-run")[1]
+    assert "a namesake is not stored either" in out
+    assert "logs and backups may still hold the name" in out and "fetch history" in out
+
+
+@pytest.mark.parametrize(("written", "typed"), [("O\u2019Brien", "O'Brien"), ("O'Brien", "O\u2019Brien"), ("WEISS", "Weiß"), ("Weiß", "Weiss")])
+def test_an_apostrophe_or_sharp_s_written_the_other_way_is_the_same_name(env, written, typed):
+    sid = _note(env.conn, written)
+    _forget(env, "company", typed)
+    assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")
+
+
+def test_the_preview_says_a_name_under_three_characters_is_not_looked_for_in_texts(cli):
+    assert "shorter than 3 characters" in cli("forget", "company", "QP", "--dry-run")[1]
+    assert "shorter than 3 characters" not in cli("forget", "company", "QPR", "--dry-run")[1]

@@ -1565,7 +1565,8 @@ company goes when its address is the name (`radium-labs`); one that shows anothe
 address. A board that shows a forgotten person's name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
-  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. That reaches every company on the same domain
+  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. A later posting of another
+  company with the same name is kept out too. The domain reaches every company on it
   (`a.example.com` and `b.example.com` are one), so the preview names each other company that would go: read that
   line before you answer.
 - **Kept out.** The forgotten list holds salted hashes, never names. `ninshubur status` counts them.
@@ -1574,7 +1575,8 @@ address. A board that shows a forgotten person's name in the company's place los
   "Radium Labs Inc" or "Radium Labs GmbH & Co. KG", and the other way round) and prints the
   forgotten names it lifted.
 - **Your notes and gold go by two lists.** The texts Ninshubur wrote for you lose the name as stored
-  and as typed only, in any case and spacing: `forget company "Radium Ltd"` leaves "the radium summit" in a note. Saved
+  and as typed only, in any case and spacing: `forget company "Radium Ltd"` leaves "the radium summit" in a note.
+  A name under 3 characters is not looked for in texts and files, and the output says so. Saved
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under

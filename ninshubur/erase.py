@@ -538,10 +538,15 @@ def _fold(text: str) -> str:
     return text.casefold().replace("i\u0307", "i").replace("\u0131", "i")      # re.I reads a dotted I and a dotless i as i
 
 
+def _loose(word: str) -> str:
+    """The pattern of one word of a name: a straight or a curly apostrophe, and ß or ss, are read as the same."""
+    return re.sub("ss|[ß\u1e9e]", "(?:ss|[ß\u1e9e])", re.sub("['\u2018\u2019]", "['\u2018\u2019]", re.escape(word)), flags=re.I)
+
+
 class _Written:
     """The names as written text shows them: whole words, in any case and with any whitespace between them, an accented letter
-    written as one character or as a letter and its accent. A text is searched only for the names whose first word is one of
-    its words, so thousands of people expiring together cost little more than one."""
+    written as one character or as a letter and its accent, an apostrophe straight or curly, ß also as ss.
+    A text is searched only for the names whose first word is one of its words, so thousands of people expiring together cost little more than one."""
 
     def __init__(self, names: list[str]):
         usable = {" ".join(n.split()) for n in names if len(n.strip()) >= 3}
@@ -560,7 +565,7 @@ class _Written:
             return None
         if words not in self._made:
             names = sorted({n for w in words for n in self.by_word[w]}, key=lambda n: (-len(n), n))
-            self._made[words] = re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, n.split())) for n in names) + r")(?!\w)", re.I)
+            self._made[words] = re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(_loose, n.split())) for n in names) + r")(?!\w)", re.I)
         return self._made[words]
 
     def search(self, text: str) -> bool:

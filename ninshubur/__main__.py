@@ -916,7 +916,10 @@ def cmd_forget(args, app: App) -> int:
         print('  if one of them is the person you mean, run `ninshubur forget person "<that name>"`'
               + (f" ({len(t.near) - 20} more not shown)" if len(t.near) > 20 else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
-          + (" (a namesake is not stored either)" if t.etype == "person" else ""))
+          + " (a namesake is not stored either)")
+    if len(t.query) < 3:
+        print(f"not searched: {t.query!r} is shorter than 3 characters, so your notes, crawled texts, saved pages and files were not "
+              "searched for it")
     if t.crawled_mentions:
         print(f"not changed: {t.crawled_mentions} crawled text(s) that mention the name (posting titles, comments); "
               "forget does not edit crawled text")

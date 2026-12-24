@@ -107,7 +107,7 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   wrote, by the names as stored and as typed only: forgetting "Quillfeather Ltd" leaves "the
   quillfeather summit" in a note (saved evaluation pages, below, also go by the name without its
   legal form). A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
-  again as a person record (for a person that includes namesakes); `--lift` takes it off (for a company also the name
+  again as a person record, or for a company as that company (namesakes are kept out too); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
   **Which names count as the same person:** capitals and punctuation don't matter, and neither does a title or
