@@ -3,7 +3,7 @@
 /* What a person presses on the page, one scenario per name: `node page_clicks.js NAME PORT TOKEN` prints what the page said as
    one JSON object. tests/test_page_clicks.py starts the server, runs them and says what is right. */
 'use strict';
-const { $, api, boot, button, dialog, getj, hold, net, press, sleep, text, until } = require('./page_dom.js');
+const { $, api, boot, button, dialog, document, getj, hold, net, press, sleep, text, until } = require('./page_dom.js');
 
 /* ---- the Prompts page ---- */
 const prompts = () => $('pg-prompts');
@@ -28,6 +28,57 @@ async function otherTab(profile, question) {
 /* ---- the preview -> confirm dialog, and a confirmed step whose answer never comes ---- */
 const answered = () => until('the answer', () => dialog() && button(dialog(), /^Close/) && text(dialog()));
 const loseConfirmed = (path) => net.rules.push({ match: (p, body) => p === path && body.confirm === true, lose: true });
+
+/* The confirmed step never reaches the server; the connection drops when release() is called. */
+function dropConfirmed(path) {
+  let release;
+  const gate = new Promise((done) => { release = done; });
+  net.rules.push({ match: (p, body) => p === path && body.confirm === true, answer: async () => { await gate; throw new TypeError('connection lost'); } });
+  return release;
+}
+const sentConfirm = (path) => until('the press', () => net.log.find((x) => x.path === path && x.body && x.body.confirm));
+/* what has the focus, or nothing when it was on something the page has replaced since */
+const focused = () => (document.activeElement && document.body.contains(document.activeElement) ? text(document.activeElement) : '');
+async function pauseOf(source) {
+  const row = await until('the row of ' + source, () => $('s1-body').querySelectorAll('tr').find((r) => text(r).includes(source) && button(r, /^Pause/)));
+  button(row, /^Pause/).click();
+}
+/* A setting is applied, something is pressed or typed, and the connection drops before the server has the apply. */
+async function applyLost(act) {
+  boot();
+  const bar = () => $('s5-bar');
+  const input = await until('the settings', () => $('s5').querySelector('input.v[data-key]'));
+  const was = input.value;
+  const drop = dropConfirmed('/api/settings');
+  input.type(String(Number(was) + 1));
+  await press(bar, /^Apply 1/);
+  await sentConfirm('/api/settings');
+  await act({ input, bar, was });
+  drop();
+  await sleep(700);
+  return { bar: text(bar()), apply: !!button(bar(), /^Apply 1/) };
+}
+
+/* ---- the Orders page ---- */
+const orders = () => $('pg-orders');
+async function orderVerb(verb, id) {
+  const { before } = await api('/api/order/' + verb, { id });
+  return api('/api/order/' + verb, { id, expect: before, confirm: true });
+}
+/* The undo dialog names change #1; `meanwhile` makes change #2 before the press. */
+async function undoOrder(meanwhile) {
+  await orderVerb('pause', 'first-one');
+  boot({ hash: '#orders' });
+  await press(orders, /^Undo last change/);
+  await until('the question', () => /Undo change #1/.test(text($('dlg-h'))) && button($('dlg-acts'), /^Undo change #1/));
+  await meanwhile();
+  await press(() => $('dlg-acts'), /^Undo change #1/);
+  const sent = await sentConfirm('/api/order/undo');
+  await sleep(400);
+  const states = {};
+  for (const o of (await getj('/api/orders')).orders) states[o.id] = o.state;
+  return { sent: sent.body, states, said: text($('dlg')), open: $('dlg').open, page: text(orders()) + text($('or-toast')) };
+}
 
 /* ---- the crawler screen ---- */
 const line = (...events) => new Response(events.map((e) => JSON.stringify(e) + '\n').join(''));
@@ -286,6 +337,135 @@ const scenarios = {
     refresh();
     await sleep(500);
     return { during, after: text($('notices')) };
+  },
+
+  setting_discarded_and_lost: () => applyLost(async ({ bar }) => { button(bar(), /^Discard/).click(); }),
+  setting_typed_back_and_lost: () => applyLost(async ({ input, was }) => { input.type(was); }),
+  setting_discarded_and_server_gone: () => applyLost(async ({ bar }) => {
+    button(bar(), /^Discard/).click();
+    net.rules.push({ match: () => true, lose: true });
+  }),
+  setting_lost: () => applyLost(async () => {}),
+
+  async prompts_undo_of_a_profile_not_on_screen() {
+    await otherTab('beta', 'The question beta has now?');
+    await openPrompts();
+    await pick('beta');
+    box().type('My long typed question of beta?');
+    await pick('alpha');
+    await press(prompts, /^Undo last change/);
+    const asked = await until('the question', () => button($('dlg-acts'), /^Undo change #/) && text(dialog()));
+    await press(() => $('dlg-acts'), /^Undo change #/);
+    await answered();
+    $('dlg').close();
+    await pick('beta');
+    return { asked, box: box().value, chip: chip(), page: text(prompts()), file: await questionOf('beta') };
+  },
+
+  undo_order_while_another_changes: () => undoOrder(() => orderVerb('pause', 'second-one')),
+  undo_order_changed_again: () => undoOrder(() => orderVerb('resume', 'first-one')),
+
+  async prompts_late_apply() {
+    await openPrompts();
+    await pick('beta');
+    box().type('My typed question of beta?');
+    await pick('alpha');
+    box().type('My own question of alpha?');
+    await press(prompts, /^Apply…/);
+    const release = hold((path, body) => path === '/api/qualify' && body.confirm);
+    await press(() => $('dlg-acts'), /^Apply the change/);
+    await sentConfirm('/api/qualify');
+    $('dlg').close();
+    await pick('beta');
+    release();
+    await sleep(500);
+    const beta = { box: box().value, chip: chip() };
+    await pick('alpha');
+    return { beta, alpha: { box: box().value, chip: chip(), file: await questionOf('alpha') } };
+  },
+
+  async late_preview_of_another_dialog() {
+    boot();
+    const release = hold((path, body) => path === '/api/source' && body.name === 'acme-jobs');
+    await pauseOf('acme-jobs');
+    $('dlg').close();
+    await pauseOf('claude-status');
+    await until('the second preview', () => !button($('dlg-acts'), /^Pause claude/).disabled);
+    const before = text($('dlg'));
+    release();
+    await sleep(300);
+    return { before, after: text($('dlg')) };
+  },
+
+  async late_answer_of_another_dialog() {
+    boot();
+    await press(() => $('stopwrap'), /Stop all fetching/);
+    const release = hold((path, body) => path === '/api/stop' && body.confirm);
+    await press(() => $('dlg-acts'), /Stop all fetching/);
+    await sentConfirm('/api/stop');
+    $('dlg').close();
+    await pauseOf('claude-status');
+    await until('the second preview', () => !button($('dlg-acts'), /^Pause claude/).disabled);
+    const before = text($('dlg'));
+    release();
+    await until('the page read again', () => /Resume/.test(text($('stopwrap'))));
+    return { before, after: text($('dlg')) };
+  },
+
+  async prompts_typed_on_after_the_own_apply() {
+    await openPrompts();
+    box().type('My own question of alpha?');
+    await press(prompts, /^Apply…/);
+    await until('the preview', () => button($('dlg-acts'), /^Apply the change/));
+    const release = hold((path) => path === '/api/qualify');
+    net.rules[0].match = ((was) => (path, body) => was(path) && !body.confirm)(net.rules[0].match);
+    await press(() => $('dlg-acts'), /^Apply the change/);
+    await answered();
+    $('dlg').close();
+    box().type('My own question of alpha, and more?');
+    release();
+    await sleep(900);
+    return { box: box().value, page: text(prompts()), apply: !button(prompts(), /^Apply…/).disabled };
+  },
+
+  async focus_after_an_apply() {
+    await openPrompts();
+    box().type('My own question of alpha?');
+    await press(prompts, /^Apply…/);
+    await press(() => $('dlg-acts'), /^Apply the change/);
+    await answered();
+    await sleep(200);
+    $('dlg').close();
+    await sleep(100);
+    const onPrompts = focused();
+    const input = $('s5').querySelector('input.v[data-key]');
+    input.type(String(Number(input.value) + 1));
+    const go = await until('the preview', () => { const b = button($('s5-bar'), /^Apply 1/); return b && !b.disabled && b; });
+    go.focus(); go.click();
+    await until('the apply', () => /^Applied/.test(text($('s5-bar'))));
+    await sleep(200);
+    return { prompts: onPrompts, settings: focused() };
+  },
+
+  async order_typed_on_after_the_save() {
+    boot({ hash: '#orders' });
+    const title = () => orders().querySelectorAll('input').find((x) => /machine-learning|My /.test(x.value));
+    (await until('the order', () => button(orders(), /^Free machine-learning courses/) || orders().querySelectorAll('a, button').find((x) => /Free machine/.test(text(x))))).click();
+    await press(orders, /^Edit$/);
+    (await until('the title', title)).type('My first title');
+    await press(orders, /^Save changes/);
+    const release = hold((path, body) => path === '/api/order/save' && body.confirm);
+    await press(() => $('dlg-acts'), /^Save$/);
+    await sentConfirm('/api/order/save');
+    $('dlg').close();
+    title().type('My second title');
+    release();
+    await sleep(700);
+    const kept = title() ? title().value : text(orders());
+    await press(orders, /^Save changes/);
+    await press(() => $('dlg-acts'), /^Save$/);
+    await sleep(500);
+    return { kept, titles: (await getj('/api/orders')).orders.map((o) => o.title) };
   },
 };
 

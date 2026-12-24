@@ -81,6 +81,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The Settings section no longer says "Applied as #1" after #1 was undone.
 - The Stop dialog keeps its answer. Pressing Stop right after typing the reason could replace "stopped" with "already stopped".
 - The page counts only sources that are switched off as paused. A new folder said "0 ok · 5 paused" before its first run, and a quarantined source counted as paused; the map now says "5 not run yet" or "1 quarantined".
+- When an Apply in Settings gets no answer and the settings read again do not hold the new values, the page says so and offers Apply again. It offered only Discard.
 
 ## 0.3.2 - 2026-12-19
 

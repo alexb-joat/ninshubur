@@ -7,7 +7,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 
 const STATIC = path.join(__dirname, '..', 'ninshubur', 'static');
-const FILES = ['app.js', 'writes.js', 'panels.js', 'prompts.js', 'results.js', 'screen.js'];
+const FILES = ['app.js', 'writes.js', 'panels.js', 'prompts.js', 'results.js', 'orders.js', 'screen.js'];
 const VOID = new Set(['meta', 'link', 'br', 'path', 'rect', 'input']);
 
 class PageNode extends EventTarget {
@@ -76,7 +76,11 @@ class El extends PageNode {
   scrollIntoView() {}
   getBBox() { return { x: 10, y: 10, width: 10, height: 10 }; }
   showModal() { this.open = true; }
-  close() { this.open = false; }
+  close() { // the focus falls back to the page; the event comes a moment later
+    this.open = false;
+    document.activeElement = null;
+    setTimeout(() => this.dispatchEvent(new Event('close')), 0);
+  }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   type(v) { this.value = v; this.dispatchEvent(new Event('input')); }
   querySelectorAll(selector) {

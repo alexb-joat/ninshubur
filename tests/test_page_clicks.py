@@ -16,6 +16,7 @@ import pytest
 from ninshubur.db import connect
 from tests.conftest import write_config
 from tests.test_web import Page, data, populated  # noqa: F401 - fixtures
+from tests.test_web_orders import COURSES, put
 
 NODE = shutil.which("node")
 CLICKS = Path(__file__).with_name("page_clicks.js")
@@ -173,3 +174,30 @@ def test_a_late_answer_never_puts_all_time_numbers_under_seven_days(crawled):
 def test_yesterdays_stop_is_not_called_today(clicks):
     got = clicks("stopped_yesterday")
     assert "today" in got["during"] and "By the web page" in got["after"] and "today" not in got["after"]
+
+
+# --- "Applied" only for values the server holds -----------------------------------------------------------
+@pytest.mark.parametrize("name", ["setting_discarded_and_lost", "setting_typed_back_and_lost", "setting_discarded_and_server_gone"])
+def test_a_lost_apply_is_not_called_applied_because_no_edit_is_left(clicks, name):
+    bar = clicks(name)["bar"]
+    assert "Applied" not in bar and "Not known" in bar and LOST in bar
+
+
+def test_a_lost_apply_can_be_pressed_again(clicks):
+    got = clicks("setting_lost")
+    assert "Applied" not in got["bar"] and "Not known" in got["bar"] and got["apply"] is True
+
+
+# --- typed text is never dropped without a word -----------------------------------------------------------
+# --- an answer is drawn only in the dialog that asked -----------------------------------------------------
+# --- Orders ----------------------------------------------------------------------------------------------
+@pytest.fixture
+def ordered(home):
+    """A site on a new data folder with two running orders."""
+    write_config(home)
+    connect(home).close()
+    for name in ("first-one", "second-one"):
+        put(home, COURSES.replace("id: courses-ml", f"id: {name}\nstate: running"), name)
+    page = Page(home)
+    yield partial(_run, page)
+    page.close()

@@ -133,7 +133,7 @@
   const edits = {}; // key -> the text typed, only where it differs from the value now
   let preview = null; // the server's answer for the edits: {ok, body, sent}, sent being the edits it was asked about
   let sending = null; // the edits of an apply that is on its way
-  let result = null; // what the last apply or undo said
+  let result = null; // what the last apply said, or that its answer is not known
   let barEl = null, timer = null, seq = 0;
 
   const fmt = (v) => (v === null || v === undefined ? '—' : String(v));
@@ -245,14 +245,18 @@
       P.render();
       if (count()) schedule(); // a value typed since the press waits for its own apply
     } else {
+      if (!res.body.unknown) { sending = null; preview = res; marks(); renderBar(); return; }
+      const before = P.state;
+      await P.load();
       sending = null;
-      preview = res;
-      marks();
-      renderBar();
-      if (!res.body.unknown) return;
-      await P.load(); // an edit the server holds by now is no longer an edit (after, below)
-      if (!count()) result = { title: 'Applied', lines: ['No answer came, but the settings were read again and hold these values.'] };
-      renderBar();
+      // "Applied" only when the settings were read again and every value asked for is there
+      const now = P.state === before ? [] : P.state.settings.learnable;
+      const held = rows.every((c) => now.some((x) => x.key === c.key && fmt(x.value) === fmt(c.new)));
+      if (held) for (const k of Object.keys(sent)) if (edits[k] === sent[k]) delete edits[k];
+      preview = null;
+      result = held ? { title: 'Applied', lines: ['No answer came, but the settings were read again and hold these values.'] }
+        : { unknown: true, title: 'Not known', lines: [res.body.error] };
+      schedule(); // the edits that are left get a new preview, and with it Apply
     }
   }
 
@@ -270,7 +274,7 @@
     const d = P.state;
     const kids = [];
     if (result) {
-      kids.push(h('p', { class: 'preview', role: 'status' }, st('ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
+      kids.push(h('p', { class: 'preview', role: result.unknown ? 'alert' : 'status' }, st(result.unknown ? 'warn' : 'ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
     }
     if (count()) {
       if (!preview) kids.push(h('div', { class: 'preview' }, h('span', { class: 'dim' }, 'Checking what would change…')));
@@ -286,7 +290,7 @@
       } else {
         const disc = h('button', { class: 'btn sm', type: 'button' }, 'Discard');
         disc.addEventListener('click', discard);
-        kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', preview.body && preview.body.unknown ? 'Not known' : 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
+        kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
       }
     }
     if (d && d.settings.undo_id && !count()) {
