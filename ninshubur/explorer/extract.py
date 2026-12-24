@@ -1042,8 +1042,9 @@ def _shown(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], names: 
     """What the page shows with labels: its rows and blocks, else the one thing it is about; each with its name, its own link and its values."""
     named = _named(how)
     heads = frozenset(label for n in _name_fields(fields) for label in named.get(n, ()))
-    found = shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
-    if not found and _may_be_a_thing(doc) and (one := thing(doc, names, [VISITS], _dates(how), named)):
+    waits = how.get("recipes") == "on"   # such an order's pages are kept for a recipe, unless the names are marked as such
+    found = shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, waits)
+    if not found and not waits and _may_be_a_thing(doc) and (one := thing(doc, names, [VISITS], _dates(how), named)):
         found = [(one[0], _link(base, base), one[1])]
     return found
 

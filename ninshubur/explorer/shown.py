@@ -782,7 +782,7 @@ def _heads_a_table(head: list[Node], labels: list[str], rows: list[list[Node]], 
 
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]], dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str], sure: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
     while rows and len(_cells(rows[0])) == 1:   # the table's own title over its headings
         rows = rows[1:]
     head = _cells(rows[0]) if rows else []
@@ -804,7 +804,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
             at[name] = found[0]
     if not _enough(dict.fromkeys(at, ""), names, dated):
         return []
-    if not called and (i := _named_by(labels, claimed, body, link, budget)) is not None:
+    if not called and not sure and (i := _named_by(labels, claimed, body, link, budget)) is not None:
         called = [i]
     if len(called) != 1:
         return []
@@ -841,7 +841,7 @@ def _linked(out: list[tuple[str, str | None, dict[str, str]]], firsts: list[str]
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
-           named: Named, dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+           named: Named, dated: list[str], sure: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
     """Blocks with one heading of this level each: the heading is the name, the labels in the block give the values."""
     heads = [n for n in nodes if n.tag == level]
     if not 2 <= len(heads) <= MAX_HEADINGS:
@@ -860,7 +860,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         inner = list(_walk(card, budget))
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
         blocks.append((h, inner[:cut]))
-    return _blocks(blocks or _under(heads, budget), names, link, budget, named, dated)
+    return _blocks(blocks or ([] if sure else _under(heads, budget)), names, link, budget, named, dated)
 
 
 def _blocks(blocks: list[tuple[Node, list[Node]]], names: list[str], link, budget: list[int],
@@ -963,24 +963,26 @@ def _entries(nodes: list[Node], names: list[str], budget: list[int], named: Name
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
-         dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset()) -> list[tuple[str, str | None, dict[str, str]]]:
+         dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset(),
+         sure: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
-    ``heads`` are the labels the order names for the column of names."""
+    ``heads`` are the labels the order names for the column of names. ``sure`` is for an order that waits for a site's recipe: only a list
+    whose names are marked as such, by a column called a name or a heading in each block."""
     nodes = list(_walk(doc.root, budget))
     out, aside = [], False
     for t in nodes:
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads, dated)
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, sure)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
-            out = _cards(nodes, level, names, link, budget, named, dated)
+            out = _cards(nodes, level, names, link, budget, named, dated, sure)
             _dated([rec for _, _, rec in out], dated)
-    if not out:
+    if not out and not sure:
         out = _blocks(_entries(nodes, names, budget, named), names, link, budget, named, dated)
         _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

@@ -109,7 +109,8 @@ def test_with_the_switch_off_the_page_is_read_exactly_as_before(home, policy):
     rep, got = go(e, sb, OrderRead.of(the_order("off")))
     own = the_order("off").how  # sent as the order has it, with its date fields named (``extract.sent_how``)
     assert "recipe" not in sb.hows[0] and sb.hows[0] == {**own, "structured": {**own["structured"], "dates": ["deadline"]}}
-    assert got == [] and rep.lines[0].code == NO_STRUCTURED
+    # its table is read by the headings alone, so each row has the page's address and not its own
+    assert [r["fields"]["name"] for r in got] and {r["fields"]["url"] for r in got} == {"https://fund.harlow.example/"}
 
 
 def test_with_no_recipe_for_the_shape_the_page_is_read_as_before(home, policy):

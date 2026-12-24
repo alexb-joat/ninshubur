@@ -395,3 +395,11 @@ def test_the_one_heading_under_it_stands_in_for_a_main_heading(title, body):
 ])
 def test_another_heading_does_not_stand_in(title, body):
     assert read(body, head=f"<title>{title}</title>" if title else "") == []
+
+
+def test_an_order_that_waits_for_a_recipe_reads_only_names_marked_as_names():
+    waits = {**KITE, "how": {**KITE["how"], "recipes": "on"}}
+    kinds = _kites("Bora", "Jugo").replace("<th>Name</th>", "<th>Drachen</th>")
+    assert names(kinds) == ["Bora", "Jugo"] and names(kinds, **waits) == []
+    one = "<h1>Bora</h1><p>Stoff: Nylon<br>Preis: 4 €</p>"
+    assert names(one) == ["Bora"] and names(one, **waits) == []

@@ -941,7 +941,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
   words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.
 
-Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
+Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them. From a
+page without structured data such an order reads only lists whose names are marked as names; other pages are kept for a recipe.
 
 ## 6i. Empty cells in an order's rows
 
