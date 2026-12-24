@@ -12,6 +12,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A `date` field reads a day with an hour, a weekday or a remark around it, in twelve languages: `Fri 12 March 2027, 7 pm`, `12 de marzo de 2027`. `5–9 March 2027` fills only a field whose name says first or last day (`start`, `end_date`). A postponed day, two dates, and a weekday that is another day's fill nothing.
 
+- A `money` field reads a price with a remark that leaves it what it was: `25 euro`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`. A price per night, a deposit, `from £45` or one end of `£45–£60` fills only a field whose name asks for it (`price_per_night`, `deposit`, `price_from`, `price_max`); `£40 plus VAT` and `£12 members` fill no `price`.
+
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order can keep a page's words where a date is missing: with a `str` field `deadline_text` beside the date `deadline`, a page that says "Rolling" or "Open all year" fills the first and leaves the date empty. Only words about time are kept, never a name or a way to reach someone. An order without such a field is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)

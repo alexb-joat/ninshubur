@@ -24,7 +24,7 @@ from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
 from ...schemas import _MONTH_WORDS, _WEEKDAYS, ORDER_LIMITS, parse_when, written_day
-from .. import days, store, values
+from .. import amounts, days, store, values
 from ..frontier import Frontier, Limits, Offer
 from ..shown import _gives_a_street, reaches_a_person
 
@@ -245,7 +245,8 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
 
     An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a number also from a text
     that has one, with a unit or a remark (``values.number``), a ``money`` value from
-    a text that is one amount and its currency (``money.read``), a ``date`` is the day as written (``_dated``), also in
+    a text that is one amount and its currency (``money.read``), or that
+    with a remark that leaves it what it was (``amounts.amount``), a ``date`` is the day as written (``_dated``), also in
     a text that names one day (``days.day``), an ``enum`` value is one
     the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed, so a required
     field it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value
@@ -270,7 +271,10 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
                 n, why = _number(order, name, kind, raw)
                 value = _NOT_TYPED if n is None else n
         elif kind == "money":
-            value = money.read(raw)[0] or _NOT_TYPED
+            value = money.read(raw)[0]
+            if value is None and isinstance(raw, str) and not reaches_a_person(raw):
+                value = amounts.amount(name, raw, _labels(order, name))
+            value = value or _NOT_TYPED
         elif kind in ("date", "datetime") and isinstance(raw, str):
             value = _dated(kind, raw)
             if value is _NOT_TYPED and kind == "date":

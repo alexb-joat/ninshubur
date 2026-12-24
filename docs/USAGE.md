@@ -991,8 +991,15 @@ stay together from the page to the file:
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
-  and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
+  and a quarter in one country, one and a quarter in another), a range or `from £5` (but see below), a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
+- A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
+  The words are a closed list in the twelve languages.
+- A remark that says what the price is for counts only when the field's name says the same: `£45 per night` fills `price_per_night` and
+  not `price`, `£200 deposit` fills `deposit`, `£40 ex VAT` fills `price_ex_vat`. `from £45` fills `price_from` or `min_price`, and a
+  range such as `£45–£60` gives its lower end to `price_min` and its upper end to `price_max`. In every other field these stay empty: `£40 plus VAT`,
+  `£12 members`, `£5 each`. To keep the page's words, map a second field of type `str` to the same place. `Free` fills no `money`
+  field, as it names no currency.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways. Only pounds: petrol is priced with three decimals in euros
   and dollars (`1,649 €` a litre). A page that writes decimals with a comma and quotes pounds to three of them (`1,476 £`) is read wrong.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
