@@ -1017,24 +1017,29 @@ ninshubur order results used-vans --left-out                       # the rows th
 ```
 
 **What counts as the word.** The whole word or phrase, anywhere in that field; capitals, accents and punctuation make no difference.
-`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Other forms of a word are other words, so write
-`reserve` and `reserved` if you mean both. A few cases to know:
+`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Write each form of a word you mean, because another form is another word: `sold, sells`; `venduto, venduti`.
+A few cases to know:
 
-- A word straight after a "not" stays: "not sold", "not yet sold", "nicht verkauft". Ninshubur knows a fixed list of such words in several
-  languages; a "not" further away or in another language is not noticed.
+- A row stays when its field says no to the word: "not sold", "no longer reserved", "nicht mehr reserviert", "keine Reservierung", "not sold or
+  reserved" (for both words), "Sold: no". Ninshubur knows a fixed list of such words in several languages; a "not" further away or in another
+  language is not noticed. "No. 5 sold" and "no reserve, sold" do go. Where it could be read both ways the row stays.
 - Everything else with the word goes, also "sold separately" and a name that holds it ("Wanted: a van", but "The Most Wanted Van" too).
   So prefer a field that says one thing, such as `status`, and look at the rows left out once.
 - In Chinese, Japanese, Thai and other scripts written without spaces, the word counts wherever its letters stand together.
 - An empty field never leaves a row out, and a word looks only at its own field.
-- Words are taken literally: `*` or `.` is not a pattern.
+- Words are taken literally: `*` or `.` is not a pattern. A `+` or `#` straight after a letter belongs to the word, so `C++` is not `C`. Because
+  accents make no difference, Vietnamese `bán` finds `bàn` too.
 
 **Nothing is lost.** The records stay stored. The preview, the table and `order sheet` say how many rows were left out and by
 which word, and both pages with the table have a button that shows those rows (at most 200; the command shows them all). Take a word away and its
-rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed.
+rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed. The Orders list counts the stored records and
+says beside them how many are in the table, and so do the order's page and `order list`. "How many rows have a value" (6i) counts the
+left-out rows too, so a "read from" path is not called wrong because the rows it filled are not wanted. A sheet you drew before you set
+the words may hold rows that have left the table; `order score` says so.
 
 **Limits.** Only fields of the order can be named, because nothing else on a page is stored: to leave out by status, give the order a `status`
-field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so the word must stand in one of them. A field takes 20 words of at most
-60 characters, each with two letters or digits or more and no comma. Anything else is refused with the reason.
+field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so a word that stands in none of them is refused. A field takes 20 words of at most
+60 characters, each with two letters or digits or more (or one letter with its sign, like `C#`) and no comma. Anything else is refused with the reason.
 
 ## 7. Tuning before real work starts
 
