@@ -123,8 +123,8 @@ ninshubur suggest --held
 
 A suggestion is held, and never exported to a calendar, when its evidence was tainted (the text
 contained something that looked like an injected instruction, a script, a key), its source is
-under suspicion (one bad item puts a source in `suspect`; new items from it are held until it
-behaves), or a single T2/T3 source claims something worth more than the corroboration threshold.
+under suspicion (a high-severity item puts a source in `suspect` at once, a lesser one lowers its
+reputation until it gets there; new items from a suspect source are held), or a single T2/T3 source claims something worth more than the corroboration threshold.
 `ninshubur sources review <name>` shows why a source is suspect or quarantined, with hashes, not
 the content; `--clear` restores it after a human looked.
 
@@ -1007,8 +1007,8 @@ the weekly digests. It opens no network port (the page in section 8b is a separa
 resolves or has a route (a laptop waking before Wi-Fi is back), it waits instead of fetching and
 writes `offline` and `online` to `logs/policy.jsonl`; a waiting source is not counted as failing.
 
-A running daemon follows changes to `sources` in `config.yaml` within one tick (`sources enable`,
-`sources disable`, `sources add`, a hand edit). Any other setting, and `profiles.yaml`, needs a
+A running daemon follows changes to `sources` in `config.yaml` (`sources enable`, `sources disable`,
+`sources add`, a hand edit) and to `profiles.yaml` within one tick. Any other setting needs a
 restart: `systemctl --user restart ninshubur`. Pausing leaves a source's health alone, so a
 quarantine lasts until `sources review <name> --clear`.
 
@@ -1123,7 +1123,7 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 
 **Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`), in the data folder: the daemon to `logs/beats/YYYY-MM-DD.jsonl`, the explorer to `explorer/logs/beats/YYYY-MM-DD.jsonl` (its unit may write only `explorer/`): whether a source or a queued URL was due, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `crawl_stalled`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `tick_error:<Type>`). While a crawl runs longer than a tick the daemon also beats once per tick: the first beat comes 0.4 tick after the crawl starts and says it worked, each later one says `worked` only if a request finished since the one before (the newest row of the `fetches` table moved) or a wait the crawl can name is on (a host's Retry-After or its pacing gap), and otherwise `crawl_stalled`; a Crawl-delay longer than a tick that the crawl is sitting out shows as `crawl_stalled`. The daemon's line also carries how long the machine was suspended since its last tick (on Linux the boot clock's advance minus the monotonic clock's, exact from one second up; elsewhere the wall clock's advance minus the monotonic clock's, counted from one minute up because a shorter gain may be a time correction) and, on Linux, when the machine last started. Files are mode 0600, append-only, and removed after 35 days. A line holds no page text and no URL.
 
-**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Five rules:
+**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Six rules:
 
 - `stop_file` (stopped): the global STOP file or the explorer's own exists.
 - `explorer_idle` (degraded): the explorer read no page for more than 3 awake hours while URLs wait.
