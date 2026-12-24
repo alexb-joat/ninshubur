@@ -379,4 +379,4 @@ def test_a_quarantined_source_is_not_counted_as_paused(cli, home):
     conn.close()
     state = built(home)
     off = sum(1 for x in state["sources"] if x["enabled"] and not x["fetchable"] and not x["hand_off_only"])
-    assert off > 1 and _s1(state).endswith(f" · 0 paused · {off} cannot be fetched")
+    assert off > 1 and _s1(state).endswith(f" · 0 paused · {off} not fetched")

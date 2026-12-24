@@ -285,7 +285,7 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
     unfetched = [s for s in rows_ if not s["fetchable"] and not s["hand_off_only"]]
     paused = sum(1 for s in unfetched if not s["enabled"])
     held = [s["label"] for s in unfetched if s["enabled"]]  # switched on, and not fetched for the reason in the list
-    held_text = f" · {len(held)} {held[0] if len(set(held)) == 1 else 'cannot be fetched'}" if held else ""
+    held_text = f" · {len(held)} {held[0] if len(set(held)) == 1 else 'not fetched'}" if held else ""
     ok = sum(1 for s in rows_ if s["fetchable"])
     parsed = sum(s["parse_ok"] for s in rows_)
     failed = sum(s["parse_fail"] for s in rows_)
