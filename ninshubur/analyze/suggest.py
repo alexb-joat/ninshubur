@@ -62,16 +62,16 @@ class Suggestion:
         return (self.est_value - self.est_cost) / max(self.est_cost, 1.0)
 
 
-def fingerprint(kind: str, entity_keys: list[str], window_start: float | None) -> str:
-    bucket = int(window_start // (7 * DAY)) if window_start else 0
-    raw = f"{kind}|{'|'.join(sorted(entity_keys))}|{bucket}"
+def fingerprint(kind: str, profile: str | None, entity_keys: list[str], generation: int = 0) -> str:
+    """What a suggestion is about and for whom, no time in it. ``generation`` counts the rows that were there before: see
+    ``Suggester._company_fingerprint`` (hiring) and ``Suggester._match_stored`` (every other kind) for when a new one starts."""
+    raw = f"{kind}|profile:{profile or ''}|{'|'.join(sorted(entity_keys))}|g{generation}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def company_fingerprint(kind: str, profile: str | None, company_key: str, generation: int = 0) -> str:
-    """Per-company kinds: profile and company, no time bucket (see ``Suggester._company_fingerprint``)."""
-    raw = f"{kind}|profile:{profile or ''}|{company_key}|g{generation}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+def _covered(date: str | None, decided: dict) -> bool:
+    """Whether a decision still holds for the event as it is dated now: always, unless the date moved to a later day."""
+    return not (date and decided["date"] and date > decided["date"])
 
 
 def _evidence(item: dict, src: dict | None, values: dict) -> dict:
@@ -197,7 +197,7 @@ class Suggester:
         return None
 
     def _finish(self, s: Suggestion, items: list[dict], tier: int, n_sources: int | None = None) -> Suggestion:
-        s.fingerprint = fingerprint(s.kind, s.entity_keys, s.best_window[0] if s.best_window else None)
+        s.fingerprint = fingerprint(s.kind, s.profile, s.entity_keys)
         reason = self._hold_reason(items, tier, s.est_value, n_sources)
         if reason:
             s.status, s.held_reason = "held", reason
@@ -496,7 +496,7 @@ class Suggester:
                 decided = float(latest["decided_at"] or latest["updated_at"] or 0.0)
                 if not any(float(i["first_seen_at"]) > decided for i in items):
                     return latest["fingerprint"]
-        return company_fingerprint(s.kind, s.profile, s.entity_keys[0], gen)
+        return fingerprint(s.kind, s.profile, s.entity_keys, gen)
 
     def build_tool_outage(self, profile: Profile) -> list[Suggestion]:
         now = self.now()
@@ -598,8 +598,62 @@ class Suggester:
                 "stay_live": len(rest) - by_date, "past_expiry": by_date,
                 "decided_untouched": sum(1 for r in old if r["status"] in DECIDED)}
 
+    def _event_rows(self) -> dict[tuple, list[dict]]:
+        """The stored rows of every kind but hiring, newest first, by kind, profile and what they are about. ``date`` is the day
+        that makes it another occasion when it moves: a call's deadline, a conference's start. ``decided``: a person decided
+        it, also when the outage it was about ended later."""
+        judged = {int(r["suggestion_id"]) for r in rows(self.conn, "SELECT DISTINCT suggestion_id FROM feedback")}
+        out: dict[tuple, list[dict]] = {}
+        for r in rows(self.conn, """SELECT id, fingerprint, kind, profile, status, entity_keys, deadline,
+                                    CASE kind WHEN 'conference_prospecting' THEN json_extract(evidence, '$[0].values.startDate') END AS start
+                                    FROM suggestions WHERE kind!='hiring_signal_outreach' ORDER BY id DESC"""):
+            r["date"] = r["start"] or (_d(r["deadline"]) if r["kind"] == "cfp_submit" and r["deadline"] else None)
+            r["decided"] = r["status"] in DECIDED or (r["status"] == "expired" and int(r["id"]) in judged)
+            out.setdefault((r["kind"], r["profile"], *sorted(uj(r["entity_keys"], []))), []).append(r)
+        return out
+
+    def _match_stored(self, built: list[Suggestion]) -> set[str]:
+        """One suggestion per event and profile: give each built one the fingerprint of the stored row it continues, and
+        return those rows that are expired but were never decided (they come back as themselves).
+
+        A decision holds until the event's date moves to a later day; then a new suggestion starts, once. An undecided row
+        follows the event, whatever its date does. Matching reads the event and the profile from the row, not its
+        fingerprint, so rows of earlier versions (one per week, fingerprints without the profile) are continued as they are.
+        The live copies those versions left are expired here, never deleted, also for events nothing was built for today."""
+        stored = self._event_rows()
+        revive: set[str] = set()
+        keep: dict[tuple, str] = {}
+        for s in built:
+            if s.kind == "hiring_signal_outreach":
+                continue
+            key = (s.kind, s.profile, *sorted(s.entity_keys))
+            known = stored.get(key, [])
+            date = s.evidence[0]["values"].get("startDate") if s.kind == "conference_prospecting" else (
+                _d(s.deadline) if s.kind == "cfp_submit" else None)
+            decided = [r for r in known if r["decided"] and _covered(date, r)]
+            # an accepted row first: its calendar entry has to follow the event
+            row = (next((r for r in decided if r["status"] == "accepted"), None) or next(iter(decided), None)
+                   or next((r for r in known if r["status"] in LIVE), None)
+                   or next((r for r in known if r["status"] == "expired" and not r["decided"]), None))
+            s.fingerprint = row["fingerprint"] if row else fingerprint(s.kind, s.profile, s.entity_keys, len(known))
+            if row and row["status"] == "expired" and not row["decided"]:
+                revive.add(s.fingerprint)
+            keep[key] = s.fingerprint
+        copies = []
+        for key, known in stored.items():
+            live = [r for r in known if r["status"] in LIVE]
+            if key not in keep:
+                open_ = [r for r in live if not any(d["decided"] and _covered(r["date"], d) for d in known)]
+                keep[key] = open_[0]["fingerprint"] if open_ else ""
+            copies += [r["id"] for r in live if r["fingerprint"] != keep[key]]
+        if copies:  # one statement, so also thousands of them are one write
+            self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') "
+                              "AND id IN (SELECT value FROM json_each(?))", (self.now(), j(copies)))
+        return revive
+
     def _upsert(self, built: list[Suggestion]) -> None:
         now = self.now()
+        revive = self._match_stored(built)
         for s in built:
             existing = one(self.conn, "SELECT id, status FROM suggestions WHERE fingerprint=?", (s.fingerprint,))
             if existing is None:
@@ -616,7 +670,7 @@ class Suggester:
             else:
                 s.id = int(existing["id"])
                 status = existing["status"]
-                if status in LIVE:
+                if status in LIVE or (status == "expired" and s.fingerprint in revive):
                     status = s.status  # held <-> new follows the evidence; human decisions stick
                     held_reason = s.held_reason
                 else:

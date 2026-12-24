@@ -30,6 +30,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A suggestion you accepted or dismissed no longer comes back as new the next week. A call for papers, a conference, a service request or an open outage gives one suggestion per profile, and your decision sticks. When a deadline moves to a later day after you decided, you get one new suggestion. The weekly copies already stored are cleared up by the next `run`: one stays in the list, the other undecided ones become `expired`, nothing is deleted.
+- Two profiles that match the same event each get their own suggestion, with their own text. They shared one, so one client's suggestion was missing and the other showed the wrong client's pains. An event you decided on before this update can therefore appear once for the profile that had no suggestion of its own.
 - A source with a `params` setting it can't use (`queries:` left empty, `events_per_day: twenty`) no longer ends the daemon's tick, and with it every other source, the clean-up and the sinks. Only that source stops and backs off; `run` and `health` name it and the setting.
 - So does a source with a mistyped `adapter`, a `params` key that isn't text, or a list where a `trust` field takes one value: it is left out and named, and the other sources are read.
 - A source that was read once while the clock was more than a day ahead is read again when the clock is right, instead of weeks later. A source that was failing then keeps its date (`run --source NAME` reads it now).

@@ -350,6 +350,12 @@ evidence, the total in the reasons). A new posting updates that suggestion inste
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
 when you decided; then a new suggestion starts.
 
+Calls for papers, conferences, service requests and outages get one suggestion per event and profile, for as long as
+the event qualifies. What you decide sticks. Only a deadline (or a conference's start) that moves to a later day after
+you decided starts a new suggestion; an earlier one is corrected in the suggestion you have. A conference has two, one
+before it and one after it. Databases from before this change hold a copy per week: the next `run` keeps one, sets the
+other undecided copies to `expired` and deletes none.
+
 Databases from before this change hold one hiring suggestion per posting. The next `run` expires
 the ones a company suggestion now covers (never the ones you already decided). To see the numbers
 first:
@@ -425,7 +431,7 @@ that one event and never reaches the others. Everything extracted is marked **un
 planted fake speaker can at worst produce a suggestion that says "verify before contact".
 
 ```bash
-ninshubur suggest --kind conference_prospecting          # one suggestion per crawled event
+ninshubur suggest --kind conference_prospecting          # per crawled event and profile
 ninshubur show 12                                         # ... with the prospect table
 ninshubur export prospects --format csv --event 2026-saastock   # or --profile <client>, --since 30d
 ninshubur lookup "SaaStock" --dry-run                     # crawl one event now, store nothing, print what was found

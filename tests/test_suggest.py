@@ -58,10 +58,12 @@ def test_timing_windows():
     assert 0.4 <= h.factor(NOW) < 1.0  # a day before the window opens
 
 
-def test_fingerprint_is_stable_within_a_week_bucket():
-    a = fingerprint("cfp_submit", ["event:x"], NOW)
-    assert a == fingerprint("cfp_submit", ["event:x"], NOW + 3600) and len(a) == 24
-    assert a != fingerprint("cfp_submit", ["event:y"], NOW)
+def test_fingerprint_is_the_kind_the_profile_and_the_event():
+    a = fingerprint("cfp_submit", "client-a", ["event:x", "held"])
+    assert a == fingerprint("cfp_submit", "client-a", ["held", "event:x"]) and len(a) == 24
+    others = [fingerprint("cfp_submit", "client-a", ["event:y", "held"]), fingerprint("cfp_submit", "client-b", ["event:x", "held"]),
+              fingerprint("tool_outage", "client-a", ["event:x", "held"]), fingerprint("cfp_submit", "client-a", ["event:x", "held"], 1)]
+    assert len({a, *others}) == 5
 
 
 def test_builders_end_to_end(home):
@@ -293,7 +295,6 @@ def test_a_new_posting_next_week_updates_the_same_suggestion(home):
     second = next(s for s in sug.build_all() if s.kind == "hiring_signal_outreach")
     assert second.id == first.id and second.fingerprint == first.fingerprint and len(second.item_ids) == 2
     assert len(live_hiring(env.conn)) == 1
-    assert fingerprint("hiring_signal_outreach", second.entity_keys, NOW) != fingerprint("hiring_signal_outreach", second.entity_keys, NOW + 8 * DAY)
 
 
 def test_two_profiles_matching_one_company_each_get_their_own(home):
@@ -511,3 +512,219 @@ def test_a_suggestion_ends_when_its_last_job_closes(home):
     env.conn.execute("UPDATE items SET gone_at=NULL")  # a job came back
     sug.build_all()
     assert len(live_hiring(env.conn)) == 1
+
+
+# --- one suggestion per event and profile -----------------------------------------------------------
+CLIENT = {"topics": ["python"], "tools_in_use": [{"kind": "llm_provider", "id": "anthropic/claude"}], "keywords": ["outbound"],
+          "thresholds": {"relevance": 0.1}}
+ONE = {"client-a": CLIENT | {"pains": ["slow tests"]}}
+TWO = ONE | {"client-b": CLIENT | {"pains": ["bad hiring"]}}
+
+
+def add_event(conn, uid, title, *, dates, kind="event", published=None, attrs=None):
+    item_id = int(conn.execute(
+        """INSERT INTO items(uid, source, kind, title, url, text, published_at, first_seen_at, last_seen_at, fetched_at, attrs, legal_basis)
+           VALUES (?, 'made-up', ?, ?, ?, '', ?, ?, ?, ?, ?, 'public_business_info')""",
+        (uid, kind, title, f"https://{uid}.example/", published, NOW, NOW, NOW, json.dumps({"topic": "python", "tier": 1} | (attrs or {})))).lastrowid)
+    set_dates(conn, item_id, dates)
+    return item_id
+
+
+def set_dates(conn, item_id, dates):
+    for kind, at in dates.items():
+        conn.execute("INSERT OR REPLACE INTO item_dates(item_id, kind, at) VALUES (?,?,?)", (item_id, kind, at))
+
+
+def set_deadline(conn, item_id, at):
+    conn.execute("UPDATE item_dates SET at=? WHERE item_id=? AND kind='cfp_deadline'", (at, item_id))
+
+
+def add_cfp(conn, uid="pyfest", days=60.0):
+    return add_event(conn, uid, "PyFest", dates={"cfp_deadline": NOW + days * DAY})
+
+
+def add_conference(conn, uid="meetup", days=-10.0):
+    item_id = add_event(conn, uid, "Data Meetup", dates={"event_start": NOW + days * DAY})
+    page = add_event(conn, f"{uid}-page", "Sponsors", dates={}, kind="prospect_page", attrs={"event_uid": uid})
+    company = conn.execute("INSERT INTO entities(type, key, name, source, legal_basis, fetched_at) VALUES ('company', ?, 'Quiet Labs', 'made-up', 'x', ?)",
+                           (f"company:{uid}.example", NOW)).lastrowid
+    conn.execute("INSERT INTO item_entities(item_id, entity_id, role) VALUES (?,?,'sponsor')", (page, company))
+    return item_id
+
+
+def add_request(conn, uid="ask"):  # no date of its own, so it qualifies every week
+    return add_event(conn, uid, "Looking for outbound help", dates={}, kind="service_request")
+
+
+def add_outage(conn, uid="inc-1"):
+    return add_event(conn, uid, "Elevated errors", dates={"incident_started": NOW}, kind="incident",
+                     attrs={"provider": "claude", "impact": "major", "status": "investigating"})
+
+
+ONE_TIME = {"cfp_submit": add_cfp, "conference_prospecting": add_conference, "service_request_lead": add_request, "tool_outage": add_outage}
+
+
+def of_kind(conn, kind):
+    return rows(conn, "SELECT * FROM suggestions WHERE kind=? ORDER BY id", (kind,))
+
+
+def states(conn, kind="cfp_submit"):
+    return [(r["profile"], r["status"]) for r in of_kind(conn, kind)]
+
+
+def build_for_weeks(env, sug, weeks):
+    for _ in range(weeks):
+        env.clock.advance(7 * DAY)
+        sug.build_all()
+
+
+@pytest.mark.parametrize("kind", ONE_TIME)
+@pytest.mark.parametrize("decision", ["accept", "dismiss", None])
+def test_one_event_gives_one_suggestion_for_all_its_weeks(home, kind, decision):
+    env, sug = company_env(home, ONE)
+    ONE_TIME[kind](env.conn)
+    sug.build_all()
+    first, = of_kind(env.conn, kind)
+    if decision:
+        env.conn.execute("UPDATE suggestions SET status='new', held_reason=NULL")
+        getattr(Feedback(env.conn, [], now=env.clock.now), decision)(first["id"])
+    build_for_weeks(env, sug, 5)
+    after, = of_kind(env.conn, kind)
+    assert after["id"] == first["id"] and after["fingerprint"] == first["fingerprint"]
+    assert after["status"] == {"accept": "accepted", "dismiss": "dismissed", None: first["status"]}[decision]
+
+
+@pytest.mark.parametrize("kind", ONE_TIME)
+def test_two_profiles_matching_one_event_each_get_their_own(home, kind):
+    env, sug = company_env(home, TWO)
+    ONE_TIME[kind](env.conn)
+    sug.build_all()
+    sug.build_all()
+    a, b = of_kind(env.conn, kind)
+    assert (a["profile"], b["profile"]) == ("client-a", "client-b")
+    if kind == "cfp_submit":
+        assert "slow tests" in a["steps"] and "bad hiring" not in a["steps"]
+        assert "bad hiring" in b["steps"] and "slow tests" not in b["steps"]
+    env.conn.execute("UPDATE suggestions SET status='new', held_reason=NULL")
+    Feedback(env.conn, [], now=env.clock.now).dismiss(a["id"])
+    build_for_weeks(env, sug, 1)
+    a, b = of_kind(env.conn, kind)
+    assert a["status"] == "dismissed" and b["status"] in ("new", "held")
+
+
+def test_a_later_deadline_after_a_decision_is_a_new_suggestion_once(home):
+    env, sug = company_env(home, ONE)
+    item = add_cfp(env.conn, days=40)
+    sug.build_all()
+    set_deadline(env.conn, item, NOW + 45 * DAY)
+    sug.build_all()
+    row, = of_kind(env.conn, "cfp_submit")
+    assert row["status"] == "new" and row["deadline"] == NOW + 45 * DAY  # undecided: the same row follows the date
+    Feedback(env.conn, [], now=env.clock.now).accept(row["id"])
+    set_deadline(env.conn, item, NOW + 42 * DAY)
+    sug.build_all()
+    row, = of_kind(env.conn, "cfp_submit")
+    assert row["status"] == "accepted" and row["deadline"] == NOW + 42 * DAY  # earlier: the accepted one must show it
+    set_deadline(env.conn, item, NOW + 60 * DAY)
+    build_for_weeks(env, sug, 3)
+    old, new = of_kind(env.conn, "cfp_submit")
+    assert (old["status"], new["status"]) == ("accepted", "new") and new["deadline"] == NOW + 60 * DAY
+    set_deadline(env.conn, item, NOW + 42 * DAY)  # taken back: the decision covers it again
+    sug.build_all()
+    assert states(env.conn) == [("client-a", "accepted"), ("client-a", "expired")]
+
+
+def test_next_edition_and_a_second_outage_are_new_suggestions(home):
+    env, sug = company_env(home, ONE)
+    conference = add_conference(env.conn, days=20)
+    add_outage(env.conn, "inc-1")
+    sug.build_all()
+    env.conn.execute("UPDATE suggestions SET status='dismissed'")
+    add_outage(env.conn, "inc-2")
+    sug.build_all()
+    assert states(env.conn, "tool_outage") == [("client-a", "dismissed"), ("client-a", "new")]
+    env.clock.advance(330 * DAY)  # the same record now names next year's date
+    env.conn.execute("UPDATE item_dates SET at=? WHERE item_id=?", (NOW + 385 * DAY, conference))
+    build_for_weeks(env, sug, 3)
+    got = of_kind(env.conn, "conference_prospecting")
+    assert len(got) == 2 and got[0]["status"] == "dismissed" and got[1]["status"] in ("new", "held")
+
+
+def test_an_undecided_suggestion_that_expired_comes_back_as_itself(home):
+    env, sug = company_env(home, ONE)
+    incident = add_outage(env.conn)
+    sug.build_all()
+    attrs = one(env.conn, "SELECT attrs FROM items WHERE id=?", (incident,))["attrs"]
+    env.conn.execute("UPDATE items SET attrs=? WHERE id=?", (json.dumps(json.loads(attrs) | {"resolved": True}), incident))
+    sug.build_all()
+    assert states(env.conn, "tool_outage") == [("client-a", "expired")]
+    env.conn.execute("UPDATE items SET attrs=? WHERE id=?", (attrs, incident))
+    sug.build_all()
+    assert states(env.conn, "tool_outage") == [("client-a", "new")]
+
+
+def test_an_accepted_outage_that_resolved_stays_decided(home):
+    env, sug = company_env(home, ONE)
+    incident = add_outage(env.conn)
+    sug.build_all()
+    Feedback(env.conn, [], now=env.clock.now).accept(of_kind(env.conn, "tool_outage")[0]["id"])
+    attrs = one(env.conn, "SELECT attrs FROM items WHERE id=?", (incident,))["attrs"]
+    env.conn.execute("UPDATE items SET attrs=? WHERE id=?", (json.dumps(json.loads(attrs) | {"resolved": True}), incident))
+    sug.build_all()
+    env.conn.execute("UPDATE items SET attrs=? WHERE id=?", (attrs, incident))
+    build_for_weeks(env, sug, 2)
+    assert states(env.conn, "tool_outage") == [("client-a", "expired")]
+
+
+def weekly_copies(conn, *statuses, kind="cfp_submit"):
+    """What earlier versions stored: a row per week for the same event, each with a fingerprint of its own."""
+    first, = of_kind(conn, kind)
+    cols = [c for c in first if c not in ("id", "fingerprint", "status")]
+    for n, status in enumerate(statuses):
+        conn.execute(f"INSERT INTO suggestions(fingerprint, status, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})",
+                     (f"{kind}-week-{n}", status, *(first[c] for c in cols)))
+    conn.execute("UPDATE suggestions SET status='expired' WHERE id=?", (first["id"],))
+
+
+@pytest.mark.parametrize("kind", ONE_TIME)
+def test_stored_weekly_copies_of_an_undecided_event_leave_one(home, kind):
+    env, sug = company_env(home, ONE)
+    ONE_TIME[kind](env.conn)
+    sug.build_all()
+    weekly_copies(env.conn, "new", "held", "new", kind=kind)
+    build_for_weeks(env, sug, 2)
+    got = [r["status"] for r in of_kind(env.conn, kind)]
+    assert got[:3] == ["expired"] * 3 and got[3] in ("new", "held") and len(got) == 4
+
+
+@pytest.mark.parametrize("kind", ONE_TIME)
+@pytest.mark.parametrize("decided", ["accepted", "dismissed", "done"])
+def test_a_stored_decision_covers_the_weekly_copies(home, kind, decided):
+    env, sug = company_env(home, ONE)
+    ONE_TIME[kind](env.conn)
+    sug.build_all()
+    weekly_copies(env.conn, "new", decided, "new", kind=kind)
+    build_for_weeks(env, sug, 2)
+    assert [r["status"] for r in of_kind(env.conn, kind)] == ["expired", "expired", decided, "expired"]
+
+
+def test_stored_copies_go_also_when_the_event_no_longer_qualifies(home):
+    env, sug = company_env(home, ONE)
+    add_cfp(env.conn, days=10)
+    sug.build_all()
+    weekly_copies(env.conn, "new", "new")
+    env.clock.advance(8 * DAY)  # two days left: not suggested any more, not past its date either
+    sug.build_all()
+    assert [r["status"] for r in of_kind(env.conn, "cfp_submit")] == ["expired", "expired", "new"]
+
+
+def test_the_row_two_profiles_shared_keeps_its_decision_and_the_other_gets_its_own(home):
+    env, sug = company_env(home, TWO)
+    add_cfp(env.conn)
+    sug.build_all()
+    env.conn.execute("DELETE FROM suggestions WHERE profile='client-b'")
+    env.conn.execute("""UPDATE suggestions SET fingerprint='shared', status='dismissed', steps='["bad hiring"]'""")
+    build_for_weeks(env, sug, 2)
+    a, b = of_kind(env.conn, "cfp_submit")
+    assert (a["fingerprint"], a["status"], b["profile"], b["status"]) == ("shared", "dismissed", "client-b", "new")
+    assert "slow tests" in a["steps"] and "bad hiring" in b["steps"]
