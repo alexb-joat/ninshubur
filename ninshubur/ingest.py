@@ -541,7 +541,8 @@ class Ingestor:
 
     def _forget_addresses(self, row: dict) -> None:
         """A review clears the per-address streaks, the streak of refused follow-up links, the streak of runs
-        without a good answer and the floor's mark too (schedule): every address is asked again, and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
+        without a good answer and the floor's mark too (schedule): every address is asked again,
+        and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
         from .schedule import ADDRESSES, FLOOR, FOLLOWUPS, NO_ANSWER, gone_addresses  # schedule imports this module
         state = uj(row["state"])
         if not {ADDRESSES, FOLLOWUPS, FLOOR, NO_ANSWER} & state.keys():
