@@ -74,7 +74,7 @@ $ ninshubur suggest --top 1
 |---|---|---|
 | A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
-These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
+These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the page, or turn on `relevance.embeddings` (the daemon then embeds new items). Only `qualify --slot router` or `--slot cloud` uses a remote model.
 
 ## Status
 

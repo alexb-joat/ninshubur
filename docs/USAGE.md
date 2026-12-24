@@ -1293,8 +1293,9 @@ exports are.
   `suggest --plan` fits it to the time you have. Each source needs a few minutes of re-review every
   90 to 180 days, and fetching stops automatically when a review lapses.
 
-- **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c). The local
-  model is free; a remote one needs `--max-usd`, and `--dry-run` prints the estimate first.
+- **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c) or `ninshubur embed`,
+  press Try it on the page, or turn on `relevance.embeddings`. The local model is free; a remote one (`qualify`
+  only) needs `--max-usd`, and `--dry-run` prints the estimate first.
 
 ## 11. When something looks wrong
 
