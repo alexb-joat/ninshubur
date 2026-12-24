@@ -130,10 +130,6 @@ _BESIDE_A_NAME = frozenset({"ref", "reference", "no", "nr", "number", "num", "id
                             "categoría", "catégorie", "kategorija", "status", "state", "note", "comment", "remark", "description", "link", "website",
                             "web", "download", "file", "map", "place", "country", "region", "county", "date", "year", "when", "ort", "land", "jahr", "datum",
                             "mesto", "lugar", "fecha", "lieu", "pays", "ville", "годиште", "год", "место", "maker", "brand", "manufacturer", "hersteller"})
-_TELLS_APART = frozenset({"size", "colour", "weight", "length", "width", "height", "material", "finish", "option", "variant", "version", "package", "plan",
-                          "ticket", "admission", "season", "period", "month", "day", "week", "quantity", "unit", "service", "level", "grade", "condition",
-                          "größe", "farbe", "gewicht", "leistung", "tarif", "saison", "talla", "color", "temporada", "servicio", "taille", "couleur",
-                          "veličina", "boja", "usluga", "sezona", "размер", "цвет", "услуга", "label", "field", "detail", "feature"})
 _PEOPLE = frozenset({"player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
                      "patient", "client", "customer", "colleague", "doctor", "nurse", "driver", "pilot", "champion", "runner", "rider", "athlete", "judge",
                      "chair", "chairman", "secretary", "treasurer", "president", "spieler", "spielerin", "mitglied", "lehrer", "lehrerin", "schüler",
@@ -149,7 +145,10 @@ _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overv
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
-_NOT_ITS_PAGE = re.compile(r"contact|enquir|inquir|report|share|log-?in|cart|basket|checkout|"
+_MORE = frozenset({"more", "read", "see", "view", "get", "open", "details", "detail", "info", "information", "it", "the", "full", "mehr", "ansehen",
+                   "zum", "weiter", "ver", "más", "detalles", "voir", "plus", "détails", "više", "detaljnije", "подробнее"})
+_NOT_ITS_PAGE = re.compile(r"/(?:u|t|m|people|person|members?|teachers?|team|staff|sellers?|users?|author)/|"
+                           r"contact|enquir|inquir|report|share|log-?in|cart|basket|checkout|"
                            r"book(?:ing)?\b(?!/)|apply|review|seller|vendor|profile|/users?/|author|"
                            r"agent|member|maps?\b|kontakt|anfrage|warenkorb|bewert|contacto|avis|panier|melden|kaufen", re.I)
 # Where one "Label: value" ends and the next begins in a line: a mark, then a word or a few and a colon.
@@ -216,8 +215,8 @@ def words(label: str) -> tuple[str, ...]:
 
 
 # These lists are compared with ``words``, so each is kept as it writes them.
-_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _TELLS_APART, _PEOPLE = (
-    frozenset(said for w in told for said in words(w)) for told in (_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _TELLS_APART, _PEOPLE))
+_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _PEOPLE = (
+    frozenset(said for w in told for said in words(w)) for told in (_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _PEOPLE))
 
 
 def _reaches(labels: tuple[str, ...]) -> bool:
@@ -377,7 +376,8 @@ _COLON = re.compile(r"(?<!\d):|(?<=\d\d\d):|:(?!\d\d(?!\d))")   # none of a cloc
 _ALONE = frozenset({"p", "div", "li", "span", "b", "strong", "em", "small", "i"})
 _NUMBER_AND_WORD = re.compile(r"\(?(\d{1,3}(?:[.,]\d{1,3}){0,2}|\d{1,7})\s?([^\W\d_]{1,30})\)?")
 _UNITS = frozenset({"mm", "cm", "m", "km", "ft", "in", "g", "kg", "t", "lb", "ml", "l", "ha", "min", "h", "kw", "kwh", "w", "v", "kmh", "mph"})
-_AFTER_A_NAME = re.compile(r"^\s*[–—,;|·•-]+\s*")
+_PARTICLES = frozenset({"van", "von", "der", "den", "de", "del", "della", "da", "di", "do", "dos", "la", "le", "zu", "ten", "ter",
+                        "y", "af", "al", "el", "bin", "ibn"})
 _COUNTS = re.compile(r"(\d{1,3})\s?[.)]\s+(?=[^\W\d_])")
 
 
@@ -692,16 +692,24 @@ def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], d
 
 
 def _may_be_a_name(text: str) -> bool:
-    """Whether a heading could be a person's name: one to four words of letters, each with a capital, or none of them."""
-    said = re.split(r"[,(|–—-]", text)[0].replace(".", " ").split()
-    return 1 <= len(said) <= 4 and all(re.fullmatch(r"[^\W\d_][^\W\d_'’]*", w) for w in said) and len({w[0].isupper() for w in said}) == 1
+    """Whether a heading could be a person's name: up to six words of letters, each with a capital or none of them, but for a ``van`` or a ``de``."""
+    said = [w for w in re.split(r"[,(|–—]|\s-\s", text)[0].replace(".", " ").split() if w not in _PARTICLES]
+    return (1 <= len(said) <= 6 and all(re.fullmatch(r"[^\W\d_][^\W\d_'’-]*", w) for w in said)
+            and len({w[0].isupper() for w in said}) == 1)
 
 
-def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE) -> tuple[str, dict[str, str]] | None:
+def _says_the_kind(name: str, kinds: frozenset[tuple[str, ...]]) -> bool:
+    """Whether a name has the kind of thing in it, as one thing's name does: not in the plural, not in a question or a longer sentence."""
+    said = set(_WORD.findall(name.casefold()))
+    return len(name) <= MAX_NAME and "?" not in name and any(kind and set(kind) <= said for kind in kinds) and not said <= {w for k in kinds for w in k}
+
+
+def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE,
+          kinds: frozenset[tuple[str, ...]] = frozenset()) -> tuple[str, dict[str, str]] | None:
     """The one thing a page without structured data is about: its heading and the facts beside labels under it (``beside``). None for a
     heading that names a part of a site (``Contact``, ``Our boats``) or gives a way to reach someone, with too few facts, when a label has two
-    values (then more than one thing may stand there), and when the heading could be a person's name and the page tells how to reach someone or
-    what they do."""
+    values (then more than one thing may stand there). The heading must say the kind of thing the order asks for (``kinds``: "Tenor bell" for
+    ``Bell``) and must not look like a person's name: nothing else on a page tells a boat from its owner."""
     nodes = list(_walk(doc.root, budget))
     main = _stands_in(doc, nodes, budget)
     heads = [main] if main else [n for n in nodes if n.tag == "h1"]
@@ -711,10 +719,9 @@ def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named
     said = words(name)
     if not said or set(said) <= _SECTIONS | _PARTS or {said[0], said[-1]} & _MANY or reaches_a_person(name) or _gives_a_street(name, ""):
         return None
-    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget, main), budget, names, named)]
-    if _may_be_a_name(name) and (_of_people([label for label, _ in pairs]) or any(
-            reaches_a_person(v, label) or _LIFE & set(words(label)) for label, v in pairs)):
+    if not _says_the_kind(name, kinds) or _may_be_a_name(name):
         return None
+    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget, main), budget, names, named)]
     values: dict[tuple[str, ...], set[str]] = {}
     for label, v in pairs:
         if v:
@@ -761,14 +768,20 @@ def _counted(names: list[str], dated: list[str]) -> list[str]:
     return [n for n in names if n.removesuffix("_text") == n or n.removesuffix("_text") not in dated]
 
 
-def _own_links(of: list[list[Node]], link: Callable[[str], str | None], budget: list[int]) -> list[str | None]:
+def _own_links(called: list[str], of: list[list[Node]], link: Callable[[str], str | None], budget: list[int]) -> list[str | None]:
     """For each row or block, given as its nodes, the one address on this site its links give; all None when two of them share one, as such an
-    address is not a thing's own. A link to write, to order or to who offers it doesn't count."""
+    address is not a thing's own. Only a link that says nothing but "more" or "details", or a picture's whose address has a word of the
+    thing's name, counts: any other text may name a seller, a teacher or what the thing is made of."""
     root = urlsplit(link("/") or "").netloc
     here = link("")
     out: list[str | None] = []
-    for nodes in of:
-        links = [n for n in nodes if n.tag == "a" and not _NOT_ITS_PAGE.search(f"{text_of(n, budget)} {n.attrs.get('href', '')}")]
+    for name, nodes in zip(called, of, strict=True):
+        links = []
+        for n in nodes:
+            if n.tag == "a" and not _NOT_ITS_PAGE.search(f"{(text := text_of(n, budget))} {(href := n.attrs.get('href', ''))}"):
+                slug = {w for w in _WORD.findall(name.casefold()) if len(w) > 3} & set(re.split(r"[^\w]|_", href.casefold()))
+                if set(_WORD.findall(text.casefold())) <= _MORE and (text or slug):
+                    links.append(n)
         to = _href(links, link)
         out.append(to if to and to != here and urlsplit(to).netloc == root else None)
     found = [u for u in out if u]
@@ -818,36 +831,20 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
 
 
-def _named_by(labels: list[str], claimed: set[int], rows: list[list[Node]], link, budget: list[int]) -> int | None:
-    """The column that holds the things' names when none is called so: often it is called after the kind of thing (``Bell``). It is the first
-    column before those the order's fields claim whose cells are all different and mostly letters; one with a number, a picture or a kind is
-    passed over. None when that column is for a person or tells the things of one table apart in another way (``Size``), or when another free
-    column has the links to the things' pages and this one has none, as it isn't sure then which of the two is the name."""
+def _of_the_kind(labels: list[str], rows: list[list[Node]], kinds: frozenset[tuple[str, ...]], budget: list[int]) -> list[int]:
+    """The columns headed by the kind of thing the order asks for, when their cells are all different and mostly letters, and no column of the
+    table is one for people."""
     said = [set(words(label)) for label in labels]
-    if len(rows) < 2 or any(w & (_PEOPLE | _LIFE | _PERSONAL_TOO) or "name" in w and w & _NAME_PARTS for w in said):
-        return None
-    good = []
-    for i in range(len(labels)):
-        if i in claimed or said[i] & _BESIDE_A_NAME:
-            continue
-        texts = [text_of(row[i], budget) for row in rows if i < len(row)]
-        texts = [t for t in texts if t]
-        letters = all(len(t) <= MAX_NAME and 2 * sum(c.isalpha() for c in t) > sum(not c.isspace() for c in t) for t in texts)
-        if len(texts) < 2 or not letters or len({t.casefold() for t in texts}) != len(texts) or any(_DAY_MONTH.fullmatch(t.casefold()) for t in texts):
-            continue
-        to = [_href(list(_walk(row[i], budget)), link) for row in rows if i < len(row)]
-        good.append((i, len(to) - to.count(None) > len(to) // 2 and len(set(to) - {None}) == len(to) - to.count(None)))
-        if budget[0] <= 0:
-            return None
-    if not good:
-        return None
-    linked = [i for i, links in good if links]
-    i, links = good[0]
-    if said[i] & _TELLS_APART or about_a_person(labels[i]) or any(about_a_person(labels[k]) for k in linked):
-        return None
-    if links or not linked:
-        return i if links and len(linked) == 1 or said[i] and i < min(claimed, default=0) else None
-    return None
+    if any(w & (_PEOPLE | _LIFE | _PERSONAL_TOO) or "name" in w and w & _NAME_PARTS for w in said):
+        return []
+    out = []
+    for i, label in enumerate(labels):
+        if words(label) in kinds:
+            texts = [t for row in rows if (t := text_of(row[i], budget))]
+            if (len({t.casefold() for t in texts}) == len(texts) >= 2
+                    and all(len(t) <= MAX_NAME and 2 * sum(c.isalpha() for c in t) > len(t.replace(" ", "")) for t in texts)):
+                out.append(i)
+    return out
 
 
 def _heads_a_table(head: list[Node], labels: list[str], rows: list[list[Node]], names: list[str], budget: list[int], named: Named,
@@ -866,7 +863,8 @@ def _heads_a_table(head: list[Node], labels: list[str], rows: list[list[Node]], 
 
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]], dated: list[str], sure: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str], sure: bool = False,
+         kinds: frozenset[tuple[str, ...]] = frozenset()) -> list[tuple[str, str | None, dict[str, str]]]:
     while rows and len(_cells(rows[0])) == 1:   # the table's own title over its headings
         rows = rows[1:]
     head = _cells(rows[0]) if rows else []
@@ -888,8 +886,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
             at[name] = found[0]
     if not _enough(dict.fromkeys(at, ""), names, dated):
         return []
-    if not called and not sure and (i := _named_by(labels, claimed, body, link, budget)) is not None:
-        called = [i]
+    if not called and not sure:   # a column headed by the kind of thing the order asks for, such as "Bell"
+        called = _of_the_kind(labels, body, kinds, budget)
     if len(called) != 1:
         return []
     out: list[tuple[str, str | None, dict[str, str]]] = []
@@ -921,7 +919,7 @@ def _linked(out: list[tuple[str, str | None, dict[str, str]]], firsts: list[str]
     out = [(name, url, rec) for name, (_, url, rec) in zip(_names_of([n for n, _, _ in out], firsts), out, strict=True)]
     if any(url for _, url, _ in out):
         return out
-    return [(name, url, rec) for (name, _, rec), url in zip(out, _own_links(others, link, budget), strict=True)]
+    return [(name, url, rec) for (name, _, rec), url in zip(out, _own_links([name for name, _, _ in out], others, link, budget), strict=True)]
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
@@ -993,6 +991,9 @@ def _under(heads: list[Node], budget: list[int]) -> list[tuple[Node, list[Node]]
     if parent is None or any(h.parent is not parent for h in heads):
         return []
     own, found = {id(h) for h in heads}, []
+    above = parent.children[: next(i for i, c in enumerate(parent.children) if c is heads[0])]
+    if any(":" in text_of(c, budget) for c in above[-MAX_HEADINGS:] if c.tag not in _HEADINGS):
+        return []   # facts may stand above their heading here
     budget[0] -= len(parent.children)
     for part in in_page_order(parent):
         if not isinstance(part, str) and id(part) in own:
@@ -1011,44 +1012,10 @@ def _under(heads: list[Node], budget: list[int]) -> list[tuple[Node, list[Node]]
     return [(h, _block_of(h, parts, budget)) for h, parts in found if parts]
 
 
-def _entries(nodes: list[Node], names: list[str], budget: list[int], named: Named) -> list[tuple[Node, list[Node]]]:
-    """The entries of a list that each start with a bold or a linked name, where no heading names them; each with what follows the name. A
-    start that is one of the order's fields is a label."""
-    lists: dict[tuple[int, str], list[tuple[Node, Node, list[Node | str]]]] = {}
-    holders: set[int] = set()
-    aside = False
-    for n in nodes:
-        if n.tag in _HEADINGS:
-            text = text_of(n, budget)
-            aside = _section(text) or bool(_LEADS.match(text))
-        if aside or n.tag not in ("li", "p", "div", "article", "section") or n.parent is None or budget[0] <= 0:
-            continue
-        parts, after = [n], []
-        while len(parts) and not isinstance(parts[0], str) and parts[0].tag in ("li", "p", "div", "article", "section", "span") and len(after) < 50:
-            after[:0] = parts[1:]
-            budget[0] -= len(parts[0].children)
-            parts = [p for p in in_page_order(parts[0]) if isinstance(p, str) or p.children or p.texts or p.tag == "br"]
-        if not parts or isinstance(parts[0], str) or parts[0].tag not in ("b", "strong", "a"):
-            continue
-        after[:0] = parts[1:]
-        name = text_of(parts[0], budget)
-        budget[0] -= len(names)
-        if (not name or len(name) > MAX_NAME or not after or name.endswith(":") or isinstance(after[0], str) and after[0].lstrip().startswith(":")
-                or any(matches(f, name, named) for f in names)):
-            continue
-        if isinstance(after[0], str):
-            after[0] = _AFTER_A_NAME.sub("", after[0])
-        lists.setdefault((id(n.parent), n.key), []).append((n, parts[0], after))
-        holders.update(id(a) for a in n.ancestors())
-    out = [(name, _block_of(n, after, budget)) for found in lists.values() if 2 <= len(found) <= MAX_HEADINGS
-           for n, name, after in found if id(n) not in holders]
-    return [(name, inner) for name, inner in out if not (
-        _may_be_a_name(text_of(name, budget)) and any(_LIFE & set(words(label)) for label, _, _ in _pairs(inner, budget)))]
-
-
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
          dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset(),
-         sure: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
+         sure: bool = False,
+         kinds: frozenset[tuple[str, ...]] = frozenset()) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
     ``heads`` are the labels the order names for the column of names. ``sure`` is for an order that waits for a site's recipe: only a list
@@ -1059,14 +1026,11 @@ def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: 
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, sure)
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, sure, kinds)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
             out = _cards(nodes, level, names, link, budget, named, dated, sure)
             _dated([rec for _, _, rec in out], dated)
-    if not out and not sure:
-        out = _blocks(_entries(nodes, names, budget, named), names, link, budget, named, dated)
-        _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

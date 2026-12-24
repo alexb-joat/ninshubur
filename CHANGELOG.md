@@ -20,7 +20,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A page about one thing without a main heading (`h1`) gives its record when it has one second heading (`h2`) that names a thing and the page's title has that name too.
 
-- An order reads lists whose things have no heading, only a bold or a linked name at the start of each entry (`<b>Bora</b> Cloth: nylon, Price: 4 €`), and headings with the facts loose below them. A bold start that is one of the order's fields stays a label. The last thing under loose headings takes no more than the others have, so a contact line at the end isn't taken for its own.
+- An order reads headings with the facts loose below them. The last thing takes no more than the others have, so a contact line at the end isn't taken for its own. Where facts stand above the first heading, nothing is read.
 
 - A name in a table cell or a block's heading comes without the number a list counts its things with (`1. Bora`, `2. Jugo`) and without a second line of another kind below it. It stays whole when both lines look alike, when the first line goes on, or when only the second line tells two things apart.
 
@@ -28,13 +28,13 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
 
-- A row or a block whose name is no link gets the one link beside it ("more", "get", a picture) as its address, when each row has its own on the same site; before, all of them got the list's address. Links to write, to book or to a seller don't count.
+- A row or a block whose name is no link gets the one link beside it as its address, when that link says only "more" or "details" or is a picture whose address has a word of the name. Any other link (a seller, a teacher, a material) doesn't count, and the row keeps the list's address.
 
-- An order reads more tables. The column with the names may be called after the kind of thing (`Bell`, `Drachen`): it is the first column before the order's own fields whose cells are all different and made of letters, or the one with the links to the things' pages. A first row of plain cells counts as headings when two of them fit the order. A table of people, of sizes or of services gives nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+- An order reads more tables. The column with the names may be headed by the kind of thing the order asks for: one of its types, or a label it names for the name (`labels: {name: [Bell]}`). A first row of plain cells counts as headings when two of them fit the order. Any other first column (`Sailor`, `Guest`, `Stop`) gives no rows, as nothing on the page tells a list of things from a list of people. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order for jobs or articles reads labels, tables and blocks too: its name may come from `title`, `headline` or `legalName`, where only `name` counted before. A page without a main heading is known by its title. When a page lists several things in its structured data and gives none of them an address, they get the page's own. Structured records that leave fields empty are filled from the table row or block with the same name, and records with nothing but a name and a link no longer hide the page's table. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
-- An order reads a page about one thing that has no structured data: its one main heading is the name, the page's address the link, and the facts under the heading fill the fields. It needs at least two of the order's fields and a third of them. A contact page, a page of "our" things, a person's page and a page whose labels have two values each give nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+- An order reads a page about one thing that has no structured data, when its main heading says the kind of thing the order asks for (`Tenor bell` for an order with `labels: {name: [Bell]}`). A heading that could be a person's name gives nothing, and so does a page whose heading names no kind. The page needs at least two of the order's fields and a third of them. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: numbers with dots between pairs of digits, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
 

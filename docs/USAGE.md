@@ -907,21 +907,20 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
-  When no column is called so, the name is the first column before the order's fields whose cells are all different and mostly letters, or the
-  one with the links to the things' pages; columns such as `No.`, `Type`, `Photo` or `Maker` are passed over. A column called `Size`, `Service` or
-  `Player` there means that the table is not a list of things, and when two columns could be the name, the table gives nothing. If it picks a
-  wrong column, name the right one in `labels`. The headings may be plain cells when two of them fit the name or a field.
-  When no name on the list is a link, a row or a block gets the one link beside its name, if each has its own on the same site and it isn't
-  one to write, to book or to a seller. Without any it gets the page's address, so the same thing on two list pages is two rows.
+  A column headed by the kind of thing the order asks for (one of its types) counts too. Any other first column gives no rows: a list headed
+  `Sailor` or `Guest` looks just like a list of things. When the pages call the column something else, name it in `labels`, such as
+  `name: [Bell]`. The headings may be plain cells when two of them fit the name or a field.
+  When no name on the list is a link, a row or a block gets the one link beside its name that says only "more" or "details", or a picture's
+  whose address has a word of the name. Without any it gets the page's address, so the same thing on two list pages is two rows.
 - Without such blocks, headings of one level that stand side by side each have the text up to the next one, or up to a rule. The last one takes
-  no more than the others have. Without headings, the entries of a list (or paragraphs, or boxes of one kind) that start with a bold or a linked
-  name are read in the same way; not when that start is one of the order's fields, as it is a label then.
+  no more than the others have. When facts stand above the first heading, nothing is read this way.
 - Of a name cell or a block's heading only the first line is the name, when it is marked up by itself and a line of another kind follows. A
   number the list counts with (`1.`, `2.`) is left out. If that makes two names the same, the names stay whole.
-- A page without structured data and without such a list gives one record when it is about one thing: its one main heading (without any, the one `h2` that the title has too) is the name, the
-  page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes
-  from a heading such as `Contact`, `Our bells` or `Price list`, from a page where a label has two values, or from one that looks like a
-  person's (a name for a heading, and a phone number or an occupation under it). A page of a shop or a museum with the same labels can give a row.
+- A page without structured data and without such a list gives one record when its one main heading (without any, the one `h2` that the title
+  has too) says the kind of thing the order asks for: `Tenor bell` for an order with the type `Bell` or with `labels: {name: [Bell]}`. The
+  heading is the name, the page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that
+  heading. A heading that could be a person's name gives nothing, also when it is a thing's (`Upper Mill`); nor does one in the plural of the
+  kind, a question, `Contact` or `Price list`, or a page where a label has two values.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name, when that name
   is there once on both sides and the addresses don't differ. When the structured records have only a name and a link, rows that share no word
   of their names and no address with them give records too.

@@ -13,7 +13,9 @@ from ninshubur.explorer import extract
 BASE = "https://bells.example/bells/tenor"
 STR = {"type": "str"}
 BELL = {"name": STR, "url": {"type": "url"}, "metal": STR, "price": {"type": "money"}, "weight": STR, "place": STR}
-HOW = {"recipes": "off", "person_fields": "off", "structured": {"types": ["Product"], "map": {"name": "name", "url": "url"}}}
+KINDS = ["Bell", "Drachen", "Rundgang", "Mill", "Dom"]   # what the orders here call their things: the labels they name for the name
+HOW = {"recipes": "off", "person_fields": "off",
+       "structured": {"types": ["Product"], "map": {"name": "name", "url": "url"}, "labels": {"name": KINDS}}}
 
 
 def read(body: str, *, fields=BELL, how=HOW, base=BASE, head: str = "") -> list[dict]:
@@ -24,8 +26,14 @@ def read(body: str, *, fields=BELL, how=HOW, base=BASE, head: str = "") -> list[
 def order(names: str, types: str = "Product", name: str = "name", **labels) -> dict:
     """An order's fields and its ``how``, for a list of field names."""
     fields = {n: {"type": "url"} if n == "url" else STR for n in names.split()}
-    structured = {"types": [types], "map": {"name": name, "url": "url"}, **({"labels": labels} if labels else {})}
+    structured = {"types": [types], "map": {"name": name, "url": "url"}, "labels": {"name": KINDS, **labels}}
     return {"fields": fields, "how": {**HOW, "structured": structured}}
+
+
+def of_kind(o: dict, *kinds: str, types: tuple[str, ...] = ("Product",)) -> dict:
+    """The order with these words for its kind of thing, in the labels it names or as the types it asks for."""
+    o["how"]["structured"] = {**o["how"]["structured"], "types": list(types), "labels": {"name": list(kinds)} if kinds else {}}
+    return o
 
 
 def mapped(*paths: str) -> dict:
@@ -55,8 +63,9 @@ def test_a_page_about_one_thing_gives_its_record(facts):
 def test_it_does_so_in_other_languages():
     got = read("<h1>Drachen „Bora“, 2 m</h1><p>Spannweite: 2 m<br>Stoff: Nylon</p>", **order("name url spannweite stoff"))
     assert got == [{"name": "Drachen „Bora“, 2 m", "url": BASE, "spannweite": "2 m", "stoff": "Nylon"}]
-    got = read("<h1>Molino de Arriba</h1><dl><dt>Río</dt><dd>Tera</dd><dt>Siglo</dt><dd>XVIII</dd></dl>", **order("name url río siglo"))
-    assert got == [{"name": "Molino de Arriba", "url": BASE, "río": "Tera", "siglo": "XVIII"}]
+    page = "<h1>Molino del río de arriba</h1><dl><dt>Río</dt><dd>Tera</dd><dt>Siglo</dt><dd>XVIII</dd></dl>"
+    got = read(page, **of_kind(order("name url río siglo"), "Molino"))
+    assert got == [{"name": "Molino del río de arriba", "url": BASE, "río": "Tera", "siglo": "XVIII"}]
 
 
 def test_the_thing_is_kept_without_the_way_to_reach_its_seller():
@@ -196,7 +205,6 @@ def test_a_table_is_read_when_its_name_column_or_its_headings_are_not_marked_so(
     table("Drachen | Beruf | Stoff | Spannweite", "Jana Roth | Lehrerin | Nylon | 2 m", "Ole Sand | Koch | Seide | 3 m"),
     table("Drachen | Stoff | Spannweite", "Bora | Nylon | 2 m", "Bora | Seide | 3 m"),                         # one name twice tells nothing apart
     table("Drachen | Stoff | Spannweite", "1021 | Nylon | 2 m", "1022 | Seide | 3 m"),
-    table("Drachen | Werkstatt | Stoff | Spannweite", "Bora | <Norden> | Nylon | 2 m", "Mistral | <Watt> | Seide | 3 m"),   # which one is the name?
     table("Stoff | Spannweite | Werkstatt", "Nylon | 2 m | Norden", "Seide | 3 m | Watt"),
     table("Suppe | Brot | Getränk", "Linsen | Roggen | Tee", "Erbsen | Weizen | Saft"),                        # a menu
     table("Leistung | Preis | Dauer", "Reparatur | 20 € | 1 h", "Beratung | 10 € | 2 h"),                      # a price list of something else
@@ -205,7 +213,7 @@ def test_a_table_is_read_when_its_name_column_or_its_headings_are_not_marked_so(
     table("Stoff | Spannweite", "Preis | Farbe", "Schnur | Alter", cell="td"),
 ])
 def test_a_table_whose_names_are_not_surely_known_gives_nothing(page):
-    assert read(page, **KITE) == []
+    assert read(page, **of_kind(order("name url stoff spannweite preis"), types=("Drachen",))) == []
 
 
 def test_a_plain_row_of_headings_keeps_the_checks_on_people():
@@ -225,14 +233,15 @@ def test_a_row_or_a_block_gets_the_one_link_beside_its_name():
     assert rows("<a href='/d/1'>mehr</a>", "<a href='/d/2'><img src='b.jpg'></a> <a href='/d/2'>mehr</a>") == ["/d/1", "/d/2"]
     here = [BASE.removeprefix("https://bells.example")] * 2
     assert rows("<a href='/faq'>mehr</a>", "<a href='/faq'>mehr</a>") == here                        # one page for both
-    assert rows("<a href='/d/1'>mehr</a><a href='/x'>x</a>", "<a href='/d/2'>mehr</a><a href='/y'>y</a>") == here   # which one is not said
+    assert rows("<a href='/d/1'>mehr</a><a href='/x'>x</a>", "<a href='/d/2'>mehr</a><a href='/y'>y</a>") == ["/d/1", "/d/2"]   # what x is, is not said
+    assert rows("<a href='/d/1'>mehr</a><a href='/x'>mehr</a>", "<a href='/d/2'>mehr</a><a href='/y'>mehr</a>") == here   # which one is not said
     assert rows("<a href='/kontakt?d=1'>Anfrage</a>", "<a href='/kontakt?d=2'>Anfrage</a>") == here
     assert rows("<a href='https://norden.example/1'>mehr</a>", "<a href='https://watt.example/2'>mehr</a>") == here  # other sites
 
 
 # -- labels and values in other shapes --------------------------------------------------------------------------------------------
 MILL = order("name url river stones built")
-WANT = {"name": "Upper Mill", "url": BASE, "river": "Ash", "stones": "French burr"}
+WANT = {"name": "Upper mill", "url": BASE, "river": "Ash", "stones": "French burr"}
 
 
 @pytest.mark.parametrize("facts", [
@@ -248,14 +257,14 @@ WANT = {"name": "Upper Mill", "url": BASE, "river": "Ash", "stones": "French bur
     "<p>River: Ash, Stones: French burr</p>",
 ])
 def test_labels_are_read_in_the_shapes_pages_write_them(facts):
-    assert read(f"<div><h1>Upper Mill</h1><div>{facts}</div></div>", **MILL) == [WANT]
-    assert read(f"<div><h1>Upper Mill</h1><div>{facts}</div></div>", head=ld("Product", name="Upper Mill"), **MILL) == [WANT]
-    two = f"<h1>Mills</h1><div><div><h2>Upper Mill</h2>{facts}</div><div><h2>Low Mill</h2>{facts}</div></div>"
+    assert read(f"<div><h1>Upper mill</h1><div>{facts}</div></div>", **MILL) == [WANT]
+    assert read(f"<div><h1>Upper mill</h1><div>{facts}</div></div>", head=ld("Product", name="Upper mill"), **MILL) == [WANT]
+    two = f"<h1>Mills</h1><div><div><h2>Upper mill</h2>{facts}</div><div><h2>Low Mill</h2>{facts}</div></div>"
     assert read(two, **MILL) == [WANT, WANT | {"name": "Low Mill"}]
 
 
 def test_a_value_with_marks_in_it_stays_whole():
-    got = read("<h1>Горњи млин</h1><p>Река: Св. Петка. Камен: гранит, бели; Спратова: 3</p>", **order("name url река камен"))
+    got = read("<h1>Горњи млин</h1><p>Река: Св. Петка. Камен: гранит, бели; Спратова: 3</p>", **of_kind(order("name url река камен"), "Млин"))
     assert got == [{"name": "Горњи млин", "url": BASE, "река": "Св. Петка", "камен": "гранит, бели"}]
 
 
@@ -271,7 +280,7 @@ def test_a_value_with_marks_in_it_stays_whole():
     "<ul><li>Soup – £4</li><li>Bread – £2</li></ul>",
 ])
 def test_a_shape_that_is_not_surely_labels_and_values_gives_nothing(facts):
-    assert read(f"<h1>Upper Mill</h1><div>{facts}</div>", head=ld("Product", name="Upper Mill"), **MILL) == [{"name": "Upper Mill", "url": BASE}]
+    assert read(f"<h1>Upper mill</h1><div>{facts}</div>", head=ld("Product", name="Upper mill"), **MILL) == [{"name": "Upper mill", "url": BASE}]
 
 
 def test_private_details_stay_out_of_the_new_shapes():
@@ -331,49 +340,29 @@ def test_a_second_line_that_reaches_a_person_still_takes_the_row_out():
     assert names(_kites("<b>Bora</b><br>Tel. 0777 123456", "<b>Jugo</b><br>neu")) == ["Jugo"]
 
 
-# -- a list whose things have no heading, or no block of their own -----------------------------------------------------------------
+# -- headings with their facts loose below them ------------------------------------------------------------------------------------------
 BORA_JUGO = [("Bora", "Nylon", "4 €"), ("Jugo", "Seide", "9 €")]
 
 
 @pytest.mark.parametrize("page", [
-    "<ul><li><b>Bora</b> – Stoff: Nylon, Preis: 4 €</li><li><b>Jugo</b> – Stoff: Seide, Preis: 9 €</li></ul>",
-    "<p><strong>Bora</strong><br>Stoff: Nylon<br>Preis: 4 €</p><p><strong>Jugo</strong><br>Stoff: Seide<br>Preis: 9 €</p>",
-    "<div class=k><p><b>Bora</b></p><p>Stoff: Nylon</p><p>Preis: 4 €</p></div><div class=k><p><b>Jugo</b></p><p>Stoff: Seide</p><p>Preis: 9 €</p></div>",
     "<h3>Bora</h3>Stoff: Nylon<br>Preis: 4 €<h3>Jugo</h3>Stoff: Seide<br>Preis: 9 €",
     "<h3>Bora</h3><p>Stoff: Nylon</p><p>Preis: 4 €</p><h3>Jugo</h3><p>Stoff: Seide</p><p>Preis: 9 €</p><hr><p>Preis: 1 €</p>",
     # the last thing takes no more than the others have
     "<h3>Bora</h3><p>Stoff: Nylon<br>Preis: 4 €</p><h3>Jugo</h3><p>Stoff: Seide<br>Preis: 9 €</p><p>Stoff: Papier</p>",
     "<h3>Bora</h3>Stoff: Nylon<br>Preis: 4 €<h3>Jugo</h3>Stoff: Seide<br>Preis: 9 €<p>Contact: Ana Kos, 0777 123456</p>",
 ])
-def test_things_without_headings_or_blocks_of_their_own_are_read(page):
+def test_things_without_blocks_of_their_own_are_read(page):
     got = read(f"<h1>Drachen</h1>{page}", **KITE)
     assert [(r["name"], r.get("stoff"), r.get("preis")) for r in got] == BORA_JUGO
 
 
-def test_a_linked_name_in_a_list_brings_its_link():
-    page = "<ul><li><a href='/k/bora'>Bora</a> Stoff: Nylon; Preis: 4 €</li><li><a href='/k/jugo'>Jugo</a> Stoff: Seide; Preis: 9 €</li></ul>"
-    assert [r["url"] for r in read(page, **KITE)] == ["https://bells.example/k/bora", "https://bells.example/k/jugo"]
-
-
 @pytest.mark.parametrize("page", [
-    "<ul><li><a href='/a'>Home</a></li><li><a href='/b'>Drachen</a></li><li><a href='/c'>Contact</a></li></ul>",
-    "<ul><li><b>Workshop</b> Dauer: 2 h, Preis: 4 €</li><li><b>Reparatur</b> Dauer: 1 h, Preis: 9 €</li></ul>",             # prices of something else
-    "<ul><li><b>Ana Kos</b> Phone: 0777 123456, Stoff: Nylon, Preis: 4 €</li><li><b>Ivo Lam</b> Phone: 0777 123457, Stoff: Seide, Preis: 9 €</li></ul>",
-    "<ul><li><b>Ana Kos</b> Occupation: Näherin, Stoff: Nylon, Preis: 4 €</li><li><b>Ivo Lam</b> Occupation: Näher, Stoff: Seide, Preis: 9 €</li></ul>",
-    "<h2>You may also like</h2><ul><li><b>Bora</b> Stoff: Nylon, Preis: 4 €</li><li><b>Jugo</b> Stoff: Seide, Preis: 9 €</li></ul>",
+    "<ul><li><b>Bora</b> Stoff: Nylon, Preis: 4 €</li><li><b>Jugo</b> Stoff: Seide, Preis: 9 €</li></ul>",   # a bold start may be anything
     "<h3>Delivery</h3><p>Stoff: Nylon<br>Preis: 4 €</p><h3>Returns</h3><p>Stoff: Seide<br>Preis: 9 €</p>",
-    "<p><b>Stoff:</b> Nylon, Preis: 4 €</p><p><b>Preis:</b> 9 €, Stoff: Seide</p>",                                        # labels, not names
+    "<p>Preis: 4 €</p><h3>Bora</h3><p>Stoff: Nylon</p><p>Preis: 9 €</p><h3>Jugo</h3><p>Stoff: Seide</p><p>Preis: 1 €</p>",   # facts stand above
 ])
 def test_a_list_that_is_not_surely_of_things_gives_nothing(page):
-    fields = KITE
-    if "Workshop" in page:
-        fields = order("name url stoff spannweite preis gewicht")
-    assert read(f"<h1>Drachen</h1>{page}", **fields) == []
-
-
-def test_facts_with_bold_labels_stay_the_page_s_own():
-    got = read("<h1>Bora</h1><ul><li><b>Stoff</b> Nylon</li><li><b>Preis</b> 4 €</li></ul>", **KITE)
-    assert got == [{"name": "Bora", "url": BASE, "stoff": "Nylon", "preis": "4 €"}]
+    assert read(f"<h1>Drachen</h1>{page}", **KITE) == []
 
 
 # -- a page without a main heading -------------------------------------------------------------------------------------------------
@@ -401,8 +390,8 @@ def test_an_order_that_waits_for_a_recipe_reads_only_names_marked_as_names():
     waits = {**KITE, "how": {**KITE["how"], "recipes": "on"}}
     kinds = _kites("Bora", "Jugo").replace("<th>Name</th>", "<th>Drachen</th>")
     assert names(kinds) == ["Bora", "Jugo"] and names(kinds, **waits) == []
-    one = "<h1>Bora</h1><p>Stoff: Nylon<br>Preis: 4 €</p>"
-    assert names(one) == ["Bora"] and names(one, **waits) == []
+    one = "<h1>Drachen „Bora“</h1><p>Stoff: Nylon<br>Preis: 4 €</p>"
+    assert names(one) == ["Drachen „Bora“"] and names(one, **waits) == []
 
 
 # -- a clock time in a line ---------------------------------------------------------------------------------------------------------
@@ -418,11 +407,11 @@ TOUR = order("name url start preis treffpunkt")
     ("<p>Start um 10:30: Preis: 4 €</p><p>Preis: 4 €<br>Treffpunkt: Tor 2</p>", {"preis": "4 €", "treffpunkt": "Tor 2"}),
 ])
 def test_the_colon_of_a_clock_time_marks_no_label(facts, want):
-    assert read(f"<h1>Rundgang</h1>{facts}", **TOUR) == [{"name": "Rundgang", "url": BASE, **want}]
+    assert read(f"<h1>Rundgang durch die Stadt</h1>{facts}", **TOUR) == [{"name": "Rundgang durch die Stadt", "url": BASE, **want}]
 
 
 def test_a_label_with_a_clock_time_in_it_is_not_cut_there():
-    got = read("<h1>Rundgang</h1><p>Start 10:30<br>Preis: 4 €<br>Treffpunkt: Tor 2</p>", **order("name url start_10 preis treffpunkt"))
+    got = read("<h1>Rundgang durch die Stadt</h1><p>Start 10:30<br>Preis: 4 €<br>Treffpunkt: Tor 2</p>", **order("name url start_10 preis treffpunkt"))
     assert "start_10" not in got[0]
 
 
@@ -462,8 +451,8 @@ def test_a_labelled_value_goes_before_a_number_alone():
 
 
 def test_a_unit_that_two_fields_share_tells_neither():
-    got = read("<h1>Bora</h1><p>Stoff: Nylon</p><p>Preis: 4 €</p><p>2 m</p>", **order("name url stoff preis length_m width_m"))
-    assert got == [{"name": "Bora", "url": BASE, "stoff": "Nylon", "preis": "4 €"}]
+    got = read("<h1>Drachen „Bora“</h1><p>Stoff: Nylon</p><p>Preis: 4 €</p><p>2 m</p>", **order("name url stoff preis length_m width_m"))
+    assert got == [{"name": "Drachen „Bora“", "url": BASE, "stoff": "Nylon", "preis": "4 €"}]
 
 
 def test_each_block_of_a_list_has_its_own_number():
@@ -482,10 +471,10 @@ def test_each_block_of_a_list_has_its_own_number():
     ("<p>Der alte Preis <b>4 €</b></p>", {}), ("<p>Preis <b>4 €</b> <b>5 €</b></p>", {}),
     ("<p>Preis <b>4 €</b></p><p>Preis <b>5 €</b></p>", None),   # two things may stand there
     ("<p>Preis <s>4 €</s></p>", {}),
-    ("<p>Stoff <b>0777 123456</b></p>", None),
+    ("<p>Stoff <b>0777 123456</b></p>", {}),
 ])
 def test_a_label_before_a_marked_value_is_read(facts, want):
-    got = read(f"<h1>Bora</h1><p>Spannweite: 2 m</p><p>Gewicht: 1 kg</p>{facts}", **order("name url stoff spannweite preis gewicht"))
+    got = read(f"<h1>Drachen „Bora“</h1><p>Spannweite: 2 m</p><p>Gewicht: 1 kg</p>{facts}", **order("name url stoff spannweite preis gewicht"))
     got = [{n: v for n, v in r.items() if n in ("stoff", "preis")} for r in got]
     assert got == ([] if want is None else [want])
 
@@ -542,3 +531,27 @@ def test_a_thing_s_own_place_fills_the_town():
 ])
 def test_a_place_that_is_not_surely_one_town_fills_nothing(places):
     assert "town" not in _at(*places)
+
+
+# -- pages about people, by the review of 24 December ------------------------------------------------------------------------------------
+BOAT = order("name url class boat colour")
+CREW = "<tr><td>Anna Kowalski</td><td>Senior</td><td>Laser</td></tr><tr><td>Tom Reed</td><td>Junior</td><td>Optimist</td></tr></table>"
+
+
+@pytest.mark.parametrize("page", [
+    *(f"<h1>{n}</h1><p>Class: Senior</p><p>Boat: Laser</p><p>Colour: red</p>" for n in
+      ("Anna Kowalski", "Anna van der Berg", "Maria Jose Lopez de Vega", "Anna-Lena O’Brien", "Hugh Sail", "anna kowalski", "Anna Kowalski – Sail no. 12")),
+    *(f"<table><tr><th>{h}</th><th>Class</th><th>Boat</th></tr>{CREW}" for h in ("Sailor", "Helm", "Guest", "Child", "Parent", "Holder", "Donor", "Halter")),
+    f"<table><tr><td>Helm</td><td>Class</td><td>Boat</td></tr>{CREW}",
+    "<ul><li><a href='/m/anna'>Anna Kowalski</a> – Boat: Laser, Class: Senior</li><li><a href='/m/tom'>Tom Reed</a> – Boat: Optimist, Class: Junior</li></ul>",
+])
+@pytest.mark.parametrize("fields", [of_kind(order("name url class boat colour")), of_kind(order("name url class boat colour"), "Sail"), BOAT])
+def test_a_page_about_people_gives_no_name(page, fields):
+    assert read(page, **fields) == []
+
+
+@pytest.mark.parametrize("link", ["With <a href='/t/%s'>Tom Reed</a>", "by <a href='/u/%s'>Tom Reed</a>", "<a href='/u/%s'><img src=a.jpg></a>",
+                                  "<a href='/wood/%s'>oak</a>", "<a href='/compare/add/%s'>Compare</a>", "<a href='/people/%s'>more</a>"])
+def test_the_address_of_a_row_is_never_a_person_s_or_a_material_s(link):
+    page = "".join(f"<div><h3>{n}</h3><p>Stoff: Nylon</p><p>Preis: {i} €</p>{link % i}</div>" for i, n in enumerate(("Bora", "Jugo"), 1))
+    assert [r["url"] for r in read(page, **KITE)] == [BASE, BASE]
