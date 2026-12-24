@@ -30,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from . import admission, control, heartbeat, lockfile, sdnotify
+from . import admission, clockwatch, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
@@ -517,6 +517,8 @@ class Scheduler:
         self.adapters: dict[str, Adapter] = {}
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.watch_clock = True  # the demo's daemon turns it off: its data is invented
+        self._clock_far = False
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
@@ -675,7 +677,8 @@ class Scheduler:
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
-                self.ingestor.review_lapsed(row["name"])
+                if not self.ingestor.clock_held:  # else not asked, and not stopped either: the clock may be wrong
+                    self.ingestor.review_lapsed(row["name"])
                 continue
             if self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
@@ -1141,6 +1144,20 @@ class Scheduler:
             self.ingestor.policy_log.write({"event": "explorer_inbox_error", "error": type(e).__name__, "detail": str(e)[:200]})
             return None
 
+    def look_at_clock(self, tick: float) -> None:
+        """The daemon's, before anything that goes by age (``clockwatch``). While the clock is not settled, ``clock_held`` keeps
+        the sweep, lapsing reviews and expiring suggestions waiting; far ahead, the tick ends (``ClockWait``)."""
+        if not self.watch_clock:
+            return
+        state, said = clockwatch.look(self.conn, self.now(), tick)
+        self.ingestor.clock_held = bool(state.hold)
+        if said and (self._clock_far or state.hold == clockwatch.HOLD_ALL):  # a night off is not worth a line
+            self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days_ahead": round((state.since - state.known) / 86400, 1)}
+                                                                         if state.hold else {})})
+        self._clock_far = state.hold == clockwatch.HOLD_ALL
+        if self._clock_far:
+            raise clockwatch.ClockWait
+
     def retention_sweep(self) -> dict | None:
         """Policy ``retention``, enforced once per ``sweep_every_s`` (an hour): see erase.sweep. None when not due."""
         from .erase import sweep_if_due
@@ -1224,6 +1241,7 @@ class Scheduler:
             steps = heartbeat.StepClock()  # the beat names the tick's slowest step, so a long gap between beats has a cause
             control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
             try:
+                self.look_at_clock(tick)
                 self.reload_sources()
                 self.reload_profiles()
                 self.sync_sources()
@@ -1238,6 +1256,7 @@ class Scheduler:
                 why = "stop_file" if stopped else self._store_wait() if due else ""
                 steps.mark("due")
                 if not why and (not due or (online := await self.network_ready())):
+                    self.look_at_clock(tick)  # asking for the network can take seconds
                     try:
                         await self._crawl_with_beats(tick, sleep, online,
                                                      None if beat_at is None else time.monotonic() - beat_at)
@@ -1256,11 +1275,14 @@ class Scheduler:
                 elif online is False:
                     why = "offline"
                 steps.mark("crawl")
+                self.look_at_clock(tick)  # the crawl can take minutes
                 self.ingestor.decay()
                 steps.mark("decay")
                 self.read_explorer_inbox()
                 steps.mark("explorer_inbox")
-                self.retention_sweep()
+                self.look_at_clock(tick)
+                if not self.ingestor.clock_held:
+                    self.retention_sweep()
                 steps.mark("sweep")
                 if self.before_suggest:
                     await self.before_suggest()
@@ -1268,6 +1290,9 @@ class Scheduler:
                 if self.after_tick:
                     self.after_tick()
                     steps.mark("suggest")
+            except clockwatch.ClockWait:
+                why = why or "clock_jump"
+                steps.mark("clock")
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
                 if isinstance(e, (sqlite3.Error, OSError)) and storage_code(e) == "disk_full":

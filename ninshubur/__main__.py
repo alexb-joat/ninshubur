@@ -365,7 +365,7 @@ async def embed_new_items(app: App) -> None:
 def prepare_daemon(app: App) -> None:
     """What the daemon does after each tick (rebuild suggestions, write the sinks and weekly digests) and its profile watch."""
     def after_tick() -> None:
-        built = app.suggester.build_all()
+        built = app.suggester.build_all(expire_by_date=not app.scheduler.ingestor.clock_held)
         if HUB.on:
             HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
         for sink in app.sinks:

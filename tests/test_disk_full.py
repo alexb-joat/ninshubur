@@ -56,7 +56,7 @@ def fill(env) -> None:
     for size in (2000, 200, 10):
         try:
             while True:
-                env.conn.execute("INSERT INTO fetches(ts, source, url) VALUES (1, 'other', ?)", ("x" * size,))
+                env.conn.execute("INSERT INTO fetches(ts, source, url) VALUES (?, 'other', ?)", (env.clock.t, "x" * size))
         except sqlite3.OperationalError:
             pass
 

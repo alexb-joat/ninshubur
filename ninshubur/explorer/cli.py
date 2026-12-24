@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 
+from .. import clockwatch
 from ..db import one, rows
 from . import store
 
@@ -371,7 +372,8 @@ def cmd_run(args, app) -> int:
                                     only_listed_orders=True, order_pages_left=live.left))
         for x in rep.lines:
             print(run_line(x))
-        for said in reach_orders.settle(app.home, app.now(), gate.frontier.log):
+        clock, _ = clockwatch.look(conn, app.now(), heartbeat.EXPLORER_PERIOD_S)
+        for said in reach_orders.settle(app.home, app.now(), gate.frontier.log, days=not clock.hold):
             print(said)
         print(f"{len(rep.lines)} pages, {rep.probes} probes, {len(rep.records)} records"
               + (f"; halted: {rep.halted}" if rep.halted else ""))

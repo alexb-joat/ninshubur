@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Ten rules, each a short code, one plain sentence and a start time:
+Eleven rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
                     daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
                     disk can leave no word of it.
+``clock_jump``      the daemon found the clock days ahead of the last time it ran and waits until it is sure of it
+                    (``clockwatch``): ``degraded``.
 ``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
                     tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
@@ -112,7 +114,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_cannot_store, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
+        for rule in (_cannot_store, _clock_jump, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
@@ -233,6 +235,26 @@ def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) ->
     return Reason("cannot_store", f"The disk of the data folder is full: {disk.free // 1024} KB free, and one tick of the daemon can write "
                                   f"{need // 1024} KB. What a site answers can't be stored, so the daemon waits longer and longer "
                                   "before it asks again. Free some space, and it goes on by itself.", now, "degraded")
+
+
+def _clock_jump(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """The daemon's long wait after a jump of the clock. Nothing to say once the clock is back, or when no daemon has looked for days."""
+    from . import clockwatch  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        s = clockwatch.load(conn)
+    finally:
+        conn.close()
+    if s is None or s.hold != clockwatch.HOLD_ALL or not -clockwatch.STEP_S <= now - s.at <= clockwatch.OFF_S:
+        return None
+    left = f"{s.left / 3600:.1f} h" if s.left >= 5400 else f"{max(s.left / 60, 1):.0f} min"
+    return Reason("clock_jump", f"The clock is {(s.since - s.known) / 86400:.0f} days ahead of the last time the daemon ran. Either this computer "
+                                "was off that long, or its clock is wrong, so the daemon fetches, deletes and stops nothing yet. It goes on by "
+                                f"itself when the clock has run steadily for {clockwatch.LONG_WAIT_S / 3600:.0f} hours (about {left} left with the "
+                                "computer on). If today's date is wrong here, set the clock right. `ninshubur run` fetches at once.",
+                  s.since, "degraded")
 
 
 def _source_rows(home: Path) -> int:

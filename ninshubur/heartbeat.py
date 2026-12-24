@@ -4,8 +4,8 @@
 work happen, and if not, why not. ``ninshubur uptime`` counts these; ``ninshubur health`` reads the same folder.
 
 One file per UTC day in ``logs/beats/`` (the daemon) and in ``explorer/logs/beats/`` (the explorer, whose systemd unit
-may write only its own folder), one JSON line per beat, mode 0600, appended and never rewritten; a file
-older than ``KEEP_DAYS`` is removed when a new day's file is made. The clock is a parameter (``now``), so a test
+may write only its own folder), one JSON line per beat, mode 0600, appended and never rewritten; when a new day's file is
+made, the files more than ``KEEP_DAYS`` older than the last day but one before it are removed (``_prune``). The clock is a parameter (``now``), so a test
 passes its own. Writing is best effort: a beat that cannot be written never stops a tick or a run.
 
 ``why`` is a short code (lower case letters, digits, ``_`` ``:`` ``-``), never free text: it can reach a page and a
@@ -20,6 +20,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from datetime import date, timedelta
 from pathlib import Path
 
 from .logs import append_line
@@ -142,12 +143,19 @@ def awake_s(excused_iv: list[tuple[float, float]], a: float, b: float) -> float:
 
 
 def _prune(folder: Path, now: float) -> None:
-    keep_from = time.strftime("%Y-%m-%d", time.gmtime(now - KEEP_DAYS * 86400))
+    """The age is counted from the third newest day with beats, not from ``now``: a clock that jumped ahead makes one new
+    day, or two around midnight, and neither makes the days before it old. A computer that was off for months deletes its
+    old files on the third day it runs again."""
+    today = time.strftime("%Y-%m-%d", time.gmtime(now))
     try:
-        for p in folder.glob("*.jsonl"):
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem) and p.stem < keep_from:
+        files = sorted(p for p in folder.glob("*.jsonl") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem) and p.stem <= today)
+        if len(files) < 3:
+            return
+        keep_from = (date.fromisoformat(files[-3].stem) - timedelta(days=KEEP_DAYS)).isoformat()
+        for p in files:
+            if p.stem < keep_from:
                 p.unlink(missing_ok=True)
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 

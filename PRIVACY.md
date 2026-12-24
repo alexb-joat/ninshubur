@@ -19,7 +19,9 @@ lawful reading is the only reading the code can take.
   signed off by the operator (Alex, 2026-10-14).
 - **Retention.** Every person record carries `retention_until = fetched_at + 12 months`; a new
   sighting moves the date. A sweep runs once an hour under `ninshubur run --daemon`, and at any
-  `ninshubur run` when an hour has passed since the last one. It deletes person records past their
+  `ninshubur run` when an hour has passed since the last one. After the computer was off, or its clock
+  jumped, the daemon's sweep first waits until the clock has run steadily for one hour (three hours
+  after more than 4 days), so that one wrong reading deletes nothing. It deletes person records past their
   date with their page links, replaces their names in suggestion, feedback and qualify texts with
   `[removed]`, and deletes snapshots older than 30 days (the newest of each source stays) and
   quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.

@@ -73,6 +73,7 @@ class Ingestor:
         self.cfg = cfg
         self.now = now
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
+        self.clock_held = False  # the daemon's: the clock is not settled (``clockwatch``), so no review lapses by it
         self.forgotten = Forgotten(conn)  # names `ninshubur forget` erased: never stored again
         self.rep = {k: float(v) for k, v in policy.get("reputation", default={}).items()}
 
@@ -157,7 +158,7 @@ class Ingestor:
             if admission.current(self.conn, src) is not None:
                 self.set_health(name, health, why or "review renewed")
                 return
-        elif renewed:  # the later date has lapsed too
+        elif renewed and not self.clock_held:  # the later date has lapsed too
             lapsed = day
         if not m or lapsed != m[1]:
             self._stop_for_review(name, lapsed, health, why)
@@ -518,10 +519,7 @@ class Ingestor:
                     "dates": [{"kind": d.kind, "at": d.at, "end": d.end} for d in i.dates], "attrs": i.attrs} for i in items]
         now = self.now()
         self.conn.execute("INSERT INTO snapshots(source, taken_at, items_json, good) VALUES (?,?,?,1)", (source, now, j(payload)))
-        keep_days = int(self.policy.get("retention", "snapshots_days", default=30))
-        self.conn.execute("DELETE FROM snapshots WHERE source=? AND taken_at<? "
-                          "AND id NOT IN (SELECT id FROM snapshots WHERE source=? ORDER BY taken_at DESC LIMIT 1)",
-                          (source, now - keep_days * 86400, source))
+        # the old ones go in the hourly sweep (``erase.sweep``), which waits when the clock jumped
 
     def last_good_snapshot(self, source: str) -> dict | None:
         return one(self.conn, "SELECT * FROM snapshots WHERE source=? AND good=1 ORDER BY taken_at DESC LIMIT 1", (source,))

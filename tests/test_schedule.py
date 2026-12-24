@@ -142,10 +142,17 @@ def test_clear_restores_a_quarantined_source(home):
 
 
 def one_tick(env) -> None:
-    """One pass of the daemon loop, then stop."""
+    """One pass of the daemon loop, then stop, also after a tick that ends early (``clockwatch.ClockWait``)."""
+    class OnePass(asyncio.Event):
+        asked = 0
+
+        def is_set(self) -> bool:
+            self.asked += 1
+            return self.asked > 1
+
     async def go():
-        stop = asyncio.Event()
-        env.scheduler.after_tick = stop.set
+        stop = OnePass()
+        env.scheduler.after_tick = None
         await env.scheduler.daemon(stop=stop, tick_s=0.01)
     asyncio.run(go())
 
