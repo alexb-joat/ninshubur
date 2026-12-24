@@ -897,6 +897,8 @@ def _under(heads: list[Node], budget: list[int]) -> list[tuple[Node, list[Node]]
     parent = heads[0].parent
     if parent is None or any(h.parent is not parent for h in heads):
         return []
+    if any(text_of(h, budget).endswith("?") for h in heads):
+        return []   # questions and their answers
     own, found = {id(h) for h in heads}, []
     above = parent.children[: next(i for i, c in enumerate(parent.children) if c is heads[0])]
     if any(":" in text_of(c, budget) for c in above[-MAX_HEADINGS:] if c.tag not in _HEADINGS):

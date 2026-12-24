@@ -498,6 +498,29 @@ def test_a_page_about_people_gives_no_name(page, fields):
     assert read(page, **fields) == []
 
 
+def _table(head: str, *rows: str) -> str:
+    cells = ["".join(f"<{tag}>{c}</{tag}>" for c in row.split("|")) for tag, row in [("th", head), *(("td", r) for r in rows)]]
+    return "<table>" + "".join(f"<tr>{c}</tr>" for c in cells) + "</table>"
+
+
+@pytest.mark.parametrize("names, page", [
+    ("duration purpose", "<h1>Cookies</h1>" + _table("Cookie|Duration|Purpose", "_sid|30 days|login", "_an|90 days|counting")),
+    ("duration purpose", "<p><strong>Cookies</strong> Duration: 30 days</p><p><strong>Analytics</strong> Duration: 90 days</p>"),
+    ("departs platform", _table("Stop|Departs|Platform", "Elsbeck|09:10|2", "Lipa|09:40|1")),
+    ("room level", _table("Time|Room|Level", "Morning|A1|beginners", "Evening|B2|advanced")),
+    ("price seats", _table("Plan|Price|Seats", "Basic|£5|1", "Pro|£15|10")),
+    ("price opens", "<ul><li><b>Monday</b> Opens: 9:00, Price: £4</li><li><b>Tuesday</b> Opens: 10:00, Price: £5</li></ul>"),
+    ("price wood", "<h3>How do I pay?</h3><p>Price: £4</p><p>Wood: any</p><h3>Do you deliver?</h3><p>Price: £9</p><p>Wood: oak</p>"),
+    ("price wood", "<ul><li><a href=/a>Ähnliche Artikel</a> – Price: £4</li><li><a href=/b>Oak</a> – Price: £9</li></ul>"),
+    ("price wood", _table("Valley|Wood|Price", "Upper|oak|£4", "Lower|ash|£9")),
+    *(("price wood", f"<h1>{h}</h1><p>Price: £4</p><p>Wood: oak</p>") for h in
+      ("Page not found", "Sign in to see more", "Seite nicht gefunden", "Opening hours", "Delivery")),
+])
+def test_a_page_about_none_of_the_things_gives_no_row(names, page):
+    for fields in (order(f"name url {names}"), of_kind(order(f"name url {names}"), "Desk", "Kite"), of_kind(order(f"name url {names}"))):
+        assert read(page, **fields) == []
+
+
 @pytest.mark.parametrize("link", ["With <a href='/t/%s'>Tom Reed</a>", "by <a href='/u/%s'>Tom Reed</a>", "<a href='/u/%s'><img src=a.jpg></a>",
                                   "<a href='/wood/%s'>oak</a>", "<a href='/compare/add/%s'>Compare</a>", "<a href='/people/%s'>more</a>"])
 def test_the_address_of_a_row_is_never_a_person_s_or_a_material_s(link):
