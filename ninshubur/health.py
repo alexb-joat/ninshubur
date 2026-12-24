@@ -310,7 +310,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]],
             continue
         since = _could_run_since(r, now)
         if (heartbeat.awake_s(excused, since, now) > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))
-                and not _on_demand(r["adapter"])):
+                and not _adapter_is(r["adapter"], "on_demand")):
             late.append((since, r["name"]))
     if not late:
         return None
@@ -332,11 +332,12 @@ def _could_run_since(r: sqlite3.Row, now: float) -> float:
     return max(float(r["next_due_at"]), float(r["admitted_at"]), float(resumed) if type(resumed) in (int, float) and resumed <= now else 0.0)
 
 
-def _on_demand(adapter: str) -> bool:
-    """Whether only a command asks this adapter's sources. One this version doesn't have is not: ``source_failed`` names it."""
+def _adapter_is(adapter: str, trait: str) -> bool:
+    """A yes-or-no of the adapter's spec: ``on_demand`` (only a command asks its sources) or ``dynamic_hosts`` (each address
+    is another site). No for an adapter this version doesn't have: ``source_failed`` names that source."""
     from .adapters.base import get_adapter  # lazy, so health stays light
     try:
-        return bool(get_adapter(adapter).spec.on_demand)
+        return bool(getattr(get_adapter(adapter).spec, trait))
     except KeyError:
         return False
 
@@ -366,7 +367,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
         lapses = None if r["reviewed_at"] is None else r["reviewed_at"] + (r["review_every_days"] or 0) * 86400
         if kind in ("ok", "suspect", "review_overdue") and r["name"] in untested:
             kind = "untested"
-        elif kind in ("ok", "suspect") and lapses is not None and lapses <= now and _on_demand(r["adapter"]):
+        elif kind in ("ok", "suspect") and lapses is not None and lapses <= now and _adapter_is(r["adapter"], "on_demand"):
             kind = "review_overdue"
         if kind not in kinds:
             continue
@@ -405,9 +406,9 @@ def _source_failing(home: Path, now: float, excused: list[tuple[float, float]]) 
     conn = _main_conn(home)
     if conn is None:
         return None
-    hits = []
+    hits, sites, one_host = [], [], False
     try:
-        for r in conn.execute("SELECT name, state FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY name").fetchall():
+        for r in conn.execute("SELECT name, adapter, state FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY name").fetchall():
             try:
                 state = json.loads(r["state"] or "{}")
             except ValueError:
@@ -419,13 +420,23 @@ def _source_failing(home: Path, now: float, excused: list[tuple[float, float]]) 
             if not any(rec["n"] >= runs and awake >= seconds for runs, seconds in FAILING_AFTER):
                 continue
             hits.append((float(rec["since"]), f"{_name(r['name'])} ({rec['n']} runs, the last: {_name(rec.get('last') or 'no code')})"))
+            if _adapter_is(r["adapter"], "dynamic_hosts"):
+                sites.append(_name(r["name"]))
+            else:
+                one_host = True
     finally:
         conn.close()
     if not hits:
         return None
-    return Reason("source_failing", f"No good answer for a day or longer: {_names([text for _, text in hits])}. `ninshubur look NAME` "
-                                    "asks once and shows what comes back; if it is well again, `ninshubur run --source NAME` "
-                                    "reads it and ends this line; `ninshubur sources disable NAME` pauses it.",
+    said = [f"No good answer for a day or longer: {_names([text for _, text in hits])}."]
+    if one_host:
+        said.append("`ninshubur look NAME` asks once and shows what comes back; if it is well again, `ninshubur run --source NAME` "
+                    "reads it and ends this line.")
+    for n in sites[:1]:  # a site that failed three times is not asked again, so a run alone would ask nothing
+        said.append(f"`ninshubur sources review {n}` lists its sites; for one that is well again, `ninshubur sources review {n} "
+                    f"--clear-event UID` and then `ninshubur run --source {n}` read it and end this line.")
+    said.append("`ninshubur sources disable NAME` pauses a source.")
+    return Reason("source_failing", " ".join(said),
                   min(at for at, _ in hits), "degraded")
 
 

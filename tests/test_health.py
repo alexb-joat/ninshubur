@@ -664,3 +664,20 @@ def test_a_pause_ends_the_streak_of_failed_runs(home):
     env.clock.advance(10 * 24 * H)
     env.ingestor.set_enabled("confs", True, "x")
     assert health.check(home, env.clock.now()).state == "ok"
+
+
+def test_the_advice_for_event_sites_that_were_given_up_ends_the_alarm_once_one_is_well(home):
+    """A site is no longer asked after three failures, so ``run`` alone asks nothing: its event is cleared first."""
+    import re
+
+    from tests.conftest import SAMPLE_ROUTES
+    env = events_env(home, list(SITES))
+    degraded_days(env, home, 20)
+    well = Env(home, SAMPLE_ROUTES, clock=env.clock)
+    text = health.check(home, env.clock.now()).why[0].text
+    assert "`ninshubur sources review event-sites`" in text and "`ninshubur look NAME`" not in text
+    advised = re.search(r"`ninshubur (sources review event-sites --clear-event) UID`", text)[1].split()
+    uid = next(iter(json.loads(env.source("event-sites")["state"])["per_event"]))
+    assert main([*advised, uid]) == 0
+    assert "`ninshubur run --source event-sites`" in text and well.run_once(only="event-sites")[0].good
+    assert health.check(home, env.clock.now()).state == "ok"
