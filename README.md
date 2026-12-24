@@ -72,7 +72,7 @@ $ ninshubur suggest --top 1
 
 | Source trust policy | Declared extraction | Fail closed, degrade gracefully |
 |---|---|---|
-| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, never fetch targets. | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
+| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
 These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
 
@@ -236,7 +236,8 @@ with its code and test).
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
 pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
 same site only (G17). The explorer is the one part that
-follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, or install its hourly timer
+follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, ask for one page with `ninshubur order try`
+(Try on a page on the Orders tab), or install its hourly timer
 with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
 `mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
 finds, at most 2 hops (3 on a site whose page just brought a new record) and 20 links per page. Its pages are
