@@ -23,7 +23,7 @@ from ... import money
 from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
-from ...schemas import ORDER_LIMITS, parse_when, written_day
+from ...schemas import _MONTH_WORDS, _WEEKDAYS, ORDER_LIMITS, parse_when, written_day
 from .. import store
 from ..frontier import Frontier, Limits, Offer
 
@@ -134,6 +134,18 @@ _FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 _BOOLS = {"true": True, "false": False}
 _SCHEMA_ORG = re.compile(r"https?://schema\.org/([A-Za-z0-9]+)")
 _NOT_TYPED = object()
+MAX_DATE_WORDS = 60
+# Every word a text kept beside an empty date may have. The list is closed, so no name, address or sentence gets in with it.
+_ABOUT_TIME = frozenset("""
+    rolling ongoing open opens closed closes closing continuous continuously always anytime permanent permanently year years yearly annual
+    annually month months monthly week weeks weekly day days daily season seasons seasonal seasonally spring summer autumn fall winter early
+    mid late end start round rounds until till filled further notice deadline deadlines date dates time times basis none unknown varies
+    flexible tbc tba tbd confirmed announced decided soon now currently immediately twice once first last quarter quarterly
+    laufend fortlaufend ganzjährig offen permanente continu année ouvert abierto abierta año continua
+    """.split()) | {m for m in _MONTH_WORDS if m != "may"} | set(_WEEKDAYS)
+_BETWEEN = frozenset("a all and any at be been before by each every for from has have in is no not of on or per the this to further may "
+                     "toute toutes en l todo el la le".split())
+_A_DAY = re.compile(r"\b\d{1,2}([/.-])\d{1,2}\1(?:19|20)\d\d\b|\b\d+ may\b|\bmay \d", re.I)   # "may" alone is also a verb
 
 
 def _typed(kind: str, value):
@@ -160,6 +172,21 @@ def _dated(kind: str, value: str):
     if kind == "date":
         return day
     return value if parse_when(value) is not None else day if ":" not in value else _NOT_TYPED
+
+
+def words_about_time(value: str) -> str:
+    """The text as the page writes it when each of its words is about time ("Rolling", "Open all year", "15 January") and each number is
+    a day, a month or a year; else "". It is kept whole or not at all, so "Rolling, ask" and a name after it leaves nothing."""
+    text = " ".join(value.split())
+    if len(text) > MAX_DATE_WORDS or re.search(r"[^\w\s,.;:/()'’–-]|_", text):
+        return ""
+    said = re.findall(r"[^\W\d_]+|\d+", re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", text.casefold()))
+    numbers = [w for w in said if w.isdecimal()]
+    if any(not (len(n) <= 2 and 1 <= int(n) <= 31 or re.fullmatch(r"(?:19|20)\d\d", n)) for n in numbers):
+        return ""
+    if any(w not in _ABOUT_TIME and w not in _BETWEEN for w in said if not w.isdecimal()):
+        return ""
+    return text if _ABOUT_TIME & set(said) or _A_DAY.search(text) else ""
 
 
 def _member(value: str, values: list[str]):
@@ -206,7 +233,9 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     ``list_str`` field keeps its list, and one text for it is a list of that one text (schema.org writes a property with one value
     without a list). A value the writer's check would refuse in an optional field (a text or a list over the field's size) is left out
     whole, not cut, so it does not take the rest of its record with it; in a required field it stays and the record is refused.
-    Everything else is as it came. The hand-off reader still coerces nothing (G57): this is the explorer's reading, before its writer."""
+    Words about time in a date field ("Rolling") go to the order's own field for them, when it has one that is empty
+    (``Order.words_beside``); the date stays left out. Everything else is as it came. The hand-off reader still coerces nothing (G57):
+    this is the explorer's reading, before its writer."""
     from ..handoff import _order_field
     out, left = {}, {}
     for name, raw in fields.items():
@@ -228,6 +257,11 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
             left[name] = _why_not(spec, raw)
         else:
             out[name] = value
+    for name in left:
+        beside, raw = order.words_beside(name), fields[name]
+        if beside and not fields.get(beside) and isinstance(raw, str) and (text := words_about_time(raw)):
+            if not _order_field(text, order.fields[beside]):
+                out[beside] = text
     return out, left
 
 
@@ -246,16 +280,21 @@ def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]
     a list and beside it, each with other fields. Two are the same when their id is (``handoff.order_record_id``) and no field they
     both have differs; the one record then has the fields of both. A price that one gives with a sign and the other with a code that
     sign may stand for (``£1,400.00`` and ``1400 GBP``) does not differ, and the code is kept (``money.same``). When a field differs
-    they stay apart, as nothing says which is right."""
+    they stay apart, as nothing says which is right.
+    The words kept for a date (``Order.words_beside``) are not compared, and go when
+    the record has the date."""
     from ..handoff import order_record_id
     out: list[dict] = []
     at: dict[str, int] = {}
+    beside = {words: n for n in order.fields if (words := order.words_beside(n))}
     for fields in records:
         rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site)
         k = at.get(rid) if rid else None
-        both = {n: v for n, v in fields.items() if k is not None and n in out[k] and n not in order.required}
+        both = {n: v for n, v in fields.items() if k is not None and n in out[k] and n not in order.required and n not in beside}
         if k is not None and all(out[k][n] == v or money.same(out[k][n], v) for n, v in both.items()):
             out[k] = {**fields, **out[k], **{n: price for n, v in both.items() if (price := money.same(out[k][n], v))}}
+            for words in [w for w, n in beside.items() if w in out[k] and n in out[k]]:
+                del out[k][words]
             continue
         if rid:
             at[rid] = len(out)

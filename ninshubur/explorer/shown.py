@@ -446,8 +446,9 @@ def _href(nodes: list[Node], link: Callable[[str], str | None]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
-def _enough(rec: dict[str, str], names: list[str]) -> bool:
-    return bool(rec) and 2 * len(rec) >= len(names)
+def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
+    """At least half of the fields. The field for a date's words (``Order.words_beside``) does not count: few pages have a label for it."""
+    return bool(rec) and 2 * len(rec) >= len([n for n in names if n.removesuffix("_text") == n or n.removesuffix("_text") not in dated])
 
 
 def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
@@ -460,7 +461,7 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
 
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]]) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
     if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
@@ -475,7 +476,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         found = exact or [i for i, label in enumerate(labels) if matches(name, label, named)]
         if len(found) == 1:
             at[name] = found[0]
-    if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names):
+    if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
         return []
     out = []
     for row in rows[1:]:
@@ -494,7 +495,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
-           named: Named) -> list[tuple[str, str | None, dict[str, str]]]:
+           named: Named, dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
     """Blocks with one heading of this level each: the heading is the name, the labels in the block give the values."""
     heads = [n for n in nodes if n.tag == level]
     if not 2 <= len(heads) <= MAX_HEADINGS:
@@ -515,7 +516,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
-        if (name and not _section(name) and _enough(rec, names) and not _of_people([label for label, _ in pairs])
+        if (name and not _section(name) and _enough(rec, names, dated) and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
@@ -534,11 +535,11 @@ def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: 
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads)
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
-            out = _cards(nodes, level, names, link, budget, named)
+            out = _cards(nodes, level, names, link, budget, named, dated)
             _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

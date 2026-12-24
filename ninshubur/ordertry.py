@@ -485,7 +485,7 @@ def _field_reads(order, rec: dict) -> RecordRead:
     typed, why = read_fields(order, {k: v for k, v in rec.items() if v != ""})
     reads, keep = [], True
     for name, spec in order.fields.items():
-        v = rec.get(name)
+        v = rec.get(name) or typed.get(name, rec.get(name))   # a date's words come to a field the page gave nothing for
         blank = v is None or (isinstance(v, str) and not v.strip())
         req = bool(spec.get("required"))
         if v == "":

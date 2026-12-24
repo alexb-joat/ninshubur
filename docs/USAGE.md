@@ -914,6 +914,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   not read, because there a town and a person's name look the same.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`).
+- A page may say `Rolling`, `Open all year` or `15 January` where the order asks for a `date`. The date stays empty, because it is none. To keep
+  the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`
+  for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
+  words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.
 
 Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 

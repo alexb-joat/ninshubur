@@ -82,6 +82,15 @@ class Order:
     def required(self) -> list[str]:
         return [n for n, spec in self.fields.items() if spec.get("required")]
 
+    def words_beside(self, name: str) -> str:
+        """The field that keeps the page's words when a ``date`` field finds words such as "Rolling": an optional ``str``
+        field called ``<name>_text`` that the order reads from no path and no label of its own; "" when there is none."""
+        beside = f"{name}_text"
+        spec, block = self.fields.get(beside), self.how.get("structured") or {}
+        if self.fields.get(name, {}).get("type") != "date" or not spec or spec["type"] != "str" or spec.get("required"):
+            return ""
+        return "" if beside in (block.get("map") or {}) or beside in (block.get("labels") or {}) else beside
+
     def to_data(self) -> dict:
         """The order as the plain mapping the file holds (what ``render`` writes and ``parse`` reads back)."""
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,

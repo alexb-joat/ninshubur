@@ -10,6 +10,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
+- An order can keep a page's words where a date is missing: with a `str` field `deadline_text` beside the date `deadline`, a page that says "Rolling" or "Open all year" fills the first and leaves the date empty. Only words about time are kept, never a name or a way to reach someone. An order without such a field is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+
 - An empty field called `town`, `city`, `place` or `location` takes the town of the shop, shelter or other business a page is of, from the page's JSON-LD. Never the street, and not when the page names two towns, a second business or another seller, or has a label that says where the thing is. A page that says so only in a sentence can get the wrong town. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - A label such as "Designer", "Designed by" or "Created by" fills no field any more, like "Author" and "Artist", because it names a person. A field called `designer` stays empty where only the page's text has the name, and Try on a page doesn't offer `designer`.
