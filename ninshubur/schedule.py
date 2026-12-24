@@ -649,7 +649,7 @@ class Scheduler:
                 continue
             if row["name"] not in self.cfg.sources:
                 self.ingestor.set_enabled(row["name"], False, "removed from config")
-                if row["health"] in ("ok", "suspect"):  # a quarantine or a lapsed review stays on record
+                if row["health"] == "ok":  # a suspicion, a quarantine or a lapsed review stays on record
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 

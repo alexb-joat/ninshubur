@@ -216,6 +216,25 @@ def test_a_pause_keeps_the_quarantine_and_the_running_daemon_follows_it(home):
     assert not [p for p in pol if p["event"] == "health" and p["to"] != "quarantined"]
 
 
+def test_a_suspect_source_taken_out_of_the_config_and_put_back_is_still_suspect(home):
+    from tests.conftest import DEFAULT_SOURCES
+    confs = DEFAULT_SOURCES["confs"]
+    write_config(home, {"confs": confs})
+    env = Env(home, SAMPLE_ROUTES)
+    one_tick(env)
+    env.ingestor.set_health("confs", "suspect", "high-taint item")
+    edit_config(home, {}, 1)
+    one_tick(env)
+    row = env.source("confs")
+    assert (row["enabled"], row["health"], row["health_reason"]) == (0, "suspect", "high-taint item")
+    edit_config(home, {"confs": confs}, 2)
+    one_tick(env)
+    row = env.source("confs")
+    assert (row["enabled"], row["health"], row["health_reason"]) == (1, "suspect", "high-taint item")
+    env.run_once(force=True)
+    assert env.source("confs")["health"] == "suspect"
+
+
 def test_a_config_that_no_longer_loads_keeps_the_running_sources(home):
     from tests.conftest import DEFAULT_SOURCES
     write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
