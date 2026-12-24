@@ -883,6 +883,12 @@ def cmd_forget(args, app: App) -> int:
         for n, what in ((t.signals, "signal(s)"), (t.aliases, "alias row(s)"), (t.qualifications, "stored qualify answer(s)")):
             if n:
                 print(f"  {n} {what}")
+        if t.snapshots:
+            print(f"  its postings in {t.snapshots} kept snapshot(s) of the sources that listed them")
+        if t.boards:
+            named = ", ".join(f"{b['platform']} {b['board']}" for b in t.boards[:20]) + (", ..." if len(t.boards) > 20 else "")
+            print(f"  the name on {len(t.boards)} found job board(s): {named} (the board stays)" if t.etype == "person" else
+                  f"  {len(t.boards)} found job board(s): {named}, with the pages that linked them")
         if t.suggestions:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
@@ -922,6 +928,9 @@ def cmd_forget(args, app: App) -> int:
         print(f"note: {', '.join(t.sources)} will still be fetched; postings of this company are skipped at storage. "
               "If a source reads only this company's board, take the board out of config.yaml "
               "(the database mirrors a source's config until then).")
+    if t.etype == "company" and (watched := [b["board"] for b in t.boards if b["status"] == "watched"]):
+        print(f"note: you watch {', '.join(watched)}, so it will still be fetched and its postings skipped at storage; stop that "
+              f"with `ninshubur sources boards --unwatch {watched[0]}`")
     if args.dry_run:
         print("dry run: nothing changed")
         return 0
@@ -937,7 +946,8 @@ def cmd_forget(args, app: App) -> int:
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
+             "snapshots": "snapshot(s) trimmed", "boards": "found job board(s) " + ("deleted" if t.etype == "company" else "without the name"),
+             "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")

@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""``ninshubur forget`` keeps its word: the name is gone from every table that Ninshubur wrote it in, however it is spelled
+there, and the next crawl does not bring it back. Every name here is invented."""
+from __future__ import annotations
+
+import json
+
+from ninshubur import erase
+from ninshubur.companies import Resolver
+from ninshubur.db import one, rows
+from tests import test_erase
+from tests.conftest import NOW
+
+env, cli = test_erase.env, test_erase.cli   # the fixtures, bound here so the linter sees no redefinition
+_cells, _names, _note, _recrawl = test_erase._cells, test_erase._names, test_erase._note, test_erase._recrawl
+PAGE = "https://news.ycombinator.com/item?id="
+
+
+def _forget(env, etype, name):
+    resolver = Resolver.load(env.cfg, env.profiles, env.home) if etype == "company" else None
+    t = erase.find(env.conn, etype, name, resolver, home=env.home)
+    return t, erase.forget(env.conn, t, NOW, env.ingestor.policy_log, home=env.home)
+
+
+def _boards(conn):
+    return {r["board"]: r["company"] for r in rows(conn, "SELECT board, company FROM board_candidates")}
+
+
+# --- the snapshots a crawl keeps -----------------------------------------------------------------------
+def test_a_crawl_after_forget_keeps_the_company_out_of_the_snapshots(env):
+    _forget(env, "company", "Acme Inc")
+    before = one(env.conn, "SELECT MAX(id) AS n FROM snapshots WHERE source='acme-jobs'")["n"]
+    _recrawl(env)
+    snap = one(env.conn, "SELECT id, items_json FROM snapshots WHERE source='acme-jobs' ORDER BY id DESC")
+    assert snap["id"] > before      # the board was read again and a new snapshot made
+    assert "Acme" not in snap["items_json"]
+    assert _cells(env.conn, "Acme Inc") <= {("sources", "params"), ("entities", "company")}    # the two the preview names
+
+
+def test_forget_again_clears_a_snapshot_an_earlier_version_filled_after_the_first_forget(env):
+    _forget(env, "company", "Acme Inc")
+    leaked = [{"uid": "x:1", "kind": "hiring", "title": "Engineer", "attrs": {"company": "Acme Inc", "board": "acme"}},
+              {"uid": "x:2", "kind": "hiring", "title": "Welder", "attrs": {"company": "Orbit Systems", "board": "orbit"}}]
+    sid = env.conn.execute("INSERT INTO snapshots(source, taken_at, items_json) VALUES ('acme-jobs', ?, ?)", (NOW, json.dumps(leaked))).lastrowid
+    t, done = _forget(env, "company", "acme")
+    assert t.stored and t.snapshots == 1 and done["snapshots"] == 1
+    assert [p["uid"] for p in json.loads(one(env.conn, "SELECT items_json FROM snapshots WHERE id=?", (sid,))["items_json"])] == ["x:2"]
+
+
+# --- the job boards found in crawled text --------------------------------------------------------------
+def test_forget_company_takes_its_found_job_boards_and_later_pages_do_not_bring_them_back(env):
+    store = env.ingestor.store_boards
+    store("hn", [("greenhouse", "quillfeather", PAGE + "1", "Quillfeather Works"), ("lever", "orbit", PAGE + "2", "Orbit Systems")])
+    store("hn", [("greenhouse", "quillfeather", PAGE + "3", "Quillfeather Works")])
+    t, done = _forget(env, "company", "quillfeather works")
+    assert t.stored and [b["board"] for b in t.boards] == ["quillfeather"] and done["boards"] == 1
+    assert _boards(env.conn) == {"orbit": "Orbit Systems"}
+    assert {r["board"] for r in rows(env.conn, "SELECT board FROM board_mentions")} == {"orbit"}
+    # the next page that links the board, with the company's name in any spelling, or with no name at all
+    assert store("hn", [("greenhouse", "quillfeather", PAGE + "4", "QUILLFEATHER WORKS Inc")]) == 0
+    assert store("hn", [("greenhouse", "Quillfeather", PAGE + "5", None)]) == 0
+    assert store("hn", [("ashby", "quillfeather-works", PAGE + "6", None)]) == 0      # another board under its own name
+    assert _boards(env.conn) == {"orbit": "Orbit Systems"}
+    assert {r["board"] for r in rows(env.conn, "SELECT board FROM board_mentions")} == {"orbit"}
+    # a typing mistake is taken back: the board can be found again
+    erase.lift(env.conn, "company", "Quillfeather Works")
+    assert store("hn", [("greenhouse", "quillfeather", PAGE + "7", None)]) == 1
+
+
+def test_forget_company_finds_a_board_with_no_company_name_by_its_token(env):
+    env.ingestor.store_boards("hn", [("ashby", "quillfeather-works", PAGE + "1", None), ("ashby", "quill", PAGE + "2", None)])
+    t, done = _forget(env, "company", "Quillfeather Works Ltd")
+    assert [b["board"] for b in t.boards] == ["quillfeather-works"] and done["boards"] == 1
+    assert _boards(env.conn) == {"quill": None}      # a shorter token is another name
+
+
+def test_forget_person_takes_the_name_off_a_found_board_and_the_board_stays(env):
+    store = env.ingestor.store_boards      # the first poster's name is kept as the company until a page names a better one
+    store("hn", [("ashby", "footprint", PAGE + "1", "Jane Example")])
+    t, done = _forget(env, "person", "jane example")
+    assert t.stored and done["boards"] == 1 and _boards(env.conn) == {"footprint": None}
+    store("hn", [("ashby", "footprint", PAGE + "2", "Jane Example")])
+    assert _boards(env.conn) == {"footprint": None}
+    store("hn", [("ashby", "footprint", PAGE + "3", "Footprint")])
+    assert _boards(env.conn) == {"footprint": "Footprint"}
+
+
+def test_cli_forget_company_counts_the_found_boards_and_the_list_no_longer_shows_them(cli, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    conn.execute("INSERT INTO board_candidates(platform, board, company, example_url, found_in_source, first_seen, last_seen) "
+                 "VALUES ('greenhouse', 'quillfeather', 'Quillfeather Works', ?, 'hn', ?, ?)", (PAGE + "1", NOW, NOW))
+    conn.close()
+    code, out = cli("forget", "company", "Quillfeather Works", "--yes")
+    assert code == 0 and "nothing stored matches" not in out
+    assert "1 found job board(s): greenhouse quillfeather" in out and "1 found job board(s) deleted" in out
+    assert "quillfeather" not in cli("sources", "boards", "--all")[1].lower()

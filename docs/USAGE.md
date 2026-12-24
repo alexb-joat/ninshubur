@@ -1555,7 +1555,9 @@ dry run: nothing changed
 
 Without `--dry-run` it shows the same list and asks before it deletes; `--yes` skips the question (a script
 or a timer must pass it). It cannot be undone. `ninshubur forget company "Radium Labs"` (or its domain) does
-the same for a company and also removes its stored postings, signals and qualify answers.
+the same for a company and also removes its stored postings (from the kept snapshots too), signals, qualify
+answers and the job boards found for it (`ninshubur sources boards`). A board that shows a forgotten person's
+name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
   both removed and both kept out. A company is matched by any stored spelling, its domain or its key.
