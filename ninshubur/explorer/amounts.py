@@ -73,17 +73,26 @@ _RATE = re.compile(
 # "£12 per person" is the sum one visitor pays where the field asks for a fee to take part; for a price it may be a share of a cabin's.
 _FEES = frozenset("entry entrance admission course class workshop tuition participation registration eintritt teilnahme".split())
 _RENTS = frozenset("rent miete loyer alquiler affitto huur hyra husleie czynsz".split())
-# What is in the sum already ("including breakfast"), to the end. A word here makes it another sum, or takes the "included" back.
+# What is in the sum already ("including breakfast"), to the end.
 _HOLDS = re.compile(
     r"\s*[,;]?\s*\(?(?<![^\W\d_])(?:(?:incl?\.?|including|includes|inkl\.?|inklusive|y\s+compris|incluyendo|inclusief|включая)\s+(?P<a>[^0-9()+/]{2,40})"
     r"|(?P<b>(?:[^\W\d_]+\s+){1,3})(?:is\s+|are\s+)?(?:included|inbegriffen|inklusive|compris|incluido|incluso|inbegrepen))\)?$", re.I)
-_CHANGES_IT = frozenset("""
-    no not non nicht ohne without sans sin senza zonder excluding except plus or but discount discounts reduction rabatt remise descuento sconto korting
-    deposit kaution caution fianza cauzione member members only from up per vat tax taxes mwst tva iva btw moms fee fees charge charges gebühr gebühren
-    frais shipping delivery postage versand livraison booking surcharge service extra zuschlag if when wenn si until
-    was now sale save off cheaper card karte carte tarjeta carta paypal online invoice
-    pas kein keine keinen nie nije не niet inte ikke ej
+# The things that may be: something to eat, to use or to be shown. A tax, a fee, a deposit, an insurance or a word for a person is none, and a
+# word that is not here leaves the field empty.
+_EXTRAS = frozenset("""
+    breakfast lunch dinner supper brunch meal meals food snack snacks drink drinks coffee tea cake wine water refreshments buffet
+    material materials equipment tools towels towel linen bedding wifi guide guiding tour audio audioguide programme booklet
+    frühstück mittagessen abendessen essen imbiss getränk getränke kaffee tee kuchen wein wasser verpflegung material materialien leihgerät
+    leihgeräte ausrüstung handtücher bettwäsche führung programmheft
+    petit déjeuner déjeuner dîner repas goûter boisson boissons café thé gâteau vin matériel équipement serviettes draps visite guidée
+    desayuno almuerzo comida cena merienda bebida bebidas té vino agua materiales equipo toallas sábanas visita guiada
+    colazione pranzo pasto pasti bevanda bevande caffè tè acqua materiale materiali attrezzatura asciugamani lenzuola guidata
+    ontbijt diner maaltijd drankje drankjes koffie thee materiaal handdoeken rondleiding
+    frukost middag fika kaffe morgenmad frokost middagsmad aftensmad måltid drikke guidning
+    śniadanie śniadaniem obiad obiadem kolacja kolacją posiłek posiłkiem kawa kawą materiały materiałami
+    doručak doručkom ručak ručkom večera večerom доручак доручком ручак ручком завтрак завтраком обед обедом ужин ужином
 """.split())
+_JOINS = frozenset("and und et y e en og och i и a an the all le la les el los las il lo gli der die das".split())
 _PAID = _remark(_any("payable_on_arrival payable_in_advance payable_in_cash cash_or_card card_or_cash one-off one-time einmalig pauschal"))
 _PARTS_OF_IT = re.compile(
     r"\s*[,;]?\s*\(?(?:for\s+)?[0-9]{1,2}\s+(?:monthly\s+)?(?:payments|instalments|installments|months|raten|monate|mensualités|cuotas|rate)\)?$", re.I)
@@ -95,13 +104,17 @@ _OTHERS = frozenset("""
 """.split())
 
 
+def _only_extras(words: set[str]) -> bool:
+    return bool(words & _EXTRAS) and words <= _EXTRAS | _JOINS
+
+
 def _without_the_second(s: str, named: set[str]) -> str:
     """The text without a second sum in brackets behind it, when the words there say that it is not the first one's rival."""
     m = re.fullmatch(r"([^()]*[^\s()])\s*\(([^()]*)\)", s)
     if not m or len(re.findall(r"[0-9][0-9.,]*", m[2])) != 1:
         return s
     words = set(_parts(m[2])) - {"eur", "gbp", "usd", "chf", "pln", "sek", "nok", "dkk"}
-    fits = words and words <= _OTHERS or words & _WITH and not words & _CHANGES_IT and len(words) <= 4
+    fits = words and words <= _OTHERS or words & _WITH and _only_extras(words - _WITH)
     return m[1] if fits and not words & named else s
 
 
@@ -171,7 +184,7 @@ def amount(field: str, text: str, labels: tuple[str, ...] = ()) -> dict | None:
     s = _PLAIN.sub(" ", _PAID.sub(" ", s))
     if not named & _NOT_TAXED and not _TAX_FIRST.match(s):
         s = _WITH_TAX.sub(" ", s)
-    if (m := _HOLDS.search(s)) and not set(_parts(m["a"] or m["b"])) & _CHANGES_IT:
+    if (m := _HOLDS.search(s)) and _only_extras(set(_parts(m["a"] or m["b"]))):
         s = s[:m.start()]
     if not asked and own <= _GENERIC:
         s = _TOTAL.sub(" ", s)

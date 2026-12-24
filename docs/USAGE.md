@@ -1013,6 +1013,8 @@ stay together from the page to the file:
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.
 - `€40 per seat` or `per ticket`, `£40 including breakfast`, and `£12 per person` in a field for an entry or course fee give the amount.
+  Beside "including" or "with" only something to eat, to use or to be shown may stand (breakfast, tools, a guide); any other word, such as
+  `with VAT`, `with insurance` or `children lunch included`, leaves the field empty.
   A second sum in brackets is left out when its words say that it is for something more, for other people, or an older price:
   `25 € (with lunch: 40 €)`, `£12 (members £8)`, `£40 (was £60)`. `£60 (now £40)` stays empty.
 - A remark that says what the price is for counts only when the field's name says the same: `£45 per night` fills `price_per_night` and

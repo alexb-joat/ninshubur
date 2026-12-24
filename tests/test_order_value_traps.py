@@ -22,7 +22,8 @@ def read(field, kind, cell, lang="", around="", **beside):
         "id": "things", "title": "Things", "question": "Which things?", "state": "running",
         "fields": {"name": {"type": "str", "required": True}, "url": {"type": "url"}, field: {"type": kind}, **{n: {"type": "str"} for n in beside}},
         "where": {"sites": ["things.example"]}, "how": how,
-        "much": {"pages_per_day": 5, "budget_share": 0.1}}, sort_keys=False))
+        "much": {"pages_per_day": 5, "budget_share": 0.1}},
+        sort_keys=False))
     heads, cells = "".join(f"<th>{ls[0]}</th>" for ls in labels.values()), "".join(f"<td>{c}</td>" for c in (cell, *beside.values()))
     page = (f'<html{f" lang={lang}" if lang else ""}><body><h1>Things</h1><table><tr><th>Name</th>{heads}</tr>'
             f'<tr><td><a href="/1">Horn</a></td>{cells}</tr></table><p>{around}</p></body></html>')
@@ -50,7 +51,8 @@ MARKS = [("weight_kg", "float", "1.750 kg", "de", "Breite 12,5 cm"), ("volume_l"
 DAYS = [("12. März 2027 in Kürze", {}), ("12. März 2027 in Arbeit", {}), ("12 mars 2027 à Définir", {}), ("12 mars 2027 en Attente", {}),
         ("12 marzo 2027 in Forse", {}), ("12. August 2027 in Aussicht", {}),
         ("12. März 2027, Entfällt", {"town": "Kassel"}), ("12. März 2027, Entfällt", {"town": "Kassel", "status": "Entfällt"}),
-        ("12. März 2027, Entfällt", {"venue": "Entfällt"}), ("12 March 2027 (Interviews)", {"town": "Leeds"}), ("12 March 2027, Leeds cancelled", {"town": "Leeds"}),
+        ("12. März 2027, Entfällt", {"venue": "Entfällt"}), ("12 March 2027 (Interviews)", {"town": "Leeds"}),
+        ("12 March 2027, Leeds cancelled", {"town": "Leeds"}),
         ("12 March 2027, Leeds", {"town": "York"}), ("12 March 2027, not Leeds", {"town": "Leeds"})]
 
 

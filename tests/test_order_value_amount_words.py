@@ -42,6 +42,8 @@ EMPTY = [
     # a sum that grows
     ("price", "£40 plus materials"), ("price", "£40 (plus £5 booking fee)"), ("price", "£40 (with VAT: £48)"), ("price", "£40 (with fees £44)"),
     ("price", "£40, breakfast not included"), ("price", "£40 excluding breakfast"), ("price", "40 €, Frühstück nicht inbegriffen"),
+    ("price", "40 € (mit Steuer: 48 €)"), ("price", "40 € (con impuestos: 48 €)"), ("price", "40 € (con tasse: 49 €)"), ("price", "40 zł (z podatkiem: 49 zł)"),
+    ("price", "£25 children lunch included"), ("price", "25 € Kinder Frühstück inklusive"), ("price", "£8 concession programme included"),
     ("price", "£40 (with card £41)"), ("price", "£40 including £5 deposit"), ("price", "£40 including discount"), ("price", "£40 incl. member discount"),
     ("price", "£40 (£45 incl. delivery)"),
     ("price", "£40 (£5 booking fee)"), ("price", "£40 + lunch included"), ("price", "£40 no lunch included"),
