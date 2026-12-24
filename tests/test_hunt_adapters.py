@@ -13,6 +13,8 @@ from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
 from ninshubur.adapters.provider_docs import parse_page
 from ninshubur.config import SourceConfig
 from ninshubur.items import item_uid
+from ninshubur.parse.htmltree import parse_html
+from ninshubur.parse.people import extract
 from ninshubur.schemas import SCHEMAS, get_schema, parse_when, project
 
 NOW = 1_798_000_000.0
@@ -141,3 +143,18 @@ def test_a_long_run_of_digits_and_commas_is_read_in_linear_time():
     start = time.perf_counter()
     parse_page("openai", "model-pages", md)
     assert time.perf_counter() - start < 5
+
+
+def test_a_deeply_nested_page_with_many_card_groups_is_read_in_seconds():
+    """Every group asked every ancestor for its heading by walking that ancestor's whole subtree."""
+    html = "<div>" * 190 + "<ul><li class='a'>x</li><li class='a'>y</li></ul>" * 5000
+    start = time.perf_counter()
+    extract(parse_html(html), "https://conf.example.com/")
+    assert time.perf_counter() - start < 15
+
+
+def test_a_section_heading_still_names_the_role_of_the_cards_under_it():
+    html = ("<section class='one'><div><h2>Our exhibitors</h2></div><ul><li class='a'><img alt='Acme'></li><li class='a'><img alt='Bco'></li></ul>"
+            "</section><section class='two'><h3>Partners</h3><ul><li class='b'><img alt='Cco'></li><li class='b'><img alt='Dco'></li></ul></section>")
+    got = {(o["name"], o["role"]) for o in extract(parse_html(html), "https://conf.example.com/").orgs}
+    assert got == {("Acme", "exhibitor"), ("Bco", "exhibitor"), ("Cco", "partner"), ("Dco", "partner")}
