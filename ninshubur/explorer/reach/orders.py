@@ -24,7 +24,7 @@ from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
 from ...schemas import _MONTH_WORDS, _WEEKDAYS, ORDER_LIMITS, parse_when, written_day
-from .. import store, values
+from .. import days, store, values
 from ..frontier import Frontier, Limits, Offer
 from ..shown import _gives_a_street, reaches_a_person
 
@@ -164,12 +164,22 @@ def _typed(kind: str, value):
     return n if abs(n) <= (2 ** 53 if kind == "int" else 1e18) else _NOT_TYPED
 
 
+def _labels(order: Order, name: str) -> tuple[str, ...]:
+    """The labels an order says a field stands beside on a page."""
+    return tuple(((order.how.get("structured") or {}).get("labels") or {}).get(name, ()))
+
+
+def _day_in(order: Order, name: str, text: str) -> tuple[str | None, str]:
+    """The one day a text with an hour, a weekday or a remark gives a ``date`` field (``days.day``), else None and why."""
+    return (None, "") if reaches_a_person(text) else days.day(name, text, _labels(order, name))
+
+
 def _number(order: Order, name: str, kind: str, text) -> tuple[int | float | None, str]:
     """The one number a text with a unit or a remark gives the field (``values.number``), else None and why. A text that is for reaching a
     person, or a street with its number, is none."""
     if not isinstance(text, str) or reaches_a_person(text) or _gives_a_street(text, ""):
         return None, ""
-    return values.number(kind, name, text, tuple(((order.how.get("structured") or {}).get("labels") or {}).get(name, ())))
+    return values.number(kind, name, text, _labels(order, name))
 
 
 def _dated(kind: str, value: str):
@@ -235,7 +245,8 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
 
     An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a number also from a text
     that has one, with a unit or a remark (``values.number``), a ``money`` value from
-    a text that is one amount and its currency (``money.read``), a ``date`` is the day as written (``_dated``), an ``enum`` value is one
+    a text that is one amount and its currency (``money.read``), a ``date`` is the day as written (``_dated``), also in
+    a text that names one day (``days.day``), an ``enum`` value is one
     the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed, so a required
     field it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value
     is left out the same way, and none of its values is picked; a list of one too, because the parser has already taken out the entries
@@ -262,6 +273,9 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
             value = money.read(raw)[0] or _NOT_TYPED
         elif kind in ("date", "datetime") and isinstance(raw, str):
             value = _dated(kind, raw)
+            if value is _NOT_TYPED and kind == "date":
+                found, why = _day_in(order, name, raw)
+                value = found or _NOT_TYPED
         elif kind == "enum" and isinstance(raw, str):
             value = _member(raw, spec["values"])
         elif kind == "list_str" and isinstance(raw, str):

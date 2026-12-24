@@ -921,7 +921,12 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   size, and a field with a name for a price reads no remarks. The words it knows are from twelve languages; one it does not know, in a
   remark that changes the number, can get through.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
-  which number is the day (`14/01/2027`).
+  which number is the day (`14/01/2027`). With a time, a weekday or a remark around it the day is read too, in the twelve languages:
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 (Kassel)`. The field stays empty when the remark moves the day
+  (`postponed`, `tbc`, `or later`), when there is a second date, or when the weekday is another day's.
+- `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
+  5th, `end`, `end_date`, `closes` or `last_day` the 9th. `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
+  and a `deadline`.
 - A page may say `Rolling`, `Open all year` or `15 January` where the order asks for a `date`. The date stays empty, because it is none. To keep
   the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`
   for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
