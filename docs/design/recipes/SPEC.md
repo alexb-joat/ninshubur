@@ -153,7 +153,7 @@ parent never calls it: it sends the recipe in the request line and reads the ans
    not used, and the answer says so.
 3. **Record roots.** The `record` path is followed from the page's root. A hidden node (the `hidden` attribute,
    `aria-hidden="true"`, `display:none` or `visibility:hidden` on it or an ancestor: `extract._hidden`) is never a root and never
-   entered on the way. At most 50 roots.
+   entered on the way. The roots are read in page order until 50 of them gave a record: one that gives none takes no place.
 4. **Fields.** For each root and each field, the field's path from the root; the first visible node it finds; the text or
    attribute; the cuts; the trim. Text is read without the text of hidden descendants.
 5. **Records.** A root gives a record when it has a value for each field the order requires (the cycle sends that list with the
@@ -161,7 +161,8 @@ parent never calls it: it sends the recipe in the request line and reads the ans
 6. **The answer.** The records go out under the same `mapped` key as structured records, so every check after the sandbox applies
    unchanged: `sandbox.check_output`, the taint scan and `_clean_mapped` (`read_page`), `extract.fit_mapped`, the hand-off line check
    (G57) and the stored projection (G56). The answer also carries a `recipe` key with the recipe's id, version, whether it was used,
-   how many roots it found and how many records it gave: counts only.
+   how many roots it found (50 when there are more) and how many records it gave: counts only. When a page has more than 50 roots
+   and gave 50 records, a note says how many roots it has.
 
 A page read with a recipe that gave no record ends with the cause `recipe_no_match`, told apart from `no_structured_data`. It gives
 no record. Its links are followed as before, and the recipe does not change which pages are kept: the taint rules decide that as
