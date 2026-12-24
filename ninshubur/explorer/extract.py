@@ -43,7 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
-from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
+from .shown import MAX_NAMED, VISITS, beside, for_a_person, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
 
 VERSION = 1
@@ -772,6 +772,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             page = _page_of(obj, base, heading)
         if rec and towns and (town := _own_town(obj, find)):
             rec.update({n: town for n in towns if n not in rec})
+        for n in [n for n, segs in fields.items() if n in rec and _may_name_a_person(obj, n, segs, find)]:
+            del rec[n]
         people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
         entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
         if rec and entry not in out:
@@ -803,7 +805,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
-            rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how), _named(how))))
+            told = beside(doc, labelled, [VISITS], _dates(how), _named(how))
+            rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
             return recs
     if recs and called and how.get("recipes") != "on":
@@ -825,11 +828,12 @@ def _filled_from_rows(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...
         if len(same) == 1 and sum(_same_name(said[same[0]], x) for x, _, _ in rows) == 1:
             rec = recs[same[0]]
             if not url or all(rec.get(n, url).partition("#")[0].rstrip("/") == url.partition("#")[0].rstrip("/") for n in addresses):
-                rec.update(_with_room(rec, {n: v for n, v in more.items() if n not in rec}))
+                rec.update(_with_room(rec, {n: v for n, v in more.items() if n not in rec and not for_a_person(n)}))
 
 
 def _same_name(a: str, b: str) -> bool:
-    return b.casefold() in (a.casefold(), _without_ending(a, b).casefold()) or _without_ending(b, a).casefold() == a.casefold()
+    """The same but for spaces and capitals. "Oak desk - large" is not "Oak desk": the ending may tell two sizes apart."""
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
 # -- the town of the business a page is of -----------------------------------------------------------------------------------
@@ -908,6 +912,9 @@ def _town_name(address: dict) -> str:
     return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
 
 
+_ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
+
+
 def _own_town(obj: dict, find: Callable[[str], dict | None]) -> str:
     """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, or when a place has none."""
     places = [p for key in ("location", "jobLocation") for p in (obj.get(key) if isinstance(obj.get(key), list) else [obj.get(key)]) if p]
@@ -948,6 +955,20 @@ def _person_at(obj: dict, segs: tuple[str, ...], find: Callable[[str], dict | No
         if any(_is_person(x) for x in cur):
             return True
     return False
+
+
+def _may_name_a_person(obj: dict, field: str, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
+    """Whether a field for a person (by its own name or a property on its path) gets a text that no organisation on the path vouches for."""
+    if segs[-1] in _URL_PROPS or not (for_a_person(field) or any(map(for_a_person, segs))):
+        return False
+    cur = [obj]
+    for seg in segs:
+        told = [_told(x.get(seg), find) for x in cur]
+        named = [x for v in told for x in (v if isinstance(v, list) else [v]) if x and not _is_person(x)][: MAPPED_CAPS["scan"]]
+        if named and isinstance(named[0], dict) and _ORGANISED.search(" ".join(_types(named[0]))):
+            return False   # the value is the first one's that is no Person
+        cur = [x for x in named if isinstance(x, dict)]
+    return True
 
 
 def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:

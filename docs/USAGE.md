@@ -876,11 +876,6 @@ from", and what the structured data gives always comes first. The label may leav
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 
-A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), beside another pair in one table row, in bold before its value or before a value in bold,
-in a box of its own beside the value's box, or before a dash (`Weight – 12 kg`). Where no colon marks the label, it counts only when it is one
-of the order's fields. A line in which it isn't clear where one value ends gives nothing. These shapes only fill the fields of a thing that is
-known already: a table or a block becomes rows by its headings and plain `Label: value` facts alone.
-
 When a site uses another word, name its label in the order file:
 
 ```yaml
@@ -904,7 +899,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
-- A page with structured data for several things fills what they leave empty from the table row or the block with the same name, when that name
+- A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
+  and capitals: `Oak desk - large` is not `Oak desk`), when that name
   is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
 - For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
@@ -912,7 +908,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
   `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
-  field, the field stays empty. A plain list of people under a column called `Name` can still give rows.
+  field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
+  organisation or a business. A plain list of people under a column called `Name` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or

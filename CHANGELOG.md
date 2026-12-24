@@ -10,15 +10,13 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An empty field called `town`, `city`, `place` or `location` takes the town of a thing's own `location` or `jobLocation` in the structured data, also when the order names no path for it. Never the street, and nothing when there are two towns or a place without one.
 
-- A label before a value in bold is read without a colon (`Entry <strong>12 €</strong>`), when nothing follows in the line. One such line alone needs a number in its value, so `Price <b>list</b>` gives nothing.
+- A field for a person (`recruiter`, `contact`, `coach`, `author`) is filled from structured data only with the name of something the data calls an organisation or a business. A name without a type, which could be a person's, now leaves it empty.
 
-- The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30", and a bold `Start` before `10:30` is read.
+- The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30".
 
-- A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
+- A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost. It gives the rows it would give with its tags closed, so a list of people under `Name` can give rows here too.
 
-- An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty. They fill fields of a thing that is known already and never make a new row.
-
-- Structured records that leave fields empty are filled from the table row or block with the same name, when that name is there once on both sides. The page's labels also fill the one record a page is about when an order reads its name from `title`, `headline` or `legalName`, as for jobs and articles; before, only `name` counted. Neither adds a record. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+- Structured records that leave fields empty are filled from the table row or block with the same name (but for spaces and capitals), when that name is there once on both sides. The page's labels also fill the one record a page is about when an order reads its name from `title`, `headline` or `legalName`, as for jobs and articles; before, only `name` counted. Neither adds a record. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: numbers with dots between pairs of digits, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
 
