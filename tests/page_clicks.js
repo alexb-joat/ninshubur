@@ -490,6 +490,21 @@ const scenarios = {
     }
     return got;
   },
+
+  async focus_after_order_steps() {
+    boot({ hash: '#orders' });
+    const got = {};
+    (await until('the order', () => orders().querySelectorAll('a, button').find((x) => /Free machine/.test(text(x))))).click();
+    for (const [name, open, yes] of [['pause', /^Pause/, /^Pause the order/], ['resume', /^Resume/, /^Resume the order/]]) {
+      const b = await until(name, () => button(orders(), open));
+      b.focus(); b.click();
+      await press(() => $('dlg-acts'), yes);
+      await until('the step', () => !$('dlg').open);
+      await sleep(400);
+      got[name] = focused();
+    }
+    return got;
+  },
 };
 
 (async () => {

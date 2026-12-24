@@ -259,3 +259,8 @@ def test_the_map_never_cuts_the_front_of_a_number(clicks):
     assert got["long"]["seen"] == {"text": "14 ok · 12 paused · 11 not admitted", "left": 4, "anchor": "start"}
     cut = got["longest"]["seen"]
     assert cut == {"text": "1999 ok · 1999 paused…", "left": 24, "anchor": "start"}  # whole counts only, clear of the next stop
+
+
+def test_the_focus_goes_to_undo_after_a_step_on_an_order(ordered):
+    got = ordered("focus_after_order_steps")
+    assert all(x.startswith("Undo last change") for x in got.values()) and len(got) == 2

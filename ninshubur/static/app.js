@@ -537,7 +537,7 @@
      drawn: is the dialog still open on this question? What the answer changed on the page is read again either way.
      back() names a button for the focus when the one that opened the dialog has been replaced or switched off by then. */
   let asking = 0, goBack = null;
-  const focusLost = () => { const a = document.activeElement; return !a || a === document.body || !document.body.contains(a); };
+  const focusLost = () => { const a = document.activeElement; return !a || a === document.body || !document.body.contains(a) || !!a.closest('dialog:not([open])'); };
   document.getElementById('dlg').addEventListener('close', () => { const el = goBack && focusLost() && goBack(); if (el) el.focus(); });
   const claim = (back) => { const me = ++asking; goBack = back || null; return () => me === asking && document.getElementById('dlg').open; };
 

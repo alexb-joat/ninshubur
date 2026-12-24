@@ -40,6 +40,7 @@
     S.loaded = true;
     if (!res.ok) { S.error = res.body.error || 'The orders could not be read.'; } else { S.error = ''; S.list = res.body; S.readAt = res.body.generated_at; }
     draw();
+    focusUndo();
   }
   async function loadOne(id) {
     S.loadingOne = true;
@@ -50,6 +51,15 @@
     if (id !== S.id) return;
     if (!res.ok) { S.detail = null; S.detailError = res.body.error || 'The order could not be read.'; } else S.detail = res.body;
     drawOrder();
+    focusUndo();
+  }
+  /* After a step the page is drawn again and the button that was pressed is gone: the focus goes to Undo, unless it is in use elsewhere. */
+  let stepDone = false;
+  function focusUndo() {
+    if (!stepDone) return;
+    stepDone = false;
+    const undo = P.focusLost() && [...root.querySelectorAll('button')].find((b) => /^Undo last change/.test(b.textContent));
+    if (undo) undo.focus();
   }
   function go(view, id) {
     S.view = view;
@@ -88,6 +98,7 @@
     const el = $('or-toast');
     if (!el) return;
     clearTimeout(toastTimer);
+    stepDone = true;
     const undo = h('button', { class: 'or-tu', type: 'button' }, 'Undo');
     undo.addEventListener('click', () => { hideToast(); undoFlow(change); });
     put(el, h('span', null, text), change ? [' ', undo, h('span', { class: 'dim' }, ' 30 s, then in the audit log')] : null);

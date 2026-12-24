@@ -247,7 +247,7 @@
   }
   function drawPreview() {
     if (!els.preview) return;
-    const n = changed().length;
+    const n = changed().length, held = els.apply && document.activeElement === els.apply;
     let body;
     if (!S.form) body = h('p', { class: 'empty' }, '—');
     else if (!n) body = h('p', { class: 'empty' }, 'No change yet. Edit the question on the left; the change shows here line by line before anything is written.');
@@ -271,6 +271,7 @@
     apply.addEventListener('click', applyFlow);
     put(els.preview, body, h('div', { class: 'bar' },
       h('span', { class: 'dim small' }, 'Nothing is written yet. Apply keeps a backup and can be undone.'), h('span', { class: 'sp' }), discard, tryB, apply));
+    if (held && !apply.disabled) apply.focus();
   }
 
   /* ---- apply and undo, each preview → confirm ---- */

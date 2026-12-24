@@ -76,10 +76,10 @@ class El extends PageNode {
   scrollIntoView() {}
   getBBox() { return { x: 10, y: 10, width: 10, height: 10 }; }
   showModal() { this.open = true; }
-  close() { // the focus falls back to the page; the event comes a moment later
+  close() { // as Chromium does it: at the event a button in the closed dialog still counts as focused, a frame later nothing does
     this.open = false;
-    document.activeElement = null;
     setTimeout(() => this.dispatchEvent(new Event('close')), 0);
+    setTimeout(() => { if (document.activeElement && document.activeElement.closest('dialog') === this) document.activeElement = null; }, 16);
   }
   click() { if (!this.disabled) this.dispatchEvent(new Event('click')); }
   type(v) { this.value = v; this.dispatchEvent(new Event('input')); }
