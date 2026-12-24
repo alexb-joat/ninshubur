@@ -15,15 +15,18 @@ so these rules can only bring ``broken`` sooner, never later.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import math
 import os
 import random
+import re
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
 from . import admission, control, heartbeat, lockfile, sdnotify
@@ -38,10 +41,12 @@ from .policy import Policy, host_of
 
 BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row make that ADDRESS gone (see Addresses)
 BROKEN_AFTER = 5
+CLOCK_AHEAD_S = 86400  # a last run dated further ahead than this is no clock correction or time-zone slip
 MAX_FOLLOWUP_ROUNDS = 2
 ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-address streaks
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
+FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
@@ -51,6 +56,55 @@ def raised_at(e: BaseException) -> str:
     while tb is not None and tb.tb_next is not None:
         tb = tb.tb_next
     return f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}" if tb else "unknown"
+
+
+def unusable_setting(src: SourceConfig) -> tuple[str, str] | None:
+    """(setting, why) when ``src`` can't even be set up, so that no run of it can start, or None. Never the value."""
+    if src.adapter not in all_adapters():
+        return "adapter", "its adapter is not one this version has"
+    try:
+        j(src.params)
+    except (TypeError, ValueError):
+        return "params", "its params can't be stored: every key must be text"
+    stored = {"owner": None, "owner_url": None, "terms_url": None, "licence": None, "rate_limit": None, "reviewed_by": None,
+              "expected_content_type": src.expected_content_type, "schema": src.schema_id}
+    for key, value in stored.items():  # each is one column of the source's row
+        value = src.trust.get(key) if value is None else value
+        if value is not None and not isinstance(value, (str, int, float, date)):
+            return f"trust.{key}", f"its trust.{key} must be a single value, not a list or a mapping"
+    return None
+
+
+def unusable_text(name: str, why: str) -> str:
+    return f"Source {name} is not being read: {why}. Correct it in config.yaml."
+
+
+def wrong_setting(adapter, src: SourceConfig, state: dict, now: float) -> str | None:
+    """None when the adapter can plan with ``src.params``, so the failure is elsewhere. Otherwise the one key without which
+    it plans, or ``""`` when no single key is to blame. Only the key's name is ever said."""
+    def planned(params: dict) -> list | None:
+        try:
+            return list(adapter.plan(replace(src, params=params), copy.deepcopy(state), now))
+        except Exception:  # noqa: BLE001 - the question is only whether it raises
+            return None
+
+    if planned(src.params) is not None:
+        return None
+    without = {k: planned({n: v for n, v in src.params.items() if n != k}) for k in src.params}
+    found = [k for k, p in without.items() if p] or [k for k, p in without.items() if p is not None]
+    return found[0] if len(found) == 1 and re.fullmatch(r"[a-z0-9_]{1,40}", str(found[0])) else ""
+
+
+def failed_text(name: str, state: dict) -> str | None:
+    """The sentence ``health`` shows for a source whose last run raised, or None."""
+    rec = state.get(FAILED)
+    if not isinstance(rec, dict):
+        return None
+    setting = rec.get("setting")  # None: planning works; "": it raises, and no one key is to blame
+    failed = f"it failed ({rec.get('error')} at {rec.get('where')})"
+    what = (f"its setting params.{setting} can't be used; correct it in config.yaml" if setting
+            else f"{failed}; its params in config.yaml may be wrong" if setting == "" else failed)
+    return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
 @dataclass
@@ -430,6 +484,7 @@ class Scheduler:
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
+        self._unusable: set[str] = set()  # sources already said to be impossible to set up
         self._config_stamp = self._stamp()
 
     def _reader(self, adapter: Adapter, src: SourceConfig) -> str:
@@ -548,6 +603,8 @@ class Scheduler:
     def sync_sources(self) -> list[str]:
         names = []
         for src in self.cfg.sources.values():
+            if not self._usable(src):
+                continue
             self.ingestor.ensure_source(src, self.adapter(src.adapter).spec)
             names.append(src.name)
         for row in rows(self.conn, "SELECT name, adapter, health FROM sources"):
@@ -559,6 +616,16 @@ class Scheduler:
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 
+    def _usable(self, src: SourceConfig) -> bool:
+        """False for a source no run can start for. Said once in policy.jsonl, then quiet until it is put right."""
+        found = unusable_setting(src)
+        if found is None:
+            self._unusable.discard(src.name)
+        elif src.name not in self._unusable:
+            self._unusable.add(src.name)
+            self.ingestor.policy_log.write({"event": "source_unusable", "source": src.name, "setting": found[0], "detail": found[1]})
+        return found is None
+
     def due(self, now: float | None = None, force: bool = False, admitted_only: bool = False) -> list[dict]:
         """Enabled, fetchable sources whose next run is due (every one with ``force``). ``admitted_only`` (the daemon) also
         leaves out a source with no current admission record: it would only be refused, every tick, after taking the
@@ -567,7 +634,7 @@ class Scheduler:
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
+            if src is None or not self._usable(src) or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
@@ -575,9 +642,27 @@ class Scheduler:
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
-            if force or row["next_due_at"] <= now:
+            if force or row["next_due_at"] <= now or self._booked_by_a_clock_ahead(row, now):
                 out.append(row)
         return out
+
+    def _booked_by_a_clock_ahead(self, row: dict, now: float) -> bool:
+        """True, once, for a source that a run under a clock far ahead booked further off than its own intervals reach:
+        it is due now. Only an ordinary booking after a good run is pulled back. With anything that may be a wait a site
+        asked for (a failed run, an address with a streak, refused follow-up links) the booking stays: how much of that
+        wait has passed can't be known. A Retry-After is kept by the fetcher whatever the booking says."""
+        longest = max(int(row["interval_s"] or 0), int(row["max_interval_s"] or 0)) * (1 + self.jitter)
+        ran = row["last_run_at"]  # more than a day in the future: the proof that the clock that booked was ahead of this one
+        if not (ran and ran > now + CLOCK_AHEAD_S and row["next_due_at"] - now > longest and not int(row["fail_count"])):
+            return False
+        streaks, _, followups_rec, _ = read_records(uj(row["state"]))
+        if streaks or followups_rec:
+            return False
+        self.conn.execute("UPDATE sources SET next_due_at=?, last_run_at=NULL WHERE name=?", (now, row["name"]))
+        row["next_due_at"], row["last_run_at"] = now, None
+        self.ingestor.policy_log.write({"event": "clock_was_ahead", "source": row["name"],
+                                        "detail": "its last run is dated in the future; due now"})
+        return True
 
     def admission_refusal(self, src: SourceConfig) -> str | None:
         """Why ``src`` may not be fetched for want of a current admission record, or None. The one gate every
@@ -599,7 +684,12 @@ class Scheduler:
     async def run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
         token = current_source.set(name)
         try:
-            report = await self._run_source(name, force=force, boosted=boosted)
+            try:
+                report = await self._run_source(name, force=force, boosted=boosted)
+            except (sqlite3.Error, OSError):  # the database or this computer (a full disk), not this source: the tick
+                raise                         # reports it and the next one tries again
+            except Exception as e:  # noqa: BLE001 - a wrong setting, or a bug of ours: this source backs off, the others go on
+                report = self._source_failed(name, e)
         finally:
             current_source.reset(token)
         if HUB.on:
@@ -610,6 +700,30 @@ class Scheduler:
                      held=report.held, dropped=report.dropped, health=report.health, next_due_at=report.next_due_at or None)
         return report
 
+    def _source_failed(self, name: str, e: Exception) -> RunReport:
+        """A run that raised counts as a failed run of its source. The error's own text can quote a setting or a page, so
+        it is not kept: its type, where it was raised, and the setting's name."""
+        src = self.cfg.sources[name]
+        adapter = self.adapter(src.adapter)
+        state = uj(self.ingestor.ensure_source(src, adapter.spec)["state"])
+        now = self.now()
+        try:
+            events = {"events": self.events_for(adapter.spec)} if "events" in adapter.spec.needs else {}
+            setting = wrong_setting(adapter, src, {**state, **events}, now)
+        except sqlite3.Error:
+            raise
+        except Exception:  # noqa: BLE001 - naming the setting is a help, never a second way to fail
+            setting = None
+        state[FAILED] = {"setting": setting, "error": type(e).__name__, "where": raised_at(e), "at": now}
+        self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+        self.ingestor.policy_log.write({"event": "source_failed", "source": name, "setting": setting,
+                                        "error": type(e).__name__, "where": raised_at(e)})
+        report = RunReport(source=name, errors=1, note=failed_text(name, state))
+        self._reschedule(src, adapter.spec, report)
+        row = self.ingestor.source(name)
+        report.health, report.next_due_at = row["health"], float(row["next_due_at"])
+        return report
+
     async def _run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
         src = self.cfg.sources[name]
         adapter = self.adapter(src.adapter)
@@ -617,7 +731,7 @@ class Scheduler:
         row = self.ingestor.ensure_source(src, spec)
         report = RunReport(source=name, health=row["health"])
         now = self.now()
-        if spec.on_demand:   # `run --only NAME` too: a page source plans one admission probe page, not a crawl
+        if spec.on_demand:   # `run --source NAME` too: a page source plans one admission probe page, not a crawl
             report.note = f"not fetchable: {spec.name} pages are asked for by a command (`ninshubur gold build`), not by a run"
             return report
         if row["health"] not in ("ok", "suspect"):
@@ -635,6 +749,7 @@ class Scheduler:
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
         state.pop("events", None)  # not persisted
+        state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:
             report.note = "; ".join(problems)[:300]
@@ -924,6 +1039,12 @@ class Scheduler:
         names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
+        unusable = []  # named in a person's run; the daemon says it once in policy.jsonl
+        for n in ([only] if only else [] if admitted_only else list(self.cfg.sources)):
+            src = self.cfg.sources[n]
+            if (only or src.enabled) and (found := unusable_setting(src)) is not None:
+                unusable.append(RunReport(source=n, health="-", note=unusable_text(n, found[1])))
+        names = [n for n in names if n in self.cfg.sources and unusable_setting(self.cfg.sources[n]) is None]
         sem = asyncio.Semaphore(max(1, self.max_concurrent))
 
         async def one_source(n: str) -> RunReport:
@@ -936,13 +1057,13 @@ class Scheduler:
         primary = [n for n in names if n not in dependent]
         reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
         reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
-        return reports
+        return unusable + reports
 
     async def network_ready(self) -> bool:
         """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that
         wakes from sleep runs the daemon before Wi-Fi is back; fetching then would fail every due source and back each
         one off for days."""
-        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled and not self.adapter(s.adapter).spec.on_demand
+        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled and unusable_setting(s) is None and not self.adapter(s.adapter).spec.on_demand
                         for h in self.adapter(s.adapter).spec.hosts | source_hosts(self.adapter(s.adapter), s)})
         if not hosts:
             return True

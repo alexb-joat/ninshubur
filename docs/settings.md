@@ -51,13 +51,17 @@ key is learnable only if it is in it.
 
 Every other key of the configuration is a **guardrail** key. It changes what is fetched, stored, sent or admitted, so
 `settings` shows it (with `list --all`) and never sets it: the `llm` block (endpoints, models, caps, the person-data
-rule), `sinks`, `sources` (with each source's trust block), `scheduler`, `retention_months`, `budgets.daily_bytes`,
+rule), `sinks`, `sources` (with each source's trust block), `scheduler`, `budgets.daily_bytes`,
 `user_agent`, `timezone`, `api`, and any key you added that is not in the table above. The policy (`policy.yaml` and the
 shipped floor) is a separate file that `settings` never reads or writes; `ninshubur check` refuses a number in it that is
 outside its key's range, and says when a fraction was rounded down (USAGE.md, "Your own policy"). To change a guardrail
 key, edit `config.yaml` by hand; its comments are yours.
 
-One policy key is worth naming here because it decides how long a kind of file stays: `retention.gold_pages_days`
+How long a person record stays is the policy key `retention.months` (shipped 12, counted from the last time the person
+was seen), not the `retention_months` of an older `config.yaml`, which nothing reads. Your own `policy.yaml` can set it
+lower, never higher; a lower number reaches a stored record when that person is next seen.
+
+One more policy key is worth naming here because it decides how long a kind of file stays: `retention.gold_pages_days`
 (shipped 90) is the number of days a page saved by `ninshubur gold build` stays under `gold/` in the data folder. It
 lives in `policy.yaml`, not in `config.yaml`, so `settings` never touches it; your own `policy.yaml` can set it lower
 (0 or more whole days), and a higher number is ignored with a note (guardrails row G64).

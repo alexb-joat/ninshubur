@@ -198,9 +198,20 @@ def _walk(obj, budget: int = 20_000, *, ordered: bool = False):
             stack.extend(reversed(kids) if ordered else kids)
 
 
+# What old templates put around a script so that a browser of their time would not show it: a CDATA mark or an HTML comment, each in a
+# script comment or not.
+_WRAP_START = re.compile(r"(?://|/\*)?[ \t]{0,4}(?:<!\[CDATA\[|<!--)(?:[ \t]{0,4}\*/)?")
+_WRAP_END = re.compile(r"(?://|/\*)?[ \t]{0,4}(?:\]\]>|-->)(?:[ \t]{0,4}\*/)?\Z")
+
+
 def _load(raw: str):
     """A JSON text, or None. A line break or a tab inside a string, which a template leaves there when a person typed the text into a
-    form, does not cost the page its data (``strict=False``)."""
+    form, does not cost the page its data (``strict=False``), nor does the wrapper of an old template around the whole text."""
+    raw = raw.strip()
+    start = _WRAP_START.match(raw)
+    if start:
+        end = _WRAP_END.search(raw, max(start.end(), len(raw) - 40))   # the mark is short: only the end of the text is looked at
+        raw = raw[start.end():end.start() if end else len(raw)]
     try:
         return json.loads(raw, strict=False)
     except (ValueError, RecursionError):
@@ -443,6 +454,51 @@ def _told(v, find: Callable[[str], dict | None] | None):
     return find(v["@id"]) or v
 
 
+_PART_OF = re.compile(r"(?:isP|p)artOf([A-Z][A-Za-z]*)?")   # isPartOf, partOfSeries: a property that names the whole a thing is part of
+_LAST_WORD = re.compile(r"([A-Za-z][a-z]*?)s?\Z")
+
+
+def _wholes(blobs: list, budget: int = 20_000) -> dict[int, dict]:
+    """For each JSON-LD object told inside another as a part of it, that other one, by the ``id()`` of the part. The property says it is a
+    part: ``hasPart``, or a property named after the part's own kind (``episode`` or ``containsSeason``, with an object of a type that
+    ends in that word). Nothing inside a Person is looked at."""
+    out: dict[int, dict] = {}
+    for blob in blobs:
+        for obj in _walk(blob, budget, ordered=True):
+            for name, value in obj.items():
+                parts = [v for v in (value if isinstance(value, list) else [value]) if isinstance(v, dict)]
+                if not parts or name.startswith("@") or len(name) > MAPPED_CAPS["segment"]:
+                    continue
+                word = _LAST_WORD.search(name)
+                kind = word.group(1).capitalize() if word else ""
+                for part in parts:
+                    if name == "hasPart" or kind and any(t.endswith(kind) for t in _types(part)):
+                        out.setdefault(id(part), obj)
+    return out
+
+
+def _whole(obj: dict, seg: str, wholes: dict[int, dict]) -> dict | None:
+    """What an object is part of, for a property that asks it and that the object leaves out: the nearest thing it is told inside, for
+    ``partOfSeries`` the nearest whose type ends in ``Series``."""
+    asked = _PART_OF.fullmatch(seg)
+    if asked is None:
+        return None
+    kind, cur = asked.group(1) or "", wholes.get(id(obj))
+    while cur is not None and not any(t.endswith(kind) for t in _types(cur) or {""}):
+        cur = wholes.get(id(cur))   # a whole is told outside its part, so this ends at the root
+    return cur
+
+
+def _price_told(cur, seg: str, find: Callable[[str], dict | None] | None) -> dict | None:
+    """The ``priceSpecification`` that holds an offer's ``price`` (and its currency) when the offer itself gives none (schema.org has both
+    forms). Only when it leaves no choice: one specification, with a price, not said to be of a special type such as a struck-through one."""
+    holder = _holder(cur, "priceSpecification") if seg in ("price", "priceCurrency") else None
+    spec = _told(holder.get("priceSpecification"), find) if holder is not None else None
+    if isinstance(spec, list) and len(spec) == 1:
+        [spec] = spec
+    return spec if isinstance(spec, dict) and spec.get("price") is not None and not spec.get("priceType") else None
+
+
 def _scalar(v, cap: int = MAPPED_CAPS["value"], keys: tuple[str, ...] = ("name",)) -> str:
     """A number, a boolean or text as a string of at most ``cap`` characters (a JSON ``true`` is ``"true"``, so an order's
     ``bool`` field can read it strictly); a value object (``@value``) as that value, or an object by the first of ``keys`` it has;
@@ -475,15 +531,21 @@ def _value(cur, last: str, base: str):
 
 
 def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[str] = frozenset(),
-          find: Callable[[str], dict | None] | None = None) -> dict:
+          find: Callable[[str], dict | None] | None = None, whole: Callable[[dict, str], dict | None] | None = None) -> dict:
     """The mapped fields of one object. A ``money`` field's value has the currency beside it, named by the nearest object on its path
-    that names one. ``find`` answers the node of an ``@id``, so a path goes on through a pointer to it."""
+    that names one. ``find`` answers the node of an ``@id``, so a path goes on through a pointer to it; ``whole`` answers what the object
+    is told as a part of, for a path that asks it (``_whole``)."""
     out = {}
     for key, segs in fields.items():
         cur, currency = obj, ""
-        for seg in segs:
-            holder = _holder(cur, seg)
+        for n, seg in enumerate(segs):
+            outer, holder = cur, _holder(cur, seg)
             cur = _told(holder.get(seg), find) if holder is not None else None
+            if cur is None and n == 0 and whole is not None:
+                cur = whole(obj, seg)
+            if cur is None and (spec := _price_told(outer, seg, find)) is not None:
+                currency = _currency(_holder(outer, "priceSpecification") or {}) or currency if key in money else ""
+                holder, cur = spec, spec.get(seg)
             if cur is None:
                 break
             if key in money:
@@ -610,8 +672,9 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
     cut to ``MAPPED_CAPS``, or lists of strings). At most ``MAX_RECORDS``; none when the block asks for nothing or the page
     has no such object. Person objects are skipped wherever they are, and their properties are never read. A pointer to a node told
-    elsewhere on the page is followed (``_nodes_by_id``), and an object that gives no ``url`` has the address of its own page where the
-    page says which that is (``_page_of``)."""
+    elsewhere on the page is followed (``_nodes_by_id``), an object that gives no ``url`` has the address of its own page where the
+    page says which that is (``_page_of``), a JSON-LD object told as a part of another is part of it (``_whole``), and an offer's price may
+    be in its ``priceSpecification`` (``_price_told``)."""
     spec = _spec(how)
     if spec is None:
         return []
@@ -619,6 +682,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
     blobs = [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
     nodes: dict[str, dict] | None = None
+    wholes: dict[int, dict] | None = None
     heading: str | None = None
     out: list[tuple[dict, str, str]] = []   # each record, and for one without its ``url`` the page it is the main thing of, and its name
 
@@ -628,9 +692,17 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             nodes = _nodes_by_id(blobs, base)
         return nodes.get(_node_id(ref, base))
 
+    def whole(obj: dict, seg: str) -> dict | None:
+        nonlocal wholes
+        if not _PART_OF.fullmatch(seg):
+            return None
+        if wholes is None:   # once a page, and only for an order that asks what a thing is part of
+            wholes = _wholes(blobs)
+        return _whole(obj, seg, wholes)
+
     def take(obj) -> bool:
         nonlocal heading
-        rec, page = _read(obj, fields, base, money, find), ""
+        rec, page = _read(obj, fields, base, money, find, whole), ""
         if rec and any(n not in rec for n in addresses):
             if heading is None:
                 heading = _heading(doc)
@@ -984,12 +1056,14 @@ def _field_value(node: Node, rule: dict, base: str, budget: list[int]) -> str | 
 
 def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[list[dict], int]:
     """The records a recipe (its checked wire form) gives on a page, and how many roots it found. Each root gives a record when it
-    has a value for every field in ``need`` and at least one value read from the page; repeats are dropped; at most ``MAX_RECORDS``."""
+    has a value for every field in ``need`` and at least one value read from the page; repeats are dropped. It stops at
+    ``MAX_RECORDS`` records: a root that gives none takes no place among them, and costs a visit a field."""
     roots = _follow([doc.root], w["record"], budget) if w["record"] else [doc.root]
-    roots = roots[:MAX_RECORDS]
     page = _link(base, base)
     out: list[dict] = []
     for r in roots:
+        if len(out) >= MAX_RECORDS or budget[0] <= 0:
+            break
         rec: dict[str, str] = {}
         read = False
         for name, rule in w["fields"].items():
@@ -999,6 +1073,7 @@ def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[lis
                 continue
             if budget[0] <= 0:
                 break
+            budget[0] -= 1
             nodes = _follow([r], rule.get("path", []), budget, first=True) if rule.get("path") else [r]
             v = _field_value(nodes[0], rule, base, budget) if nodes else None
             if v:
@@ -1027,8 +1102,12 @@ def _by_recipe(doc: Doc, base: str, how: dict, structured: list[dict]) -> tuple[
         return structured, info, []
     budget = [RECIPE_VISITS]
     recs, roots = recipe_records(doc, base, w, budget)
-    info.update(used=True, roots=roots)
-    notes = [f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes"] if budget[0] <= 0 else []
+    info.update(used=True, roots=min(roots, MAX_RECORDS))   # the parent takes a count up to MAX_RECORDS
+    notes = []   # one at most: the parent takes four, and fit_mapped may add three
+    if budget[0] <= 0:
+        notes.append(f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes")
+    elif len(recs) >= MAX_RECORDS and roots > MAX_RECORDS:
+        notes.append(f"the recipe gave {MAX_RECORDS} records, the most for one page; {roots:,} blocks of the page match it")
     return recs, info, notes
 
 
