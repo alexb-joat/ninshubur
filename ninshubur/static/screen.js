@@ -996,14 +996,19 @@
     return S.look.source;
   }
 
+  let lookSeq = 0; // the newest question asked about a look: an answer to an older one is dropped
   async function preview() {
     const src = lookSource();
     if (!src) return;
+    const seq = ++lookSeq;
     S.look.busy = true; S.look.res = null; schedule();
-    S.look.res = await post({ source: src, confirm: false });
+    const res = await post({ source: src, confirm: false });
+    if (seq !== lookSeq) return;
+    S.look.res = res;
     S.look.busy = false;
     schedule();
   }
+  function closeLook() { lookSeq++; Object.assign(S.look, { open: false, busy: false, res: null }); schedule(); }
 
   function openLook() {
     S.look.open = true;
@@ -1013,9 +1018,13 @@
   }
 
   async function confirmLook() {
-    const src = lookSource();
+    const src = S.look.res && S.look.res.ok && S.look.res.body.source; // the source the question on screen names
+    if (!src) return;
+    const seq = ++lookSeq;
     S.look.busy = true; schedule();
     const res = await post({ source: src, confirm: true });
+    if (seq !== lookSeq && !(res.ok && res.body.started)) return;
+    lookSeq++;
     S.look.busy = false;
     S.look.res = res;
     if (res.ok && res.body.started) {
@@ -1024,7 +1033,7 @@
       S.look.open = false;
       S.want = src;
       connect(); // a fresh stream: the server sends the look from its first line
-    }
+    } else if (res.body.unknown) { S.want = src; connect(); } // it may have started: then its steps come
     schedule();
   }
 
@@ -1038,7 +1047,7 @@
     if (!all.length) { put($('c3-body'), h('p', { class: 'empty' }, P.state ? 'No source can be looked at: none is admitted, enabled and fetchable.' : 'Reading the sources…')); return; }
     const sel = picker('look', 'Source to look at', src, all.map((n) => [n, n]), (v) => { S.look.source = v; S.look.res = null; if (S.look.open) preview(); });
     const openBtn = h('button', { class: 'btn', type: 'button', id: 'cr-look-open', 'data-f': 'look-open', 'aria-expanded': S.look.open ? 'true' : 'false', 'aria-controls': 'cr-look-preview', disabled: S.look.running ? true : null }, S.look.running ? 'Looking…' : 'Look now…');
-    openBtn.addEventListener('click', () => { if (S.look.open) { S.look.open = false; S.look.res = null; schedule(); } else openLook(); });
+    openBtn.addEventListener('click', () => { if (S.look.open) closeLook(); else openLook(); });
     const kids = [h('div', { class: 'row' }, sel, openBtn)];
     if (S.look.running) {
       kids.push(h('p', { class: 'small' }, st('info', 'Looking at ' + S.look.running), ': the steps stream in as they happen. A look is stopped after 60 s.'));
@@ -1053,13 +1062,13 @@
         box.append(h('p', null, P.verdict(b, 'Not now'), ' ', b.error));
         if (b.next_allowed) box.append(h('p', { class: 'dim small' }, 'Allowed again at ' + hm(b.next_allowed) + '.'));
         const close = h('button', { class: 'btn sm', type: 'button', 'data-f': 'look-close' }, 'Close');
-        close.addEventListener('click', () => { S.look.open = false; S.look.res = null; schedule(); });
+        close.addEventListener('click', closeLook);
         box.append(h('div', { class: 'acts' }, h('span', { class: 'sp' }), close));
       } else {
         box.append(h('p', null, h('b', null, b.title || 'Look at ' + src + ' now?')));
         for (const l of b.lines || []) box.append(h('p', { class: 'small' }, l.charAt(0).toUpperCase() + l.slice(1) + '.'));
         const cancel = h('button', { class: 'btn sm', type: 'button', 'data-f': 'look-cancel' }, 'Cancel');
-        cancel.addEventListener('click', () => { S.look.open = false; S.look.res = null; schedule(); });
+        cancel.addEventListener('click', closeLook);
         const go = h('button', { class: 'btn pri sm', type: 'button', id: 'cr-look-go', 'data-f': 'look-go', disabled: S.look.busy || !res || !res.ok ? true : null }, 'Look now');
         go.addEventListener('click', confirmLook);
         box.append(h('p', { class: 'dim small' }, 'Nothing is fetched until you press Look now.'), h('div', { class: 'acts' }, h('span', { class: 'sp' }), cancel, go));
@@ -1097,7 +1106,7 @@
     else if (e.key === 'Enter' && !onControl) { if (S.sel) { choose(S.sel, true); e.preventDefault(); } }
     else if (e.key === ' ' && !onControl) { toggleFollow(); e.preventDefault(); }
     else if (e.key === '?') { S.keys = !S.keys; drawn.steps = null; schedule(); e.preventDefault(); }
-    else if (e.key === 'Escape') { if (S.pick) S.pick = null; else if (S.keys) S.keys = false; else if (S.look.open) { S.look.open = false; S.look.res = null; } else S.sel = null; drawn.steps = null; schedule(); }
+    else if (e.key === 'Escape') { if (S.pick) S.pick = null; else if (S.keys) S.keys = false; else if (S.look.open) closeLook(); else S.sel = null; drawn.steps = null; schedule(); }
     else if (e.key === 'l') { openLook(); e.preventDefault(); }
   });
   document.addEventListener('selectionchange', () => {

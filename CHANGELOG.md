@@ -72,6 +72,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Accepting or dismissing a company on the Results tab no longer says "the action failed" when the decision was saved and only the calendar file could not be written. It says that the decision is saved, why the file was not written, and that the next decision writes the whole file again.
 - When the connection drops after you confirmed something on the page (Stop, Apply, Accept, Undo, Look now), the page no longer says "nothing was written": the server may have done it. It says that no answer came and that it is not known, and reads its state again. A preview still says that nothing was written.
 - A setting that another tab or the command line set to the very value you typed no longer stays counted as "1 setting change waiting" on the map.
+- Look now fetches the source its question names. Choosing a second source while the first preview was still on its way could show "Look at A now?" and fetch B.
 
 ## 0.3.2 - 2026-12-19
 

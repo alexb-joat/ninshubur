@@ -29,6 +29,29 @@ async function otherTab(profile, question) {
 const answered = () => until('the answer', () => dialog() && button(dialog(), /^Close/) && text(dialog()));
 const loseConfirmed = (path) => net.rules.push({ match: (p, body) => p === path && body.confirm === true, lose: true });
 
+/* ---- the crawler screen ---- */
+const line = (...events) => new Response(events.map((e) => JSON.stringify(e) + '\n').join(''));
+const lookAt = async (source) => {
+  $('cr-pick-look').click();
+  (await until('the list of sources', () => button($('c3-body'), new RegExp('^' + source + '$')))).click();
+  await until(source + ' picked', () => text($('cr-pick-look')).startsWith(source) && !$('cr-list-look'));
+};
+async function openCrawler() {
+  boot({ hash: '#crawler' });
+  await until('the sources', () => $('cr-pick-look'));
+}
+/* One look whose last step is `done`; the server is not asked, so nothing is fetched. */
+async function lookThatEnds(done) {
+  await openCrawler();
+  await lookAt('acme-jobs');
+  $('cr-look-open').click();
+  await until('the preview', () => $('cr-look-go') && !$('cr-look-go').disabled);
+  net.rules.push({ match: (p, body) => p === '/api/look' && body.confirm, answer: () => line({ written: true, started: true, timeout_s: 60, source: 'acme-jobs' }) });
+  net.rules.push({ match: (p) => p.startsWith('/api/live'), answer: () => line({ step: 'done', seq: 1, ts: Date.now() / 1000, source: 'acme-jobs', look: true, ...done }) });
+  $('cr-look-go').click();
+  return { said: await until('the end of the look', () => /Nothing was stored/.test(text($('c3-body'))) && text($('c3-body'))) };
+}
+
 const scenarios = {
   async prompts_untouched_profile() {
     await openPrompts();
@@ -149,6 +172,23 @@ const scenarios = {
     await press(() => $('s5-bar'), /^Apply 1/);
     const said = await until('the settings read again', () => /^Applied/.test(text($('s5-bar'))) && text($('s5-bar')));
     return { said, asked: value, holds: String((await getj('/api/state')).settings.learnable.find((x) => x.key === key).value), map: text($('mapsvg')) };
+  },
+
+  async look_at_two_sources() {
+    await openCrawler();
+    const release = hold((path, body) => path === '/api/look' && body.source === 'acme-jobs');
+    net.rules.push({ match: (path, body) => path === '/api/look' && body.confirm, answer: () => new Response('{"error": "the test stops here"}', { status: 409 }) });
+    await lookAt('acme-jobs');
+    $('cr-look-open').click();
+    await until('the first question', () => net.log.some((x) => x.path === '/api/look'));
+    await lookAt('claude-status');
+    await until('the second preview', () => /claude-status/.test(text($('cr-look-preview'))));
+    release();
+    await sleep(200);
+    const asked = text($('cr-look-preview').querySelector('b'));
+    await press(() => $('c3-body'), /^Look now$/);
+    const sent = await until('the press', () => net.log.find((x) => x.path === '/api/look' && x.body.confirm));
+    return { asked, sent: sent.body.source };
   },
 };
 

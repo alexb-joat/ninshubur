@@ -8,13 +8,14 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from functools import partial
 from pathlib import Path
 
 import pytest
 
 from ninshubur.db import connect
 from tests.conftest import write_config
-from tests.test_web import Page
+from tests.test_web import Page, data, populated  # noqa: F401 - fixtures
 
 NODE = shutil.which("node")
 CLICKS = Path(__file__).with_name("page_clicks.js")
@@ -29,21 +30,30 @@ PROFILES = "profiles:\n" + "".join(f"""\
 pytestmark = pytest.mark.skipif(NODE is None, reason="node is not installed: the page's scripts were not run")
 
 
+def _run(page: Page, name: str) -> dict:
+    """Run one scenario against ``page``; returns what it printed."""
+    got = subprocess.run([NODE, str(CLICKS), name, str(page.port), page.site.token],  # noqa: S603
+                         capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert got.returncode == 0, got.stderr[-2000:]
+    return json.loads(got.stdout)
+
+
 @pytest.fixture
 def clicks(home):
-    """Run one scenario against a fresh site; returns what it printed."""
+    """A site on a new data folder with three profiles."""
     write_config(home)
     (home / "profiles.yaml").write_bytes(PROFILES.encode())
     connect(home).close()
     page = Page(home)
+    yield partial(_run, page)
+    page.close()
 
-    def run(name: str) -> dict:
-        got = subprocess.run([NODE, str(CLICKS), name, str(page.port), page.site.token],  # noqa: S603
-                             capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
-        assert got.returncode == 0, got.stderr[-2000:]
-        return json.loads(got.stdout)
 
-    yield run
+@pytest.fixture
+def crawled(data):  # noqa: F811
+    """The same against test_web.py's data folder, which has sources, items and a run behind it."""
+    page = Page(data)
+    yield partial(_run, page)
     page.close()
 
 
@@ -116,3 +126,9 @@ def test_an_applied_setting_without_an_answer_is_read_again(clicks):
     got = clicks("settings_apply_without_an_answer")
     assert "No answer came, but the settings were read again and hold these values." in got["said"]
     assert got["holds"] == got["asked"] and "waiting" not in got["map"]
+
+
+# --- the Crawler screen --------------------------------------------------------------------------------
+def test_look_now_fetches_the_source_its_question_names(crawled):
+    got = crawled("look_at_two_sources")
+    assert got == {"asked": "Look at claude-status now?", "sent": "claude-status"}
