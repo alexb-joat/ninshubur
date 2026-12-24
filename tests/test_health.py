@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 
+import pytest
+
 from ninshubur import control, health, heartbeat
 from ninshubur.__main__ import main
 from ninshubur.db import connect
@@ -689,3 +691,25 @@ def test_coming_event_sites_that_are_all_dead_are_named_though_a_past_one_was_re
                      (env.clock.now() - 24 * H,))
     days = degraded_days(env, home, 60)
     assert days and 29 <= days[0] <= 40 and days[-1] == 59  # the past one counts for 30 days, then to the next run
+
+
+@pytest.mark.parametrize("way", ["a later date", "clear"])
+def test_a_source_whose_date_is_current_but_not_later_than_the_lapsed_one_gets_advice_that_works(home, way):
+    """Renewed under an older version whose log line is gone, or stopped by a clock that ran ahead."""
+    from tests.conftest import trust
+    env = source_env(home)  # reviewed 2026-10-12
+    env.conn.execute("UPDATE sources SET health='review_overdue', health_reason='trust review overdue (H8)'")
+    env.clock.advance(3 * 24 * H)
+    env.scheduler.sync_sources()
+    text = health.read(home, env.clock.now()).why[0].text
+    assert "confs (2026-10-12)" in text and "Past the review date" not in text
+    assert "later than the one shown" in text and "`ninshubur sources review NAME --clear`" in text
+    if way == "clear":
+        assert main(["sources", "review", "confs", "--clear"]) == 0
+    else:
+        later = {**DEFAULT_SOURCES["confs"], "trust": trust(1, "confs_tech.v1", "text/plain|application/json", reviewed_at="2026-10-13")}
+        write_config(home, {"confs": later})
+    env = Env(home, {}, clock=env.clock)
+    env.scheduler.sync_sources()
+    assert env.source("confs")["health"] in ("ok", "suspect")
+    assert "source_stopped" not in codes(health.read(home, env.clock.now()))  # the command has the real clock, the test its own

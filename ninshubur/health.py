@@ -347,6 +347,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
     """Enabled, admitted sources the crawler no longer asks at all. One that was never admitted never started, and a fresh
     install's example sources are such: they raise no alarm. No run asks a page source (``gold build`` does), so nothing may
     have marked it when its review lapsed: its dates are read here."""
+    from .ingest import _day  # lazy, so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -358,7 +359,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
                                 ORDER BY s.name""").fetchall()
     finally:
         conn.close()
-    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "untested": [], "broken": []}
+    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "same_date": [], "untested": [], "broken": []}
     since = []
     for r in found:
         kind = r["health"]
@@ -369,9 +370,12 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
             kind = "untested"
         elif kind in ("ok", "suspect") and lapses is not None and lapses <= now and _adapter_is(r["adapter"], "on_demand"):
             kind = "review_overdue"
+        elif kind == "review_overdue" and lapses is not None and lapses > now:
+            kind = "same_date"  # current, and still no later than the date on record as lapsed: ``ingest._review_renewed``
         if kind not in kinds:
             continue
-        kinds[kind].append(_name(r["name"]))
+        day = f" ({_day(r['reviewed_at'])})" if kind == "same_date" else ""
+        kinds[kind].append(_name(r["name"]) + day)
         if kind == "untested":  # when the config changed is not on record
             at = now
         elif kind == "review_overdue" and lapses is not None:
@@ -388,6 +392,10 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
     if kinds["review_overdue"]:
         said.append(f"Past the review date: {_names(kinds['review_overdue'])}; re-check the terms, renew reviewed_at in the "
                     "trust block, then run `ninshubur sources test NAME`.")
+    if kinds["same_date"]:
+        said.append(f"Stopped by a review that lapsed, with no later date since: {_names(kinds['same_date'])}; re-check the terms, set "
+                    "reviewed_at to a day later than the one shown and run `ninshubur sources test NAME`, or start it with "
+                    "`ninshubur sources review NAME --clear`, which costs reputation.")
     if kinds["untested"]:
         said.append(f"Changed in the config (a renewed review, for one) and not tested since: {_names(kinds['untested'])}; "
                     "run `ninshubur sources test NAME`.")
