@@ -872,7 +872,8 @@ page's one heading (without one, its title) is the record's name. When different
 
 **Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
 list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
-from", and what the structured data gives always comes first. The label may leave out a vague word: `Deadline` fits
+from", and what the structured data gives comes first. One exception: on a page about one thing, a labelled price or full
+date that differs from the structured one goes before it, because such data is often old. The label may leave out a vague word: `Deadline` fits
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 

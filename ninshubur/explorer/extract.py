@@ -814,8 +814,13 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
+        mine = _is_the_pages(rec, called, addresses, heading, base)
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
-        if labelled and _is_the_pages(rec, called, addresses, heading, base):
+        told = [n for n in _labelled(how, fields) if isinstance(rec.get(n), str) and (n in money or n in _dates(how)) and n not in people]
+        if mine and told:
+            seen = beside(doc, told, [VISITS], _dates(how), _named(how))
+            rec.update({n: v for n, v in seen.items() if (_differ_in_day if n in _dates(how) else _differ_in_amount)(rec[n], v)})
+        if labelled and mine:
             rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how), _named(how))))
             _with_town(doc, blobs, base, how, recs, labelled)
             return recs
@@ -825,6 +830,24 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         for rec, _ in homeless:
             rec.update({n: page for n in addresses if n not in rec and (page := _link(base, base))})
     return recs
+
+
+_ONE_AMOUNT = re.compile(r"[^\w\s.,-]?\s?(?:[A-Z]{3}\s?)?(\d{1,3}(?:,\d{3})+|\d{1,3}(?: \d{3})+|\d+)(?:[.,](\d{2}))?\s?(?:[^\w\s.,-]|[A-Z]{3})?")
+
+
+def _differ_in_amount(told: str, shown: str) -> bool:
+    """Whether the page shows another amount than its data tells: both are one number, with nothing beside it but a currency."""
+    a, b = (_ONE_AMOUNT.fullmatch(v.strip()) for v in (told, shown))
+    if not a or not b:
+        return False
+    one, other = ((re.sub(r"\D", "", m[1]).lstrip("0"), m[2] or "00") for m in (a, b))
+    return one != other
+
+
+def _differ_in_day(told: str, shown: str) -> bool:
+    """Whether the page shows another day than its data tells, each given in full."""
+    a, b = told[:10], shown[:10]
+    return all(re.fullmatch(r"\d{4}-\d\d-\d\d", d) for d in (a, b)) and a != b
 
 
 def _joined(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], recs: list[dict], people: set[str]) -> list[dict]:

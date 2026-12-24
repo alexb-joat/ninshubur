@@ -488,3 +488,30 @@ def test_a_label_before_a_marked_value_is_read(facts, want):
     got = read(f"<h1>Bora</h1><p>Spannweite: 2 m</p><p>Gewicht: 1 kg</p>{facts}", **order("name url stoff spannweite preis gewicht"))
     got = [{n: v for n, v in r.items() if n in ("stoff", "preis")} for r in got]
     assert got == ([] if want is None else [want])
+
+
+# -- structured data that the page itself contradicts ---------------------------------------------------------------------------------
+def _sale(price, day, facts: str) -> dict:
+    o = order("name url metal")
+    o["fields"].update(price={"type": "money"}, closes={"type": "date"})
+    o["how"]["structured"]["map"].update(price="offers.price", closes="offers.validThrough")
+    offer = {"@type": "Offer", "price": price, "priceCurrency": "GBP", "validThrough": day}
+    [got] = read(f"<h1>Tenor bell</h1>{facts}", head=ld("Product", name="Tenor bell", offers=offer), **o)
+    return {"price": got.get("price"), "closes": got.get("closes")}
+
+
+SAID = {"price": "900 GBP", "closes": "2027-03-01"}
+
+
+@pytest.mark.parametrize("facts, want", [
+    ("<p>Price: £750</p>", {**SAID, "price": "£750"}), ("<p>Price: £1,250.50</p>", {**SAID, "price": "£1,250.50"}),
+    ("<p>Closes: 15 April 2027</p>", {**SAID, "closes": "2027-04-15"}),
+    ("<p>Price: £900.00<br>Closes: 1 March 2027</p>", SAID),                 # the same, written in another way
+    ("<p>Price: from £750 to £800</p>", SAID), ("<p>Price: on request</p>", SAID),   # no one number to hold against it
+    ("<p>Price: £1.250</p>", SAID), ("<p>Price: £75 per month for 12 months</p>", SAID),
+    ("<p>Price: £75 deposit</p>", SAID), ("<p>Closes: soon</p>", SAID),
+    ("<p>Price: £750</p><p>Price: £700</p>", SAID),                          # the page itself has two
+    ("<p>Delivery price: £5</p>", SAID), ("<h2>Reviews</h2><p>Price: £5</p>", SAID),
+])
+def test_a_labelled_price_or_day_on_the_page_goes_before_an_old_one_in_its_data(facts, want):
+    assert _sale("900", "2027-03-01", facts) == want
