@@ -80,7 +80,7 @@ async function undoOrder(meanwhile) {
   return { sent: sent.body, states, said: text($('dlg')), open: $('dlg').open, page: text(orders()) + text($('or-toast')) };
 }
 
-async function undoTypedOn(more) {
+async function undoTypedOn(more, elsewhere) {
   boot({ hash: '#orders' });
   const title = () => orders().querySelectorAll('input').find((x) => /machine-learning|My /.test(x.value));
   (await until('the order', () => orders().querySelectorAll('a, button').find((x) => /Free machine/.test(text(x))))).click();
@@ -103,7 +103,15 @@ async function undoTypedOn(more) {
   if (more) { $('dlg').close(); title().type('My third title'); }
   undone();
   await sleep(500);
-  return { asked, title: title() ? title().value : '', titles: (await getj('/api/orders')).orders.map((o) => o.title) };
+  const got = { asked, title: title() ? title().value : '', titles: (await getj('/api/orders')).orders.map((o) => o.title) };
+  if (!more) return got;
+  if (elsewhere) await elsewhere();
+  await press(orders, /^Save changes/);
+  await sleep(500);
+  got.said = text($('dlg-body'));
+  const yes = button($('dlg-acts'), /^Save$/);
+  if (yes && !yes.disabled) { yes.click(); await sleep(500); }
+  return { ...got, saved: (await getj('/api/orders')).orders.map((o) => o.title), states: Object.fromEntries((await getj('/api/orders')).orders.map((o) => [o.id, o.state])) };
 }
 
 /* ---- the crawler screen ---- */
@@ -476,6 +484,7 @@ const scenarios = {
   /* A save, words typed on, then the Undo of the 30-second note; with `more`, words typed while that undo is on its way. */
   order_undone_with_words_typed: () => undoTypedOn(false),
   order_undone_and_typed_on: () => undoTypedOn(true),
+  order_undone_typed_on_and_changed_elsewhere: () => undoTypedOn(true, () => orderVerb('pause', 'first-one')),
 
   async order_typed_on_after_the_save() {
     boot({ hash: '#orders' });

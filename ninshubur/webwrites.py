@@ -542,7 +542,7 @@ def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.refusals or out.error:
         return _order_failed(out)
     return _ok(f"Undid change #{out.target}", [f"The file is as it was before change #{out.target} (change #{out.record['id']})."], written=True,
-               change=out.record["id"], undoes=out.target, state=out.record.get("state"))
+               change=out.record["id"], undoes=out.target, state=out.record.get("state"), id=out.record.get("order"), before=out.before, hash=out.after)
 
 
 def _try_view(res: dict, order: orders.Order) -> dict:

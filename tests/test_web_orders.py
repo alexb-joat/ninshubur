@@ -328,6 +328,7 @@ def test_web_order_apply_previews_the_exact_writes_then_queues_the_sites_and_und
     assert post(page, "/api/order/undo", {"confirm": True})[0] == 422 and p.read_bytes() != old  # which change, it must say
     s, back = post(page, "/api/order/undo", {"change": pre["change"], "confirm": True})
     assert s == 200 and back["written"] is True and back["undoes"] == got["change"]
+    assert back["id"] == "courses-ml" and back["before"] == got["hash"] and back["hash"] == sha(p)  # what it undid and what the file holds now
     assert p.read_bytes() == old and sha(p) == hashlib.sha256(old).hexdigest()           # the file is exactly what it was
 
 

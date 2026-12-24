@@ -276,3 +276,10 @@ def test_undo_of_an_order_says_when_it_drops_typed_words(ordered):
 def test_undo_of_an_order_leaves_words_typed_after_the_press(ordered):
     got = ordered("order_undone_and_typed_on")
     assert got["title"] == "My third title" and "My first title" not in got["titles"]
+    assert "My third title" in got["saved"], got["said"]  # and they can be saved
+
+
+def test_a_save_after_an_undo_never_overwrites_a_change_made_elsewhere(ordered):
+    got = ordered("order_undone_typed_on_and_changed_elsewhere")
+    assert "changed since" in got["said"] and "My third title" not in got["saved"]
+    assert got["states"]["first-one"] == "paused"

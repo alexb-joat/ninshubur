@@ -128,7 +128,7 @@
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
       confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'),
       extra: (b) => [typed ? h('p', null, st('warn', 'Your edit on this page'), ' is dropped: the undo closes the form.') : null, b.diff ? diffBox(b.diff) : null],
-      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (form && now() === form) go('list'); else afterWrite(res); } },
+      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (form && now() === form) go('list'); else { unwrote(res.body); afterWrite(res); } } },
     });
   }
   function applyFlow(payload, after) {
@@ -159,6 +159,14 @@
     S.isNew = false; S.id = res.id;
     if (S.view !== 'edit' || JSON.stringify(toBody(form)) === JSON.stringify(sent)) { go('order', res.id); return; }
     S.hash = res.hash; S.savedBody = JSON.stringify(sent);
+    drawEdit(); schedulePreview(0);
+  }
+  /* The form's order was undone while words were typed: they are an edit of what the undo put back. Only if the form stood on exactly
+     the file that was undone; after any other change its Save must still be refused. */
+  function unwrote(b) {
+    if (S.view !== 'edit' || S.isNew || S.id !== b.id || !b.before || S.hash !== b.before) return;
+    S.hash = b.hash; S.isNew = !b.hash; // no hash: the undo took the file away, so this is a new order again
+    S.savedBody = S.detail && S.detail.hash === b.hash ? JSON.stringify(toBody(formFrom(S.detail.order))) : '';
     drawEdit(); schedulePreview(0);
   }
   function saveFlow() {
