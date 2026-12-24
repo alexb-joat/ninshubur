@@ -403,3 +403,24 @@ def test_an_order_that_waits_for_a_recipe_reads_only_names_marked_as_names():
     assert names(kinds) == ["Bora", "Jugo"] and names(kinds, **waits) == []
     one = "<h1>Bora</h1><p>Stoff: Nylon<br>Preis: 4 €</p>"
     assert names(one) == ["Bora"] and names(one, **waits) == []
+
+
+# -- a clock time in a line ---------------------------------------------------------------------------------------------------------
+TOUR = order("name url start preis treffpunkt")
+
+
+@pytest.mark.parametrize("facts, want", [
+    ("<p>Start: 10:30, Preis: 4 €</p>", {"start": "10:30", "preis": "4 €"}),
+    ("<p>Start: 10:30 – 12:00<br>Preis: 4 €</p>", {"start": "10:30 – 12:00", "preis": "4 €"}),
+    ("<p>Start 10:30<br>Preis: 4 €<br>Treffpunkt: Tor 2</p>", {"preis": "4 €", "treffpunkt": "Tor 2"}),   # no label is marked there
+    ("<p><b>Start</b> 10:30<br><b>Preis</b> 4 €</p>", {"start": "10:30", "preis": "4 €"}),
+    ("<p>Start – 9:15 Uhr<br>Preis – 4 €</p>", {"start": "9:15 Uhr", "preis": "4 €"}),
+    ("<p>Start um 10:30: Preis: 4 €</p><p>Preis: 4 €<br>Treffpunkt: Tor 2</p>", {"preis": "4 €", "treffpunkt": "Tor 2"}),
+])
+def test_the_colon_of_a_clock_time_marks_no_label(facts, want):
+    assert read(f"<h1>Rundgang</h1>{facts}", **TOUR) == [{"name": "Rundgang", "url": BASE, **want}]
+
+
+def test_a_label_with_a_clock_time_in_it_is_not_cut_there():
+    got = read("<h1>Rundgang</h1><p>Start 10:30<br>Preis: 4 €<br>Treffpunkt: Tor 2</p>", **order("name url start_10 preis treffpunkt"))
+    assert "start_10" not in got[0]

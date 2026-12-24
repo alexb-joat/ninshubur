@@ -373,6 +373,7 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
 
 
 _GOES_ON_AFTER = re.compile(r"[,:;&/(–—-]$|\b(?:and|of|the|or|for|with|in|und|der|die|das|von|mit|y|de|del|la|el|i|et|du)$", re.I)
+_COLON = re.compile(r"(?<!\d):|(?<=\d\d\d):|:(?!\d\d(?!\d))")   # none of a clock time
 _AFTER_A_NAME = re.compile(r"^\s*[–—,;|·•-]+\s*")
 _COUNTS = re.compile(r"(\d{1,3})\s?[.)]\s+(?=[^\W\d_])")
 
@@ -397,7 +398,7 @@ def _pairs(nodes: list[Node], budget: list[int], names: Iterable[str] = (), name
                 continue   # read with the line it is a part of
             for line in _lines(n, budget):
                 for part in _one_by_one(line):
-                    label, colon, value = part.partition(":")
+                    label, colon, value = _at_the_colon(part)
                     value = value.strip()
                     if colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//"):
                         out.append((label, "" if _FILLER.fullmatch(value) else value, n))
@@ -413,7 +414,13 @@ def _one_by_one(line: str) -> list[str]:
     parts = _BEFORE_A_LABEL.split(line)
     if len(parts) > 1:
         parts = [part.rstrip(" .") for part in parts]
-    return [] if any(re.search(r"\w:(\s|$)", part.partition(":")[2]) for part in parts) else parts
+    return [] if any(re.search(r"\w:(\s|$)", _at_the_colon(part)[2]) for part in parts) else parts
+
+
+def _at_the_colon(line: str) -> tuple[str, str, str]:
+    """A line before and after its first colon that is not a clock time's (``10:30``)."""
+    at = next((m.start() for m in _COLON.finditer(line)), len(line))
+    return line[:at], line[at:at + 1], line[at + 1:]
 
 
 def _shaped(nodes: list[Node], read: set[int], names: list[str], budget: list[int], named: Named) -> list[tuple[str, str, Node]]:
@@ -475,7 +482,7 @@ def _started(c: Node, budget: list[int]) -> list[tuple[str, str, Node]]:
         else:
             label, _, value = _WS.sub(" ", " ".join(x if isinstance(x, str) else text_of(x, budget) for x in line)).strip().partition(" – ")
         value = value.strip().removeprefix("– ").removeprefix("- ")
-        if label and value and ":" not in label + value and len(value) <= MAX_NAME and not _GOES_ON.match(value) and not _FILLER.fullmatch(value):
+        if label and value and not _COLON.search(f"{label} {value}") and len(value) <= MAX_NAME and not _GOES_ON.match(value) and not _FILLER.fullmatch(value):
             out.append((label, value, c))
         line = []
     return out

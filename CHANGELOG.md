@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30", and a bold `Start` before `10:30` is read.
+
 - A page about one thing without a main heading (`h1`) gives its record when it has one second heading (`h2`) that names a thing and the page's title has that name too.
 
 - An order reads lists whose things have no heading, only a bold or a linked name at the start of each entry (`<b>Bora</b> Cloth: nylon, Price: 4 €`), and headings with the facts loose below them. A bold start that is one of the order's fields stays a label. The last thing under loose headings takes no more than the others have, so a contact line at the end isn't taken for its own.
