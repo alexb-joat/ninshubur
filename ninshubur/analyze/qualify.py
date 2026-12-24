@@ -19,7 +19,7 @@ module or in its prompt knows what the subjects are. One call per subject:
    every cited number must be a line that was shown; in rank mode fit must be there and within 0..100. One retry; after that the subject is recorded as
    failed, with the cause.
 5. Record. ``llm_runs`` gets one row per run, ``qualifications`` one row per subject and run. A subject
-   whose evidence, question and model are unchanged since its last good answer is not asked again.
+   whose evidence, question and model are unchanged since a good answer, or an ``unclear_reply``, is not asked again.
 
 Money. ``plan()`` estimates a run without sending anything. A remote model runs only under ``max_usd``,
 and the run stops before a batch whose worst case (every answer needing its retry) could pass it. The
@@ -36,6 +36,7 @@ import json
 import re
 import sqlite3
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -296,17 +297,24 @@ class Answer:
 _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, linear on long blank runs
 
 
-def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str) -> Answer | str:
+def could_supply(s: Subject) -> bool:
+    """True when a shown line could have handed the model its answer: it has a brace or says "label" (after NFKC, so
+    look-alike characters count)."""
+    shown = unicodedata.normalize("NFKC", "\n".join((s.name, *s.lines))).casefold()
+    return any(mark in shown for mark in ("{", "}", "label"))
+
+
+def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str,
+                strict: bool = True) -> Answer | str:
     """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
     too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name. ``hide`` takes the API key out
     of the reason, the only free text that is kept.
 
-    The reply must be the object and nothing else, apart from a code fence and a leading ``<think>`` block. Words around
-    it make it ``unclear_reply``: a model that declines a page's instruction and quotes it sends the same object as one
-    that obeyed, and code can't tell which of the two it reads."""
+    With ``strict`` (``could_supply``) the reply must be the object and nothing else, apart from a code fence and the
+    model's thinking up to ``</think>``. Words around it make it ``unclear_reply``: a model that declines a page's
+    instruction and quotes it sends the same object as one that obeyed, and code can't tell which of the two it reads."""
     body = (text or "").strip()
-    if body.startswith("<think>") and "</think>" in body:
-        body = body.partition("</think>")[2].strip()
+    body = body.rpartition("</think>")[2].strip()  # evidence lines can't hold the tag, so only the model wrote it
     body = _FENCE.sub("", body).strip()
     start, end = body.find("{"), body.rfind("}")
     if start < 0 or end <= start:
@@ -336,7 +344,7 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide
     given = data["evidence"]  # the schema keeps only the first of a long list; a number past them is checked too
     if any(str(v) not in row["evidence"] for v in given[len(row["evidence"]):]):
         return "bad_citation"
-    if start > 0 or end < len(body) - 1:
+    if strict and (start > 0 or end < len(body) - 1):
         return "unclear_reply"
     reason, note = row.get("reason"), None
     if row.get("_severity"):
@@ -382,7 +390,8 @@ class Plan:
 
 def asked_before(conn: sqlite3.Connection, profile: str, model: str, phash: str) -> set[tuple[str, str]]:
     return {(r["subject_key"], r["evidence_hash"]) for r in rows(
-        conn, "SELECT subject_key, evidence_hash FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? AND status='ok'",
+        conn, "SELECT subject_key, evidence_hash FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? "
+              "AND (status='ok' OR error='unclear_reply')",  # asking again would pay for the same words
         (profile, model, phash))}
 
 
@@ -458,7 +467,8 @@ async def _ask_twice(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_
             return out
         out["attempts"] = attempt
         out["latency_ms"] += reply.latency_ms
-        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t))
+        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t),
+                             strict=could_supply(s))
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
         if problem is None and isinstance(parsed, Answer):  # problem is None only for an Answer: a str reply is its own problem
             out.update(status="ok", label=parsed.label, fit=parsed.fit, cited=parsed.cited, reason=parsed.reason,
