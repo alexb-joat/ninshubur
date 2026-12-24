@@ -320,3 +320,16 @@ def test_a_bad_reply_before_an_outage_still_counts_against_the_model(home, sheet
     store(conn, s, {1: ("failed", None)})
     conn.execute("UPDATE qualifications SET attempts=1, error='http_503' WHERE run_id=2")  # one reply came, the retry did not
     assert E.stored_rater(conn, s, "local-3b", "p0").failed == 1
+
+
+def test_a_model_that_never_answered_stays_local_and_is_nobodys_yardstick(home, sheet):
+    s = L.read_sheet(sheet)
+    conn = connect(home)
+    store(conn, s, {i: ("ok", TRUTH[i]) for i in range(1, N + 1)}, model="local-real")
+    for model, slot in (("local-down", "local"), ("remote-down", "router")):
+        store(conn, s, {i: ("failed", None) for i in range(1, N + 1)}, model=model, slot=slot)
+    conn.execute("UPDATE qualifications SET attempts=0, error='http_503' WHERE model!='local-real'")
+    raters = [E.stored_rater(conn, s, m, "p0") for m in ("local-real", "local-down", "remote-down")]
+    assert [r.local for r in raters] == [True, True, False]
+    got = E.evaluate(s, raters, reps=200, now=NOW)["raters"]
+    assert got[0]["verdict"] == {"against": None, "result": "no remote rater to compare with"}
