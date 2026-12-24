@@ -38,6 +38,7 @@ from typing import Any
 
 import httpx
 
+from .config import amount
 from .db import ledger_add, ledger_sum, write_lock
 from .logs import JsonlLog
 
@@ -136,7 +137,10 @@ class Reply:
 
 def _price(spec: Any) -> tuple[float, float]:
     spec = spec if isinstance(spec, dict) else {}
-    return float(spec.get("input", 0) or 0), float(spec.get("output", 0) or 0)
+    price_in, price_out = (amount(spec.get(k, 0) or 0) for k in ("input", "output"))
+    if price_in is None or price_out is None:
+        raise LLMError("no_price", "price_usd_per_mtok needs input and output as plain numbers of 0 or more", fatal=True)
+    return price_in, price_out
 
 
 def slot_from_config(cfg, name: str, model: str | None = None) -> Slot:
@@ -170,7 +174,21 @@ def slot_from_config(cfg, name: str, model: str | None = None) -> Slot:
                 price_in=price_in, price_out=price_out, params=params)
 
 
+def reply_limit(slot: Slot, max_tokens: int) -> int:
+    """The longest reply a call allows, in tokens: the model's ``params`` go over what the caller asked for. A paid model
+    whose params set no real limit is refused, because no estimate would hold."""
+    limits = [slot.params[k] for k in ("max_tokens", "max_completion_tokens") if k in slot.params]
+    if "max_tokens" not in slot.params:
+        limits.append(max_tokens)
+    good = [n for n in limits if isinstance(n, int) and not isinstance(n, bool) and n >= 1]
+    if len(good) < len(limits) and not slot.local:
+        raise LLMError("bad_params", f"llm.{slot.name}: params.max_tokens and max_completion_tokens of model {slot.model!r} "
+                       "must be whole numbers of 1 or more", fatal=True)
+    return max(good, default=max_tokens)
+
+
 def estimate_usd(slot: Slot, messages: list[dict], max_tokens: int) -> float:
+    max_tokens = reply_limit(slot, max_tokens)
     chars = sum(len(str(m.get("content", ""))) for m in messages)
     return (chars / CHARS_PER_TOKEN) * slot.price_in / 1e6 + max_tokens * slot.price_out / 1e6
 
@@ -335,7 +353,7 @@ class LLMClient:
             await self.verify_local()
         est = None if slot.local else Estimate(
             estimate_usd(slot, messages, max_tokens),
-            sum(len(str(m.get("content", ""))) for m in messages) // CHARS_PER_TOKEN, max_tokens)
+            sum(len(str(m.get("content", ""))) for m in messages) // CHARS_PER_TOKEN, reply_limit(slot, max_tokens))
 
         body: dict[str, Any] = {"model": slot.model, "messages": messages, "max_tokens": max_tokens, **slot.params}
         if response_format:

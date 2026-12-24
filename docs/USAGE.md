@@ -504,7 +504,8 @@ profile, question and model is refused while the first one runs, because both wo
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur
 ships no router prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
 `api_key_env` is the name of the environment variable that holds the key, never the key. With the router enabled and
-no priced model, or with a price below 0, `ninshubur check` refuses the config and names the key.
+no priced model, or with a price or a daily cap that is not a plain number of 0 or more, `ninshubur check`
+refuses the config and names the key.
 
 **Limits.** The answer is the model's reading of at most 12 lines; a company with hundreds of
 postings is judged on the 12 that match your terms best. The check proves the cited lines exist,

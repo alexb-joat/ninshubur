@@ -429,6 +429,23 @@ def test_a_killed_run_does_not_block_the_next_one(home):
     assert run_once(home, server, [subject()], again=True)[1].answered == 1 and not lock.exists()
 
 
+def test_the_cap_and_the_plan_count_the_reply_length_from_params(home):
+    write_cfg(home, router={"models": {"haiku": {"price_usd_per_mtok": {"input": 1.0, "output": 5.0}, "params": {"max_tokens": 4000}}}})
+    server = Server(reply(tin=60, tout=4000))
+    p, rep, _ = run_once(home, server, [subject(f"company:{c}") for c in "abcd"], max_usd=0.05)
+    assert p.output_tokens == 16000 and p.usd > 4 * 0.02
+    assert rep.status == "stopped:max_usd" and rep.usd <= 0.05
+
+
+@pytest.mark.parametrize("cap", [float("nan"), float("inf"), -0.01])
+def test_a_run_refuses_a_cap_that_is_none(home, cap):
+    write_cfg(home)
+    server = Server(reply())
+    with pytest.raises(LLMError) as e:
+        run_once(home, server, [subject()], max_usd=cap)
+    assert e.value.code == "bad_cap" and server.requests == []
+
+
 def test_an_estimated_cost_is_recorded_as_one(home):
     write_cfg(home)
     p, rep, conn = run_once(home, Server(no_usage()), [subject()])
@@ -568,6 +585,15 @@ def test_cli_dry_run_then_run_then_show(cli, home):
     assert code == 0 and len(json.loads(out)) == n
     code, out = cli("qualify", "--profile", "agency-eu", "--again", "--limit", "1", "--json")
     assert code == 0 and json.loads(out[out.index("{\n"):])["asked"] == 1
+
+
+@pytest.mark.parametrize("cap", ["nan", "inf", "-inf", "-1", "", "ten"])
+def test_cli_refuses_a_cap_that_is_no_amount(cli, capsys, cap):
+    with pytest.raises(SystemExit) as e:
+        cli("qualify", "--profile", "agency-eu", "--slot", "router", "--model", "haiku", f"--max-usd={cap}")
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and f"argument --max-usd: {cap!r} is not an amount: give US dollars as a number of 0 or more, such as 0.50" in err
+    assert cli.server.requests == []
 
 
 def test_cli_says_which_part_of_a_cost_is_an_estimate(cli):

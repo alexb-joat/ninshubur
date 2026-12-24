@@ -42,10 +42,10 @@ from pathlib import Path
 from typing import Any
 
 from .. import lockfile
-from ..config import Config
+from ..config import Config, amount
 from ..db import j, rows, uj
 from ..detectors import load_json
-from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, slot_from_config
+from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, reply_limit, slot_from_config
 from ..profiles import Profile, Qualify
 from ..redact import redact
 from ..schemas import get_schema, project, sanitize_str
@@ -383,7 +383,7 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     for s in todo:
         msgs = build_messages(q, s)
         p.input_tokens += sum(len(m["content"]) for m in msgs) // CHARS_PER_TOKEN
-        p.output_tokens += MAX_REPLY_TOKENS
+        p.output_tokens += reply_limit(slot, MAX_REPLY_TOKENS)
         p.per_subject_usd[s.key] = estimate_usd(slot, msgs, MAX_REPLY_TOKENS)
     p.usd = sum(p.per_subject_usd.values())
     return p
@@ -477,6 +477,11 @@ async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: 
         raise LLMError("no_qualify_block", f"profile {profile.name} has no qualify: block", fatal=True)
     if not p.slot.local and max_usd is None:
         raise LLMError("no_cap", "a remote model runs only under a cap: pass max_usd (the plan shows the estimate)", fatal=True)
+    if max_usd is not None and amount(max_usd) is None:
+        raise LLMError("bad_cap", f"max_usd must be a plain number of 0 or more, got {max_usd!r}", fatal=True)
+    for old in client.home.glob("qualify-*.lock"):  # left by killed runs of other questions, which nobody may ask again
+        if (st := lockfile.stale(old, time.time())) is not None:
+            lockfile.take_over(old, st)
     try:
         with lockfile.held(run_lock(client.home, p), _Busy, renew_s=60):
             if not p.again:  # another run may have answered some of them between the plan and the lock

@@ -27,7 +27,7 @@ from .boardcmd import add_command as add_boards_command
 from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
-from .config import ConfigError, SourceConfig, load_config
+from .config import ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
@@ -489,6 +489,13 @@ def _one_or_more(text: str) -> int:
         n = 0
     if n < 1:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of 1 or more")
+    return n
+
+
+def _usd_cap(text: str) -> float:
+    n = amount(text)
+    if n is None:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an amount: give US dollars as a number of 0 or more, such as 0.50")
     return n
 
 
@@ -1664,7 +1671,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="which llm: slot answers (default: local, the model on this machine)")
     ql.add_argument("--model", help="model name; on the router slot one of llm.router.models (default: the slot's model)")
     ql.add_argument("--dry-run", action="store_true", help="show what would be asked and the cost estimate; send nothing")
-    ql.add_argument("--max-usd", type=float, metavar="AMOUNT", help="stop before this much is spent; required for a remote slot")
+    ql.add_argument("--max-usd", type=_usd_cap, metavar="AMOUNT", help="stop before this much is spent; required for a remote slot")
     ql.add_argument("--limit", type=int, metavar="N",
                     help="ask at most N subjects: the closest in meaning to the profile first when relevance.embeddings.enabled, "
                          "else in key order")

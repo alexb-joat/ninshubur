@@ -143,6 +143,38 @@ def test_auto_and_unpriced_models_are_refused(home):
     assert e.value.code == "no_price"
 
 
+@pytest.mark.parametrize("llm, key", [
+    ({"caps": {"daily_usd": float("nan")}}, "daily_usd"), ({"caps": {"daily_usd": float("inf")}}, "daily_usd"),
+    ({"caps": {"daily_usd": -1}}, "daily_usd"), ({"caps": {"daily_usd": "lots"}}, "daily_usd"),
+    ({"caps": {"daily_tokens": float("nan")}}, "daily_tokens"), ({"caps": {"daily_tokens": None}}, "daily_tokens"),
+    ({"router": {"models": {"haiku": {"price_usd_per_mtok": {"input": float("nan"), "output": 5}}}}}, "price_usd_per_mtok"),
+    ({"router": {"models": {"haiku": {"price_usd_per_mtok": {"input": 1, "output": float("inf")}}}}}, "price_usd_per_mtok"),
+])
+def test_config_refuses_a_cap_or_a_price_that_is_no_plain_number(home, llm, key):
+    """Nothing is larger than NaN, so a cap of NaN is no cap at all."""
+    write_cfg(home, **llm)
+    with pytest.raises(ConfigError, match=key):
+        load_config(home, policy=Policy.load(home))
+
+
+@pytest.mark.parametrize("params, tokens", [({"max_tokens": 4000}, 4000), ({"max_completion_tokens": 4000}, 4000), ({"max_tokens": 50}, 50)])
+def test_the_reply_length_a_model_is_given_in_params_counts_in_the_estimate(home, params, tokens):
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": params}}})
+    client, conn, _ = make(home, Server(answer()))
+    run(call(client, max_tokens=300 if tokens > 300 else 50))
+    assert booked(conn) == [(pytest.approx(estimate(tokens)), 1)]
+
+
+@pytest.mark.parametrize("value", [None, 0, -5, "many", float("nan"), True])
+def test_a_reply_length_that_sets_no_limit_is_refused_for_a_paid_model(home, value):
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": {"max_tokens": value}}}})
+    server = Server(ok())
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError, match="max_tokens") as e:
+        run(call(client))
+    assert e.value.fatal and server.requests == []
+
+
 # -- budget -----------------------------------------------------------------------------------------
 def test_spent_budget_stops_before_the_request(home):
     write_cfg(home)
