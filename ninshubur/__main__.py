@@ -286,8 +286,8 @@ def cmd_check(args, app: App) -> int:
     for n in app.policy.notes:
         print(f"  note: {n}")
     if (app.home / "policy.yaml").is_file():
-        print("  a running daemon read policy.yaml when it started: restart it after a change")
-    print(f"schemas  {len(check_registry())} loaded")
+        print("  a running daemon read policy.yaml when it started: after a change, stop it and start it again")
+    print(f"schemas   {len(check_registry())} loaded")
     print(f"adapters  {', '.join(sorted(all_adapters()))}")
     print(f"profiles  {', '.join(app.profiles) or '(none; add profiles.yaml for suggestions)'}")
     now = app.now()

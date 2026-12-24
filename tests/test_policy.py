@@ -108,7 +108,8 @@ def test_a_pasted_address_is_refused_at_the_gate(home: Path):
     "bad\u200b.example", "bad.exa\nmple", "/bad.example/", "-bad.example", "https://[bad/",
     "https//bad.example", "https:/bad.example", "http:/bad.example", "https.//bad.example", "https:bad.example",
     "https://https://bad.example/", "https://https//bad.example", "www/bad.example",  # would block the word before the slash
-    "bad.example/worse.example", "bad.example/,worse.example/", "https://bad.example/,worse.example",
+    "bad.example#worse.example", "bad.example?worse.example", "bad.example/#worse.example", "https://bad.example#worse.example",
+    "https://bad.example?worse.example", "192.0.2.7#worse.example", "bad.example/worse.example", "bad.example/,worse.example/", "https://bad.example/,worse.example",
     "https://bad.example/;https://worse.example/", "https://bad.example/|https://worse.example/",  # ... or one of two
 ])
 def test_a_denied_hosts_entry_that_names_no_one_site_is_refused(home: Path, entry):

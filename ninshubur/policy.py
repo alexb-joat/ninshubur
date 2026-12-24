@@ -401,7 +401,7 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
     return merged, notes, rounded
 
 
-def _denied_names(entries: list,where: str) -> tuple[list[str], list[str], list[str]]:
+def _denied_names(entries: list, where: str) -> tuple[list[str], list[str], list[str]]:
     """The hosts a person's ``fetch.denied_hosts`` entries name, a refusal for each entry that names no one site, and a
     note for each single word: ``badsite`` blocks ``.badsite``, not ``badsite.example``."""
     key = ".".join(DENIED)
@@ -565,14 +565,17 @@ def denied_host(entry: str) -> str | None:
     except ValueError:
         return None
     host = parts.hostname or ""
+    tail = parts.path + parts.query + parts.fragment
+    if "." in tail and not (sep and parts.path):
+        return None  # a.example/b.example or a.example#b.example: two sites, and the second would be dropped
     if is_ip_literal(host):
-        return None if parts.path and not sep else host  # 192.0.2.0/24 is a network, not a host
+        return None if tail and not sep else host  # 192.0.2.0/24 is a network, not a host
     host = host.removeprefix("*").removeprefix(".") if host.startswith(("*.", ".")) else host
     if not all(c in "-_." or c.isalnum() or unicodedata.category(c).startswith("M") for c in host):
         return None  # a hidden character would make it the name of another site
     host = _ascii_host(host)
-    if parts.path.strip("/") and ("." not in host or not sep and "." in parts.path):
-        return None  # https//bad.example or a.example/b.example: the first word is not the whole of what was meant
+    if tail.strip("/") and "." not in host:
+        return None  # https//bad.example: the first word is not the site
     return host if _HOST_RE.match(host.replace("_", "a")) else None
 
 

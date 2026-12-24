@@ -954,12 +954,13 @@ policy    shipped + user tightening
   note: ignored retention.months: 24 would loosen 12
   note: ignored explorer.trial_days: 3 would loosen 7
   note: ignored reputation.taint_high: a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below
-  a running daemon read policy.yaml when it started: restart it after a change
+  a running daemon read policy.yaml when it started: after a change, stop it and start it again
 ```
 
 The daemon reads `policy.yaml` only when it starts, so it goes on asking a site you have just denied until you restart
-it. Run `ninshubur check` first, because a daemon can't start on a policy it refuses, then on Linux
-`systemctl --user restart ninshubur`.
+it. Run `ninshubur check` first, because a daemon can't start on a policy it refuses. Then, with the Linux
+service, type `systemctl --user restart ninshubur`. Without it, end the running `ninshubur run --daemon` (Ctrl+C in its terminal, or end its process or scheduled task) and start it again.
+`ninshubur stop` and `resume` are not a restart: they only pause the fetching.
 
 An entry in `fetch.denied_hosts` blocks that site and everything under it: `bad.example` also blocks
 `jobs.bad.example`. `.bad.example`, `*.bad.example` and a pasted `https://bad.example/jobs` (or one with a port) are read
