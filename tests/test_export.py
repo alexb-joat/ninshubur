@@ -9,6 +9,8 @@ import re
 import stat
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from ninshubur.analyze.suggest import Suggester
 from ninshubur.db import one
 from ninshubur.export import (
@@ -259,3 +261,30 @@ def test_the_markdown_digest_leaves_ordinary_text_as_it_is():
     for same in ("PyCon Portugal 2026: call for papers!", "R&D lead, C# (remote) - 5-10 people", "source_suspect", "Мария Петрова", "a > b"):
         assert _md(same) == same
     assert _md("a\\b &#33; &amp; *x*") == "a\\\\b \\&#33; \\&amp; \\*x\\*" and _md(None) == ""
+
+
+# --- what the command line is given ----------------------------------------------------------------------
+@pytest.mark.parametrize("bad", [" ", "1m", "d", "week", "-7d", "nan", "inf"])
+def test_since_says_what_it_takes(bad):
+    with pytest.raises(ValueError, match="--since takes a number and h, d or w, like 12h, 7d or 2w"):
+        parse_since(bad, NOW)
+    assert parse_since("", NOW) is None and parse_since("3", NOW) == NOW - 3 * 86400 and parse_since("1.5D ", NOW) == NOW - 1.5 * 86400
+
+
+def test_an_output_that_is_a_folder_is_refused_and_leaves_nothing_behind(home, tmp_path):
+    from ninshubur.export_facts import export_provider_facts
+    env, sug = built_env(home)
+    out = tmp_path / "reports"
+    out.mkdir()
+    with pytest.raises(ValueError, match="is a folder: name a file in it"):
+        export(env.conn, sug, home, what="items", fmt="csv", profile=None, statuses=("new",), since=None, now=NOW, tz=TZ, out=out)
+    with pytest.raises(ValueError, match="is a folder: name a file in it"):
+        export_provider_facts(env.conn, home, NOW, out)
+    assert [p.name for p in tmp_path.iterdir() if "reports" in p.name] == ["reports"] and not list(out.iterdir())
+
+
+def test_the_provider_facts_file_is_private_like_every_export(home):
+    from ninshubur.export_facts import export_provider_facts
+    env, _ = built_env(home)
+    path = export_provider_facts(env.conn, home, NOW)
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and path.read_text(encoding="utf-8").endswith("}\n")

@@ -62,6 +62,14 @@ def read_jsonl(path: Path, limit: int | None = None) -> list[dict]:
     return out[-limit:] if limit else out
 
 
+def output_file(path: Path) -> Path:
+    """``path`` as a file to write, or a ValueError in plain words when a folder is there."""
+    path = Path(path)
+    if path.is_dir():
+        raise ValueError(f"--output {path} is a folder: name a file in it")
+    return path
+
+
 def write_private(path: Path, text: str, *, newline: str | None = None) -> None:
     """Write ``text`` to ``path`` through a temp file of its own beside it, mode 0600: two writers never share one, and a write that
     fails leaves the file that was there and removes the temp file. ``newline=""`` writes the line endings as given; the default

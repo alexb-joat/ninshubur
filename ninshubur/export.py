@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
 from .db import rows, uj
-from .logs import CannotJudge, write_keeping_notes, write_private
+from .logs import CannotJudge, output_file, write_keeping_notes, write_private
 from .schedule import health_label, status_summary
 
 KIND_LABELS = {
@@ -34,10 +34,10 @@ STATUS_ORDER = ("new", "accepted", "held", "done", "dismissed", "expired")
 def parse_since(s: str | None, now: float) -> float | None:
     if not s:
         return None
-    s = s.strip().lower()
-    n, unit = (s[:-1], s[-1]) if s[-1] in "dwh" else (s, "d")
-    mult = {"h": 3600, "d": 86400, "w": 7 * 86400}[unit]
-    return now - float(n) * mult
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([hdw]?)", s.strip().lower())
+    if not m:
+        raise ValueError(f"--since takes a number and h, d or w, like 12h, 7d or 2w; got {s!r}")
+    return now - float(m[1]) * {"h": 3600, "d": 86400, "w": 7 * 86400}[m[2] or "d"]
 
 
 PROSPECT_COLUMNS = ["event", "event_date", "role", "name", "title", "company", "domain", "handle", "source_url", "fetched_at", "seen_events"]
@@ -409,6 +409,7 @@ def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: 
            event: str | None = None, kept: list[Path] | None = None) -> Path:
     """Write one export and give its path. ``out`` is replaced as it stands; under the usual name a file someone changed is kept
     beside the new one, and its new path is added to ``kept``."""
+    out = output_file(out) if out else None
     if what == "items":
         if fmt != "csv":
             raise ValueError("items export is csv only")

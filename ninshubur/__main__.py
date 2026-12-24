@@ -1704,7 +1704,11 @@ def _export(args, app: App) -> int:
         return run_report(args, app.home, app.now())
     if args.what == "provider-facts":
         kept: list[Path] = []
-        path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None, kept=kept)
+        try:
+            path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None, kept=kept)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
         print(f"written {path}")
         for old in kept:
             print(f"  the changed file that was there is kept as {old}")
