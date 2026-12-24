@@ -35,7 +35,7 @@ def make(**fields) -> orders.Order:
 
 # -- which texts are read ------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("text, amount, currency", [
-    ("£1,400.00", "1400", "£"), ("620 EUR", "620", "EUR"), ("EUR 620", "620", "EUR"), ("€620", "620", "EUR"), ("620€", "620", "EUR"),
+    ("£1,400.00", "1400", "£"), ("£1,250", "1250", "£"), ("620 EUR", "620", "EUR"), ("EUR 620", "620", "EUR"), ("€620", "620", "EUR"), ("620€", "620", "EUR"),
     ("€ 1.250,00", "1250", "EUR"), ("1.250,00 €", "1250", "EUR"), ("1 250,50 EUR", "1250.50", "EUR"), ("1\u00a0250 zł", "1250", "PLN"),
     ("1\u202f250,5 €", "1250.50", "EUR"), ("CHF 1'250.00", "1250", "CHF"), ("CHF 1’250", "1250", "CHF"), ("49.90 EUR", "49.90", "EUR"),
     ("49.9 EUR", "49.90", "EUR"), ("49,9 €", "49.90", "EUR"), ("1,250,000 USD", "1250000", "USD"), ("1.250.000 COP", "1250000", "COP"),
@@ -48,7 +48,7 @@ def test_one_amount_with_one_currency_is_read(text, amount, currency):
     assert money.problem(m(amount, currency)) == ""
 
 
-@pytest.mark.parametrize("text", ["1.250 EUR", "1,250 EUR", "£1,250", "$450,000", "12.500 €", "1.250 €"])
+@pytest.mark.parametrize("text", ["1.250 EUR", "1,250 EUR", "$450,000", "12.500 €", "1.250 €"])
 def test_a_number_that_reads_as_thousands_and_as_decimals_is_left_out(text):
     assert money.read(text) == (None, money.TWO_WAYS)
 
