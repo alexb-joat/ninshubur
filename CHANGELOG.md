@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
+
 - A row or a block whose name is no link gets the one link beside it ("more", "get", a picture) as its address, when each row has its own on the same site; before, all of them got the list's address. Links to write, to book or to a seller don't count.
 
 - An order reads more tables. The column with the names may be called after the kind of thing (`Bell`, `Drachen`): it is the first column before the order's own fields whose cells are all different and made of letters, or the one with the links to the things' pages. A first row of plain cells counts as headings when two of them fit the order. A table of people, of sizes or of services gives nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)

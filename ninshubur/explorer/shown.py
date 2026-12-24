@@ -17,7 +17,7 @@ one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import date
 from functools import lru_cache
 from urllib.parse import urlsplit
@@ -149,8 +149,13 @@ _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overv
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
-_NOT_ITS_PAGE = re.compile(r"contact|enquir|inquir|report|share|log-?in|cart|basket|checkout|book(?:ing)?\b(?!/)|apply|review|seller|vendor|profile|/users?/|author|"
+_NOT_ITS_PAGE = re.compile(r"contact|enquir|inquir|report|share|log-?in|cart|basket|checkout|"
+                           r"book(?:ing)?\b(?!/)|apply|review|seller|vendor|profile|/users?/|author|"
                            r"agent|member|maps?\b|kontakt|anfrage|warenkorb|bewert|contacto|avis|panier|melden|kaufen", re.I)
+# Where one "Label: value" ends and the next begins in a line: a mark, then a word or a few and a colon.
+_BEFORE_A_LABEL = re.compile(r"\s*(?:[;,|•·/]|\.)\s+(?=[^\W\d_][^.:;,|•·/]{0,38}:\s)")
+_GOES_ON = re.compile(r"(?:is|are|was|and|or|for|with|your|our|to|the|of|in|on|by|at|you|we|it|ist|und|oder|für|mit|y|de|es|et|est|je|i|u)\b"
+                      r"|[,.;!?)]", re.I)
 _STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
@@ -367,8 +372,9 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
     return out
 
 
-def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
-    """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td``, a "Label: value" line."""
+def _pairs(nodes: list[Node], budget: list[int], names: Iterable[str] = (), named: Named = NONE) -> list[tuple[str, str, Node]]:
+    """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td`` (or of
+    several such pairs), a "Label: value" line, several of these in one line, and with ``names`` the shapes ``_shaped`` knows."""
     out = []
     for n in nodes:
         if budget[0] <= 0:
@@ -379,18 +385,95 @@ def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
                     out.append((text_of(dt, budget), text_of(dd, budget), dt))
         if n.tag == "tr":
             cells = _cells(n)
-            if [c.tag for c in cells] == ["th", "td"]:
-                out.append((text_of(cells[0], budget), text_of(cells[1], budget), n))
+            if cells and [c.tag for c in cells] == ["th", "td"] * (len(cells) // 2):
+                out += [(text_of(th, budget), text_of(td, budget), n) for th, td in zip(cells[::2], cells[1::2], strict=True)]
         elif n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
             if n.tag == "span" and n.parent is not None and n.parent.tag in _LINES:
                 continue   # read with the line it is a part of
             for line in _lines(n, budget):
-                label, colon, value = line.partition(":")
-                value = value.strip()
-                if (colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//")
-                        and not re.search(r"\w:(\s|$)", value)):   # two labels on one line: where the first value ends is not said
-                    out.append((label, "" if _FILLER.fullmatch(value) else value, n))
+                for part in _one_by_one(line):
+                    label, colon, value = part.partition(":")
+                    value = value.strip()
+                    if colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//"):
+                        out.append((label, "" if _FILLER.fullmatch(value) else value, n))
+    out += _shaped(nodes, {id(n) for _, _, n in out}, list(names), budget, named)
     return [(label.rstrip(" :?"), value, n) for label, value, n in out if 0 < len(label) <= MAX_LABEL + 2]
+
+
+def _one_by_one(line: str) -> list[str]:
+    """The "Label: value" parts of a line: it is cut only before a label, at a full stop, a comma or another mark. [] when two labels stand
+    in one part, as where the first value ends is not said then."""
+    if ":" not in line or len(line) > 4 * MAX_VALUE:
+        return []
+    parts = _BEFORE_A_LABEL.split(line)
+    if len(parts) > 1:
+        parts = [part.rstrip(" .") for part in parts]
+    return [] if any(re.search(r"\w:(\s|$)", part.partition(":")[2]) for part in parts) else parts
+
+
+def _shaped(nodes: list[Node], read: set[int], names: list[str], budget: list[int], named: Named) -> list[tuple[str, str, Node]]:
+    """Labels and values told apart by nothing but their place, where one block holds two or more pairs of one shape: rows of two elements
+    (``<div><span>Metal</span><span>bronze</span></div>``), elements in turn, a bold start of a line, a dash, table rows of two plain cells. The
+    first is the label, unless only the second ones are fields. Such a block is read when a label fits a field; one of lines or of plain cells
+    when two do."""
+    if not names:
+        return []
+    here = {id(n) for n in nodes}
+    out: list[tuple[str, str, Node]] = []
+
+    def fits(labels: Iterable[str]) -> int:
+        told = {label.rstrip(" :?") for label in labels if len(label) <= MAX_LABEL + 2}
+        budget[0] -= len(told) * len(names)
+        return sum(any(matches(n, label, named) for n in names) for label in told)
+
+    for n in {id(c.parent): c.parent for c in nodes if c.parent is not None}.values():
+        kids = [c for c in n.children if id(c) in here]
+        if budget[0] <= 0 or len(n.children) > MAX_HEADINGS:
+            continue
+        groups: dict[tuple, list[tuple[Node, Node, Node]]] = {}
+        for c in kids:
+            two = [x for x in c.children if x.tag not in ("br", "img") and not _hides(x)]
+            if (len(two) == 2 and id(c) not in read and c.tag in (*_LINES, "tr", "section") and not any(t.strip() for t in c.texts)
+                    and not any(x.tag in ("dt", "dd", "th", "a", *_HEADINGS) or any(k.tag in _BLOCKS for k in x.children) for x in two)):
+                groups.setdefault((c.tag, two[0].key, two[1].key), []).append((two[0], two[1], c))
+        if (len(kids) >= 4 and len(kids) % 2 == 0 and len(kids) == len(n.children) and id(n) not in read and not any(t.strip() for t in n.texts)
+                and kids[0].key != kids[1].key and all(c.key == kids[i % 2].key for i, c in enumerate(kids))
+                and not any(c.tag in ("dt", "dd", "br", "td", "th", *_HEADINGS) or any(k.tag in _BLOCKS for k in c.children)
+                            for c in kids)):
+            groups[("in turn",)] = [(a, b, n) for a, b in zip(kids[::2], kids[1::2], strict=True)]
+        for shape, found in groups.items():
+            if len(found) < 2 or shape[0] == "tr" and any(len(_cells(c)) != 2 for c in kids if c.tag == "tr"):
+                continue
+            first, second = ([text_of(x[k], budget) for x in found] for k in (0, 1))
+            one, other = fits(first), fits(second)
+            if one and other or one + other < (min(2, len(names)) if shape[0] == "tr" else 1) or other and shape[0] == "tr":
+                continue   # a row of headings, or nothing the order asks for
+            labels, values = (first, second) if one else (second, first)
+            out += [(label, value, c) for label, value, (_, _, c) in zip(labels, values, found, strict=True) if label]
+        lines = [x for c in kids if id(c) not in read and c.tag in _LINES and not any(k.tag in _BLOCKS for k in c.children)
+                 for x in _started(c, budget)]
+        if len(lines) >= 2 and fits(label for label, _, _ in lines) >= min(2, len(names)):
+            out += lines
+    return out
+
+
+def _started(c: Node, budget: list[int]) -> list[tuple[str, str, Node]]:
+    """The lines of a block that start with a bold label without a colon, or with a label and a dash."""
+    out, line = [], []
+    for x in [*in_page_order(c), None]:
+        if x is not None and (isinstance(x, str) or x.tag != "br"):
+            line.append(x)
+            continue
+        if len(line) >= 2 and not isinstance(line[0], str) and line[0].tag in ("b", "strong"):
+            label = text_of(line[0], budget)
+            value = _WS.sub(" ", " ".join(x if isinstance(x, str) else text_of(x, budget) for x in line[1:])).strip()
+        else:
+            label, _, value = _WS.sub(" ", " ".join(x if isinstance(x, str) else text_of(x, budget) for x in line)).strip().partition(" – ")
+        value = value.strip().removeprefix("– ").removeprefix("- ")
+        if label and value and ":" not in label + value and len(value) <= MAX_NAME and not _GOES_ON.match(value) and not _FILLER.fullmatch(value):
+            out.append((label, value, c))
+        line = []
+    return out
 
 
 def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int], named: Named) -> dict[str, str]:
@@ -491,7 +574,8 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
     (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
     left out."""
-    return _beside([(label, v) for label, v, _ in _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)], names, budget, dated, named)
+    pairs = _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget, names, named)
+    return _beside([(label, v) for label, v, _ in pairs], names, budget, dated, named)
 
 
 def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], dated: list[str], named: Named) -> dict[str, str]:
@@ -526,7 +610,7 @@ def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named
     said = words(name)
     if not said or set(said) <= _SECTIONS | _PARTS or {said[0], said[-1]} & _MANY or reaches_a_person(name) or _gives_a_street(name, ""):
         return None
-    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget), budget)]
+    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget), budget, names, named)]
     if _may_be_a_name(name) and (_of_people([label for label, _ in pairs]) or any(
             reaches_a_person(v, label) or _LIFE & set(words(label)) for label, v in pairs)):
         return None
@@ -727,7 +811,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             continue
         inner = list(_walk(card, budget))
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
-        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
+        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
         if (name and not _section(name) and _enough(rec, names, dated) and not _of_people([label for label, _ in pairs])

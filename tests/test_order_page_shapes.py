@@ -228,3 +228,54 @@ def test_a_row_or_a_block_gets_the_one_link_beside_its_name():
     assert rows("<a href='/d/1'>mehr</a><a href='/x'>x</a>", "<a href='/d/2'>mehr</a><a href='/y'>y</a>") == here   # which one is not said
     assert rows("<a href='/kontakt?d=1'>Anfrage</a>", "<a href='/kontakt?d=2'>Anfrage</a>") == here
     assert rows("<a href='https://norden.example/1'>mehr</a>", "<a href='https://watt.example/2'>mehr</a>") == here  # other sites
+
+
+# -- labels and values in other shapes --------------------------------------------------------------------------------------------
+MILL = order("name url river stones built")
+WANT = {"name": "Upper Mill", "url": BASE, "river": "Ash", "stones": "French burr"}
+
+
+@pytest.mark.parametrize("facts", [
+    "<div><div><span>River</span><span>Ash</span></div><div><span>Stones</span><span>French burr</span></div></div>",
+    "<ul><li><div>River</div><div>Ash</div></li><li><div>Stones</div><div>French burr</div></li></ul>",
+    "<div><p><b>Ash</b><small>River</small></p><p><b>French burr</b><small>Stones</small></p></div>",               # the value first
+    '<div><div class="l">River</div><div class="v">Ash</div><div class="l">Stones</div><div class="v">French burr</div></div>',
+    "<ul><li><b>River</b> Ash</li><li><strong>Stones</strong> French burr</li></ul>", "<p><b>River</b> Ash<br><b>Stones</b> French burr</p>",
+    "<ul><li>River – Ash</li><li>Stones – French burr</li></ul>",
+    "<table><tr><td>River</td><td>Ash</td></tr><tr><td>Stones</td><td>French burr</td></tr></table>",
+    "<table><tr><th>River</th><td>Ash</td><th>Stones</th><td>French burr</td></tr></table>",
+    "<p>River: Ash. Stones: French burr.</p>", "<p>River: Ash; Stones: French burr</p>", "<p>River: Ash | Floors: 3 | Stones: French burr</p>",
+    "<p>River: Ash, Stones: French burr</p>",
+])
+def test_labels_are_read_in_the_shapes_pages_write_them(facts):
+    assert read(f"<div><h1>Upper Mill</h1><div>{facts}</div></div>", **MILL) == [WANT]
+    assert read(f"<div><h1>Upper Mill</h1><div>{facts}</div></div>", head=ld("Product", name="Upper Mill"), **MILL) == [WANT]
+    two = f"<h1>Mills</h1><div><div><h2>Upper Mill</h2>{facts}</div><div><h2>Low Mill</h2>{facts}</div></div>"
+    assert read(two, **MILL) == [WANT, WANT | {"name": "Low Mill"}]
+
+
+def test_a_value_with_marks_in_it_stays_whole():
+    got = read("<h1>Горњи млин</h1><p>Река: Св. Петка. Камен: гранит, бели; Спратова: 3</p>", **order("name url река камен"))
+    assert got == [{"name": "Горњи млин", "url": BASE, "река": "Св. Петка", "камен": "гранит, бели"}]
+
+
+@pytest.mark.parametrize("facts", [
+    "<p>River: Ash Stones: French burr</p>",                                                                   # where the first value ends is not said
+    "<ul><li><b>River</b> walks for all</li><li><b>Stones</b> and more to see</li></ul>",                       # sentences
+    "<div><div><span>River</span><span>Stones</span></div><div><span>Ash</span><span>French burr</span></div></div>",   # headings over values
+    "<table><tr><td>River</td><td>Stones</td></tr><tr><td>Ash</td><td>burr</td></tr></table>",
+    "<table><tr><td>River</td><td>Trout</td></tr><tr><td>Sea</td><td>Cod</td></tr></table>",                     # one word alike in plain cells
+    "<p>River: Ash, Stones: burr; River: Elm, Stones: granite</p>",                                             # two mills in one line
+    "<div><div><span>River</span><span>Ash</span></div></div>",                                                 # one pair is no list of facts
+    "<ul><li><b>River</b> 0777 123456</li><li><b>Stones</b> ask Jane Roe</li></ul>",
+    "<ul><li>Soup – £4</li><li>Bread – £2</li></ul>",
+])
+def test_a_shape_that_is_not_surely_labels_and_values_gives_nothing(facts):
+    assert read(f"<h1>Upper Mill</h1><div>{facts}</div>", head=ld("Product", name="Upper Mill"), **MILL) == [{"name": "Upper Mill", "url": BASE}]
+
+
+def test_private_details_stay_out_of_the_new_shapes():
+    for more in ("<li><b>Miller</b> Jane Roe</li><li><b>Phone</b> 0777 123456</li>", "<li><b>Phone</b> x</li>"):
+        facts = f"<ul><li><b>River</b> Ash</li><li><b>Stones</b> burr</li>{more}</ul>"
+        assert read(f"<h1>Jane Roe</h1>{facts}", **MILL) == []
+        assert read(f"<h1>Mills</h1><div><h2>Jane Roe</h2>{facts}</div><div><h2>Ole Sand</h2>{facts}</div>", **MILL) == []
