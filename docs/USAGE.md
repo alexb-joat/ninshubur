@@ -910,8 +910,6 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   whose address has a word of the name. Without any it gets the page's address, so the same thing on two list pages is two rows.
 - Without such blocks, headings of one level that stand side by side each have the text up to the next one, or up to a rule. The last one takes
   no more than the others have. When facts stand above the first heading, nothing is read this way.
-- Of a name cell or a block's heading only the first line is the name, when it is marked up by itself and a line of another kind follows. A
-  number the list counts with (`1.`, `2.`) is left out. If that makes two names the same, the names stay whole.
 - A page without structured data and without such a list gives one record when its one main heading (without any, the one `h2` that the title
   has too) says the kind of thing the order asks for: `Tenor bell` for an order with the type `Bell` or with `labels: {name: [Bell]}`. The
   heading is the name, the page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that

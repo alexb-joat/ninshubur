@@ -20,8 +20,6 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An order reads headings with the facts loose below them. The last thing takes no more than the others have, so a contact line at the end isn't taken for its own. Where facts stand above the first heading, nothing is read.
 
-- A name in a table cell or a block's heading comes without the number a list counts its things with (`1. Bora`, `2. Jugo`) and without a second line of another kind below it. It stays whole when both lines look alike, when the first line goes on, or when only the second line tells two things apart.
-
 - A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
 
 - An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
