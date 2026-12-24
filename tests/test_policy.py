@@ -144,6 +144,18 @@ def test_malformed_user_policy_fails_closed(home: Path):
         Policy.load(home)
 
 
+@pytest.mark.parametrize("data, line", [
+    ("fetch:\n  # perch\u00e8\n  max_hops: 1\n".encode("latin-1"), 2),
+    ("fetch: {max_hops: 1}\n".encode("utf-16"), 1),
+])
+def test_a_user_policy_that_is_not_utf8_fails_closed_with_the_fix(home: Path, data, line):
+    (home / "policy.yaml").write_bytes(data)
+    with pytest.raises(PolicyError) as e:
+        Policy.load(home)
+    assert str(e.value) == (f"cannot load user policy {home / 'policy.yaml'}: it is not saved as UTF-8 (line {line} holds "
+                            "a character in another encoding). Save the file again as UTF-8")
+
+
 def test_merge_rejects_non_mapping():
     with pytest.raises(PolicyError):
         merge_tightening({"fetch": {}}, ["x"])  # type: ignore[arg-type]

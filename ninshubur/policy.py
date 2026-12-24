@@ -613,6 +613,10 @@ class Policy:
             if up.is_file():
                 try:
                     user = yaml.safe_load(up.read_text(encoding="utf-8")) or {}
+                except UnicodeDecodeError as e:
+                    line = e.object.count(b"\n", 0, e.start) + 1
+                    raise PolicyError(f"cannot load user policy {up}: it is not saved as UTF-8 (line {line} holds a "
+                                      "character in another encoding). Save the file again as UTF-8") from e
                 except (OSError, yaml.YAMLError) as e:
                     raise PolicyError(f"cannot load user policy {up}: {e}") from e
         merged, notes, rounded = _merge(base, user, str(Path(home or ".") / "policy.yaml"))
