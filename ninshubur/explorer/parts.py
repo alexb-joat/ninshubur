@@ -65,7 +65,10 @@ _IN_BRACKETS = re.compile(r"([^()]+?)\s*\(([^()]+)\)")
 _CLOCK = re.compile(r"(?<![\w.:,/-])(?:(?:[01]?\d|2[0-3])(?::[0-5]\d)(?!:?\d)(?:\s?(?:[ap]\.?m\b\.?|uhr\b|hrs?\b|h\b|GMT\b|UTC\b|BST\b|CES?T\b))?"
                     r"|(?:1[0-2]|0?[1-9])(?:\.[0-5]\d)?\s?[ap]\.?m\b\.?|(?:[01]?\d|2[0-3])(?:\.[0-5]\d)?\s?uhr\b|(?:[01]?\d|2[0-3])h[0-5]\d\b)"
                     r"(?![\w:/-])", re.I)
-_AT = re.compile(r"(?:^|(?<=\s))(?:at|from|@|um|ab|à|a las|alle|om|kl\.?|u|в)\s*$", re.I)
+_AT = re.compile(r"(?:^|(?<=\s))(?:at|from|@|um|ab|à|a las|alle|ore|om|kl\.?|u|в)\s*$", re.I)
+# The time of something else than what the field asks for: anywhere in the value it leaves both fields empty.
+_ANOTHER = re.compile(r"\b(?:last|arriv\w*|return\w*|back|check[ -]?(?:in|out)|entry|boarding|lunch|break|finish\w*|ankunft|letzte\w*|retour|derni\w*|"
+                      r"llegada|arrivo|povratak|прибытие|последн\w*)\b", re.I)
 # A word beside a time that says it is another one, or not sure, and one that says nothing of a place.
 _NOT_IT = re.compile(r"\b(?:until|till|til|to|by|before|after|not|no|bis|vor|nach|jusqu\S*|hasta|fino|tot|do|до|about|around|approx\w*|ca|circa|or|and|was|"
                      r"instead|ends?|closes|closing)\b", re.I)
@@ -78,8 +81,23 @@ _PRICE = re.compile(rf"(?:(?<![^\W\d_])(?:{_SIGN})|\b(?:{_CODE}))\s?{_NUM}(?:\s?
                     rf"|{_NUM}\s?(?:(?:{_SIGN})(?![^\W\d_])|(?:{_CODE})\b|(?i:euros?|pounds?|dollars?|francs?|kronor|kroner|dinara?|złot\w+|руб\w*)\b)")
 _COUNT = re.compile(rf"{_NUM}(?!(?:st|nd|rd|th)\b)")
 _OF_A_JOURNEY = re.compile(r"\b(?:via|and|or|return|back|daily|closed|cancelled|both|every|only|except|und|oder|et|y|и|i)\b|[,;:()/|&+\d]", re.I)
-_FROM = frozenset({"from", "origin", "departure", "start", "von", "ab"})
-_TO = frozenset({"to", "destination", "arrival", "end", "nach", "bis"})
+# Words a place's name has: with one, two capitalised words are no person's name, and a small letter is no sign of a remark ("Village hall").
+_PLACE = frozenset("""hall mill lane house barn church park square room centre center station pier harbour harbor port bay isle island bridge gate
+    street road hill green common wood woods forest lake river valley beach point cross castle farm inn garden gardens yard field fields village town city
+    market gallery museum theatre theater school college library chapel abbey hotel club studio building floor stage terminal airport stop quay dock
+    salle maison place parc église théâtre atelier halle haus saal platz kirche schloss sala campo piazza casa teatro chiesa villa plaza parque iglesia
+    dom trg dvorana nord süd ost sud est ouest norte sur oeste культуры парк площадь улица зал музей театр центр
+    old new upper lower great little north south east west northern southern eastern western central saint st st. san santa sankt sveti sveta""".split())
+_SMALL = frozenset("""of the on in upon under near and & de la le les du des del della di da do dos das der den dem am an im van von und et y e i u
+    na pod sur sous""".split())
+# Words that tell a kind, a level, a state or a season and no place. A side of a dash that has no other word is no place.
+_NO_PLACE = frozenset("""sold out reserved available open full new easy moderate hard difficult strenuous gentle steep very medium light beginner beginners
+    intermediate advanced expert all level levels loop circular circuit linear oneway round trip single double spring summer autumn fall winter
+    season service timetable express local slow fast direct delayed free paid yes no red blue green yellow black white grey gray brown orange purple pink
+    leicht mittel schwer rundweg verkauft reserviert sommer frühling herbst facile moyen difficile vendu été hiver boucle fácil moderado difícil vendido
+    verano invierno medio lako srednje teško prodato leto zima легко средне сложно продано лето зима""".split())
+_FROM = frozenset({"from", "origin", "departure", "departs", "departing", "start", "starts", "von", "ab"})
+_TO = frozenset({"to", "destination", "arrival", "arrives", "arriving", "end", "ends", "nach", "bis"})
 _ENDS = re.compile(r"(?:from|to|origin|destination)(?:_(?:place|town|city|station|stop|port|airport|harbour|harbor|location|point|village))?")
 _WORD = re.compile(r"[^\W\d_]+")
 _ABOUT_DAYS = frozenset({"day", "days", "date", "dates", "when", "weekday", "time"})
@@ -87,8 +105,26 @@ _ABOUT_DAYS = frozenset({"day", "days", "date", "dates", "when", "weekday", "tim
 
 def _days(text: str) -> bool:
     """Whether a part of a value tells a day: a weekday's or a month's word that is not just a part of a name (``Sun Inn``, ``March Hall``)."""
-    said = _WORD.findall(text.casefold())
-    return any(w in WEEKDAYS and len(w) > 4 or (w in WEEKDAYS or w in MONTHS) and (len(said) == 1 or any(c.isdigit() for c in text)) for w in said)
+    said = [w if w in WEEKDAYS or w in MONTHS else w.removesuffix("s") for w in _WORD.findall(text.casefold())]
+    told = [w for w in said if w in WEEKDAYS or w in MONTHS]
+    return bool(told) and (len(told) == len(said) or any(c.isdigit() for c in text) or any(w in WEEKDAYS and len(w) > 4 for w in told))
+
+
+def _may_be_a_place(text: str) -> bool:
+    """Whether every word can be a part of a place's name: none in small letters but the usual ones (``House of the Fen``, ``Village hall``), and
+    no score or ratio."""
+    said = [w.strip("()'\"’.,") for w in text.split()]
+    return not text[:1].islower() and not re.search(r"\d:\d", text) and all(not w[:1].islower() or w in _SMALL or w in _PLACE for w in said)
+
+
+def _may_be_a_person(text: str) -> bool:
+    """Whether a text could be a person's first and last name: two to four words with a capital each, none of them a place's."""
+    said = text.split()
+    return 2 <= len(said) <= 4 and all(w[0].isupper() for w in said) and not _PLACE & {w.casefold() for w in said}
+
+
+def _no_place(text: str) -> bool:
+    return _days(text) or _may_be_a_person(text) or set(_WORD.findall(text.casefold())) <= _NO_PLACE
 
 
 def _pieces(value: str) -> list[str]:
@@ -102,7 +138,9 @@ def _rest(pieces: list[str], field: str) -> str | None:
         return None   # a number of its own: the other end of a range
     if any(_PRICE.search(x) or _CLOCK.search(x) or _SAYS_NOTHING.fullmatch(x) for x in pieces):
         return ""
-    if any(map(_days, pieces)) and not _ABOUT_DAYS & set(field.casefold().split("_")):
+    if any(_may_be_a_person(x) and not _days(x) for x in pieces):
+        return ""
+    if any(map(_days, pieces)) and not (_ABOUT_DAYS & set(field.casefold().split("_")) and all(map(_days, pieces))):
         return ""
     return ", ".join(pieces)
 
@@ -118,8 +156,12 @@ def _at_a_time(value: str, field: str) -> tuple[str, str | None] | None:
     before, after = _AT.sub("", pieces[i][:m.start()]).strip(), pieces[i][m.end():].strip()
     if before and after or _NOT_IT.search(before) or _NOT_IT.match(after) or after[:1].islower() or before[-1:].isdigit():
         return None   # a time in the middle of words, or one with a word that changes it
-    rest = _rest([*pieces[:i], *(x for x in (before or after,) if x), *pieces[i + 1:]], field)
-    return None if rest is None else (m[0].strip(), rest)
+    words = before or after
+    if _ANOTHER.search(value) or words and not (_may_be_a_place(re.sub(r" vs?\.? ", " ", words)) or _days(words) or _SAYS_NOTHING.fullmatch(words)):
+        return None
+    others = [*pieces[:i], *([words] if words else []), *pieces[i + 1:]]
+    rest = _rest([x for x in others if not re.search(r"\d:\d", x)], field)
+    return None if rest is None else (m[0].strip(), rest if all(_may_be_a_place(x) or _days(x) for x in others) else "")
 
 
 def _with_a_value(value: str, kind: str, field: str) -> tuple[str, str | None] | None:
@@ -143,6 +185,8 @@ def _side(value: str, which: str) -> str:
     if len(_ANY_DASH.findall(value)) != 1 or len(sides := _DASH.split(value)) != 2:
         return ""
     if any(not any(c.isalpha() for c in s) or _OF_A_JOURNEY.search(s) for s in sides) or sides[0][0].isupper() != sides[1][0].isupper():
+        return ""
+    if any(map(_no_place, sides)):
         return ""
     return sides[which == "after"].strip()
 

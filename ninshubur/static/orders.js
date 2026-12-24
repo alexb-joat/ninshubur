@@ -335,9 +335,7 @@
       how.structured = { types, map };
       const labels = Object.fromEntries(Object.entries(f.labels).filter(([k]) => fields[k]));
       if (Object.keys(labels).length) how.structured.labels = labels;
-      const plain = (x) => String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();   // a part goes with the field it shared its label with
-      const parts = Object.fromEntries(Object.entries(f.parts).filter(([k]) => labels[k] && Object.entries(labels).some(([n, xs]) =>
-        n !== k && xs.some((x) => labels[k].some((y) => plain(x) === plain(y))))));
+      const parts = Object.fromEntries(Object.entries(f.parts).filter(([k]) => labels[k]));   // the server drops the part of a field that shares no label any more
       if (Object.keys(parts).length) how.structured.parts = parts;
     }
     const much = { pages_per_day: num(f.ppd), budget_share: typeof num(f.share) === 'number' ? Math.round(num(f.share) * 100) / 10000 : num(f.share), look_again: f.look.trim() };

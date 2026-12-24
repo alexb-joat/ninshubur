@@ -894,8 +894,8 @@ A named label is matched whole, whatever its small and capital letters, marks an
 the field's own name, so two different values still give an empty cell. For the field that holds the thing's name it means the table column with
 the names. A field takes up to 5 labels of at most 40 characters. The order is refused, with the reason, when a label is for a person or a way to
 reach one (`Seller`, `Phone`, `Contact`, `First name`), when one label is named for two fields and it isn't said which gets what (below), when
-the whole block is too large for the page reader, or with `how.recipes: on`. A label that is one small word (`By`, `At`, `To`) can be named too and
-fits only that word alone; under `By` a value with two capitalised words in a row stays empty, as it could be a person's name. The order's page keeps the
+the whole block is too large for the page reader, or with `how.recipes: on`. `In`, `On` or `To` can be named too and
+fits only that word alone; `By` can't, as a person's name mostly stands there. The order's page keeps the
 labels but has no box for them: change them in the file or with `ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
 
 **One label for two fields.** Some pages write two things in one place: `Starts: North Hall, 09:40`, or `Alder - Brook` in a column `Path`. Name
@@ -911,8 +911,10 @@ the label for both fields, and under `parts` which text takes what:
 - An `int`, `float` or `money` field beside a text needs no word in `parts`: `£5, Great Barn` gives the fee and the room. The amount or number must be
   a piece of its own, behind a comma, a spaced dash or in brackets.
 
-When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, `until 22:00`, or no time at all. When the rest tells
-another kind of thing (`Friday, 09:40, North Hall`), only the time is kept. `ninshubur order preview` says who gets what (`Starts: doors
+When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, `until 22:00`, `Last entry 16:00`, or no time at all. So
+do they when a side of the dash is a day, a state or a level (`Sold - Alder`) or could be a person's name. When the rest tells another kind of thing
+or has words no place has (`Friday, 09:40, North Hall`), only the time is kept. A label that mostly has a person behind it (`Led by`, `With`, `Coach`)
+can't be shared. `ninshubur order preview` says who gets what (`Starts: doors
 takes the time, hall the rest`). To change it, give the labels and the parts in one `ninshubur order edit ID 'how.structured.labels={...}'
 'how.structured.parts={...}'`. The field for the thing's name can't share a label. Without `parts`, `Alder - Brook` under `Path` leaves a field called `from`, `to`, `origin` or `destination` empty,
 as it is two places; under `From` the page says that it is one.

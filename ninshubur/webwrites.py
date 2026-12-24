@@ -284,12 +284,30 @@ def _existing(home, oid: Any) -> tuple[orders.Order | None, str, str | None]:
     return order, digest, None
 
 
+def _without_lone_parts(data: dict) -> dict:
+    """The form's order without the ``parts`` of a field that shares no label any more, because the field beside it was removed on the page.
+    Whether two labels are the same is decided here, as the loader does, and not in the page's script. The rest is the loader's to refuse."""
+    from .explorer.parts import shared
+    from .explorer.shown import whole
+    how = data.get("how")
+    block = how.get("structured") if isinstance(how, dict) else None
+    parts, labels = (block.get("parts"), block.get("labels")) if isinstance(block, dict) else (None, None)
+    if not isinstance(parts, dict) or not isinstance(labels, dict):
+        return data
+    said = {n: dict.fromkeys(whole(x) for x in ([xs] if isinstance(xs, str) else xs) if isinstance(x, str))
+            for n, xs in labels.items() if isinstance(xs, str | list)}
+    both = {n for names in shared(said).values() for n in names}
+    kept = {n: p for n, p in parts.items() if n in both or n not in labels}
+    block = {**{k: v for k, v in block.items() if k != "parts"}, **({"parts": kept} if kept else {})}
+    return {**data, "how": {**how, "structured": block}}
+
+
 def _form_order(data: Any, state: str) -> tuple[orders.Order | None, str | None]:
     """The page's form as a checked order in ``state`` (the form never sets the state), or why not. Nothing is coerced here: the
     loader refuses a wrong type, an unknown key or a size over its limit with one plain line."""
     if not isinstance(data, dict):
         return None, "send the order as a mapping of its keys"
-    plain = {k: v for k, v in data.items() if k != "state"}
+    plain = _without_lone_parts({k: v for k, v in data.items() if k != "state"})
     try:
         text = yaml.safe_dump({**plain, "state": state}, sort_keys=False, allow_unicode=True)
         return orders.parse(text, file_id=plain.get("id") if isinstance(plain.get("id"), str) else None), None

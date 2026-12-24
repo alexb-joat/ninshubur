@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ninshubur import orders
+from ninshubur import orders, webwrites
 from ninshubur.explorer import extract
 from ninshubur.orders import OrderError, parse
 
@@ -59,7 +59,7 @@ CELLS = [
     (TIME, "Sun Inn, 18:15", "18:15", "Sun Inn"),
     (TIME, "Stoke-by-Water, 18:15", "18:15", "Stoke-by-Water"),
     (TIME, "Hall 4, 18:15", "18:15", "Hall 4"),
-    (TIME, "North Hall, 09:40, upper floor", "09:40", "North Hall, upper floor"),
+    (TIME, "North Hall, 09:40, upper floor", "09:40", ""),
     (TIME, "09:40", "09:40", ""),
     (TIME, "Fri 12 March, 09:40", "09:40", ""),                # the rest is a day, and hall asks for no day
     (TIME, "Friday, 09:40, North Hall", "09:40", ""),
@@ -203,8 +203,7 @@ def test_another_field_keeps_a_value_with_a_dash():
 @pytest.mark.parametrize(("label", "facts", "want"), [
     ("At", "<p>At: North Hall</p>", {"hall": "North Hall"}), ("At", "<dl><dt>AT</dt><dd>North Hall</dd></dl>", {"hall": "North Hall"}),
     ("At", "<p>At the gate: North Hall</p>", {}), ("At", "<p>In: North Hall</p>", {}), ("At", "<p>At: 12 Elm Street</p>", {}),
-    ("At", "<p>At: Mill House 12</p>", {}), ("By", "<p>By: 5 March 2027</p>", {"hall": "5 March 2027"}), ("By", "<p>By: Ferry</p>", {"hall": "Ferry"}),
-    ("By", "<p>By: Jane Smith</p>", {}), ("By", "<p>By: J. Smith, 2027</p>", {}), ("To", "<p>To: Brook</p>", {"hall": "Brook"}),
+    ("At", "<p>At: Mill House 12</p>", {"hall": "Mill House 12"}), ("To", "<p>To: Mill House 12</p>", {}), ("To", "<p>To: Brook</p>", {"hall": "Brook"}),
     ("At", "<p>At: North Hall</p><p>By: Ferry</p><p>In: May</p>", {"hall": "North Hall"}),
 ])
 def test_a_label_of_one_filler_word_is_matched_whole(label, facts, want):
@@ -273,4 +272,6 @@ def test_the_order_page_keeps_the_parts():
 const f = formFrom({json.dumps(order(PATH).to_data())}); const same = toBody(f).how.structured;
 f.fields = f.fields.filter((r) => r.name !== 'to'); console.log(JSON.stringify([same, toBody(f).how.structured]));"""
     same, less = json.loads(subprocess.run(["node", "-e", run], capture_output=True, text=True, timeout=30, check=True).stdout)
-    assert same["parts"] == PATH["parts"] and less["labels"] == {"from": ["Path"]} and "parts" not in less
+    assert same["parts"] == PATH["parts"] and less["labels"] == {"from": ["Path"]}
+    left = webwrites._without_lone_parts({"how": {"structured": less}})["how"]["structured"]   # the server drops the part that is left alone
+    assert left["labels"] == {"from": ["Path"]} and "parts" not in left

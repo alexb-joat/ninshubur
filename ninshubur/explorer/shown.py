@@ -45,6 +45,7 @@ _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "t
                      "h1", "h2", "h3", "h4", "h5", "h6", "form", "main", "header"})
 _LINES = frozenset({"li", "p", "div", "span", "dd", "td"})   # where a "Label: value" line may stand
 _STOP = frozenset({"a", "an", "the", "of", "or", "and", "in", "for", "to", "on", "by", "is"})
+_ALONE = frozenset({"to", "in", "on"})   # the ones of these an order may name as a whole label
 _GENERAL = frozenset({"date", "number", "type", "time", "total", "name"})   # alone, such a label does not say which one it means
 _VAGUE = _GENERAL | {"application", "item", "asking", "current"}   # a label may leave these words of a field's name out, and no others
 _EXTRA = frozenset({"asking", "current", "date"})                           # "asking price" is the price, "closing date" the deadline
@@ -87,8 +88,6 @@ _DIALLED = re.compile(r"(?:(?<!\w)|(?<=tel)|(?<=mob)|(?<=call))(?<!\d[.,])\(?0\d
 _BARE = re.compile(r"(?<![\w/=#.,$€£-])(?:\d{10,11}|\d{3}[ -]\d{7})(?![\w%/-]|[.,]\d|\s?(?:bytes?|[kmgt]?b|rows?|records?|views?|years?)\b)", re.I)
 _RING = re.compile(r"\b(?:tel|telefon|phone|call|ring|mob|mobile|whatsapp|sms|anrufen|тел)\b\D{0,20}\d[\d\s()./-]{4,}\d", re.I)
 _A_CODE = re.compile(r"\b(?:no|nr|number|id|ref|reference|sku|code|item|lot|model|serial|catalogue|catalog|stock|part|artikel\w*|réf)\b", re.I)
-_TWO_NAMES = re.compile(r"(?<![^\W\d_])(?!(?:January|February|March|April|May|June|July|August|September|October|November|December|\w+day)\b)"
-                        r"(?=[^\W\d_a-zß-öø-ÿа-я])[^\W\d_]+\.? (?=[^\W\d_a-zß-öø-ÿа-я])[^\W\d_]+")   # "Jane Smith", "J. Smith"
 _EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
 # Its digits stand in groups as a phone number's do. A whole word only: "Clean" and "Jean" have "ean" in them.
 _ISBN = re.compile(r"(?<![^\W\d_])(?:[ep]?is[bs]n|ean|eancode|gtin|upc|barcode|barcodenummer|strichcode)s?(?![^\W\d_])", re.I)
@@ -142,6 +141,9 @@ _PEOPLE = frozenset({"player", "student", "pupil", "musician", "singer", "captai
                      "chair", "chairman", "secretary", "treasurer", "president", "spieler", "spielerin", "mitglied", "lehrer", "lehrerin", "schüler",
                      "trainerin", "wer", "jugador", "alumno", "profesor", "profesora", "miembro", "joueur", "élève", "professeur", "membre", "igrač",
                      "učenik", "nastavnik", "član", "ko", "игрок", "ученик", "учитель", "член", "кто"})
+_LEADS_PEOPLE = frozenset({"name", "dj", "moderator", "facilitator", "team", "mentor", "panelist", "panellist", "narrator",
+                           "guide", "leader", "presenter", "maker", "referee", "conductor", "cast", "crew", "lead", "guest", "soloist", "band", "von", "mit",
+                           "par", "avec", "por", "con", "leitung", "leiter", "leiterin", "führung", "guía", "vodič", "ведущий", "гид", "мастер"})
 # A page's heading made of these words, or of the ones above, names a part of a site and no thing.
 _PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
                     "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
@@ -218,9 +220,10 @@ def words(label: str) -> tuple[str, ...]:
 
 
 def whole(label: str) -> tuple[str, ...]:
-    """``words``, or the one filler word a label consists of (``By``, ``At``): only an order can name such a label, and it is matched whole."""
+    """``words``, or the one filler word for a place or a day a label consists of (``To``, ``In``): only an order can name such a label, and it is
+    matched whole. ``By`` is none of them: what stands there is mostly a person's name."""
     alone = tuple(_WORD.findall(label.casefold()))
-    return words(label) or (alone if len(alone) == 1 else ())
+    return words(label) or (alone if len(alone) == 1 and alone[0] in _ALONE else ())
 
 
 # These lists are compared with ``words``, so each is kept as it writes them.
@@ -242,6 +245,13 @@ def refused(label: str) -> bool:
     """Whether an order may not name this label for a field (``about_a_person`` and a few words more)."""
     said = set(words(label))
     return about_a_person(label) or bool(said & _PERSONAL_TOO or "name" in said and said & _NAME_PARTS)
+
+
+def said_of_people(label: str) -> bool:
+    """Whether a label mostly has a person's name behind it (``Led by``, ``With``, ``Coach``). Two fields can't share it, as cutting its value
+    would leave the bare name."""
+    said = set(words(label))
+    return refused(label) or bool(said & (_PEOPLE | _LIFE | _LEADS_PEOPLE) or {"by", "with"} & set(_WORD.findall(label.casefold())))
 
 
 def _checks(number: str) -> bool:
@@ -324,16 +334,17 @@ def _said_in_full(field: str, label: str, named: Named = NONE) -> bool:
 def _as_a_place(field: str, named: Named) -> str:
     """A field's name with the labels named for it, so a value read under "Location" has the checks for a place in a field of any name."""
     said = [w for label in sorted(named.get(field, ())) for w in label]
-    return " ".join((field, *said, *(["place"] if {"at", "in", "to"} & set(said) else [])))
+    return " ".join((field, *said, *(["place"] if {"in", "to"} & set(said) else [])))
 
 
 def _own(field: str, label: str, value: str, named: Named) -> str:
-    """What a value under a label gives one field: all of it, its part of a value two fields share (``parts``), or nothing: when the whole tells
-    how to reach a person or gives a street, when it could be a person's name after "By", and when it gives both ends of a way to one."""
+    """What a value under a label gives one field: all of it, its part of a value two fields share (``parts``), or nothing: when it gives both
+    ends of a way to one, and, of a shared one, when the whole tells how to reach a person or gives a street, or the label is said of people."""
     part = named.parts.get((field, whole(label)))
     if part is None:
-        return "" if whole(label) == ("by",) and _TWO_NAMES.search(value) or both_ends(field, label, value) else value
-    if not value or reaches_a_person(value, _as_a_place(field, named)) or _gives_a_street(value, _as_a_place(field, named)):
+        return "" if both_ends(field, label, value) else value
+    place = _as_a_place(field, named) + (" place" if whole(label)[0] in ("at", "on") else "")
+    if not value or said_of_people(label) or reaches_a_person(value, place) or _gives_a_street(value, place):
         return ""
     return cut(value, field, *part)
 

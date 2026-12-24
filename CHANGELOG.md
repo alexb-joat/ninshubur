@@ -32,7 +32,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - One label or column can fill two fields: `Starts: North Hall, 09:40` gives the time and the hall, `£5, Great Barn` the fee and the room, `Alder - Brook` in a column `Path` where a way begins and ends. The order names the label for both fields and says under `how.structured.parts` which text takes the `time`, or what stands `before` and `after` the dash; an amount or a number beside a text needs no word there. A value with two times, two dashes or another doubt leaves both fields empty, and a name with a hyphen is never cut. `ninshubur order preview` says who gets what. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
-- An order can name a label that is one small word (`At`, `By`, `To`); it fits only that word alone.
+- An order can name the small words `In`, `On` and `To` as a label; each fits only that word alone. `By` stays refused, as a person's name mostly stands there.
 
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 

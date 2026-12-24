@@ -311,6 +311,13 @@ def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], path
             raise OrderError(f"{both}; a label can fill two fields at most")
         if name := next((n for n in names if n in called), None):
             raise OrderError(f"{both}; {name} holds the thing's name, and a name is never cut")
+        from .explorer.shown import said_of_people
+        if said_of_people(label):
+            raise OrderError(f"{both}; what stands there is mostly a person's name, and none is cut out of a value")
+        if fit(*(role(declared[n]["type"], None) for n in names)) and (told := next((n for n in names if n in out), None)):
+            other = names[1 - names.index(told)]
+            raise OrderError(f"{where}: {told} shares {label!r} with {other}, {'an' if declared[other]['type'] == 'int' else 'a'} {declared[other]['type']}, "
+                             f"and gets the text beside it by itself; take {told} out of parts")
         if not fit(*(role(declared[n]["type"], out.get(n)) for n in names)):
             raise OrderError(f"{both}; a label can fill two fields only when one is a text and the other an int, a float or a money, or when "
                              f"{where} says which text takes the time, or what stands before and after the dash: "
