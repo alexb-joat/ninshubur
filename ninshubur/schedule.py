@@ -47,6 +47,7 @@ ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-ad
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
 FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
+NO_ANSWER = "no_answer"  # the key that holds the source's streak of runs without one good answer (``note_no_answer``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
@@ -125,6 +126,8 @@ class RunReport:
     followup_status: int = 0  # the status of the last of those
     refused_status: int = 0  # the status of the last 401/403/404/410 of the run, from an address or a follow-up link
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
+    good: int = 0  # answers that were read, or that said nothing changed
+    last_bad: str = ""  # the code of the last answer that was not: ``http_500``, ``refused:robots``, a finding's code
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
 
     @property
@@ -361,6 +364,25 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
         state[FOLLOWUPS] = rec
     elif report.changed + report.unchanged > 0 and not report.errors and not integrity:
         state.pop(FOLLOWUPS, None)
+
+
+def note_no_answer(state: dict, report: RunReport, now: float) -> None:
+    """The source's streak of runs that asked and got nothing usable (errors, refusals, answers we could not read), kept in
+    ``state["no_answer"]`` as ``{"n", "since", "last"}`` (``last`` is a code) so ``health`` can say so. One good answer ends
+    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in."""
+    if report.good:
+        state.pop(NO_ANSWER, None)
+    elif report.errors or report.refused:
+        rec = no_answer(state) or {"n": 0, "since": now}
+        state[NO_ANSWER] = {"n": rec["n"] + 1, "since": rec["since"], "last": report.last_bad}
+
+
+def no_answer(state) -> dict | None:
+    """The streak ``note_no_answer`` keeps (``n``, ``since``, ``last``), or None (also for a record that makes no sense)."""
+    rec = state.get(NO_ANSWER) if isinstance(state, dict) else None
+    if not isinstance(rec, dict) or type(rec.get("n")) is not int or type(rec.get("since")) not in (int, float) or rec["n"] < 1:
+        return None
+    return rec
 
 
 def note_other_run(state: dict, fail_count: int, other: bool) -> None:
@@ -778,6 +800,7 @@ class Scheduler:
             report.note = "all fetching is stopped"
             return report
         note_followups(state, report, now, integrity=integrity)
+        note_no_answer(state, report, now)
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
         note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)
@@ -853,7 +876,7 @@ class Scheduler:
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
-                    self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
                 if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
@@ -871,7 +894,7 @@ class Scheduler:
                                     (x.detail.lower(), plan.url, name, "event site moved to another host", now, now))
                         if not dry_run:
                             report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                        self._bad(adapter, state, plan, report, codes=codes, now=now)
                         continue
                     if not dry_run:
                         report.ingests.append(self.ingestor.integrity_event(src, f))
@@ -881,14 +904,15 @@ class Scheduler:
                     report.errors += 1
                     if not dry_run:
                         report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                    self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
                     continue
                 if f.error or f.status is None:
                     report.errors += 1
-                    self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f.error or "no_status",), now=now)
                     continue
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
                     report.unchanged += 1
+                    report.good += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
                     continue
                 if f.status != 200:
@@ -900,7 +924,7 @@ class Scheduler:
                         else:  # a follow-up link: counts against the source, as before
                             report.followup_refusals += 1
                             report.followup_status = f.status
-                    self._note(adapter, state, plan, ok=False, codes=(f"http_{f.status}",), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f"http_{f.status}",), now=now)
                     continue
                 if f.changed or dry_run:
                     report.changed += 1
@@ -928,8 +952,9 @@ class Scheduler:
                     # The answer stays unread, so the next visit reads it. The error's own text can quote the page: not logged.
                     self.ingestor.policy_log.write({"event": "read_error", "source": name, "url": plan.log_url or plan.url,
                                                     "error": type(e).__name__, "where": raised_at(e)})
-                    self._note(adapter, state, plan, ok=False, codes=("read_error",), now=now)
+                    self._bad(adapter, state, plan, report, codes=("read_error",), now=now)
                     continue
+                report.good += 1
                 self._note(adapter, state, plan, ok=True, codes=codes_after, now=now)
                 if round_no < MAX_FOLLOWUP_ROUNDS:
                     for fp in parsed.followups:
@@ -979,6 +1004,10 @@ class Scheduler:
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
         return report, collected
+
+    def _bad(self, adapter, state: dict, plan: FetchPlan, report: RunReport, *, codes: tuple, now: float) -> None:
+        report.last_bad = str(codes[0]) if codes else ""
+        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
 
     @staticmethod
     def _note(adapter, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple, now: float) -> None:

@@ -376,3 +376,115 @@ def test_the_command_works_when_the_config_is_broken(home, capsys, monkeypatch):
     (home / "config.yaml").write_text("sources: [unclosed")
     assert main(["health"]) == 0
     assert "health: ok" in capsys.readouterr().out
+
+
+# -- the rules on sources that bring nothing in ------------------------------------------------------------------------
+ROBOTS = {("raw.githubusercontent.com", "/robots.txt"): {"status": 404, "body": ""}}
+
+
+def failing_env(home, answer, days=60):
+    """The conference source on a site that gives ``answer`` to everything, with the daemon's runs for ``days`` days."""
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
+    env = Env(home, {**ROBOTS, ("raw.githubusercontent.com", "*"): answer})
+    for _ in range(days * 4):
+        env.run_once(admitted_only=True)
+        env.clock.advance(6 * H)
+    return env
+
+
+def test_a_source_that_fails_for_a_long_time_is_named_with_what_to_do(home):
+    env = failing_env(home, {"status": 500, "body": ""})
+    env.run_once()
+    h = health.check(home, env.clock.now())
+    assert (h.state, codes(h)) == ("degraded", ["source_failing"]) and h.since < env.clock.now() - 50 * 24 * H
+    assert "confs" in h.why[0].text and "http_500" in h.why[0].text and "ninshubur look NAME" in h.why[0].text
+
+
+def test_one_failed_fetch_raises_no_alarm_however_long_ago(home):
+    env = failing_env(home, {"status": 500, "body": ""}, days=0)
+    env.run_once()
+    assert env.source("confs")["fail_count"] == 1
+    env.conn.execute("UPDATE sources SET next_due_at=?", (env.clock.now() + 40 * 24 * H,))
+    assert health.check(home, env.clock.now() + 30 * 24 * H).state == "ok"
+
+
+def test_three_failed_runs_within_a_day_raise_no_alarm_and_a_good_answer_ends_the_streak(home):
+    env = failing_env(home, {"status": 500, "body": ""}, days=0)
+    for _ in range(3):
+        env.run_once(force=True)
+        env.clock.advance(H)
+    assert health.check(home, env.clock.now()).state == "ok"
+    assert codes(health.check(home, env.clock.now() + 25 * H)) == ["source_failing"]
+    from tests.conftest import SAMPLE_ROUTES
+    good = Env(home, SAMPLE_ROUTES, clock=env.clock)
+    assert good.run_once(force=True)[0].good
+    assert "no_answer" not in json.loads(good.source("confs")["state"])
+    assert health.check(home, env.clock.now()).state == "ok"
+
+
+def test_two_failed_runs_are_enough_when_they_span_a_week(home):
+    env = failing_env(home, {"status": 500, "body": ""}, days=0)
+    env.run_once(force=True)
+    env.run_once(force=True)
+    assert health.check(home, env.clock.now() + 6 * 24 * H, inbox_enabled=False).state == "ok"
+    env.conn.execute("UPDATE sources SET next_due_at=?", (env.clock.now() + 40 * 24 * H,))
+    assert codes(health.check(home, env.clock.now() + 8 * 24 * H)) == ["source_failing"]
+
+
+def test_a_source_that_still_brings_something_is_not_failing(home):
+    """One of its addresses answers 500 for ever: ``fail_count`` grows, and items come in from the others."""
+    from ninshubur.schedule import RunReport, note_no_answer
+    state = {}
+    for n in range(9):
+        note_no_answer(state, RunReport("s", good=1, errors=1, last_bad="http_500"), NOW + n)
+    assert state == {}
+
+
+def test_a_review_forgets_the_streak_of_failed_runs(home):
+    env = failing_env(home, {"status": 500, "body": ""}, days=20)
+    env.ingestor.clear("confs")
+    assert "no_answer" not in json.loads(env.source("confs")["state"])
+
+
+def test_a_quarantined_source_is_named_for_as_long_as_it_is_stopped(home):
+    env = failing_env(home, {"status": 302, "headers": {"Location": "https://evil.example/"}, "body": ""}, days=3)
+    assert env.source("confs")["health"] == "quarantined"
+    h = health.check(home, env.clock.now())
+    assert (h.state, codes(h)) == ("degraded", ["source_stopped"]) and h.since < env.clock.now() - 2 * 24 * H
+    assert "Quarantined: confs" in h.why[0].text and "sources review NAME" in h.why[0].text
+
+
+def test_every_source_past_its_review_is_named_since_the_day_it_lapsed(home):
+    names = ["confs", "second", "third"]
+    write_config(home, {n: DEFAULT_SOURCES["confs"] for n in names})
+    env = Env(home, {})
+    env.clock.advance(200 * 24 * H)
+    assert env.run_once(admitted_only=True) == []
+    now = env.clock.now()
+    h = health.check(home, now)
+    assert codes(h) == ["source_stopped"] and all(n in h.why[0].text for n in names)
+    row = env.source("confs")
+    assert h.since == row["reviewed_at"] + row["review_every_days"] * 24 * H < now
+    assert "reviewed_at" in h.why[0].text and "sources test NAME" in h.why[0].text
+
+
+def test_a_source_that_is_paused_or_was_never_admitted_raises_no_alarm_when_it_is_stopped(home):
+    env = source_env(home)
+    for state in ("quarantined", "review_overdue", "broken"):
+        set_due(env, NOW + H, health=state, enabled=1)
+        assert codes(health.check(home, NOW)) == ["source_stopped"]
+        set_due(env, NOW + H, enabled=0)
+        assert health.check(home, NOW).state == "ok"
+    set_due(env, NOW + H, enabled=1)
+    env.conn.execute("DELETE FROM admissions")
+    env.conn.commit()
+    assert health.check(home, NOW).state == "ok"
+
+
+def test_a_long_list_of_stopped_sources_is_cut_with_the_command_that_shows_the_rest(home):
+    write_config(home, {f"s{n:02}": DEFAULT_SOURCES["confs"] for n in range(25)})
+    env = Env(home, {})
+    env.scheduler.sync_sources()
+    set_due(env, NOW + H, health="quarantined")
+    text = health.check(home, NOW).why[0].text
+    assert "25 sources" in text and "s19 and 5 more (`ninshubur status`" in text and "s20" not in text

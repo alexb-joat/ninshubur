@@ -2,9 +2,13 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Seven rules, each a short code, one plain sentence and a start time:
+Nine rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
+``source_stopped``  an enabled source is quarantined, past its review or broken, so nothing is fetched from it: ``degraded``.
+                    A broken source that ``address_gone`` names is not repeated here.
+``source_failing``  an enabled source gave no good answer in three runs in a row over an awake day or more, or in
+                    two over a week or more (``FAILING_AFTER``): ``degraded``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
@@ -38,6 +42,9 @@ from .policy import Policy, PolicyError
 IDLE_AWAKE_S = 3 * 3600
 UNREAD_AFTER_S = 15 * 60
 OVERDUE_INTERVALS = 2
+FAILING_AFTER = ((3, 86400), (2, 7 * 86400))  # (failed runs in a row, awake seconds since the first): either will do; a
+# source that is asked once a week backs off to a month, so its third failure would come too late
+MAX_NAMED = 20  # sources one line names; `ninshubur status` lists them all
 MAX_WHY = 5
 STATES = ("ok", "degraded", "stopped")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
@@ -71,6 +78,12 @@ def _name(raw: object) -> str:
     return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
 
 
+def _names(names: list[str]) -> str:
+    """Source names in one row, the first ``MAX_NAMED`` of them."""
+    more = f" and {len(names) - MAX_NAMED} more (`ninshubur status` lists them)" if len(names) > MAX_NAMED else ""
+    return ", ".join(names[:MAX_NAMED]) + more
+
+
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = ()) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
     home = Path(home)
@@ -81,7 +94,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
+        for rule in (_source_stopped, _source_failing, _explorer_idle, _sources_overdue, _address_gone, _source_failed,
+                     _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
             try:
@@ -147,7 +161,7 @@ def _stop_rule(home: Path, now: float) -> Reason | None:
     return None
 
 
-# -- rules 2 to 5 ----------------------------------------------------------------------------------------------------
+# -- the other rules ----------------------------------------------------------------------------------------------------
 def _explorer_conn(home: Path) -> sqlite3.Connection | None:
     from .explorer.store import DB_NAME
     try:  # not explorer_home(), which makes the folder: a health check only reads
@@ -229,10 +243,96 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
                                     f"{OVERDUE_INTERVALS} intervals.", float(first["next_due_at"]), "degraded")
 
 
+def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """Enabled, admitted sources the crawler no longer asks at all. One that was never admitted never started, and a fresh
+    install's example sources are such: they raise no alarm."""
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("""SELECT s.name, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at, s.review_every_days
+                                FROM sources s WHERE s.enabled=1 AND s.health IN ('quarantined','review_overdue','broken')
+                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
+                                ORDER BY s.name""").fetchall()
+    finally:
+        conn.close()
+    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "broken": []}
+    since = []
+    for r in found:
+        if r["health"] == "broken" and _gone_line(r["state"], now) is not None:
+            continue
+        kinds[r["health"]].append(_name(r["name"]))
+        if r["health"] == "review_overdue" and r["reviewed_at"] is not None:
+            at = r["reviewed_at"] + (r["review_every_days"] or 0) * 86400
+        else:  # it was stopped by a run, and has had none since
+            at = r["last_run_at"] or r["created_at"]
+        since.append(min(float(at), now))
+    if not since:
+        return None
+    said = []
+    if kinds["quarantined"]:
+        said.append(f"Quarantined: {_names(kinds['quarantined'])}; `ninshubur sources review NAME` shows why, and with "
+                    "--clear it starts again.")
+    if kinds["review_overdue"]:
+        said.append(f"Past the review date: {_names(kinds['review_overdue'])}; re-check the terms, renew reviewed_at in the "
+                    "trust block, then run `ninshubur sources test NAME`.")
+    if kinds["broken"]:
+        said.append(f"Broken: {_names(kinds['broken'])}; `ninshubur sources review NAME` shows why, and with --clear it "
+                    "starts again.")
+    return Reason("source_stopped", f"Nothing is fetched from {len(since)} source{'' if len(since) == 1 else 's'}. "
+                                    f"{' '.join(said)} `ninshubur sources disable NAME` pauses one you don't need.",
+                  min(since), "degraded")
+
+
+def _source_failing(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """Enabled sources that are asked and bring nothing (``schedule.note_no_answer``). One whose last run raised is in
+    ``source_failed``, and one no longer asked is in ``source_stopped`` or ``address_gone``."""
+    from .schedule import FAILED, no_answer  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    hits = []
+    try:
+        for r in conn.execute("SELECT name, state FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY name").fetchall():
+            try:
+                state = json.loads(r["state"] or "{}")
+            except ValueError:
+                continue
+            rec = no_answer(state)
+            if rec is None or FAILED in state:
+                continue
+            awake = heartbeat.awake_s(excused, rec["since"], now)
+            if not any(rec["n"] >= runs and awake >= seconds for runs, seconds in FAILING_AFTER):
+                continue
+            hits.append((float(rec["since"]), f"{_name(r['name'])} ({rec['n']} runs, the last: {_name(rec.get('last') or 'no code')})"))
+    finally:
+        conn.close()
+    if not hits:
+        return None
+    return Reason("source_failing", f"No good answer for a day or longer: {_names([text for _, text in hits])}. `ninshubur look NAME` "
+                                    "asks once and shows what comes back; `ninshubur sources disable NAME` pauses it.",
+                  min(at for at, _ in hits), "degraded")
+
+
+def _gone_line(raw: str | None, now: float) -> tuple[float, str] | None:
+    """(since, text) when a source's state holds an address gone, a streak of refused follow-up links or the floor's mark."""
+    from .schedule import FLOOR, floor_text, followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; lazy, so health stays light
+    try:
+        state = json.loads(raw or "{}")
+        if line := gone_text(state):
+            return min((g["since"] or now) for g in gone_addresses(state)[1]), line
+        if line := followups_text(state):  # the source is broken for it: five runs in a row with a refused follow-up link
+            return float(followups(state)["since"]), line
+        if line := floor_text(state):  # broken by the floor: ``main``'s rule, five runs failing with a 401/403/404/410 in the run
+            return float(state[FLOOR]["since"]), line
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
 def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
     text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
-    from .schedule import FLOOR, floor_text, followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; lazy, so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -240,25 +340,11 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
         found = conn.execute("SELECT name, state FROM sources WHERE enabled=1 ORDER BY name").fetchall()
     finally:
         conn.close()
-    hits = []
-    for r in found:
-        try:
-            state = json.loads(r["state"] or "{}")
-            line = gone_text(state)
-            follow = None if line else followups_text(state)
-            floor = None if line or follow else floor_text(state)
-        except (ValueError, TypeError, AttributeError):
-            continue
-        if line:
-            hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
-        elif follow:  # the source is broken for it: five runs in a row with a refused follow-up link
-            hits.append((float(followups(state)["since"]), _name(r["name"]), follow))
-        elif floor:  # the source is broken by the floor: ``main``'s rule, five runs failing with a 401/403/404/410 in the run
-            hits.append((float(state[FLOOR]["since"]), _name(r["name"]), floor))
+    hits = [(gone[0], _name(r["name"]), gone[1]) for r in found if (gone := _gone_line(r["state"], now)) is not None]
     if not hits:
         return None
-    since, name, line = min(hits)
-    more = f" ({len(hits) - 1} more sources have addresses gone)" if len(hits) > 1 else ""
+    (since, name, line), *rest = sorted(hits)
+    more = f" ({len(rest)} more sources have addresses gone: {_names([n for _, n, _ in rest])})" if rest else ""
     return Reason("address_gone", f"Source {name}: {_plain(line)}{more}", float(since), "degraded")
 
 
@@ -279,13 +365,13 @@ def _source_failed(home: Path, now: float, excused: list[tuple[float, float]]) -
             state = json.loads(r["state"] or "{}")
             text = failed_text(_name(r["name"]), state)
             if text:
-                hits.append((float(state[FAILED]["at"]), text))
+                hits.append((float(state[FAILED]["at"]), text, _name(r["name"])))
         except (ValueError, TypeError, KeyError, AttributeError):
             continue
     if not hits:
         return None
-    since, text = min(hits)
-    more = f" ({len(hits) - 1} more sources failed too)" if len(hits) > 1 else ""
+    (since, text, _), *rest = sorted(hits)
+    more = f" ({len(rest)} more sources failed too: {_names([n for _, _, n in rest])})" if rest else ""
     return Reason("source_failed", text + more, since, "degraded")
 
 
