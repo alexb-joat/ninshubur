@@ -158,3 +158,33 @@ def test_a_company_shows_the_decision_made_last_after_the_clock_was_set_back(con
     clock[0] -= 3600
     fb.dismiss(sid)
     assert decisions_by_company(conn, "p") == {"company:quillfeather.example": "dismissed"}
+
+
+def booked(conn) -> list[tuple]:
+    return [(r["ts"], r["amount"]) for r in rows(conn, "SELECT ts, amount FROM budget_ledger WHERE kind='human_minutes' ORDER BY id")]
+
+
+def test_corrected_minutes_replace_the_ones_booked_on_the_day_they_were_booked(conn):
+    clock = [NOW]
+    fb = Feedback(conn, [], now=lambda: clock[0])
+    sid, other = suggestion(conn), suggestion(conn)
+    fb.done(other, "none", 7)
+    fb.done(sid, "won", 100)
+    clock[0] += 3 * 86400
+    for minutes, want in ((10, 10), (None, 10), (25, 25), (0, 0)):
+        fb.accept(sid)
+        fb.done(sid, "won", minutes)                 # without --minutes, the minutes booked stay
+        assert booked(conn) == [(NOW, 7)] + ([(NOW, want)] if want else [])
+
+
+def test_minutes_an_older_version_booked_twice_are_put_right_by_the_next_correction(conn):
+    clock = [NOW]
+    fb = Feedback(conn, [], now=lambda: clock[0])
+    sid = suggestion(conn)
+    fb.done(sid, "won", 100)
+    conn.execute("INSERT INTO budget_ledger(ts, kind, amount, ref) VALUES (?, 'human_minutes', 10, ?)", (NOW + 60, f"suggestion:{sid}"))
+    clock[0] += 120
+    fb.accept(sid)
+    assert len(booked(conn)) == 2                    # only new minutes change what is booked
+    fb.done(sid, "won", 10)
+    assert booked(conn) == [(NOW, 10)]

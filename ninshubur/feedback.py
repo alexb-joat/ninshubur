@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable
 
 from .analyze.suggest import _hydrate
-from .db import one, transaction
+from .db import ledger_add, one, transaction
 from .sinks.base import dispatch
 
 OUTCOMES = ("won", "lost", "meeting", "reply", "none")
@@ -39,9 +39,18 @@ class Feedback:
         self.conn.execute("UPDATE suggestions SET status=?, updated_at=? WHERE id=?", (status, now, sid))
         self.conn.execute("INSERT INTO feedback(suggestion_id, at, status, reason, outcome, minutes_spent) VALUES (?,?,?,?,?,?)",
                           (sid, now, status, reason, outcome, minutes))
-        if minutes:
-            self.conn.execute("INSERT INTO budget_ledger(ts, kind, amount, ref) VALUES (?,?,?,?)", (now, "human_minutes", minutes, f"suggestion:{sid}"))
+        if minutes is not None:
+            self._book(sid, minutes, now)
         return self._get(sid)
+
+    def _book(self, sid: int, minutes: int, now: float) -> None:
+        """One booking per suggestion: a corrected ``done`` replaces it, on the day the minutes were first booked. A second
+        booking would count both, and the difference booked today would take minutes off a day they were never on."""
+        mine = ("human_minutes", f"suggestion:{sid}")
+        first = one(self.conn, "SELECT MIN(ts) AS ts FROM budget_ledger WHERE kind=? AND ref=?", mine)["ts"]
+        self.conn.execute("DELETE FROM budget_ledger WHERE kind=? AND ref=?", mine)
+        if minutes:
+            ledger_add(self.conn, mine[0], minutes, mine[1], now if first is None else first)
 
     def _calibrate(self, kind: str, col: str) -> None:
         self.conn.execute(f"INSERT INTO calibration(kind, multiplier, {col}, updated_at) VALUES (?, 1.0, 1, ?) "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters

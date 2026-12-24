@@ -370,3 +370,20 @@ def test_a_decision_taken_back_before_the_last_change_of_the_setting_by_a_wrong_
     layers = S.read_layers(desk.home)
     p = learn.propose_one(S.REGISTRY[key], layers, learn.decisions_from(desk.conn), {key: (at, "apply #1")})
     assert p.counts["accepted"] == 0
+
+
+def test_a_corrected_done_counts_its_minutes_once(desk):
+    sids = [desk.suggestion("cfp_submit") for _ in range(5)]
+    for sid in sids[:3]:
+        for minutes in (100, 10):                   # 100 by mistake, then accepted again and corrected
+            desk.fb.accept(sid)
+            desk.fb.done(sid, "won", minutes)
+    p = desk.report()["costs.minutes.cfp_submit"]
+    assert p.status == "too_few" and p.counts == {"done_with_minutes": 3}
+    for sid in sids[3:]:
+        desk.fb.done(sid, "won", 10)
+    desk.fb.accept(sids[0])
+    assert desk.report()["costs.minutes.cfp_submit"].counts == {"done_with_minutes": 4}   # open again: not done now
+    desk.fb.done(sids[0], "lost")                   # only the outcome is corrected: its minutes stay
+    p = desk.report()["costs.minutes.cfp_submit"]
+    assert p.counts == {"done_with_minutes": 5, "median": 10}
