@@ -327,3 +327,22 @@ def test_cli_the_preview_says_which_company_a_board_shows(cli, home):
     conn.close()
     out = cli("forget", "company", "Quillfeather Works", "--dry-run")[1]
     assert "greenhouse qfw (shows Quillfeather Works Inc), greenhouse quillfeather-works (shows no company)" in out
+
+
+def test_backups_that_show_the_name_are_listed_and_left_alone(cli, home):
+    kept = []
+    for folder in ("orders", "profiles", "recipes"):
+        (home / "backups" / folder).mkdir(parents=True)
+        kept.append(home / "backups" / folder / "2.yaml")
+        kept[-1].write_text("title: Jobs at Quillfeather Works\n", encoding="utf-8")
+    (home / "backups" / "orders" / "3.yaml").write_text("title: Jobs elsewhere\n", encoding="utf-8")
+    code, out = cli("forget", "company", "Quillfeather Works", "--yes")
+    assert code == 0 and all(str(p) in out for p in kept) and "3.yaml" not in out
+    assert all("Quillfeather" in p.read_text(encoding="utf-8") for p in kept)
+
+
+def test_a_long_list_of_files_says_how_many_are_not_shown(cli, home):
+    (home / "backups" / "orders").mkdir(parents=True)
+    for i in range(23):
+        (home / "backups" / "orders" / f"{i}.yaml").write_text("title: Quillfeather Works\n", encoding="utf-8")
+    assert "... and 3 more" in cli("forget", "company", "Quillfeather Works", "--dry-run")[1]

@@ -118,12 +118,12 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   someone else: forget it by the name shown. The list does not catch nicknames, another Latin spelling of the same
   name (Sergey, Sergei) or the same name in another alphabet, and the command shows at most 20 of its names.
   **Limits:** your own files (exported digests, CSVs, label sheets,
-  config and profiles) are listed, not changed; crawled text that mentions a person's name (a
+  config and profiles, and the older versions under `backups/`) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited. The count finds the name as written; other capitals of letters
   outside A to Z, other spacing and other order are not counted. The rows of your orders are crawled text too:
   `forget person` leaves them, and their older values, in the order's results. People who name a forgotten company as their
-  employer keep their records until you forget them by name. **The explorer's folder is not searched**, and
-  nor are the log files.
+  employer keep their records until you forget them by name. The explorer's hand-off files are counted, not
+  changed; the logs and the database's fetch history keep the addresses that were fetched, which can hold a company's name.
 - **Saved evaluation pages.** One command keeps whole pages on disk: `ninshubur gold build` fetches the page of
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of

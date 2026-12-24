@@ -1552,6 +1552,7 @@ forget person 'Marie Curie' would remove:
   person record: Marie Curie (Head of Research, Radium Labs, speaker), from event-sites
   3 link(s) between those records and crawled pages
   the name goes on the forgotten list as a salted hash, so a later crawl does not store it again (a namesake is not stored either)
+not changed: logs and backups may still hold the name. The logs (logs/, explorer/logs/) and the database's fetch history keep the addresses that were fetched, and copies you made of the data folder are not looked at
 dry run: nothing changed
 ```
 
@@ -1575,11 +1576,14 @@ address. A board that shows a forgotten person's name in the company's place los
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
-  `feeds/`, `config.yaml`, `profiles.yaml`, orders, recipes): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled
+  `feeds/`, `config.yaml`, `profiles.yaml`, orders, recipes, and the older versions of those under `backups/`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled
   texts that mention the name and people who name a forgotten company as their employer; those stay.
 - **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
-  the preview counts them. The logs under `logs/` and `explorer/logs/` keep the addresses that were fetched, and
-  an address can hold a company's name. `forget` changes neither.
+  the preview counts them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
+  addresses that were fetched, and an address can hold a company's name. `forget` changes none of them and says so
+  each time. It does not look at copies you made of the data folder.
+- **While a crawl runs.** A crawl that checks the list just before `forget` finishes can still store one record
+  just after. If one was running, run the same `forget` again.
 - **While it asks.** What a crawl stores about the name before you answer is deleted too, so "erased" can
   count more than the preview did.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved

@@ -930,9 +930,13 @@ def cmd_forget(args, app: App) -> int:
         print(f"not changed: {len(handed)} explorer hand-off file(s) that show the name, in {handed[0].parent}; the explorer deletes "
               "each once 14 newer ones exist, and its postings in them are not stored again")
     if files := [p for p in files if p not in samples and p not in handed]:
-        print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
+        print("not changed: your own files that show the name (exports, config, backups); edit, delete or re-export them yourself:")
         for p in files[:20]:
             print(f"  {p}")
+        if len(files) > 20:
+            print(f"  ... and {len(files) - 20} more")
+    print("not changed: logs and backups may still hold the name. The logs (logs/, explorer/logs/) and the database's fetch history "
+          "keep the addresses that were fetched, and copies you made of the data folder are not looked at")
     if t.etype == "company" and t.sources:
         print(f"note: {', '.join(t.sources)} will still be fetched; postings of this company are skipped at storage. "
               "If a source reads only this company's board, take the board out of config.yaml "

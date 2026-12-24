@@ -901,7 +901,7 @@ def _unescaped(text: str) -> str:
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
     match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
-    (config, profiles, aliases), orders and recipes, the explorer's hand-off files and the files under ``gold/`` (a gold sample
+    (config, profiles, aliases), orders and recipes, the ``backups/`` Ninshubur keeps of those, the explorer's hand-off files and the files under ``gold/`` (a gold sample
     among them). They are listed, not changed."""
     from .gold.pages import slug_re
     rx, slug = _Written(names), slug_re(list(names))
@@ -912,7 +912,7 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     gold = home / "gold"       # what a gold run derived from saved pages (pairs, sheets, disagreements); the pages themselves are deleted
     derived = sorted(p for p in gold.rglob("*") if "pages" not in p.relative_to(gold).parts and not p.is_symlink()) \
         if gold.is_dir() and not gold.is_symlink() else []
-    written = [p for pattern in ("orders/**/*", "recipes/**/*", "explorer/out/*.jsonl") for p in sorted(home.glob(pattern))]
+    written = [p for pattern in ("orders/**/*", "recipes/**/*", "explorer/out/*.jsonl", "backups/**/*") for p in sorted(home.glob(pattern))]
     for p in sorted(home.glob("*.y*ml")) + written + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
             if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and (
