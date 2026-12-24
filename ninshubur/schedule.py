@@ -517,6 +517,7 @@ class Scheduler:
         self.adapters: dict[str, Adapter] = {}
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.machine = clockwatch.machine
         self.watch_clock = True  # the demo's daemon turns it off: its data is invented
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
@@ -1148,7 +1149,7 @@ class Scheduler:
         suggestions go by the time it believes; right after a long gap the tick ends (``ClockWait``)."""
         if not self.watch_clock:
             return
-        state, said = clockwatch.look(self.conn, self.now(), tick)
+        state, said = clockwatch.look(self.conn, self.now(), tick, self.machine())
         self.ingestor.known_time = state.known
         if said:
             self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days": round(state.jump / 86400, 1)} if state.hold else {})})
@@ -1158,7 +1159,8 @@ class Scheduler:
     def retention_sweep(self) -> dict | None:
         """Policy ``retention``, enforced once per ``sweep_every_s`` (an hour): see erase.sweep. None when not due."""
         from .erase import sweep_if_due
-        return sweep_if_due(self.conn, self.policy, self.ingestor.age_now(), self.ingestor.policy_log, self.home)
+        return sweep_if_due(self.conn, self.policy, self.ingestor.age_now(), self.ingestor.policy_log, self.home,
+                            at=self.now())
 
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""

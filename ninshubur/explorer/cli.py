@@ -372,7 +372,7 @@ def cmd_run(args, app) -> int:
                                     only_listed_orders=True, order_pages_left=live.left))
         for x in rep.lines:
             print(run_line(x))
-        clock, _ = clockwatch.look(conn, app.now(), heartbeat.EXPLORER_PERIOD_S)
+        clock, _ = clockwatch.look(conn, app.now(), heartbeat.EXPLORER_PERIOD_S, clockwatch.machine())
         for said in reach_orders.settle(app.home, app.now(), gate.frontier.log, age_now=min(clock.known, app.now())):
             print(said)
         print(f"{len(rep.lines)} pages, {rep.probes} probes, {len(rep.records)} records"

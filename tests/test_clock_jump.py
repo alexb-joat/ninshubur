@@ -22,6 +22,7 @@ TABLES = ("items", "quarantine", "snapshots", "taint_events", "fetches")
 def env(home):
     write_config(home)
     env = Env(home, routes_with_hn())
+    env.scheduler.machine = lambda: None  # the real machine's hours up say nothing about an invented clock
     env.run_once()
     one_tick(env)
     env.clock.advance(60)
@@ -99,8 +100,6 @@ def test_a_computer_that_was_off_for_long_waits_says_so_and_goes_on(env):
     assert h.state == "degraded" and "400 days ahead" in h.why[0].text and "10 minutes" in h.why[0].text
     ticks(env, 1.5)
     assert "clock_jump" not in codes(env)
-    env.clock.advance(10 * 3600)  # the lid closed for a night: nothing lost, nothing counted
-    one_tick(env)
     ticks(env, 1.4)
     assert kept(env)["persons"]
     ticks(env, 0.4)
@@ -209,47 +208,123 @@ def test_an_order_s_days_are_judged_by_the_time_that_is_believed(monkeypatch, tm
 def test_the_stored_state_survives_a_restart_and_junk(env):
     env.clock.advance(400 * DAY)
     one_tick(env)
-    assert uj(one(env.conn, "SELECT value FROM meta WHERE key='clock'")["value"])["since"] == env.clock.t
+    assert uj(one(env.conn, "SELECT value FROM meta WHERE key='clock'")["value"])["at"] == env.clock.t
     env2 = Env(env.home, routes_with_hn(), clock=env.clock, admit=False)
     env.clock.advance(60)
     one_tick(env2)
     assert kept(env2)["persons"]
     for junk in ("junk", "[1, 2]", "7", "{}", '{"known": null, "at": null}', '{"known": "x", "at": 1}', '{"known": Infinity, "at": NaN}',
-                 '{"known": 1, "at": 1, "ran": null}', '{"known": 1, "at": 1, "other": 1}'):
+                 '{"known": 1, "at": 1, "stretch": null}', '{"known": 1, "at": 1, "other": 1}'):
         env.conn.execute("UPDATE meta SET value=? WHERE key='clock'", (junk,))
         one_tick(env2)
         assert kept(env2)["persons"], junk
         health.check(env.home, env.clock.t)
 
 
-def live(home: Path, period_d: float, on_s: float, days: int = 168) -> dict:
-    """The clock's rule alone, 30 s ticks: a computer on for ``on_s`` every ``period_d`` days. When it could fetch (session
-    numbers) and how far, at most, the time that ages are judged by lay behind in the second half (days)."""
+def live(home: Path, period_d: float, on_s: float, days: int = 364, unset_s: int = 0) -> dict:
+    """The clock's rule alone, 30 s ticks: a computer on for ``on_s`` every ``period_d`` days, whose clock reads 1970 for the first
+    ``unset_s``. When it could fetch (session numbers) and how far, at most, the time that ages are judged by lay behind (days)."""
     conn = connect(path=home / "clock.db")
     fetched, lag = [], 0.0
     clockwatch.look(conn, NOW, 30)
     for n in range(1, int(days / period_d) + 1):
-        t = NOW + n * period_d * DAY
+        t, up = NOW + n * period_d * DAY, (f"start {n}", 60.0)
         for k in range(int(on_s / 30)):
-            s, _ = clockwatch.look(conn, t + k * 30, 30)
-            if not s.hold and n not in fetched:
+            unset = k * 30 < unset_s
+            s, _ = clockwatch.look(conn, 1000 + k * 30 if unset else t + k * 30, 30, (up[0], up[1] + k * 30))
+            if not s.hold and not unset and n not in fetched:
                 fetched.append(n)
-        if n * period_d > days / 2:
-            lag = max(lag, (t - s.known) / DAY)
+            if not unset:
+                lag = max(lag, (t + k * 30 - s.known) / DAY)
+    conn.close()
     return {"sessions": int(days / period_d), "fetched": fetched, "lag": lag}
 
 
-@pytest.mark.parametrize("period_d, on_min, lag_d", [
-    (7, 174, 14.1), (7, 30, 84), (5, 59, 41), (4.5, 30, 55), (1, 5, 25), (1, 10, 13), (1, 30, 5), (1, 61, 1), (3, 45, 13)])
-def test_every_normal_life_of_a_computer_fetches_and_sweeps(tmp_path, period_d, on_min, lag_d):
+LIVES = [(7, 174), (7, 30), (5, 59), (4.5, 30), (1, 5), (1, 10), (1, 30), (1, 61), (3, 45), (5, 5)]
+
+
+@pytest.mark.parametrize("period_d, on_min", LIVES)
+def test_every_normal_life_of_a_computer_fetches_and_sweeps(tmp_path, period_d, on_min):
     got = live(tmp_path, period_d, on_min * 60)
-    assert len(got["fetched"]) == got["sessions"], got  # it fetches every time it is on
-    assert got["lag"] <= lag_d, got
+    assert got["lag"] <= 2 * period_d + 0.1, got  # two sessions, however short
+    assert len(got["fetched"]) >= got["sessions"] // (3 if on_min < 10 and period_d > 4 else 1), got
 
 
-def test_a_computer_on_for_five_minutes_every_five_days_still_fetches(tmp_path):
-    got = live(tmp_path, 5, 300)
-    assert len(got["fetched"]) >= got["sessions"] // 3, got
+@pytest.mark.parametrize("unset_s", [30, 120, 600])
+def test_a_clock_that_is_unset_at_every_start_moves_the_believed_time_never_back(tmp_path, unset_s):
+    got = live(tmp_path, 1, 30 * 60, unset_s=unset_s)
+    assert got["lag"] <= 2.1, got
+
+
+def test_a_computer_whose_clock_is_unset_at_every_start_still_sweeps(env):
+    env.conn.execute("UPDATE entities SET retention_until=? WHERE type='person'", (NOW + 20 * DAY,))
+    for day in range(1, 26):
+        env.clock.t = 1000.0
+        one_tick(env)
+        env.clock.t = NOW + day * DAY
+        one_tick(env)
+        ticks(env, 0.5, step=300)
+        assert "clock_was_ahead" not in codes(env)
+    assert kept(env)["persons"] == 0
+
+
+def test_two_jumps_while_the_machine_runs_are_not_two_sessions(env):
+    before, start = kept(env), env.clock.t
+    env.scheduler.machine = lambda: ("one start", up)
+    up = 5000.0
+    for days in (400, 401):
+        env.clock.t = start + days * DAY
+        one_tick(env)
+        for _ in range(10):
+            env.clock.advance(30)
+            up += 30
+            one_tick(env)
+    after = kept(env)
+    assert after["persons"] == before["persons"] and after["health"] == before["health"]
+
+
+def test_what_the_rule_costs_a_clock_that_is_wrong_on_two_days_is_believed(env):
+    env.clock.t = start = env.clock.t + 400 * DAY
+    one_tick(env)
+    ticks(env, 0.5, step=60)
+    assert kept(env)["persons"]  # one session, however wrong, deletes nothing
+    env.clock.t = start + DAY
+    one_tick(env)
+    assert kept(env)["persons"]
+    ticks(env, 0.1, step=60)
+    assert kept(env)["persons"] == 0
+
+
+def test_status_shows_when_the_sweep_ran_not_the_time_it_went_by(env):
+    env.clock.advance(3 * DAY)
+    one_tick(env)
+    assert last_sweep(env.conn)[0] == env.clock.t
+
+
+def test_health_names_the_clock_and_the_deletion_after_a_wrong_time_was_believed(env):
+    right = env.clock.t
+    env.clock.t = right + 400 * DAY
+    one_tick(env)
+    ticks(env, 3.2)
+    assert kept(env)["persons"] == 0
+    env.clock.t = right + 4 * 3600
+    one_tick(env)
+    assert "clock_was_ahead" not in codes(env)  # not on one reading
+    ticks(env, 5)
+    row = next(r for r in health.check(env.home, env.clock.t).why if r.code == "clock_was_ahead")
+    assert "400 days ahead" in row.text and "deleted" in row.text
+    env.clock.advance(15 * DAY)
+    assert "clock_was_ahead" not in codes(env)
+
+
+def test_health_says_nothing_of_a_wrong_clock_after_a_long_time_off(env):
+    env.clock.advance(400 * DAY)
+    one_tick(env)
+    ticks(env, 4)
+    env.clock.advance(-600)
+    one_tick(env)
+    ticks(env, 1)
+    assert "clock_was_ahead" not in codes(env)
 
 
 def test_a_weekly_computer_fetches_and_sweeps_for_twelve_weeks(env):

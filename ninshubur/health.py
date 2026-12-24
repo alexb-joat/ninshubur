@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Eleven rules, each a short code, one plain sentence and a start time:
+Twelve rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
@@ -10,6 +10,8 @@ Eleven rules, each a short code, one plain sentence and a start time:
                     disk can leave no word of it.
 ``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
                     minutes (``clockwatch``): ``degraded``.
+``clock_was_ahead`` the clock came back from a time days ahead by which a sweep had already deleted; for two weeks:
+                    ``degraded``.
 ``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
                     tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
@@ -66,6 +68,7 @@ MAX_NAMED = 20  # sources one line names; `ninshubur status` lists them all
 MAX_WHY = 5
 STATES = ("ok", "degraded", "stopped")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
+CLOCK_SAID_S = 14 * 86400.0  # how long `clock_was_ahead` is said
 
 
 @dataclass(frozen=True)
@@ -114,7 +117,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_cannot_store, _clock_jump, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
+        for rule in (_cannot_store, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
@@ -253,6 +256,24 @@ def _clock_jump(home: Path, now: float, excused: list[tuple[float, float]]) -> R
                                 "long, or this computer's clock is wrong, so it fetches nothing yet. It goes on by itself after "
                                 f"{clockwatch.FETCH_WAIT_S / 60:.0f} minutes of running (about {max(s.hold / 60, 1):.0f} left). If today's date is "
                                 "wrong here, set the clock right. `ninshubur run` fetches at once.", s.jumped_at, "degraded")
+
+
+def _clock_was_ahead(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """What a wrong clock cost, once it is right again: the daemon believed it, and a sweep went by it."""
+    from . import clockwatch
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        s = clockwatch.load(conn)
+    finally:
+        conn.close()
+    if s is None or not s.ahead or s.at - s.back_at < clockwatch.SETTLE_S or not 0 <= now - s.back_at < CLOCK_SAID_S:
+        return None
+    return Reason("clock_was_ahead", f"This computer's clock was {(s.ahead - s.back_at) / 86400:.0f} days ahead for a while, and the daemon went by "
+                                     "it: person records, held items and saved pages that were too old by that date are deleted (counts in "
+                                     "logs/policy.jsonl), and a source whose review had ended by it is stopped until you review it "
+                                     "(`ninshubur sources review NAME`).", s.back_at, "degraded")
 
 
 def _source_rows(home: Path) -> int:
