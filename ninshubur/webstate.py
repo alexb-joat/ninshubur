@@ -17,6 +17,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import sqlite3
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from .settings import LEARNABLE, REGISTRY, history, read_audit, read_layers
 REASON_LIMIT = 300
 #: How long after its last tick the daemon still counts as running: two ticks, and never less than 90 s.
 ALIVE_TICKS = 2
+TIMER_WAIT_S = 600.0  # RandomizedDelaySec= of the explorer's timer (deploy/linux/install-explorer.sh), which fires OnCalendar=hourly
 ALIVE_MIN_S = 90.0
 LOCK_REASON = "changes what is fetched, stored, sent or admitted: edit config.yaml by hand (docs/settings.md)"
 
@@ -407,9 +409,13 @@ def _rows_of(conn, sql: str, params: tuple = ()) -> list[tuple]:
 
 
 def next_run(home: Path, now: float) -> dict | None:
-    """When the explorer's timer is due next: its last beat plus its hourly period (an estimate: it does not run while the machine
-    sleeps or fetching is stopped). None when no explorer beat is kept."""
+    """When the explorer's timer is due next: the full hour after its last run began, and once that is more than the timer's
+    random wait ago, the next full hour (an estimate: it does not run while the machine sleeps, and may start up to
+    ``TIMER_WAIT_S`` late). None when no explorer beat is kept, and while a STOP file stops the explorer or all fetching."""
     from . import heartbeat
+    from .explorer import killswitch
+    if control.read_stop(home) is not None or killswitch.read_stop(home) is not None:
+        return None
     try:
         beats = [b for b in heartbeat.read(home, now - 2 * 86400, now) if b["who"] == "explorer"]
     except OSError:
@@ -417,7 +423,13 @@ def next_run(home: Path, now: float) -> dict | None:
     if not beats:
         return None
     last = float(beats[-1]["at"])
-    return {"at": max(last + heartbeat.EXPLORER_PERIOD_S, now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
+    began = beats[-1].get("began")
+    hour, zone = heartbeat.EXPLORER_PERIOD_S, time.localtime(now).tm_gmtoff  # the timer's hours are the machine's own
+
+    def after(t: float) -> float:
+        return ((t + zone) // hour + 1) * hour - zone
+    at = after(float(began) if type(began) in (int, float) else last)
+    return {"at": max(at, now) if now <= at + TIMER_WAIT_S else after(now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
 
 
 def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_DAYS) -> dict:

@@ -361,3 +361,36 @@ def test_a_beat_without_a_start_beside_one_with_it_is_measured_from_end_to_end(h
     heartbeat.explorer_beat(home, now=MID + 100 * 60, due=True, worked=True, began=MID + 61 * 60)
     heartbeat.explorer_beat(home, now=MID + 160 * 60, due=True, worked=True)
     assert uptime.read(home, MID + 170 * 60, 1).streams["explorer"].lost == 0
+
+
+# -- finding 12: when the explorer looks next ---------------------------------------------------------------------------------------
+@pytest.fixture
+def utc(monkeypatch):
+    import time
+    monkeypatch.setenv("TZ", "UTC")
+    if hasattr(time, "tzset"):
+        time.tzset()
+    yield
+    monkeypatch.undo()
+    if hasattr(time, "tzset"):
+        time.tzset()
+
+
+def test_the_next_look_is_the_timers_next_full_hour(home, utc):
+    from ninshubur import webstate
+    heartbeat.explorer_beat(home, now=MID + 10 * H + 23 * 60, due=True, worked=True, began=MID + 10 * H + 180)
+    assert webstate.next_run(home, MID + 10.5 * H)["at"] == MID + 11 * H
+    late = MID + 11 * H + 5 * 60                          # the timer waits up to ten minutes past the hour
+    assert webstate.next_run(home, late)["at"] == late
+    assert webstate.next_run(home, MID + 11 * H + 11 * 60)["at"] == MID + 12 * H
+    heartbeat.explorer_beat(home, now=late, due=True, worked=True, began=late - 60)
+    assert webstate.next_run(home, late + 60)["at"] == MID + 12 * H
+
+
+@pytest.mark.parametrize("stop", ["STOP", "explorer/STOP"])
+def test_there_is_no_next_look_while_fetching_is_stopped(home, stop):
+    from ninshubur import webstate
+    heartbeat.explorer_beat(home, now=MID, due=True, worked=True)
+    assert webstate.next_run(home, MID + 60) is not None
+    (home / stop).write_text("{}")
+    assert webstate.next_run(home, MID + 60) is None
