@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""What a visitor sees before scrolling README.md: the one-line pitch, the measured result in the case study's own numbers,
-the Crawler screen's picture (light and dark, from the demo data home), and three offline lines that really run. Nothing
-in it may promise what the changelog does not list."""
+"""What a visitor sees before scrolling README.md: the one-line pitch, the one command that starts the demo, its
+recording, and one line with the measured result. The full measurement, the Crawler screen's picture and three offline
+lines that really run sit further down. Nothing on the first screen may promise what the changelog does not list."""
 from __future__ import annotations
 
 import os
@@ -26,15 +26,20 @@ def visible(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.S)
 
 
-def measured() -> str:
-    m = re.search(r"^\*\*Measured: not yet as a filter\.\*\* .+$", FIRST, re.M)
-    assert m, "the first screen needs the measured result, led by the case study's short answer"
+def section(heading: str) -> str:
+    start = README.index(f"\n## {heading}\n") + 1
+    return README[start:README.index("\n## ", start)]
+
+
+def measured(text: str, lead: str) -> str:
+    m = re.search(rf"^\*\*{re.escape(lead)}\*\* .+$", text, re.M)
+    assert m, f"no paragraph starts with {lead!r}"
     return m.group(0)
 
 
 def try_block() -> list[str]:
-    m = re.search(r"\*\*Try the CLI offline\*\*.*?```bash\n(.*?)```", FIRST, re.S)
-    assert m, "the first screen needs the offline CLI block"
+    m = re.search(r"\*\*Try the CLI offline\*\*.*?```bash\n(.*?)```", section("Quick start"), re.S)
+    assert m, "the quick start needs the offline CLI block"
     return [x for x in m.group(1).splitlines() if x.strip()]
 
 
@@ -53,22 +58,35 @@ def test_the_readme_names_the_one_command_that_keeps_pages():
     assert "raw pages never stored," not in README and "Raw bodies never touch disk" not in README
 
 
+def test_the_first_screen_goes_pitch_command_recording_result():
+    """People try what runs at once and leave over a long README, so nothing long stands before the command; the weak
+    result stays on the first screen, in one short line."""
+    order = [FIRST.index(x) for x in ("**A general, policy-first crawler", "pipx run ninshubur demo",
+                                      "docs/img/look-now-light.gif", "**Measured: not yet as a filter.**")]
+    assert order == sorted(order)
+    assert FIRST.count("```bash") == 1 and FIRST.count("<picture>") == 2, "the banner and the recording, one command"
+    line = measured(FIRST, "Measured: not yet as a filter.")
+    assert len(line) < 300 and "not shown better" in line and "always says \"no\"" in line, line
+
+
 def test_every_number_in_the_measured_result_is_the_case_studys_own():
-    line = measured()
-    numbers = re.findall(r"[-+$]?\d+(?:\.\d+)?", line.replace("Opus 5.5", ""))
-    assert numbers, line
-    for n in numbers:
-        assert n in SUMMARY, f"{n} is not in docs/case-study.md's summary"
+    short = measured(FIRST, "Measured: not yet as a filter.")
+    line = measured(section("Status"), "The model step, measured: not yet as a filter.")
+    for text in (short, line):
+        numbers = re.findall(r"[-+$]?\d+(?:\.\d+)?", text.replace("Opus 5.5", ""))
+        assert numbers, text
+        for n in numbers:
+            assert n in SUMMARY, f"{n} is not in docs/case-study.md's summary"
+        assert "](docs/case-study.md)" in text
     for words in ("not shown better", "pre-registered prompt", "per company assessed at list price", "always says \"no\""):
         assert words in line and words in SUMMARY, words
     assert "Short answer: not yet as a filter." in CASE
-    assert "](docs/case-study.md)" in line
 
 
-def test_the_crawler_screen_picture_is_on_the_first_screen_in_both_themes_and_says_where_it_came_from():
+def test_the_crawler_screen_picture_is_in_the_page_section_in_both_themes_and_says_where_it_came_from():
     m = re.search(r'<picture>\s*<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">\s*'
-                  r'<img alt="([^"]+)" src="([^"]+)"[^>]*>\s*</picture>\s*<sub>(.+?)</sub>', FIRST, re.S)
-    assert m, "the first screen needs the Crawler screen picture, a dark source and a caption"
+                  r'<img alt="([^"]+)" src="([^"]+)"[^>]*>\s*</picture>\s*<sub>(.+?)</sub>', section("The page"), re.S)
+    assert m, "the page's section needs the Crawler screen picture, a dark source and a caption"
     dark, alt, light, caption = m.groups()
     assert (dark, light) == ("docs/img/crawler-screen-dark.png", "docs/img/crawler-screen-light.png")
     assert alt.startswith("The Crawler screen after a Look now") and len(alt) > 150, "the alt text says what the picture shows"
