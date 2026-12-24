@@ -37,17 +37,21 @@ def held(path: Path, busy: type[Exception], *, renew_s: float | None = None) -> 
             fd = _create(path)
         except FileExistsError:
             raise busy(str(path)) from None
-    mine = os.fstat(fd)
-    # Kept open while held: an inode in use is never given to another file, so the lock of a later writer can't pass for this
-    # one. Windows can't remove an open file, so there it is closed at once and the file's number alone tells the two apart.
-    keep = os.dup(fd) if os.name != "nt" else None
+    # The file stays open while held: an inode in use is never given to another file, so the lock of a later writer can't pass for
+    # this one. Windows can't remove an open file, so there it is closed before the block runs, and _still looks at the pid too.
+    windows, mine = os.name == "nt", None
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        try:
+            if not windows:
+                mine = os.fstat(fd)
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
-            f.write(f"pid {os.getpid()}\n")
-        if keep is None:
-            mine = os.stat(path)
+            os.write(fd, _text())
+            if windows:  # asked while open, when nobody can move the file away: the path is surely this one
+                mine = os.stat(path)
+        finally:
+            if windows:
+                os.close(fd)
         done = threading.Event()
         renewer = threading.Thread(target=_renew, args=(path, mine, renew_s, done), name=f"renew {path.name}", daemon=True) \
             if renew_s else None
@@ -60,17 +64,24 @@ def held(path: Path, busy: type[Exception], *, renew_s: float | None = None) -> 
             if renewer:  # stopped before the unlink, so it never touches a lock someone takes after us
                 renewer.join()
     finally:
-        if _still(path, mine):
-            path.unlink(missing_ok=True)
-        if keep is not None:
-            os.close(keep)
+        try:
+            if mine is None or _still(path, mine):  # None: it failed a moment after the file was made, so the file is ours
+                path.unlink(missing_ok=True)
+        finally:
+            if not windows:
+                os.close(fd)
+
+
+def _text() -> bytes:
+    return f"pid {os.getpid()}\n".encode()
 
 
 def _still(path: Path, mine: os.stat_result) -> bool:
     """Whether the lock file at ``path`` is the one this writer made, and not that of a writer that took over. Between this look and
-    the unlink a take-over still fits in, but only of a lock that is stale at that very moment."""
+    the unlink a take-over still fits in, but only of a lock that is stale at that very moment. On Windows the file number may
+    be 0 or used again (FAT), so there the file must also name this process; in doubt the lock stays, until its age frees it."""
     try:
-        return os.path.samestat(os.stat(path), mine)
+        return os.path.samestat(os.stat(path), mine) and (os.name != "nt" or path.read_bytes().strip() == _text().strip())
     except OSError:
         return False
 

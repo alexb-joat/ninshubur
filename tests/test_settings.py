@@ -600,4 +600,5 @@ def test_a_config_that_still_has_retention_months_loads_and_the_list_shows_no_su
     write_config(home, sources={}, extra={"retention_months": 6})
     cfg = load_config(home)
     assert not cfg.warnings
-    assert cli("settings", "list", "--all")[0] == 0
+    code, out = cli("settings", "list", "--all")[:2]
+    assert code == 0 and "retention_months" in out   # the user's own line is shown, as the changelog says
