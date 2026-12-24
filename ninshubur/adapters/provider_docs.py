@@ -124,7 +124,7 @@ def _money(cell: str) -> float | None:
 
 # A count of tokens as a page writes it: at most 15 digits and commas, never read from the middle of a longer number. Without
 # the cap int() and float() raise on a number of thousands of digits; without the look back each digit starts a new try.
-_COUNT = r"(?<![\d,.])(\d[\d,]{0,14})(?![\d,])"
+_COUNT = r"(?<![\d,.])(\d[\d,]{0,14})(?!,*\d)"
 _TOKENS = re.compile(_COUNT + r"(\.\d{1,9})?(?!\.?\d)\s*([KkMm])?\b")
 
 

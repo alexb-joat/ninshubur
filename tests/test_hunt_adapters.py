@@ -211,7 +211,7 @@ def test_a_long_run_of_digits_in_an_overview_cell_is_read_at_once(cell):
 
 @pytest.mark.parametrize("cell, n", [
     ("1M tokens", 1_000_000), ("200K", 200_000), ("1.5M", 1_500_000), ("200,000 tokens", 200_000), ("~64 k", 64_000), ("100,000,000", 100_000_000),
-    ("up to 1,000,000, in beta", 1_000_000), ("none", None), ("", None), ("9" * 5_000 + " or 200K", 200_000)])
+    ("up to 1,000,000, in beta", 1_000_000), ("128,000,", 128_000), ("64,000, ", 64_000), ("none", None), ("", None), ("9" * 5_000 + " or 200K", 200_000)])
 def test_an_ordinary_number_of_tokens_is_read_as_before(cell, n):
     assert _tokens(cell) == n
 
