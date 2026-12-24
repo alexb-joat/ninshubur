@@ -74,27 +74,42 @@ _NAME_PARTS = frozenset({"first", "given", "last", "middle", "family", "maiden",
 _PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "actor", "attendee", "composer", "contributor", "director", "editor",
                            "translator", "illustrator", "photographer", "trainer", "handler", "adopter", "foster", "fosterer", "carer", "curator",
                            "staff"})
-_DIALLED = re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
-_NUMERIC_DATE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}")
+# How a number is dialled. Days, sizes and book numbers are taken out of the value first (``_undialled``).
+_DAY = r"(?:[0-3]?\d([./-])[0-3]?\d\{0}(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d([./-])[01]?\d\{1}[0-3]?\d)"
+_DAYS = re.compile(rf"(?<!\d)(?<!\d[./-]){_DAY.format(1, 2)}(?:\s?[-–/]\s?{_DAY.format(3, 4)})?(?!\d)(?![./-]\d)")
+_SHORT_DAY = re.compile(r"(?<!\d)(?<!\d[./\s-])[0-3]?\d([./-])[0-3]?\d\1\d\d(?!\d)(?![./\s-]\d)")   # 06.12.34, but not 06.12.34.56.78
+_SIZES = re.compile(r"(?<![\d+(])(?<!\d[\s./-])[1-9]\d{0,4}(?:[.,]\d+)?(?:\s?[\sx×*/–-]\s?[1-9]\d{0,4}(?:[.,]\d+)?){1,3}\s?(?:mm|cm|kg|km|inch(?:es)?)\b", re.I)
+_NUMBER = re.compile(r"(?<![\w$€£+.,-])(?:\+\s?)?\(?\d[\d\s().-]{6,22}\d(?![\w%])")
+_DIALLED = re.compile(r"(?:(?<!\w)|(?<=tel)|(?<=mob)|(?<=call))(?<!\d[.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)", re.I)   # a national number: 0777 123456
+_BARE = re.compile(r"(?<![\w/=#.,$€£-])(?:\d{10,11}|\d{3}[ -]\d{7})(?![\w%/-]|[.,]\d|\s?(?:bytes?|[kmgt]?b|rows?|records?|views?|years?)\b)", re.I)
+_RING = re.compile(r"\b(?:tel|telefon|phone|call|ring|mob|mobile|whatsapp|sms|anrufen|тел)\b\D{0,20}\d[\d\s()./-]{4,}\d", re.I)
+_A_CODE = re.compile(r"\b(?:no|nr|number|id|ref|reference|sku|code|item|lot|model|serial|catalogue|catalog|stock|part|artikel\w*|réf)\b", re.I)
 _EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
 # Its digits stand in groups as a phone number's do. A whole word only: "Clean" and "Jean" have "ean" in them.
-_ISBN = re.compile(r"(?<![^\W\d_])(?:isbn|issn|ean|gtin|barcode)s?(?![^\W\d_])", re.I)
+_ISBN = re.compile(r"(?<![^\W\d_])(?:[ep]?is[bs]n|ean|eancode|gtin|upc|barcode|barcodenummer|strichcode)s?(?![^\W\d_])", re.I)
+_ITS_NUMBER = re.compile(r"(?<![\w+])\d[\d -]{6,20}[\dXx](?!\w)")
 # A street is told by a house number beside a street word, in any field. The words are the common ones of a few languages, so some get through.
-_NOT_A_ROAD = r"(?!(?:off|on|for|by|the|per|and|miles?|km|days?|weeks?|months?|hours?|years?)\b)"
+_NOT_A_ROAD = r"(?!(?:off|on|for|by|the|per|and|miles?|km|days?|weeks?|months?|hours?|years?|mm|cm|m|in|inch|speed)\b)"
 _STREET = re.compile(
     rf"\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:street|road|lane|avenue|boulevard|terrace|crescent|mews)\b"
     rf"|\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:st|rd|ln|ave|blvd)\b\.?(?:,|$)"
-    rf"|\b{_NOT_A_ROAD}[^\W\d_][\w'’-]{{1,30}} (?:street|road|lane|avenue|boulevard) \d{{1,4}}\b"
-    r"|\w{2,30}(?:straße|strasse|str\.|gasse|weg|platz|gatan|gata|vägen|gade|vej|straat|laan) ?\d{1,4}\b"
-    r"|\b(?:rue|calle|ulica|ul\.|avenida|rua|viale|piazza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,4}\b"
+    rf"|\b{_NOT_A_ROAD}[^\W\d_][\w'’-]{{1,30}} (?:street|road|lane|avenue|boulevard) \d{{1,4}}(?: ?[a-z])?\b"
+    r"|\w{2,30}(?:straße|strasse|str\.|gasse|weg|platz|gatan|gata|vägen|gade|vej|straat|laan) ?\d{1,4}(?: ?[a-z])?\b"
+    r"|\b(?:rue|calle|ulica|ul\.|avenida|rua|viale|piazza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,4}(?: ?[a-z])?\b"
     r"|\b\d{1,4},? (?:bis |ter )?(?:rue|avenue|boulevard|allée) \w", re.I)
+_CLOSE = r"(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)"
 _STREET_TOO = re.compile(r"\b\d{1,4}[a-z]?,? (?!Wheel|[KMGT]B |Hard |Disk |Flash |USB |Belt )(?:[A-Z][\w'’.-]{0,30} ){1,3}"
-                         r"(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)\b")
+                         rf"(?:(?<!Wheel )(?<!Hand ){_CLOSE}\b|(?:St|Rd|Ln|Ave|Blvd)\b)"
+                         rf"|\b(?:at|from|near|to|see|visit) \d{{1,4}}[a-z]? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,2}}(?i:{_CLOSE})\b")
+_MODEL_YEAR = re.compile(r"(?:19|20)\d\d\b")   # "1998 Buick Park Avenue": outside a field for a place such a number is no house's
+_ASK = re.compile(r"\b(?i:ask|call|ring|contact|phone|e-?mail|message|speak to|talk to|write to|(?:sold|offered|listed|posted|advertised|owned) by)"
+                  r"(?: for| to)? [^\W\d_a-zß-öø-ÿа-я][^\W\d_]+")
 # In a field for a place a number beside a name is taken for a house number, unless the name is of a hall, a zone and the like.
 _PLACES = frozenset({"place", "area", "region", "pickup", "collection", "site", "base", "based"})
 _HOUSE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b|\bc/o\b|\b(?:[Ff]lat|[Aa]partment|[Aa]pt\.?) \d|^\d{1,4}[a-z]?,? [^\W\d_a-z][\w'’-]*(?: |$)"
                     r"|\b(?!(?:Hall|Zone|District|Pier|Room|Building|Level|Region|Stand|Booth|Gate|Platform|Terminal|Studio)\b)"
-                    r"[^\W\d_][\w'’.-]{1,30} \d{1,4}[a-z]?(?:,|$)")
+                    r"[^\W\d_][\w'’.-]{1,30} (?:\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?(?:,|$)|(?!(?:19|20)\d\d )\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?,? [^\W\d_a-z])"
+                    rf"|\b\d{{1,4}}[a-z]?,? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?i:{_CLOSE})(?:,|$)")
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "summary", "legend", "caption"})
 _FACTS = frozenset({"detail", "specification", "spec", "fact", "information", "info", "about", "overview", "feature", "characteristic", "summary",
                     "description", "glance"})
@@ -181,21 +196,52 @@ def refused(label: str) -> bool:
     return about_a_person(label) or bool(said & _PERSONAL_TOO or "name" in said and said & _NAME_PARTS)
 
 
-def reaches_a_person(value: str, label: str = "") -> bool:
-    """Whether a value holds an e-mail address, a handle or a phone number, by the store's own patterns (``redact``) and two more. An ISBN,
-    named so by its label or the value, is none."""
-    if redact(value).counts.keys() & {"email", "handle"} or _EMAIL_AT.search(value):
+def _checks(number: str) -> bool:
+    """Whether a number has the check digit an ISBN, an ISSN or a bar code ends with. Of ten other numbers about nine have not."""
+    digits = [10 if c in "Xx" else int(c) for c in number if c.isalnum()]
+    if len(digits) in (8, 10) and sum(d * w for d, w in zip(digits, range(len(digits), 0, -1), strict=True)) % 11 == 0:
         return True
-    if _ISBN.search(label) or _ISBN.search(value):
-        return False
-    return "phone" in redact(value).counts or any(
-        not _NUMERIC_DATE.search(m[0]) and 9 <= sum(c.isdigit() for c in m[0]) <= 15 for m in _DIALLED.finditer(value))
+    return len(digits) in (8, 12, 13, 14) and 10 not in digits and sum(d * (3 if i % 2 else 1) for i, d in enumerate(reversed(digits))) % 10 == 0
+
+
+def _undialled(value: str, label: str) -> str:
+    """The value without the numbers nobody dials: days, sizes with their unit, and an ISBN or a bar code, when the label or the word before it
+    says so and its check digit is right."""
+    out = _SIZES.sub(" ; ", _SHORT_DAY.sub(" ; ", _DAYS.sub(" ; ", value)))
+    if _ISBN.search(label):
+        out = "" if _ITS_NUMBER.fullmatch(out.strip()) else _ITS_NUMBER.sub(lambda m: " ; " if _checks(m[0]) else m[0], out)
+    for word in reversed(list(_ISBN.finditer(out))):
+        m = _ITS_NUMBER.search(out, word.end(), word.end() + 40)
+        if m and _checks(m[0]) and re.fullmatch(r"[\s:#.-]*(?:1[03][\s:#-]+)?", out[word.end():m.start()]):
+            out = out[:m.start()] + " ; " + out[m.end():]
+    return re.sub(r"(?<=[^\d\s])[.,](?=\(?\d)", " ", out)   # tel.0777 123456
+
+
+def _dialled(value: str, label: str) -> bool:
+    text = _undialled(value, label)
+    if _RING.search(text) or any(9 <= sum(c.isdigit() for c in m[0]) <= 15 for m in _DIALLED.finditer(text)):
+        return True
+    for m in _NUMBER.finditer(text):
+        if 9 <= sum(c.isdigit() for c in m[0]) <= 15 and (m[0].startswith("+") or len(re.findall(r"\d+", m[0])) >= 3):
+            return True
+    if _A_CODE.search(label.replace("_", " ")) or not any(c.isalpha() for c in text) and not re.search(r"\d-\d", text):
+        return False   # a number alone, or one the page calls a number of something
+    return any(not _A_CODE.search(text[max(0, m.start() - 15):m.start()]) for m in _BARE.finditer(text))
+
+
+def reaches_a_person(value: str, label: str = "") -> bool:
+    """Whether a value holds an e-mail address, a handle or a phone number, by the store's own patterns (``redact``) and a few more. A day, a
+    size and a book's number are none (``_undialled``), but a phone number beside one is."""
+    return bool(redact(value).counts.keys() & {"email", "handle"} or _EMAIL_AT.search(value)) or _dialled(value, label)
 
 
 def _gives_a_street(value: str, label: str) -> bool:
-    """Whether a value has a street with a house number; for a place, also a post code or a number beside a name. The value is then left out
-    whole: a cut one would not be what the page says."""
-    return bool(_STREET.search(value) or _STREET_TOO.search(value) or _PLACES & set(words(label.replace("_", " "))) and _HOUSE.search(value))
+    """Whether a value has a street with a house number, or a name after a word such as "ask"; for a place, also a post code or a number beside
+    a name. The value is then left out whole: a cut one would not be what the page says."""
+    if _PLACES & set(words(label.replace("_", " "))):
+        return bool(_STREET.search(value) or _STREET_TOO.search(value) or _HOUSE.search(value) or _ASK.search(value))
+    text = _MODEL_YEAR.sub("", value)
+    return bool(_STREET.search(text) or _STREET_TOO.search(text) or _ASK.search(value))
 
 
 def matches(field: str, label: str, named: Named = NONE) -> bool:
@@ -413,7 +459,7 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
     rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget, named)
     if budget[0] <= 0:
         return {}
-    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, n) and not _gives_a_street(v, _as_a_place(n, named))}
+    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, _as_a_place(n, named)) and not _gives_a_street(v, _as_a_place(n, named))}
     _dated([rec], dated)
     return rec
 

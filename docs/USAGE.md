@@ -902,8 +902,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
-  `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`
-  stays empty too); and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
+  `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
+  `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
   field, the field stays empty. A plain list of people under a column called `Name` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.

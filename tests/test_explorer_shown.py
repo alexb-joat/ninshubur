@@ -125,6 +125,37 @@ def test_an_ordinary_value_is_not_taken_for_a_person_s(value):
     assert read(f"{OWN}<h1>Skiff</h1><p>Note: {value}</p>", fields=fields)[0].get("note") == value
 
 
+@pytest.mark.parametrize("line", [
+    "Condition: Good, barcode on the box, call 0777 123456", "Condition: New, ISBN 0 306 40615 2, call Jane +44 7700 900123",
+    "Condition: Good, call Ean 0777 123456", "Condition: Good, 06.12.34.56.78", "Condition: Good, 06-12-34-56-78", "Condition: tel.0777 123456",
+    "Condition: Good, Jane,0777 123456", "Condition: Good, 5550100199", "Condition: Good, 555-0100199", "Condition: 15/01/2027, 0777 123456",
+    "Condition: ring 555 0199", "Condition: Good, 120 x 80 cm, 0777 123456", "Condition: Hauptstraße 12a", "Condition: Good, 10 Downing St London",
+    "Condition: Good, at 12 acacia drive", "Condition: good, ask Jane Roe", "Condition: Good, call for Jane", "Condition: Sold by Jane Roe",
+    "Place: Knez Mihailova 12/4", "Place: Knez Mihailova 12 Beograd", "Place: Hauptstraße 12a 10115 Musterstadt", "Place: 12 acacia close",
+    "Place: collect from 10 Downing St London", "Place: 1998 Sunset Boulevard", "Place: ulica Lipowa 4a",
+])
+def test_a_phone_number_a_street_or_a_name_is_seen_beside_other_words(line):
+    assert read(f"{OWN}<h1>Skiff</h1><p>{line}</p>", fields=PEOPLE) == [{"name": "Skiff", "url": BASE}]
+
+
+@pytest.mark.parametrize("value", [
+    "2015 Harley-Davidson Street Glide", "2018 Triumph Street Triple", "1998 Buick Park Avenue", "4 Door Front Wheel Drive", "2015 Ford Right Hand Drive",
+    "56 cm road frame", "21 speed road bike", "28 inch road tyres", "1200 800 750 mm", "15/01/2027-20/01/2027", "2027-01-15 - 2027-01-20",
+    "31.12.26", "ISBN 978-1-4028-9462-6", "5368709120 bytes", "item no 5550100199", "120 x 80 x 75 cm", "call before you visit", "1200-800-750 mm",
+])
+def test_a_model_a_size_a_day_and_a_book_s_number_are_kept(value):
+    assert read(f"{OWN}<h1>Skiff</h1><p>Note: {value}</p>", fields=FIELDS | {"note": {"type": "str"}})[0].get("note") == value
+
+
+@pytest.mark.parametrize("column", ["eISBN", "EANCode", "Barcodenummer", "pISSN"])
+def test_a_column_of_book_numbers_costs_no_row(column):
+    fields = {n: {"type": "str"} for n in ("name", "condition", column.casefold())}
+    head = f"<tr><th>Title</th><th>Condition</th><th>{column}</th></tr>"
+    got = read(f"<table>{head}<tr><td>Weaving</td><td>good</td><td>978-1-4028-9462-6</td></tr><tr><td>Knots</td><td>worn</td><td>4 006381 333931</td></tr>"
+               "<tr><td>Jane</td><td>x</td><td>ring 0777 123456</td></tr></table>", fields=fields)
+    assert [r["name"] for r in got] == ["Weaving", "Knots"] and got[0][column.casefold()] == "978-1-4028-9462-6"
+
+
 @pytest.mark.parametrize("value", ["York", "Silk Road Museum", "Hall 4, Leeds", "75011 Paris", "St Ives", "Prague, near Zone 2"])
 def test_an_ordinary_place_is_not_taken_for_a_street(value):
     assert read(f"{OWN}<h1>Skiff</h1><p>Place: {value}</p>", fields=PEOPLE)[0].get("place") == value
