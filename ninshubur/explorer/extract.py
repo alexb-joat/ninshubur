@@ -649,8 +649,23 @@ def _page_of(obj: dict, base: str, heading: str) -> str:
     if isinstance(v, str) and v.strip():
         said = _link(base, v)
         return said if said and len(said) <= MAX_URL else ""
-    name = _scalar(obj.get("name"))
-    return _link(base, base) or "" if name and unescape(name).casefold() == heading else ""
+    return _link(base, base) or "" if _is_named(obj, heading) else ""
+
+
+_ENDING = re.compile(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
+
+
+def _without_ending(name: str, heading: str) -> str:
+    """The page's heading when the name is that heading with an ending after a dash or a bar (``Oak loom | Used``, ``Oak loom - The Loom
+    Shop``), as sites write into their markup; else the name as it is."""
+    if heading and len(name) > len(heading) and name.casefold().startswith(heading.casefold()) and _ENDING.match(name, len(heading)):
+        return heading
+    return name
+
+
+def _is_named(obj: dict, heading: str) -> bool:
+    name = unescape(_scalar(obj.get("name")))
+    return bool(name) and _without_ending(name, heading).casefold() == heading.casefold()
 
 
 def _one_thing(told: list[tuple[dict, str]]) -> bool:
@@ -664,9 +679,9 @@ def _one_thing(told: list[tuple[dict, str]]) -> bool:
 
 
 def _heading(doc: Doc) -> str:
-    """The text of the page's one visible ``h1``, small letters; "" when it has none or several."""
+    """The text of the page's one visible ``h1``; "" when it has none or several."""
     found = [n for n in doc.find_all("h1") if not _hidden(n)][:2]
-    return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]).casefold() if len(found) == 1 else ""
+    return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]) if len(found) == 1 else ""
 
 
 def mapped(doc: Doc, base: str, how) -> list[dict]:
@@ -682,6 +697,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         return []
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
+    called = [name for name, segs in fields.items() if segs == ("name",)]
     blobs = [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
@@ -732,7 +748,12 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         if _one_thing(told):   # two things can't both be the main thing of one page: neither gets its address
             for rec, _ in told:
                 rec.update({n: page for n in addresses if n not in rec})
-    return [rec for rec, _, _ in out]
+    recs = [rec for rec, _, _ in out]
+    if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
+        [rec] = recs
+        heading = _heading(doc) if heading is None else heading
+        rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
+    return recs
 
 
 # What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
