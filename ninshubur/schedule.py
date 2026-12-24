@@ -56,6 +56,21 @@ def raised_at(e: BaseException) -> str:
     return f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}" if tb else "unknown"
 
 
+def unusable_setting(src: SourceConfig) -> tuple[str, str] | None:
+    """(setting, why) when ``src`` can't even be set up, so that no run of it can start, or None. Never the value."""
+    if src.adapter not in all_adapters():
+        return "adapter", "its adapter is not one this version has"
+    try:
+        j(src.params)
+    except (TypeError, ValueError):
+        return "params", "its params can't be stored: every key must be text"
+    return None
+
+
+def unusable_text(name: str, why: str) -> str:
+    return f"Source {name} is not being read: {why}. Correct it in config.yaml."
+
+
 def wrong_setting(adapter, src: SourceConfig, state: dict, now: float) -> str | None:
     """The one key of ``src.params`` without which the adapter can plan and with which it raises, or None when that can't
     be told (it plans, so the failure is elsewhere, or no single key is to blame). Only the key's name is ever said."""
@@ -459,6 +474,7 @@ class Scheduler:
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
+        self._unusable: set[str] = set()  # sources already said to be impossible to set up
         self._config_stamp = self._stamp()
 
     def _reader(self, adapter: Adapter, src: SourceConfig) -> str:
@@ -577,6 +593,8 @@ class Scheduler:
     def sync_sources(self) -> list[str]:
         names = []
         for src in self.cfg.sources.values():
+            if not self._usable(src):
+                continue
             self.ingestor.ensure_source(src, self.adapter(src.adapter).spec)
             names.append(src.name)
         for row in rows(self.conn, "SELECT name, adapter, health FROM sources"):
@@ -588,6 +606,16 @@ class Scheduler:
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 
+    def _usable(self, src: SourceConfig) -> bool:
+        """False for a source no run can start for. Said once in policy.jsonl, then quiet until it is put right."""
+        found = unusable_setting(src)
+        if found is None:
+            self._unusable.discard(src.name)
+        elif src.name not in self._unusable:
+            self._unusable.add(src.name)
+            self.ingestor.policy_log.write({"event": "source_unusable", "source": src.name, "setting": found[0], "detail": found[1]})
+        return found is None
+
     def due(self, now: float | None = None, force: bool = False, admitted_only: bool = False) -> list[dict]:
         """Enabled, fetchable sources whose next run is due (every one with ``force``). ``admitted_only`` (the daemon) also
         leaves out a source with no current admission record: it would only be refused, every tick, after taking the
@@ -596,7 +624,7 @@ class Scheduler:
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
+            if src is None or not self._usable(src) or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
@@ -983,6 +1011,12 @@ class Scheduler:
         names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
+        unusable = []  # named in a person's run; the daemon says it once in policy.jsonl
+        for n in ([only] if only else [] if admitted_only else list(self.cfg.sources)):
+            src = self.cfg.sources[n]
+            if (only or src.enabled) and (found := unusable_setting(src)) is not None:
+                unusable.append(RunReport(source=n, health="-", note=unusable_text(n, found[1])))
+        names = [n for n in names if n in self.cfg.sources and unusable_setting(self.cfg.sources[n]) is None]
         sem = asyncio.Semaphore(max(1, self.max_concurrent))
 
         async def one_source(n: str) -> RunReport:
@@ -995,13 +1029,13 @@ class Scheduler:
         primary = [n for n in names if n not in dependent]
         reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
         reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
-        return reports
+        return unusable + reports
 
     async def network_ready(self) -> bool:
         """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that
         wakes from sleep runs the daemon before Wi-Fi is back; fetching then would fail every due source and back each
         one off for days."""
-        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled and not self.adapter(s.adapter).spec.on_demand
+        hosts = sorted({h for s in self.cfg.sources.values() if s.enabled and unusable_setting(s) is None and not self.adapter(s.adapter).spec.on_demand
                         for h in self.adapter(s.adapter).spec.hosts | source_hosts(self.adapter(s.adapter), s)})
         if not hosts:
             return True

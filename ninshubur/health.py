@@ -71,7 +71,7 @@ def _name(raw: object) -> str:
     return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
 
 
-def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
+def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = ()) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
     home = Path(home)
     rows: list[Reason] = []
@@ -90,6 +90,11 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
                 hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
             if hit is not None:
                 rows.append(hit)
+        if unusable:  # from the config, so ``read`` passes it in
+            from .schedule import unusable_text
+            more = f" ({len(unusable) - 1} more sources can't be set up)" if len(unusable) > 1 else ""
+            name, why = unusable[0]
+            rows.append(Reason("source_failed", unusable_text(_name(name), why) + more, now, "degraded"))
     rows = rows[:MAX_WHY]
     if not rows:
         return Health()
@@ -97,16 +102,23 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
     return Health(worst, min(r.since for r in rows if r.severity == worst), rows)
 
 
+def unusable(cfg) -> list[tuple[str, str]]:
+    """(name, why) for each enabled source that can't be set up: it may have no row in the database to say so."""
+    from .schedule import unusable_setting  # lazy, so health stays light
+    return [(n, found[1]) for n, s in cfg.sources.items() if s.enabled and (found := unusable_setting(s))]
+
+
 def read(home: Path, now: float) -> Health:
     """``check`` for a command or the page: it also asks the config whether main reads the hand-off files at all (when
     the config cannot be read, it assumes it does)."""
-    inbox = True
+    inbox, broken = True, []
     try:
         cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
         inbox = cfg.get("explorer", "read_inbox", default=True) is not False
+        broken = unusable(cfg)
     except (PolicyError, ConfigError, OSError):
         pass
-    return check(home, now, inbox_enabled=inbox)
+    return check(home, now, inbox_enabled=inbox, unusable=broken)
 
 
 def lines(h: Health, local=None) -> list[str]:
