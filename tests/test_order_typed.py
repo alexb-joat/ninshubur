@@ -57,9 +57,9 @@ def test_an_int_field_drops_what_is_not_whole_digits(text):
     assert "seats" not in one(seats=text, name="x")
 
 
-def test_a_bool_field_reads_true_or_false_in_lower_case_only():
+def test_a_bool_field_reads_true_or_false_in_lower_case_only():   # and a leading yes or no: test_order_value_answers.py
     assert one(free="true")["free"] is True and one(free="false")["free"] is False
-    for text in ("True", "FALSE", "yes", "no", "1", "0", "", " true", "true ", "on"):
+    for text in ("True", "FALSE", "1", "0", "", " true", "true ", "on"):
         assert "free" not in one(free=text, name="x")
 
 

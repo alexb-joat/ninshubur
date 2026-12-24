@@ -318,3 +318,43 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
             return None, NOT_WHOLE
         return (int(n), "") if abs(n) <= 2 ** 53 else (None, "")
     return (_plain(n), "") if abs(n) <= 10 ** 18 else (None, "")
+
+
+# -- yes or no -----------------------------------------------------------------------------------------------------------------------
+_YES = frozenset("yes ja oui sí si sì tak da да".split())
+_NO = frozenset("no nein non nee nej nei nie ne não нет не".split())
+_ANSWER = re.compile(r"([^\W\d_]+)(?:\s*[.!]?$|\s*[,;:.!(]|\s+[-–—]\s)")
+# A remark with one of these makes the answer depend on something, or takes it back.
+_IF = _CHANGES - _YES - frozenset("en na i a o e u y m k c um ni ti ca of at и о на".split()) | _NO | frozenset("""
+    but if only when unless until though however except request requested arrangement arranged appointment ask enquire inquire depends depending subject
+    sometimes occasionally usually mostly partly partially partial limited limit restricted some certain selected few small extra additional charge fee fees
+    paid payant payante payantes pago платно platno surcharge deposit permission approval agreement prior notice advance with for by during while
+    seasonal seasonally summer winter spring autumn
+    weekends weekdays weekend soon planned future yet still anymore currently temporarily once first outside outdoors own please contact see check
+    aber wenn falls nur sofern jedoch außer anfrage absprache vereinbarung rücksprache bedingt teilweise manchmal eingeschränkt begrenzt kleine gegen
+    aufpreis gebühr mit für bei während sommer winter frühling herbst bald noch derzeit
+    mais seulement uniquement demande accord selon parfois partiellement limité sous réserve condition conditions supplément avec pour pendant été hiver bientôt
+    pero solo sólo petición consultar según veces parcialmente limitado con para durante verano invierno suplemento pronto cuando
+    ma se soltanto richiesta secondo talvolta parzialmente per estate supplemento presto quando
+    maar als alleen aanvraag overleg soms gedeeltelijk beperkt met tijdens zomer toeslag
+    men om bara endast begäran förfrågan ibland delvis begränsat med för sommar vinter mot avgift hvis kun forespørsel forespørsel aftale avtale noen
+    nogle gange begrænset begrenset sommer gebyr tillæg tillegg
+    ale jeśli jeżeli tylko życzenie uzgodnieniu czasem częściowo ograniczone latem zimą dopłatą opłatą dla podczas z
+    ali ako samo zahtev dogovor dogovoru ponekad delimično ograničeno leti zimi doplatu uz sa za
+    но если только запросу запрос договорённости договоренности иногда частично ограничено летом зимой доплату с со при для кроме
+    али ако само захтев договору понекад делимично лети зими уз са
+""".split())
+DEPENDS = "a yes or no with a condition, or with more than it says"
+
+
+def answer(text: str) -> tuple[bool | None, str]:
+    """True or False for a text that starts with a yes or a no and "", or None and why. The word stands alone or ends there with a mark
+    ("Yes, on the ground floor"), so "No charge" is no "no"; the remark after it holds no condition, no number and no other yes or no."""
+    s = " ".join(unicodedata.normalize("NFC", text).casefold().split())
+    m = _ANSWER.match(s) if len(s) <= LONGEST else None
+    if not m or m[1] not in _YES | _NO:
+        return None, ""
+    rest = s[m.end(1):]
+    if set(_words(rest)) & (_IF | _YES) or any(c.isnumeric() or unicodedata.category(c) == "Sc" for c in rest) or re.search(r"[?*/+%@]", rest):
+        return None, DEPENDS
+    return m[1] in _YES, ""

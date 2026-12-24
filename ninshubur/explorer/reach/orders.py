@@ -244,17 +244,16 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     """The record's fields as the order declares them, and for each field left out why, in words.
 
     An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a number also from a text
-    that has one, with a unit or a remark (``values.number``), a ``money`` value from
-    a text that is one amount and its currency (``money.read``), or that
-    with a remark that leaves it what it was (``amounts.amount``), a ``date`` is the day as written (``_dated``), also in
-    a text that names one day (``days.day``), an ``enum`` value is one
-    the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed, so a required
-    field it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value
-    is left out the same way, and none of its values is picked; a list of one too, because the parser has already taken out the entries
-    it could not use, so one left does not say the page gave one. A
-    ``list_str`` field keeps its list, and one text for it is a list of that one text (schema.org writes a property with one value
-    without a list). A value the writer's check would refuse in an optional field (a text or a list over the field's size) is left out
-    whole, not cut, so it does not take the rest of its record with it; in a required field it stays and the record is refused.
+    that has one, with a unit or a remark (``values.number``), and a bool from a text that starts with a yes or a no (``values.answer``), a
+    ``money`` value from a text that is one amount and its currency (``money.read``), or that with a remark that leaves it what it was
+    (``amounts.amount``), a ``date`` is the day as written (``_dated``), also in a text that names one day (``days.day``), an ``enum`` value
+    is one the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed, so a required field
+    it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value is left
+    out the same way, and none of its values is picked; a list of one too, because the parser has already taken out the entries it could not
+    use, so one left does not say the page gave one. A ``list_str`` field keeps its list, and one text for it is a list of that one text
+    (schema.org writes a property with one value without a list). A value the writer's check would refuse in an optional field (a text or a
+    list over the field's size) is left out whole, not cut, so it does not take the rest of its record with it; in a required field it stays
+    and the record is refused.
     Words about time in a date field ("Rolling") go to the order's own field for them, when it has one that is empty
     (``Order.words_beside``); the date stays left out. Everything else is as it came. The hand-off reader still coerces nothing (G57):
     this is the explorer's reading, before its writer."""
@@ -267,9 +266,9 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
             value = _NOT_TYPED
         elif kind in ("int", "float", "bool"):
             value = _typed(kind, raw)
-            if value is _NOT_TYPED and kind != "bool":
-                n, why = _number(order, name, kind, raw)
-                value = _NOT_TYPED if n is None else n
+            if value is _NOT_TYPED and isinstance(raw, str):
+                read, why = values.answer(raw) if kind == "bool" else _number(order, name, kind, raw)
+                value = _NOT_TYPED if read is None else read
         elif kind == "money":
             value = money.read(raw)[0]
             if value is None and isinstance(raw, str) and not reaches_a_person(raw):
