@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from itertools import chain
 
 from ..detectors import scan_text
 from ..policy import host_of
@@ -131,33 +132,42 @@ def _ld_orgs(data, out: list[dict]) -> None:
 
 
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5"})
+HEADING_CHARS = 80  # how much of a heading is read for the word that names a section
 
 
-def _first_headings(root: Node) -> dict[int, Node]:
-    """For every node that has one, the first heading of its subtree in page order, keyed by ``id``. One pass from the
-    leaves up: searching each ancestor's subtree for every card group took minutes on a deeply nested page."""
-    out: dict[int, Node] = {}
-    for n in reversed(list(iter_nodes(root))):  # a node comes after all of its descendants
-        h = n if n.tag in _HEADINGS else next((out[id(c)] for c in n.children if id(c) in out), None)
-        if h is not None:
-            out[id(n)] = h
-    return out
+def _role_in(text: str) -> str | None:
+    text = text.lower()
+    return next((role for term, role in SECTION_TERMS.items() if term in text), None)
 
 
-def _section_role(node: Node, headings: dict[int, Node]) -> str | None:
-    """Role implied by the nearest heading/anchor/class text above this node, if it names a sponsor-like section."""
-    for n in [node, *node.ancestors()]:
-        hay = (n.attrs.get("class", "") + " " + n.attrs.get("name", "")).lower()
-        for term, role in SECTION_TERMS.items():
-            if term in hay:
-                return role
-        h = headings.get(id(n))
-        if h is not None:
-            t = h.text(80).lower()
-            for term, role in SECTION_TERMS.items():
-                if term in t:
-                    return role
-    return None
+def _section_roles(root: Node) -> dict[int, str | None]:
+    """For every node, keyed by ``id``: the role implied by the nearest class, anchor name or first heading at or above
+    it, if one names a sponsor-like section. Two passes over the page, whatever its nesting: reading a heading again for
+    every card group and every ancestor took minutes on a small nested page."""
+    nodes = list(iter_nodes(root))  # a node, then its descendants in page order
+    start: dict[int, str] = {}      # the first HEADING_CHARS characters of a node's text
+    heading: dict[int, str | None] = {}  # what the first heading in a node's subtree names; no key where there is none
+    for n in reversed(nodes):
+        parts: list[str] = []
+        size = 0
+        for t in chain((" ".join(t.split()) for t in n.texts), (start[id(c)] for c in n.children)):
+            if t:
+                parts.append(t)
+                size += len(t) + 1
+                if size > HEADING_CHARS:
+                    break
+        start[id(n)] = " ".join(parts)[:HEADING_CHARS]
+        if n.tag in _HEADINGS:
+            heading[id(n)] = _role_in(start[id(n)])
+        else:
+            first = next((id(c) for c in n.children if id(c) in heading), None)
+            if first is not None:
+                heading[id(n)] = heading[first]
+    roles: dict[int, str | None] = {}
+    for n in nodes:
+        roles[id(n)] = (_role_in(n.attrs.get("class", "") + " " + n.attrs.get("name", "")) or heading.get(id(n))
+                        or roles.get(id(n.parent)))
+    return roles
 
 
 def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
@@ -197,10 +207,10 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
 
 
 def _section_orgs(doc: Doc, page_host: str, out: list[dict], ext: Extraction,
-                  headings: dict[int, Node]) -> None:
+                  roles: dict[int, str | None]) -> None:
     seen: set[str] = set()
     for group in card_groups(doc, min_size=2):
-        role = _section_role(group[0].parent, headings) if group[0].parent else None
+        role = roles.get(id(group[0].parent))
         if not role:
             continue
         for card in group:
@@ -239,7 +249,7 @@ def extract(doc: Doc, page_url: str) -> Extraction:
 
     persons: list[dict] = []
     orgs: list[dict] = []
-    headings = _first_headings(doc.root)
+    roles = _section_roles(doc.root)
     for data in json_ld(doc):
         _ld_persons(data, "speaker", persons)
         _ld_orgs(data, orgs)
@@ -253,7 +263,7 @@ def extract(doc: Doc, page_url: str) -> Extraction:
                 persons.append({"name": p["name"], "title": p.get("jobTitle"), "company": p.get("worksFor") or p.get("affiliation"),
                                 "handle": normalise_handle(p.get("sameAs") or p.get("url")), "role": "speaker", "layer": "microdata"})
             elif md["type"] == "Organization" and md["props"].get("name"):
-                role = _section_role(md["node"], headings) or "sponsor"
+                role = roles.get(id(md["node"])) or "sponsor"
                 orgs.append({"name": md["props"]["name"], "domain": host_of(md["props"].get("url", "")) or None,
                              "role": role, "layer": "microdata"})
         if 2 <= len(persons) <= MAX_ROWS * 2:
@@ -265,7 +275,7 @@ def extract(doc: Doc, page_url: str) -> Extraction:
                 ext.person_layer = "cards"
     if len(persons) > MAX_ROWS:
         ext.notes.append(f"persons truncated from {len(persons)}")
-    _section_orgs(doc, page_host, orgs, ext, headings)
+    _section_orgs(doc, page_host, orgs, ext, roles)
     # dedupe
     seen_p: set[str] = set()
     for p in persons:

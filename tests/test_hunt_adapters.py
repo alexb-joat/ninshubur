@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import sys
 import time
 
 import pytest
@@ -13,6 +14,7 @@ from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapte
 from ninshubur.adapters.provider_docs import parse_page
 from ninshubur.config import SourceConfig
 from ninshubur.items import item_uid
+from ninshubur.parse import htmltree, people
 from ninshubur.parse.htmltree import parse_html
 from ninshubur.parse.people import extract
 from ninshubur.schemas import SCHEMAS, get_schema, parse_when, project
@@ -164,6 +166,44 @@ def test_a_deeply_nested_page_with_many_card_groups_is_read_in_seconds():
     start = time.perf_counter()
     extract(parse_html(html), "https://conf.example.com/")
     assert time.perf_counter() - start < 15
+
+
+def lines_run(html: str) -> tuple[int, int]:
+    """(lines of the page reader's code that run while people are extracted from ``html``, nodes on the page)."""
+    doc = parse_html(html)
+    assert not doc.limited
+    files, count = {people.__file__, htmltree.__file__}, 0
+
+    def trace(frame, event, arg):
+        nonlocal count
+        if frame.f_code.co_filename not in files:
+            return None
+        count += event == "line"
+        return trace
+
+    before = sys.gettrace()
+    sys.settrace(trace)
+    try:
+        extract(doc, "https://conf.example.com/")
+    finally:
+        sys.settrace(before)
+    return count, doc.count
+
+
+CARDS = "<ul><li class='a'>x</li><li class='a'>y</li></ul>" * 40
+
+
+@pytest.mark.parametrize("page", [
+    lambda n: "<div>" * 190 + "<h1>" + "<b></b>" * n + "</h1>" + CARDS,       # one long heading above every group
+    lambda n: "<h1>" * 190 + "<b></b>" * n + CARDS,                           # a heading in a heading, 190 times
+    lambda n: "<div>" * 190 + "<h1>" + "<b></b>" * n + "</h1>"                # as many organisations as there is room for
+              + "<p itemscope itemtype='https://schema.org/Organization'><i itemprop='name'>A</i></p>" * (n // 4),
+], ids=["one heading", "nested headings", "microdata"])
+def test_reading_a_nested_page_costs_work_in_step_with_its_size(page):
+    """The text of a heading was read again for every ancestor of every group: 283 KB took 89 s. Counted in lines of code
+    that run, not in seconds: a page with more nodes may cost more, but no more for each node."""
+    (small, small_nodes), (big, big_nodes) = lines_run(page(40)), lines_run(page(160))
+    assert (big - small) / (big_nodes - small_nodes) < 100
 
 
 def test_a_section_heading_still_names_the_role_of_the_cards_under_it():
