@@ -237,6 +237,10 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     if path is not None:
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except UnicodeDecodeError as e:
+            line = e.object.count(b"\n", 0, e.start) + 1
+            raise ConfigError(f"cannot load {path}: it is not saved as UTF-8 (line {line} holds a character in another "
+                              "encoding). Save the file again as UTF-8") from e
         except (OSError, yaml.YAMLError) as e:
             raise ConfigError(f"cannot load {path}: {e}") from e
         if not isinstance(raw, dict):
