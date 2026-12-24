@@ -638,6 +638,8 @@ class Suggester:
             row = (next((r for r in decided if r["status"] == "accepted"), None) or next(iter(decided), None)
                    or next((r for r in known if r["status"] in LIVE), None)
                    or next((r for r in known if r["status"] == "expired" and not r["decided"]), None))
+            if row and row["status"] == "accepted" and s.kind == "cfp_submit" and s.status == "held":
+                row = self._follow_held(s, row, known, decided)
             s.fingerprint = row["fingerprint"] if row else fingerprint(s.kind, s.profile, s.entity_keys, len(known))
             if row and row["status"] == "expired" and not row["decided"]:
                 revive.add(s.fingerprint)
@@ -653,6 +655,27 @@ class Suggester:
             self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') "
                               "AND id IN (SELECT value FROM json_each(?))", (self.now(), j(copies)))
         return revive
+
+    def _follow_held(self, s: Suggestion, row: dict, known: list[dict], decided: list[dict]) -> dict | None:
+        """The stored row that a held call ``s`` continues when the person accepted the call (``row``), None for a new one.
+
+        An earlier deadline gets into the accepted row, or the calendar would show a day that is too late: only the date, a
+        parsed number, never text of a source on hold. A later one doesn't, so nobody loses the day they planned with. Either
+        way the held suggestion is stored beside the accepted one while its day differs, unless a person decided that too."""
+        day, shown = _d(s.deadline), _d(row["deadline"])
+        if day < shown and s.best_window:
+            old = one(self.conn, "SELECT steps, reasons FROM suggestions WHERE id=?", (row["id"],)) or {}
+            before, after = f" before {_d(row['deadline'] - DAY)}", f" before {_d(s.deadline - DAY)}"
+            steps = [x.removesuffix(before) + after if x.endswith(before) else x for x in uj(old.get("steps"), [])]
+            reasons = [s.reasons[0] if x.startswith("CFP closes ") else x for x in uj(old.get("reasons"), [])]
+            self.conn.execute("UPDATE suggestions SET deadline=?, best_window_end=?, expires_at=?, steps=?, reasons=?, updated_at=? "
+                              "WHERE id=? AND status='accepted'",
+                              (s.deadline, s.best_window[1], s.expires_at, j(steps), j(reasons), self.now(), row["id"]))
+        if day == shown == row["date"]:
+            return row
+        later = next((r for r in decided if r["status"] != "accepted" and r["id"] > row["id"]), None)
+        return (later or next((r for r in known if r["status"] in LIVE), None)
+                or next((r for r in known if r["status"] == "expired" and not r["decided"]), None))
 
     def _follow_deadline(self, s: Suggestion) -> bool:
         """Whether the decided row ``s`` continues has to be written again: only an accepted call for papers whose deadline is
