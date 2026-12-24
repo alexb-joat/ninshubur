@@ -406,3 +406,14 @@ def test_a_filler_a_template_writes_for_nothing_is_no_value(filler):
 @pytest.mark.parametrize("text", ["None", "Na", "0", "!!!", "-5", "N/A in winter", "?"])
 def test_a_short_text_that_may_say_something_is_kept(text):
     assert mapped(ld_doc(thing(description=text)), BASE, THING)[0]["notes"] == text
+
+
+def test_one_id_told_thousands_of_times_costs_in_step_with_the_page():
+    def seconds(n: int) -> float:
+        blob = [{"@id": "#a", f"k{i}": i} for i in range(n)] + [{"@id": "#a", "name": "Harbour Office"}, thing(publisher={"@id": "#a"})]
+        doc = ld_doc(blob)
+        began = time.perf_counter()
+        assert mapped(doc, BASE, THING)[0]["by"] == "Harbour Office"
+        return time.perf_counter() - began
+    small, large = min(seconds(700) for _ in range(3)), min(seconds(5600) for _ in range(3))
+    assert large < max(small, 0.002) * 30   # eight times the nodes; copying the node each time made it about 64 times the work

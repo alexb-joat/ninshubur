@@ -415,7 +415,9 @@ def _nodes_by_id(blobs: list, budget: int = 20_000) -> dict[str, dict]:
                         people.add(i)
                     continue
                 if isinstance(i, str) and cur.keys() - {"@id", "@type"}:
-                    out[i] = {**cur, **out[i]} if i in out else cur
+                    node = out.setdefault(i, {})   # filled in place: a copy for each telling would cost their number squared
+                    for k, v in cur.items():
+                        node.setdefault(k, v)
                 stack.extend(v for v in reversed(cur.values()) if isinstance(v, (dict, list)))
     return {i: node for i, node in out.items() if i not in people}
 
