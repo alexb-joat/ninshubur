@@ -6,8 +6,8 @@ A list (one confs.tech file: a year and a topic) gives a name, a date and a city
 its name, day and city. A new entry is a stored event that moved when the list has the new date *instead of* the old one: the
 same name, the same city or address, no longer listed at its old date, not over yet, and at most ``MOVE_MAX`` away; beyond
 that it is another edition. Wherever two events could be meant, nothing is merged. Each list's own last word on an event is
-kept (``attrs.lists``), so a list that only repeats an old date doesn't move the event back while another gives the new one. A stored event keeps its uid
-when it moves, because its crawled pages hang on that."""
+kept (``attrs.lists``), so a list that only repeats an old date doesn't move the event back while another gives the new one.
+A stored event keeps its uid when it moves, because its crawled pages hang on that."""
 from __future__ import annotations
 
 import sqlite3
@@ -166,3 +166,8 @@ def leave(conn: sqlite3.Connection, gone: list[Stored], listed_in: str, now: flo
         left = {k: v for k, v in o.lists.items() if k != listed_in} | ({listed_in: None} if empty else {})
         conn.execute("UPDATE items SET attrs=json_set(attrs, '$.lists', json(?)), gone_at=? WHERE id=?",
                      (j(left), None if left else now, o.id))
+        if not empty and _said(o.start, o.city) not in left.values():
+            # Its date came from this list alone. The others may have been read before it went, and an unchanged file is not read
+            # again: mark them as unread, and their next regular visit reads them (``fetch_state.read_by``; the adapter's keys).
+            for k in left:
+                conn.execute("UPDATE fetch_state SET read_by=NULL WHERE key=?", ("confs_tech:" + k.replace("/", ":"),))

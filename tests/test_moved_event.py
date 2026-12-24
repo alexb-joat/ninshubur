@@ -176,3 +176,19 @@ def test_the_last_list_that_has_the_event_decides(home):
         c.read(general_2026=[{**old, "cfpEndDate": closes}, OTHER])
         assert c.stored() == [("2026-12-10", "Porto", False)]
         assert [r["at"] for r in rows(c.env.conn, "SELECT at FROM item_dates WHERE kind='cfp_deadline'")] == [ts(closes)]
+
+
+def test_a_list_read_before_the_other_one_dropped_the_event_is_read_once_more(home):
+    """In one visit "general" is read first, while "python" still has the new date; then "python" drops the event."""
+    old, new = conf("2026-12-10", cfpEndDate="2026-11-20"), conf("2026-12-17", cfpEndDate="2026-11-20")
+    c = Lists(home, general_2026=[old, OTHER], python_2026=[old, OTHER])
+    c.read(python_2026=[new, OTHER])
+    c.read(general_2026=[{**old, "cfpEndDate": "2026-12-01"}, OTHER], python_2026=[OTHER])
+    asked = one(c.env.conn, "SELECT COUNT(*) AS n FROM fetches")["n"]
+    c.read()  # neither file changed
+    assert c.stored() == [("2026-12-10", "Porto", False)]
+    assert [r["at"] for r in rows(c.env.conn, "SELECT at FROM item_dates WHERE kind='cfp_deadline'")] == [ts("2026-12-01")]
+    assert one(c.env.conn, "SELECT COUNT(*) AS n FROM fetches")["n"] == asked + 2  # each list once, as at any visit
+    before = rows(c.env.conn, "SELECT key, read_by FROM fetch_state")
+    c.read()
+    assert all(r["read_by"] for r in before) and c.stored() == [("2026-12-10", "Porto", False)]
