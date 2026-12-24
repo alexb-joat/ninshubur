@@ -19,6 +19,7 @@ The sweep enforces policy ``retention``: person rows past ``retention_until``, s
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import secrets
 import sqlite3
@@ -640,8 +641,10 @@ def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver |
     return out
 
 
-def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None, home: Path | None = None) -> Target:
-    """Everything stored about one person or company. Reads only. With ``home``, the saved evaluation pages under
+def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None, home: Path | None = None,
+         *, counts: bool = True) -> Target:
+    """Everything stored about one person or company. Reads only. With ``counts`` false, only which rows and names are its,
+    without the numbers the preview shows. With ``home``, the saved evaluation pages under
     ``<home>/gold`` that show the name are counted too."""
     if etype not in TYPES:
         raise ValueError(f"forget takes 'person' or 'company', not {etype!r}")
@@ -698,15 +701,17 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})
         t.keys, t.domains, t.names = sorted(keys), sorted(domains), sorted(n for n in names if n)
         t.boards = _boards_of(conn, t)
+        keyset = set(t.keys)
+        t.suggestions = [int(s["id"]) for s in rows(conn, "SELECT id, entity_keys FROM suggestions WHERE status != 'redacted'")
+                         if keyset & {str(k) for k in uj(s["entity_keys"], [])}]
+        t.already_forgotten = fg.has("company", name=query, domain=qdomain)
+        if not counts:
+            return t
         t.snapshots = len(_trimmed_snapshots(conn, t, resolver))
         ph = ",".join("?" * len(t.keys))
         t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         t.aliases = int(one(conn, f"SELECT COUNT(*) AS n FROM company_aliases WHERE company_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         t.qualifications = int(one(conn, f"SELECT COUNT(*) AS n FROM qualifications WHERE subject_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-        keyset = set(t.keys)
-        t.suggestions = [int(s["id"]) for s in rows(conn, "SELECT id, entity_keys FROM suggestions WHERE status != 'redacted'")
-                         if keyset & {str(k) for k in uj(s["entity_keys"], [])}]
-        t.already_forgotten = fg.has("company", name=query, domain=qdomain)
         norms = {x for n in t.names for x in company_norms(n)}
         t.staff_rows = sum(1 for p in rows(conn, "SELECT company FROM entities WHERE type='person' AND company IS NOT NULL")
                           if company_norms(p["company"]) & norms)
@@ -776,12 +781,21 @@ def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     return done
 
 
+def _renew(conn: sqlite3.Connection, t: Target) -> None:
+    """Look again for what ``t`` names: a crawl may have stored more of it, or the sweep deleted some, while the question
+    waited. The rows are the ones there now; the names, domains and keys of the preview stay on the list."""
+    now = find(conn, t.etype, t.query, t.resolver, counts=False)
+    t.entities, t.item_ids, t.sources, t.suggestions, t.boards = now.entities, now.item_ids, now.sources, now.suggestions, now.boards
+    t.names, t.domains, t.keys = (sorted({*a, *b}) for a, b in ((t.names, now.names), (t.domains, now.domains), (t.keys, now.keys)))
+
+
 def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
-    """Apply ``t`` and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
+    """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
     saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
     fg = Forgotten(conn)
     with _tx(conn):
+        _renew(conn, t)
         boards = [board_key(b["platform"], b["board"]) for b in t.boards] if t.etype == "company" else []
         marks = fg.marks(t.etype, t.names, t.domains, [*t.keys, *boards])
         done = _apply(conn, t, now)
@@ -849,6 +863,12 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
     return n
 
 
+def _unescaped(text: str) -> str:
+    """A file's text without the marks its format puts into a name: Markdown and JSON backslashes, HTML entities, the doubled
+    quotation marks of a CSV cell."""
+    return html.unescape(re.sub(r"\\([^\w\s])", r"\1", text)).replace('""', '"')
+
+
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
     match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
@@ -866,7 +886,8 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
             if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and (
-                    rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or (slug and slug.search(text))):
+                    rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or rx.search(_unescaped(text))
+                    or (slug and slug.search(text))):
                 out.append(p)
         except OSError:
             continue

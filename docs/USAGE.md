@@ -166,6 +166,8 @@ Files land in `~/.ninshubur/feeds/`, named by ISO week and profile. The digest h
 kind sorted by value, a "Held" section, the sources table and the candidate hosts. It is written
 for us: it shows formulas, tiers and held reasons. Do not forward it to a client as is.
 
+Crawled titles are shown as text in it: they can't add an image, a link or a table cell. In every CSV export a
+missing date is an empty cell.
 The daemon writes one Markdown digest per profile automatically when the ISO week changes.
 
 You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
@@ -1573,6 +1575,8 @@ name in the company's place loses the name and stays.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
   `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled texts that
   mention a person and people who name a forgotten company as their employer; those stay.
+- **While it asks.** What a crawl stores about the name before you answer is deleted too, so "erased" can
+  count more than the preview did.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
   under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are
   never asked for again for that record, a later page that shows the name (at any number of words) is not

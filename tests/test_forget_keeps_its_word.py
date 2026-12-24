@@ -158,3 +158,62 @@ def test_the_sweep_deletes_any_number_of_people_that_expire_together(env):
     assert rep["persons"] == 1100 and erase.last_sweep(env.conn)[0] == NOW
     assert not {n for n in _names(env.conn, "person") if n.startswith("Person Number")}
     assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")
+
+
+# --- what is stored while the question waits ----------------------------------------------------------
+def test_a_record_stored_between_the_preview_and_the_yes_goes_too(env):
+    t = erase.find(env.conn, "person", "Ada Invented", home=env.home)
+    assert not t.stored
+    _person(env.conn, "Ada Invented", "person:ada")
+    sid = _note(env.conn, "Ada Invented")
+    done = erase.forget(env.conn, t, NOW, env.ingestor.policy_log, home=env.home)
+    assert done["entities"] == 1 and "Ada Invented" not in _names(env.conn, "person")
+    assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")
+
+
+def test_a_posting_board_and_spelling_stored_while_the_question_waits_go_too(env):
+    resolver = Resolver.load(env.cfg, env.profiles, env.home)
+    t = erase.find(env.conn, "company", "Quillfeather Works", resolver, home=env.home)
+    assert not t.stored
+    env.conn.execute("""INSERT INTO items(uid, source, kind, title, first_seen_at, last_seen_at, attrs, legal_basis)
+                        VALUES ('q:1', 'hn', 'hiring', 'Welder', ?, ?, ?, 'b')""", (NOW, NOW, json.dumps({"company": "Quillfeather-Works Inc"})))
+    env.ingestor.store_boards("hn", [("greenhouse", "quillfeather", PAGE + "1", "Quillfeather Works")])
+    sid = _note(env.conn, "Quillfeather-Works Inc")
+    done = erase.forget(env.conn, t, NOW, env.ingestor.policy_log, home=env.home)
+    assert done["items"] == 1 and done["boards"] == 1
+    assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")
+    assert not _cells(env.conn, "Quillfeather")
+
+
+def test_cli_a_record_stored_while_the_question_is_open_goes_too(cli, home, monkeypatch):
+    from ninshubur.db import connect
+
+    def answer(_prompt):
+        conn = connect(home)
+        _person(conn, "Ada Invented", "person:ada")
+        conn.close()
+        return "y"
+
+    monkeypatch.setattr("builtins.input", answer)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    code, out = cli("forget", "person", "Ada Invented")
+    assert code == 0 and "nothing stored matches" in out and "erased: 1 record(s)" in out
+    assert "Ada Invented" not in _names(connect(home), "person")
+
+
+# --- the files that show a name with marks in it ------------------------------------------------------
+def test_an_exported_file_that_escapes_the_name_is_listed(tmp_path):
+    import csv
+    import html
+
+    from ninshubur.export import _md
+    name = 'Quill [Works] & "Sons"'
+    feeds = tmp_path / "feeds"
+    feeds.mkdir()
+    (feeds / "digest.md").write_text(f"### #1 {_md(name)}\n", encoding="utf-8")
+    (feeds / "digest.html").write_text(f"<h2>{html.escape(name)}</h2>", encoding="utf-8")
+    with (feeds / "items.csv").open("w", encoding="utf-8", newline="") as f:
+        csv.writer(f).writerow([name])
+    (feeds / "facts.json").write_text(json.dumps({"by": name}), encoding="utf-8")
+    (feeds / "other.md").write_text("Quill Works and Sons", encoding="utf-8")
+    assert [p.name for p in erase.exported_mentions(tmp_path, [name])] == ["digest.html", "digest.md", "facts.json", "items.csv"]
