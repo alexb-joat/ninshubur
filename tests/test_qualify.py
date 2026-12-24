@@ -964,3 +964,23 @@ def test_companies_that_got_no_reply_are_asked_last_next_time(home):
     assert rep.asked == 5
     p, _, _ = run_once(home, Server(reply()), subjects, limit=3)
     assert [s.key for s in p.todo] == [f"company:c{i:02}" for i in (5, 6, 7)]
+
+
+def test_cli_says_an_unclear_reply_is_not_asked_again_by_itself(cli, monkeypatch):
+    monkeypatch.setattr(Q, "could_supply", lambda s: True)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    cli.server.answers = [reply(raw='I will not. {"label": "fit", "evidence": [1]}', model=None)]
+    code, out = cli("qualify", "--profile", "agency-eu")
+    assert code == 1 and "asks them again" not in out
+    assert "1 got an unclear reply and will not be asked again by itself; the same command with --again asks" in out
+    code, out = cli("qualify", "--profile", "agency-eu")
+    assert code == 0 and "unchanged since their last good answer: 0; not asked again after an unclear reply: 1" in out
+
+
+def test_of_those_never_heard_from_the_longest_waiting_goes_first(home):
+    write_cfg(home, router={"concurrency": 1})
+    subjects = [subject(f"company:c{i:02}") for i in range(10)]
+    run_once(home, Server(httpx.Response(500)), subjects[5:])  # the last five fail first
+    run_once(home, Server(httpx.Response(500)), subjects[:5])
+    p, _, _ = run_once(home, Server(reply()), subjects, limit=5)
+    assert [s.key for s in p.todo] == [s.key for s in subjects[5:]]

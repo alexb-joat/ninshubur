@@ -376,12 +376,13 @@ class Plan:
     prompt_hash: str
     subjects: list[Subject]            # every subject with evidence
     todo: list[Subject]                # the ones this run would ask
-    unchanged: int                     # skipped: same evidence, question and model as their last good answer
+    unchanged: int                     # skipped: same evidence, question and model as their last good answer or unclear reply
     input_tokens: int = 0              # estimate for todo, one call each
     output_tokens: int = 0             # ceiling for todo, one call each
     usd: float = 0.0                   # estimate for todo, one call each
     per_subject_usd: dict[str, float] = field(default_factory=dict)
     again: bool = False                # asked for with --again: subjects with a good answer are in todo too
+    unclear: int = 0                   # of the unchanged, those whose only reply was unclear
 
     @property
     def worst_usd(self) -> float:
@@ -409,11 +410,19 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     # Those whose last try got no reply go last: the same few in front would stop every run before it reached the others.
     last = {(r["subject_key"], r["evidence_hash"]): r for r in rows(
         conn, "SELECT * FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? ORDER BY id", (profile.name, slot.model, phash))}
-    todo.sort(key=lambda s: (s.key, s.evidence_hash) in last and unheard(last[(s.key, s.evidence_hash)]))  # stable
+    # Among them the one tried longest ago goes first, so that five which always fail do not stay in front of the rest.
+    def waited(s: Subject) -> int:
+        r = last.get((s.key, s.evidence_hash))
+        return r["id"] if r and unheard(r) else 0
+
+    todo.sort(key=waited)  # stable
     if limit is not None:
         todo = todo[:max(0, limit)]
     p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged,
              again=again)
+    if not again:
+        answered = {k for k, r in last.items() if r["status"] == "ok"}
+        p.unclear = sum((s.key, s.evidence_hash) in known and (s.key, s.evidence_hash) not in answered for s in subjects)
     for s in todo:
         msgs = build_messages(q, s)
         p.input_tokens += text_bytes(msgs) // BYTES_PER_TOKEN
