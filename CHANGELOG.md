@@ -85,6 +85,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - "Undo last change" on the Orders page undoes the change its dialog shows, or nothing. When another tab changed an order between the preview and the press, it undid that newer change instead. A script that calls `/api/order/undo` with `"confirm": true` must send the `"change"` the preview gave.
 - A late answer stays with the dialog and the profile or order that asked. It could put the title or the buttons of one dialog on another, and drop a question typed for another profile or words typed into an order after its Save was pressed.
 - After an Apply on the Prompts tab or in Settings the keyboard focus goes to the button that comes next, such as Undo, and not back to the top of the page.
+- The map no longer cuts the first digit of the source counts when it was drawn while another tab was open. A line that is too long now loses its last count and ends in "…".
 
 ## 0.3.2 - 2026-12-19
 

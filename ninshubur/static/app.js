@@ -181,7 +181,8 @@
     const g = s('g', { 'text-anchor': 'middle' });
     const label = stop.code + ' ' + stop.name + ': ' + text;
     const inner = [s('text', { class: 'cd', x, y: y - 50 }, stop.code), s('text', { class: 'nm', x, y: y - 30 }, stop.name),
-      s('text', { class: 's', x: stop.code === 'E3' ? 440 : x, y: ty }, text)];
+      // S1's counts are drawn from the map's left edge, so that no number can lose its first digit there; keepInside() centres them if there is room
+      s('text', stop.code === 'S1' ? { class: 's', x: 4, y: ty, 'text-anchor': 'start', 'data-mid': x, 'data-full': text } : { class: 's', x: stop.code === 'E3' ? 440 : x, y: ty }, text)];
     if (stop.code === 'S5' && pending) inner.push(s('text', { class: 'note', x, y: ty + 16 }, pending + (pending === 1 ? ' setting change waiting' : ' setting changes waiting')));
     if (link) {
       const ring = s('rect', { class: 'ring', rx: 6 });
@@ -232,13 +233,27 @@
       kids.push(...stopNode(stop, i, d, y, x, isS ? 102 : 218, kindOf(stop.code, d)));
     });
     put(svg, kids);
-    svg.querySelectorAll('text.s').forEach(keepInside);
+    fitMap();
   }
+  // a map drawn while another tab was open could not be measured then
+  function fitMap() { const svg = $('mapsvg'); svg.querySelectorAll('text.s').forEach(keepInside); }
+  document.addEventListener('ninshubur:page', (e) => { if (e.detail === 'overview') fitMap(); });
 
   /* A long line under the first or last stop would be cut at the map's edge (viewBox 0..1200): move it back inside. */
   function keepInside(t) {
-    const b = t.getBBox();
+    let b = t.getBBox();
     if (!b.width) return;
+    if (t.dataset.mid) {
+      const y = t.getAttribute('y'), next = [...$('mapsvg').querySelectorAll('text.s')].find((o) => o !== t && o.getAttribute('y') === y);
+      const room = (next ? next.getBBox().x : 1200) - 12, counts = t.dataset.full.split(' · ');
+      t.textContent = t.dataset.full;
+      while ((b = t.getBBox()).width > room && counts.length > 1) { // too long: whole counts go from the end, so no number is cut or left without its words
+        counts.pop();
+        t.textContent = counts.join(' · ') + '…';
+      }
+      t.setAttribute('x', Math.max(4, Number(t.dataset.mid) - b.width / 2));
+      return;
+    }
     const shift = b.x < 4 ? 4 - b.x : b.x + b.width > 1196 ? 1196 - b.x - b.width : 0;
     if (shift) t.setAttribute('x', Number(t.getAttribute('x')) + shift);
   }

@@ -467,6 +467,29 @@ const scenarios = {
     await sleep(500);
     return { kept, titles: (await getj('/api/orders')).orders.map((o) => o.title) };
   },
+
+  /* Letters 6 wide, and the page opened on another tab, so the map is drawn while hidden and measures nothing. */
+  async map_line_of_long_counts() {
+    let line = '', hidden = true;
+    net.rules.push({ match: (path) => path === '/api/state', edit: (json) => { json.stops[0].lens.state = line; return json; } });
+    const { refresh } = boot({ hash: '#prompts' });
+    Object.getPrototypeOf($('mapsvg')).getBBox = function () {
+      const w = hidden ? 0 : text(this).length * 6, x = Number(this.getAttribute('x'));
+      return { x: this.getAttribute('text-anchor') === 'start' ? x : x - w / 2, y: 0, width: w, height: w && 10 };
+    };
+    const at = () => { const t = $('mapsvg').querySelectorAll('text.s').find((x) => /^\d+ ok/.test(text(x))); return { text: text(t), left: Number(t.getAttribute('x')), anchor: t.getAttribute('text-anchor') }; };
+    const got = {};
+    for (const [name, words] of [['short', '5 ok · 0 paused'], ['long', '14 ok · 12 paused · 11 not admitted'], ['longest', '1999 ok · 1999 paused · 1999 not admitted']]) {
+      line = words; hidden = true;
+      refresh();
+      await until('the map of ' + name, () => $('mapsvg').querySelectorAll('text.s').some((x) => text(x) === words));
+      const drawn = at();
+      hidden = false;
+      document.dispatchEvent(new CustomEvent('ninshubur:page', { detail: 'overview' }));
+      got[name] = { drawn, seen: at() };
+    }
+    return got;
+  },
 };
 
 (async () => {

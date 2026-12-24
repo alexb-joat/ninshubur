@@ -248,3 +248,14 @@ def test_the_focus_goes_back_to_a_button_after_an_apply(clicks):
 def test_words_typed_into_an_order_after_its_save_stay(ordered):
     got = ordered("order_typed_on_after_the_save")
     assert got["kept"] == "My second title" and "My second title" in got["titles"]
+
+
+# --- the map's first line of numbers -----------------------------------------------------------------------
+def test_the_map_never_cuts_the_front_of_a_number(clicks):
+    got = clicks("map_line_of_long_counts")
+    for name in got:  # drawn while hidden: from the left edge, whatever its length
+        assert (got[name]["drawn"]["anchor"], got[name]["drawn"]["left"]) == ("start", 4)
+    assert got["short"]["seen"] == {"text": "5 ok · 0 paused", "left": 45, "anchor": "start"}  # in the middle, as the name above it
+    assert got["long"]["seen"] == {"text": "14 ok · 12 paused · 11 not admitted", "left": 4, "anchor": "start"}
+    cut = got["longest"]["seen"]
+    assert cut == {"text": "1999 ok · 1999 paused…", "left": 24, "anchor": "start"}  # whole counts only, clear of the next stop
