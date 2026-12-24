@@ -871,6 +871,8 @@ def cmd_forget(args, app: App) -> int:
     files = erase.exported_mentions(app.home, t.names)
     if t.stored:
         print(f"forget {t.etype} {t.query!r} would remove:")
+        if t.also:      # every one, however many: a shared domain can bring in a company nobody meant
+            print(f"  {len(t.also)} other company name(s), found by a shared domain or an alias, deleted and kept out too: {'; '.join(t.also)}")
         for e in t.entities[:20]:
             about = ", ".join(str(x) for x in (e.get("title"), e.get("company") or e.get("domain"), e.get("role")) if x)
             print(f"  {e['type']} record: {e['name']}" + (f" ({about})" if about else "") + f", from {e['source']}")

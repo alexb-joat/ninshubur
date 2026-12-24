@@ -1565,7 +1565,9 @@ company goes when its address is the name (`radium-labs`); one that shows anothe
 address. A board that shows a forgotten person's name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
-  both removed and both kept out. A company is matched by any stored spelling, its domain or its key.
+  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. That reaches every company on the same domain
+  (`a.example.com` and `b.example.com` are one), so the preview names each other company that would go: read that
+  line before you answer.
 - **Kept out.** The forgotten list holds salted hashes, never names. `ninshubur status` counts them.
   `--lift` takes a name off the list after a typing mistake; it restores nothing. For a company it
   matches with the legal form taken off on both sides (lifting "Radium Labs" also lifts a forgotten

@@ -117,6 +117,7 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   name written as one word, another word order, a surname alone, a job written beside it) is listed and **not deleted**, because it may be
   someone else: forget it by the name shown. The list does not catch nicknames, another Latin spelling of the same
   name (Sergey, Sergei) or the same name in another alphabet, and the command shows at most 20 of its names.
+  Forgetting a company also deletes and keeps out any other company on the same domain; the preview names each.
   **Limits:** your own files (exported digests, CSVs, label sheets,
   config and profiles, and the older versions under `backups/`) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited. The count finds the name as written; other capitals of letters

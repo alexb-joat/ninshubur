@@ -346,3 +346,26 @@ def test_a_long_list_of_files_says_how_many_are_not_shown(cli, home):
     for i in range(23):
         (home / "backups" / "orders" / f"{i}.yaml").write_text("title: Quillfeather Works\n", encoding="utf-8")
     assert "... and 3 more" in cli("forget", "company", "Quillfeather Works", "--dry-run")[1]
+
+
+def _posting(conn, uid, company, domain):
+    conn.execute("""INSERT INTO items(uid, source, kind, title, first_seen_at, last_seen_at, attrs, legal_basis)
+                    VALUES (?, 'hn', 'hiring', 'Welder', ?, ?, ?, 'b')""", (uid, NOW, NOW, json.dumps({"company": company, "domain": domain})))
+
+
+def test_the_preview_names_every_company_that_goes_with_the_one_typed(cli, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    _posting(conn, "q:1", "Tinro Payments", "tinro.quillgroup.example")
+    _posting(conn, "q:2", "Zelda Bakery", "zelda.quillgroup.example")
+    snap = [{"uid": "x:9", "kind": "hiring", "title": "Baker", "attrs": {"company": "Orla Glass", "domain": "orla.quillgroup.example"}}]
+    conn.execute("INSERT INTO snapshots(source, taken_at, items_json) VALUES ('hn', ?, ?)", (NOW, json.dumps(snap)))
+    conn.close()
+    out = cli("forget", "company", "Tinro Payments", "--dry-run")[1]
+    assert "2 hiring posting(s)" in out
+    line = next(x for x in out.splitlines() if "other company name(s)" in x)
+    assert "2 other" in line and "Orla Glass; Zelda Bakery" in line and "Tinro" not in line
+
+
+def test_the_preview_does_not_call_a_spelling_of_the_name_another_company(cli, home):
+    assert "other company name(s)" not in cli("forget", "company", "ACME, Inc.", "--dry-run")[1]

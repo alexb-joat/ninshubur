@@ -515,6 +515,7 @@ class Target:
     crawled_mentions: int = 0                               # crawled text naming it that stays as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
+    also: list[str] = field(default_factory=list)           # company only: other companies' names that go too (one spelling each)
     resolver: Resolver | None = field(default=None, repr=False, compare=False)     # what ``find`` was given
 
     @property
@@ -636,9 +637,10 @@ def _boards_of(conn: sqlite3.Connection, t: Target) -> list[dict]:
     return out
 
 
-def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver | None) -> list[tuple[int, list]]:
+def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver | None, named: set[str] | None = None) -> list[tuple[int, list]]:
     """(snapshot id, the entries that stay) for each kept snapshot that lists a posting of the company ``t``: one of its
-    stored postings, or one that names it though no posting is stored (what a crawl kept after an earlier ``forget``)."""
+    stored postings, or one that names it though no posting is stored (what a crawl kept after an earlier ``forget``).
+    ``named`` (when given) gets the company names on the entries that go."""
     uids = {r["uid"] for i in range(0, len(t.item_ids), 500) for chunk in (t.item_ids[i:i + 500],)
             for r in rows(conn, f"SELECT uid FROM items WHERE id IN ({','.join('?' * len(chunk))})", chunk)}  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     norms, domains, keys = {normalise_name(n) for n in t.names} - {""}, set(t.domains), set(t.keys)
@@ -660,8 +662,13 @@ def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver |
     out = []
     for snap in conn.execute("SELECT id, source, items_json FROM snapshots"):
         payload = uj(snap["items_json"], [])
-        kept = [p for p in payload if not its(p, snap["source"])]
-        if len(kept) != len(payload):
+        kept, gone = [], []
+        for p in payload:
+            (gone if its(p, snap["source"]) else kept).append(p)
+        if gone:
+            if named is not None:
+                attrs = [p["attrs"] for p in gone if isinstance(p.get("attrs"), dict)]
+                named |= {str(a.get("company") or a.get("org") or "").strip() for a in attrs} - {""}
             out.append((int(snap["id"]), kept))
     return out
 
@@ -733,7 +740,10 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.already_forgotten = fg.has("company", name=query, domain=qdomain)
         if not counts:
             return t
-        t.snapshots = len(_trimmed_snapshots(conn, t, resolver))
+        going_too = set(t.names)        # the company a board shows is printed beside the board
+        t.snapshots = len(_trimmed_snapshots(conn, t, resolver, going_too))
+        by_norm = {normalise_name(n) or n: n for n in sorted(going_too - {query}, reverse=True)}
+        t.also = sorted(n for norm, n in by_norm.items() if norm != qnorm)
         ph = ",".join("?" * len(t.keys))
         t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         t.aliases = int(one(conn, f"SELECT COUNT(*) AS n FROM company_aliases WHERE company_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -901,8 +911,8 @@ def _unescaped(text: str) -> str:
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
     match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
-    (config, profiles, aliases), orders and recipes, the ``backups/`` Ninshubur keeps of those, the explorer's hand-off files and the files under ``gold/`` (a gold sample
-    among them). They are listed, not changed."""
+    (config, profiles, aliases), orders and recipes, the ``backups/`` Ninshubur keeps of those, the explorer's hand-off files and the files
+    under ``gold/`` (a gold sample among them). They are listed, not changed."""
     from .gold.pages import slug_re
     rx, slug = _Written(names), slug_re(list(names))
     if not rx:
