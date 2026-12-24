@@ -530,9 +530,9 @@ class Suggester:
     BUILDERS = ("build_cfp_submit", "build_conference_prospecting", "build_service_request_lead", "build_hiring_signal_outreach", "build_tool_outage")
 
     # -- orchestration ----------------------------------------------------------------------------
-    def build_all(self, *, expire_by_date: bool = True) -> list[Suggestion]:
-        """Build and store every suggestion, then retire the old ones. ``expire_by_date`` is False while the daemon's clock is not
-        settled (``clockwatch``): an expired suggestion does not come back."""
+    def build_all(self, *, age_now: float | None = None) -> list[Suggestion]:
+        """Build and store every suggestion, then retire the old ones. The daemon passes the time it believes
+        (``clockwatch``), by which they expire: an expired suggestion does not come back."""
         rollup(self.conn, self.refresh_resolver(), self.policy, self.now())  # company signals first, cheap and idempotent
         built: list[Suggestion] = []
         for profile in self.profiles.values():
@@ -541,7 +541,7 @@ class Suggester:
         self._new_company_rows = {}
         self._upsert(built)
         self.last_regroup = self.regroup(built)
-        self.expire(by_date=expire_by_date)
+        self.expire(age_now)
         return built
 
     def regroup(self, built: list[Suggestion] | None = None, *, dry_run: bool = False) -> dict:
@@ -631,12 +631,10 @@ class Suggester:
                      held_reason, now, j(s.item_ids), s.id))
                 s.status = status
 
-    def expire(self, *, by_date: bool = True) -> int:
+    def expire(self, age_now: float | None = None) -> int:
         now = self.now()
-        n = 0
-        if by_date:
-            n = self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') "
-                                  "AND expires_at<?", (now, now)).rowcount
+        n = self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') AND expires_at<?",
+                              (now, now if age_now is None else age_now)).rowcount
         # a company whose every named job has left its board is not hiring for them any more; a new job brings it back
         gone = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE gone_at IS NOT NULL")}
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):

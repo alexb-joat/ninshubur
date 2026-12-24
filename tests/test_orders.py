@@ -466,9 +466,9 @@ def test_a_change_that_lands_while_a_stop_rule_is_judged_is_kept_and_the_done_wr
     edited = orders.edited(orders.load(tmp_path, "abc-order"), ["much.pages_per_day=7"])
     real = orders.stop_met
 
-    def judged_while_edited(order, home, now, **kw):
+    def judged_while_edited(order, home, now):
         orders.apply(edited, home=home, now=now)          # a person's `order edit … --yes` lands here
-        return real(order, home, now, **kw)
+        return real(order, home, now)
     monkeypatch.setattr(orders, "stop_met", judged_while_edited)
     [(_, why, res)] = orders.finish_met(tmp_path, t0 + 2 * 86400)
     assert why and res.code != 0 and res.refusals

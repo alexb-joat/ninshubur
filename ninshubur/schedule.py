@@ -518,7 +518,6 @@ class Scheduler:
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
         self.watch_clock = True  # the demo's daemon turns it off: its data is invented
-        self._clock_far = False
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
         self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
@@ -677,7 +676,7 @@ class Scheduler:
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
-                if not self.ingestor.clock_held:  # else not asked, and not stopped either: the clock may be wrong
+                if due_at <= self.ingestor.age_now():  # else not asked, and not stopped either: the clock may be wrong
                     self.ingestor.review_lapsed(row["name"])
                 continue
             if self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
@@ -1145,23 +1144,21 @@ class Scheduler:
             return None
 
     def look_at_clock(self, tick: float) -> None:
-        """The daemon's, before anything that goes by age (``clockwatch``). While the clock is not settled, ``clock_held`` keeps
-        the sweep, lapsing reviews and expiring suggestions waiting; far ahead, the tick ends (``ClockWait``)."""
+        """The daemon's, before anything that goes by age (``clockwatch``). The sweep, lapsing reviews and expiring
+        suggestions go by the time it believes; right after a long gap the tick ends (``ClockWait``)."""
         if not self.watch_clock:
             return
         state, said = clockwatch.look(self.conn, self.now(), tick)
-        self.ingestor.clock_held = bool(state.hold)
-        if said and (self._clock_far or state.hold == clockwatch.HOLD_ALL):  # a night off is not worth a line
-            self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days_ahead": round((state.since - state.known) / 86400, 1)}
-                                                                         if state.hold else {})})
-        self._clock_far = state.hold == clockwatch.HOLD_ALL
-        if self._clock_far:
+        self.ingestor.known_time = state.known
+        if said:
+            self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days": round(state.jump / 86400, 1)} if state.hold else {})})
+        if state.hold:
             raise clockwatch.ClockWait
 
     def retention_sweep(self) -> dict | None:
         """Policy ``retention``, enforced once per ``sweep_every_s`` (an hour): see erase.sweep. None when not due."""
         from .erase import sweep_if_due
-        return sweep_if_due(self.conn, self.policy, self.now(), self.ingestor.policy_log, self.home)
+        return sweep_if_due(self.conn, self.policy, self.ingestor.age_now(), self.ingestor.policy_log, self.home)
 
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""
@@ -1281,8 +1278,7 @@ class Scheduler:
                 self.read_explorer_inbox()
                 steps.mark("explorer_inbox")
                 self.look_at_clock(tick)
-                if not self.ingestor.clock_held:
-                    self.retention_sweep()
+                self.retention_sweep()
                 steps.mark("sweep")
                 if self.before_suggest:
                     await self.before_suggest()

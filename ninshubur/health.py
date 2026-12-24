@@ -8,8 +8,8 @@ Eleven rules, each a short code, one plain sentence and a start time:
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
                     daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
                     disk can leave no word of it.
-``clock_jump``      the daemon found the clock days ahead of the last time it ran and waits until it is sure of it
-                    (``clockwatch``): ``degraded``.
+``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
+                    minutes (``clockwatch``): ``degraded``.
 ``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
                     tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
@@ -247,14 +247,12 @@ def _clock_jump(home: Path, now: float, excused: list[tuple[float, float]]) -> R
         s = clockwatch.load(conn)
     finally:
         conn.close()
-    if s is None or s.hold != clockwatch.HOLD_ALL or not -clockwatch.STEP_S <= now - s.at <= clockwatch.OFF_S:
+    if s is None or not s.hold or not -clockwatch.STEP_S <= now - s.at <= clockwatch.OFF_S:
         return None
-    left = f"{s.left / 3600:.1f} h" if s.left >= 5400 else f"{max(s.left / 60, 1):.0f} min"
-    return Reason("clock_jump", f"The clock is {(s.since - s.known) / 86400:.0f} days ahead of the last time the daemon ran. Either this computer "
-                                "was off that long, or its clock is wrong, so the daemon fetches, deletes and stops nothing yet. It goes on by "
-                                f"itself when the clock has run steadily for {clockwatch.LONG_WAIT_S / 3600:.0f} hours (about {left} left with the "
-                                "computer on). If today's date is wrong here, set the clock right. `ninshubur run` fetches at once.",
-                  s.since, "degraded")
+    return Reason("clock_jump", f"The clock is {s.jump / 86400:.0f} days ahead of the daemon's last tick. Either the daemon was off that "
+                                "long, or this computer's clock is wrong, so it fetches nothing yet. It goes on by itself after "
+                                f"{clockwatch.FETCH_WAIT_S / 60:.0f} minutes of running (about {max(s.hold / 60, 1):.0f} left). If today's date is "
+                                "wrong here, set the clock right. `ninshubur run` fetches at once.", s.jumped_at, "degraded")
 
 
 def _source_rows(home: Path) -> int:

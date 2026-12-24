@@ -73,7 +73,7 @@ class Ingestor:
         self.cfg = cfg
         self.now = now
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
-        self.clock_held = False  # the daemon's: the clock is not settled (``clockwatch``), so no review lapses by it
+        self.known_time: float | None = None  # the daemon's: the time ages are judged by (``clockwatch``)
         self.forgotten = Forgotten(conn)  # names `ninshubur forget` erased: never stored again
         self.rep = {k: float(v) for k, v in policy.get("reputation", default={}).items()}
 
@@ -110,6 +110,10 @@ class Ingestor:
             if row["health"] == "review_overdue":
                 self._review_renewed(row, src)
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (src.name,))  # type: ignore[return-value]
+
+    def age_now(self) -> float:
+        """The time by which something may be deleted or stopped for its age: in the daemon the last one believed, else now."""
+        return self.now() if self.known_time is None else min(self.known_time, self.now())
 
     def source(self, name: str) -> dict | None:
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (name,))
@@ -158,7 +162,7 @@ class Ingestor:
             if admission.current(self.conn, src) is not None:
                 self.set_health(name, health, why or "review renewed")
                 return
-        elif renewed and not self.clock_held:  # the later date has lapsed too
+        elif renewed and due_at <= self.age_now():  # the later date has lapsed too
             lapsed = day
         if not m or lapsed != m[1]:
             self._stop_for_review(name, lapsed, health, why)
@@ -560,7 +564,7 @@ class Ingestor:
     def decay(self) -> int:
         """Weekly: reputation moves 10 % toward the tier default. Returns sources touched."""
         n = 0
-        now = self.now()
+        now = self.age_now()
         last = one(self.conn, "SELECT value FROM meta WHERE key='last_decay_at'")
         if last and now - float(last["value"]) < 7 * 86400:
             return 0
