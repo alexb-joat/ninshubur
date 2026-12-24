@@ -505,7 +505,7 @@ def test_a_source_started_again_is_overdue_only_from_then_on(home):
     env = source_env(home)
     for stop, start in ((lambda: env.ingestor.set_enabled("confs", False, "x"), lambda: env.ingestor.set_enabled("confs", True, "x")),
                         (lambda: env.ingestor.set_health("confs", "quarantined", "x"), lambda: env.ingestor.clear("confs")),
-                        (lambda: env.ingestor.review_lapsed("confs"), lambda: env.scheduler.sync_sources())):
+                        (lambda: env.ingestor.review_lapsed("confs"), lambda: env.ingestor.clear("confs"))):
         due = env.clock.now() + H
         set_due(env, due)
         stop()

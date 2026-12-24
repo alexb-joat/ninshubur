@@ -12,13 +12,15 @@ F6 recovery: clean documents become the source's last-good snapshot.
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
-from . import detectors
+from . import admission, detectors
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
@@ -26,10 +28,11 @@ from .db import j, one, rows, uj
 from .erase import Forgotten
 from .items import Item
 from .live import HUB
-from .logs import JsonlLog
+from .logs import JsonlLog, read_jsonl
 from .policy import Policy
 
 REVIEW_LAPSED = "trust review overdue (H8)"  # how the reason of ``review_overdue`` begins; the health it had follows
+_LAPSED = re.compile(re.escape(REVIEW_LAPSED) + r"; reviewed_at (\S+); it was (ok|suspect)(?:: (.*))?", re.S)
 RESUMED = "resumed_at"  # the key in a source's ``state`` that says when it was last started again
 INTEGRITY_CODES = frozenset({"cert_error", "off_host_redirect", "content_type_mismatch", "body_too_large",
                              "decompression_bomb", "invalid_utf8"})
@@ -55,6 +58,11 @@ class IngestReport:
 
 def _h(s: str | None) -> str | None:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:32] if s else None
+
+
+def _day(ts: float | None) -> str:
+    """A review date as it is compared and kept: ``2026-10-12``, or ``-`` for none, which sorts before any date."""
+    return "-" if ts is None else time.strftime("%Y-%m-%d", time.gmtime(ts))
 
 
 class Ingestor:
@@ -98,8 +106,8 @@ class Ingestor:
                  t.get("licence"), src.legal_basis, t.get("rate_limit"), src.expected_content_type, src.schema_id,
                  t.get("reviewed_by"), src.reviewed_at_ts(), int(t.get("review_every_days", 0)), base, mx, now, src.name))
             self.set_enabled(src.name, src.enabled, "re-enabled from config" if src.enabled else "disabled in config")
-            if row["health"] == "review_overdue" and (due_at := src.review_due_at()) is not None and due_at > now:
-                self._review_renewed(row)
+            if row["health"] == "review_overdue":
+                self._review_renewed(row, src)
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (src.name,))  # type: ignore[return-value]
 
     def source(self, name: str) -> dict | None:
@@ -124,27 +132,48 @@ class Ingestor:
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
 
     def review_lapsed(self, name: str) -> None:
-        """Stop a source whose trust review is overdue. The reason keeps the health it had, for ``_review_renewed``."""
+        """Stop a source whose trust review is overdue. The reason keeps the date that lapsed and the health the source had,
+        for ``_review_renewed``."""
         row = self.source(name)
-        if row is None or row["health"] == "review_overdue":
-            return
-        before = f"it was suspect: {row['health_reason'] or '-'}" if row["health"] == "suspect" else f"it was {row['health']}"
-        self.set_health(name, "review_overdue", f"{REVIEW_LAPSED}; {before}")
+        if row is not None and row["health"] != "review_overdue":
+            self._stop_for_review(name, _day(row["reviewed_at"]), row["health"], row["health_reason"])
 
-    def _review_renewed(self, row: dict) -> None:
-        """A new ``reviewed_at`` ends ``review_overdue`` and nothing else: the source gets back the health it had, so one
-        that was suspect still has its items held, and its reputation is left alone."""
-        name, reason = row["name"], row["health_reason"] or ""
-        kept, suspect = f"{REVIEW_LAPSED}; it was ", f"{REVIEW_LAPSED}; it was suspect: "
-        if reason.startswith(suspect):
-            self.set_health(name, "suspect", reason[len(suspect):])
-            return
-        if not reason.startswith(kept):  # stopped by a version that did not keep the health: a source with a mark
-            stats = one(self.conn, "SELECT taint_events FROM source_stats WHERE source=?", (name,))  # against it stays suspect
-            if (stats and stats["taint_events"]) or row["reputation"] < float(self.policy.tier(int(row["tier"]))["reputation"]):
-                self.set_health(name, "suspect", "review renewed; it may have been suspect before")
+    def _stop_for_review(self, name: str, lapsed: str, health: str, why: str | None) -> None:
+        was = f"it was suspect: {why or '-'}" if health == "suspect" else "it was ok"
+        self.set_health(name, "review_overdue", f"{REVIEW_LAPSED}; reviewed_at {lapsed}; {was}")
+
+    def _review_renewed(self, row: dict, src: SourceConfig) -> None:
+        """End ``review_overdue``, and nothing else, once the config holds a later ``reviewed_at`` than the one that lapsed
+        and the source is tested with it. A clock set back changes no date, so it starts nothing. The source gets back the
+        health it had, so one that was suspect still has its items held, and its reputation is left alone."""
+        name = row["name"]
+        m = _LAPSED.fullmatch(row["health_reason"] or "")
+        lapsed, health, why = m.groups() if m else self._lapse_of_an_older_version(row)
+        day, due_at = _day(src.reviewed_at_ts()), src.review_due_at()
+        renewed = day > lapsed and due_at is not None
+        if renewed and due_at > self.now():
+            if admission.current(self.conn, src) is not None:
+                self.set_health(name, health, why or "review renewed")
                 return
-        self.set_health(name, "ok", "review renewed")
+        elif renewed:  # the later date has lapsed too
+            lapsed = day
+        if not m or lapsed != m[1]:
+            self._stop_for_review(name, lapsed, health, why)
+
+    def _lapse_of_an_older_version(self, row: dict) -> tuple[str, str, str | None]:
+        """(the date that lapsed, the health before, its reason) for a source stopped by a version whose reason kept neither.
+        ``logs/policy.jsonl`` says when it was stopped and what it was; with nothing there it counts as suspect."""
+        stops = [e for e in read_jsonl(self.policy_log.path) if isinstance(e, dict) and e.get("event") == "health"
+                 and e.get("source") == row["name"] and e.get("to") == "review_overdue"]
+        was = stops[-1].get("from") if stops else None
+        lapsed = _day(row["reviewed_at"])
+        try:
+            at = datetime.strptime(stops[-1]["ts"], "%Y-%m-%dT%H:%M:%S%z").timestamp() if stops else None
+        except (KeyError, TypeError, ValueError):
+            at = None
+        if at is not None and row["reviewed_at"] is not None and row["reviewed_at"] + (row["review_every_days"] or 0) * 86400 > at:
+            lapsed = "-"  # this date was not overdue at the stop, so it was renewed since: any date is later than "-"
+        return lapsed, "ok" if was == "ok" else "suspect", None if was == "ok" else "review renewed; it may have been suspect before"
 
     def set_enabled(self, name: str, enabled: bool, reason: str) -> None:
         """Pause or resume a source. Its health is left alone, so a quarantine outlasts a pause: only

@@ -837,6 +837,9 @@ def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tupl
     checks, test = _probe_source(app, src)
     if Policy.admitted(checks):
         admission.write(app.conn, src, checks, how=how, now=app.now())
+        row = app.ingestor.source(src.name)
+        if row is not None and row["health"] == "review_overdue":  # a renewed review holds from now on, not from the next run
+            app.ingestor.ensure_source(src, get_adapter(src.adapter).spec)
     return checks, test
 
 
