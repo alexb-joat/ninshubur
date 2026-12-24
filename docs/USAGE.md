@@ -899,6 +899,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
+- A page without structured data and without such a list gives one record when it is about one thing: its one main heading is the name, the
+  page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes
+  from a heading such as `Contact`, `Our bells` or `Price list`, from a page where a label has two values, or from one that looks like a
+  person's (a name for a heading, and a phone number or an occupation under it). A page of a shop or a museum with the same labels can give a row.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,

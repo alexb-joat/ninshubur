@@ -118,6 +118,17 @@ _SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "c
                        "you", "may", "might", "also", "like", "more", "other", "our", "your", "u", "us", "we", "team", "staff", "member", "people",
                        "volunteer", "shop", "privacy", "newsletter", "contact", "seller", "customer", "testimonial", "opening", "hour", "policy",
                        "option", "item", "product", "from", "this", "information", "detail", "about"})
+# A label for what only a person has: under a heading that could be a name the page is of a person.
+_LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizenship", "education", "qualification", "pronoun", "hobby", "hobbie",
+                   "experience", "position", "beruf", "geboren", "ausbildung", "profesión", "nacido", "nacida", "métier", "né", "née", "zanimanje",
+                   "rođen", "rođena", "профессия", "родился", "родилась"})
+# A page's heading made of these words, or of the ones above, names a part of a site and no thing.
+_PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
+                    "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
+                    "preise", "tarif", "precio", "prezzi", "nou", "propo", "equipo", "équipe", "agb", "datenschutz", "aktuell", "aktuelle", "news",
+                    "get", "touch", "booking", "book", "where", "place", "map", "direction", "login", "account", "search", "result", "error"})
+_MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overview", "unsere", "unser", "alle", "übersicht", "nos", "tou", "toute", "liste",
+                   "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
@@ -447,11 +458,19 @@ def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
     return out
 
 
+def _clear(rec: dict[str, str], named: Named) -> dict[str, str]:
+    """The values without those that tell how to reach a person, or a street."""
+    return {n: v for n, v in rec.items() if not reaches_a_person(v, _as_a_place(n, named)) and not _gives_a_street(v, _as_a_place(n, named))}
+
+
 def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE) -> dict[str, str]:
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
     (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
     left out."""
-    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)]
+    return _beside([(label, v) for label, v, _ in _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)], names, budget, dated, named)
+
+
+def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], dated: list[str], named: Named) -> dict[str, str]:
     times: dict[str, int] = {}
     for label, _ in pairs:
         key = " ".join(words(label))
@@ -459,9 +478,44 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
     rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget, named)
     if budget[0] <= 0:
         return {}
-    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, _as_a_place(n, named)) and not _gives_a_street(v, _as_a_place(n, named))}
+    rec = _clear(rec, named)
     _dated([rec], dated)
     return rec
+
+
+def _may_be_a_name(text: str) -> bool:
+    """Whether a heading could be a person's name: one to four words of letters, each with a capital, or none of them."""
+    said = re.split(r"[,(|–—-]", text)[0].replace(".", " ").split()
+    return 1 <= len(said) <= 4 and all(re.fullmatch(r"[^\W\d_][^\W\d_'’]*", w) for w in said) and len({w[0].isupper() for w in said}) == 1
+
+
+def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE) -> tuple[str, dict[str, str]] | None:
+    """The one thing a page without structured data is about: its heading and the facts beside labels under it (``beside``). None for a
+    heading that names a part of a site (``Contact``, ``Our boats``) or gives a way to reach someone, with too few facts, when a label has two
+    values (then more than one thing may stand there), and when the heading could be a person's name and the page tells how to reach someone or
+    what they do."""
+    nodes = list(_walk(doc.root, budget))
+    heads = [n for n in nodes if n.tag == "h1"]
+    if len(heads) != 1 or any(n.tag in _STRUCK for n in _walk(heads[0], budget)):
+        return None
+    name = text_of(heads[0], budget)
+    said = words(name)
+    if not said or set(said) <= _SECTIONS | _PARTS or {said[0], said[-1]} & _MANY or reaches_a_person(name) or _gives_a_street(name, ""):
+        return None
+    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget), budget)]
+    if _may_be_a_name(name) and (_of_people([label for label, _ in pairs]) or any(
+            reaches_a_person(v, label) or _LIFE & set(words(label)) for label, v in pairs)):
+        return None
+    values: dict[tuple[str, ...], set[str]] = {}
+    for label, v in pairs:
+        if v:
+            values.setdefault(words(label), set()).add(v)
+    budget[0] -= len(values) * len(names)
+    if budget[0] <= 0 or any(len(vs) > 1 and any(matches(n, " ".join(label), named) for n in names) for label, vs in values.items()):
+        return None
+    rec = _beside(pairs, names, budget, dated, named)
+    asked = len(_counted(names, dated))
+    return (name, rec) if len(rec) >= min(2, asked) and 3 * len(rec) >= asked and rec else None
 
 
 def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE) -> set[str]:
@@ -492,9 +546,15 @@ def _href(nodes: list[Node], link: Callable[[str], str | None]) -> str | None:
     return found.pop() if len(found) == 1 else None
 
 
+def _counted(names: list[str], dated: list[str]) -> list[str]:
+    """The fields that count for what a page should show. The field for a date's words (``Order.words_beside``) does not: few pages have a label
+    for it."""
+    return [n for n in names if n.removesuffix("_text") == n or n.removesuffix("_text") not in dated]
+
+
 def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
-    """At least half of the fields. The field for a date's words (``Order.words_beside``) does not count: few pages have a label for it."""
-    return bool(rec) and 2 * len(rec) >= len([n for n in names if n.removesuffix("_text") == n or n.removesuffix("_text") not in dated])
+    """At least half of the fields."""
+    return bool(rec) and 2 * len(rec) >= len(_counted(names, dated))
 
 
 def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:

@@ -43,7 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
-from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
+from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, thing, words
 from .shown import rows as shown_rows
 
 VERSION = 1
@@ -939,9 +939,39 @@ def _is_the_pages(rec: dict, called: list[str], addresses: list[str], heading: s
         rec.get(n, here) == here for n in addresses)
 
 
+_NO_THING = frozenset({"ContactPage", "AboutPage", "FAQPage", "ProfilePage", "CollectionPage", "SearchResultsPage", "CheckoutPage", "ItemList"})
+
+
+def _may_be_a_thing(doc: Doc) -> bool:
+    """Whether the page's own data leaves it open that the page is about one thing: it doesn't say that it is a contact page, a list or a
+    person's page, and its heading is not the name of a person it has."""
+    stack: list = _ld_blobs(doc)
+    heading, budget = _heading(doc).casefold(), 20_000
+    while stack and budget > 0:
+        budget -= 1
+        cur = stack.pop()
+        if isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, dict):
+            if _types(cur) & _NO_THING or _is_person(cur) and _names(_scalar({"@value": cur.get("name")}), heading):
+                return False
+            stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+    for n in doc.find_all(pred=lambda x: "itemscope" in x.attrs):
+        types = {_bare(t) for t in _md_tokens(n)}
+        if types & _NO_THING or "Person" in types and any(
+                _names(_md_value(x, [100]), heading) for x in n.find_all(pred=lambda x: "name" in x.attrs.get("itemprop", "").split())):
+            return False
+    return budget > 0
+
+
+def _names(person: str, heading: str) -> bool:
+    person = unescape(person).casefold()
+    return bool(person) and (person in heading or heading in person)
+
+
 def shown_records(doc: Doc, base: str, how) -> list[dict]:
-    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
-    link is its name's, else the page's own address."""
+    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``), or
+    the one thing the page is about (``shown.thing``). A row's link is its name's, else the page's own address."""
     spec = _spec(how)
     if spec is None:
         return []
@@ -954,7 +984,10 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
     out: list[dict] = []
-    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads):
+    found = shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
+    if not found and _may_be_a_thing(doc) and (one := thing(doc, names, [VISITS], _dates(how), named)):
+        found = [(one[0], None, one[1])]
+    for name, url, rec in found:
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}
