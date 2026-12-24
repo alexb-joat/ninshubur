@@ -189,3 +189,61 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
     if any(WEEKDAYS[w] != got.weekday() for w in said & WEEKDAYS.keys()):
         return None, OTHER_WEEKDAY
     return got.isoformat(), ""
+
+
+# -- the year a page's heading gives ---------------------------------------------------------------------------------------------------
+_PLAIN_YEAR = re.compile(r"(?<![\w.,/£$€-])(?:19|20)[0-9]{2}(?!\w|[.,/–—-]\s?[0-9])")
+_ANY_YEAR = re.compile(r"(?<![0-9])(?:1[5-9]|20)[0-9]{2}(?![0-9])")
+# Beside a year these say that it is not the year of what the page lists, or that the list runs over New Year.
+_NOT_THIS_YEAR = frozenset("since founded established est from until to before after copyright seit gegründet ab bis depuis fondé fondée desde fundado "
+                           "dal fondato "
+                           "sinds opgericht sedan grundat "
+                           "siden grundlagt stiftet od założony osnovan с основан winter hiver invierno inverno vinter zima зима "
+                           "season saison temporada stagione seizoen säsong sæson sesong sezon sezona сезон".split())
+_CLOSES = _ITS_END | {"apply", "applications", "entry", "entries", "submission", "submissions", "expires", "expiry", "register", "registration"}
+_YEARLESS = [re.compile(_START + _form(_WEEKDAY, *a, tag="a") + (_TO + _form(_WEEKDAY, *b, tag="b") if b else "") + r"(?![\w:])") for a, b in (
+    ((_DAY_MONTH,), (_DAY_MONTH,)), ((_MONTH_DAY,), (_MONTH_DAY,)), ((rf"(?P<@d>{_DAY})",), (_DAY_MONTH,)),
+    ((_MONTH_DAY,), (rf"(?P<@d>{_DAY})",)), ((_DAY_MONTH,), None), ((_MONTH_DAY,), None))]
+
+
+def year_of(heading: str) -> int | None:
+    """The one year a page's heading gives ("Concerts 2027"), or None: two years, a season ("2026/27", "Winter 2027") and "since 1998" say
+    no year for the days below."""
+    years = _ANY_YEAR.findall(heading)
+    if len(years) != 1 or not _PLAIN_YEAR.search(heading) or set(_words(heading)) & _NOT_THIS_YEAR:
+        return None
+    return int(years[0])
+
+
+def _yearless(text: str) -> tuple[str, re.Match] | None:
+    s = " ".join(unicodedata.normalize("NFC", text).casefold().split())
+    if len(text) > LONGEST or _ANY_YEAR.search(s):
+        return None
+    return next(((s, m) for form in _YEARLESS if (m := form.search(s))), None)
+
+
+def _month(m: re.Match) -> int:
+    return MONTHS[m["am"].rstrip(".")] if m.groupdict().get("am") else MONTHS[m["bm"].rstrip(".")]
+
+
+def finished(field: str, texts: list[str], year: int, named: list[bool]) -> list[str]:
+    """The texts one list gives a date field, those that lack only the year as ``YYYY-MM-DD`` in the heading's ``year``; every other text as
+    it came. A weekday in the text must be that day's. Without a weekday the year is not taken where it may be another one: for a deadline
+    (a grant for 2027 closes in 2026), where the heading is the record's own name (``named``), and in a list that has a day of
+    another year or runs over New Year."""
+    found = [_yearless(t) for t in texts]
+    months = [_month(f[1]) for f in found if f]
+    over = any(a >= 10 and b <= 3 or a <= 3 and b >= 10 for a, b in zip(months, months[1:], strict=False)) or any(
+        int(y) != year for t in texts for y in _ANY_YEAR.findall(t))
+    careful = over or bool(set(field.casefold().split("_")) & _CLOSES)
+    out = []
+    for text, f, own in zip(texts, found, named, strict=True):
+        got = None
+        if f:
+            s, m = f
+            has = m.groupdict()
+            if (has.get("aw") or has.get("bw") or not careful and not own) and not (
+                    has.get("am") and has.get("bm") and MONTHS[has["am"].rstrip(".")] > MONTHS[has["bm"].rstrip(".")]):
+                got = day(field, f"{s[:m.end()]} {year}{s[m.end():]}")[0]
+        out.append(got or text)
+    return out

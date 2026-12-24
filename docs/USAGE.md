@@ -927,10 +927,13 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   which number is the day (`14/01/2027`). With a time, a weekday or a remark around it the day is read too, in the twelve languages:
   `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 (Kassel)`. The field stays empty when the remark moves the day
   (`postponed`, `tbc`, `or later`), when there is a second date, or when the weekday is another day's.
+- `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
+  it. The weekday must fit. Without a weekday the date stays empty for a deadline (a grant for 2027 often closes in 2026), when the year
+  is in the name of the thing itself, and in a list that runs over New Year; `Season 2027` and `2026/27` give no year.
 - `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
   5th, `end`, `end_date`, `closes` or `last_day` the 9th. `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
   and a `deadline`.
-- A page may say `Rolling`, `Open all year` or `15 January` where the order asks for a `date`. The date stays empty, because it is none. To keep
+- A page may say `Rolling`, `Open all year` or `15 January` without a year where the order asks for a `date`. The date stays empty, because it is none. To keep
   the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`
   for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
   words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.

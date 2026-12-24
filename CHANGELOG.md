@@ -12,6 +12,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A `date` field reads a day with an hour, a weekday or a remark around it, in twelve languages: `Fri 12 March 2027, 7 pm`, `12 de marzo de 2027`. `5–9 March 2027` fills only a field whose name says first or last day (`start`, `end_date`). A postponed day, two dates, and a weekday that is another day's fill nothing.
 
+- A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The weekday must fit, and where the year may be another one (a deadline, a list over New Year, `2026/27`) the field stays empty.
+
 - A `money` field reads a price with a remark that leaves it what it was: `25 euro`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`. A price per night, a deposit, `from £45` or one end of `£45–£60` fills only a field whose name asks for it (`price_per_night`, `deposit`, `price_from`, `price_max`); `£40 plus VAT` and `£12 members` fill no `price`.
 
 - A `bool` field reads a yes or a no at the start of a text, in twelve languages: `Yes`, `Nein, leider`, `Да`. `No charge` is no "no", and `Yes, but only on weekdays` leaves the field empty.

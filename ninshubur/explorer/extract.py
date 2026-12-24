@@ -43,6 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
+from .days import finished, year_of
 from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
 
@@ -915,6 +916,18 @@ def _dates(how) -> list[str]:
     return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
 
 
+def _with_the_years(doc: Doc, recs: list[dict], how) -> None:
+    """A day without its year in a date field gets the one year of the page's heading ("Concerts 2027"), where ``days.finished`` finds it safe."""
+    heading = _heading(doc) if recs else ""
+    if (year := year_of(heading)) is None:
+        return
+    for name in _dates(how):
+        of = [r for r in recs if isinstance(r.get(name), str)]
+        own = [any(isinstance(v, str) and v.casefold() == heading.casefold() for v in r.values()) for r in of]
+        for r, v in zip(of, finished(name, [r[name] for r in of], year, own), strict=True):
+            r[name] = v
+
+
 def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
     """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
     here too."""
@@ -1537,6 +1550,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
             recs, info, notes = _by_recipe(doc, url, how, recs)
         if not recs and not (info and info["used"]):
             recs = shown_records(doc, url, how)
+        if _spec(how) is not None:
+            _with_the_years(doc, recs, how)
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:
