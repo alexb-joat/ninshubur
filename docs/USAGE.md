@@ -1558,7 +1558,8 @@ dry run: nothing changed
 Without `--dry-run` it shows the same list and asks before it deletes; `--yes` skips the question (a script
 or a timer must pass it). It cannot be undone. `ninshubur forget company "Radium Labs"` (or its domain) does
 the same for a company and also removes its stored postings (from the kept snapshots too), signals, qualify
-answers and the job boards found for it (`ninshubur sources boards`). A board that shows a forgotten person's
+answers, the job boards found for it (`ninshubur sources boards`) and its own hosts among the candidates
+(`ninshubur sources candidates`). A board that shows a forgotten person's
 name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
@@ -1573,8 +1574,11 @@ name in the company's place loses the name and stays.
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
-  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled texts that
-  mention a person and people who name a forgotten company as their employer; those stay.
+  `feeds/`, `config.yaml`, `profiles.yaml`, orders, recipes): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled
+  texts that mention the name and people who name a forgotten company as their employer; those stay.
+- **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
+  the preview counts them. The logs under `logs/` and `explorer/logs/` keep the addresses that were fetched, and
+  an address can hold a company's name. `forget` changes neither.
 - **While it asks.** What a crawl stores about the name before you answer is deleted too, so "erased" can
   count more than the preview did.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved

@@ -889,6 +889,8 @@ def cmd_forget(args, app: App) -> int:
             named = ", ".join(f"{b['platform']} {b['board']}" for b in t.boards[:20]) + (", ..." if len(t.boards) > 20 else "")
             print(f"  the name on {len(t.boards)} found job board(s): {named} (the board stays)" if t.etype == "person" else
                   f"  {len(t.boards)} found job board(s): {named}, with the pages that linked them")
+        if t.candidates:
+            print(f"  its own host in {len(t.candidates)} row(s) of the hosts found in content (`ninshubur sources candidates`)")
         if t.suggestions:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
@@ -920,7 +922,11 @@ def cmd_forget(args, app: App) -> int:
     for p in samples:      # louder than the list below: a sample keeps every API value of its records, not only declared fields
         print(f"WARNING: the gold sample {p} shows the name and keeps all of those records' API values; it is your own "
               "input and forget does not edit it: remove those lines, or the file, yourself")
-    if files := [p for p in files if p not in samples]:
+    handed = [p for p in files if p.parent == app.home / "explorer" / "out"]
+    if handed:
+        print(f"not changed: {len(handed)} explorer hand-off file(s) that show the name, in {handed[0].parent}; the explorer deletes "
+              "each once 14 newer ones exist, and its postings in them are not stored again")
+    if files := [p for p in files if p not in samples and p not in handed]:
         print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
         for p in files[:20]:
             print(f"  {p}")
@@ -946,7 +952,8 @@ def cmd_forget(args, app: App) -> int:
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed", "boards": "found job board(s) " + ("deleted" if t.etype == "company" else "without the name"),
+             "snapshots": "snapshot(s) trimmed", "candidates": "candidate host row(s)",
+             "boards": "found job board(s) " + ("deleted" if t.etype == "company" else "without the name"),
              "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "

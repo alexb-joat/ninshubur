@@ -217,3 +217,57 @@ def test_an_exported_file_that_escapes_the_name_is_listed(tmp_path):
     (feeds / "facts.json").write_text(json.dumps({"by": name}), encoding="utf-8")
     (feeds / "other.md").write_text("Quill Works and Sons", encoding="utf-8")
     assert [p.name for p in erase.exported_mentions(tmp_path, [name])] == ["digest.html", "digest.md", "facts.json", "items.csv"]
+
+
+# --- the explorer's inbox, candidate hosts, and what else shows the name ------------------------------
+def _job(org: str, name: str = "Welder", **kw) -> dict:
+    return {"type": "hiring", "name": name, "url": f"https://one.example/{name.lower()}", "start": "2026-10-01", "end": "", "place": "Novi Sad",
+            "org": org, "site": "one.example", "page": "https://one.example/", "stage": "admitted", "taint": [], **kw}
+
+
+def _read_inbox(env, *recs):
+    from ninshubur.explorer import handoff
+    from ninshubur.logs import JsonlLog
+    if recs:
+        handoff.Writer(env.home, JsonlLog(env.home / "explorer" / "logs" / "explorer.jsonl"), now=lambda: NOW).write(list(recs))
+    return handoff.read_inbox(env.conn, env.policy, env.cfg, env.home, now=lambda: NOW)
+
+
+def test_a_forgotten_companys_posting_the_explorer_finds_is_not_stored_again(env):
+    assert _read_inbox(env, _job("Quillfeather Works"), _job("Other Works", "Painter")).stored == 2
+    sid = _note(env.conn, "Quillfeather Works")
+    t, done = _forget(env, "company", "Quillfeather Works")
+    assert done["items"] == 1 and "Quillfeather Works" in t.names and "[removed]" in _texts(env.conn, sid)[0]
+    rep = _read_inbox(env, _job("Quillfeather Works", "Fitter"), _job("Quillfeather Works (quillfeather.example)", "Joiner"), _job("Other Works", "Glazier"))
+    assert (rep.stored, rep.updated, rep.forgotten) == (1, 0, 2)
+    assert not _cells(env.conn, "Quillfeather") and _cells(env.conn, "Glazier")
+
+
+def test_a_forgotten_companys_own_host_leaves_the_candidates_and_stays_out(env):
+    found = [("jobs.quillfeather.example", "https://jobs.quillfeather.example/a", "careers link"), ("other.example", "https://other.example/", "link")]
+    env.ingestor._store_candidates("hn", found)
+    t, done = _forget(env, "company", "quillfeather.example")
+    assert t.stored and done["candidates"] == 1
+    env.ingestor._store_candidates("hn", found)
+    assert [r["host"] for r in rows(env.conn, "SELECT host FROM candidates WHERE host LIKE '%quillfeather%' OR host='other.example'")] == ["other.example"]
+
+
+def test_the_preview_counts_crawled_texts_that_still_name_a_company_and_lists_the_files(cli, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    conn.execute("""INSERT INTO items(uid, source, kind, title, first_seen_at, last_seen_at, attrs, legal_basis)
+                        VALUES ('q:1', 'hn', 'hiring', 'Welder at Quillfeather Works', ?, ?, ?, 'b'),
+                               ('q:2', 'hn', 'event', 'Quillfeather Works open day', ?, ?, '{}', 'b'),
+                               ('q:3', 'hn', 'event', 'Fair', ?, ?, '{"org": "Quillfeather Works"}', 'b')""",
+                     (NOW, NOW, json.dumps({"company": "Quillfeather Works"}), NOW, NOW, NOW, NOW))
+    conn.close()
+    out = home / "explorer" / "out"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "2026-10-12.jsonl").write_text(json.dumps(_job("Quillfeather Works")) + "\n", encoding="utf-8")
+    for folder in ("orders", "recipes"):
+        (home / folder).mkdir(exist_ok=True)
+        (home / folder / "q.yaml").write_text("title: Quillfeather Works jobs\n", encoding="utf-8")
+    code, out = cli("forget", "company", "Quillfeather Works", "--dry-run")
+    assert code == 0 and "not changed: 2 crawled text(s) that mention the name" in out      # its own posting goes, so it isn't counted
+    assert str(home / "orders" / "q.yaml") in out and str(home / "recipes" / "q.yaml") in out
+    assert "1 explorer hand-off file(s)" in out

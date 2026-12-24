@@ -299,11 +299,14 @@ class Forgotten:
         return one(self.conn, f"SELECT 1 AS x FROM forgotten WHERE mark IN ({','.join('?' * len(marks))}) LIMIT 1", marks) is not None  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
 
     def blocks(self, item: Any) -> bool:
-        """True for a hiring item whose company is forgotten: the item is the company's record, so it is not stored."""
+        """True for a hiring item whose company is forgotten: the item is the company's record, so it is not stored. The company
+        is read where ``Resolver.resolve`` reads it: ``company``, ``org`` (a job the explorer found), else the board's name."""
         if getattr(item, "kind", None) != "hiring":
             return False
         attrs = getattr(item, "attrs", None) or {}
-        if attrs.get("company") and self.has("company", name=attrs.get("company"), domain=attrs.get("domain")):
+        raw = str(attrs.get("company") or attrs.get("org") or attrs.get("board") or "").strip()
+        display, own = split_name(raw)
+        if raw and self.any() and (self.has("company", name=raw, domain=attrs.get("domain") or own) or self.has("company", name=display)):
             return True
         return any(e.type == "company" and self.has("company", name=e.name, domain=e.domain, key=e.key)
                    for e in getattr(item, "entities", ()))
@@ -494,7 +497,8 @@ class Target:
     snapshots: int = 0                                      # company only: kept snapshots that list its postings (trimmed)
     gold_pages: int = 0                                     # saved evaluation pages that show it or that a named line names (deleted; row G64)
     gold_lines: int = 0                                     # their pair lines, and lines whose address or values name it (marked)
-    crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
+    candidates: list[int] = field(default_factory=list)     # a company's own hosts among the hosts found in content
+    crawled_mentions: int = 0                               # crawled text naming it that stays as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
     resolver: Resolver | None = field(default=None, repr=False, compare=False)     # what ``find`` was given
@@ -509,7 +513,7 @@ class Target:
     @property
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
-                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.boards or self.snapshots)
+                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.boards or self.snapshots or self.candidates)
 
 
 _WORD = re.compile(r"\w+")
@@ -553,11 +557,11 @@ class _Written:
         return text if rx is None else rx.sub(REMOVED, text)
 
 
-def _values(conn: sqlite3.Connection, table: str, col: str) -> Iterator[tuple[int, str]]:
+def _values(conn: sqlite3.Connection, table: str, col: str, id_col: str = "id") -> Iterator[tuple[int, str]]:
     """(row id, value) of every row that has one. The names are looked for in Python, by ``_Written``: SQL's
     LIKE ignores the case of A to Z only, sees a quotation mark in a JSON column as it is escaped there, and refuses more than
     about 1,000 names at once."""
-    for r in conn.execute(f"SELECT id, {col} AS v FROM {table} WHERE {col} IS NOT NULL").fetchall():  # noqa: S608 — table and column are this module's constants
+    for r in conn.execute(f"SELECT {id_col} AS id, {col} AS v FROM {table} WHERE {col} IS NOT NULL").fetchall():  # noqa: S608 — table and column are this module's constants
         yield int(r["id"]), str(r["v"])
 
 
@@ -684,7 +688,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
                     names.add(r.name)
                     if r.domain:
                         domains.add(r.domain)
-                    raw = str(uj(it["attrs"]).get("company") or "").strip()
+                    raw = str(uj(it["attrs"]).get("company") or uj(it["attrs"]).get("org") or "").strip()
                     if raw:
                         names.add(raw)
             for e in ents:
@@ -701,6 +705,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})
         t.keys, t.domains, t.names = sorted(keys), sorted(domains), sorted(n for n in names if n)
         t.boards = _boards_of(conn, t)
+        t.candidates = [int(c["id"]) for c in rows(conn, "SELECT id, host FROM candidates ORDER BY id") if company_domain(c["host"]) in domains]
         keyset = set(t.keys)
         t.suggestions = [int(s["id"]) for s in rows(conn, "SELECT id, entity_keys FROM suggestions WHERE status != 'redacted'")
                          if keyset & {str(k) for k in uj(s["entity_keys"], [])}]
@@ -723,10 +728,11 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         from .gold import pages
         seen = pages.count_showing(home, t.wide)
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
-    if etype == "person":
-        rx = _Written(t.names)
-        if rx:
-            t.crawled_mentions = sum(1 for table, col in _CRAWLED for _, v in _values(conn, table, col) if _mentions(uj(v, v), rx))
+    rx = _Written(t.names)
+    if rx:
+        going = set(t.item_ids)
+        t.crawled_mentions = sum(1 for table, col in _CRAWLED for rid, v in _values(conn, table, col, "item_id" if table == "item_changes" else "id")
+                                 if rid not in going and _mentions(uj(v, v), rx))
     return t
 
 
@@ -750,7 +756,7 @@ def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> 
 def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     """Delete what ``t`` names. The caller holds the transaction."""
     done = {"entities": 0, "links": 0, "items": 0, "signals": 0, "aliases": 0, "qualifications": 0, "suggestions": 0,
-            "texts": 0, "snapshots": 0, "boards": 0}
+            "texts": 0, "snapshots": 0, "boards": 0, "candidates": 0}
     ids = [int(e["id"]) for e in t.entities]
     done["links"] = _delete_in(conn, "item_entities", "entity_id", ids)
     done["entities"] = _delete_in(conn, "entities", "id", ids)
@@ -761,6 +767,7 @@ def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
         for b in t.boards:
             conn.execute("DELETE FROM board_mentions WHERE platform=? AND board=? COLLATE NOCASE", (b["platform"], b["board"]))
             done["boards"] += conn.execute("DELETE FROM board_candidates WHERE id=?", (b["id"],)).rowcount
+        done["candidates"] = _delete_in(conn, "candidates", "id", t.candidates)
         for sid, kept in _trimmed_snapshots(conn, t, t.resolver):  # before the postings go: their ids are asked of ``items``
             conn.execute("UPDATE snapshots SET items_json=? WHERE id=?", (j(kept), sid))
             done["snapshots"] += 1
@@ -785,7 +792,8 @@ def _renew(conn: sqlite3.Connection, t: Target) -> None:
     """Look again for what ``t`` names: a crawl may have stored more of it, or the sweep deleted some, while the question
     waited. The rows are the ones there now; the names, domains and keys of the preview stay on the list."""
     now = find(conn, t.etype, t.query, t.resolver, counts=False)
-    t.entities, t.item_ids, t.sources, t.suggestions, t.boards = now.entities, now.item_ids, now.sources, now.suggestions, now.boards
+    t.entities, t.item_ids, t.sources, t.suggestions = now.entities, now.item_ids, now.sources, now.suggestions
+    t.boards, t.candidates = now.boards, now.candidates
     t.names, t.domains, t.keys = (sorted({*a, *b}) for a, b in ((t.names, now.names), (t.domains, now.domains), (t.keys, now.keys)))
 
 
@@ -872,8 +880,8 @@ def _unescaped(text: str) -> str:
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
     match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
-    (config, profiles, aliases) and the files under ``gold/`` (a gold sample among them). They are the operator's own:
-    listed, not changed."""
+    (config, profiles, aliases), orders and recipes, the explorer's hand-off files and the files under ``gold/`` (a gold sample
+    among them). They are listed, not changed."""
     from .gold.pages import slug_re
     rx, slug = _Written(names), slug_re(list(names))
     if not rx:
@@ -883,7 +891,8 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     gold = home / "gold"       # what a gold run derived from saved pages (pairs, sheets, disagreements); the pages themselves are deleted
     derived = sorted(p for p in gold.rglob("*") if "pages" not in p.relative_to(gold).parts and not p.is_symlink()) \
         if gold.is_dir() and not gold.is_symlink() else []
-    for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
+    written = [p for pattern in ("orders/**/*", "recipes/**/*", "explorer/out/*.jsonl") for p in sorted(home.glob(pattern))]
+    for p in sorted(home.glob("*.y*ml")) + written + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
             if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and (
                     rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or rx.search(_unescaped(text))

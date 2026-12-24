@@ -566,7 +566,7 @@ class Ingestor:
         now = self.now()
         for host, example, reason in cands:
             host = host.lower()
-            if not host or self.policy.host_denied(host):
+            if not host or self.policy.host_denied(host) or self.forgotten.has("company", domain=host):
                 continue
             self.conn.execute(
                 """INSERT INTO candidates(host, example_url, found_in_source, reason, count, first_seen, last_seen)
