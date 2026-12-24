@@ -11,7 +11,7 @@ import time
 import pytest
 
 from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapter
-from ninshubur.adapters.provider_docs import parse_page
+from ninshubur.adapters.provider_docs import _tokens, parse_page
 from ninshubur.config import SourceConfig
 from ninshubur.items import item_uid
 from ninshubur.parse import htmltree, people
@@ -166,6 +166,46 @@ def test_a_deeply_nested_page_with_many_card_groups_is_read_in_seconds():
     start = time.perf_counter()
     extract(parse_html(html), "https://conf.example.com/")
     assert time.perf_counter() - start < 15
+
+
+LONG = "9" * 5_000   # past the 4,300 digits int() takes from a text, and past the largest float
+
+
+@pytest.mark.parametrize("page, md, row", [
+    ("models-overview", "| Feature | A |\n| Claude API ID | a-1 |\n| Context window | {n} |\n| Max output | 64K |\n",
+     {"model_id": "a-1", "name": "A", "status": "active", "max_output": 64_000}),
+    ("models-overview", "| Feature | A |\n| Claude API ID | a-1 |\n| Context window | 1M |\n| Max output | {n}K tokens |\n",
+     {"model_id": "a-1", "name": "A", "status": "active", "context": 1_000_000}),
+    ("pricing", "| Model | Base input |\n| Claude A (up to 200,000 tokens) | $1 | - | - | - | $2 |\n"
+                "| Claude A (over {n} tokens) | $3 | - | - | - | $4 |\n",
+     {"model_id": "claude-a", "name": "Claude A", "input_per_mtok": 1, "output_per_mtok": 2}),
+    ("model-pages", "Model ID: `a-1`\n{n} context window\n128,000 max output tokens\n",
+     {"model_id": "a-1", "status": "active", "max_output": 128_000}),
+    ("model-pages", "Model ID: `a-1`\n400,000 context window\n{n} max output tokens\n",
+     {"model_id": "a-1", "status": "active", "context": 400_000}),
+    ("model-pages", "Model ID: `a-1`\n| Input | $2 | 1M tokens |\n| Output | $8 | 1M tokens |\n"
+                    "Prompts with more than {n}K input tokens are priced at 2x input and 1.5x output.\n",
+     {"model_id": "a-1", "status": "active", "input_per_mtok": 2, "output_per_mtok": 8}),
+], ids=["context", "output", "threshold", "openai context", "openai output", "openai threshold"])
+@pytest.mark.parametrize("n", [LONG, "9" * 400, "9," * 200 + "9", "9" * 16], ids=["5000 digits", "400 digits", "commas", "16 digits"])
+def test_a_number_too_long_to_be_one_is_left_out_and_the_rest_of_the_page_is_read(page, md, row, n):
+    provider = "openai" if page == "model-pages" else "anthropic"
+    assert parse_page(provider, page, md.replace("{n}", n)) == [row]
+
+
+@pytest.mark.parametrize("cell", ["9" * 10_000 + "x", "9," * 5_000 + "x", "1." + "9" * 10_000 + "x"], ids=["digits", "commas", "decimals"])
+def test_a_long_run_of_digits_in_an_overview_cell_is_read_at_once(cell):
+    """Every digit was tried as the start of the number, and from each one the rest was read again: 20,000 took 22 s."""
+    start = time.perf_counter()
+    assert _tokens(cell) is None
+    assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize("cell, n", [("1M tokens", 1_000_000), ("200K", 200_000), ("1.5M", 1_500_000), ("200,000 tokens", 200_000), ("~64 k", 64_000),
+                                     ("up to 1,000,000, in beta", 1_000_000), ("100,000,000", 100_000_000), ("none", None), ("", None),
+                                     ("9" * 5_000 + " or 200K", 200_000)])
+def test_an_ordinary_number_of_tokens_is_read_as_before(cell, n):
+    assert _tokens(cell) == n
 
 
 def lines_run(html: str) -> tuple[int, int]:
