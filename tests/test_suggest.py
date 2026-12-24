@@ -737,7 +737,9 @@ def decide(env, decision="accept", sid=1):
 
 
 def calendar(env, home):
-    return IcsSink(env.conn, home, now=env.clock.now).write_all().read_text().replace("\r\n ", "")
+    path = IcsSink(env.conn, home, now=env.clock.now).write_all()
+    assert path.read_bytes().count(b"\r\n") == path.read_bytes().count(b"\n") and b"\r\r" not in path.read_bytes()
+    return path.read_text(encoding="utf-8").replace("\n ", "")
 
 
 @pytest.mark.parametrize("flag", ["tainted", "held"])
