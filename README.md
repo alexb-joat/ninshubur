@@ -9,7 +9,7 @@
 
 What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 
-[![ci](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml)
+[![ci](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/ci.yml) [![ci-macos](https://github.com/alexb-joat/ninshubur/actions/workflows/ci-macos.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/ci-macos.yml)
 [![codeql](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml/badge.svg)](https://github.com/alexb-joat/ninshubur/actions/workflows/codeql.yml)
 [![pypi](https://img.shields.io/pypi/v/ninshubur)](https://pypi.org/project/ninshubur/)
 ![python](https://img.shields.io/badge/python-3.11%2B-3776AB)
