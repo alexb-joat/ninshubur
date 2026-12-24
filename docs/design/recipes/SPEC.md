@@ -55,6 +55,7 @@ With `nth`, a step keeps the nth match under each node it starts from, in page o
 | Field key | What | Allowed |
 |---|---|---|
 | `path` | the path from the record root to the node | a path; empty or absent is the record root itself |
+| `from` | read the field from above the record instead of inside it ("A value from above the record") | `above`; the path then starts at the page's root and has at least one step |
 | `take` | what of the node | `text` (default): the node's visible text, whitespace collapsed; or the attribute `href`, `content`, `datetime`, `title` or `alt`; or `page`: the address the page was read from (then the path is empty and there are no cuts) |
 | `after` | keep what follows the first occurrence of this text | 1 to 40 characters |
 | `before` | keep what precedes the first occurrence of this text (after `after` has cut) | 1 to 40 characters |
@@ -141,6 +142,51 @@ provenance: {by: hand, date: "2026-12-15", pages: [], n: 0, agreement: "0/0"}
 
 A detail page (one record a page) has `record: []`: the whole page is the root.
 
+### A value from above the record
+
+A list page often says a thing once, above the list: the heading "Charter airlines" over a table of airlines, or a fund's name in
+the page's title. A person who copies a row copies that too. `from: above` reads it:
+
+```yaml
+record:
+  - {tag: table, class: [fleet]}
+  - {tag: tr}
+fields:
+  name:   {path: [{tag: td, nth: 1}]}
+  kind:   {from: above, path: [{tag: h2}]}                     # the heading over this row's table
+  source: {from: above, path: [{tag: title}], before: " | "}   # the page's own title
+```
+
+The path starts at the page's root, and of all the nodes it finds the field takes **the nearest one that ends before the record
+starts**, in page order. So two tables under two headings each get their own heading, with no position to count. `take`, `after`,
+`before`, the length limits and the hidden-node rule are the same as inside a record, and the value is read anew from each page.
+
+The nearest node either belongs to the record or the field is empty; the reader never goes back to an earlier one. It does not
+belong, and the field is empty, when:
+
+- it is empty, or a cut's text is not in it;
+- it sits in a `section`, `article`, `aside` or `nav` that the record is not in;
+- it is a heading (`h1` to `h6`), and a heading of the same or a higher level stands between it and the record. A hidden heading
+  counts here, though its text is never read: a list whose own heading is hidden does not get the heading of the list before it.
+
+What stands inside any node the `record` path picks is never "above" the next one (a group's label in a table row of its own is
+read only when the `record` path leaves that row out). A node after the record, or one the record is inside,
+is not above it; with `record: []` nothing is, and such a recipe reads the title or a heading with a plain path.
+
+**A record still needs a value of its own.** A value from above, like the page's address, never makes a record by itself: a root
+that gives nothing from inside itself is no record, even when every required field is read from above.
+
+**What the reader cannot know.** On a page with no `section` around each list, a list whose heading was removed stands under the
+heading before it, for the reader as for a person. A cut on a word the heading must hold (`before: " airlines"`) narrows this. The
+same holds for a label that is no heading (a `div` or `p`): only a `section`, `article`, `aside` or `nav` ends its reach.
+
+**Why one form.** A plain path from the page's root would read the saved pages of 24 Dec 2026 too, but it gives every record of the
+page the same value and finds a list's heading only by counting headings. "The nearest heading" alone cannot read a title or a
+`meta`. The nearest match of a path covers both.
+
+**Cost.** Each such path is followed once a page, not once a record, and the page is numbered once; both count toward the 200,000
+visits. When they run out, no field is read from above.
+
 ## 3. The reader, in its order of work
 
 The reader is `extract.recipe_records`, in `ninshubur/explorer/extract.py`, the module that runs only inside the bwrap sandbox. The
@@ -155,9 +201,10 @@ parent never calls it: it sends the recipe in the request line and reads the ans
    `aria-hidden="true"`, `display:none` or `visibility:hidden` on it or an ancestor: `extract._hidden`) is never a root and never
    entered on the way. At most 50 roots.
 4. **Fields.** For each root and each field, the field's path from the root; the first visible node it finds; the text or
-   attribute; the cuts; the trim. Text is read without the text of hidden descendants.
+   attribute; the cuts; the trim. Text is read without the text of hidden descendants. A field with `from: above` takes the
+   nearest node before the root instead (section 2).
 5. **Records.** A root gives a record when it has a value for each field the order requires (the cycle sends that list with the
-   recipe) and at least one value. Repeats are dropped.
+   recipe) and at least one value read from inside the root. Repeats are dropped.
 6. **The answer.** The records go out under the same `mapped` key as structured records, so every check after the sandbox applies
    unchanged: `sandbox.check_output`, the taint scan and `_clean_mapped` (`read_page`), `extract.fit_mapped`, the hand-off line check
    (G57) and the stored projection (G56). The answer also carries a `recipe` key with the recipe's id, version, whether it was used,
