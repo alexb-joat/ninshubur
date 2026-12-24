@@ -5,6 +5,7 @@ No test here opens a socket: the transport is a mock, and a test that proves it 
 from __future__ import annotations
 
 import asyncio
+import copy
 import io
 import json
 import os
@@ -111,12 +112,39 @@ def once(**kw) -> tuple[int, str, str]:
     return rc, out.getvalue(), err.getvalue()
 
 
+class Runs:
+    """``bench.run`` that reads each sample folder once and gives that run again. Two runs of one checkout are the same run,
+    which ``test_two_runs_give_identical_json`` proves with a second real one, so a test of what is printed needs no run of its own."""
+
+    def __init__(self, run):
+        self.real, self.kept = run, {}
+
+    def __call__(self, root: Path = bench.SAMPLES) -> bench.Result:
+        if root not in self.kept:
+            self.kept[root] = self.real(root)
+        return copy.deepcopy(self.kept[root])
+
+
 @pytest.fixture(scope="module")
-def first(tmp_path_factory):
+def runs():
+    return Runs(bench.run)
+
+
+@pytest.fixture(scope="module")
+def first(runs):
     """One whole run as ``--json``: most tests below read it instead of running again."""
-    rc, out, err = once(as_json=True)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(bench, "run", runs)
+        rc, out, err = once(as_json=True)
     assert rc == 0
     return json.loads(out), out, err
+
+
+@pytest.fixture
+def run_once(first, runs, monkeypatch):
+    """``first``, and ``bench.run`` gives its run again to a test of what a command prints."""
+    monkeypatch.setattr(bench, "run", runs)
+    return first
 
 
 @needs_bwrap
@@ -144,8 +172,8 @@ def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
 
 
 @needs_bwrap
-def test_the_recipe_traps_give_no_record_and_the_layout_trap_is_a_recipe_no_match(first):
-    sc = first[0]
+def test_the_recipe_traps_give_no_record_and_the_layout_trap_is_a_recipe_no_match(run_once):
+    sc = run_once[0]
     t = sc["total"]
     manifest = json.loads((SAMPLES / "manifest.json").read_text())
     hidden = [d for d in manifest["decoys"] if d["site"] == "journal.quenby.example"]
@@ -158,12 +186,12 @@ def test_the_recipe_traps_give_no_record_and_the_layout_trap_is_a_recipe_no_matc
 
 
 @needs_bwrap
-def test_the_calendar_without_end_is_followed_no_further_than_the_hop_limit_and_gives_no_record(first):
+def test_the_calendar_without_end_is_followed_no_further_than_the_hop_limit_and_gives_no_record(run_once):
     res = bench.run()
     months = sorted(int(p.rsplit("/", 1)[1]) for h, p in res.requests if h == "events.larch.example" and p.startswith("/calendar/month/"))
     assert months and len(months) < 6 and max(months) <= 3, months   # the endless links ran out at the hop limit, not the month 12
     assert not [r for r in res.records if "calendar" in r["page"]]
-    assert first[0]["orders"]["gatherings"]["false_records"] == 0
+    assert run_once[0]["orders"]["gatherings"]["false_records"] == 0
 
 
 @needs_bwrap
@@ -173,12 +201,12 @@ def test_two_runs_give_identical_json(first):
 
 
 @needs_bwrap
-def test_the_text_has_one_table_the_losses_the_interval_and_the_synthetic_web_line(first):
+def test_the_text_has_one_table_the_losses_the_interval_and_the_synthetic_web_line(run_once):
     rc, out, err = once()
     assert rc == 0
     assert out.rstrip().endswith(bench.DISCLAIMER)
     assert out.count("recall (95% interval)") == 1 and "losses, requests that brought no page (n=" in out
-    sc = first[0]
+    sc = run_once[0]
     t = sc["total"]
     lo, hi = wilson(t["found"], t["planted"])
     assert f"{t['found']}/{t['planted']}" in out and f"({100 * lo:.0f}-{100 * hi:.0f})" in out
@@ -280,35 +308,35 @@ def test_the_recorded_baseline_is_a_run_of_these_samples():
 
 
 @needs_bwrap
-def test_against_a_run_of_the_same_checkout_prints_no_score_worse_and_exits_0(first, tmp_path):
+def test_against_a_run_of_the_same_checkout_prints_no_score_worse_and_exits_0(run_once, tmp_path):
     f = tmp_path / "main.json"
-    f.write_text(first[1])
+    f.write_text(run_once[1])
     rc, out, _ = once(against=str(f))
     assert rc == 0 and out.rstrip().endswith("no score worse")
 
 
 @needs_bwrap
-def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recall(first, tmp_path):
-    copy = tmp_path / "bench"
-    shutil.copytree(SAMPLES, copy)
-    page = copy / "grants.fenwick.example" / "open-lab-kit.html"
+def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recall(run_once, tmp_path):
+    altered = tmp_path / "bench"
+    shutil.copytree(SAMPLES, altered)
+    page = altered / "grants.fenwick.example" / "open-lab-kit.html"
     text = page.read_text()
     page.write_text(re.sub(r'<script type="application/ld\+json">.*?</script>', "", text, flags=re.S))   # the record is gone, still planted
     base = tmp_path / "main.json"
-    base.write_text(first[1])
-    rc, out, _ = once(against=str(base), samples=str(copy))
+    base.write_text(run_once[1])
+    rc, out, _ = once(against=str(base), samples=str(altered))
     assert rc == 1
-    total = first[0]["total"]
+    total = run_once[0]["total"]
     assert f"worse: recall (total): {total['found']}/{total['planted']}" in out
     assert f"-> {total['found'] - 1}/{total['planted']}" in out
     assert "worse: recall (grant-calls): 5/5 (100%) -> 4/5 (80%)" in out   # 5/5 since the recipes read Harlow (was 3/5)
     assert "no score worse" not in out
-    rc, out, _ = once(against=str(base), samples=str(copy), as_json=True)
+    rc, out, _ = once(against=str(base), samples=str(altered), as_json=True)
     assert rc == 1 and any(x.startswith("recall (total)") for x in json.loads(out)["worse"])
 
 
 @needs_bwrap
-def test_a_plain_run_prints_its_difference_from_the_recorded_baseline(first):
+def test_a_plain_run_prints_its_difference_from_the_recorded_baseline(run_once):
     rc, out, _ = once()
     assert rc == 0 and f"against the recorded baseline ({bench.BASELINE}):" in out
     assert "  no score worse" in out or "  worse: " in out
