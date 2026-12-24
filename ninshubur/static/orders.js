@@ -297,22 +297,23 @@
   /* ---- the form model ---- */
   function formFrom(o) {
     if (!o) {
-      return { id: '', title: '', question: '', fields: [{ name: 'name', type: 'str', required: true, max: '', max_items: '', values: '' }, { name: 'url', type: 'url', required: true, max: '', max_items: '', values: '' }],
+      return { id: '', title: '', question: '', fields: [{ name: 'name', type: 'str', required: true, max: '', max_items: '', values: '', leave: '' }, { name: 'url', type: 'url', required: true, max: '', max_items: '', values: '', leave: '' }],
         sites: '', search: '', sources: [], types: '', map: {}, labels: {}, ppd: '20', share: '10', stopRecords: '', stopDays: '', look: '7d' };
     }
     const sd = (o.how && o.how.structured) || null, stop = (o.much && o.much.stop) || {};
     return {
       id: o.id || '', title: o.title || '', question: o.question || '',
       fields: Object.entries(o.fields || {}).map(([name, s]) => ({ name, type: s.type, required: !!s.required, max: s.max === undefined ? '' : String(s.max),
-        max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', ') })),
+        max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', '), leave: ((o.leave_out || {})[name] || []).join(', ') })),
       sites: ((o.where && o.where.sites) || []).join('\n'), search: ((o.where && o.where.search) || []).join('\n'), sources: [...((o.where && o.where.sources) || [])],
       types: sd ? sd.types.join(', ') : '', map: sd ? { ...sd.map } : {}, labels: sd ? { ...sd.labels } : {},   // labels: named in the file only, kept here as they are
       ppd: String(o.much.pages_per_day), share: String(Math.round(o.much.budget_share * 10000) / 100),
       stopRecords: stop.records === undefined ? '' : String(stop.records), stopDays: stop.days === undefined ? '' : String(stop.days), look: o.much.look_again || '7d',
     };
   }
+  const WORDY = ['str', 'list_str', 'enum'];   // the types whose rows a word can leave out (orderwords.FIELD_TYPES)
   function toBody(f) {
-    const fields = {};
+    const fields = {}, leave = {};
     for (const r of f.fields) {
       const name = r.name.trim();
       if (!name) continue;
@@ -322,6 +323,7 @@
       if ((r.type === 'str' || r.type === 'list_str') && String(r.max).trim() !== '') s.max = num(r.max);
       if (r.type === 'list_str' && String(r.max_items).trim() !== '') s.max_items = num(r.max_items);
       fields[name] = s;
+      if (WORDY.includes(r.type) && split(r.leave).length) leave[name] = split(r.leave);
     }
     const types = split(f.types);
     const how = { recipes: 'off', person_fields: 'off' };
@@ -337,7 +339,7 @@
     if (String(f.stopRecords).trim() !== '') stop.records = num(f.stopRecords);
     if (String(f.stopDays).trim() !== '') stop.days = num(f.stopDays);
     if (Object.keys(stop).length) much.stop = stop;
-    return { id: f.id.trim(), title: f.title.trim(), question: f.question.trim(), fields, where: { sites: lines(f.sites), search: lines(f.search), sources: f.sources }, how, much };
+    return { id: f.id.trim(), title: f.title.trim(), question: f.question.trim(), fields, ...(Object.keys(leave).length ? { leave_out: leave } : {}), where: { sites: lines(f.sites), search: lines(f.search), sources: f.sources }, how, much };
   }
   const dirty = () => !!S.form && (S.isNew || JSON.stringify(toBody(S.form)) !== S.savedBody);
 
@@ -401,10 +403,12 @@
         if (r.type === 'enum') extra.push(h('label', { class: 'or-x' }, 'values ', bind(r, 'values', { maxlength: 300, placeholder: 'a, b, c', 'aria-label': r.name + ' values' })));
         if (r.type === 'str' || r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max', { maxlength: 4, inputmode: 'numeric', placeholder: 'max 200', 'aria-label': r.name + ' longest text, default 200' })));
         if (r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max_items', { maxlength: 3, inputmode: 'numeric', placeholder: 'max items 10', 'aria-label': r.name + ' most items, default 10' })));
+        if (WORDY.includes(r.type)) extra.push(h('label', { class: 'or-x', title: 'A row with one of these words in this field stays out of the table. Commas between words.' },
+          bind(r, 'leave', { maxlength: 1300, placeholder: 'leave out', 'aria-label': (r.name || 'field ' + (i + 1)) + ': leave out rows with these words, commas between them' })));
         return h('div', { class: 'or-fr' }, nm, h('span', { class: 'or-ft' }, type, extra), h('span', { class: 'or-fq' }, req), map, x);
       });
       const add = h('button', { class: 'btn sm', type: 'button' }, '+ field');
-      add.addEventListener('click', () => { if (f.fields.length < 30) { f.fields.push({ name: '', type: 'str', required: false, max: '', max_items: '', values: '' }); fill(f.fields.length - 1); edited(); } });
+      add.addEventListener('click', () => { if (f.fields.length < 30) { f.fields.push({ name: '', type: 'str', required: false, max: '', max_items: '', values: '', leave: '' }); fill(f.fields.length - 1); edited(); } });
       put(box, head, rowsEl, h('div', null, add));
       if (typeof focus === 'number' && focus >= 0) { const e = box.querySelectorAll('.or-fr')[focus]; if (e) e.querySelector('button').focus(); } else if (focus === -1) add.focus();
     };
@@ -521,7 +525,7 @@
         h('h3', { class: 'or-h3' }, 'Forecast, from measured rates'),
         h('ul', { class: 'or-fc' }, (b.forecast_lines || []).map((l) => h('li', { class: l.startsWith(' ') ? 'sub' : '' }, l.trim()))),
         h('dl', { class: 'kv wide or-kv' }, h('dt', null, 'First run'), h('dd', null, b.first_run ? 'due about ' + b.first_run : 'at the explorer\'s next timer run'),
-          h('dt', null, 'Writes'), h('dd', null, b.writes || '—')),
+          h('dt', null, 'Writes'), h('dd', null, b.writes || '—'), b.leave_out ? [h('dt', null, 'Words'), h('dd', null, b.leave_out.line)] : null),
         h('h3', { class: 'or-h3' }, 'What it can\'t do'), h('ul', { class: 'or-cannot' }, (b.cannot || []).map((c) => h('li', null, c))));
     }
     const discard = h('button', { class: 'btn', type: 'button', disabled: !dirty() }, 'Discard');
@@ -569,7 +573,7 @@
       if (f.fields.length >= 30) return;
       let name = p.field;
       for (let n = 2; f.fields.some((r) => r.name.trim() === name); n++) name = p.field + '_' + n;
-      row = { name, required: false, values: '' };
+      row = { name, required: false, values: '', leave: '' };
       f.fields.push(row);
     }
     Object.assign(row, { type: p.type, max: p.max ? String(p.max) : '', max_items: p.max_items ? String(p.max_items) : '' });
@@ -734,10 +738,11 @@
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d3' },
         h('h2', { id: 'or-d3', class: 'or-h2' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
         fillBox(o, d.fill),
-        t.rows.length ? X.orderTable({ ...t, rows: S.recAll ? t.rows : t.rows.slice(0, REC_SHOWN) }, types) : h('p', { class: 'empty' }, 'No record yet. Records from this order appear here and in Results, under the order picker.'),
+        t.rows.length ? X.orderTable({ ...t, rows: S.recAll ? t.rows : t.rows.slice(0, REC_SHOWN) }, types) : h('p', { class: 'empty' }, t.left_out_by_words && t.left_out_by_words.total ? 'Every record is left out by the order\'s words.' : 'No record yet. Records from this order appear here and in Results, under the order picker.'),
         t.rows.length > REC_SHOWN ? more : null,
         t.total > t.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.rows.length) + ' of ' + n0(t.total) + ' can be shown here; CSV and JSON hold them all.') : null,
-        t.left_out ? h('p', { class: 'dim small' }, n0(t.left_out) + ' records are left out because a detector flagged them.') : null),
+        t.left_out ? h('p', { class: 'dim small' }, n0(t.left_out) + ' records are left out because a detector flagged them.') : null,
+        X.leftOutRows(t, types)),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d4' }, h('h2', { id: 'or-d4' }, h('span', { class: 'code' }, '04'), 'Changes · from the audit log'),
         audit.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['#', 'When', 'What', 'State', 'Note'].map((x, i) => h('th', { class: i ? '' : 'n' }, x)))), h('tbody', null, audit))))
           : h('p', { class: 'empty' }, 'No change logged for this order.')));
