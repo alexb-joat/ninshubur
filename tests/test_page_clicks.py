@@ -90,3 +90,29 @@ def test_a_late_answer_never_puts_one_profiles_question_under_another(clicks):
     got = clicks("prompts_two_quick_picks")
     assert got["title"].endswith("gamma.qualify") and got["box"] == "First question of gamma?" and got["chip"] == ""
     assert got["between"]["title"].endswith("beta.qualify") and got["between"]["box"] is False  # no box to type alpha's into
+
+
+# --- a confirmed step whose answer never comes: the server may have done it -------------------------------
+LOST = "No answer came from Ninshubur's server, so this may or may not have been done."
+
+
+def test_stop_without_an_answer_does_not_say_nothing_was_written(clicks):
+    got = clicks("stop_without_an_answer")
+    assert got["stopped"] is True and LOST in got["said"]
+    assert "Not known" in got["said"] and "Not done" not in got["said"]
+
+
+def test_a_preview_without_an_answer_still_says_nothing_was_written(clicks):
+    said = clicks("stop_preview_without_an_answer")["said"]
+    assert "Not done" in said and "nothing was written" in said
+
+
+def test_an_applied_question_without_an_answer_is_read_again(clicks):
+    got = clicks("prompts_apply_without_an_answer")
+    assert LOST in got["said"] and got["box"] == got["file"] == "My own question of alpha?"
+
+
+def test_an_applied_setting_without_an_answer_is_read_again(clicks):
+    got = clicks("settings_apply_without_an_answer")
+    assert "No answer came, but the settings were read again and hold these values." in got["said"]
+    assert got["holds"] == got["asked"] and "waiting" not in got["map"]

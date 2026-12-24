@@ -213,6 +213,7 @@
     X.ask({
       title: word + ' ' + r.name + '?', path: '/api/decide', payload: { suggestion: r.suggestion_id, decision },
       confirm: (b) => ({ expect: b.status }), confirmText: word + ' #' + r.suggestion_id,
+      reread: load,
       done: (res) => { if (res.ok && res.body.written) load(); },
     });
   }

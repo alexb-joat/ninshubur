@@ -52,23 +52,23 @@
   }
 
   /* ---- talking to the server ---- */
-  async function call(path, init) {
+  async function call(path, init, payload) {
     try {
       const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, headers: { 'X-Ninshubur-Token': P.TOKEN, ...(init && init.headers) } });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.');
     }
   }
   const get = (path) => call(path, { method: 'GET' });
-  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, payload);
 
   /* ---- preview, then the one button that says what it does ----
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
      fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
-     the preview itself is refused. */
+     the preview itself is refused, reread() when no answer came to the confirming POST: show what the server holds now. */
   let owner = 0;
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
@@ -83,7 +83,7 @@
     const draw = (res, extra) => {
       const b = res.body || {};
       title.textContent = b.title || o.title;
-      put(lines, b.error ? h('p', null, st('stop', 'Not done'), ' ', b.error) : null,
+      put(lines, b.error ? h('p', null, P.verdict(b), ' ', b.error) : null,
         o.lines && !b.error && b.written === false ? o.lines(b) : (b.lines || []).map((l) => h('p', null, l)), extra || null);
     };
     go.addEventListener('click', async () => {
@@ -99,7 +99,7 @@
       shut.addEventListener('click', close);
       put(acts, shut);
       shut.focus();
-      if (o.done) o.done(res);
+      if (res.body.unknown) { P.load(); if (o.reread) o.reread(); } else if (o.done) o.done(res);
     });
     title.textContent = o.title;
     put(lines, h('p', { class: 'dim' }, 'Reading what would change…'));

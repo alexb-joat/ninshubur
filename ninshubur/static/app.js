@@ -510,7 +510,14 @@
     }
   }
 
-  window.NinshuburPage = { TOKEN, load, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
+  /* The answer to show when none came. A preview writes nothing, so that can be said; a confirmed step may have been done before
+     the connection was lost, so it is not known, and the caller reads the page again. */
+  const noAnswer = (payload, nothing) => ({ ok: false, status: 0, body: payload && payload.confirm === true
+    ? { unknown: true, error: 'No answer came from Ninshubur\'s server, so this may or may not have been done. Look at the page before you press again; is `ninshubur serve` still running?' }
+    : { error: nothing } });
+  const verdict = (b, no) => (b.unknown ? st('warn', 'Not known') : st('stop', no || 'Not done'));
+
+  window.NinshuburPage = { TOKEN, load, noAnswer, verdict, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
 
   frame();
   drawLens();

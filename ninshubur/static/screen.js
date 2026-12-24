@@ -983,10 +983,10 @@
     try {
       const r = await fetch('/api/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Ninshubur-Token': P.TOKEN }, body: JSON.stringify(payload) });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer; nothing was fetched.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer; nothing was fetched.');
     }
   }
 
@@ -1050,7 +1050,7 @@
       const box = h('div', { class: 'preview', id: 'cr-look-preview' });
       if (S.look.busy && !res) box.append(h('p', { class: 'dim' }, 'Asking what a look would do…'));
       else if (b.error) {
-        box.append(h('p', null, st('stop', 'Not now'), ' ', b.error));
+        box.append(h('p', null, P.verdict(b, 'Not now'), ' ', b.error));
         if (b.next_allowed) box.append(h('p', { class: 'dim small' }, 'Allowed again at ' + hm(b.next_allowed) + '.'));
         const close = h('button', { class: 'btn sm', type: 'button', 'data-f': 'look-close' }, 'Close');
         close.addEventListener('click', () => { S.look.open = false; S.look.res = null; schedule(); });

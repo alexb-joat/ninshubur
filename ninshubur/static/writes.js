@@ -14,10 +14,10 @@
     try {
       const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Ninshubur-Token': P.TOKEN }, body: JSON.stringify(payload) });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer; nothing was written.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer; nothing was written.');
     }
   }
 
@@ -36,7 +36,7 @@
       const b = res.body || {};
       title.textContent = b.title || opts.title;
       const kids = [];
-      if (b.error) kids.push(h('p', null, st('stop', 'Not done'), ' ', b.error));
+      if (b.error) kids.push(h('p', null, P.verdict(b), ' ', b.error));
       for (const line of b.lines || []) kids.push(h('p', null, line));
       if (b.written === false && !b.error && !b.nothing) kids.push(h('p', { class: 'dim' }, 'Nothing is written yet.'));
       put(linesEl, kids);
@@ -58,7 +58,7 @@
       closeBtn.addEventListener('click', close);
       put(acts, closeBtn);
       closeBtn.focus();
-      if (res.ok && res.body.written) P.load();
+      if ((res.ok && res.body.written) || res.body.unknown) P.load();
     });
     if (opts.field) {
       input = h('input', { class: 'v', type: 'text', maxlength: 300, 'aria-label': opts.field, placeholder: opts.placeholder || '' });
@@ -228,6 +228,10 @@
       preview = res;
       marks();
       renderBar();
+      if (!res.body.unknown) return;
+      await P.load(); // an edit the server holds by now is no longer an edit (after, below)
+      if (!count()) result = { title: 'Applied', lines: ['No answer came, but the settings were read again and hold these values.'] };
+      renderBar();
     }
   }
 
@@ -257,7 +261,7 @@
       } else {
         const disc = h('button', { class: 'btn sm', type: 'button' }, 'Discard');
         disc.addEventListener('click', discard);
-        kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
+        kids.push(h('div', { class: 'preview', role: 'alert' }, st('warn', preview.body && preview.body.unknown ? 'Not known' : 'Cannot apply'), h('span', null, (preview.body && preview.body.error) || 'The server refused the preview.'), disc));
       }
     } else if (result) {
       kids.push(h('p', { class: 'preview', role: 'status' }, st('ok', result.title), h('span', { class: 'dim' }, (result.lines || []).slice(-1)[0] || '')));
@@ -281,7 +285,9 @@
     after(d) {
       stopButton(d);
       // A value someone else changed (the command line, another tab) is no longer an edit of ours.
-      for (const x of d.settings.learnable) if (Object.prototype.hasOwnProperty.call(edits, x.key) && edits[x.key] === fmt(x.value)) delete edits[x.key];
+      const same = d.settings.learnable.filter((x) => Object.prototype.hasOwnProperty.call(edits, x.key) && edits[x.key] === fmt(x.value));
+      for (const x of same) delete edits[x.key];
+      if (same.length) schedule(); // the count on the map, and the preview of what is left
       renderBar();
     },
   };

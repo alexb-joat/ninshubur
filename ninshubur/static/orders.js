@@ -102,18 +102,20 @@
     toast(message || res.body.title, res.body.change);
     if (S.view === 'order') loadOne(S.id); else loadList();
   }
+  /* No answer came: show the order or the list as the server holds it now. An edit form stays as it is. */
+  function reread() { if (S.view === 'order') loadOne(S.id); else if (S.view !== 'edit') loadList(); }
   function moveFlow(id, verb) {
     X.ask({
       title: (verb === 'pause' ? 'Pause' : 'Resume') + ' this order?', path: '/api/order/' + verb, payload: { id },
       confirm: (b) => ({ expect: b.before }), confirmText: verb === 'pause' ? 'Pause the order' : 'Resume the order',
-      extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, done: (res) => afterWrite(res),
+      extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, reread, done: (res) => afterWrite(res),
     });
   }
   function undoFlow(change) {
     X.ask({
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
       confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
-      closeOnDone: true, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit') go('list'); else afterWrite(res); } },
+      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit') go('list'); else afterWrite(res); } },
     });
   }
   function applyFlow(payload, after) {
@@ -122,7 +124,7 @@
     Object.defineProperty(body, 'note', { enumerable: true, get: () => note.value });
     X.ask({
       title: 'Apply this order?', path: '/api/order/apply', payload: body, cancelText: 'Back',
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply', closeOnDone: true,
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply', closeOnDone: true, reread,
       lines: (b) => [h('p', { class: 'dim' }, 'This is what changes. Undo puts the file back.'), h('ol', { class: 'or-writes' }, (b.writes || b.lines || []).map((l) => h('li', null, l)))],
       extra: (b) => h('div', null,
         h('dl', { class: 'kv wide or-kv' },
@@ -142,7 +144,7 @@
     const body = toBody(S.form);
     X.ask({
       title: S.isNew ? 'Save this draft?' : 'Save these changes?', path: '/api/order/save', payload: { order: body, new: S.isNew, expect: S.hash },
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Save', cancelText: 'Back', extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true,
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Save', cancelText: 'Back', extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, reread,
       done: (res) => { if (res.ok && res.body.written) { toast('Saved ' + (body.title || body.id), res.body.change); S.isNew = false; S.id = body.id; go('order', body.id); } },
     });
   }

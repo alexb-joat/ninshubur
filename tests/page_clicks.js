@@ -25,6 +25,10 @@ async function otherTab(profile, question) {
   return api('/api/qualify', { ...asked, expect: before, confirm: true });
 }
 
+/* ---- the preview -> confirm dialog, and a confirmed step whose answer never comes ---- */
+const answered = () => until('the answer', () => dialog() && button(dialog(), /^Close/) && text(dialog()));
+const loseConfirmed = (path) => net.rules.push({ match: (p, body) => p === path && body.confirm === true, lose: true });
+
 const scenarios = {
   async prompts_untouched_profile() {
     await openPrompts();
@@ -104,6 +108,47 @@ const scenarios = {
     release();
     await sleep(200);
     return { between, title: text($('p2-h')), box: box().value, chip: chip() };
+  },
+
+  async stop_without_an_answer() {
+    boot();
+    await until('the Stop button', () => $('stopwrap').querySelector('button'));
+    loseConfirmed('/api/stop');
+    $('stopwrap').querySelector('button').click();
+    await press(dialog, /Stop all fetching/);
+    const said = await answered();
+    await until('the page read again', () => /Resume/.test(text($('stopwrap'))));
+    return { said, stopped: (await getj('/api/state')).stop.active };
+  },
+
+  async stop_preview_without_an_answer() {
+    boot();
+    await until('the Stop button', () => $('stopwrap').querySelector('button'));
+    net.rules.push({ match: (p) => p === '/api/stop', lose: true });
+    $('stopwrap').querySelector('button').click();
+    return { said: await until('the answer', () => /Not/.test(text(dialog())) && text(dialog())) };
+  },
+
+  async prompts_apply_without_an_answer() {
+    await openPrompts();
+    loseConfirmed('/api/qualify');
+    box().type('My own question of alpha?');
+    await press(prompts, /^Apply…/);
+    await press(dialog, /^Apply the change/);
+    const said = await answered();
+    await until('the page read again', () => !chip());
+    return { said, box: box().value, file: await questionOf('alpha') };
+  },
+
+  async settings_apply_without_an_answer() {
+    boot();
+    const input = await until('the settings', () => $('s5').querySelector('input.v[data-key]'));
+    const key = input.dataset.key, value = String(Number(input.value) + 1);
+    loseConfirmed('/api/settings');
+    input.type(value);
+    await press(() => $('s5-bar'), /^Apply 1/);
+    const said = await until('the settings read again', () => /^Applied/.test(text($('s5-bar'))) && text($('s5-bar')));
+    return { said, asked: value, holds: String((await getj('/api/state')).settings.learnable.find((x) => x.key === key).value), map: text($('mapsvg')) };
   },
 };
 

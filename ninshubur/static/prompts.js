@@ -276,6 +276,7 @@
     X.ask({
       title: 'Change the question of ' + S.profile + '?', path: '/api/qualify', payload: { profile: S.profile, block, saved: S.base },
       confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: savedElsewhere,
+      reread: () => load(S.profile),
       done: (res) => { if (savedElsewhere(res)) return; if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
     });
   }
@@ -285,6 +286,7 @@
       title: 'Undo the last change?', path: '/api/qualify/undo', payload: {}, confirm: (b) => ({ id: b.id }),
       confirmText: (b) => (b.id ? 'Undo change #' + b.id : 'Undo'),
       extra: (b) => (dirty && b.profile === S.profile ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.') : null),
+      reread: () => load(S.profile),
       done: (res) => { if (res.ok && res.body.written) { delete S.drafts[res.body.profile]; load(S.profile); } },
     });
   }
@@ -296,7 +298,7 @@
     X.ask({
       title: 'Try this question?', path: '/api/tryit', payload: { profile: S.profile, block, samples: S.samples, compare: true },
       confirmText: (b) => 'Try it on ' + plural((b.companies || []).length, 'company', 'companies'), closeOnDone: true,
-      done: (res) => start(res.body, block),
+      done: (res) => { if (res.ok) start(res.body, block); },
     });
   }
   function start(info, block) {
