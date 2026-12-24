@@ -560,8 +560,8 @@ class _Written:
 def _values(conn: sqlite3.Connection, table: str, col: str, id_col: str = "id") -> Iterator[tuple[int, str]]:
     """(row id, value) of every row that has one. The names are looked for in Python, by ``_Written``: SQL's
     LIKE ignores the case of A to Z only, sees a quotation mark in a JSON column as it is escaped there, and refuses more than
-    about 1,000 names at once."""
-    for r in conn.execute(f"SELECT {id_col} AS id, {col} AS v FROM {table} WHERE {col} IS NOT NULL").fetchall():  # noqa: S608 — table and column are this module's constants
+    about 1,000 names at once. One row is held at a time: the crawled texts can be large."""
+    for r in conn.execute(f"SELECT {id_col} AS id, {col} AS v FROM {table} WHERE {col} IS NOT NULL"):  # noqa: S608 — table and column are this module's constants
         yield int(r["id"]), str(r["v"])
 
 
@@ -798,8 +798,8 @@ def _renew(conn: sqlite3.Connection, t: Target) -> None:
 
 
 def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
-    """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
-    saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
+    """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash
+    and counts. With ``home``, every saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
     fg = Forgotten(conn)
     with _tx(conn):
