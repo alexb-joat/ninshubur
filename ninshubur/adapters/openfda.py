@@ -53,6 +53,12 @@ SALTS = METALS | frozenset("""acetate adipate anhydrous arginine ascorbate aspar
     xinafoate axetil butyrate caproate cilexetil cypionate etexilate medoxomil mofetil proxetil undecanoate""".split())
 # ^ general knowledge, not a full list: a name with another ending is looked for as listed only
 OXIDES = frozenset({"oxide", "hydroxide"})  # part of a plain substance's name (zinc oxide, nitrous oxide), not a salt of the word before
+# What can be left when a salt is taken off and is still no medicine's name: chemical groups (methyl salicylate, ethyl chloride),
+# recognised by their ending, and elements. A search for one of these finds other medicines. In doubt the name stays whole.
+GROUP_ENDINGS = ("yl", "ylene", "ic", "ous")
+YL_MEDICINES = frozenset({"fentanyl", "carfentanyl"})
+NO_NAME_ALONE = METALS | frozenset("""barium bismuth carbon chromium cobalt copper gallium hydrogen indium iron isosorbide lanthanum
+    manganese nitrogen rubidium samarium selenium silver strontium sulfur technetium thallium titanium""".split())
 NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
 OTHER = "other"
 READING = 2  # what a stored item's attributes hold; one stored by an older reader is not shown, because it knows less
@@ -119,13 +125,22 @@ def _split(name: str) -> list[str]:
 
 def _plain(name: str) -> str:
     """The name without the salt or ester around it (betarin for betarin sodium), which is how one label often names another
-    medicine. A name of nothing but such words (potassium chloride) stays whole."""
+    medicine. A name of nothing but such words (potassium chloride), or one that would be cut to a word that can't stand as a
+    medicine's name (ethyl chloride), stays whole."""
     words = _split(name)
     while len(words) > 1 and words[-1] in SALTS:
         words.pop()
     if len(words) > 1 and words[0] in METALS:
         words = words[1:]
-    return name if words == _split(name) or all(w in SALTS or w in OXIDES for w in words) else " ".join(words)
+    left = words[-1] if words else ""
+    group = left in NO_NAME_ALONE or left.endswith(GROUP_ENDINGS) and left not in YL_MEDICINES
+    whole = words == _split(name) or group or all(w in SALTS or w in OXIDES for w in words)
+    return name if whole else " ".join(words)
+
+
+def _salted(name: str) -> bool:
+    words = _split(name)
+    return len(words) > 1 and (words[-1] in SALTS or words[0] in METALS)
 
 
 def _dropped(name: str) -> str:
@@ -387,31 +402,39 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
     return out + _read_lines(at)
 
 
-def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict | None) -> list[str]:
-    """How many recalls are shown, of how many openFDA found, and which of its last answer are missing here."""
+def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict | None, wider: bool = False,
+                  above: frozenset[str] = frozenset()) -> list[str]:
+    """How many recalls are shown, of how many openFDA found, and which of its last answer are missing here. ``wider``: the answer
+    of the search without the salt, whose recalls stand after those of the listed name (``above``: the numbers already printed)."""
     seen = answer["seen"] if answer and answer["ok"] else None
-    plain = _plain(name)  # what openFDA is asked for
+    plain = _plain(name)
+    searched = f'{plain}, the listed name without "{_dropped(name)}"' if wider else f"{name}, as listed"
     if not seen or "rows" not in seen:
-        why = _what_happened(answer, "recall")
-        why += f' The search is for {plain}, the listed name without "{_dropped(name)}".' if plain != name else ""
-        return [f"  NOT KNOWN TO BE ALL RECALLS. {why} What follows was read before." if shown else f"  no recall to show. {why}"]
-    day, numbers = _utc_day(answer["good"]), set(seen["numbers"])
-    here = {r["attrs"]["recall_number"] for r in shown}
-    asked = f'{plain} (asked without "{_dropped(name)}" for {name})' if plain != name else name
-    found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {asked} on {day}"
-    if seen["total"] is None:
-        found = f"recalls openFDA found for {asked} on {day}, it doesn't say how many"
-    if here <= numbers:
-        out = [f"  showing {len(here)} of the {found}"]
+        why = _what_happened(answer, "recall") + (f" The search was for {searched}." if answer and plain != name else "")
+        out = [f"  NOT KNOWN TO BE ALL RECALLS. {why} What follows was read before." if shown else f"  no recall to show. {why}"]
     else:
-        out = [f"  showing {len(here)}, {len(here & numbers)} of them among the {found}; the others were read before or for another name"]
-    others = {r["attrs"]["recall_number"] for r in every if r["attrs"]["named"] and name not in r["attrs"]["ingredients"]} & numbers
-    if others:
-        out.append(f"  {len(others)} more in that answer {'is' if len(others) == 1 else 'are'} not shown here: the product text has another "
-                   f"listed name, but not {name} by itself")
-    if missing := seen["rows"] - len(here & numbers) - len(others):
-        out.append(f"  {missing} of the {seen['rows']} in that answer {'is' if missing == 1 else 'are'} not shown: flagged by the detectors, held, "
-                   "or in a form Ninshubur can't read")
+        day, numbers = _utc_day(answer["good"]), set(seen["numbers"])
+        here = {r["attrs"]["recall_number"] for r in shown}
+        asked = f'{plain} (asked without "{_dropped(name)}" for {name})' if wider else name
+        found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {asked} on {day}"
+        if seen["total"] is None:
+            found = f"recalls openFDA found for {asked} on {day}, it doesn't say how many"
+        if here <= numbers:
+            out = [f"  showing {len(here)} of the {found}"]
+        else:
+            out = [f"  showing {len(here)}, {len(here & numbers)} of them among the {found}; the others were read before or for another name"]
+        if printed := len(above & numbers):
+            out.append(f"  {printed} of them {'is' if printed == 1 else 'are'} printed above")
+        others = {r["attrs"]["recall_number"] for r in every if r["attrs"]["named"] and name not in r["attrs"]["ingredients"]} & numbers
+        others -= above
+        if others:
+            out.append(f"  {len(others)} more in that answer {'is' if len(others) == 1 else 'are'} not shown here: the product text has "
+                       f"another listed name, but not {name} by itself")
+        if missing := seen["rows"] - len((here | above) & numbers) - len(others):
+            out.append(f"  {missing} of the {seen['rows']} in that answer {'is' if missing == 1 else 'are'} not shown: flagged by the "
+                       "detectors, held, or in a form Ninshubur can't read")
+    if plain == name and _salted(name):
+        out.append(f"  recalls under other names than {name} were not searched")
     return out
 
 
@@ -439,7 +462,7 @@ def _named_by(row: dict, finder: _Finder) -> list[str]:
     if got == name:
         return [f"    the product text names {name}"]
     if got == plain:
-        return [f'    the product text names {plain}, the listed name without "{_dropped(name)}": it can be another form of the medicine']
+        return [f'    the product text names {plain}, the listed name without "{_dropped(name)}": it can be another form of the medicine or another medicine']
     return [f"    the product text, as shown here, has neither {name} nor {plain} by itself"]
 
 
@@ -578,11 +601,15 @@ class OpenFda:
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         out = []
-        for n in ingredients(src.params)[0]:
+        names = ingredients(src.params)[0]
+        for n in names:
             out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{_query(n)}"', "effective_time"), key=f"openfda:label:{n}",
                                  purpose=f"newest US label with {n}", max_bytes=MAX_BYTES))
-            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{_query(_plain(n))}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
-                                 purpose=f"US recalls of products with {n}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
+            plain = _plain(n)
+            for key, asked in ((f"openfda:recall:{n}", n), (f"openfda:recallplain:{n}", plain)):
+                if key.startswith("openfda:recall:") or plain != n and plain not in names:
+                    out.append(FetchPlan(url=_url("enforcement", f'product_description:"{_query(asked)}"', "report_date", RECALLS), key=key,
+                                         purpose=f"US recalls of products with {asked}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
         return out
 
     def update_state(self, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple[str, ...], now: float) -> None:
@@ -601,7 +628,7 @@ class OpenFda:
         except (ValueError, UnicodeDecodeError) as e:
             res.projection.findings.append(Finding("high", "not_json", str(e)[:80]))
         else:
-            res, facts = self._recalls(src, name, data, now, at) if what == "recall" else (self._labels(src, name, data, now, at), {})
+            res, facts = self._recalls(src, name, data, now, at) if what.startswith("recall") else (self._labels(src, name, data, now, at), {})
         first = res.items[0] if res.items else None
         self._seen[fetched.plan.key] = {"at": at, "made": len(res.items), "flagged": bool(first and first.taint_severity),
                                         "day": first.attrs.get("label_date") if first else None, **facts}
@@ -698,17 +725,27 @@ class OpenFda:
             none = (f"{n}: no label to show. " + ("The stored one was read by another version of Ninshubur, which kept other facts; run again "
                                                   "with --force." if n in every else _what_happened(answers[n])))
             out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [none])]
+            plain = _plain(n)
             answer = kept.get(f"openfda:recall:{n}")
-            last = set(((answer or {}).get("seen") or {}).get("numbers") or ())
+            wider = None if plain == n else kept.get(f"openfda:recall:{plain}" if plain in names else f"openfda:recallplain:{n}")
+            last, more = (set(((a or {}).get("seen") or {}).get("numbers") or ()) for a in (answer, wider))
             # one whose product text has none of the listed names belongs to every name openFDA found it for
-            mine = [r for r in recalls if n in r["attrs"]["ingredients"] or (not r["attrs"]["named"] and r["attrs"]["recall_number"] in last)]
-            mine.sort(key=lambda r: (r["attrs"]["recall_number"] in last, r["published_at"] or 0), reverse=True)
-            shown = sorted(mine[:RECALLS], key=lambda r: r["published_at"] or 0, reverse=True)
-            out += _recalls_head(n, shown, recalls, answer)
+            mine = [r for r in recalls if n in r["attrs"]["ingredients"]
+                    or (not r["attrs"]["named"] and r["attrs"]["recall_number"] in last | more)]
+            mine.sort(key=lambda r: (r["attrs"]["recall_number"] in last | more, r["published_at"] or 0), reverse=True)
             finder = _Finder(n, names)
-            for r in shown:
-                head, *rest = _recall_lines(r)
-                out += [head, *_named_by(r, finder), *rest]
+            # the listed name's own recalls first, each search up to its own limit, so the shorter name's never push them out
+            own = [r for r in mine if r["attrs"]["recall_number"] in last or r["attrs"]["recall_number"] not in more
+                   or finder.find(r["attrs"]["product"]) == n]
+            groups = [(own, answer, False)] + ([([r for r in mine if r not in own], wider, True)] if plain != n else [])
+            printed: set[str] = set()
+            for group, said, is_wider in groups:
+                shown = sorted(group[:RECALLS], key=lambda r: r["published_at"] or 0, reverse=True)
+                out += _recalls_head(n, shown, recalls, said, is_wider, frozenset(printed))
+                for r in shown:
+                    head, *rest = _recall_lines(r)
+                    out += [head, *_named_by(r, finder), *rest]
+                    printed.add(r["attrs"]["recall_number"])
         for a, b in combinations(names, 2):
             out += ["", *_pair_lines(a, b, labels, answers, names)]
         return out

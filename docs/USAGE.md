@@ -330,8 +330,10 @@ What it reads and how it reads:
   "not known", with the reason, and such a label is not called the newest. The same goes for a count openFDA doesn't give, and for
   active ingredients, recall classes and reasons that can't be read.
 - **Salts.** A name listed with its salt (warfarin sodium) is also looked for without it, and the line says which of the two was
-  found. Recalls are asked for without the salt, one request, so those that leave it out come too; each says which of the two its
-  product text names, and one without the salt can be another form of the medicine. Ninshubur knows the common salts and esters,
+  found. Recalls are asked for twice, under the name as listed and without the salt, up to 20 each. Those of the listed name come
+  first; each says which of the two its product text names, and one without the salt can be another form of the medicine or
+  another medicine. Where what would be left is no medicine's name (ethyl chloride, methyl salicylate), the name stays whole and
+  the page says that other names were not searched. Ninshubur knows the common salts and esters,
   not all: list the name without its salt to be sure. Two listed names that differ only in such words are not set against each other.
 - **Whole names.** Only the names you list are looked for, as whole words, so a misspelt or a plural name in a label is missed. When one listed name holds another (ethinyl estradiol and
   estradiol), the longer one doesn't count as the shorter one, and the line says so. Ninshubur can't know a longer name you didn't

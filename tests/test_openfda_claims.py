@@ -77,7 +77,8 @@ def _runs(home, monkeypatch, capsys, *answers, names=(A, B), recalls=None) -> li
             return httpx.Response(got.get("status", 200), content=raw, headers={"content-type": got.get("type", "application/json"),
                                                                               **got.get("headers", {})})
         transport = make_transport({("api.fda.gov", "/robots.txt"): answer.get("robots", {"status": 404}),
-                                    ("api.fda.gov", "/drug/label.json"): label, ("api.fda.gov", "/drug/enforcement.json"): recalls or {"status": 404, "body": "{}"}})
+                                    ("api.fda.gov", "/drug/label.json"): label,
+                                    ("api.fda.gov", "/drug/enforcement.json"): recalls or {"status": 404, "body": "{}"}})
 
         def app(transport=transport, **kw):
             made = real(transport=transport, **kw)
@@ -150,31 +151,80 @@ def test_a_run_that_robots_refuses_does_not_call_an_old_label_the_newest(home, m
 
 
 # -- a medicine listed with its salt: its recalls ----------------------------------------------------------------------
-def _searched(shelf: Shelf, name: str) -> str:
-    return unquote(next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if p.key == f"openfda:recall:{name}").url)
+def _searched(shelf: Shelf, name: str, what: str = "recall") -> str:
+    return unquote(next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if p.key == f"openfda:{what}:{name}").url)
 
 
-def test_recalls_of_a_salted_name_are_asked_for_without_the_salt_in_one_request():
-    shelf = Shelf(f"{B} sodium", A)
-    assert f'product_description:"{B}"&' in _searched(shelf, f"{B} sodium")
-    assert sum("openfda:recall:" in p.key for p in shelf.adapter.plan(shelf.src, {}, NOW)) == 2
-
-
-def test_each_recall_of_a_salted_name_says_which_name_it_names():
+def test_a_salted_name_is_asked_for_as_listed_and_once_more_without_the_salt():
     salted = f"{B} sodium"
-    out = Shelf(salted).label(salted).read("recall", salted, _body(
-        _recall(B, 1), _recall(B, 2, product_description="Betarin Sodium tablets, invented"))).out()
-    assert f'showing 2 of the 2 recalls openFDA found for {B} (asked without "sodium" for {salted}) on ' in out
-    assert f"    the product text names {salted}" in out
-    assert f'    the product text names {B}, the listed name without "sodium": it can be another form of the medicine' in out
+    shelf = Shelf(salted, A)
+    assert f'product_description:"{salted}"&' in _searched(shelf, salted)
+    assert f'product_description:"{B}"&' in _searched(shelf, salted, "recallplain")
+    assert sum(":recall" in p.key for p in shelf.adapter.plan(shelf.src, {}, NOW)) == 3
 
 
-def test_no_recall_of_a_salted_name_says_what_was_asked():
+def test_the_name_without_the_salt_is_not_asked_for_twice_when_it_is_listed_too():
+    shelf = Shelf(B, f"{B} sodium")
+    assert sum(":recall" in p.key for p in shelf.adapter.plan(shelf.src, {}, NOW)) == 2
+    out = shelf.label(f"{B} sodium").read("recall", B, _body(_recall(B))).out()
+    assert f'openFDA found for {B} (asked without "sodium" for {B} sodium)' in out
+
+
+@pytest.mark.parametrize("name", ["ethyl chloride", "methyl salicylate", "methylene chloride", "benzoyl chloride",
+                                  "ferric citrate", "hydrogen bromide", "potassium chloride"])
+def test_a_name_is_not_cut_down_to_a_word_that_is_no_medicine(name):
+    shelf = Shelf(name)
+    assert sum(":recall" in p.key for p in shelf.adapter.plan(shelf.src, {}, NOW)) == 1
+    assert f'product_description:"{name}"&' in _searched(shelf, name)
+    out = shelf.label(name).read("recall", name, _body(_recall(name))).out()
+    assert f"  recalls under other names than {name} were not searched" in out
+
+
+@pytest.mark.parametrize("name", ["fentanyl citrate", "lithium carbonate", "betarin sodium", "sodium betarin"])
+def test_a_name_that_leaves_a_medicine_is_searched_shorter_too(name):
+    assert sum(":recall" in p.key for p in Shelf(name).adapter.plan(Shelf(name).src, {}, NOW)) == 2
+
+
+def test_a_recall_of_another_medicine_is_not_read_as_a_form_of_a_name_that_is_not_cut():
+    out = Shelf("ethyl chloride").label("ethyl chloride").out()
+    assert "(asked without" not in out and 'without "chloride"' not in out
+
+
+def test_the_listed_names_own_recalls_come_first_and_are_never_pushed_out():
+    salted = f"{B} sodium"
+    own = [_recall(B, i, product_description="Betarin Sodium tablets, invented", report_date="20200101") for i in range(1, 4)]
+    broad = [_recall(B, i, report_date="20260101") for i in range(100, 120)]
+    out = (Shelf(salted).label(salted).read("recall", salted, _body(*own))
+           .read("recallplain", salted, _body(*broad, total=200)).out())
+    assert f"showing 3 of the 3 recalls openFDA found for {salted} on " in out
+    assert f'showing 20 of the 200 recalls openFDA found for {B} (asked without "sodium" for {salted}) on ' in out
+    assert out.count("recall D-000") == 23
+    assert out.index("recall D-0001-2026") < out.index(f"openFDA found for {B} (asked without") < out.index("recall D-000100-2026")
+
+
+def test_a_recall_both_searches_find_is_printed_once():
+    salted = f"{B} sodium"
+    one = _recall(B, 1, product_description="Betarin Sodium tablets, invented")
+    out = Shelf(salted).label(salted).read("recall", salted, _body(one)).read("recallplain", salted, _body(one, _recall(B, 2))).out()
+    assert out.count("recall D-0001-2026") == 1 and out.count("recall D-0002-2026") == 1
+    assert "showing 1 of the 2 recalls openFDA found for betarin (asked" in out and "1 of them is printed above" in out
+    assert "not shown" not in out
+    assert f'the product text names {B}, the listed name without "sodium": it can be another form of the medicine or another' in out
+
+
+def test_each_search_says_itself_when_it_finds_no_recall_or_was_not_answered():
     salted = f"{B} sodium"
     shelf = Shelf(salted).label(salted)
-    shelf.adapter.update_state(shelf.state, next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if ":recall:" in p.key),
-                               ok=False, codes=("http_404",), now=NOW)
-    assert f'finds no recall. The search is for {B}, the listed name without "sodium".' in shelf.out()
+    for p in shelf.adapter.plan(shelf.src, {}, NOW):
+        if ":recall" in p.key:
+            shelf.adapter.update_state(shelf.state, p, ok=False, codes=("http_404",), now=NOW)
+    out = shelf.out()
+    assert f"finds no recall. The search was for {salted}, as listed." in out
+    assert f'finds no recall. The search was for {B}, the listed name without "sodium".' in out
+    shelf.read("recall", salted, _body(_recall(B, 1, product_description="Betarin Sodium tablets, invented")))
+    out = shelf.out()
+    assert f"showing 1 of the 1 recall openFDA found for {salted}" in out
+    assert f'finds no recall. The search was for {B}, the listed name without "sodium".' in out
 
 
 # -- names with a full stop, an apostrophe or a hyphen -----------------------------------------------------------------
