@@ -160,8 +160,9 @@ def _column(name: str, row: dict, other: str) -> list[str]:
     return [line for i, part in enumerate(parts) for line in (textwrap.wrap(part, 54) or ([""] if i == 3 else []))]
 
 
-def _pair_lines(a: str, b: str, labels: dict[str, dict], *, always: bool) -> list[str]:
-    """What the two labels say of each other, by name only. It never says that two medicines go together: finding no name is
+def _pair_lines(a: str, b: str, labels: dict[str, dict]) -> list[str]:
+    """What the two labels say of each other, by name only, looked for both ways: one label can name a medicine whose own label
+    says nothing back, and then the silent one is named too. It never says that two medicines go together: finding no name is
     reported as finding no name."""
     head = f"{a} and {b}: "
     if missing := [n for n in (a, b) if n not in labels]:
@@ -169,13 +170,14 @@ def _pair_lines(a: str, b: str, labels: dict[str, dict], *, always: bool) -> lis
     if any(o not in labels[n]["attrs"]["looked_for"] for n, o in ((a, b), (b, a))):
         return [f"{head}not compared yet, a label was read before the other name was listed; run again with --force"]
     named = [(n, o, labels[n]["attrs"]["mentions"].get(o)) for n, o in ((a, b), (b, a))]
+    unread = [n for n, _, where in named if not where and labels[n]["attrs"]["unread"]]
+    but = f" (a section of the {' and '.join(unread)} label could not be read)" if unread else ""
     out = [f"{head}the {n} label names {o} in its {' and '.join(SECTIONS[s] for s in where)}" for n, o, where in named if where]
-    if not out:
-        unread = [n for n in (a, b) if labels[n]["attrs"]["unread"]]
-        out = [f"{head}not mentioned in these labels" + (f" (a section of the {' and '.join(unread)} label could not be read)" if unread else ""),
+    if out:
+        out += [f"{head}{o} is not mentioned in the {n} label{but}" for n, o, where in named if not where]
+    else:
+        out = [f"{head}not mentioned in these labels{but}",
                "  This says only that neither name was found. A label can name a group of medicines instead of each one."]
-        if not always:
-            return out
     left, right = _column(a, labels[a], b), _column(b, labels[b], a)
     out += [f"  {x:<54} | {y}".rstrip() for x, y in zip_longest(left, right, fillvalue="")]
     if any(where for _, _, where in named):
@@ -275,8 +277,8 @@ class OpenFda:
         return res
 
     def listing(self, src: SourceConfig, rows: list[dict]) -> list[str]:
-        """What `ninshubur run` prints of this source's stored items: each label, its recalls, then each two labels compared. Two
-        listed ingredients are always shown side by side; of three or more, the pairs where one label names the other."""
+        """What `ninshubur run` prints of this source's stored items: each label, its recalls, then every two of the labels
+        side by side."""
         names = ingredients(src.params)[0]
         labels = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
         out: list[str] = []
@@ -288,5 +290,5 @@ class OpenFda:
             if not recalls:
                 out.append(f"  recalls of products with {n}: none stored (openFDA found none, or was not asked, or they were dropped or are held)")
         for a, b in combinations(names, 2):
-            out += ["", *_pair_lines(a, b, labels, always=len(names) == 2)]
+            out += ["", *_pair_lines(a, b, labels)]
         return out

@@ -232,11 +232,28 @@ def test_no_model_is_given_a_label_or_a_recall(home):
     assert counts["items"] == 1
 
 
-def test_of_three_ingredients_only_the_pairs_that_name_each_other_stand_side_by_side():
+def test_of_three_ingredients_every_pair_stands_side_by_side():
     src = _src([*BOTH, "thirdine"])
     out = _lines(src, *(_read("label", n, load_sample(f"openfda/label_{n}.json"), src) for n in BOTH), _read("label", "thirdine", _label_body(), src))
-    assert sum(" | " in line and ": drug interactions" in line for line in out.splitlines()) == 1
+    heads = [line for line in out.splitlines() if " | " in line and ": drug interactions" in line]
+    assert [[n for n in (*BOTH, "thirdine") if f"{n}: drug" in h] for h in heads] == [BOTH, ["examplamine", "thirdine"], ["samplitol", "thirdine"]]
     assert "examplamine and thirdine: not mentioned in these labels" in out and "samplitol and thirdine: not mentioned in these labels" in out
+
+
+@pytest.mark.parametrize("first, second", [BOTH, BOTH[::-1]])
+def test_a_name_in_one_label_only_is_found_whichever_comes_first_and_the_silent_label_is_named(first, second):
+    """Which label names the other is the point: one can name a medicine whose own label says nothing back."""
+    src = _src([first, second])
+    out = _lines(src, *(_read("label", n, load_sample(f"openfda/label_{n}.json"), src) for n in (first, second)))
+    assert f"{first} and {second}: the examplamine label names samplitol in its drug interactions" in out
+    assert f"{first} and {second}: examplamine is not mentioned in the samplitol label" in out
+    assert "not mentioned in these labels" not in out
+
+
+def test_a_silent_label_with_a_section_that_could_not_be_read_says_so():
+    a = _read("label", "examplamine", _label_body(drug_interactions=["Invented text on samplitol."]))
+    b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333", contraindications={"a": 1}))
+    assert "examplamine is not mentioned in the samplitol label (a section of the samplitol label could not be read)" in _lines(_src(), a, b)
 
 
 def test_no_stored_recall_is_said():

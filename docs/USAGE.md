@@ -315,8 +315,9 @@ What it reads and how it reads:
 - **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
 - **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
   around a listed name. No model writes, sums up, scores or embeds these texts.
-- **Two ingredients** stand side by side, each label's interactions section with the other name marked. Of three or more, only the
-  pairs where one label names the other do. The names are looked for in the whole sections, also past a cut.
+- **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked
+  for both ways and in the whole sections, also past a cut: one label can name a medicine whose own label says nothing back, so
+  Ninshubur says which one does and which one doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
 - **"not mentioned in these labels"** means that neither name was found in those sections of those two labels, and nothing more. It
   doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
 - **No match is an error here.** openFDA answers 404 when it finds nothing, so an ingredient without a recall counts under `errors`
