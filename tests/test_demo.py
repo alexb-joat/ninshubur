@@ -178,7 +178,7 @@ def _start(args: list[str], **kw) -> subprocess.Popen:
     this process handles is back to its default in the child (POSIX exec), so it is handled here while the child starts."""
     was = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+        return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", **kw)
     finally:
         signal.signal(signal.SIGINT, was)
 

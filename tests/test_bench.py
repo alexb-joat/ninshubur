@@ -310,7 +310,7 @@ def test_the_recorded_baseline_is_a_run_of_these_samples():
 @needs_bwrap
 def test_against_a_run_of_the_same_checkout_prints_no_score_worse_and_exits_0(run_once, tmp_path):
     f = tmp_path / "main.json"
-    f.write_text(run_once[1])
+    f.write_text(run_once[1], encoding="utf-8")
     rc, out, _ = once(against=str(f))
     assert rc == 0 and out.rstrip().endswith("no score worse")
 
@@ -323,7 +323,7 @@ def test_a_planted_record_taken_off_its_page_makes_against_exit_1_and_name_recal
     text = page.read_text()
     page.write_text(re.sub(r'<script type="application/ld\+json">.*?</script>', "", text, flags=re.S))   # the record is gone, still planted
     base = tmp_path / "main.json"
-    base.write_text(run_once[1])
+    base.write_text(run_once[1], encoding="utf-8")
     rc, out, _ = once(against=str(base), samples=str(altered))
     assert rc == 1
     total = run_once[0]["total"]
