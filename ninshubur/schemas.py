@@ -616,7 +616,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
             return None, False
         try:
             fv = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None, False
         if fv != fv or fv < spec.get("min", -1e18) or fv > spec.get("max", 1e18):
             return None, False

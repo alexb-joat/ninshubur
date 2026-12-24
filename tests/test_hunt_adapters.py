@@ -23,3 +23,9 @@ def test_a_date_too_large_for_the_clock_is_not_a_date(value):
     assert parse_when(value) is None
     proj = jobs(updated_at=value)
     assert proj.rows and "updated_at" not in proj.rows[0]
+
+
+def test_a_number_too_large_for_a_float_field_drops_the_field():
+    rec = {"provider": "openai", "model_id": "abc", "page": "x", "input_per_mtok": 10**400}
+    proj = project([rec], get_schema("provider_model.v1"), NOW)
+    assert proj.rows and "input_per_mtok" not in proj.rows[0]
