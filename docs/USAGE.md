@@ -465,7 +465,7 @@ ninshubur qualify --profile acme --slot router --model haiku --max-usd 0.50   # 
 
 What happens for each company:
 
-1. **Evidence.** Up to 12 lines, one per stored item: the title, the declared fields (for a job
+1. **Evidence.** Up to 12 lines, one per stored hiring item: the title, the declared fields (for a job
    posting: location, department, workplace, employment, remote, roles) and the start of the text.
    Lines naming most of the profile's own terms come first (unwanted terms count too), newest
    first among equals. Tainted and held items and anything marked as person data are left out.
@@ -492,7 +492,7 @@ network call is to the slot's `base_url`.
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own
 `config.yaml`, set `enabled: true`, point `base_url` at your router, and list under `models` each model you will ask
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur
-ships no prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
+ships no router prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
 `api_key_env` is the name of the environment variable that holds the key, never the key. With the router enabled and
 no priced model, or with a price below 0, `ninshubur check` refuses the config and names the key.
 
