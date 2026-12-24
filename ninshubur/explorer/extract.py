@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What the explorer reads from a page. This module runs *inside* the bwrap sandbox (``sandbox.py``), so it imports
-only the standard library, the bounded HTML parser and the record caps table (``caps.py``, plain constants): no
-network client, no policy file, no database, no YAML.
+only the standard library, the bounded HTML parser, the record caps table (``caps.py``, plain constants) and the reader
+of labels (``shown.py``, held to the same rule): no network client, no policy file, no database, no YAML.
 
 It returns links and a few declared fields, nothing else:
 
@@ -42,8 +42,9 @@ from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
-from . import shown
 from .caps import RECORD_CAPS
+from .shown import VISITS, beside
+from .shown import rows as shown_rows
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -767,7 +768,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
-            rec.update(_with_room(rec, shown.beside(doc, labelled, [shown.VISITS], _dates(how))))
+            rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how))))
     return recs
 
 
@@ -815,7 +816,7 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
         return []
     page = _link(base, base)
     out: list[dict] = []
-    for name, url, rec in shown.rows(doc, names, lambda href: _link(base, href), [shown.VISITS], _dates(how)):
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how)):
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}
