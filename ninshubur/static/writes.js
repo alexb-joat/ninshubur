@@ -23,7 +23,7 @@
 
   /* ---- the confirm dialog: preview first, then the one button that does it ---- */
   function flow(opts) {
-    const dlg = $('dlg');
+    const dlg = $('dlg'), mine = P.claim();
     const title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
     let input = null, wrap = null, timer = null, busy = false, asked = 0;
     const linesEl = h('div');
@@ -42,10 +42,10 @@
       put(linesEl, kids);
     };
     const preview = async () => {
-      const mine = ++asked;
+      const seq = ++asked;
       go.disabled = true;
       const res = await post(opts.path, payload(false));
-      if (mine !== asked) return; // typed on, or pressed, since then
+      if (seq !== asked || !mine()) return; // typed on, pressed, or another dialog since then
       show(res);
       go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
     };
@@ -58,11 +58,13 @@
       if (input) input.disabled = true;
       const res = await post(opts.path, payload(true));
       busy = false;
-      show(res);
-      const closeBtn = h('button', { class: 'btn pri', type: 'button' }, 'Close');
-      closeBtn.addEventListener('click', close);
-      put(acts, closeBtn);
-      closeBtn.focus();
+      if (mine()) {
+        show(res);
+        const closeBtn = h('button', { class: 'btn pri', type: 'button' }, 'Close');
+        closeBtn.addEventListener('click', close);
+        put(acts, closeBtn);
+        closeBtn.focus();
+      }
       if ((res.ok && res.body.written) || res.body.unknown) {
         if (opts.done) opts.done();
         P.load();

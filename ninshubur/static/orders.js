@@ -112,10 +112,11 @@
     });
   }
   function undoFlow(change) {
+    const form = S.view === 'edit' ? S.form : null; // a form opened after the press stays
     X.ask({
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
       confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
-      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit') go('list'); else afterWrite(res); } },
+      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit' && S.form === form) go('list'); else afterWrite(res); } },
     });
   }
   function applyFlow(payload, after) {
@@ -140,12 +141,20 @@
       },
     });
   }
+  /* The form was written. Words typed since the press stay, as an edit of what the file holds now, and so does a form opened since. */
+  function wrote(form, sent, res) {
+    if (S.view === 'edit' && S.form !== form) return;
+    S.isNew = false; S.id = res.id;
+    if (S.view !== 'edit' || JSON.stringify(toBody(form)) === JSON.stringify(sent)) { go('order', res.id); return; }
+    S.hash = res.hash; S.savedBody = JSON.stringify(sent);
+    drawEdit(); schedulePreview(0);
+  }
   function saveFlow() {
-    const body = toBody(S.form);
+    const form = S.form, body = toBody(form);
     X.ask({
       title: S.isNew ? 'Save this draft?' : 'Save these changes?', path: '/api/order/save', payload: { order: body, new: S.isNew, expect: S.hash },
       confirm: (b) => ({ expect: b.before }), confirmText: 'Save', cancelText: 'Back', extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, reread,
-      done: (res) => { if (res.ok && res.body.written) { toast('Saved ' + (body.title || body.id), res.body.change); S.isNew = false; S.id = body.id; go('order', body.id); } },
+      done: (res) => { if (res.ok && res.body.written) { toast('Saved ' + (body.title || body.id), res.body.change); wrote(form, body, res.body); } },
     });
   }
 
@@ -531,7 +540,7 @@
     save.addEventListener('click', saveFlow);
     const state = S.isNew ? 'draft' : ((S.detail && S.detail.order.state) || 'draft');
     const apply = h('button', { class: 'btn pri', type: 'button', disabled: !valid || state === 'stopped' }, state === 'running' ? 'Apply again…' : 'Apply…');
-    apply.addEventListener('click', () => applyFlow({ order: toBody(S.form), new: S.isNew, expect: S.isNew ? '' : S.hash }, (r) => { S.isNew = false; go('order', r.id); }));
+    apply.addEventListener('click', () => { const form = S.form, body = toBody(form); applyFlow({ order: body, new: S.isNew, expect: S.isNew ? '' : S.hash }, (r) => wrote(form, body, r)); });
     put(els.preview, body, h('div', { class: 'bar' }, h('span', { class: 'dim small' }, 'Apply writes the file, registers the schema and queues the sites.'), h('span', { class: 'sp' }), discard, save, apply));
   }
 

@@ -196,7 +196,19 @@ def test_undo_keeps_the_typed_question_of_a_profile_not_on_screen(clicks):
     assert "not saved" in got["chip"] and "Saved elsewhere" in got["page"]
 
 
+def test_a_late_apply_answer_leaves_the_question_typed_for_another_profile(clicks):
+    got = clicks("prompts_late_apply")
+    assert got["beta"] == {"box": "My typed question of beta?", "chip": "1 change, not saved"}
+    assert got["alpha"] == {"box": "My own question of alpha?", "chip": "", "file": "My own question of alpha?"}
+
+
 # --- an answer is drawn only in the dialog that asked -----------------------------------------------------
+@pytest.mark.parametrize("name", ["late_preview_of_another_dialog", "late_answer_of_another_dialog"])
+def test_a_late_answer_never_changes_another_dialog(crawled, name):
+    got = crawled(name)
+    assert got["after"] == got["before"] and got["before"].startswith("Pause claude-status?")
+
+
 # --- Orders ----------------------------------------------------------------------------------------------
 @pytest.fixture
 def ordered(home):
@@ -220,3 +232,8 @@ def test_undo_of_an_order_is_refused_when_that_order_changed_again(ordered):
     got = ordered("undo_order_changed_again")
     assert got["states"]["first-one"] == "running" and got["open"] is True
     assert "Not done" in got["said"] and "changed since change #1" in got["said"]
+
+
+def test_words_typed_into_an_order_after_its_save_stay(ordered):
+    got = ordered("order_typed_on_after_the_save")
+    assert got["kept"] == "My second title" and "My second title" in got["titles"]

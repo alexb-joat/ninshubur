@@ -518,7 +518,12 @@
     : { error: nothing } });
   const verdict = (b, no) => (b.unknown ? st('warn', 'Not known') : st('stop', no || 'Not done'));
 
-  window.NinshuburPage = { TOKEN, load, noAnswer, verdict, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
+  /* One dialog serves every question on the page. claim() makes it the caller's and returns the check to make before an answer is
+     drawn: is the dialog still open on this question? What the answer changed on the page is read again either way. */
+  let asking = 0;
+  const claim = () => { const me = ++asking; return () => me === asking && document.getElementById('dlg').open; };
+
+  window.NinshuburPage = { TOKEN, load, noAnswer, verdict, claim, render: () => { if (state) render(); }, h, put, st, when, n0, mb, hhmm, dayOf, get state() { return state; }, setPending(n) { pending = n; drawn.map = null; if (state) render(); }, redraw(key) { drawn[key] = null; } };
 
   frame();
   drawLens();

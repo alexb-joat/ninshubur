@@ -56,8 +56,9 @@
     if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else delete S.drafts[S.profile];
   }
   /* The server refused because the file holds another question than the edit started from, and sent that question along. */
-  function savedElsewhere(res) {
+  function savedElsewhere(name, res) {
     if (res.ok || !res.body || res.body.saved === undefined) return false;
+    if (name !== S.profile) return true; // that profile is read again when it is picked
     S.saved = res.body.saved;
     if (!changed().length) rebase();
     S.preview = null;
@@ -116,10 +117,11 @@
     const seq = ++S.previewSeq;
     S.previewing = true;
     drawPreview();
-    const res = await X.post('/api/qualify/preview', { profile: S.profile, block: toBlock(S.form), saved: S.base });
+    const name = S.profile;
+    const res = await X.post('/api/qualify/preview', { profile: name, block: toBlock(S.form), saved: S.base });
     if (seq !== S.previewSeq) return;
     S.previewing = false;
-    if (savedElsewhere(res)) return;
+    if (savedElsewhere(name, res)) return;
     S.preview = res;
     drawPreview();
   }
@@ -272,12 +274,12 @@
     return h('p', { class: 'dim' }, plural(add, 'line', 'lines') + ' added, ' + plural(del, 'line', 'lines') + ' removed, all inside the qualify: block (the diff is on the page behind this).');
   }
   function applyFlow() {
-    const block = toBlock(S.form);
+    const name = S.profile, block = toBlock(S.form);
     X.ask({
-      title: 'Change the question of ' + S.profile + '?', path: '/api/qualify', payload: { profile: S.profile, block, saved: S.base },
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: savedElsewhere,
+      title: 'Change the question of ' + name + '?', path: '/api/qualify', payload: { profile: name, block, saved: S.base },
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: (res) => savedElsewhere(name, res),
       reread: () => load(S.profile),
-      done: (res) => { if (savedElsewhere(res)) return; if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
+      done: (res) => { if (savedElsewhere(name, res)) return; if (res.ok && res.body.written) { delete S.drafts[name]; load(S.profile); } },
     });
   }
   function undoFlow() {
@@ -300,11 +302,11 @@
   /* ---- Try it ---- */
   function tryFlow() {
     if (!canTry()) return;
-    const block = toBlock(S.form);
+    const name = S.profile, block = toBlock(S.form);
     X.ask({
-      title: 'Try this question?', path: '/api/tryit', payload: { profile: S.profile, block, samples: S.samples, compare: true },
+      title: 'Try this question?', path: '/api/tryit', payload: { profile: name, block, samples: S.samples, compare: true },
       confirmText: (b) => 'Try it on ' + plural((b.companies || []).length, 'company', 'companies'), closeOnDone: true,
-      done: (res) => { if (res.ok) start(res.body, block); },
+      done: (res) => { if (res.ok && name === S.profile) start(res.body, block); },
     });
   }
   function start(info, block) {

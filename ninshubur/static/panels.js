@@ -68,12 +68,11 @@
   /* ---- preview, then the one button that says what it does ----
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
      fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
-     the preview itself is refused, reread() when no answer came to the confirming POST: show what the server holds now. */
-  let owner = 0;
+     the preview itself is refused (done and reread run also when the
+     dialog was closed meanwhile, so they name what they were asked for), reread() when no answer came to the confirming POST: show what the server holds now. */
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
-    const me = ++owner;
-    const mine = () => me === owner && dlg.open;
+    const mine = P.claim();
     const lines = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
     const cancel = h('button', { class: 'btn', type: 'button' }, o.cancelText || 'Cancel');
@@ -92,13 +91,14 @@
       go.disabled = true;
       const res = await post(o.path, { ...o.payload, ...(o.confirm ? o.confirm(preview.body) : {}), confirm: true });
       busy = false;
-      if (me !== owner) return;
-      if (res.ok && o.closeOnDone) { close(); if (o.done) o.done(res); return; }
-      draw(res);
-      const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
-      shut.addEventListener('click', close);
-      put(acts, shut);
-      shut.focus();
+      if (mine() && res.ok && o.closeOnDone) close();
+      else if (mine()) {
+        draw(res);
+        const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
+        shut.addEventListener('click', close);
+        put(acts, shut);
+        shut.focus();
+      }
       if (res.body.unknown) { P.load(); if (o.reread) o.reread(); } else if (o.done) o.done(res);
     });
     title.textContent = o.title;
@@ -176,7 +176,7 @@
   /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
      shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
   async function showOrderFile(id, format) {
-    const dlg = $('dlg');
+    const dlg = $('dlg'), mine = P.claim();
     $('dlg-h').textContent = id + ' · ' + format.toUpperCase();
     put($('dlg-body'), h('p', { class: 'dim' }, 'Reading the records…'));
     const shut = h('button', { class: 'btn', type: 'button' }, 'Close');
@@ -184,7 +184,7 @@
     put($('dlg-acts'), shut);
     if (!dlg.open) dlg.showModal();
     const res = await get('/api/order/results?id=' + encodeURIComponent(id) + '&format=' + format);
-    if (!dlg.open) return res;
+    if (!mine()) return res;
     if (!res.ok) { put($('dlg-body'), h('p', null, st('stop', 'Not read'), ' ', res.body.error || 'The records could not be read.')); return res; }
     const box = h('textarea', { class: 'inp mono or-file', readonly: true, rows: 12, 'aria-label': id + ' as ' + format.toUpperCase() });
     box.value = res.body.text;

@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The page counts only sources that are switched off as paused. A new folder said "0 ok · 5 paused" before its first run, and a quarantined source counted as paused; the map now says "5 not run yet" or "1 quarantined".
 - When an Apply in Settings gets no answer and the settings read again do not hold the new values, the page says so and offers Apply again. It offered only Discard.
 - "Undo last change" on the Orders page undoes the change its dialog shows, or nothing. When another tab changed an order between the preview and the press, it undid that newer change instead. A script that calls `/api/order/undo` with `"confirm": true` must send the `"change"` the preview gave.
+- A late answer stays with the dialog and the profile or order that asked. It could put the title or the buttons of one dialog on another, and drop a question typed for another profile or words typed into an order after its Save was pressed.
 
 ## 0.3.2 - 2026-12-19
 

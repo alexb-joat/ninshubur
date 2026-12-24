@@ -465,7 +465,7 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     out = orders.apply(running, home=site.home, expect=expect, now=now, note=note)
     if out.refusals or out.error:
         return _order_failed(out)
-    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first}
+    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first, "hash": out.after}
     try:
         q = ordercli._queue(running, site.home, now)
     except (PolicyError, OSError, sqlite3.Error) as e:
