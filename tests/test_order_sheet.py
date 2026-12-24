@@ -217,3 +217,54 @@ def test_a_field_named_like_a_column_of_the_sheet_keeps_the_persons_answers_apar
     got = json.loads(capsys.readouterr().out)
     assert got["notes"] == [[1, "the person's words"]]
     assert got["columns"][name] == {"filled": 2, "empty": 0, "wrong": 1, "missing": 0}
+
+
+def test_a_row_pasted_twice_is_refused_by_its_number_instead_of_counted_twice(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "4", "--out", str(out)])
+    answer(out, {1: ("yes", ""), 2: ("no", ""), 3: ("no", ""), 4: ("no", "")})
+    head, *body = cells(out)
+    buf = io.StringIO()
+    csv.writer(buf).writerows([head, *body, body[0], body[0], body[2]])    # two people's copies joined
+    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 2
+    got = capsys.readouterr()
+    assert got.out == "" and "row 1: is on the sheet 3 times" in got.err and "row 3: is on the sheet 2 times" in got.err
+    assert "row 2" not in got.err
+
+
+def replace_rows(home, n: int, was: str = "Set", now: str = "Tray") -> None:
+    conn = connect(home)
+    with conn:
+        for i, attrs in conn.execute("SELECT id, attrs FROM items ORDER BY id LIMIT ?", (n,)).fetchall():
+            conn.execute("UPDATE items SET attrs=? WHERE id=?", (attrs.replace(was, now), i))
+    conn.close()
+
+
+@pytest.mark.parametrize("replaced", [30, 1])
+def test_a_sheet_of_rows_the_table_no_longer_has_does_not_speak_for_the_table(shelf, home, tmp_path, capsys, replaced):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "30", "--out", str(out)])
+    answer(out, {n: ("yes", "") for n in range(1, 31)})
+    replace_rows(home, replaced)
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    said = capsys.readouterr().out
+    assert "30 of 30  100% [" in said and "the table's own shares" not in said and "all the order's rows" not in said
+    assert f"{replaced} of the sheet's 30 rows" in said and "not in the table now" in said
+
+
+def test_a_spreadsheets_way_of_writing_a_number_does_not_make_a_row_another_one(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "30", "--out", str(out)])
+    head, *body = cells(out)
+    for r in body:
+        r[head.index(ordersheet.FITS)] = "yes"
+        r[5] = f"{float(r[5]):.2f}" if r[5] else ""
+    buf = io.StringIO()
+    csv.writer(buf).writerows([head, *reversed(body)])
+    out.write_text(buf.getvalue(), encoding="utf-8-sig")
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    assert "the table's own shares" in capsys.readouterr().out

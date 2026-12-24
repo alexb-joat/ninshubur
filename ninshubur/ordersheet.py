@@ -19,6 +19,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,6 +79,7 @@ def render(order, rows: list[dict]) -> str:
 @dataclass
 class Score:
     rows: int = 0                   # on the sheet
+    in_table: int = 0               # of those, the rows the order's table has now, with the same page and values
     answered: int = 0
     fit: int = 0
     clean: int = 0                  # rows that fit, with no column named
@@ -106,8 +108,28 @@ def _cells(path: Path, order_id: str) -> list[list[str]]:
     raise SheetError(f"{path} is not a sheet of order {order_id}: it has no column “{FITS}” and “{WRONG}”")
 
 
-def read(path: Path, order) -> Score:
-    """The filled sheet as counts. Raises ``SheetError`` with a line for each answer that can't be read."""
+def _plain(cell: str) -> str:
+    """A cell without what a spreadsheet changes when it saves: spaces, line ends, and how a number is written (12.0 or 12)."""
+    from .labelsheet import _unguard
+    text = " ".join(_unguard(cell).split())
+    try:
+        return repr(float(text))
+    except ValueError:
+        return text
+
+
+def _in_table(sheet: list[list[str]], names: list[str], order, table: list[dict]) -> int:
+    """How many of the sheet's rows the table still has as they were drawn, each row of the table taken once."""
+    head, *now = csv.reader(io.StringIO(render(order, table).lstrip("\ufeff"), newline=""))
+    at = [head.index(FIRST[1]), *(head.index(n, len(FIRST)) for n in names)]
+    left = Counter(tuple(_plain(r[i]) for i in at) for r in now)
+    drawn = Counter(tuple(_plain(c) for c in r[1:len(FIRST) + len(names)]) for r in sheet)
+    return (left & drawn).total()
+
+
+def read(path: Path, order, table: list[dict]) -> Score:
+    """The filled sheet as counts, beside the order's rows now (``rows_of``). Raises ``SheetError`` with a line for each answer that can't be
+    read, and for a row that is there twice."""
     from .labelsheet import _unguard
     head, *body = _cells(path, order.id)
     fits, wrong = head.index(FITS), head.index(WRONG)
@@ -117,8 +139,12 @@ def read(path: Path, order) -> Score:
     if tuple(head[:len(FIRST)]) != FIRST or not names or not set(names) <= set(order.fields):
         raise SheetError(f"{path} is not a sheet of order {order.id}: its columns are not the order's fields ({', '.join(order.fields)})")
     out, bad = Score(rows=len(body), columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names}), []
+    body = [r + [""] * (len(head) - len(r)) for r in body]
+    out.in_table = _in_table(body, names, order, table)
+    for n, times in Counter(_plain(r[0]) for r in body if r[0].strip()).items():
+        if times > 1:
+            bad.append(f"row {n.removesuffix('.0')}: is on the sheet {times} times; keep one of them (two draws are scored one by one)")
     for k, r in enumerate(body, 1):
-        r = r + [""] * (len(head) - len(r))
         at = r[0].strip() or str(k)
         said = r[fits].strip().lower().rstrip(".")
         named = [x.strip().lower() for x in re.split(r"[,;|\n]", _unguard(r[wrong])) if x.strip()]
@@ -163,11 +189,16 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
     out = [f"{s.answered} of {s.rows} rows answered; the order has {now_rows} rows now"]
     if not s.answered:
         return [*out, "no row is answered yet: write yes or no under “" + FITS + "”"]
-    whole = s.answered == s.rows == now_rows
+    whole = s.answered == s.rows == now_rows == s.in_table
+    gone = s.rows - s.in_table
     out += [f"  what was asked for        {_share(s.fit, s.answered, whole)}",
             f"  nothing wrong or missing  {_share(s.clean, s.fit, whole)}, of the rows that fit"]
+    if gone:
+        out.append(f"{gone} of the sheet's {s.rows} rows {'is' if gone == 1 else 'are'} not in the table now as the sheet has "
+                   f"{'it' if gone == 1 else 'them'}: read again since, or a value was written another way when the sheet was saved")
     out.append("every row was answered, so these are the table's own shares" if whole else
-               "in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn")
+               "in brackets: where the share of all the " + ("rows the sheet was drawn from" if gone else "order's rows") +
+               " lies with 95% confidence, if the answered rows are the ones drawn")
     errors = {n: c for n, c in s.columns.items() if c["wrong"] or c["missing"]}
     if errors:
         wide = max(map(len, errors))
@@ -236,7 +267,7 @@ def cmd_score(args, app) -> int:
     from .orders import OrderError
     try:
         order, rows = _order_and_rows(args, app)
-        got = read(Path(args.sheet), order)
+        got = read(Path(args.sheet), order, rows)
     except (OrderError, SheetError) as e:
         print("\n".join(f"order score: {x}" for x in str(e).split("\n")), file=sys.stderr)
         return 2
