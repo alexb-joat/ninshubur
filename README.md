@@ -277,10 +277,11 @@ whole host is off limits until it can be read, and Ninshubur asks again after te
   and the terms URL for a source; it then holds only on the fixed hosts its adapter names. A group that names
   `Ninshubur` always stands, with or without a version after the name, so the block above ends it (G3).
 - A page answering 401, 403, 404 or 410: that address waits longer before each new try, and after five such answers
-  in a row it is not asked again until its operator clears it by hand (G43). A link found inside a page that answers
+  in a row, a run, `look` and `lookup` no longer ask it until its operator clears it by hand; a `sources test` that the
+  operator starts still does (G43). A link found inside a page that answers
   so is counted against the whole source, which stops after five runs in a row.
-- 429 or 503: a `Retry-After` given in seconds is honoured for your host, up to one hour. A missing one, or one given
-  as a date, counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
+- 429 or 503 on a page: the running process waits out your `Retry-After`, in seconds or as a date, up to one hour; a
+  missing or unreadable one counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
 
 **Report it.** Public reports: [GitHub issues](https://github.com/alexb-joat/ninshubur/issues). Anything sensitive:
 [a private report](https://github.com/alexb-joat/ninshubur/security/advisories/new) ([SECURITY.md](SECURITY.md)).
