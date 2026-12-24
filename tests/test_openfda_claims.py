@@ -5,6 +5,7 @@ is invented, and no test asks openFDA."""
 from __future__ import annotations
 
 import json
+from urllib.parse import unquote
 
 import httpx
 import pytest
@@ -145,6 +146,34 @@ def test_a_run_that_robots_refuses_does_not_call_an_old_label_the_newest(home, m
     assert "the newest of the 2 labels" in first
     assert "the newest of the 2" not in then and "not mentioned in these labels" not in then
     assert "one of its own rules refused the request" in then
+
+
+# -- a medicine listed with its salt: its recalls ----------------------------------------------------------------------
+def _searched(shelf: Shelf, name: str) -> str:
+    return unquote(next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if p.key == f"openfda:recall:{name}").url)
+
+
+def test_recalls_of_a_salted_name_are_asked_for_without_the_salt_in_one_request():
+    shelf = Shelf(f"{B} sodium", A)
+    assert f'product_description:"{B}"&' in _searched(shelf, f"{B} sodium")
+    assert sum("openfda:recall:" in p.key for p in shelf.adapter.plan(shelf.src, {}, NOW)) == 2
+
+
+def test_each_recall_of_a_salted_name_says_which_name_it_names():
+    salted = f"{B} sodium"
+    out = Shelf(salted).label(salted).read("recall", salted, _body(
+        _recall(B, 1), _recall(B, 2, product_description="Betarin Sodium tablets, invented"))).out()
+    assert f'showing 2 of the 2 recalls openFDA found for {B} (asked without "sodium" for {salted}) on ' in out
+    assert f"    the product text names {salted}" in out
+    assert f'    the product text names {B}, the listed name without "sodium": it can be another form of the medicine' in out
+
+
+def test_no_recall_of_a_salted_name_says_what_was_asked():
+    salted = f"{B} sodium"
+    shelf = Shelf(salted).label(salted)
+    shelf.adapter.update_state(shelf.state, next(p for p in shelf.adapter.plan(shelf.src, {}, NOW) if ":recall:" in p.key),
+                               ok=False, codes=("http_404",), now=NOW)
+    assert f'finds no recall. The search is for {B}, the listed name without "sodium".' in shelf.out()
 
 
 # -- finding 3: what stands between < and > ----------------------------------------------------------------------------

@@ -368,14 +368,17 @@ def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
 def _recalls_head(name: str, shown: list[dict], every: list[dict], answer: dict | None) -> list[str]:
     """How many recalls are shown, of how many openFDA found, and which of its last answer are missing here."""
     seen = answer["seen"] if answer and answer["ok"] else None
+    plain = _plain(name)  # what openFDA is asked for
     if not seen or "rows" not in seen:
-        return [f"  NOT KNOWN TO BE ALL RECALLS. {_what_happened(answer, 'recall')} What follows was read before." if shown
-                else f"  no recall to show. {_what_happened(answer, 'recall')}"]
+        why = _what_happened(answer, "recall")
+        why += f' The search is for {plain}, the listed name without "{_dropped(name)}".' if plain != name else ""
+        return [f"  NOT KNOWN TO BE ALL RECALLS. {why} What follows was read before." if shown else f"  no recall to show. {why}"]
     day, numbers = _utc_day(answer["good"]), set(seen["numbers"])
     here = {r["attrs"]["recall_number"] for r in shown}
-    found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {name} on {day}"
+    asked = f'{plain} (asked without "{_dropped(name)}" for {name})' if plain != name else name
+    found = f"{seen['total']} {'recall' if seen['total'] == 1 else 'recalls'} openFDA found for {asked} on {day}"
     if seen["total"] is None:
-        found = f"recalls openFDA found for {name} on {day}, it doesn't say how many"
+        found = f"recalls openFDA found for {asked} on {day}, it doesn't say how many"
     if here <= numbers:
         out = [f"  showing {len(here)} of the {found}"]
     else:
@@ -403,6 +406,19 @@ def _recall_lines(row: dict) -> list[str]:
     return [f"  recall {at['recall_number']}, {grade}, date {at['date_words']}", *_wrapped(f"product: {product}"),
             *_wrapped(f"reason: {reason}"), *([f"    [{'; '.join(notes)}; see the link]"] if notes else []),
             f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
+
+
+def _named_by(row: dict, finder: _Finder) -> list[str]:
+    """Which of a salted medicine's two names the recall's product text has; nothing to say for a name without a salt."""
+    name, plain = finder.name, finder.plain
+    if plain == name:
+        return []
+    got = finder.find(row["attrs"]["product"])
+    if got == name:
+        return [f"    the product text names {name}"]
+    if got == plain:
+        return [f'    the product text names {plain}, the listed name without "{_dropped(name)}": it can be another form of the medicine']
+    return [f"    the product text, as shown here, has neither {name} nor {plain} by itself"]
 
 
 def _column(name: str, row: dict, other: _Finder, answer: dict | None) -> list[str]:
@@ -543,7 +559,7 @@ class OpenFda:
         for n in ingredients(src.params)[0]:
             out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{n}"', "effective_time"), key=f"openfda:label:{n}",
                                  purpose=f"newest US label with {n}", max_bytes=MAX_BYTES))
-            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{n}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
+            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{_plain(n)}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
                                  purpose=f"US recalls of products with {n}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
         return out
 
@@ -667,8 +683,10 @@ class OpenFda:
             mine.sort(key=lambda r: (r["attrs"]["recall_number"] in last, r["published_at"] or 0), reverse=True)
             shown = sorted(mine[:RECALLS], key=lambda r: r["published_at"] or 0, reverse=True)
             out += _recalls_head(n, shown, recalls, answer)
+            finder = _Finder(n, names)
             for r in shown:
-                out += _recall_lines(r)
+                head, *rest = _recall_lines(r)
+                out += [head, *_named_by(r, finder), *rest]
         for a, b in combinations(names, 2):
             out += ["", *_pair_lines(a, b, labels, answers, names)]
         return out
