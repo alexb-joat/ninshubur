@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""Human decisions on suggestions. The only way a suggestion changes status besides expiry."""
+"""Human decisions on suggestions. The only way a suggestion changes status besides expiry.
+
+A decision is up to four writes: the status, its ``feedback`` row, the minutes and the counter. They are one transaction, so
+it is stored whole or not at all, and the status is read under the same lock, so two sessions can't store it twice. The
+sinks come after it: a failed push loses no decision, and ``accept`` again pushes again."""
 from __future__ import annotations
 
 import sqlite3
@@ -8,7 +12,7 @@ import time
 from collections.abc import Callable
 
 from .analyze.suggest import _hydrate
-from .db import one
+from .db import one, transaction
 from .sinks.base import dispatch
 
 OUTCOMES = ("won", "lost", "meeting", "reply", "none")
@@ -43,33 +47,47 @@ class Feedback:
         self.conn.execute(f"INSERT INTO calibration(kind, multiplier, {col}, updated_at) VALUES (?, 1.0, 1, ?) "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
                           f"ON CONFLICT(kind) DO UPDATE SET {col}={col}+1, updated_at=excluded.updated_at", (kind, self.now()))
 
+    def _last(self, sid: int) -> dict:
+        return one(self.conn, "SELECT status, reason FROM feedback WHERE suggestion_id=? ORDER BY id DESC LIMIT 1", (sid,)) or {}
+
+    def _stored(self, s: dict, status: str) -> bool:
+        """True when ``status`` is the suggestion's status and its last decision. Older versions wrote the status first and
+        on its own, so a stop in between left it without its decision: that one is stored when the person decides again."""
+        return s["status"] == status and self._last(s["id"]).get("status") == status
+
     def accept(self, sid: int) -> tuple[dict, list[tuple[str, str]]]:
-        s = self._get(sid)
-        if s["status"] == "held":
-            raise FeedbackError(f"suggestion {sid} is held ({s['held_reason']}); review the source first")
-        if s["status"] in ("expired", "redacted"):
-            raise FeedbackError(f"suggestion {sid} is {s['status']}")
-        if s["status"] == "accepted":
-            return s, dispatch(self.conn, self.sinks, s, "accept", self.now())  # idempotent
-        s = self._set(sid, "accepted")
-        self._calibrate(s["kind"], "accepted")
-        return s, dispatch(self.conn, self.sinks, s, "accept", self.now())
+        with transaction(self.conn):
+            s = self._get(sid)
+            if s["status"] == "held":
+                raise FeedbackError(f"suggestion {sid} is held ({s['held_reason']}); review the source first")
+            if s["status"] in ("expired", "redacted"):
+                raise FeedbackError(f"suggestion {sid} is {s['status']}")
+            if not self._stored(s, "accepted"):
+                s = self._set(sid, "accepted")
+                self._calibrate(s["kind"], "accepted")
+        return s, dispatch(self.conn, self.sinks, s, "accept", self.now())  # idempotent
 
     def dismiss(self, sid: int, reason: str | None = None) -> dict:
-        s = self._get(sid)
-        if s["status"] in ("done", "redacted"):
-            raise FeedbackError(f"suggestion {sid} is {s['status']}")
-        s = self._set(sid, "dismissed", reason=reason)
-        self._calibrate(s["kind"], "dismissed")
+        with transaction(self.conn):
+            s = self._get(sid)
+            if s["status"] in ("done", "redacted"):
+                raise FeedbackError(f"suggestion {sid} is {s['status']}")
+            stored = self._stored(s, "dismissed")
+            if stored and (reason is None or reason == self._last(sid)["reason"]):
+                return s
+            s = self._set(sid, "dismissed", reason=reason)
+            if not stored:  # a new reason for the same dismissal is kept, and counts no second time
+                self._calibrate(s["kind"], "dismissed")
         return s
 
     def done(self, sid: int, outcome: str, minutes: int | None = None) -> tuple[dict, list[tuple[str, str]]]:
         if outcome not in OUTCOMES:
             raise FeedbackError(f"outcome must be one of {OUTCOMES}")
-        s = self._get(sid)
-        if s["status"] not in ("accepted", "new"):
-            raise FeedbackError(f"suggestion {sid} is {s['status']}; accept it first")
-        s = self._set(sid, "done", outcome=outcome, minutes=minutes)
-        if outcome in ("won", "meeting", "reply"):
-            self._calibrate(s["kind"], "won")
+        with transaction(self.conn):
+            s = self._get(sid)
+            if s["status"] not in ("accepted", "new") and (s["status"] != "done" or self._stored(s, "done")):
+                raise FeedbackError(f"suggestion {sid} is {s['status']}; accept it first")
+            s = self._set(sid, "done", outcome=outcome, minutes=minutes)
+            if outcome in ("won", "meeting", "reply"):
+                self._calibrate(s["kind"], "won")
         return s, dispatch(self.conn, self.sinks, s, "done", self.now())
