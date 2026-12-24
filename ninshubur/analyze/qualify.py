@@ -501,9 +501,25 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
         "INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at, subjects, unchanged, max_usd) VALUES (?,?,?,?,?,?,?,?,?)",
         (TASK, p.profile, p.slot.name, p.slot.model, p.prompt_hash, now(), len(p.todo), p.unchanged, max_usd))
     rep = RunReport(run_id=int(cur.lastrowid), unchanged=p.unchanged)
-    status = "done"
+    status = "stopped:interrupted"  # what stands if nothing below gets to say otherwise: Ctrl-C ends the await, not the loop
     step = max(1, p.slot.concurrency)
     spend = Spend(cap=None if p.slot.local else max_usd)
+
+    async def ask(s: Subject) -> None:
+        """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
+        r = await _ask(client, p.slot, q, s, rep.run_id, now, Spend(parent=spend))
+        _store(conn, rep.run_id, p, r, now())
+        rep.asked += 1
+        if r["status"] == "ok":
+            rep.answered += 1
+            rep.labels[r["label"]] += 1
+        else:
+            rep.failed += 1
+            rep.errors[r["error"] or "failed"] += 1
+        rep.results.append(r)
+        if on_result:
+            on_result(r)
+
     try:
         for i in range(0, len(p.todo), step):
             batch = p.todo[i:i + step]
@@ -512,29 +528,16 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                 if spend.usd + worst > max_usd:
                     status = "stopped:max_usd"
                     break
-            got = await asyncio.gather(*(_ask(client, p.slot, q, s, rep.run_id, now, Spend(parent=spend)) for s in batch), return_exceptions=True)
-            stop: BaseException | None = None
-            for r in got:
-                if isinstance(r, BaseException):
-                    stop = stop or r
-                    continue
-                _store(conn, rep.run_id, p, r, now())
-                rep.asked += 1
-                if r["status"] == "ok":
-                    rep.answered += 1
-                    rep.labels[r["label"]] += 1
-                else:
-                    rep.failed += 1
-                    rep.errors[r["error"] or "failed"] += 1
-                rep.results.append(r)
-                if on_result:
-                    on_result(r)
+            got = await asyncio.gather(*(ask(s) for s in batch), return_exceptions=True)
+            stop = next((r for r in got if r is not None), None)
             if stop is not None:
                 if not isinstance(stop, LLMError):
                     status = f"stopped:{type(stop).__name__}"
                     raise stop
                 status = f"stopped:{stop.code}"
                 break
+        else:
+            status = "done"
     finally:
         rep.status = status
         rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated

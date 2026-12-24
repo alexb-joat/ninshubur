@@ -1359,6 +1359,9 @@ def cmd_qualify(args, app: App) -> int:
     except LLMError as e:
         print(f"stopped: {e.message}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("interrupted: what was answered is kept, and the next run asks the rest", file=sys.stderr)
+        return 130
     if args.json:
         print(json.dumps({"run_id": rep.run_id, "status": rep.status, "asked": rep.asked, "answered": rep.answered,
                           "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd,

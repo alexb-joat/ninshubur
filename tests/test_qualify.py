@@ -420,6 +420,37 @@ def test_a_run_leaves_out_what_another_run_answered_since_its_plan(home):
     assert (late.asked, late.unchanged) == (1, 1) and again.asked == 2 and len(server.requests) == 4
 
 
+def test_an_interrupted_run_keeps_the_answers_it_paid_for_and_says_it_was_stopped(home):
+    write_cfg(home, router={"concurrency": 4})
+
+    async def one_hangs(request):
+        if "company:d" in request.content.decode():
+            await asyncio.sleep(60)
+        return reply()
+
+    server = Server(one_hangs)
+    subs = [subject(f"company:{c}") for c in "abcdefgh"]
+    client, conn, clock = make(home, server)
+    shown = []
+
+    async def go():
+        try:
+            p = Q.plan(conn, client.cfg, PROFILE, subs, slot_name="router", model="haiku")
+            await asyncio.wait_for(Q.run(conn, client, PROFILE, p, max_usd=1.0, now=clock.now, on_result=shown.append), 0.3)
+        finally:
+            await client.aclose()
+
+    with pytest.raises(TimeoutError):  # cancelled from outside, as Ctrl-C does
+        asyncio.run(go())
+    assert {r["subject_key"] for r in rows(conn, "SELECT * FROM qualifications WHERE status='ok'")} == {"company:a", "company:b", "company:c"}
+    row = one(conn, "SELECT * FROM llm_runs")
+    assert (row["status"], row["answered"], len(shown)) == ("stopped:interrupted", 3, 3)
+    assert row["usd"] == pytest.approx(one(conn, "SELECT SUM(amount) AS s FROM budget_ledger WHERE kind='llm_usd'")["s"])
+    assert 0 < row["usd_estimated"] < row["usd"]
+    p, rep, _ = run_once(home, Server(reply()), subs)
+    assert (len(p.todo), rep.status) == (5, "done")
+
+
 def test_a_killed_run_does_not_block_the_next_one(home):
     write_cfg(home)
     server = Server(reply())
@@ -594,6 +625,17 @@ def test_cli_refuses_a_cap_that_is_no_amount(cli, capsys, cap):
     err = capsys.readouterr().err
     assert e.value.code == 2 and f"argument --max-usd: {cap!r} is not an amount: give US dollars as a number of 0 or more, such as 0.50" in err
     assert cli.server.requests == []
+
+
+def test_cli_ends_an_interrupted_run_with_a_sentence(cli, monkeypatch):
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+
+    async def interrupted(*a, **kw):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(Q, "run", interrupted)
+    code, out = cli("qualify", "--profile", "agency-eu")
+    assert code == 130 and "interrupted: what was answered is kept, and the next run asks the rest" in out
 
 
 def test_cli_says_which_part_of_a_cost_is_an_estimate(cli):
