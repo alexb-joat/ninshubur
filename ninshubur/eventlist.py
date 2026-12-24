@@ -6,7 +6,7 @@ A list (one confs.tech file: a year and a topic) gives a name, a date and a city
 its name, day and city. A new entry is a stored event that moved when the list has the new date *instead of* the old one: the
 same name, the same city or address, no longer listed at its old date, not over yet, and at most ``MOVE_MAX`` away; beyond
 that it is another edition. Wherever two events could be meant, nothing is merged. Each list's own last word on an event is
-kept (``attrs.lists``), so a list that only repeats an old date doesn't move the event back. A stored event keeps its uid
+kept (``attrs.lists``), so a list that only repeats an old date doesn't move the event back while another gives the new one. A stored event keeps its uid
 when it moves, because its crawled pages hang on that."""
 from __future__ import annotations
 
@@ -112,8 +112,12 @@ def settle(conn: sqlite3.Connection, source: str, items: list[Item], listed_in: 
             said = _said(*key[n][1:])
             again = [o for o in stored if o.id not in claimed and o.name == key[n][0] and o.lists.get(listed_in) == said]
             if again:
-                claim(n, next((o for o in again if _same_place(o, it)), again[0]))
-                stale.add(id(it))
+                old = next((o for o in again if _same_place(o, it)), again[0])
+                claim(n, old)
+                if any(k != listed_in and v == _said(old.start, old.city) for k, v in old.lists.items()):
+                    stale.add(id(it))
+                elif old.start != key[n][1]:  # no list gives the later date any more: this one decides
+                    _note_move(conn, old, it, now)
     if unread is not None:
         kept = {_plain(name) for name in unread} | {key[n][0] for n, it in enumerate(items) if it.taint_severity == "high"}
         guesses: dict[int, Stored] = {}

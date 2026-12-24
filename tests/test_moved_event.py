@@ -164,3 +164,15 @@ def test_an_edition_eleven_months_later_in_the_same_year_is_another_record(home)
     c = Lists(home, python_2027=[conf("2027-01-12"), OTHER])
     c.read(python_2027=[conf("2027-12-15"), OTHER])
     assert c.stored() == [("2027-01-12", "Porto", True), ("2027-12-15", "Porto", False)]
+
+
+def test_the_last_list_that_has_the_event_decides(home):
+    old, new = conf("2026-12-10", cfpEndDate="2026-11-20"), conf("2026-12-17", city="Lisbon")
+    c = Lists(home, python_2026=[old, OTHER], general_2026=[old, OTHER])
+    c.read(python_2026=[{**old, "startDate": "2026-12-17"}, OTHER])
+    c.read(python_2026=[new, OTHER])
+    c.read(python_2026=[OTHER])  # the list that moved it has it no more
+    for closes in ("2026-12-01", "2026-12-03"):
+        c.read(general_2026=[{**old, "cfpEndDate": closes}, OTHER])
+        assert c.stored() == [("2026-12-10", "Porto", False)]
+        assert [r["at"] for r in rows(c.env.conn, "SELECT at FROM item_dates WHERE kind='cfp_deadline'")] == [ts(closes)]
