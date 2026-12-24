@@ -33,33 +33,41 @@ def one(**fields) -> dict:
     return typed_fields(make(), fields)
 
 
-@pytest.mark.parametrize("text, value", [("49.90", 49.9), ("49", 49.0), ("0", 0.0), ("-3.5", -3.5), ("0.05", 0.05)])
+@pytest.mark.parametrize("text, value", [("49.90", 49.9), ("49", 49.0), ("0", 0.0), ("-3.5", -3.5), ("0.05", 0.05),
+                                         ("91,450", 91450.0), ("1,234,567", 1234567.0)])
 def test_a_float_field_reads_a_plain_decimal(text, value):
     got = one(price=text)["price"]
     assert got == value and type(got) is float
 
 
-@pytest.mark.parametrize("text", ["", " 49.90", "49.90 ", "49,90", "1,049.90", "+49.90", "049.90", "$49.90", "49.90 EUR", "4.9e1", "5e-05", ".5",
-                                  "5.", "nan", "inf", "-inf", "0x10", "٤٩", "49.90\n", "free", "1e999", "1" + "0" * 30, "1000000000000000000000"])
+@pytest.mark.parametrize("text", ["", " 49.90", "49.90 ", "49,90", "1,049.90", "0,285", "1,2345", "91,45", "9,1450", "1,23,456", "+49.90", "049.90",
+                                  "$49.90", "49.90 EUR", "4.9e1", "5e-05", ".5", "5.", "nan", "inf", "-inf", "0x10", "٤٩", "49.90\n", "free",
+                                  "1e999", "1" + "0" * 30, "1000000000000000000000"])
 def test_a_float_field_drops_what_is_not_a_plain_decimal(text):
     assert "price" not in one(price=text, name="x")
 
 
-@pytest.mark.parametrize("text, value", [("12", 12), ("0", 0), ("-7", -7), ("9007199254740992", 2 ** 53)])
+@pytest.mark.parametrize("text, value", [("12", 12), ("0", 0), ("-7", -7), ("9007199254740992", 2 ** 53),
+                                         ("91,450", 91450), ("1,200", 1200), ("1,234,567", 1234567), ("-1,200", -1200), ("9,007,199,254,740,992", 2 ** 53)])
 def test_an_int_field_reads_whole_digits(text, value):
     got = one(seats=text)["seats"]
     assert got == value and type(got) is int
 
 
-@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "1,200", "+12", "012", " 12", "12 seats", "1e3", "twelve", "9007199254740993",
-                                  "-9007199254740993"])
+@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "+12", "012", " 12", "12 seats", "1e3", "twelve", "9007199254740993",
+                                  "-9007199254740993", "9,007,199,254,740,993", "91,45", "9,1450", "1,23,456", "1234,567", "0,123", "012,345", "000,123",
+                                  ",123", "1,", "1,234,", "1,,234", "1, 234", "1,234.0", "1,234,56", "1.234", "1 234", "1'234", "91,450 miles", "1,٢٣٤",
+                                  "1,234\n"])
 def test_an_int_field_drops_what_is_not_whole_digits(text):
     assert "seats" not in one(seats=text, name="x")
 
 
-def test_a_bool_field_reads_true_or_false_in_lower_case_only():
-    assert one(free="true")["free"] is True and one(free="false")["free"] is False
-    for text in ("True", "FALSE", "yes", "no", "1", "0", "", " true", "true ", "on"):
+def test_a_bool_field_reads_true_or_false_in_any_case_and_no_other_word():
+    for text in ("true", "True", "TRUE", "tRuE"):
+        assert one(free=text)["free"] is True
+    for text in ("false", "False", "FALSE"):
+        assert one(free=text)["free"] is False
+    for text in ("t", "f", "True.", "https://schema.org/True", "yes", "no", "1", "0", "", " true", "true ", "on"):
         assert "free" not in one(free=text, name="x")
 
 
@@ -176,14 +184,14 @@ def test_the_writer_still_coerces_nothing_so_a_string_for_a_float_is_refused(hom
 
 
 def test_a_record_whose_every_value_does_not_read_is_not_written_empty(home):
-    # an order with no required field: "1,200" for its one float left the record with no field, and an empty record was
+    # an order with no required field: "1,20" for its one float left the record with no field, and an empty record was
     # written held (every such record of a site with the same id) and counted toward the order's stop rule and yield
     d = {**ORDER, "id": "loose", "fields": {"price": {"type": "float"}, "free": {"type": "bool"}},
          "how": {"structured": {"types": ["Event"], "map": {"price": "offers.price", "free": "isAccessibleForFree"}}}}
     o = orders.parse(yaml.safe_dump(d, sort_keys=False))
     writer = Writer(home, Log(), now=lambda: NOW)
     reach_orders.Running({o.id: o}, {}, {o.id: 5}).on_records(writer)(
-        [{"order": "loose", "fields": {"price": "1,200", "free": "True"}, "site": "shelf.example", "page": "https://shelf.example/e",
+        [{"order": "loose", "fields": {"price": "1,20", "free": "yes"}, "site": "shelf.example", "page": "https://shelf.example/e",
           "stage": "trial", "taint": []}])
     assert (writer.written, writer.refused, writer.reasons) == (0, 1, {"no_field_read": 1})
     assert not (home / "explorer" / "out").exists() or not any((home / "explorer" / "out").glob("*.jsonl"))

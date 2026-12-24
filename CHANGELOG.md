@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- An order's `int` and `float` fields read a whole number written with commas: `91,450` is 91450 and `1,234,567` is 1234567, where the cell was empty. Only a comma before every group of exactly three digits counts, so `91,45`, `9,1450` and `1,23,456` are still left out. A page that writes 1.649 as `1,649` is read 1,000 times too high (docs/USAGE.md). A `bool` field reads `True` and `FALSE` as well as `true` and `false`.
 - A source with a `params` setting it can't use (`queries:` left empty, `events_per_day: twenty`) no longer ends the daemon's tick, and with it every other source, the clean-up and the sinks. Only that source stops and backs off; `run` and `health` name it and the setting.
 - So does a source with a mistyped `adapter`, a `params` key that isn't text, or a list where a `trust` field takes one value: it is left out and named, and the other sources are read.
 - A source that was read once while the clock was more than a day ahead is read again when the clock is right, instead of weeks later. A source that was failing then keeps its date (`run --source NAME` reads it now).

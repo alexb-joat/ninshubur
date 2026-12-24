@@ -888,6 +888,9 @@ stay together from the page to the file:
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
   would make two rows of one record.
 - The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+- In an `int` or `float` field a comma before every group of exactly three digits marks thousands: `91,450` is 91450. `91,45`, `1,23,456` and
+  `1,049.90` are left out. Known risk: on a page that writes decimals with a comma, `1,649` for 1.649 is read 1,000 times too high; for such a
+  site use a text field (`str`).
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.

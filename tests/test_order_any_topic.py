@@ -561,10 +561,10 @@ DATASET_ROWS = [(name, f"{RIVERS}/dataset/{path}", measures, covers, updated, *m
     ("Birks spring", "birks-spring", ["flow"], "1931/1958", "2019-05-04", TYPED_IN, True),
     ("Ewe at the ford", "ewe-ford", ["level"], "1949/1972", "2019-05-04", TYPED_IN, True),             # a line break inside its description
     ("Ewe snowmelt survey", "ewe-snow", ["snow depth", "flow"], "1963/1964", "2019-06-11", TYPED_IN, True),   # the same
-    ("Drift Moss peat water", "drift-peat", ["acidity"], "1977/1981", "2019-06-11", TYPED_IN, None),   # free is "True", in quotes: G57
+    ("Drift Moss peat water", "drift-peat", ["acidity"], "1977/1981", "2019-06-11", TYPED_IN, True),   # free is "True", in quotes: G57
     ("Ridge rain gauges", "ridge-rain", ["rainfall"], "1922/1990", "2019-07-02", TYPED_IN, True),
     ("Col storm drain", "col-storm", ["flow"], "1998/2002", "2019-07-02", TYPED_IN, True),             # a line break too
-    ("Saddle ice dates", "saddle-ice", ["ice cover"], "1890/1939", "2019-07-02", TYPED_IN, None),      # free is "True"
+    ("Saddle ice dates", "saddle-ice", ["ice cover"], "1890/1939", "2019-07-02", TYPED_IN, True),      # free is "True"
     ("Heather well", "heather-well", ["level"], "1905/1947", "2016-03-08", TYPED_IN, True),
     ("Scree Tarn", "scree-tarn", ["level", "temperature"], "1952/1960", "2016-03-08", TYPED_IN, True),
     ("Last Ferry tide board", "last-ferry", ["tide"], "1888/1912", "2016-03-09", TYPED_IN, True),

@@ -141,7 +141,7 @@ def unseen(monkeypatch):
 
 
 @needs_bwrap
-@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 16), ("vans", 20, 11), ("flats", 21, 16), ("games", 22, 17)])
+@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 16), ("vans", 20, 14), ("flats", 21, 16), ("games", 22, 17)])
 def test_an_unseen_topic_gives_this_many_right_rows_on_its_sheet(unseen, machine, request, tmp_path, topic, found, good):
     request.addfinalizer(lambda: unregister_order(ORDERS[topic]["id"]))
     rows, right, wrong = count(machine, topic, tmp_path)
