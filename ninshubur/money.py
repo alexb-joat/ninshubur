@@ -3,9 +3,9 @@
 """A ``money`` value: one amount with the currency it is in, kept together as ``{"amount": "1400", "currency": "EUR"}``.
 
 ``read`` turns a page's text into one, or says why it can't. Nothing is guessed: the text must be one number and its currency and
-nothing else, and the number's separators must leave one reading (``1.250`` is a thousand and a quarter in one country and one and a
-quarter in the next, so it is left out; pounds with a comma, ``£1,250``, are the one exception, see ``POUNDS``). ``problem`` is the
-hand-off's check of a value (G57), which reads and changes nothing.
+nothing else but an ending that means "or nearest offer" (``_OFFER``), and the number's separators must leave one reading (``1.250`` is
+a thousand and a quarter in one country and one and a quarter in the next, so it is left out; pounds with a comma, ``£1,250``, are the
+one exception, see ``POUNDS``). ``problem`` is the hand-off's check of a value (G57), which reads and changes nothing.
 
 * **amount**: a decimal text, so no amount is rounded. One number has one spelling, or the same price read twice would be two: no
   separators, no leading zeros, whole when it is whole, else at least two decimals (``1400``, ``49.90``, ``0.0025``).
@@ -54,6 +54,9 @@ MORE = 'not one plain amount with a currency it knows (a range, a word such as "
 _AMOUNT = re.compile(rf"(?:0|[1-9][0-9]{{0,{WHOLE - 1}}})(?:\.(?!00\Z)[0-9]{{2}}|\.[0-9]{{2,{DECIMALS - 1}}}[1-9])?")
 _TEXT = re.compile(r"([^0-9]*)([0-9](?:[0-9.,'’ ]*[0-9])?)([^0-9]*)")
 _PARTS = re.compile(r"[.,'’ ]")
+# "or nearest offer" and its short forms after the number: the amount is what the seller asks. A closed list, in English only.
+_OFFER_WORDS = r"(?:ono\.?|o\.n\.o\.?|obo\.?|o\.b\.o\.?|ovno\.?|o\.v\.n\.o\.?|or (?:nearest|near|very near|best) offer)"
+_OFFER = re.compile(rf",? ?(?<![^\W\d_])(?:{_OFFER_WORDS}|\({_OFFER_WORDS}\))(?![^\W\d_])", re.IGNORECASE)
 
 
 def problem(value: Any) -> str:
@@ -136,7 +139,7 @@ def read(value: Any) -> tuple[dict | None, str]:
     if not any(c.isdigit() for c in s):
         return None, NO_AMOUNT
     m = _TEXT.fullmatch(s) if len(s) <= LONGEST else None
-    before, after = (_marks(m[1]), _marks(m[3])) if m else (None, None)
+    before, after = (_marks(m[1]), _marks(_OFFER.sub("", m[3], count=1))) if m else (None, None)
     if m is None or before is None or after is None:
         return None, MORE
     amounts = _readings(m[2])
