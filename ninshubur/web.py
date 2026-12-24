@@ -29,6 +29,7 @@ from __future__ import annotations
 import hmac
 import html
 import json
+import re
 import secrets
 import sqlite3
 import sys
@@ -51,6 +52,7 @@ from .webstate import build_state, clean
 DEFAULT_PORT = 8790
 DEFAULT_FRAME_ANCESTORS = ("http://127.0.0.1:8788", "http://localhost:8788")
 MAX_POST = 16 * 1024
+_HALF = re.compile("[\ud800-\udfff]")
 TOKEN_HEADER = "X-Ninshubur-Token"  # noqa: S105 - the name of a header, not a secret
 JS = "text/javascript; charset=utf-8"
 STATIC = {"/static/app.js": ("app.js", JS), "/static/writes.js": ("writes.js", JS), "/static/app.css": ("app.css", "text/css; charset=utf-8"),
@@ -179,6 +181,13 @@ def _serve_keys(cfg: Config) -> tuple[int | None, tuple[str, ...], list[str]]:
 
 
 # --- the server ---------------------------------------------------------------------------------
+def _whole_text(body: object) -> object:
+    """``body`` with each half of an emoji (a lone surrogate, left when a paste is cut in the middle of one) as U+FFFD: it can't be
+    written as UTF-8, so an action would be done and then fail at its log line."""
+    text = json.dumps(body, ensure_ascii=False)
+    return json.loads(_HALF.sub("\ufffd", text)) if _HALF.search(text) else body
+
+
 class Site(ThreadingHTTPServer):
     """One server, one data folder, one token. ``port=0`` takes a free port (tests)."""
 
@@ -332,7 +341,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not (length.isascii() and length.isdigit()) or int(length) > MAX_POST:  # "²".isdigit() is True and int("²") raises
             return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
         try:
-            body = json.loads(self.rfile.read(int(length)) or b"{}")
+            body = _whole_text(json.loads(self.rfile.read(int(length)) or b"{}"))
         except (ValueError, RecursionError):  # a deeply nested body is not JSON this page will read
             return self._json({"error": "body must be JSON"}, HTTPStatus.BAD_REQUEST)
         route = POST_ROUTES.get(urlsplit(self.path).path)
