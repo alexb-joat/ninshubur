@@ -818,7 +818,10 @@ class Scheduler:
             return report
         note_followups(state, report, now, integrity=integrity)
         still_answers = getattr(adapter, "still_answers", None)
-        note_no_answer(state, report, now, others_answer=bool(still_answers) and still_answers(src, state, events, now, asked=bool(queue)))
+        others_answer = bool(still_answers) and still_answers(src, state, events, now, asked=bool(queue))
+        note_no_answer(state, report, now, others_answer=others_answer)
+        if still_answers and not queue and not others_answer and no_answer(state) is None and (rec := adapter.given_up(state, events, now)):
+            state[NO_ANSWER] = rec
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
         note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)

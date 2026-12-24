@@ -114,6 +114,18 @@ class EventSites:
         return read > 0 and dead <= 1
 
     @staticmethod
+    def given_up(state: dict, events: list[dict], now: float) -> dict | None:
+        """The coming events' sites no longer asked after ``MAX_FAILS`` failures, as the streak ``health`` reads: no run can
+        fail on them any more, so a run that asks nothing takes the streak from here. None without one."""
+        dead = [st for ev in events if (ev.get("start") or 0.0) >= now
+                and (st := (state.get("per_event") or {}).get(ev.get("uid"))) and int(st.get("fails", 0)) >= MAX_FAILS]
+        if not dead:
+            return None
+        last = max(dead, key=lambda st: float(st.get("failed_at", now)))
+        return {"n": max(int(st["fails"]) for st in dead), "since": min(float(st.get("failed_at", now)) for st in dead),
+                "last": last.get("code") or ""}
+
+    @staticmethod
     def event_uid(plan: FetchPlan) -> str:
         return plan.key.split(":")[1]
 

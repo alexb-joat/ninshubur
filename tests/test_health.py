@@ -681,3 +681,11 @@ def test_the_advice_for_event_sites_that_were_given_up_ends_the_alarm_once_one_i
     assert main([*advised, uid]) == 0
     assert "`ninshubur run --source event-sites`" in text and well.run_once(only="event-sites")[0].good
     assert health.check(home, env.clock.now()).state == "ok"
+
+
+def test_coming_event_sites_that_are_all_dead_are_named_though_a_past_one_was_read(home):
+    env = events_env(home, ["www.saastock.com", "growthsummit.example"])
+    env.conn.execute("UPDATE item_dates SET at=? WHERE item_id=(SELECT id FROM items WHERE url LIKE '%pycon.pt%')",
+                     (env.clock.now() - 24 * H,))
+    days = degraded_days(env, home, 60)
+    assert days and 29 <= days[0] <= 40 and days[-1] == 59  # the past one counts for 30 days, then to the next run
