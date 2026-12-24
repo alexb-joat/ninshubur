@@ -671,7 +671,8 @@ def test_s5_draws_each_proposal_as_text_with_a_preview_button_that_feeds_the_exi
     # the button is a real <button> (keyboard reachable), it puts the value in the same edits the typed boxes use and asks the
     # same preview; a second press takes it back out and the button says which state it is in
     fn = writes[writes.index("function proposeButton(x)"):writes.index("function syncOne(b)")]
-    assert "h('button', { class: 'btn sm', type: 'button'" in fn and "edits[x.key] = value" in fn and "delete edits[x.key]" in fn
+    assert "h('button', { class: 'btn sm', type: 'button'" in fn and "edit(x.key, on ? fmt(x.value) : value, fmt(x.value))" in fn
+    assert "function edit(key, v, cur)" in writes and "edit(x.key, v, cur);" in writes
     assert "schedule();" in fn and "'aria-pressed'" in fn
     assert "/api/settings" not in fn                               # it never writes by itself: only the bar's Apply does
     assert "'aria-live': 'polite'" in writes
