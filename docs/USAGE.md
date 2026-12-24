@@ -913,7 +913,7 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   name are read in the same way; not when that start is one of the order's fields, as it is a label then.
 - Of a name cell or a block's heading only the first line is the name, when it is marked up by itself and a line of another kind follows. A
   number the list counts with (`1.`, `2.`) is left out. If that makes two names the same, the names stay whole.
-- A page without structured data and without such a list gives one record when it is about one thing: its one main heading is the name, the
+- A page without structured data and without such a list gives one record when it is about one thing: its one main heading (without any, the one `h2` that the title has too) is the name, the
   page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes
   from a heading such as `Contact`, `Our bells` or `Price list`, from a page where a label has two values, or from one that looks like a
   person's (a name for a heading, and a phone number or an occupation under it). A page of a shop or a museum with the same labels can give a row.

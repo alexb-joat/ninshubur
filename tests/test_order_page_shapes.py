@@ -374,3 +374,24 @@ def test_a_list_that_is_not_surely_of_things_gives_nothing(page):
 def test_facts_with_bold_labels_stay_the_page_s_own():
     got = read("<h1>Bora</h1><ul><li><b>Stoff</b> Nylon</li><li><b>Preis</b> 4 €</li></ul>", **KITE)
     assert got == [{"name": "Bora", "url": BASE, "stoff": "Nylon", "preis": "4 €"}]
+
+
+# -- a page without a main heading -------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("title, body", [
+    ("Tenor bell | Bells", f"<h2>Tenor bell</h2>{FACTS}"),
+    ("Bells: Tenor bell", f"<h2>Tenor bell</h2><h2>Details</h2>{FACTS}<h2>Contact</h2><p>Place: Leeds</p>"),
+])
+def test_the_one_heading_under_it_stands_in_for_a_main_heading(title, body):
+    assert read(body, head=f"<title>{title}</title>") == [TENOR]
+
+
+@pytest.mark.parametrize("title, body", [
+    ("Bells", f"<h2>Tenor bell</h2>{FACTS}"),                                               # the title doesn't say that the page is about it
+    ("", f"<h2>Tenor bell</h2>{FACTS}"),
+    ("Tenor bell and treble bell", f"<h2>Tenor bell</h2>{FACTS}<h2>Treble bell</h2><p>Out of stock</p>"),
+    ("Tenor bell", f"<h1>Bells</h1><h1>Tenor</h1><h2>Tenor bell</h2>{FACTS}"),               # it has main headings, but not one
+    ("Contact us", f"<h2>Contact us</h2>{FACTS}"),
+    ("Ana Kos", "<h2>Ana Kos</h2><ul><li>Metal: bronze</li><li>Weight: 4 kg</li><li>Price: £9</li><li>Phone: 0777 123456</li></ul>"),
+])
+def test_another_heading_does_not_stand_in(title, body):
+    assert read(body, head=f"<title>{title}</title>" if title else "") == []

@@ -533,10 +533,21 @@ def _leaves(n: Node) -> bool:
     return bool(href) and not _STAYS.match(href)
 
 
-def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
-    """The nodes that surely speak of the thing a page is about: those after its ``h1``, up to the first heading that is not one for facts,
+def _stands_in(doc: Doc, nodes: list[Node], budget: list[int]) -> Node | None:
+    """The ``h2`` that names what a page without an ``h1`` is about: the only one that names no part of the page, when the title has it too."""
+    if any(n.tag == "h1" for n in nodes):
+        return None
+    heads = [n for n in nodes if n.tag == "h2"][:MAX_HEADINGS]
+    heads = [n for n in heads if not _section(text := text_of(n, budget)) and not _of_facts(text, set())]
+    said = f" {' '.join(words(' '.join(n.own_text() for n in doc.find_all('title')[:1])[:MAX_VALUE]))} "
+    name = " ".join(words(text_of(heads[0], budget))) if len(heads) == 1 else ""
+    return heads[0] if name and f" {name} " in said else None
+
+
+def _about_the_thing(nodes: list[Node], budget: list[int], main: Node | None = None) -> list[Node]:
+    """The nodes that surely speak of the thing a page is about: those after its ``h1`` (or ``main``), up to the first heading that is not one for facts,
     the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
-    start = next((i for i, n in enumerate(nodes) if n.tag == "h1"), None)
+    start = next((i for i, n in enumerate(nodes) if (n is main if main else n.tag == "h1")), None)
     if start is None:
         return []
     h1 = nodes[start]
@@ -608,14 +619,15 @@ def thing(doc: Doc, names: list[str], budget: list[int], dated: list[str], named
     values (then more than one thing may stand there), and when the heading could be a person's name and the page tells how to reach someone or
     what they do."""
     nodes = list(_walk(doc.root, budget))
-    heads = [n for n in nodes if n.tag == "h1"]
+    main = _stands_in(doc, nodes, budget)
+    heads = [main] if main else [n for n in nodes if n.tag == "h1"]
     if len(heads) != 1 or any(n.tag in _STRUCK for n in _walk(heads[0], budget)):
         return None
     name = text_of(heads[0], budget)
     said = words(name)
     if not said or set(said) <= _SECTIONS | _PARTS or {said[0], said[-1]} & _MANY or reaches_a_person(name) or _gives_a_street(name, ""):
         return None
-    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget), budget, names, named)]
+    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(nodes, budget, main), budget, names, named)]
     if _may_be_a_name(name) and (_of_people([label for label, _ in pairs]) or any(
             reaches_a_person(v, label) or _LIFE & set(words(label)) for label, v in pairs)):
         return None
