@@ -326,6 +326,9 @@ def _silent(rep: Report, who: str, fmt) -> str:
 def _real_lines(rep: Report, fmt, days: str) -> list[str]:
     out = [f"uptime, last {days}, counted from the first heartbeat at {fmt(rep.since)}" if rep.since is not None else
            f"uptime, last {days}: no heartbeat in this window, so its cycles are counted from the ones before it"]
+    early = [who for who, (_, lost) in rep.lead.items() if lost]
+    if early and rep.since is not None:  # silent as the window opened, so its cycles count from there
+        out[0] += f" (the {' and the '.join(early)} from the window's start)"
     for who in heartbeat.WHO:
         st = rep.streams.get(who)
         if st is None:

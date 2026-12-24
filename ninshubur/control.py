@@ -7,8 +7,8 @@ kill switch (``explorer/killswitch.py``): the file's existence is the switch, wh
 ``ninshubur run``, ``lookup`` and the explorer all look for it before every request and fail closed. It holds a small
 JSON note (who, when, why).
 
-The heartbeat is written by the daemon at every tick, and once per tick while a crawl runs longer than one, so a page or a command can tell "running" from "not running"
-without asking the service manager (which differs between systems and may not exist).
+The heartbeat is written by the daemon at every tick, and once per tick while a crawl runs longer than one, so a page or a command can tell
+"running" from "not running" without asking the service manager (which differs between systems and may not exist).
 """
 from __future__ import annotations
 

@@ -154,6 +154,7 @@ def test_a_dead_daemon_beside_a_living_explorer_is_lost(home):
     rep = uptime.read(home, MID + 71.5 * H, 2)
     assert rep.streams["explorer"].share == 1.0 and rep.streams["daemon"].share == 0.0
     assert "would look the same" not in printed(rep)      # the explorer's runs show the machine was on
+    assert printed(rep).splitlines()[0].endswith("(the daemon from the window's start)")
 
 
 def test_a_daemon_that_comes_back_does_not_hide_the_days_it_was_gone(home):
