@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""``ninshubur order sheet`` and ``order score`` (ninshubur/ordersheet.py): a sheet of an order's rows for the person who asked for them, and
+what their answers say. Records are invented; the database is a temporary one."""
+from __future__ import annotations
+
+import csv
+import io
+import json
+
+import pytest
+
+from ninshubur import orders, ordersheet
+from ninshubur.__main__ import main
+from ninshubur.db import connect, connect_readonly
+from ninshubur.schemas import unregister_order
+from tests.test_explorer_sandbox import needs_bwrap
+from tests.test_order_any_topic import LOOM_ROWS, LOOMS, machine, run_to_rows  # noqa: F401 — the fixture
+from tests.test_order_results import FORMULA, ORDER, put
+
+
+@pytest.fixture
+def shelf(home):
+    conn = connect(home)
+    order = orders.parse(ORDER)
+    (home / "orders").mkdir(exist_ok=True)
+    (home / "orders" / "shelf-data.yaml").write_text(ORDER)
+    for i in range(30):
+        site = "shelf.example" if i % 3 else "other.example"
+        put(conn, "shelf-data", {"name": f"Set {i}", "page": f"https://{site}/d/{i}", **({"price": float(i)} if i % 2 else {})}, site=site)
+    conn.close()
+    return order
+
+
+def cells(path) -> list[list[str]]:
+    return list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"))))
+
+
+def answer(path, answers: dict[int, tuple[str, str]], *, delimiter=",", bom=True, extra=False):
+    """The sheet as a person's spreadsheet saves it: each row (from 1) with its answers, by the two empty columns."""
+    head, *body = cells(path)
+    fits, wrong = head.index(ordersheet.FITS), head.index(ordersheet.WRONG)
+    for n, (a, b) in answers.items():
+        body[n - 1][fits], body[n - 1][wrong] = a, b
+    buf = io.StringIO()
+    csv.writer(buf, delimiter=delimiter).writerows([[*r, *([""] if extra else [])] for r in [head, *body]])
+    path.write_text(("\ufeff" if bom else "") + buf.getvalue(), encoding="utf-8")
+
+
+def test_the_sheet_has_the_page_to_look_at_the_fields_and_three_columns_to_fill(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    assert main(["order", "sheet", "shelf-data", "--rows", "10", "--out", str(out)]) == 0
+    head, *body = cells(out)
+    assert head == ["row", "look here", "name", "page", "publisher", "price", ordersheet.FITS, ordersheet.WRONG, ordersheet.NOTE]
+    assert [r[0] for r in body] == [str(n) for n in range(1, 11)] and all(r[1] in ("https://shelf.example/p", "https://other.example/p") for r in body)
+    assert all(r[-3:] == ["", "", ""] for r in body)
+    said = capsys.readouterr().out
+    assert "10 of 30 rows" in said and "Which open datasets does the shelf list?" in said and f"order score shelf-data {out}" in said
+    # each site gives its share: 10 of 30 rows are from other.example
+    assert sorted({r[1] for r in body}) and sum("other" in r[1] for r in body) in (3, 4)
+
+
+def test_the_same_seed_draws_the_same_rows_and_another_seed_other_ones(shelf, home, tmp_path):
+    a, b, c = (tmp_path / f"{x}.csv" for x in "abc")
+    for path, seed in ((a, "1"), (b, "1"), (c, "2")):
+        assert main(["order", "sheet", "shelf-data", "--rows", "10", "--seed", seed, "--out", str(path)]) == 0
+    assert a.read_text() == b.read_text() != c.read_text()
+
+
+def test_a_sheet_already_there_is_not_written_over(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    out.write_text("someone's answers")
+    assert main(["order", "sheet", "shelf-data", "--out", str(out)]) == 2
+    assert out.read_text() == "someone's answers" and "is there already" in capsys.readouterr().err
+
+
+def test_a_field_read_on_another_page_names_that_page(shelf, home, tmp_path):
+    conn = connect(home)
+    with conn:
+        conn.execute("DELETE FROM items")
+        conn.execute("""INSERT INTO items(uid, source, kind, title, url, first_seen_at, last_seen_at, attrs, legal_basis, tainted, held)
+                        VALUES ('x', 'explorer', 'discovery', 'Tides', '', 1, 1, ?, 'public_business_info', 0, 1)""",
+                     (json.dumps({"order": "shelf-data", "site": "shelf.example", "page": "https://shelf.example/list", "stage": "trial",
+                                  "fields": {"name": "Tides", "page": "https://shelf.example/t", "price": 2.0}, "read_on": {"price": "https://shelf.example/t"}}),))
+        put(conn, "shelf-data", {"name": FORMULA, "page": "https://shelf.example/f"}, tainted=0)
+        put(conn, "shelf-data", {"name": "Flagged", "page": "https://shelf.example/g"}, tainted=1)
+    conn.close()
+    out = tmp_path / "s.csv"
+    assert main(["order", "sheet", "shelf-data", "--out", str(out)]) == 0
+    rows = {r[2]: r for r in cells(out)[1:]}
+    assert rows["Tides"][1] == "https://shelf.example/list | price: https://shelf.example/t"
+    assert "Flagged" not in rows and "'" + FORMULA in rows        # through the export's formula guard, a flagged record left out as in the table
+
+
+def test_the_answers_give_shares_with_their_intervals_and_each_fields_errors(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "10", "--out", str(out)])
+    priced = [n for n, r in enumerate(cells(out)[1:], 1) if r[5]]
+    empty = [n for n, r in enumerate(cells(out)[1:], 1) if not r[5]]
+    answer(out, {**{n: ("yes", "") for n in range(1, 11)}, priced[0]: ("Yes", "price"), empty[0]: ("y", "Price; publisher"), empty[1]: ("no", "")})
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    said = capsys.readouterr().out
+    assert "10 of 10 rows answered" in said
+    assert "what was asked for        9 of 10   90% [60–98]" in said
+    assert "nothing wrong or missing  7 of 9    78% [45–94], of the rows that fit" in said
+    assert f"price      wrong in 1 of {len(priced)}; empty in 1 of {len(empty) - 1} though the page gives it" in said
+    assert "publisher  empty in 1 of 9 though the page gives it" in said and "name " not in said.split("columns with errors")[1].split("publisher")[0]
+
+
+@pytest.mark.parametrize("save", [{}, {"delimiter": ";"}, {"delimiter": "\t", "bom": False}, {"extra": True}])
+def test_a_sheet_saved_by_another_program_reads_the_same(shelf, home, tmp_path, capsys, save):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "6", "--out", str(out)])
+    answer(out, {1: ("yes", ""), 2: ("no", ""), 3: ("1", "name")}, **save)
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    said = capsys.readouterr().out
+    assert "3 of 6 rows answered" in said and "2 of 3" in said
+
+
+def test_an_answer_that_cannot_be_read_is_named_with_its_row_and_nothing_is_counted(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "5", "--out", str(out)])
+    answer(out, {1: ("maybe", ""), 2: ("yes", "colour"), 3: ("", "price"), 4: ("yes", "")})
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 2
+    got = capsys.readouterr()
+    assert got.out == ""
+    assert "row 1: 'maybe' is not yes or no" in got.err and "row 2: 'colour' is not a column of the sheet (name, page, publisher, price)" in got.err
+    assert "row 3: names a wrong column but does not say yes or no" in got.err
+
+
+@pytest.mark.parametrize("nothing", ["-", "none", "None.", "n/a", "ok", "no"])
+def test_a_word_for_nothing_wrong_counts_as_nothing_wrong(shelf, home, tmp_path, capsys, nothing):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "5", "--out", str(out)])
+    answer(out, {1: ("yes", nothing)})
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    assert "nothing wrong or missing  1 of 1" in capsys.readouterr().out
+
+
+def test_a_file_that_is_not_this_orders_sheet_is_refused(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    out.write_text("a,b\n1,2\n")
+    assert main(["order", "score", "shelf-data", str(out)]) == 2
+    assert "is not a sheet of order shelf-data" in capsys.readouterr().err
+    assert main(["order", "score", "shelf-data", str(tmp_path / "none.csv")]) == 2
+    main(["order", "sheet", "shelf-data", "--rows", "5", "--out", str(tmp_path / "t.csv")])
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(tmp_path / "t.csv")]) == 0
+    assert "no row is answered yet" in capsys.readouterr().out
+
+
+def test_when_every_row_was_answered_the_shares_are_the_tables_own(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "shelf-data", "--rows", "500", "--out", str(out)])
+    assert len(cells(out)) == 31
+    answer(out, {n: ("yes", "") for n in range(1, 31)})
+    capsys.readouterr()
+    main(["order", "score", "shelf-data", str(out)])
+    said = capsys.readouterr().out
+    assert "30 of 30 rows answered; the order has 30 rows now" in said
+    assert "30 of 30  100%\n" in said and "[" not in said and "the table's own shares" in said
+
+
+def test_without_out_the_sheet_goes_beside_the_other_files_for_people(shelf, home):
+    assert main(["order", "sheet", "shelf-data"]) == 0
+    assert len(cells(home / "feeds" / "order-sheet-shelf-data-seed1.csv")) == 1 + ordersheet.ROWS
+
+
+def test_an_order_without_rows_has_no_sheet(home, capsys):
+    (home / "orders").mkdir(exist_ok=True)
+    (home / "orders" / "shelf-data.yaml").write_text(ORDER)
+    assert main(["order", "sheet", "shelf-data"]) == 1
+    assert "no row yet" in capsys.readouterr().err
+
+
+@needs_bwrap
+def test_a_sheet_of_a_run_order_leads_to_the_pages_its_values_came_from(machine, request, tmp_path, capsys):  # noqa: F811 — the fixture
+    request.addfinalizer(lambda: unregister_order(LOOMS["id"]))
+    run_to_rows(machine, LOOMS, LOOM_ROWS)
+    out = tmp_path / "looms.csv"
+    assert main(["order", "sheet", LOOMS["id"], "--rows", "20", "--out", str(out)]) == 0
+    head, *body = cells(out)
+    look = {r[head.index("name")]: r[1] for r in body}
+    assert look["Pike rigid heddle 24\""] == "https://looms.carrow.example/small" and look["Dobby loom, oak"] == "https://yard.tolland.example/"
+    conn = connect_readonly(machine.home)
+    try:
+        assert len(body) == len(ordersheet.rows_of(conn, orders.load(machine.home, LOOMS["id"]), 0.0)) == 20
+    finally:
+        conn.close()
