@@ -14,6 +14,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The text must have a weekday, and it must be the day's in that year; without one the field stays empty, as scholarships for one year often open in the year before.
 
+- A `date` field reads a day in figures (day, month and year with points, slashes or hyphens) when only one reading is possible, when another date on the page shows which number is the day, or when the page's declared language has one custom (`de`, `en-GB`; not `en` or `en-US`). Otherwise it stays empty.
+
 - A `money` field reads a price with a remark that leaves it what it was: `25 euro`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`. A price per night, a deposit, `from £45` or one end of `£45–£60` fills only a field whose name asks for it (`price_per_night`, `deposit`, `price_from`, `price_max`); `£40 plus VAT` and `£12 members` fill no `price`. `€40 per seat`, `£40 including breakfast` and `25 € (with lunch: 40 €)` give the first amount; `from 30 €`, `£12 per person` and `£12, £8 children` leave a `price` empty.
 
 - A `bool` field reads a yes or a no at the start of a text, in twelve languages: `Yes`, `Nein, leider`, `Да`. `No charge` is no "no", and `Yes, but only on weekdays` leaves the field empty.

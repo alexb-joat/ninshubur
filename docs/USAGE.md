@@ -925,8 +925,11 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
   weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
-- A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
-  which number is the day (`14/01/2027`). With a time, a weekday or a place around it the day is read too, in the twelve languages:
+- A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` or `05.01.2027` only when
+  something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
+  reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
+  many a template says). `14.05.27` also needs the year in full somewhere on the page. A date only the page's markup writes this way is
+  not settled by the page. With a time, a weekday or a place around it the day is read too, in the twelve languages:
   `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 in Kassel`. The field stays empty when any other word
   stands after the day (`postponed`, `results announced`, also a bare `Kassel`), when there is a second date, or when the weekday is another day's.
 - `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in

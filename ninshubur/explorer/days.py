@@ -94,7 +94,7 @@ _ONE_TIME = r"[0-2]?[0-9]:[0-5][0-9](?::[0-5][0-9])?"
 _AT = rf"(?:{_ONE_TIME}(?:\s*{_HOUR})?|[0-2]?[0-9](?:\.[0-5][0-9])?\s*{_HOUR}|[0-2]?[0-9]h[0-5][0-9])"
 _BARE = r"[0-2]?[0-9](?:[.:][0-5][0-9])?"
 _CLOCK = re.compile(
-    rf"(?:(?:(?<=[0-9]{{4}}\s)|(?<=[0-9]{{4}},\s))(?:from|until|till|by|ab|von|bis|de|dès|dalle|från|fra|vanaf|od|do|с|до)\s+|@\s*)?(?<![\w.,:/-])"
+    rf"(?:(?:(?<=[0-9]{{4}}\s)|(?<=[0-9]{{4}},\s)|(?<=-[0-9]{{2}}\s)|(?<=-[0-9]{{2}},\s))(?:from|until|till|by|ab|von|bis|de|dès|dalle|från|fra|vanaf|od|do|с|до)\s+|@\s*)?(?<![\w.,:/-])"
     rf"(?:(?:{_AT}|{_BARE})\s*(?:[-–—]|to|until|till|bis|til|tot|do|до|à|a|alle)\s*{_AT}|{_AT}|kl(?:\.|okken)?\s*{_BARE})(?![0-9:])"
     r"|\b(?:utc|gmt)\s*[+-]\s*[0-9]{1,2}(?::?[0-9]{2})?\b")
 _SAYS_MORE = re.compile(r"[/+*@#&=<>~≈?]|://|www\.")
@@ -235,3 +235,44 @@ def finished(field: str, text: str, year: int) -> str:
     if back or not (has.get("aw") or has.get("bw") or set(_words(s)) & WEEKDAYS.keys()):
         return text
     return day(field, f"{s[:m.end()]} {year}{s[m.end():]}")[0] or text
+
+
+# -- days in figures ------------------------------------------------------------------------------------------------------------------
+_FIGURES = re.compile(r"(?<![\w.,:/-])([0-9]{1,2})([/-]|\. ?)([0-9]{1,2})\2([0-9]{4}|[0-9]{2})(?![\w/:-]|[.,][0-9])")
+# Languages whose writers all put the day first. "en" and "en-US" are left out: many a site's template says so wherever the site is. So are
+# languages of countries with two customs (fr-CA, es-US) and those that write the year first (sv, hu, lt).
+_DAY_FIRST = frozenset("de fr es it nl da nb nn no pl sr hr bs sl cs sk ru uk pt ro bg fi el tr".split())
+_DAY_FIRST_THERE = frozenset("en-gb en-ie en-au en-nz en-in".split())
+_NOT_THERE = frozenset("us ca pr pa ph za".split())
+
+
+def day_first(lang: str, shown: str) -> bool | None:
+    """Whether a page writes the day before the month in figures: its other dates say it (``24/12/2026``), else its declared language. None
+    when neither does, when its dates are written both ways, or when they and the language differ."""
+    code, _, rest = lang.strip().casefold().replace("_", "-").partition("-")
+    custom = f"{code}-{rest}" in _DAY_FIRST_THERE or code in _DAY_FIRST and not _NOT_THERE & set(rest.split("-"))
+    full = [(int(m[1]), int(m[3])) for m in _FIGURES.finditer(shown) if len(m[4]) == 4]
+    first, second = any(a > 12 >= b for a, b in full), any(b > 12 >= a for a, b in full)
+    if second and (first or custom):
+        return None
+    return True if first or custom else False if second else None
+
+
+def in_figures(field: str, text: str, first: bool | None, shown: str = "", labels: tuple[str, ...] = ()) -> str:
+    """A date field's text with its day in figures as ``YYYY-MM-DD``, when it can be one day only: the calendar or the weekday leaves one
+    reading, or the page's order (``day_first``) does. Every other text as it came. A year of two figures counts only with that order, and
+    when the page writes the same year in full and no year of the 1900s."""
+    found = list(_FIGURES.finditer(text))
+    if not found or len(text) > LONGEST:
+        return text
+    short = {m[4] for m in found if len(m[4]) == 2}
+    years = set(re.findall(r"(?<![0-9])[0-9]{4}(?![0-9])", shown))
+    if short and (first is None or not {"20" + y for y in short} <= years or any(y.startswith("19") for y in years)):
+        return text
+    got = set()
+    for before in (True, False) if first is None else (first,):
+        d, month = (1, 3) if before else (3, 1)
+        iso = _FIGURES.sub(lambda m, d=d, month=month: f"{'20' * (len(m[4]) == 2)}{m[4]}-{m[month]:0>2}-{m[d]:0>2}", text)
+        got.add(day(field, iso, labels)[0])
+    got.discard(None)
+    return got.pop() if len(got) == 1 else text

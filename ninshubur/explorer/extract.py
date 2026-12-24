@@ -43,7 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
-from .days import finished, year_of
+from .days import day_first, finished, in_figures, year_of
 from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
 
@@ -911,6 +911,9 @@ def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
     return names[: MAPPED_CAPS["fields"]]
 
 
+_FIGURE = re.compile(r"[0-9][/.-] ?[0-9]{1,2}[/.-] ?[0-9]")
+
+
 def _dates(how) -> list[str]:
     named = how["structured"].get("dates")
     return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
@@ -924,6 +927,19 @@ def _with_the_years(doc: Doc, recs: list[dict], how) -> None:
         for r in recs:
             if isinstance(r.get(name), str):
                 r[name] = finished(name, r[name], year)
+
+
+def _with_the_figures(doc: Doc, recs: list[dict], how, lang: str) -> None:
+    """A date field's day in figures (``07.03.2027``) as year-month-day, where it has one reading. The page's order counts only for a text the
+    page shows: markup may be written by a plugin with another country's order."""
+    if not any(isinstance(v := r.get(name), str) and _FIGURE.search(v) for name in _dates(how) for r in recs):
+        return
+    shown = " ".join(doc.text(MAX_TEXT).split())
+    first = day_first(lang, shown)
+    for name in _dates(how):
+        for r in recs:
+            if isinstance(v := r.get(name), str):
+                r[name] = in_figures(name, v, first if " ".join(v.split()) in shown else None, shown)
 
 
 def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
@@ -1550,6 +1566,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
             recs = shown_records(doc, url, how)
         if _spec(how) is not None:
             _with_the_years(doc, recs, how)
+            _with_the_figures(doc, recs, how, out["lang"])
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:
