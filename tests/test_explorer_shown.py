@@ -38,10 +38,9 @@ def test_a_page_about_one_thing_gives_the_values_it_shows_with_a_label(facts):
     assert read(f"{OWN}<h1>Skiff</h1>{facts}") == [{"name": "Skiff", "url": BASE, "hull": "larch", "price": "£40"}]
 
 
-def test_the_structured_data_is_kept_where_the_page_does_not_contradict_it():
-    page = f'{ld("Skiff", url=BASE, offers={"price": "35", "priceCurrency": "GBP"})}<h1>Skiff</h1><p>Price: %s</p>'
-    assert read(page % "from £40 to £50")[0]["price"] == "35 GBP"
-    assert read(page % "£40")[0]["price"] == "£40"   # another price beside its label: the page is what a buyer reads
+def test_the_structured_data_is_kept_where_it_gives_a_value():
+    page = f'{ld("Skiff", url=BASE, offers={"price": "35", "priceCurrency": "GBP"})}<h1>Skiff</h1><p>Price: £40</p>'
+    assert read(page)[0]["price"] == "35 GBP"
 
 
 @pytest.mark.parametrize("body", [

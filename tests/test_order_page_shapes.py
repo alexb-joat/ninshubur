@@ -433,7 +433,7 @@ def test_a_label_before_a_marked_value_is_read(facts, want):
     assert got == ([] if want is None else [want])
 
 
-# -- structured data that the page itself contradicts ---------------------------------------------------------------------------------
+# -- structured data comes before what the page shows ---------------------------------------------------------------------------------
 def _sale(price, day, facts: str) -> dict:
     o = order("name url metal")
     o["fields"].update(price={"type": "money"}, closes={"type": "date"})
@@ -446,18 +446,12 @@ def _sale(price, day, facts: str) -> dict:
 SAID = {"price": "900 GBP", "closes": "2027-03-01"}
 
 
-@pytest.mark.parametrize("facts, want", [
-    ("<p>Price: £750</p>", {**SAID, "price": "£750"}), ("<p>Price: £1,250.50</p>", {**SAID, "price": "£1,250.50"}),
-    ("<p>Closes: 15 April 2027</p>", {**SAID, "closes": "2027-04-15"}),
-    ("<p>Price: £900.00<br>Closes: 1 March 2027</p>", SAID),                 # the same, written in another way
-    ("<p>Price: from £750 to £800</p>", SAID), ("<p>Price: on request</p>", SAID),   # no one number to hold against it
-    ("<p>Price: £1.250</p>", SAID), ("<p>Price: £75 per month for 12 months</p>", SAID),
-    ("<p>Price: £75 deposit</p>", SAID), ("<p>Closes: soon</p>", SAID),
-    ("<p>Price: £750</p><p>Price: £700</p>", SAID),                          # the page itself has two
-    ("<p>Delivery price: £5</p>", SAID), ("<h2>Reviews</h2><p>Price: £5</p>", SAID),
+@pytest.mark.parametrize("facts", [
+    "<p>Price: £750</p>", "<p>Closes: 15 April 2027</p>", "<p>Price: from £750 to £800</p>", "<p>Price: £75 deposit</p>",
+    "<p>Price: £75 per month for 12 months</p>", "<h2>Reviews</h2><p>Price: £5</p>",
 ])
-def test_a_labelled_price_or_day_on_the_page_goes_before_an_old_one_in_its_data(facts, want):
-    assert _sale("900", "2027-03-01", facts) == want
+def test_a_price_or_day_in_the_data_is_kept_whatever_the_page_shows(facts):
+    assert _sale("900", "2027-03-01", facts) == SAID
 
 
 # -- where a thing is, when the order has a field for it without a path ----------------------------------------------------------------

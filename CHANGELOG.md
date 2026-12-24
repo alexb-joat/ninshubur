@@ -10,8 +10,6 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - An empty field called `town`, `city`, `place` or `location` takes the town of a thing's own `location` or `jobLocation` in the structured data, also when the order names no path for it. Never the street, and nothing when there are two towns or a place without one.
 
-- On a page about one thing, a price or a full date beside its label goes before a different one in the page's structured data, which is often out of date. It must be one plain amount or day; "from £750 to £800" or two different prices change nothing.
-
 - A label before a value in bold is read without a colon (`Entry <strong>12 €</strong>`), when nothing follows in the line. One such line alone needs a number in its value, so `Price <b>list</b>` gives nothing.
 
 - The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30", and a bold `Start` before `10:30` is read.
