@@ -457,3 +457,58 @@ def test_the_names_are_openfdas_and_the_word_left_out_of_a_name_is_quoted():
     out = Shelf(A, "betarin sodium").label(A, drug_interactions=["Avoid betarin."]).label("betarin sodium", 2).out()
     assert f'the {A} label names betarin, the listed name without "sodium", in its drug interactions' in out
     assert "  active ingredients, as openFDA gives them: ALPHADOL" in out
+
+
+# -- what these repairs could have broken ---------------------------------------------------------------------------------------
+def test_the_same_label_in_a_changed_answer_is_still_the_newest(home, monkeypatch, capsys):
+    """openFDA's answer changes with its own date, while the label in it stays the same."""
+    again = {"body": json.dumps({"meta": {"last_updated": "2026-10-14", "results": {"total": 2}}, "results": json.loads(OLD["body"])["results"]})}
+    for then in _runs(home, monkeypatch, capsys, OLD, again, again)[1:]:
+        assert "NOT KNOWN" not in then and "the newest of the 2 labels" in then
+    assert "read on 2026-10-18 UTC" in then
+
+
+def test_a_label_is_shown_again_after_a_failed_request(home, monkeypatch, capsys):
+    *_, failed, back = _runs(home, monkeypatch, capsys, OLD, {"status": 500, "body": "x"}, OLD)
+    assert "NOT KNOWN TO BE THE NEWEST LABEL" in failed and "NOT KNOWN" not in back and "read on 2026-10-18 UTC: the newest of the 2" in back
+
+
+def test_a_name_added_to_the_list_is_looked_for_in_labels_read_before(home, monkeypatch, capsys):
+    text = {"body": json.dumps(_body(_label(A, drug_interactions=["Avoid gammazine."])))}
+    _runs(home, monkeypatch, capsys, text)
+    out = _runs(home, monkeypatch, capsys, text, names=(A, B, "gammazine"))[0]
+    assert f"the {A} label names gammazine in its drug interactions" in out and "run again" not in out
+
+
+def test_items_stored_before_these_repairs_are_not_read_as_if_they_knew_more():
+    shelf = Shelf(A, B).label(A).label(B, 2).read("recall", A, _body(_recall(A)))
+    for row in shelf.items.values():
+        for new in ("reading", "own", "sections", "unread", "tags_left_out", "named", "date_words", "dates_known", "ingredients_unread"):
+            row["attrs"].pop(new, None)
+    for state in ({}, {"answers": {}}, shelf.state):
+        shelf.state = state
+        out = shelf.out()
+        assert "read by another version of Ninshubur" in out and "not mentioned" not in out and "recall D-" not in out
+
+
+def test_the_kept_facts_of_an_answer_stay_small():
+    shelf = Shelf(A)
+    for day in range(30):
+        shelf.label(A, effective_time="20260101").read("recall", A, _body(*(_recall(A, i) for i in range(1, 21))), at=NOW + day * DAY)
+    assert len(json.dumps(shelf.state)) < 2000
+
+
+def test_a_large_label_with_many_marks_is_read_in_time():
+    import time
+    names = [f"name{i} sodium" for i in range(10)]
+    big = {k: ["word <b>x</b> &lt;y&gt; < " * 20000] for k in ("warnings", "precautions", "description", "overdosage")}
+    start = time.perf_counter()
+    Shelf(*names).label(names[0], **big)
+    assert time.perf_counter() - start < 20
+
+
+def test_marks_stand_around_each_name_once_and_change_no_other_letter():
+    text = "Avoid betarin sodium, Betarin-Sodium and betarin (betarin1)."
+    out = Shelf(A, "betarin sodium").label(A, drug_interactions=[text]).label("betarin sodium", 2).out()
+    column = " ".join(line[2:57].strip(" |") for line in out[out.index("drug interactions   "):].splitlines()).replace("  ", " ")
+    assert "Avoid >>betarin sodium<<, >>Betarin-Sodium<< and >>betarin<< (>>betarin<<1)." in column
