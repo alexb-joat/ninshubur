@@ -4,7 +4,8 @@
 
 ``read`` turns a page's text into one, or says why it can't. Nothing is guessed: the text must be one number and its currency and
 nothing else, and the number's separators must leave one reading (``1.250`` is a thousand and a quarter in one country and one and a
-quarter in the next, so it is left out). ``problem`` is the hand-off's check of a value (G57), which reads and changes nothing.
+quarter in the next, so it is left out; pounds with a comma, ``£1,250``, are the one exception, see ``POUNDS``). ``problem`` is the
+hand-off's check of a value (G57), which reads and changes nothing.
 
 * **amount**: a decimal text, so no amount is rounded. One number has one spelling, or the same price read twice would be two: no
   separators, no leading zeros, whole when it is whole, else at least two decimals (``1400``, ``49.90``, ``0.0025``).
@@ -34,6 +35,10 @@ SHARED = {"$": frozenset("ARS AUD BBD BMD BND BSD BZD CAD CLP COP CUP DOP FJD GY
           "£": frozenset("EGP FKP GBP GIP SHP SSP SYP".split()), "¥": frozenset({"CNY", "JPY"}), "₩": frozenset({"KPW", "KRW"}),
           "₱": frozenset({"CUP", "PHP"}), "kr": frozenset("DKK ISK NOK SEK".split()), "Rs": frozenset("INR LKR MUR NPR PKR SCR".split())}
 _ALSO = {"kr.": "kr", "Kr": "kr", "Kr.": "kr", "Rs.": "Rs", "￥": "¥"}   # other spellings of a shared sign
+
+# In these a comma before exactly three digits marks thousands (£13,650). Only pounds: petrol is priced at "1,649 €" a litre and "$ 2,752" a gallon,
+# so euros and dollars have two readings there. Known risk: a page that writes decimals with a comma and quotes pounds to three of them.
+POUNDS = frozenset({"£", "GBP"})
 
 LONGEST = 64                 # characters: a longer text says more than a price
 WHOLE, DECIMALS = 15, 6      # the most digits of an amount before and after its point
@@ -103,7 +108,7 @@ def _spelt(whole: str, decimals: str) -> str | None:
 
 
 def _readings(number: str) -> set[str]:
-    """Every amount the number can be, as each country writes it: its last point or comma as the decimal mark, and all its separators as
+    """Every amount the number can be, whatever its currency, as each country writes it: its last point or comma as the decimal mark, and all its separators as
     thousands. A group of thousands has three digits (or, with commas, India's groups of two before the last three)."""
     parts, seps = _PARTS.split(number), _PARTS.findall(number)
 
@@ -141,6 +146,8 @@ def read(value: Any) -> tuple[dict | None, str]:
         return None, NO_CURRENCY
     if (currency := _currency(before + after)) is None:
         return None, TWO_CURRENCIES
+    if len(amounts) > 1 and currency in POUNDS and "," in m[2]:   # two readings are left only by one mark before three digits
+        amounts = {m[2].replace(",", "")}
     if len(amounts) > 1:
         return None, TWO_WAYS
     return {"amount": amounts.pop(), "currency": currency}, ""
