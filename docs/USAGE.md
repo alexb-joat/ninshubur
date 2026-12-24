@@ -495,7 +495,7 @@ sent. These checks don't catch every router: one on this machine that is not Tri
 no list, is taken as local.
 
 **When the server fails.** A refused request (a wrong key or model, no credit) stops the run at once, and so do five
-companies in a row that get no reply at all.
+companies in a row that get no reply at all. The next run asks those that got no reply after all the others.
 
 **Cost.** The local model is the default and costs nothing. A remote slot (`--slot router` or
 `cloud`) runs only with `--max-usd`. Near the cap it asks fewer companies side by side, and it stops when the

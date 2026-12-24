@@ -30,7 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
-- `qualify` stops when the account has no credit, and when five companies in a row get no reply, where it used to try every company four times.
+- `qualify` stops when the account has no credit, and when five companies in a row get no reply, where it used to try every company four times. The next run asks the silent ones last.
 - An answer that gives a key twice, or cites a missing line after the first twelve, is no longer taken.
 - `ninshubur bench --against` names a file without the counts instead of ending with a Python error.
 - A model server that reports its token count in an odd form no longer ends `ninshubur embed` with a Python error.

@@ -406,6 +406,10 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     known = set() if again else asked_before(conn, profile.name, slot.model, phash)
     todo = [s for s in subjects if (s.key, s.evidence_hash) not in known]
     unchanged = len(subjects) - len(todo)
+    # Those whose last try got no reply go last: the same few in front would stop every run before it reached the others.
+    last = {(r["subject_key"], r["evidence_hash"]): r for r in rows(
+        conn, "SELECT * FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? ORDER BY id", (profile.name, slot.model, phash))}
+    todo.sort(key=lambda s: (s.key, s.evidence_hash) in last and unheard(last[(s.key, s.evidence_hash)]))  # stable
     if limit is not None:
         todo = todo[:max(0, limit)]
     p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged,

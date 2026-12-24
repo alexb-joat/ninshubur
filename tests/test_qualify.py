@@ -954,3 +954,13 @@ def test_an_unclear_reply_is_not_paid_for_again_on_the_next_run(home):
     assert (len(server.requests), p.unchanged, rep.asked) == (2, 1, 0)
     p, _, _ = run_once(home, server, [s], again=True)
     assert p.unchanged == 0 and len(server.requests) == 4
+
+
+def test_companies_that_got_no_reply_are_asked_last_next_time(home):
+    write_cfg(home, router={"concurrency": 1})
+    subjects = [subject(f"company:c{i:02}") for i in range(8)]
+    first = Server(httpx.Response(500))
+    _, rep, _ = run_once(home, first, subjects)
+    assert rep.asked == 5
+    p, _, _ = run_once(home, Server(reply()), subjects, limit=3)
+    assert [s.key for s in p.todo] == [f"company:c{i:02}" for i in (5, 6, 7)]
