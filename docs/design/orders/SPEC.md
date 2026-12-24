@@ -38,6 +38,7 @@ much:
   budget_share: 0.20          # of budgets.daily_bytes (50 MB today)
   stop: {records: 200, days: 30}   # different records, or days: whichever comes first; both optional
   look_again: 7d              # how often a page that gave records is read again
+leave_out: {name: [waitlist, "sold out"]}   # optional: words that keep a stored row out of the table (docs/USAGE.md, 6l)
 ```
 
 A map path is dotted property names; a list takes its first item that has the property. No expressions, no code.

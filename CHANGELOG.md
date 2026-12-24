@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An order can say what you don't want: `leave_out: {status: [sold, reserved], name: [wanted]}`, or the "leave out" box of a field on the page. A row with such a word in that field leaves the table and the sheet; "unsold" and "not sold" stay, and so does a row whose field is empty. The preview, the table and the sheet's note say how many rows each word left out, and a button or `order results ID --left-out` shows them. The records stay stored, so taking a word away brings its rows back without a new crawl. An order without it is as before. [The guide, section 6l](docs/USAGE.md#6l-orders-rows-you-dont-want)
+
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order can keep a page's words where a date is missing: with a `str` field `deadline_text` beside the date `deadline`, a page that says "Rolling" or "Open all year" fills the first and leaves the date empty. Only words about time are kept, never a name or a way to reach someone. An order without such a field is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)

@@ -991,11 +991,50 @@ stay together from the page to the file:
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.
 
-**When an order stops.** *Stop at records* counts different records, the rows you will see in the table: a record on two pages of a site,
-or read again, counts once. The Orders list counts the same way. Two records are the same when their site and the values of their
+**When an order stops.** *Stop at records* counts different records: a record on two pages of a site,
+or read again, counts once. The Orders list counts the same way. Rows that the order's own words leave out of the table (6l) are
+counted too, because their records are stored. Two records are the same when their site and the values of their
 required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
 hold whatever the count says.
+
+## 6l. Orders: rows you don't want
+
+Say which words in which field mean "not this one", and those rows leave the table. In the order file:
+
+```yaml
+leave_out:
+  status: [sold, reserved]
+  name: [wanted]
+```
+
+On the page, write them in the field's "leave out" box in What, with commas between them. From the command line:
+
+```
+ninshubur order edit used-vans 'leave_out.status=sold, reserved'   # an empty value takes the words away again; add --yes when the order runs
+ninshubur order results used-vans                                  # the table, and how many rows each word left out
+ninshubur order results used-vans --left-out                       # the rows that were left out, each with its field and word
+```
+
+**What counts as the word.** The whole word or phrase, anywhere in that field; capitals, accents and punctuation make no difference.
+`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Other forms of a word are other words, so write
+`reserve` and `reserved` if you mean both. A few cases to know:
+
+- A word straight after a "not" stays: "not sold", "not yet sold", "nicht verkauft". Ninshubur knows a fixed list of such words in several
+  languages; a "not" further away or in another language is not noticed.
+- Everything else with the word goes, also "sold separately" and a name that holds it ("Wanted: a van", but "The Most Wanted Van" too).
+  So prefer a field that says one thing, such as `status`, and look at the rows left out once.
+- In Chinese, Japanese, Thai and other scripts written without spaces, the word counts wherever its letters stand together.
+- An empty field never leaves a row out, and a word looks only at its own field.
+- Words are taken literally: `*` or `.` is not a pattern.
+
+**Nothing is lost.** The records stay stored. The preview, the table and `order sheet` say how many rows were left out and by
+which word, and both pages with the table have a button that shows those rows (at most 200; the command shows them all). Take a word away and its
+rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed.
+
+**Limits.** Only fields of the order can be named, because nothing else on a page is stored: to leave out by status, give the order a `status`
+field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so the word must stand in one of them. A field takes 20 words of at most
+60 characters, each with two letters or digits or more and no comma. Anything else is refused with the reason.
 
 ## 7. Tuning before real work starts
 
