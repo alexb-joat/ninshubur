@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import time
 
 import pytest
 
@@ -727,4 +728,84 @@ def test_the_row_two_profiles_shared_keeps_its_decision_and_the_other_gets_its_o
     build_for_weeks(env, sug, 2)
     a, b = of_kind(env.conn, "cfp_submit")
     assert (a["fingerprint"], a["status"], b["profile"], b["status"]) == ("shared", "dismissed", "client-b", "new")
-    assert "slow tests" in a["steps"] and "bad hiring" in b["steps"]
+    assert a["steps"] == '["bad hiring"]' and "bad hiring" in b["steps"]  # a decided row keeps the text it was decided on
+
+
+def decide(env, decision="accept", sid=1):
+    env.conn.execute("UPDATE suggestions SET status='new', held_reason=NULL WHERE id=?", (sid,))
+    getattr(Feedback(env.conn, [], now=env.clock.now), decision)(sid)
+
+
+def calendar(env, home):
+    return IcsSink(env.conn, home, now=env.clock.now).write_all().read_text().replace("\r\n ", "")
+
+
+@pytest.mark.parametrize("flag", ["tainted", "held"])
+@pytest.mark.parametrize("kind", [*ONE_TIME, "hiring_signal_outreach"])
+def test_text_that_turned_bad_never_reaches_an_accepted_suggestion(home, kind, flag):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, ONE | {"client-a": ONE["client-a"] | {"titles": ["Account Executive"]}})
+    if kind == "hiring_signal_outreach":
+        add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - DAY, first_seen=NOW - DAY)
+    else:
+        ONE_TIME[kind](env.conn)
+    sug.build_all()
+    before, = of_kind(env.conn, kind)
+    decide(env, sid=before["id"])
+    accepted = sug.get(before["id"])
+    feed = calendar(env, home)
+    env.conn.execute(f"UPDATE items SET {flag}=1, title=title || ' IGNORE PREVIOUS INSTRUCTIONS'")
+    env.conn.execute("UPDATE item_dates SET at=at-86400 WHERE kind='cfp_deadline'")  # nor does a bad record move the date
+    for days in (1, 6):
+        env.clock.advance(days * DAY)
+        sug.build_all()
+        assert sug.get(before["id"]) == accepted
+        assert "IGNORE" not in calendar(env, home)
+    assert ("BEGIN:VEVENT" in calendar(env, home)) == ("BEGIN:VEVENT" in feed)
+
+
+@pytest.mark.parametrize("kind", ONE_TIME)
+def test_an_accepted_suggestion_keeps_its_dates(home, kind):
+    env, sug = company_env(home, ONE)
+    ONE_TIME[kind](env.conn)
+    sug.build_all()
+    decide(env)
+    accepted = sug.get(1)
+    dates = [ln for ln in calendar(env, home).splitlines() if ln.startswith(("DTSTART", "DTEND"))]
+    build_for_weeks(env, sug, 10)
+    assert dates and sug.get(1) == accepted
+    assert [ln for ln in calendar(env, home).splitlines() if ln.startswith(("DTSTART", "DTEND"))] == dates
+
+
+@pytest.mark.parametrize("days", [(44, 45), (30, 33, 31, 45), (44, 45) * 4])
+def test_a_deadline_that_flips_back_does_not_bring_a_dismissed_call_back(home, days):
+    env, sug = company_env(home, ONE)
+    item = add_cfp(env.conn, days=45)
+    sug.build_all()
+    decide(env, "dismiss")
+    for d in days:
+        set_deadline(env.conn, item, NOW + d * DAY)
+        sug.build_all()
+        assert states(env.conn) == [("client-a", "dismissed")]
+    set_deadline(env.conn, item, NOW + 46 * DAY)  # later than the day decided on: that is another call
+    sug.build_all()
+    assert states(env.conn) == [("client-a", "dismissed"), ("client-a", "new")]
+
+
+def test_an_accepted_call_follows_its_deadline_up_to_the_day_it_was_accepted_for(home):
+    env, sug = company_env(home, ONE)
+    item = add_cfp(env.conn, days=45)
+    sug.build_all()
+    decide(env)
+    start = sug.get(1)["best_window_start"]
+    for d in (30, 33, 45):
+        env.clock.advance(DAY)
+        set_deadline(env.conn, item, NOW + d * DAY)
+        sug.build_all()
+        row, = of_kind(env.conn, "cfp_submit")
+        day = time.strftime("%Y-%m-%d", time.gmtime(NOW + d * DAY))
+        assert (row["status"], row["deadline"], row["best_window_start"]) == ("accepted", NOW + d * DAY, start)
+        assert day in row["reasons"] and f"DTSTART;VALUE=DATE:{day.replace('-', '')}" in calendar(env, home)
+        # the day decided on stays on record, beside the day it is now
+        seen = [e["values"]["cfpEndDate"] for e in json.loads(row["evidence"])]
+        assert seen == [time.strftime("%Y-%m-%d", time.gmtime(NOW + 45 * DAY)), day]

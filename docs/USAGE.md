@@ -351,9 +351,13 @@ A dismissal (or accept, or done) sticks until the company posts a role Ninshubur
 when you decided; then a new suggestion starts.
 
 Calls for papers, conferences, service requests and outages get one suggestion per event and profile, for as long as
-the event qualifies. What you decide sticks. Only a deadline (or a conference's start) that moves to a later day after
-you decided starts a new suggestion; an earlier one is corrected in the suggestion you have. A conference has two, one
-before it and one after it. Databases from before this change hold a copy per week: the next `run` keeps one, sets the
+the event qualifies. What you decide sticks, and the suggestion keeps the text and the dates it had when you decided:
+later builds don't move them on, and text that turns tainted or held afterwards doesn't get in. The one exception is
+the deadline of a call for papers you accepted. When it moves, the suggestion and its calendar entry follow, up to the
+day you accepted it for, as long as the new deadline is at least three days away. A deadline later than the day you
+decided on starts a new suggestion. A conference whose start day changes counts as another event, so it and its call
+for papers are suggested again. A conference has two suggestions, one before it and one after it. A renamed profile
+starts without decisions. Databases from before this change hold a copy per week: the next `run` keeps one, sets the
 other undecided copies to `expired` and deletes none.
 
 Databases from before this change hold one hiring suggestion per posting. The next `run` expires

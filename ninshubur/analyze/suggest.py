@@ -600,14 +600,17 @@ class Suggester:
 
     def _event_rows(self) -> dict[tuple, list[dict]]:
         """The stored rows of every kind but hiring, newest first, by kind, profile and what they are about. ``date`` is the day
-        that makes it another occasion when it moves: a call's deadline, a conference's start. ``decided``: a person decided
-        it, also when the outage it was about ended later."""
+        that makes it another occasion when it moves later: a call's deadline, a conference's start. It is read from the first
+        evidence, which on a decided row stays the one decided on (:meth:`_follow_deadline`). ``decided``: a person decided it,
+        also when the outage it was about ended later."""
         judged = {int(r["suggestion_id"]) for r in rows(self.conn, "SELECT DISTINCT suggestion_id FROM feedback")}
         out: dict[tuple, list[dict]] = {}
         for r in rows(self.conn, """SELECT id, fingerprint, kind, profile, status, entity_keys, deadline,
-                                    CASE kind WHEN 'conference_prospecting' THEN json_extract(evidence, '$[0].values.startDate') END AS start
+                                    CASE kind WHEN 'conference_prospecting' THEN json_extract(evidence, '$[0].values.startDate')
+                                              WHEN 'cfp_submit' THEN json_extract(evidence, '$[0].values.cfpEndDate') END AS date
                                     FROM suggestions WHERE kind!='hiring_signal_outreach' ORDER BY id DESC"""):
-            r["date"] = r["start"] or (_d(r["deadline"]) if r["kind"] == "cfp_submit" and r["deadline"] else None)
+            if r["date"] is None and r["kind"] == "cfp_submit" and r["deadline"]:
+                r["date"] = _d(r["deadline"])
             r["decided"] = r["status"] in DECIDED or (r["status"] == "expired" and int(r["id"]) in judged)
             out.setdefault((r["kind"], r["profile"], *sorted(uj(r["entity_keys"], []))), []).append(r)
         return out
@@ -651,6 +654,25 @@ class Suggester:
                               "AND id IN (SELECT value FROM json_each(?))", (self.now(), j(copies)))
         return revive
 
+    def _follow_deadline(self, s: Suggestion) -> bool:
+        """Whether the decided row ``s`` continues has to be written again: only an accepted call for papers whose deadline is
+        now another day, not later than the day it was accepted for. ``s`` then keeps the start of the accepted window, and
+        the evidence decided on stays first, with today's after it. Everything else a person decided stays as it was then:
+        text that turned tainted or held since must not get into the calendar, and a window that starts "now" must not move
+        on with every build."""
+        if s.kind != "cfp_submit" or s.status == "held" or s.best_window is None:
+            return False
+        row = one(self.conn, "SELECT status, deadline, best_window_start, evidence FROM suggestions WHERE id=?", (s.id,))
+        if row is None or row["status"] != "accepted" or _d(row["deadline"]) == _d(s.deadline):
+            return False
+        first = uj(row["evidence"], [])[:1]
+        day = (first[0].get("values") or {}).get("cfpEndDate") if first else None
+        if not _covered(_d(s.deadline), {"date": day or _d(row["deadline"])}):
+            return False
+        s.best_window = (row["best_window_start"] or s.best_window[0], s.best_window[1])
+        s.evidence = first + s.evidence
+        return True
+
     def _upsert(self, built: list[Suggestion]) -> None:
         now = self.now()
         revive = self._match_stored(built)
@@ -673,8 +695,11 @@ class Suggester:
                 if status in LIVE or (status == "expired" and s.fingerprint in revive):
                     status = s.status  # held <-> new follows the evidence; human decisions stick
                     held_reason = s.held_reason
-                else:
+                elif self._follow_deadline(s):
                     held_reason = None
+                else:
+                    s.status = status
+                    continue
                 self.conn.execute(
                     """UPDATE suggestions SET title=?, steps=?, reasons=?, evidence=?, confidence=?, est_value=?, est_cost=?, cost_parts=?,
                        deadline=?, best_window_start=?, best_window_end=?, expires_at=?, status=?, held_reason=?, updated_at=?, item_ids=? WHERE id=?""",
