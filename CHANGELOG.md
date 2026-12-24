@@ -87,6 +87,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - After an Apply in Settings, or a confirmed step on the Prompts or Orders tab, the keyboard focus goes to the button that comes next, such as Undo, and not back to the top of the page.
 - The map no longer cuts the first digit of the source counts when it was drawn while another tab was open. A line that is too long now loses its last count and ends in "…".
 - Undo on the Orders tab says so when it drops an edit on the page, and words typed after you press it stay.
+- When the same order was changed again, a refused undo names the newer change instead of telling you to edit the file by hand.
 
 ## 0.3.2 - 2026-12-19
 

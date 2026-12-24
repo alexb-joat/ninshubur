@@ -237,7 +237,8 @@ def test_undo_of_an_order_undoes_the_change_its_dialog_shows(ordered):
 def test_undo_of_an_order_is_refused_when_that_order_changed_again(ordered):
     got = ordered("undo_order_changed_again")
     assert got["states"]["first-one"] == "running" and got["open"] is True
-    assert "Not done" in got["said"] and "changed since change #1" in got["said"]
+    assert "Not done" in got["said"] and "change #1 is no longer the last one of first-one.yaml (#2 is); nothing was undone. Look again" in got["said"]
+    assert "by hand" not in got["said"]
 
 
 def test_the_focus_goes_back_to_a_button_after_an_apply(clicks):
