@@ -16,7 +16,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A page about one thing without a main heading (`h1`) gives its record when it has one second heading (`h2`) that names a thing and the page's title has that name too.
 
-- An order reads headings with the facts loose below them. The last thing takes no more than the others have, so a contact line at the end isn't taken for its own. Where facts stand above the first heading, nothing is read.
+- An order reads headings with the facts loose below them. The last thing takes no more than the others have, so a contact line at the end isn't taken for its own. Where facts stand above the first heading, or a heading is a question, nothing is read.
 
 - A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
 
