@@ -823,7 +823,7 @@ other names, such as a seller's, are.
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
-page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. `-`, `N/A`, `null` and `undefined` count as no value.
+page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
 ## 6i. Empty cells in an order's rows
 

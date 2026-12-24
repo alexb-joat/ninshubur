@@ -4,7 +4,8 @@
 
 ``tests/samples/unseen_topics`` holds the invented pages and ``wanted.json``, what a person would copy from each. Both were written
 before the code that reads them was opened. A row is right when the record is what the question asks for and has every wanted value.
-The count is the measure: a test here holds it at what it is, and a change that raises it raises the number."""
+The count is the measure: a test here holds it at what it is, and a change that raises it raises the number. The first count, before any
+fix, was podcasts 9, vans 11, flats 14 and games 17; the fixes since were made on the first three topics only."""
 from __future__ import annotations
 
 import json
@@ -46,7 +47,8 @@ def _order(oid: str, title: str, question: str, sites: list[str], kind: str | li
 # Typed as a person would after a try of one page of each site. A name that ends in _b is the second site's name for the same thing.
 ORDERS = {
     "podcasts": _order(
-        "bee-podcasts", "Beekeeping episodes", "Which podcast episodes are about keeping bees, when did they come out, how long are they and where is the audio?",
+        "bee-podcasts", "Beekeeping episodes",
+        "Which podcast episodes are about keeping bees, when did they come out, how long are they and where is the audio?",
         ["hive.merrow.example/episodes/", "shows.tessaly.example/frames-and-smoke"], "PodcastEpisode",
         {"published": ("date", "datePublished"), "length": ("str", "timeRequired"), "length_b": ("str", "duration"),
          "show": ("str", "partOfSeries.name"), "audio": ("url", "associatedMedia.contentUrl")}),
@@ -139,7 +141,7 @@ def unseen(monkeypatch):
 
 
 @needs_bwrap
-@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 9), ("vans", 20, 11), ("flats", 20, 14), ("games", 22, 17)])
+@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 16), ("vans", 20, 11), ("flats", 21, 16), ("games", 22, 17)])
 def test_an_unseen_topic_gives_this_many_right_rows_on_its_sheet(unseen, machine, request, tmp_path, topic, found, good):
     request.addfinalizer(lambda: unregister_order(ORDERS[topic]["id"]))
     rows, right, wrong = count(machine, topic, tmp_path)
