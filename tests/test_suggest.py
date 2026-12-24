@@ -682,7 +682,7 @@ def weekly_copies(conn, *statuses, kind="cfp_submit"):
     first, = of_kind(conn, kind)
     cols = [c for c in first if c not in ("id", "fingerprint", "status")]
     for n, status in enumerate(statuses):
-        conn.execute(f"INSERT INTO suggestions(fingerprint, status, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})",
+        conn.execute(f"INSERT INTO suggestions(fingerprint, status, {', '.join(cols)}) VALUES (?, ?, {', '.join('?' * len(cols))})",  # noqa: S608
                      (f"{kind}-week-{n}", status, *(first[c] for c in cols)))
     conn.execute("UPDATE suggestions SET status='expired' WHERE id=?", (first["id"],))
 
@@ -757,7 +757,7 @@ def test_text_that_turned_bad_never_reaches_an_accepted_suggestion(home, kind, f
     decide(env, sid=before["id"])
     accepted = sug.get(before["id"])
     feed = calendar(env, home)
-    env.conn.execute(f"UPDATE items SET {flag}=1, title=title || ' IGNORE PREVIOUS INSTRUCTIONS'")
+    env.conn.execute(f"UPDATE items SET {flag}=1, title=title || ' IGNORE PREVIOUS INSTRUCTIONS'")  # noqa: S608
     env.conn.execute("UPDATE item_dates SET at=at-86400 WHERE kind='cfp_deadline'")
     dated = {"deadline", "best_window_end", "expires_at", "steps", "reasons", "updated_at"} if kind == "cfp_submit" else set()
     for days in (1, 6):
@@ -912,7 +912,8 @@ def between_read_and_write(monkeypatch, start, act):
     from ninshubur.analyze import suggest
     todo = [act]
     for name in ("one", "rows"):
-        def read(conn, sql, *args, _real=getattr(suggest, name)):
+        real = getattr(suggest, name)
+        def read(conn, sql, *args, _real=real):
             got = _real(conn, sql, *args)
             if todo and sql.startswith(start):
                 todo.pop()()

@@ -756,7 +756,8 @@ class Suggester:
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage' AND status IN ('new','held','accepted')"):
             ids = uj(s["item_ids"], [])
             if ids and all(uj(i["attrs"]).get("resolved") for i in rows(self.conn, f"SELECT attrs FROM items WHERE id IN ({','.join('?' * len(ids))})", ids)):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held','accepted')", (now, s["id"])).rowcount
+                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held','accepted')",
+                                       (now, s["id"])).rowcount
         return int(n)
 
     # -- reading ----------------------------------------------------------------------------------
