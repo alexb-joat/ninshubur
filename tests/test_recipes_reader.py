@@ -238,6 +238,29 @@ def test_every_value_any_recipe_gives_is_a_contiguous_piece_of_one_visible_node_
             assert "SECRET" not in v and "Hidden Thing" not in v and "Styled Away" not in v
 
 
+def _blocks(empty: int, full: int) -> str:
+    """A list page whose first blocks are empty (a letter bar, a filter row) and whose others name one thing each."""
+    return ("<html><body>" + "<div class='e'><h3></h3></div>" * empty
+            + "".join(f"<div class='e'><h3>Thing {i}</h3></div>" for i in range(full)) + "</body></html>")
+
+
+BLOCKS = {"record": [{"tag": "div", "class": ["e"]}], "fields": {"name": {"path": [{"tag": "h3"}]}}}
+
+
+def test_a_block_that_gives_no_record_takes_no_place_among_the_50():
+    o = read(_blocks(20, 40), how(BLOCKS))
+    assert [r["name"] for r in o["mapped"]] == [f"Thing {i}" for i in range(40)]
+    assert o["recipe"] == {"id": "t-recipe", "v": 3, "used": True, "roots": 50, "records": 40} and o["mapped_notes"] == []
+
+
+def test_a_page_with_more_than_50_records_gives_the_first_50_and_says_so():
+    o = read(_blocks(20, 80), how(BLOCKS))
+    assert [r["name"] for r in o["mapped"]] == [f"Thing {i}" for i in range(50)]
+    assert o["recipe"]["records"] == 50 and o["mapped_notes"] == [
+        "the recipe gave 50 records, the most for one page; 100 blocks of the page match it"]
+    assert read(_blocks(0, 50), how(BLOCKS))["mapped_notes"] == []
+
+
 # -- cost ---------------------------------------------------------------------------------------------------------------------
 def _worst_page() -> bytes:
     """1 MB: 11,500 blocks of three nested divs and a span (46,000 nodes), the shape that makes a descendant step after a
@@ -270,3 +293,15 @@ def test_a_worst_case_recipe_on_a_1_mb_page_stays_inside_the_sandboxs_time_cap()
           f"(runs: {', '.join(f'{t:.2f}' for t in times)}); the sandbox's caps: {sb.limits.cpu_s} CPU s, {sb.limits.timeout_s:g} s wall")
     assert o["recipe"]["used"] is True
     assert med < sb.limits.cpu_s
+
+
+@needs_bwrap
+def test_very_many_blocks_that_give_no_record_stay_inside_the_sandboxs_time_cap():
+    body = ("<html><body>" + "<i></i>" * 142_000).encode()   # 1 MB
+    fields = {f"f{i}": {"take": "title"} for i in range(ex.RECIPE_CAPS["fields"] - 1)}
+    sb = Sandbox()
+    t0 = time.monotonic()
+    o = sb.parse(body, URL, "text/html", how=how({"record": [{"tag": "i"}], "fields": {"name": {"take": "title"}, **fields}}))
+    took = time.monotonic() - t0
+    assert o["mapped"] == [] and any("visit" in n for n in o["mapped_notes"])
+    assert took < sb.limits.cpu_s, f"{took:.2f} s"
