@@ -273,6 +273,99 @@ def test_the_command_says_when_an_order_has_no_words(lot, home, capsys):
     assert "has no leave_out words" in capsys.readouterr().err
 
 
+# -- a "no" in more places, and what looks like one --------------------------------------------------------------------------
+@pytest.mark.parametrize("word, cell", [
+    ("reserved", "no longer reserved"), ("reserviert", "nicht mehr reserviert"), ("riservato", "non più riservato"),
+    ("sold", "not sold or reserved"), ("reserved", "not sold or reserved"), ("reserved", "Not sold/reserved"), ("reserved", "not yet sold / reserved"),
+    ("sold", "neither sold nor reserved"), ("reserved", "neither sold nor reserved"), ("sold", "not on hold or sold"),
+    ("reserviert", "nicht verkauft oder reserviert"), ("reservierung", "keine Reservierung"), ("anzahlung", "ohne Anzahlung"),
+    ("prescription", "without prescription"), ("sold", "Sold: No"), ("sold", "Sold? no"), ("reserved", "Reserved: no, call us"), ("sold", "Sold : no\nPrice: 5"),
+    ("verkauft", "Verkauft: nein"), ("sold out", "Sold out: no - 3 left"), ("продано", "Продано: нет"),
+    ("myyty", "ei myyty"), ("vandut", "nu vândut"), ("bán", "chưa bán"), ("bán", "không bán"),
+])
+def test_a_row_that_says_no_in_another_way_stays(word, cell):
+    assert not hit(word, cell)
+
+
+@pytest.mark.parametrize("word, cell", [
+    ("sold", "No. 5 sold"), ("sold", "No 5 sold"), ("sold", "No. 5 or 6 sold"), ("sold", "no 5 or sold"), ("sold", "Lot no. 7/sold"), ("sold", "no reserve, sold"),
+    ("sold", "Sold: no reserve"), ("sold", "Sold: No. 5"), ("sold", "Sold: Nº 5"), ("sold", "Sold: no-reserve auction"), ("sold", "Sold: yes"),
+    ("sold", "Sold. No returns"), ("sold", "sold, no longer available"), ("sold", "not new. Sold"), ("sold", "not new, sold"), ("sold", "reserved or sold"),
+    ("sold", "not reserved: sold"), ("sold", "Not in the red box by the old gate or sold"), ("reserved", "sold/reserved"), ("sold", "longer sold"),
+])
+def test_a_no_that_speaks_of_something_else_changes_nothing(word, cell):
+    assert hit(word, cell)
+
+
+def test_plus_and_hash_straight_after_a_letter_belong_to_the_word():
+    assert not hit("C++ developer", "C developer") and not hit("C developer", "C++ developer") and not hit("C# developer", "C++ developer")
+    assert hit("C++ developer", "Senior C++ Developer") and hit("c++", "C++17, Qt") and hit("C#", "C#/.NET")
+    assert hit("sold", "+++SOLD+++") and hit("sold", "SOLD+++") and hit("sold", "#sold#") and hit("blue", "blue+white") and hit("sold", "SOLD#12")
+
+
+def test_a_word_no_value_of_an_enum_has_is_refused():
+    with pytest.raises(orders.OrderError, match="leave_out.kind: no value of kind has 'zebra', so it would never leave out a row .values: offer, wanted ad."):
+        van({"kind": ["zebra"]})
+    assert van({"kind": ["wanted"]}).leave_out == {"kind": ["wanted"]}
+
+
+def test_the_quick_look_before_the_rule_never_hides_a_word():
+    """``found`` looks at a cell's letters first and reads its words only when they could be there: the answer is the rule's."""
+    cells = ["Réservé", "isn't sold", "isn’t it sold", "SATILDI", "مُباع", "مـباع", "판매완료 (어제)", "यह बिक गया है", "ＳＯＬＤ", "so\u00adld", "ǾRE", "ﬁnal sale",
+             "Straße", "STRASSE", "Πωλήθηκε", "ещё", "【売約済み】", "می\u200cشود", "İstanbul", "C++", "sold"]
+    words = ["reserve", "sold", "isn't", "satıldı", "مباع", "판매완료", "बिक गया", "ore", "final", "strasse", "πωληθηκε", "еще", "売約済み", "می شود", "istanbul", "c++"]
+    rule = {(w, c) for w in words for c in cells if orderwords.stands_in(w, c)}
+    quick = {(w["word"], c) for c in cells for w in orderwords.found({"f": words}, {"f": c})}
+    assert quick == rule and len(rule) >= 16
+
+
+# -- what other places say -------------------------------------------------------------------------------------------------
+def test_the_fill_box_counts_the_rows_the_words_left_out_too(lot, home, capsys):
+    save(home, van({"status": ["for sale", "sold", "reserved", "unsold", "open"]}, how={"structured": {"types": ["Vehicle"], "map": {"status": "offers.availability"}}}))
+    assert main(["order", "results", "used-vans"]) == 0
+    said = capsys.readouterr().out
+    assert "status  6 of 7  nothing at offers.availability on the page" in said and "check the path" not in said
+    assert "counted over all 7 stored rows, also the 6 the order's words left out" in said
+
+
+def test_the_page_s_fill_box_counts_them_too(lot, home, page):  # noqa: F811 — the fixture
+    save(home, van({"status": ["for sale", "sold", "reserved", "unsold", "open"]}))
+    fill = get(page, "/api/order?id=used-vans")[1]["fill"]
+    assert fill["of"] == 7 and fill["left_out_rows"] == 6 and next(f for f in fill["fields"] if f["name"] == "status")["filled"] == 6
+
+
+def test_a_sheet_drawn_before_the_words_is_not_called_the_whole_table(lot, home, tmp_path, capsys):
+    save(home, van())
+    out = tmp_path / "s.csv"
+    main(["order", "sheet", "used-vans", "--rows", "5", "--out", str(out)])
+    head, *body = list(csv.reader(io.StringIO(out.read_text(encoding="utf-8-sig"))))
+    for r in body:
+        r[head.index("is this what you asked for? yes or no")] = "yes"
+    buf = io.StringIO()
+    csv.writer(buf).writerows([head, *body])
+    out.write_text(buf.getvalue(), encoding="utf-8")
+    save(home, van({"status": ["sold"]}))     # 7 rows, 2 go: the table has 5, as many as the sheet
+    capsys.readouterr()
+    assert main(["order", "score", "used-vans", str(out)]) == 0
+    said = capsys.readouterr().out
+    assert "5 of 5 rows answered; the order has 5 rows now" in said and "the table's own shares" not in said and "[" in said
+    assert "2 rows left out by the order's words: status “sold” 2. A sheet drawn before the words were set may hold such rows" in said
+    assert main(["order", "score", "used-vans", str(out), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["left_out_by_words"] == 2
+
+
+def test_the_list_says_how_many_records_are_in_the_table_and_why(lot, home, page, capsys):  # noqa: F811 — the fixture
+    save(home, van({"status": ["sold", "reserved"]}))
+    row = next(r for r in get(page, "/api/orders")[1]["orders"] if r["id"] == "used-vans")
+    assert row["in_table"] == 4 and row["left_out_by_words"] == 3
+    capsys.readouterr()
+    assert main(["order", "list"]) == 0
+    assert "records 0 (0 today), 4 in the table (3 left out by the order's words)  pages" in capsys.readouterr().out
+    save(home, van())
+    assert main(["order", "list"]) == 0
+    assert "in the table" not in capsys.readouterr().out
+
+
 # -- the page's own script -------------------------------------------------------------------------------------------------
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed: the form was not run")
 def test_the_form_keeps_the_words_of_an_order_and_adds_none(tmp_path):

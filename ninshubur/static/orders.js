@@ -232,13 +232,15 @@
     }
     return h('span', { class: 'dim small' }, 'waits for Alex');
   }
+  /* Records are counted as they are stored; the table can have fewer, and this says why. */
+  const shownText = (r) => (r.left_out_by_words ? n0(r.in_table) + ' in the table, ' + n0(r.left_out_by_words) + " left out by the order's words" : null);
   function orderRow(r, l) {
     const open = h('button', { class: 'or-open', type: 'button' }, r.title);
     open.addEventListener('click', () => go('order', r.id));
     const tr = h('tr', { tabindex: 0, 'data-order': r.id, 'data-state': r.state, class: 'or-row' },
       h('td', { 'data-label': 'State' }, stateMark(r.state)),
       h('td', { class: 'w', 'data-label': 'Order' }, open, h('div', { class: 'dim small or-q' }, r.question)),
-      h('td', { class: 'n', 'data-label': 'Records, total · today' }, n0(r.records) + ' · ' + n0(r.records_today)),
+      h('td', { class: 'n', 'data-label': 'Records, total · today' }, n0(r.records) + ' · ' + n0(r.records_today), shownText(r) ? h('div', { class: 'dim small' }, shownText(r)) : null),
       h('td', { 'data-label': 'Pages today, of quota' }, r.pages_today + ' of ' + r.pages_quota, ' ', barOf(r.pages_today / r.pages_quota, r.pages_today + ' of ' + r.pages_quota + ' pages today')),
       h('td', { class: 'w', 'data-label': 'Yield · records per 100 pages' }, yieldCell(r, l), r.top_loss ? h('div', { class: 'or-warn' }, st('warn', lossWords(r.top_loss))) : null),
       h('td', { 'data-label': 'Last record' }, r.last_record ? P.when(r.last_record, l.generated_at) : '—'),
@@ -681,6 +683,7 @@
         h('thead', null, h('tr', null, h('th', null, 'Field'), h('th', null, 'Rows with a value'), h('th', null, 'Why the rest are empty'))), h('tbody', null, rows)))) : null,
       h('p', { class: 'dim small' }, gaps.length ? (full.length ? 'In every row: ' + full.join(', ') + '. ' : '') : 'Every field has a value in every row. ',
         f.refused.map((r) => plural(r.records, 'record is', 'records are') + ' not in the table: ' + r.why + '. ').join(''),
+        f.left_out_rows ? 'Counted over all ' + n0(f.of) + ' stored rows, also the ' + n0(f.left_out_rows) + " the order's words left out. " : null,
         gaps.some((x) => x.left_out.some((l) => l.do)) ? edit : null));
   }
   const lossShare = (c, min) => (c.lo === null || c.lo === undefined ? pc(c.share) + ' · n under ' + min + ', no interval' : pc(c.share) + ' [' + pc(c.lo).replace('%', '') + '–' + pc(c.hi) + ']');
@@ -702,7 +705,8 @@
     else if (o.state === 'paused' || o.state === 'done') { act = h('button', { class: 'btn pri', type: 'button' }, 'Resume', kbd('p')); act.addEventListener('click', () => moveFlow(o.id, 'resume')); }
     else if (o.state === 'draft') { act = h('button', { class: 'btn pri', type: 'button' }, 'Apply…'); act.addEventListener('click', () => applyFlow({ id: o.id, expect: d.hash }, () => loadOne(o.id))); }
     const frac = pr ? (pr.records_of ? pr.records / pr.records_of : pr.days_of ? (pr.day - 1) / pr.days_of : 0) : 0;
-    const prog = pr ? [pr.records_of ? n0(pr.records) + ' of ' + n0(pr.records_of) + ' records' : null, pr.days_of ? 'day ' + pr.day + ' of ' + pr.days_of : null].filter(Boolean).join(' · ') : null;
+    const prog = [pr && pr.records_of ? n0(pr.records) + ' of ' + n0(pr.records_of) + ' records' : r.left_out_by_words ? plural(r.records, 'record', 'records') : null,
+      shownText(r), pr && pr.days_of ? 'day ' + pr.day + ' of ' + pr.days_of : null].filter(Boolean).join(' · ') || null;
     const undo = h('button', { class: 'btn sm', type: 'button' }, 'Undo last change…');
     undo.addEventListener('click', () => undoFlow());
     const losses = d.losses, tr = d.trace;

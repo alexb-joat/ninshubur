@@ -462,7 +462,7 @@ def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
 def order_fill(home: Path, order, now: float) -> dict:
     """How full each field of the order's rows is and why not (``orderfill.fill``), over every row, not only those the page shows."""
     from . import orderfill
-    got = orderfill.fill(home, order, order_table_raw(home, order, now)["rows"])
+    got = orderfill.fill_of(home, order, order_table_raw(home, order, now))
     for f in got["fields"]:
         f["left_out"] = [{**x, "why": clean(x["why"], 200)} for x in f["left_out"]]
     got["refused"] = [{**x, "why": clean(x["why"], 200)} for x in got["refused"]]
