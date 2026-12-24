@@ -24,7 +24,7 @@ ledger, marked ``estimated``. A try that never left this machine or was refused 
 ``llm.local.embed_model``, the same router check, retries and log, and its tokens into ``llm_tokens_local``.
 
 Retries: a 429 with ``Retry-After`` up to 60 s waits and tries again; a 429 that says the budget is spent stops.
-Server errors and dropped connections back off (1, 2, 4 s) for 4 tries in all. 400/401/403/404/422 and redirects stop.
+Server errors and dropped connections back off (1, 2, 4 s) for 4 tries in all. 400/401/402/403/404/422 and redirects stop.
 """
 from __future__ import annotations
 
@@ -48,7 +48,7 @@ MAX_RETRY_AFTER_S = 60.0
 BYTES_PER_TOKEN = 4  # rough: UTF-8 bytes, so that Cyrillic or Chinese is not taken for as few tokens as English
 REMOTE_SLOTS = ("router", "cloud")
 SLOTS = ("local",) + REMOTE_SLOTS
-FATAL_STATUSES = {400, 401, 403, 404, 413, 415, 422}
+FATAL_STATUSES = {400, 401, 402, 403, 404, 413, 415, 422}
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 UNBILLED_5XX = {501, 503, 529}  # the server says it did not do the work; any other 5xx may hide work a provider bills
 MAX_COUNT = 10**9  # tokens in one call; a larger count is no count

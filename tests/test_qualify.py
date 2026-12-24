@@ -528,7 +528,8 @@ def test_a_dead_server_is_the_cause_of_the_stop_and_its_companies_were_asked(hom
     # One name each, so that the requests can be told apart; a retry sends the same one again.
     subjects = [Q.Subject(key=f"company:c{i:02}", name=f"Firm {i:02}", lines=("[1] x",), item_ids=(1,), total=1) for i in range(40)]
     _, rep, conn = run_once(home, Server(dead), subjects, max_usd=cap)
-    assert rep.status == "stopped:http_502" and "http_502" in rep.detail and "no room" in rep.detail
+    assert rep.status == "stopped:http_502" and "http_502" in rep.detail
+    assert ("no room" if cap < 0.1 else "got no reply") in rep.detail  # whichever comes first: the cap, or five silent companies
     assert rep.asked == len(seen) >= 2
     assert one(conn, "SELECT status FROM llm_runs")["status"] == "stopped:http_502" and rep.usd <= cap
 
@@ -735,7 +736,7 @@ def test_cli_ends_an_interrupted_run_with_a_sentence(cli, monkeypatch):
     assert code == 130 and "interrupted: what was answered is kept, and the next run asks the rest" in out
 
 
-@pytest.mark.parametrize("answer, cause", [(httpx.Response(402, json={"error": {"message": "insufficient credit"}}), "http_402"),
+@pytest.mark.parametrize("answer, cause", [(httpx.Response(408), "http_408"),
                                            (reply(raw="no json here", model=None), "not_json")])
 def test_cli_says_when_nothing_was_answered_and_exits_1(cli, monkeypatch, answer, cause):
     async def no_wait(self, attempt):
@@ -881,3 +882,32 @@ def test_the_run_row_counts_the_calls_that_are_out(home):
 
     run_once(home, Server(look), [subject(f"company:c{i}") for i in range(6)])
     assert len(seen) == 6 and all(s[0] == pytest.approx(s[2]) and s[1] == pytest.approx(s[3]) and s[1] > 0 for s in seen)
+
+
+@pytest.mark.parametrize("text, want", [
+    ('{"label": "no", "label": "yes", "evidence": [1]}', "bad_shape"),
+    ('{"label": "yes", "evidence": [1,1,1,1,1,1,1,1,1,1,1,1,99]}', "bad_citation"),
+    ('{"label": "yes", "evidence": [1,1,1,1,1,1,1,1,1,1,1,1,1]}', Q.Answer("yes", (1,))),
+])
+def test_a_key_given_twice_or_a_late_citation_is_not_read_past(text: str, want):
+    assert Q.parse_reply(text, NOW) == want
+
+
+def test_five_companies_in_a_row_without_a_reply_stop_the_run(home, monkeypatch):
+    write_cfg(home, router={"concurrency": 1})
+    _, rep, _ = run_once(home, Server(httpx.Response(500)), [subject(f"company:c{i}") for i in range(12)])
+    assert (rep.status, rep.asked) == ("stopped:http_500", 5) and "5 companies in a row got no reply" in rep.detail
+
+
+def test_replies_between_the_failures_keep_the_run_going(home):
+    write_cfg(home, router={"concurrency": 1})
+    answers = ([httpx.Response(500)] * 16 + [reply()]) * 2  # four tries a company: four silent, one answered, twice
+    _, rep, _ = run_once(home, Server(*answers), [subject(f"company:c{i}") for i in range(10)])
+    assert (rep.status, rep.asked, rep.answered) == ("done", 10, 2)
+
+
+def test_cli_says_an_account_without_credit_stopped_the_run(cli):
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    cli.server.answers = [httpx.Response(402, json={"error": {"message": "insufficient credit"}})]
+    code, out = cli("qualify", "--profile", "agency-eu")
+    assert code == 1 and "stopped:http_402" in out and "insufficient credit" in out

@@ -492,6 +492,9 @@ machine (`localhost`, `127.0.0.1`, `::1`). Before the first call Ninshubur asks 
 refuses a server that says it is Trioditis. While that list can't be had (no connection, a timeout, 429 or a server
 error), nothing is sent.
 
+**When the server fails.** A refused request (a wrong key or model, no credit) stops the run at once, and so do five
+companies in a row that get no reply at all.
+
 **Cost.** The local model is the default and costs nothing. A remote slot (`--slot router` or
 `cloud`) runs only with `--max-usd`. Near the cap it asks fewer companies side by side, and it stops when the
 worst case of a single one could pass the cap; what was answered is kept and the next run asks the rest. The daily caps under `llm.caps` apply as well. The only

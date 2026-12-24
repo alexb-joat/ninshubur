@@ -30,6 +30,9 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `qualify` stops when the account has no credit, and when five companies in a row get no reply, where it used to try every company four times.
+- An answer that gives a key twice, or cites a missing line after the first twelve, is no longer taken.
+- `ninshubur bench --against` names a file without the counts instead of ending with a Python error.
 - A model server that reports its token count in an odd form no longer ends `ninshubur embed` with a Python error.
 - A router can no longer pass for your local model. Its address written as `localhost` on one side and as this machine's number on the other is now refused, and while the local server can't list its models (it is down or still starting) nothing is sent to it; before, the check was taken as passed.
 - A model server that was down no longer turns good answers into the model's mistakes: asking again during the outage hid them from `evaluate`, `qualify --show` and the results. A row that never got a reply is counted as not answered.

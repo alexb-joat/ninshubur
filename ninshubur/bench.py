@@ -530,10 +530,10 @@ def main(*, as_json: bool = False, write_baseline: bool = False, against: str | 
     if against:
         try:
             other = json.loads(Path(against).read_text())
-            other["total"], other["orders"]  # noqa: B018 — the keys a run of this command writes
             if other.get("version") != 1:
                 raise ValueError("version")
-        except (OSError, ValueError, KeyError, TypeError):
+            compare(other, other)  # reads every count the comparison needs, so a file without them fails here, not after the run
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             print(f"bench: {against} is not a run written by `ninshubur bench --json`", file=err)
             return 2
     t0 = time.monotonic()

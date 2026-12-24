@@ -721,3 +721,12 @@ def test_an_odd_token_count_does_not_lose_an_embedding_reply(home, usage):
     body = json.dumps({"usage": usage, "data": [{"index": 0, "embedding": [1.0, 0.0]}]})
     client, _, _ = make(home, Server(httpx.Response(200, content=body, headers={"Content-Type": "application/json"})))
     assert run(client.embed(["one"])) == [[1.0, 0.0]]
+
+
+def test_an_account_without_credit_stops_at_once(home):
+    write_cfg(home)
+    server = Server(httpx.Response(402, json={"error": {"message": "insufficient credit"}}))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert e.value.fatal and e.value.code == "http_402" and len(server.requests) == 1

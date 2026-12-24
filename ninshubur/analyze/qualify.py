@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import sqlite3
 import time
@@ -90,6 +91,7 @@ SYSTEM_RANK = SYSTEM.replace('"evidence": [', '"fit": <whole number from 0 to 10
     "Give fit with every answer, and use the whole range, so that every {subject} can be ranked by it."
 )
 
+SILENT_STOP = 5  # companies in a row without any reply: the server is down, and every further one costs its tries
 RETRY_HINTS = {
     "not_json": "it was not a single JSON object",
     "unclear_reply": "it had other text around the JSON object",
@@ -315,6 +317,9 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide
         return "not_json"
     if not isinstance(data, dict):
         return "not_json"
+    keys = json.loads(body[start:end + 1], object_pairs_hook=lambda pairs: [k for k, _ in pairs])  # load_json has vetted it
+    if len(keys) != len(set(keys)):  # which of the two was meant is a guess
+        return "bad_shape"
     if isinstance(data.get("label"), str):
         data["label"] = data["label"].strip().lower()
     if isinstance(data.get("reason"), str):
@@ -328,6 +333,9 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide
         if not v.isdecimal():  # isdigit() also takes "²", which int() does not
             return "bad_citation"
         cited.append(int(v))
+    given = data["evidence"]  # the schema keeps only the first of a long list; a number past them is checked too
+    if any(str(v) not in row["evidence"] for v in given[len(row["evidence"]):]):
+        return "bad_citation"
     if start > 0 or end < len(body) - 1:
         return "unclear_reply"
     reason, note = row.get("reason"), None
@@ -530,9 +538,11 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                       spend.usd_estimated + max(0.0, spend.held), rep.run_id))
 
     spend = Spend(cap=None if p.slot.local else max_usd, on_out=save)
+    silent = 0  # companies in a row that got no reply
 
     async def ask(s: Subject) -> None:
         """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
+        nonlocal silent
         own = Spend(parent=spend)
         try:
             r = await _ask(client, p.slot, q, s, rep.run_id, now, own)
@@ -546,6 +556,7 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
             rep.failed += 1
             rep.errors[r["error"] or "failed"] += 1
         rep.results.append(r)
+        silent = silent + 1 if unheard(r) else 0
         save()
         if on_result:
             on_result(r)
@@ -577,6 +588,10 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                     status = f"stopped:{type(stop).__name__}"
                     raise stop
                 status, rep.detail = f"stopped:{stop.code}", stop.message
+                break
+            if silent >= SILENT_STOP and i < len(p.todo):
+                last = rep.results[-1]["error"]
+                status, rep.detail = f"stopped:{last}", f"{silent} companies in a row got no reply, the last failed with {last}"
                 break
         else:
             status = "failed" if rep.asked and not rep.answered else "done"

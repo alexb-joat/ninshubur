@@ -314,3 +314,10 @@ def test_a_plain_run_prints_its_difference_from_the_recorded_baseline(first):
     assert "  no score worse" in out or "  worse: " in out
 
 
+
+
+def test_against_a_file_without_the_counts_says_so(tmp_path):
+    old = tmp_path / "old.json"
+    old.write_text('{"version": 1, "total": {}, "orders": {}}', encoding="utf-8")
+    err = io.StringIO()
+    assert bench.main(against=str(old), out=io.StringIO(), err=err) == 2 and "is not a run written by" in err.getvalue()
