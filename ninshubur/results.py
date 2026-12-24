@@ -573,6 +573,7 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
     try:
         sinks = [IcsSink(conn, site.home, str(cfg.get("sinks", "ics", "path", default="feeds/timings.ics")), now=site.now)]
         fb = Feedback(conn, sinks, now=site.now)
+        feed = None
         try:
             if decision == "accept":
                 fb.accept(sid)
@@ -580,12 +581,21 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
                 fb.dismiss(sid)
         except FeedbackError as e:
             return _refuse(clean(str(e), 200), 409)
+        except OSError:  # accept recorded the decision, then the calendar file failed: written again, or named, below
+            pass
         conn.commit()
-        for sink in sinks:
-            sink.write_all()
+        try:
+            for sink in sinks:
+                sink.write_all()
+        except OSError as e:
+            feed = e
     finally:
         conn.close()
-    return _ok(f"#{sid} {DECISIONS[decision]}", [f"{clean(sg['title'], 200)}: {DECISIONS[decision]}.", feeds],
+    lines = [f"{clean(sg['title'], 200)}: {DECISIONS[decision]}.", feeds]
+    if feed is not None:
+        lines.append(f"The decision is saved, but the calendar file {sinks[0].path.name} could not be written "
+                     f"({clean(feed.strerror or type(feed).__name__, 100)}). Put that right; the next decision writes the whole file again.")
+    return _ok(f"#{sid} {DECISIONS[decision]}", lines,
                written=True, id=sid, status=DECISIONS[decision])
 
 

@@ -69,6 +69,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - On the Prompts tab, a profile you only looked at is no longer kept as an unsaved change. After a question was saved in another tab, the page offered the old one as "1 change, not saved", and Apply put it back. If you did type something and the saved question has changed since, Apply waits: the page says so, keeps your edit, and lets you compare it with the saved question or discard it.
 - "Undo last change" on the Prompts tab undoes the change its dialog shows, or nothing. When another tab saved a question between the preview and the press, it undid that newer change instead; now it refuses and says which change is the last one. The dialog names the profile, and an unsaved edit of another profile stays on the page. A script that calls `/api/qualify/undo` with `"confirm": true` must send the `"id"` the preview gave.
 - Choosing one profile and then another on the Prompts tab before the first has loaded no longer puts the first one's question under the second one's name, as an unsaved change that Apply would write.
+- Accepting or dismissing a company on the Results tab no longer says "the action failed" when the decision was saved and only the calendar file could not be written. It says that the decision is saved, why the file was not written, and that the next decision writes the whole file again.
 
 ## 0.3.2 - 2026-12-19
 

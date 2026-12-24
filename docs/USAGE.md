@@ -1231,7 +1231,8 @@ answers, the first being the yes answer. On the page, a row opens its evidence w
 `POST /api/decide` with `{"suggestion": ID, "decision": "accept" | "dismiss"}` previews what the decision records and which
 sources' scorecards it feeds; with `"confirm": true` and `"expect": <the status the preview returned>` it records it exactly as
 `ninshubur accept ID` or `ninshubur dismiss ID` would (the same calibration counters, and the calendar feed is written again),
-and refuses (409) when the suggestion changed since the preview. On the page, a focused row takes `a` and `d`.
+and refuses (409) when the suggestion changed since the preview. When only the calendar file can't be written, the decision
+stands and the answer says so, with the reason; the next decision writes the whole file again. On the page, a focused row takes `a` and `d`.
 
 ### Source scorecards
 
