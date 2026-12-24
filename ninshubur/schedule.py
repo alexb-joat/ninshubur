@@ -684,8 +684,8 @@ class Scheduler:
         try:
             try:
                 report = await self._run_source(name, force=force, boosted=boosted)
-            except sqlite3.Error:  # the database, not this source: the tick reports it
-                raise
+            except (sqlite3.Error, OSError):  # the database or this computer (a full disk), not this source: the tick
+                raise                         # reports it and the next one tries again
             except Exception as e:  # noqa: BLE001 - a wrong setting, or a bug of ours: this source backs off, the others go on
                 report = self._source_failed(name, e)
         finally:

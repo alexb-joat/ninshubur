@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 
 import pytest
 import yaml
@@ -86,3 +87,15 @@ def test_a_source_that_cannot_be_set_up_is_left_out_and_named(home, change, sett
     assert "acme-jobs" in text and f"its {setting}" in text
     assert "greenhose" not in text
 
+
+def test_an_error_of_this_computer_backs_no_source_off(home, monkeypatch):
+    write_config(home)
+    env = Env(home, routes_with_hn())
+
+    async def full(*a, **kw):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(env.fetcher, "fetch", full)
+    with pytest.raises(OSError):
+        env.run_once(only="claude-status")
+    row = env.source("claude-status")
+    assert row["fail_count"] == 0 and row["next_due_at"] == 0
