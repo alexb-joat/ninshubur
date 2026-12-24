@@ -330,7 +330,8 @@ aliases file: /home/you/.ninshubur/company_aliases.yaml
 
 `CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards, and Lever boards under 100 jobs); `gone_at` in the items CSV has the day.
 An incident that has left its status page has a `gone_at` too. The page does not say how it ended, so its status is `unlisted`, not `resolved`.
-A conference has one when it is in none of the confs.tech lists any more that had it; one that got a new date there keeps its record, with the new date.
+A conference has one when it is in none of the confs.tech lists any more that had it; one that got a new date there keeps its record, with the new date. That holds for a new date
+at most 183 days from the old one, with the same name and the same city or address, in place of the old date. Two records can still appear when the new date is read in another list while the old one still stands or could not be loaded.
 
 The aliases file maps a name to a company name or a domain, one line each; a value with a dot
 and no spaces is a domain. Paste only the lines you agree with:

@@ -112,6 +112,7 @@ class ParseResult:
 
     event_list: str | None = None  # the list of events this answer is, whose entries have no id: ingest finds the events they are
     event_list_whole: bool = False  # every entry of it could be read, so an event that is missing has left it
+    event_list_unread: set[str] | None = field(default_factory=set)  # the names in its rows that could not be read; None: not known
 
     @property
     def findings(self) -> list[Finding]:

@@ -73,6 +73,21 @@ def test_an_incident_that_returns_to_the_page_is_open_again(status):
     assert it["attrs"]["status"] == "investigating" and it["attrs"]["resolved"] is False and it["gone_at"] is None
 
 
+@pytest.mark.parametrize("decided", [None, "accepted", "dismissed"])
+def test_an_outage_missing_for_one_reading_gets_its_suggestion_back(status, decided):
+    env, answer, full = status
+    assert len(outages(env)) == 1
+    if decided:
+        sid = one(env.conn, "SELECT id FROM suggestions WHERE kind='tool_outage'")["id"]
+        env.conn.execute("UPDATE suggestions SET status=? WHERE id=?", (decided, sid))
+        env.conn.execute("INSERT INTO feedback(suggestion_id, at, status) VALUES (?,?,?)", (sid, env.clock.now(), decided))
+    answer["body"] = {**full, "incidents": [], "components": [OK]}
+    assert visit(env) == []
+    answer["body"] = full
+    visit(env)
+    assert [r["status"] for r in rows(env.conn, "SELECT status FROM suggestions WHERE kind='tool_outage'")] == [decided or "new"]
+
+
 @pytest.mark.parametrize("change", [
     {"status": 500, "body": ""},
     {"body": ""},

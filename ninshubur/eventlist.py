@@ -4,12 +4,14 @@
 
 A list (one confs.tech file: a year and a topic) gives a name, a date and a city, and no id. An entry is the stored event with
 its name, day and city. A new entry is a stored event that moved when the list has the new date *instead of* the old one: the
-same name, the same city or address, no longer listed at its old date, and not over yet. A new date in another calendar year
-counts as a move only within ``MOVE_MAX``; beyond that it is the next edition. Wherever two events could be meant, nothing
-is merged. A stored event keeps its uid when it moves: its pages, its suggestions and what was decided on them hang on that."""
+same name, the same city or address, no longer listed at its old date, not over yet, and at most ``MOVE_MAX`` away; beyond
+that it is another edition. Wherever two events could be meant, nothing is merged. Each list's own last word on an event is
+kept (``attrs.lists``), so a list that only repeats an old date doesn't move the event back. A stored event keeps its uid
+when it moves, because its crawled pages hang on that."""
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -30,7 +32,13 @@ class Stored:
     url: str
     start: float
     end: float
-    lists: list[str]  # the lists it stood in when each was last read; empty: it has left them all
+    lists: dict[str, str | None]  # what each list that has it said last (:func:`_said`); None: that list came back empty
+
+
+@dataclass
+class Settled:
+    gone: list[Stored]  # what the list had and has no more
+    stale: set[int]  # ``id()`` of the entries that repeat a date or city the event has left: nothing new to store
 
 
 def _plain(s: object) -> str:
@@ -41,8 +49,8 @@ def _address(url: str | None) -> str:
     return (url or "").rstrip("/").casefold()
 
 
-def _year(ts: float) -> int:
-    return datetime.fromtimestamp(ts, UTC).year
+def _said(start: float, city: str) -> str:
+    return f"{datetime.fromtimestamp(start, UTC).date().isoformat()} {city}".rstrip()
 
 
 def _start(it: Item) -> float:
@@ -54,30 +62,31 @@ def _stored(conn: sqlite3.Connection, source: str) -> list[Stored]:
     for r in rows(conn, "SELECT i.id, i.uid, i.title, i.url, i.attrs, d.at, d.end_at FROM items i JOIN item_dates d ON d.item_id=i.id "
                         "AND d.kind='event_start' WHERE i.source=? AND i.kind='event' ORDER BY i.id", (source,)):
         a = uj(r["attrs"])
-        lists = a.get("lists")
-        if lists is None:  # stored by a version that kept the topic only
-            lists = [f"{_year(r['at'])}/{a['topic']}"] if a.get("topic") else []
-        out.append(Stored(r["id"], r["uid"], _plain(r["title"]), _plain(a.get("city")), _address(r["url"]), r["at"],
-                          r["end_at"] or r["at"], list(lists)))
+        lists, city = a.get("lists"), _plain(a.get("city"))
+        if not isinstance(lists, dict):  # stored by a version that kept the topic of the list read last, and no other
+            lists = {f"{datetime.fromtimestamp(r['at'], UTC).year}/{a['topic']}": _said(r["at"], city)} if a.get("topic") else {}
+        out.append(Stored(r["id"], r["uid"], _plain(r["title"]), city, _address(r["url"]), r["at"], r["end_at"] or r["at"], lists))
     return out
 
 
+def _same_place(old: Stored, it: Item) -> bool:
+    city = _plain(it.attrs.get("city"))
+    return bool(city and city == old.city) or bool(it.url and _address(it.url) == old.url)
+
+
 def _may_be(old: Stored, it: Item, listed_in: str, now: float) -> int:
-    """2: this list had ``old`` and now has ``it`` instead; 1: ``old`` has left every list it stood in; 0: another event."""
-    start, city = _start(it), _plain(it.attrs.get("city"))
-    if not (city and city == old.city) and not (it.url and _address(it.url) == old.url):
+    """2: this list had ``old`` and now has ``it`` instead; 1: no list has ``old`` any more; 0: another event."""
+    if not _same_place(old, it):
         return 0
-    if start != old.start:
-        if old.end + DAY + LATE < now:
-            return 0  # it took place
-        if _year(start) != _year(old.start) and abs(start - old.start) > MOVE_MAX:
-            return 0
-    return 2 if listed_in in old.lists else 0 if old.lists else 1
+    if _start(it) != old.start and (old.end + DAY + LATE < now or abs(_start(it) - old.start) > MOVE_MAX):
+        return 0  # it took place, or this is another edition
+    return 2 if listed_in in old.lists else 0 if any(old.lists.values()) else 1
 
 
-def settle(conn: sqlite3.Connection, source: str, items: list[Item], listed_in: str, now: float, *, moves: bool) -> list[Stored]:
-    """Give each entry of the list ``listed_in`` the uid of the event it is, and return the stored events this list had and
-    has no more. ``moves=False`` (the answer had a fault) still finds the events that are where they were."""
+def settle(conn: sqlite3.Connection, source: str, items: list[Item], listed_in: str, now: float, *,
+           unread: Collection[str] | None = ()) -> Settled:
+    """Give each entry of the list ``listed_in`` the uid of the event it is. ``unread``: the names in rows that could not be
+    read. An event of such a name may still be listed at its old date, so none of them moves; None: nothing moves."""
     stored = _stored(conn, source)
     uids = {r["uid"] for r in rows(conn, "SELECT uid FROM items WHERE source=?", (source,))}
     found: dict[int, Stored] = {}  # position in items -> the stored event
@@ -97,10 +106,19 @@ def settle(conn: sqlite3.Connection, source: str, items: list[Item], listed_in: 
             old = next((o for o in stored if o.id not in claimed and (o.name, o.start) == (name, start) and not (city and o.city)), None)
             if old:
                 claim(n, old)
-    if moves:
+    stale: set[int] = set()
+    for n, it in enumerate(items):  # a list that says again what it said before another one had the event moved
+        if n not in found:
+            said = _said(*key[n][1:])
+            again = [o for o in stored if o.id not in claimed and o.name == key[n][0] and o.lists.get(listed_in) == said]
+            if again:
+                claim(n, next((o for o in again if _same_place(o, it)), again[0]))
+                stale.add(id(it))
+    if unread is not None:
+        kept = {_plain(name) for name in unread} | {key[n][0] for n, it in enumerate(items) if it.taint_severity == "high"}
         guesses: dict[int, Stored] = {}
         for n, it in enumerate(items):
-            if n in found or it.taint_severity == "high":
+            if n in found or key[n][0] in kept:
                 continue
             rated = [(o, _may_be(o, it, listed_in, now)) for o in stored if o.id not in claimed and o.name == key[n][0]]
             best = [o for o, how in rated if how == max(h for _, h in rated) and how]
@@ -125,8 +143,8 @@ def settle(conn: sqlite3.Connection, source: str, items: list[Item], listed_in: 
                 it.uid = item_uid(source, f"{it.title}|{int(_start(it))}|{more}")
             uids.add(it.uid)
             given[key[n]] = it.uid
-        it.attrs["lists"] = sorted({listed_in, *(found[n].lists if n in found else ())})
-    return [o for o in stored if o.id not in claimed and listed_in in o.lists]
+        it.attrs["lists"] = {**(found[n].lists if n in found else {}), listed_in: _said(*key[n][1:])}
+    return Settled([o for o in stored if o.id not in claimed and listed_in in o.lists], stale)
 
 
 def _note_move(conn: sqlite3.Connection, old: Stored, it: Item, now: float) -> None:
@@ -136,10 +154,11 @@ def _note_move(conn: sqlite3.Connection, old: Stored, it: Item, now: float) -> N
                  (old.id, now, "dates", j(was), j({d.kind: [d.at, d.end] for d in it.dates})))
 
 
-def leave(conn: sqlite3.Connection, gone: list[Stored], listed_in: str, now: float) -> None:
+def leave(conn: sqlite3.Connection, gone: list[Stored], listed_in: str, now: float, *, empty: bool) -> None:
     """A complete reading of ``listed_in`` came without these events. One that stands in no list any more is dated
-    (``items.gone_at``), like a job that left its board; it is not known to be cancelled."""
+    (``items.gone_at``), like a job that left its board; it is not known to be cancelled. An ``empty`` list may be a fault of
+    the site and dates nothing, but an event only it had can then be found again in another list, at its new date."""
     for o in gone:
-        left = [x for x in o.lists if x != listed_in]
+        left = {k: v for k, v in o.lists.items() if k != listed_in} | ({listed_in: None} if empty else {})
         conn.execute("UPDATE items SET attrs=json_set(attrs, '$.lists', json(?)), gone_at=? WHERE id=?",
                      (j(left), None if left else now, o.id))

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -211,12 +212,14 @@ class Ingestor:
             self._quarantine(name, url, ("schema_drift",), "high", None, "schema_drift")
             self.adjust_reputation(name, self.rep.get("schema_drift", -0.10))
 
+        links = Counter(i.url for i in parsed.items)
         for it in parsed.items:
             if it.kind == "news" and it.attrs.get("entry"):
-                it.uid = self._entry_uid(it)
-        off_list: list[eventlist.Stored] = []
+                it.uid = self._entry_uid(it, links[it.url] > 1)
+        settled = eventlist.Settled([], set())
         if parsed.event_list:
-            off_list = eventlist.settle(self.conn, name, parsed.items, parsed.event_list, now, moves=not doc_findings)
+            settled = eventlist.settle(self.conn, name, parsed.items, parsed.event_list, now,
+                                       unread=None if doc_findings else parsed.event_list_unread)
 
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
@@ -280,6 +283,10 @@ class Ingestor:
                 if live:
                     HUB.emit("item", source=name, verdict="dropped", reason="forgotten: never collected again", uid=it.uid)
                 continue
+            if id(it) in settled.stale:
+                self.conn.execute("UPDATE items SET last_seen_at=? WHERE uid=?", (now, it.uid))
+                rep.updated += 1
+                continue
             held = hold_all or it.taint_severity == "medium"
             if live:
                 HUB.emit("item", source=name, verdict="held" if held else "kept", title=it.title[:200], uid=it.uid,
@@ -292,8 +299,8 @@ class Ingestor:
             rep.held += int(held)
         if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
-        if parsed.event_list and clean_doc and parsed.event_list_whole and parsed.items:
-            eventlist.leave(self.conn, off_list, parsed.event_list, now)
+        if parsed.event_list and clean_doc and parsed.event_list_whole:
+            eventlist.leave(self.conn, settled.gone, parsed.event_list, now, empty=not parsed.items)
         if clean_doc and parsed.all_open_incidents:
             self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:
@@ -322,13 +329,14 @@ class Ingestor:
                 return True
         return False
 
-    def _entry_uid(self, it: Item) -> str:
+    def _entry_uid(self, it: Item, shared: bool) -> str:
         """The uid of the row this feed entry already has: one with the same link and the same id in its feed (``entry``),
         whichever feed it came from, or stored by a version that made the uid of that id alone. Else its own. No stored
-        row changes its uid."""
+        row changes its uid. A link that several entries of the feed share (one changelog page) says too little: then the
+        title has to be the same too."""
         row = one(self.conn, "SELECT uid FROM items WHERE source=? AND kind='news' AND url=? AND (uid=? OR uid=? OR "
-                             "json_extract(attrs, '$.entry')=?) ORDER BY uid=? DESC, id LIMIT 1",
-                  (it.source, it.url, it.uid, it.attrs["entry"], it.attrs["entry"], it.uid))
+                             "json_extract(attrs, '$.entry')=?) AND (uid=? OR title=? OR NOT ?) ORDER BY uid=? DESC, id LIMIT 1",
+                  (it.source, it.url, it.uid, it.attrs["entry"], it.attrs["entry"], it.uid, it.title, shared, it.uid))
         return str(row["uid"]) if row else it.uid
 
     def _new_taint(self, it: Item) -> bool:
@@ -362,6 +370,16 @@ class Ingestor:
             self.conn.execute("UPDATE items SET gone_at=?, attrs=?, attrs_hash=? WHERE id=?",
                               (now, attrs, hashlib.sha256(attrs.encode()).hexdigest()[:16], r["id"]))
 
+    def _reopen_outage(self, item_id: int) -> None:
+        """The incident is open again, so the outage suggestions that ended with it are too: the newest of each profile, as
+        ``accepted`` when a person had accepted it. The next build writes today's facts into it."""
+        self.conn.execute(
+            """UPDATE suggestions SET updated_at=?, status=CASE
+                 WHEN (SELECT f.status FROM feedback f WHERE f.suggestion_id=suggestions.id ORDER BY f.id DESC LIMIT 1)='accepted' THEN 'accepted'
+                 WHEN held_reason IS NOT NULL THEN 'held' ELSE 'new' END
+               WHERE status='expired' AND id IN (SELECT MAX(s.id) FROM suggestions s, json_each(s.item_ids) i
+                 WHERE s.kind='tool_outage' AND i.value=? GROUP BY s.profile)""", (self.now(), item_id))
+
     def _store_item(self, it: Item, src: SourceConfig, fetched_at: float, *, held: bool) -> bool:
         attrs = dict(it.attrs)
         if it.tier is not None:
@@ -383,6 +401,8 @@ class Ingestor:
             item_id = int(existing["id"])
             if existing["attrs_hash"] != attrs_hash:
                 old = uj(existing["attrs"])
+                if it.kind == "incident" and old.get("resolved") and not attrs.get("resolved"):
+                    self._reopen_outage(item_id)
                 for k in sorted(set(old) | set(attrs)):
                     if old.get(k) != attrs.get(k):
                         self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",

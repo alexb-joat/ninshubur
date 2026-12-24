@@ -128,3 +128,39 @@ def test_a_city_told_later_makes_no_second_record(home):
     c = Lists(home, python_2026=[bare, OTHER])
     c.read(python_2026=[conf("2026-12-10", url="https://pyfest.example/2026"), OTHER])
     assert c.stored() == [("2026-12-10", "Porto", False)]
+
+
+def test_a_list_that_repeats_the_old_date_does_not_move_it_back(home):
+    old, new = conf("2026-12-10"), conf("2026-12-17", city="Lisbon")
+    c = Lists(home, python_2026=[old, OTHER], general_2026=[old, OTHER])
+    c.read(python_2026=[new, OTHER])
+    for n in range(3):  # other entries come and go, in both lists
+        more = conf("2026-12-01", name="More Days", city=f"T{n}", url=f"https://more{n}.example/")
+        c.read(general_2026=[old, OTHER, more], **({"python_2026": [new, OTHER, more]} if n else {}))
+        assert c.stored() == [("2026-12-17", "Lisbon", False)]
+    c.read(general_2026=[conf("2026-12-21", city="Lisbon"), OTHER])  # now it says something new
+    assert c.stored() == [("2026-12-21", "Lisbon", False)]
+
+
+def test_an_old_row_that_cannot_be_read_is_not_a_move(home):
+    more = [conf("2026-12-01", name=f"X{i}", url=f"https://x{i}.example/") for i in range(8)]
+    c = Lists(home, python_2026=[conf("2026-11-25"), conf("2026-12-02", name="Far"), OTHER, *more])
+    c.read(python_2026=[conf("25 Nov or so"), conf("2026-12-20"), conf("2026-12-09", name="Far"), OTHER, *more])
+    assert c.stored() == [("2026-11-25", "Porto", False), ("2026-12-20", "Porto", False)]
+    assert c.stored("Far") == [("2026-12-09", "Porto", False)]  # another conference may still move
+    c.read(python_2026=[{**conf("2026-12-02"), "name": None}, conf("2026-12-16", name="Far"), OTHER, *more])
+    assert [s[0] for s in c.stored("Far")] == ["2026-12-09", "2026-12-16"]  # a row without a name could be anyone's
+
+
+def test_the_only_entry_of_its_list_moves_into_next_years(home):
+    c = Lists(home, python_2026=[conf("2026-12-10")], python_2027=[])
+    c.read(python_2026=[])
+    assert c.stored() == [("2026-12-10", "Porto", False)]  # an empty list alone ends nothing
+    c.read(python_2027=[conf("2027-01-14")])
+    assert c.stored() == [("2027-01-14", "Porto", False)]
+
+
+def test_an_edition_eleven_months_later_in_the_same_year_is_another_record(home):
+    c = Lists(home, python_2027=[conf("2027-01-12"), OTHER])
+    c.read(python_2027=[conf("2027-12-15"), OTHER])
+    assert c.stored() == [("2027-01-12", "Porto", True), ("2027-12-15", "Porto", False)]

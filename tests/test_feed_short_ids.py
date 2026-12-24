@@ -106,3 +106,13 @@ def test_entries_that_share_one_link_stay_apart(home):
     env, _ = start(home, [ONE, TWO], rss(*[(g, t, "https://one.example/log") for g, t, _ in posts("one")]), rss(*posts("two")))
     env.run_once()
     assert titles(env) == BOTH
+
+
+def test_two_feeds_whose_entries_all_link_to_one_page_keep_every_entry(home):
+    page = "https://one.example/changelog"
+    one, two = ([(g, f"{tool} {g}", page) for g in ("1.0", "1.1")] for tool in ("Drill", "Saw"))
+    env, routes = start(home, [ONE, TWO], rss(*one), rss(*two))
+    env.run_once()
+    want = ["Drill 1.0", "Drill 1.1", "Saw 1.0", "Saw 1.1"]
+    assert titles(env) == want
+    assert titles(again(env, home, [ONE, TWO], routes)) == want
