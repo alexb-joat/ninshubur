@@ -119,7 +119,7 @@ def test_a_run_that_matched_no_profile_points_to_the_profile_check(cli, home):
 @pytest.mark.parametrize("args", [("run",), ("sources", "list")])
 def test_an_empty_configuration_is_named(cli, args):
     code, out = cli(*args)
-    assert code == 0 and "no sources configured" in out and "config.example.yaml" in out and "https://github.com/" in out
+    assert code == 0 and "no sources configured" in out and "https://github.com/alexb-joat/ninshubur/blob/main/config.example.yaml" in out
     assert "nothing due" not in out
 
 
