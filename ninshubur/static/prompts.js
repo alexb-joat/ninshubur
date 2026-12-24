@@ -161,8 +161,8 @@
 
   function drawHead() {
     if (!els.head) return;
-    const n = changed().length;
-    const undo = h('button', { class: 'btn sm', type: 'button', disabled: !S.profile }, 'Undo last change…');
+    const n = changed().length, held = els.undo && document.activeElement === els.undo;
+    const undo = els.undo = h('button', { class: 'btn sm', type: 'button', disabled: !S.profile }, 'Undo last change…');
     undo.addEventListener('click', undoFlow);
     put(els.head,
       h('h1', { class: 'title' }, 'Prompts'),
@@ -170,6 +170,7 @@
       n ? h('span', { class: 'chip info' }, plural(n, 'change', 'changes') + ', not saved') : null,
       h('span', { class: 'dim small' }, 'preview → confirm → write, with a backup, an audit line and undo'),
       h('span', { class: 'sp' }), undo);
+    if (held) undo.focus();
   }
 
   function input(key, props) {
@@ -266,7 +267,7 @@
     discard.addEventListener('click', () => { S.form = fromBlock(S.saved); rebase(); S.preview = null; drawForm(); drawHead(); drawPreview(); drawTryHead(); });
     const tryB = h('button', { class: 'btn', type: 'button', disabled: !canTry() }, 'Try it');
     tryB.addEventListener('click', tryFlow);
-    const apply = h('button', { class: 'btn pri', type: 'button', disabled: !(n && validEdit()) }, 'Apply…');
+    const apply = els.apply = h('button', { class: 'btn pri', type: 'button', disabled: !(n && validEdit()) }, 'Apply…');
     apply.addEventListener('click', applyFlow);
     put(els.preview, body, h('div', { class: 'bar' },
       h('span', { class: 'dim small' }, 'Nothing is written yet. Apply keeps a backup and can be undone.'), h('span', { class: 'sp' }), discard, tryB, apply));
@@ -286,7 +287,7 @@
     X.ask({
       title: 'Change the question of ' + name + '?', path: '/api/qualify', payload: { profile: name, block, saved: S.base },
       confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: (res) => savedElsewhere(name, res),
-      reread: () => load(S.profile),
+      reread: () => load(S.profile), back: () => (els.apply.disabled ? els.undo : els.apply),
       done: (res) => { if (savedElsewhere(name, res)) return; if (res.ok && res.body.written) applied(name, block); },
     });
   }
@@ -297,7 +298,7 @@
       confirmText: (b) => (b.id ? 'Undo change #' + b.id : 'Undo'),
       extra: (b) => (typed && b.profile === name ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.')
         : S.drafts[b.profile] ? h('p', null, 'Your edit of ' + b.profile + ' stays, not saved.') : null),
-      reread: () => load(S.profile),
+      reread: () => load(S.profile), back: () => els.undo,
       done: (res) => {
         if (!res.ok || !res.body.written) return;
         const kept = S.drafts[name];

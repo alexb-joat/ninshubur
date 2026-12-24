@@ -69,10 +69,10 @@
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
      fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
      the preview itself is refused (done and reread run also when the
-     dialog was closed meanwhile, so they name what they were asked for), reread() when no answer came to the confirming POST: show what the server holds now. */
+     dialog was closed meanwhile, so they name what they were asked for), reread() when no answer came to the confirming POST: show what the server holds now; back(): see claim in app.js. */
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
-    const mine = P.claim();
+    const mine = P.claim(o.back);
     const lines = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
     const cancel = h('button', { class: 'btn', type: 'button' }, o.cancelText || 'Cancel');

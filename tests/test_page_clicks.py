@@ -240,6 +240,11 @@ def test_undo_of_an_order_is_refused_when_that_order_changed_again(ordered):
     assert "Not done" in got["said"] and "changed since change #1" in got["said"]
 
 
+def test_the_focus_goes_back_to_a_button_after_an_apply(clicks):
+    got = clicks("focus_after_an_apply")
+    assert got["prompts"].startswith("Undo last change") and got["settings"].startswith("Undo apply #")
+
+
 def test_words_typed_into_an_order_after_its_save_stay(ordered):
     got = ordered("order_typed_on_after_the_save")
     assert got["kept"] == "My second title" and "My second title" in got["titles"]

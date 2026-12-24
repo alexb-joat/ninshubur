@@ -240,12 +240,17 @@
       for (const k of Object.keys(sent)) if (edits[k] === sent[k]) delete edits[k];
       preview = null;
       result = res.body;
+      const at = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.key; // the box being typed in
       P.setPending(count());
       P.redraw('s5');
       await P.load();
       sending = null;
       P.render();
       if (count()) schedule(); // a value typed since the press waits for its own apply
+      if (P.focusLost()) {
+        const el = [...document.querySelectorAll('input.v[data-key]')].find((x) => x.dataset.key === at) || barEl && barEl.querySelector('button');
+        if (el) el.focus();
+      }
     } else {
       if (!res.body.unknown) { sending = null; preview = res; marks(); renderBar(); return; }
       const before = P.state;
@@ -269,7 +274,11 @@
 
   function renderBar() {
     const el = barEl && document.body.contains(barEl) ? barEl : $('s5-bar');
-    if (el) { barEl = el; fillBar(el); }
+    if (!el) return;
+    const was = el.contains(document.activeElement) && document.activeElement.textContent; // a redraw keeps the focus on its button
+    barEl = el; fillBar(el);
+    const same = was && [...el.querySelectorAll('button')].find((b) => b.textContent === was);
+    if (same) same.focus();
   }
 
   function fillBar(el) {
