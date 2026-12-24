@@ -40,3 +40,9 @@ def test_a_pretaint_key_a_site_writes_in_its_own_record_does_not_stop_the_read(p
 
 def test_an_extractor_still_hands_over_its_findings():
     assert jobs(_pretaint=[("medium", "instruction_like")]).rows[0]["_taint"] == ("instruction_like",)
+
+
+@pytest.mark.parametrize("url", ["https://example.com/\ud800", "https://example.com/?q=\udfff"])
+def test_an_address_with_half_a_character_is_not_an_address(url):
+    """A lone surrogate is valid JSON but no database can take it: the insert raised."""
+    assert jobs(absolute_url=url).rows == []

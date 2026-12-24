@@ -431,6 +431,15 @@ def _strip_hidden(text: str) -> str:
     return detectors.strip_invisible(text)
 
 
+def _encodable(text: str) -> bool:
+    """False for a lone surrogate (a \\ud800 escape is legal JSON), which no database or file can take."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def sanitize_str(value: Any, max_len: int = 1000) -> str | None:
     if isinstance(value, bytes):
         try:
@@ -441,9 +450,7 @@ def sanitize_str(value: Any, max_len: int = 1000) -> str | None:
         value = str(value)
     if not isinstance(value, str):
         return None
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
+    if not _encodable(value):
         return None
     value = unicodedata.normalize("NFC", value)
     value = _TAG.sub(" ", value)
@@ -636,7 +643,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
         if not isinstance(value, str):
             return None, False
         clean = value.strip()
-        if check_url(clean, allow_punycode=bool(spec.get("allow_punycode"))):
+        if not _encodable(clean) or check_url(clean, allow_punycode=bool(spec.get("allow_punycode"))):
             return None, False
         if spec.get("hosts"):
             from urllib.parse import urlsplit as _us
