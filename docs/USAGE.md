@@ -884,8 +884,10 @@ stay together from the page to the file:
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
   and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
-- With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways. Only pounds: petrol is priced with three decimals in euros
-  and dollars (`1,649 €` a litre). A page that writes decimals with a comma and quotes pounds to three of them (`1,476 £`) is read wrong.
+- With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways (not when the page
+  names another pound, such as `EGP`: that price is left out). Only pounds: petrol is priced with three decimals in euros and dollars
+  (`1,649 €` a litre). Known risk: on a page that writes decimals with a comma, a price from £1 to under £1,000 with exactly three
+  decimals (`1,429 £`) is read 1,000 times too high; for such a site use a text field (`str`) instead of `money`.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
