@@ -29,6 +29,7 @@ MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
 MAX_VALUE = 500        # extract.MAPPED_CAPS["value"] (a test keeps the two equal)
 MAX_LABEL = 40
 MAX_NAMED = 5          # labels an order may name for one field
+MAX_TOWN = 60
 MAX_COLUMNS = 100
 MAX_HEADINGS = 500     # a page with more headings of one level is not read as cards
 _WS = re.compile(r"\s+")
@@ -62,6 +63,10 @@ _PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlo
                        "propriétaire", "vendedor", "vendedora", "propietario", "venditore", "proprietario", "verkoper", "eigenaar", "säljare",
                        "sælger", "selger", "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец",
                        "продавац", "власник"})
+_SELLERS = _PERSONAL & {"seller", "vendor", "owner", "keeper", "breeder", "landlord", "landlady", "agent", "advertiser", "dealer", "verkäufer",
+                        "verkäuferin", "verkaeufer", "händler", "besitzer", "eigentümer", "vendeur", "vendeuse", "propriétaire", "vendedor",
+                        "vendedora", "propietario", "venditore", "proprietario", "verkoper", "eigenaar", "säljare", "sælger", "selger",
+                        "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец", "продавац", "власник"}
 _SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written|designed|design|created) by\b", re.I)
 # An order may name a label for a field itself (``how.structured.labels``). These are refused there too, as no word of the field's name vouches
 # for them. The first are asked beside "name": "First name", "Full name".
@@ -411,6 +416,28 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
     rec = {n: v for n, v in rec.items() if not reaches_a_person(v, n) and not _gives_a_street(v, _as_a_place(n, named))}
     _dated([rec], dated)
     return rec
+
+
+def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE) -> set[str]:
+    """The fields a page has a label for anywhere a reader sees, with a value or not, one that is read or not: a heading, a cell or a line
+    that is the label alone, or a "Label: value" line. All of them when the page has a label for who offers a thing (``Seller``), as such a
+    page may be a market, or when the budget does not reach for the whole page."""
+    said: set[str] = set()
+    for n in _walk(doc.root, budget):
+        if n.tag != "a" and (not n.children or _heads(n)):
+            said.add(text_of(n, budget))
+        if n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
+            said.update(line.partition(":")[0] for line in _lines(n, budget) if ":" in line)
+    said = {label for label in said if len(label) <= MAX_LABEL + 2}
+    budget[0] -= len(said) * len(names)
+    if budget[0] <= 0 or any(_SOLD_BY.search(label) or _SELLERS & set(words(label)) for label in said):
+        return set(names)
+    return {n for n in names if any(matches(n, label, named) for label in said)}
+
+
+def is_a_town(value: str) -> bool:
+    """Whether a value can stand as a town's name: short, without a number, a street or a way to reach a person."""
+    return 0 < len(value) <= MAX_TOWN and not (any(c.isdigit() for c in value) or reaches_a_person(value) or _gives_a_street(value, "place"))
 
 
 def _href(nodes: list[Node], link: Callable[[str], str | None]) -> str | None:

@@ -907,6 +907,11 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   field, the field stays empty. A plain list of people under a column called `Name` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
+- A field called `town`, `city`, `place` or `location` that is still empty takes the town from the page's own business data (the
+  `addressLocality` of a shop, a shelter, a hostel or another business with a door, in JSON-LD); never its street. It does so only when the
+  page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
+  page that says it only in a sentence ("she is in our Leeds yard") still gets the business's town, which can be wrong. A town in a footer is
+  not read, because there a town and a person's name look the same.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`).
 

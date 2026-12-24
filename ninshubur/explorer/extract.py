@@ -43,7 +43,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
-from .shown import MAX_NAMED, VISITS, beside, refused, words
+from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
 
 VERSION = 1
@@ -711,6 +711,10 @@ def _heading(doc: Doc) -> str:
     return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]) if len(found) == 1 else ""
 
 
+def _ld_blobs(doc: Doc) -> list:
+    return [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
+
+
 def mapped(doc: Doc, base: str, how) -> list[dict]:
     """The records an order's ``how.structured`` block reads from a page: for each JSON-LD object of a listed type, then
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
@@ -725,7 +729,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
     called = [name for name, segs in fields.items() if segs == ("name",)]
-    blobs = [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
+    blobs = _ld_blobs(doc)
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
     heading: str | None = None
@@ -785,7 +789,104 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
             rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how), _named(how))))
+            _with_town(doc, blobs, base, how, recs, labelled)
     return recs
+
+
+# -- the town of the business a page is of -----------------------------------------------------------------------------------
+#
+# A shop's or a shelter's page often says only in its business data which town it is in, and what it offers is there. So a field for a town
+# that is still empty takes that town, when the page leaves no doubt about it. Only the town is taken from an address, never its street.
+_TOWN_FIELDS = frozenset({"town", "city", "place", "location"})
+# schema.org's LocalBusiness and the kinds of it whose things are where the business is. Left out are the agents, movers, trades and
+# lawyers: what they offer is elsewhere, or they are often one person.
+_BUSINESSES = frozenset("""
+    LocalBusiness AnimalShelter ArchiveOrganization ChildCare DryCleaningOrLaundry InternetCafe Library RecyclingCenter ShoppingCenter
+    AutomotiveBusiness AutoBodyShop AutoDealer AutoPartsStore AutoRental AutoRepair AutoWash GasStation MotorcycleDealer MotorcycleRepair
+    EntertainmentBusiness AmusementPark ArtGallery Casino ComedyClub MovieTheater NightClub
+    FoodEstablishment Bakery BarOrPub Brewery CafeOrCoffeeShop Distillery FastFoodRestaurant IceCreamShop Restaurant Winery
+    HealthAndBeautyBusiness BeautySalon DaySpa HairSalon HealthClub NailSalon TattooParlor
+    LodgingBusiness BedAndBreakfast Campground Hostel Hotel Motel Resort SkiResort VacationRental
+    SportsActivityLocation BowlingAlley ExerciseGym GolfCourse PublicSwimmingPool SportsClub StadiumOrArena TennisComplex
+    Store BikeStore BookStore ClothingStore ComputerStore ConvenienceStore DepartmentStore ElectronicsStore Florist FurnitureStore GardenStore
+    GroceryStore HardwareStore HobbyShop HomeGoodsStore JewelryStore LiquorStore MensClothingStore MobilePhoneStore MovieRentalStore MusicStore
+    OfficeEquipmentStore OutletStore PawnShop PetStore ShoeStore SportingGoodsStore TireShop ToyStore WholesaleStore""".split())
+_WHOSE = ("seller", "offeredBy", "vendor", "merchant", "provider", "soldBy", "broker")                        # who offers a thing
+_WHERE = ("location", "availableAtOrFrom", "itemLocation", "contentLocation", "jobLocation")                 # where a thing is
+
+
+def _town(blobs: list, base: str, budget: int = 20_000) -> str:
+    """The town of the one business this page is of, by its JSON-LD; "" when there is any doubt: no such business or two, two towns on the
+    page, an address in one text, someone else who offers a thing or another place where one is, a business that is a person, an event or a
+    job that doesn't say where, or more data than the budget reaches."""
+    nodes = _nodes_by_id(blobs, base)
+    found: list[dict] = []
+    towns: set[str] = set()
+    others: list[tuple[str, object]] = []
+    stack = list(blobs)
+    while stack:
+        budget -= 1
+        if budget < 0:
+            return ""
+        cur = stack.pop()
+        if isinstance(cur, list):
+            stack.extend(cur)
+        if not isinstance(cur, dict) or _is_person(cur):
+            continue
+        types = _types(cur)
+        if types & _BUSINESSES and cur.keys() - {"@id", "@type"}:
+            found.append(cur)
+        if cur.get("addressLocality") is not None:
+            towns.add(_town_name(cur))
+        if (any(t.endswith("Event") for t in types) or types & _EXTRA_EVENT_TYPES) and not cur.get("location"):
+            return ""
+        if "JobPosting" in types and not cur.get("jobLocation"):
+            return ""
+        others += [(key, x) for key in (*_WHOSE, *_WHERE) if cur.get(key) for x in (cur[key] if isinstance(cur[key], list) else [cur[key]])]
+        stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+    ids = {_node_id(x["@id"], base) for x in found if isinstance(x.get("@id"), str)}
+    names = {_scalar(x.get("name")).casefold() for x in found} - {""}
+    if not found or len(ids) > 1 or len(names) > 1 or len({t.casefold() for t in towns}) != 1 or "" in towns or ids - nodes.keys():
+        return ""
+    told = [a for x in found if (a := _told(x.get("address"), lambda ref: nodes.get(_node_id(ref, base)))) is not None]
+    if not told or not all(isinstance(a, dict) and a.get("addressLocality") for a in told):
+        return ""
+    for key, x in others:
+        if isinstance(x, dict):
+            same = not _is_person(x) and (_scalar(x.get("name")).casefold() in names
+                                          or isinstance(x.get("@id"), str) and _node_id(x["@id"], base) in ids
+                                          or key in _WHERE and isinstance(a := x.get("address"), dict) and bool(a.get("addressLocality")))
+        else:
+            same = isinstance(x, str) and (x.casefold() in names or _node_id(x, base) in ids)
+        if not same:
+            return ""
+    return _town_name(told[0])
+
+
+def _town_name(address: dict) -> str:
+    v = address.get("addressLocality")
+    text = _WS.sub(" ", unescape(v)).strip() if isinstance(v, str) else ""
+    return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
+
+
+def _md_doubt(doc: Doc, town: str) -> bool:
+    """Whether the page's microdata names who offers a thing, where one is, or another town."""
+    for n in doc.find_all(pred=lambda x: "itemprop" in x.attrs):
+        props = set(n.attrs["itemprop"].split())
+        if props & {*_WHOSE, *_WHERE} or "addressLocality" in props and _clip(_md_value(n, [100]), 100).casefold() != town.casefold():
+            return True
+    return False
+
+
+def _with_town(doc: Doc, blobs: list, base: str, how, recs: list[dict], names: list[str]) -> None:
+    """Fills the empty fields for a town in ``recs`` (``_town``). A page that has a label for the field, with a value or not, says itself where
+    its things are: what it says was read, or left out for a reason."""
+    empty = [n for n in names if n in _TOWN_FIELDS and any(n not in rec for rec in recs)]
+    if not empty or not (town := _town(blobs, base)) or _md_doubt(doc, town):
+        return
+    said = speaks_of(doc, empty, [VISITS], _named(how))
+    for rec in recs:
+        rec.update(_with_room(rec, {n: town for n in empty if n not in rec and n not in said}))
 
 
 def _person_at(obj: dict, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
@@ -859,6 +960,10 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
         rec = {**own, **_with_room(own, rec)}
         if rec not in out:
             out.append(rec)
+    if out and _TOWN_FIELDS & set(names):
+        here = [r for r, own in ((r, [r[n] for n, segs in fields.items() if segs == ("url",) and n in r]) for r in out)
+                if all(urlsplit(u).netloc == urlsplit(page or "").netloc for u in own)]
+        _with_town(doc, _ld_blobs(doc), base, how, here, names)
     return out
 
 

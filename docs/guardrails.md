@@ -250,10 +250,11 @@ A daemon that is running but no longer working is killed and started again, so i
 |---|---|---|---|
 | G75 | Under the Linux unit the daemon pings systemd's watchdog only after a tick that is not a lost cycle: it worked, or nothing was due and it did not fail, or it was offline, or another process held the crawl. After 20 ticks without a ping (`WatchdogSec=600` at the 30-s tick; another `scheduler.tick_s` moves the wait to 20 of its ticks), or once a hung daemon beats nothing for that long, systemd kills it, prints each thread's stack to the journal (`PYTHONFAULTHANDLER=1`) and `Restart=on-failure` starts it again. | `ninshubur/schedule.py::feeds_watchdog`<br>`ninshubur/sdnotify.py`<br>`deploy/linux/install.sh` | `tests/test_watchdog.py::test_only_a_lost_cycle_keeps_the_watchdog_hungry`<br>`tests/test_watchdog.py::test_a_failing_tick_does_not_ping_the_watchdog`<br>`tests/test_watchdog.py::test_the_linux_unit_kills_a_daemon_that_misses_twenty_ticks_and_starts_it_again` |
 
-## Labels an order names
+## What an order reads besides its map
 
-An order may name the label a site writes beside a value (`how.structured.labels`, [USAGE.md](USAGE.md), 6h).
+An order fills some fields from the labels a page shows and, for a town, from its business data. It may name the label a site writes beside a value (`how.structured.labels`, [USAGE.md](USAGE.md), 6h).
 
 | # | Promise | Enforced in | Test |
 |---|---|---|---|
 | G76 | A label that an order names for a field (`how.structured.labels`) opens no way around the checks on a person's details: a label or a field for a person, an address or a way to reach someone is refused with the reason, and the page reader leaves it out too. The words are known ones, mostly English, so some can get through. | `ninshubur/orders.py::_labels`<br>`ninshubur/explorer/shown.py::refused` | `tests/test_order_labels.py::test_a_label_for_a_person_or_how_to_reach_one_is_refused`<br>`tests/test_order_labels.py::test_a_field_for_a_person_gets_no_labels`<br>`tests/test_order_labels.py::test_a_value_that_reaches_a_person_or_gives_a_street_stays_empty` |
+| G77 | Of a business's address on a page only the town is read, for a field called town, city, place or location, and only from a physical business; never the street, an address in one text, a person's or a bare organization's address, or a page where another seller or a second town leaves doubt. | `ninshubur/explorer/extract.py::_town` | `tests/test_explorer_town.py::test_the_town_of_the_one_business_on_the_page_fills_an_empty_field`<br>`tests/test_explorer_town.py::test_when_in_doubt_the_field_stays_empty` |
