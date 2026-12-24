@@ -201,8 +201,8 @@ def test_the_request_line_is_measured_with_the_names_of_the_money_fields_the_par
     from ninshubur.explorer.cycle import OrderRead
     o = make()
     assert o.how["structured"] == ORDER["how"]["structured"]                                # the file's own block: the names are never written to it
-    assert OrderRead.of(o).how["structured"] == {**ORDER["how"]["structured"], "money": ["fee"]}
-    assert OrderRead.of(make(fee={"type": "float"})).how == o.how
+    assert OrderRead.of(o).how["structured"] == {**ORDER["how"]["structured"], "money": ["fee"], "numbers": ["deposit"]}
+    assert OrderRead.of(make(fee={"type": "float"})).how["structured"] == {**o.how["structured"], "numbers": ["fee", "deposit"]}
     recipe = type("Recipe", (), {"wire": lambda self, need: {"id": "r", "need": need}})()
     assert recipes.how_with(recipe, o) == {**OrderRead.of(o).how, "recipe": {"id": "r", "need": ["name"]}}
 

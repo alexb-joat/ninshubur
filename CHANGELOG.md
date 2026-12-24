@@ -8,7 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, a phone number, a year beside words and a remark it does not know (`6 berths` for `cabins`) fill nothing. `1,649 km` is 1649 in an `int` field and fills nothing in a `float` field, where the comma may be a decimal one.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, a phone number, a year beside words and a remark it does not know (`6 berths` for `cabins`) fill nothing. `1,649 km` is 1649 in an `int` field and fills nothing in a `float` field, where the comma may be a decimal one, unless the page settles it: beside `12,5 km`, or on a page in German, `3.418 m` is 3418.
 
 - A `date` field reads a day with an hour, a weekday or a place around it, in twelve languages, such as `12 de marzo de 2027, 19:00`. A span of days fills only a field whose name says first or last day (`start`, `end_date`). Two dates, a weekday that is another day's, and any word after the day that it does not know (`postponed`, `results announced`) fill nothing.
 

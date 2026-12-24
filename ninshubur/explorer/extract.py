@@ -46,6 +46,7 @@ from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
+from .values import groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -374,14 +375,17 @@ def _money(s: dict, fields: dict[str, dict]) -> dict:
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
     fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
-    which are read only where the page shows their name as a label (``shown``), and of the dates. These two are left out when the block is large, so an order
+    which are read only where the page shows their name as a label (``shown``), and of the dates and the numbers.
+    These are left out when the block is large, so an order
     that fits the request line without them still does. An order that names labels is refused instead when it is too large (``orders.parse``).
     Without either, the order's own."""
     s = how.get("structured")
     if not s:
         return how
     if how.get("recipes") != "on" and sent_size(how, fields) <= SHOWN_ROOM:
-        return _with_names(how, fields)
+        sent = _with_names(how, fields)
+        more = {**sent, "structured": {**sent["structured"], "numbers": [n for n, f in fields.items() if f.get("type") in ("int", "float")]}}
+        return more if more["structured"]["numbers"] and len(json.dumps(more)) <= SHOWN_ROOM else sent   # they are the first to be left out
     return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
 
 
@@ -911,6 +915,7 @@ def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
     return names[: MAPPED_CAPS["fields"]]
 
 
+_MARKED = re.compile(r"[0-9][.,][0-9]{3}(?![0-9])")
 _FIGURE = re.compile(r"[0-9][/.-] ?[0-9]{1,2}[/.-] ?[0-9]")
 
 
@@ -940,6 +945,20 @@ def _with_the_figures(doc: Doc, recs: list[dict], how, lang: str) -> None:
         for r in recs:
             if isinstance(v := r.get(name), str):
                 r[name] = in_figures(name, v, first if " ".join(v.split()) in shown else None, shown)
+
+
+def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
+    """A number field's whole number in groups of three (``3.418 m``) without the mark, where the page settles what the mark means. Only
+    for a text the page shows: markup writes decimals with a point in every language."""
+    named = how["structured"].get("numbers")
+    names = [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+    if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
+        return
+    shown = " ".join(doc.text(MAX_TEXT).split())
+    for name in names:
+        for r in recs:
+            if isinstance(v := r.get(name), str) and " ".join(v.split()) in shown:
+                r[name] = ungrouped(v, groups_with(lang, shown, v)) if _MARKED.search(v) else v
 
 
 def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
@@ -1567,6 +1586,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         if _spec(how) is not None:
             _with_the_years(doc, recs, how)
             _with_the_figures(doc, recs, how, out["lang"])
+            _without_the_marks(doc, recs, how, out["lang"])
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:

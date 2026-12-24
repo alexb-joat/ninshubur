@@ -287,6 +287,41 @@ def _spelt(text: str, kind: str, unit: bool) -> tuple[Fraction | None, bool, str
     return None, False, SEVERAL if re.search(r"[.,'’]? ", text) else "not one number"
 
 
+# What a mark before three digits means on one page. A decimal counts as a sign only with a unit or a currency, as "rooms 4,5" is a list.
+_BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|€|£|\$|eur|euros?|kr|zł|ft|lbs?|mi|miles)(?![^\W\d_])"
+_POINT_GROUPS = frozenset("de it nl da pt id tr hr sl sr ro el es-es es-ar es-cl es-co es-uy es-py".split())
+_NOT_SO_THERE = frozenset("de-ch de-li it-ch en-za".split())
+_ONE_GROUP = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
+
+
+def groups_with(lang: str, shown: str, text: str = "") -> str:
+    """The mark a page puts before each three digits of a whole number, or "" when that is not clear. Its other numbers say it (``12,5 km``
+    leaves the point), or its language does for the point, as long as no number on it has that mark before one or two digits. The language
+    ``en`` alone says nothing, as many a template has it, and no language alone settles a weight or a volume: a shop's own number for
+    1¼ kg is ``1.250 kg`` in every country."""
+    code = lang.strip().casefold().replace("_", "-")
+    main, known = code.partition("-")[0], code not in _NOT_SO_THERE
+
+    def decimals(mark: str, sure: bool) -> bool:
+        n = rf"[0-9]+{re.escape(mark)}[0-9]{{1,2}}"
+        if sure:
+            return bool(re.search(rf"(?<![\w.,]){n}{_BESIDE}|[€£$]\s?{n}(?![0-9.,][0-9])", shown, re.I))
+        sign = rf"(?<![0-9.,/:-]){n}(?![0-9]|[.,/:-][0-9])|(?<![0-9.,])0{re.escape(mark)}[0-9]"
+        return bool(re.search(sign, shown))
+
+    point = known and bool({code, main} & _POINT_GROUPS) and not re.search(r"[0-9]\s?(?:kg|kilo\w*|t|l|lit\w*)(?![^\W\d_])", text, re.I)
+    if (point or main != "en" and decimals(",", True)) and not decimals(".", False):
+        return "."
+    return "," if known and main == "en" and decimals(".", True) and not decimals(",", False) else ""
+
+
+def ungrouped(text: str, mark: str) -> str:
+    """A text whose one number is a whole one with one ``mark`` before its last three digits and a word after it, without the mark."""
+    found = _NUMBER.findall(text)
+    m = _ONE_GROUP.search(text) if len(found) == 1 and mark else None
+    return f"{text[:m.start()]}{m[1]}{m[3]}{text[m.end():]}" if m and m[2] == mark else text
+
+
 def _words(text: str) -> list[str]:
     return _WORD.findall(text.casefold())
 

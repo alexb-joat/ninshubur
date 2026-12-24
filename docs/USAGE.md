@@ -917,7 +917,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
   centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
 - Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
-  three digits marks thousands in an `int` field (`1,649 km` is 1649); in a `float` field that text stays empty. A phone number, an order number or a year beside words fills no
+  three digits marks thousands in an `int` field (`1,649 km` is 1649); in a `float` field that text stays empty. A number the page shows with
+  its unit is settled by the page's other numbers (`3.418 m` is 3418 beside `12,5 km`) or by its declared language where that groups with a
+  point (`de`, `it`, `nl`), if no other number on the page says the opposite. A weight or a volume needs the other number: `1.250 kg` may
+  be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
   size, and a field with a name for a price reads no remarks. After the number only
   a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
   field empty, as it may be another thing's number: `6 berths` for `cabins`, `30 min break`. So harmless remarks are lost too, such as
