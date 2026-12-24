@@ -303,10 +303,10 @@ def parse_openai_model_page(md: str) -> list[dict]:
         d = re.search(r"`([a-z]+)` \(default\)", eff.group(1))
         if d:
             row["default_effort"] = d.group(1)
-    ctx = re.search(r"(\d[\d,]*) context window", flat)
+    ctx = re.search(r"(?<![\d,])(\d[\d,]*) context window", flat)
     if ctx:
         row["context"] = int(ctx.group(1).replace(",", ""))
-    mo = re.search(r"(\d[\d,]*) max output tokens", flat)
+    mo = re.search(r"(?<![\d,])(\d[\d,]*) max output tokens", flat)
     if mo:
         row["max_output"] = int(mo.group(1).replace(",", ""))
     inp = re.search(r"\| Input \| \$(\d+(?:\.\d+)?) \| 1M tokens", flat)
@@ -314,7 +314,7 @@ def parse_openai_model_page(md: str) -> list[dict]:
     if inp and out:
         row["input_per_mtok"] = float(inp.group(1))
         row["output_per_mtok"] = float(out.group(1))
-        lc = re.search(r"(?:more than|>)\s*(\d[\d,]*)K input tokens are priced at (\d+(?:\.\d+)?)x input(?: and cache rates)? and (\d+(?:\.\d+)?)x output", flat)
+        lc = re.search(r"(?:more than|>)\s*(?<![\d,])(\d[\d,]*)K input tokens are priced at (\d+(?:\.\d+)?)x input(?: and cache rates)? and (\d+(?:\.\d+)?)x output", flat)
         if lc:
             row["long_context_threshold"] = int(lc.group(1).replace(",", "")) * 1000
             row["long_context_input"] = round(row["input_per_mtok"] * float(lc.group(2)), 4)

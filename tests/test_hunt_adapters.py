@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import random
+import time
 
 import pytest
 
@@ -133,3 +134,10 @@ def test_a_long_context_multiplier_that_is_no_number_is_left_out():
           "Prompts with more than 200K input tokens are priced at ..x input and 1.5x output.\n")
     (row,) = parse_page("openai", "model-pages", md)
     assert row["input_per_mtok"] == 2 and "long_context_input" not in row
+
+
+def test_a_long_run_of_digits_and_commas_is_read_in_linear_time():
+    md = "Model ID: `gpt-x`\n" + "1," * 100_000   # the page's cap is 200,000 bytes; this took minutes
+    start = time.perf_counter()
+    parse_page("openai", "model-pages", md)
+    assert time.perf_counter() - start < 5
