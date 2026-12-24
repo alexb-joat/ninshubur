@@ -119,6 +119,26 @@ def test_a_denied_hosts_entry_that_names_no_one_site_is_refused(home: Path, entr
                             "or delete the entry")
 
 
+@pytest.mark.parametrize("text, entry", [
+    ("[good.example, bad.example: ]", {"bad.example": None}),  # one colon too many makes it a mapping
+    ("[bad.example: no thanks]", {"bad.example": "no thanks"}),
+    ("{bad.example: }", {"bad.example": None}),
+    ("[[bad.example]]", ["bad.example"]),
+    ("[no]", False),
+    ("5", 5),
+])
+def test_a_denied_hosts_entry_that_is_not_text_is_refused(home: Path, text, entry):
+    (home / "policy.yaml").write_text(f"fetch:\n  denied_hosts: {text}\n")
+    with pytest.raises(PolicyError) as e:
+        Policy.load(home)
+    assert str(e.value).startswith(f"fetch.denied_hosts: {entry!r} in {home / 'policy.yaml'} is not the name of one site. ")
+
+
+def test_a_blank_denied_hosts_entry_is_still_a_note(home: Path):
+    assert _deny(home, None, " ").notes == ["ignored fetch.denied_hosts entry None: not a name",
+                                            "ignored fetch.denied_hosts entry ' ': not a name"]
+
+
 def test_refused_hosts_and_ranges_are_named_together(home: Path):
     (home / "policy.yaml").write_text("fetch: {denied_hosts: ['bad.*', '*']}\nexplorer: {daily_bytes: 0}\n")
     with pytest.raises(PolicyError) as e:

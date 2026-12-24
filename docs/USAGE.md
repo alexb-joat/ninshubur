@@ -967,7 +967,7 @@ as `bad.example`; capitals, spaces around the name and a dot at its end don't ma
 `https://www.bad.example/` blocks `www.bad.example` and not `bad.example`. A name in other letters is
 shown in its `xn--` form. A single word such as `badsite` blocks only names that end in `.badsite`, and
 `ninshubur check` says so. An entry that names no one site (`bad.*`, two names in one entry, a mistyped
-`https//bad.example`, a network such as `192.0.2.0/24`) is refused: the crawler doesn't start, and commands that need the
+`https//bad.example`, `- bad.example:` with one colon too many, a network such as `192.0.2.0/24`) is refused: the crawler doesn't start, and commands that need the
 policy, such as `check` and `run`, end with exit code 3 and a line that names it. `stop`, `resume`, `health`, `uptime`
 and `score` still work:
 

@@ -380,6 +380,8 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
         try:
             if rule == "union":
                 names = [x for x in _as_list(uval) if isinstance(x, str) and x.strip()]
+                if path == DENIED:  # `- bad.example:` is a mapping: refused below, not a note, for it would block nothing
+                    names += [x for x in _as_list(uval) if x is not None and not isinstance(x, str)]
                 notes.extend(f"ignored {key} entry {x!r}: not a name" for x in _as_list(uval) if x not in names)
                 if path == DENIED:
                     names, bad, short = _denied_names(names, where)
@@ -399,13 +401,13 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
     return merged, notes, rounded
 
 
-def _denied_names(entries: list[str], where: str) -> tuple[list[str], list[str], list[str]]:
+def _denied_names(entries: list,where: str) -> tuple[list[str], list[str], list[str]]:
     """The hosts a person's ``fetch.denied_hosts`` entries name, a refusal for each entry that names no one site, and a
     note for each single word: ``badsite`` blocks ``.badsite``, not ``badsite.example``."""
     key = ".".join(DENIED)
     hosts, refused, notes = [], [], []
     for entry in entries:
-        host = denied_host(entry)
+        host = denied_host(entry) if isinstance(entry, str) else None
         if host is None:
             refused.append(f"{key}: {entry!r} in {where} is not the name of one site. Write the bare name, such as "
                            "bad.example, which blocks that site and everything under it, or delete the entry")
