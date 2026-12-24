@@ -424,6 +424,7 @@ def check_registry() -> list[str]:
 # --- sanitisers --------------------------------------------------------------------------------
 _TAG = re.compile(r"<[^>]{0,500}>")
 _WS = re.compile(r"\s+")
+_CODE = re.compile(r"[a-z0-9_]{1,40}")   # the shape of a detector code
 
 
 def _strip_hidden(text: str) -> str:
@@ -732,8 +733,10 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
         taint: list[detectors.Finding] = []
         pre = rec.get("_pretaint")
         if isinstance(pre, list):  # findings an extractor made on text it looked at but does not hand over (e.g. bios)
-            taint.extend(detectors.Finding(str(sev), str(code)) for sev, code in pre
-                         if isinstance(sev, str) and sev in detectors.SEVERITIES and isinstance(code, str))
+            # a record is the site's own data too, so any shape may stand here: only (severity, plain code) pairs count
+            taint.extend(detectors.Finding(*pair) for pair in pre
+                         if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[0], str)
+                         and pair[0] in detectors.SEVERITIES and isinstance(pair[1], str) and _CODE.fullmatch(pair[1]))
         bad_required = False
         for name, spec in fields.items():
             raw = _walk(rec, spec.get("path")) if spec.get("path") else rec.get(name)

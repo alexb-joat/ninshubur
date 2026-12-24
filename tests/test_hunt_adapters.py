@@ -29,3 +29,14 @@ def test_a_number_too_large_for_a_float_field_drops_the_field():
     rec = {"provider": "openai", "model_id": "abc", "page": "x", "input_per_mtok": 10**400}
     proj = project([rec], get_schema("provider_model.v1"), NOW)
     assert proj.rows and "input_per_mtok" not in proj.rows[0]
+
+
+@pytest.mark.parametrize("pre", [[1], [["high"]], [["high", "a", "b"]], ["hi"], [None], [["high", "\ud800"]], [[["high"], "x"]]])
+def test_a_pretaint_key_a_site_writes_in_its_own_record_does_not_stop_the_read(pre):
+    proj = jobs(_pretaint=pre)
+    assert len(proj.rows) == 1
+    assert proj.rows[0]["_taint"] == ()
+
+
+def test_an_extractor_still_hands_over_its_findings():
+    assert jobs(_pretaint=[("medium", "instruction_like")]).rows[0]["_taint"] == ("instruction_like",)
