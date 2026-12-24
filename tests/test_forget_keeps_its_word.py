@@ -388,3 +388,38 @@ def test_an_apostrophe_or_sharp_s_written_the_other_way_is_the_same_name(env, wr
 def test_the_preview_says_a_name_under_three_characters_is_not_looked_for_in_texts(cli):
     assert "shorter than 3 characters" in cli("forget", "company", "QP", "--dry-run")[1]
     assert "shorter than 3 characters" not in cli("forget", "company", "QPR", "--dry-run")[1]
+
+
+LONG = "Acme Rockets GmbH & Co. KG"
+
+
+@pytest.mark.parametrize(("typed", "written"), [("Acme Rockets", LONG), (LONG, "Acme Rockets"), ("Acme Rockets Ltd", LONG)])
+def test_a_compound_legal_form_is_the_same_company_in_boards_postings_and_later_crawls(env, typed, written):
+    store, board = env.ingestor.store_boards, ("greenhouse", "acme-rockets")
+    store("hn", [(*board, PAGE + "1", written)])
+    _posting(env.conn, "q:1", written, None)
+    t, done = _forget(env, "company", typed)
+    assert (done["boards"], done["items"]) == (1, 1) and not t.also
+    assert store("hn", [(*board, PAGE + "2", written), ("lever", "ar", PAGE + "2", written)]) == 0
+    assert erase.Forgotten(env.conn).has("company", name=written)
+    erase.lift(env.conn, "company", typed)
+    assert store("hn", [("lever", "ar", PAGE + "3", written)]) == 1
+
+
+@pytest.mark.parametrize(("typed", "other"), [("Mercury", "Mercury Insurance Group"), ("Charles Quill", "Charles Quill Bank"),
+                                              ("Quillfeather", "Quillfeather & Co")])
+def test_a_longer_name_is_another_company(env, typed, other):
+    env.ingestor.store_boards("hn", [("greenhouse", "one", PAGE + "1", other)])
+    _posting(env.conn, "q:1", other, None)
+    t, done = _forget(env, "company", typed)
+    assert (done["boards"], done["items"]) == (0, 0) and not erase.Forgotten(env.conn).has("company", name=other)
+
+
+def test_a_company_typed_by_its_domain_is_not_called_another_company(cli, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    _posting(conn, "q:1", "Blue Fern", "bluefern.example.com")
+    conn.close()
+    out = cli("forget", "company", "example.com", "--dry-run")[1]
+    assert "other company name(s)" not in out
+    assert "1 company name(s) found by what you typed, deleted and kept out: Blue Fern" in out

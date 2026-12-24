@@ -120,7 +120,7 @@ def without_legal_form(name: str) -> str:
 def company_norms(name: object) -> set[str]:
     """What a company's name is compared by: ``normalise_name``, also of the name without a compound legal form, so "Acme
     Rockets GmbH & Co. KG" and "Acme Rockets" are one company. "Acme Rockets Bank" and "Acme & Co" are others."""
-    return {normalise_name(name), normalise_name(without_legal_form(name))} - {""}
+    return {normalise_name(name), normalise_name(without_legal_form(split_name(name)[0]))} - {""}
 
 
 def match_norm(text: object) -> str:
@@ -516,6 +516,7 @@ class Target:
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
     also: list[str] = field(default_factory=list)           # company only: other companies' names that go too (one spelling each)
+    by_name: bool = True                                    # a name was typed, not a domain or key: ``also`` is then other companies
     resolver: Resolver | None = field(default=None, repr=False, compare=False)     # what ``find`` was given
 
     @property
@@ -629,13 +630,13 @@ def _boards_of(conn: sqlite3.Connection, t: Target) -> list[dict]:
     if t.etype == "person":
         wanted = {person_norm(n) for n in t.names} - {""}
         return [b for b in found if person_norm(b["company"]) in wanted]
-    norms, tokens, domains, keys = {normalise_name(n) for n in t.names} - {""}, Names(t.wide).joined, set(t.domains), set(t.keys)
+    norms, tokens, domains, keys = {x for n in t.names for x in company_norms(n)}, Names(t.wide).joined, set(t.domains), set(t.keys)
     own = {r["alias"] for r in rows(conn, "SELECT alias, company_key FROM company_aliases WHERE alias LIKE 'board:%'") if r["company_key"] in keys}
     out = []
     for b in found:
         shown = b["company"]
         if board_key(b["platform"], b["board"]) in own or (shown and (
-                normalise_name(shown) in norms or company_domain(split_name(shown)[1]) in domains)):
+                company_norms(shown) & norms or company_domain(split_name(shown)[1]) in domains)):
             out.append({**b, "by_token": False})
         elif not shown and _joined(b["board"]) in tokens:
             out.append({**b, "by_token": True})
@@ -648,7 +649,7 @@ def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver |
     ``named`` (when given) gets the company names on the entries that go."""
     uids = {r["uid"] for i in range(0, len(t.item_ids), 500) for chunk in (t.item_ids[i:i + 500],)
             for r in rows(conn, f"SELECT uid FROM items WHERE id IN ({','.join('?' * len(chunk))})", chunk)}  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-    norms, domains, keys = {normalise_name(n) for n in t.names} - {""}, set(t.domains), set(t.keys)
+    norms, domains, keys = {x for n in t.names for x in company_norms(n)}, set(t.domains), set(t.keys)
 
     def its(p: Any, source: str) -> bool:
         if not isinstance(p, dict):
@@ -659,7 +660,7 @@ def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver |
         if p.get("kind") != "hiring" or not isinstance(attrs, dict):
             return False
         name = attrs.get("company") or attrs.get("org")
-        if (name and normalise_name(name) in norms) or company_domain(attrs.get("domain")) in domains:
+        if (name and company_norms(name) & norms) or company_domain(attrs.get("domain")) in domains:
             return True
         r = resolver.resolve({"source": source, "attrs": attrs}) if resolver is not None else None
         return r is not None and r.key in keys
@@ -748,7 +749,8 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         going_too = set(t.names)        # the company a board shows is printed beside the board
         t.snapshots = len(_trimmed_snapshots(conn, t, resolver, going_too))
         by_norm = {normalise_name(n) or n: n for n in sorted(going_too - {query}, reverse=True)}
-        t.also = sorted(n for norm, n in by_norm.items() if norm != qnorm)
+        t.also = sorted(n for n in by_norm.values() if not company_norms(n) & qnorms)
+        t.by_name = not qdomain and not any(query == k for k in (*(r.key for _, r in resolved), *(e["key"] for e in ents)))
         ph = ",".join("?" * len(t.keys))
         t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         t.aliases = int(one(conn, f"SELECT COUNT(*) AS n FROM company_aliases WHERE company_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
