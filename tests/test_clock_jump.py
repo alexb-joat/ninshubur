@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ninshubur import clockwatch, health, heartbeat, orders
+from ninshubur import clockwatch, control, health, heartbeat, orders
 from ninshubur.db import connect, one, rows, uj
 from ninshubur.erase import last_sweep
 from ninshubur.logs import read_jsonl
@@ -317,19 +317,87 @@ def test_status_shows_when_the_sweep_ran_not_the_time_it_went_by(env):
 
 
 def test_health_names_the_clock_and_the_deletion_after_a_wrong_time_was_believed(env):
-    right = env.clock.t
+    right, before = env.clock.t, kept(env)
     env.clock.t = right + 400 * DAY
     one_tick(env)
     ticks(env, 3.2)
-    assert kept(env)["persons"] == 0
+    now = kept(env)
+    assert now["persons"] == 0
     env.clock.t = right + 4 * 3600
     one_tick(env)
     assert "clock_was_ahead" not in codes(env)  # not on one reading
     ticks(env, 5)
     row = next(r for r in health.check(env.home, env.clock.t).why if r.code == "clock_was_ahead")
-    assert "400 days ahead" in row.text and "deleted" in row.text
+    assert "400 days" in row.text and f"{before['persons']} person records" in row.text
+    assert f"{before['snapshots'] - now['snapshots']} saved pages" in row.text and f"{len(before['health'])} sources" in row.text
     env.clock.advance(15 * DAY)
     assert "clock_was_ahead" not in codes(env)
+
+
+def test_a_short_session_computer_comes_back_from_a_wrong_time_it_believed(env):
+    start = env.clock.t
+    for n in (400, 401):
+        env.clock.t = start + n * DAY
+        one_tick(env)
+        ticks(env, 0.1, step=60)
+    state = clockwatch.load(env.conn)
+    assert state.known > start + 399 * DAY
+    for n in range(1, 61):
+        env.clock.t = start + n * DAY
+        one_tick(env)
+        ticks(env, 0.5, step=300)
+        if n == 2:
+            assert clockwatch.load(env.conn).known < start + 3 * DAY
+    env.conn.execute("UPDATE entities SET retention_until=? WHERE type='person'", (start + 200 * DAY,))
+    env.clock.t = start + 300 * DAY
+    one_tick(env)
+    assert env.ingestor.age_now() < start + 61 * DAY
+
+
+@pytest.mark.parametrize("unset, believed", [(1000.0, False), (NOW + 5 * DAY, False), (1000.0, True)])
+def test_a_clock_that_starts_at_the_same_date_every_time_pulls_nothing_back(tmp_path, unset, believed):
+    conn = connect(path=tmp_path / "clock.db")
+    clockwatch.look(conn, NOW, 30)
+    s = clockwatch.load(conn)
+    s.known = NOW + (400 if believed else 20) * DAY
+    clockwatch.save(conn, s)
+    for n in range(21, 41):
+        for k in range(40):  # 10 minutes at the old date, 10 at the right one
+            t = (unset if k < 20 else NOW + n * DAY) + k * 30
+            s, _ = clockwatch.look(conn, t, 30, (f"start {n}", 60.0 + k * 30))
+            if not believed:
+                assert s.known >= NOW + 20 * DAY
+        if n > 23:
+            assert abs(NOW + n * DAY - s.known) < 2.1 * DAY
+    conn.close()
+
+
+def test_health_says_nothing_of_deletions_when_a_clock_is_only_set_back(env):
+    env.conn.execute("UPDATE entities SET retention_until=? WHERE type='person'", (env.clock.t + 11 * DAY,))
+    for _ in range(12):
+        env.clock.advance(DAY)
+        one_tick(env)
+        ticks(env, 1.2)
+    assert kept(env)["persons"] == 0
+    stop = control.stop_path(env.home)
+    stop.write_text("")  # or the pacing would wait the invented clock forward again
+    env.clock.advance(-10 * DAY)
+    one_tick(env)
+    ticks(env, 1)
+    stop.unlink()
+    assert "clock_was_ahead" not in codes(env)
+
+
+def test_health_says_nothing_when_a_wrong_time_cost_nothing(env):
+    right = env.clock.t
+    env.clock.t = right + 6 * DAY
+    one_tick(env)
+    ticks(env, 3.2)
+    before = kept(env)
+    env.clock.t = right + 4 * 3600
+    one_tick(env)
+    ticks(env, 1)
+    assert before["persons"] and "clock_was_ahead" not in codes(env)
 
 
 def test_health_says_nothing_of_a_wrong_clock_after_a_long_time_off(env):

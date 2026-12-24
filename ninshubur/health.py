@@ -10,8 +10,8 @@ Twelve rules, each a short code, one plain sentence and a start time:
                     disk can leave no word of it.
 ``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
                     minutes (``clockwatch``): ``degraded``.
-``clock_was_ahead`` the clock came back from a time days ahead by which a sweep had already deleted; for two weeks:
-                    ``degraded``.
+``clock_was_ahead`` the clock came back from a time days ahead, by which something was already deleted or stopped; for
+                    two weeks: ``degraded``.
 ``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
                     tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
@@ -270,10 +270,14 @@ def _clock_was_ahead(home: Path, now: float, excused: list[tuple[float, float]])
         conn.close()
     if s is None or not s.ahead or s.at - s.back_at < clockwatch.SETTLE_S or not 0 <= now - s.back_at < CLOCK_SAID_S:
         return None
-    return Reason("clock_was_ahead", f"This computer's clock was {(s.ahead - s.back_at) / 86400:.0f} days ahead for a while, and the daemon went by "
-                                     "it: person records, held items and saved pages that were too old by that date are deleted (counts in "
-                                     "logs/policy.jsonl), and a source whose review had ended by it is stopped until you review it "
-                                     "(`ninshubur sources review NAME`).", s.back_at, "degraded")
+    names = {"persons": "person records", "quarantine": "held items", "snapshots": "saved pages", "gold_pages": "saved evaluation pages"}
+    gone = ", ".join(f"{s.lost[k]} {what if s.lost[k] != 1 else what[:-1]}" for k, what in names.items() if s.lost.get(k))
+    n = s.lost.get("sources")
+    did = [f"deleted {gone} as too old"] if gone else []
+    if n:
+        did.append(f"stopped {n} source{'' if n == 1 else 's'} as past the review date")
+    return Reason("clock_was_ahead", f"This computer's clock went back by {(s.ahead - s.back_at) / 86400:.0f} days. By the later date the daemon had "
+                                     f"{' and '.join(did)}. If the later date was the right one, set the clock right.", s.back_at, "degraded")
 
 
 def _source_rows(home: Path) -> int:

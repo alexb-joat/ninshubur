@@ -49,7 +49,8 @@ lawful reading is the only reading the code can take.
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
   stored data next to the database: only under `gold/` in the data folder, readable by your user only, for at
-  most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened), after which the
+  most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened; on a computer that is seldom on,
+  later: up to 15 days in tests, see Retention above), after which the
   sweep deletes them. The sweep runs once an hour in the daemon, at a `ninshubur run` when an hour has passed,
   and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
   a page stays until one does. `ninshubur forget` deletes every saved page that shows the name, also one a

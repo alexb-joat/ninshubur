@@ -146,6 +146,8 @@ class Ingestor:
             self._stop_for_review(name, _day(row["reviewed_at"]), row["health"], row["health_reason"])
 
     def _stop_for_review(self, name: str, lapsed: str, health: str, why: str | None) -> None:
+        from . import clockwatch
+        clockwatch.went(self.conn, {"sources": 1})
         was = f"it was suspect: {why or '-'}" if health == "suspect" else "it was ok"
         self.set_health(name, "review_overdue", f"{REVIEW_LAPSED}; reviewed_at {lapsed}; {was}")
 
