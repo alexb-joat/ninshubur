@@ -248,6 +248,18 @@ const scenarios = {
     return { applied, bar: text($('s5-bar')) };
   },
 
+  async stop_pressed_right_after_typing() {
+    boot();
+    await press(() => $('stopwrap'), /Stop all fetching/);
+    const input = await until('the reason', () => $('dlg-body').querySelector('input'));
+    await until('the preview', () => /Nothing is written yet/.test(text($('dlg-body'))));
+    input.type('testing a source');
+    await press(() => $('dlg-acts'), /Stop all fetching/);
+    const first = await until('the answer', () => /is stopped|are stopped/.test(text($('dlg-h')) + text($('dlg-body'))) && text($('dlg-h')));
+    await sleep(600);
+    return { first, later: text($('dlg-h')) + ' ' + text($('dlg-body')), previews: net.log.filter((x) => x.path === '/api/stop').map((x) => x.body.confirm) };
+  },
+
   async results_window_changed_twice() {
     boot({ hash: '#results' });
     const pane = () => $('pg-results');

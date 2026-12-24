@@ -79,6 +79,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The Results tab drops an answer that comes after another window or profile was picked. All-time numbers could stand under "the last 7 days".
 - A page left open overnight no longer calls yesterday "today": the notices, the status line, the sources and the explorer are drawn again when the day changes.
 - The Settings section no longer says "Applied as #1" after #1 was undone.
+- The Stop dialog keeps its answer. Pressing Stop right after typing the reason could replace "stopped" with "already stopped".
 
 ## 0.3.2 - 2026-12-19
 

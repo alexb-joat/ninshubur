@@ -25,7 +25,7 @@
   function flow(opts) {
     const dlg = $('dlg');
     const title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
-    let input = null, wrap = null, timer = null, busy = false;
+    let input = null, wrap = null, timer = null, busy = false, asked = 0;
     const linesEl = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
     const cancel = h('button', { class: 'btn', type: 'button' }, 'Cancel');
@@ -42,8 +42,10 @@
       put(linesEl, kids);
     };
     const preview = async () => {
+      const mine = ++asked;
       go.disabled = true;
       const res = await post(opts.path, payload(false));
+      if (mine !== asked) return; // typed on, or pressed, since then
       show(res);
       go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
     };
@@ -51,6 +53,9 @@
       if (busy) return;
       busy = true;
       go.disabled = true;
+      clearTimeout(timer); // no preview may replace what the press answers
+      asked++;
+      if (input) input.disabled = true;
       const res = await post(opts.path, payload(true));
       busy = false;
       show(res);

@@ -159,6 +159,12 @@ def test_an_undone_apply_is_no_longer_called_applied(clicks):
     assert got["applied"].startswith("Applied") and "Applied" not in got["bar"]
 
 
+def test_the_stop_dialog_keeps_its_answer(clicks):
+    got = clicks("stop_pressed_right_after_typing")
+    assert "already" not in got["later"] and got["later"].startswith(got["first"])
+    assert got["previews"] == [False, True]
+
+
 def test_a_late_answer_never_puts_all_time_numbers_under_seven_days(crawled):
     got = crawled("results_window_changed_twice")
     assert got["after"] == got["before"]
