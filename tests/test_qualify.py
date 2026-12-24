@@ -477,6 +477,16 @@ def test_a_run_refuses_a_cap_that_is_none(home, cap):
     assert e.value.code == "bad_cap" and server.requests == []
 
 
+@pytest.mark.parametrize("odd, cause", [
+    (ok(text=[{"type": "text", "text": "yes"}]), "bad_response"), (reply(evidence=("²",)), "bad_citation"), (reply(evidence=("①",)), "bad_citation"),
+], ids=["parts", "superscript", "circled"])
+def test_an_odd_answer_fails_its_subject_and_not_the_run(home, odd, cause):
+    write_cfg(home)
+    server = Server(lambda request: odd if "company:bad" in request.content.decode() else reply())
+    _, rep, _ = run_once(home, server, [subject("company:bad"), subject("company:good")])
+    assert (rep.status, rep.answered, dict(rep.errors)) == ("done", 1, {cause: 1})
+
+
 def test_an_estimated_cost_is_recorded_as_one(home):
     write_cfg(home)
     p, rep, conn = run_once(home, Server(no_usage()), [subject()])
@@ -500,7 +510,8 @@ def test_a_wrong_model_fails_the_subject_and_a_refused_key_stops_the_run(home):
     write_cfg(home, router={"concurrency": 1})
     server = Server(reply(model="sonnet"))
     _, rep, conn = run_once(home, server, [subject("company:a"), subject("company:b")])
-    assert (rep.status, rep.failed, dict(rep.errors)) == ("done", 2, {"model_mismatch": 2})
+    assert (rep.status, rep.failed, dict(rep.errors)) == ("failed", 2, {"model_mismatch": 2})
+    assert one(conn, "SELECT status FROM llm_runs")["status"] == "failed"
     server = Server(reply(), httpx.Response(401, json={"error": {"message": "bad key"}}))
     _, rep, conn = run_once(home, server, [subject("company:c"), subject("company:d"), subject("company:e")])
     assert rep.status == "stopped:http_401" and rep.answered == 1 and len(server.requests) == 2
@@ -636,6 +647,21 @@ def test_cli_ends_an_interrupted_run_with_a_sentence(cli, monkeypatch):
     monkeypatch.setattr(Q, "run", interrupted)
     code, out = cli("qualify", "--profile", "agency-eu")
     assert code == 130 and "interrupted: what was answered is kept, and the next run asks the rest" in out
+
+
+@pytest.mark.parametrize("answer, cause", [(httpx.Response(402, json={"error": {"message": "insufficient credit"}}), "http_402"),
+                                           (reply(raw="no json here", model=None), "not_json")])
+def test_cli_says_when_nothing_was_answered_and_exits_1(cli, monkeypatch, answer, cause):
+    async def no_wait(self, attempt):
+        return None
+
+    monkeypatch.setattr(LLMClient, "_backoff", no_wait)
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    cli.server.answers = [answer]
+    code, out = cli("qualify", "--profile", "agency-eu", "--limit", "2")
+    assert code == 1 and "failed: asked 1 of 1, answered 0" in out and f"nothing was answered: 1 of 1 failed ({cause} 1)" in out
+    code, out = cli("qualify", "--profile", "agency-eu", "--limit", "2", "--json")
+    assert code == 1 and '"status": "failed"' in out
 
 
 def test_cli_says_which_part_of_a_cost_is_an_estimate(cli):

@@ -476,7 +476,8 @@ What happens for each company:
    number, and every cited number must be a line that was shown. A reply that fails gets one
    retry; after that the company is recorded as failed with the cause (`not_json`, `bad_shape`,
    `bad_label`, `no_citation`, `bad_citation`). A reason that trips a taint detector is dropped.
-4. **Record.** Table `llm_runs` has one row per run (model, counts, tokens, cost, how it ended),
+4. **Record.** Table `llm_runs` has one row per run (model, counts, tokens, cost, how it ended:
+   `done`, `failed` when no company was answered, or `stopped:` with the reason),
    table `qualifications` one row per company and run (label, cited lines, the items behind the
    lines, reason). `logs/llm.jsonl` records each call without prompt or reply text.
 

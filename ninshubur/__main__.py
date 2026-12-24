@@ -1374,6 +1374,11 @@ def cmd_qualify(args, app: App) -> int:
         print(f"run {rep.run_id} {rep.status}: asked {rep.asked} of {len(plan.todo)}, answered {rep.answered} ({labels}){failed}; "
               f"{rep.input_tokens} + {rep.output_tokens} tokens, {_money(rep.usd)}{guess}")
         print(f"stored in table qualifications; `ninshubur qualify --profile {profile.name} --show` lists the answers")
+    if rep.status == "failed":
+        causes = ", ".join(f"{k} {v}" for k, v in sorted(rep.errors.items()))
+        print(f"nothing was answered: {rep.failed} of {rep.asked} failed ({causes}); logs/llm.jsonl has a line per call, and the next run asks them again",
+              file=sys.stderr)
+        return 1
     if rep.status != "done":
         print(f"the run stopped early ({rep.status.split(':', 1)[1]}); what was answered is kept, and the next run asks the rest",
               file=sys.stderr)

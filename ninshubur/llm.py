@@ -333,7 +333,7 @@ class LLMClient:
         try:
             resp = await self._client.get(f"{slot.base_url}/models", timeout=10.0)
             owners = {str(m.get("owned_by", "")).lower() for m in resp.json().get("data", [])} if resp.status_code == 200 else set()
-        except (httpx.HTTPError, ValueError, AttributeError):
+        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
             owners = set()  # an unreachable local model fails later, on the real call
         if "trioditis" in owners:
             raise Refused("local_is_router", "llm.local answers as a Trioditis router; person data must not go there")
@@ -484,6 +484,8 @@ class LLMClient:
         try:
             data = resp.json()
             text = data["choices"][0]["message"]["content"] or ""
+            if not isinstance(text, str):  # a list of parts, which this client never asks for
+                raise TypeError("content is not text")
         except (ValueError, KeyError, IndexError, TypeError) as e:
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response", **_cost(call))
             raise LLMError("bad_response", f"not an OpenAI chat completion ({type(e).__name__})") from e

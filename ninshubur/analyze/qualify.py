@@ -314,7 +314,7 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> A
     row = p.rows[0]
     cited: list[int] = []
     for v in row.get("evidence", []):
-        if not v.isdigit():
+        if not v.isdecimal():  # isdigit() also takes "²", which int() does not
             return "bad_citation"
         cited.append(int(v))
     reason, note = row.get("reason"), None
@@ -393,7 +393,7 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
 @dataclass
 class RunReport:
     run_id: int
-    status: str = "running"
+    status: str = "running"  # then done, failed (every subject was asked and none answered) or stopped:<why>
     asked: int = 0
     answered: int = 0
     failed: int = 0
@@ -537,7 +537,7 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                 status = f"stopped:{stop.code}"
                 break
         else:
-            status = "done"
+            status = "failed" if rep.asked and not rep.answered else "done"
     finally:
         rep.status = status
         rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated

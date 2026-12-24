@@ -121,6 +121,18 @@ def test_a_local_slot_that_answers_as_trioditis_is_refused(home):
     assert e.value.code == "local_is_router" and server.requests == []
 
 
+@pytest.mark.parametrize("models", [{"data": None}, {"data": 7}, {"data": [None]}, [], None])
+def test_a_model_list_in_an_odd_shape_does_not_end_the_run(home, models):
+    write_cfg(home)
+
+    class Odd(Server):
+        async def __call__(self, request):
+            return httpx.Response(200, json=models) if request.url.path.endswith("/models") else await super().__call__(request)
+
+    client, _, _ = make(home, Odd(ok(model=None)))
+    assert run(call(client, slot="local")).text == '{"qualified": true}'
+
+
 def test_config_refuses_a_local_address_equal_to_the_router(home):
     write_cfg(home, local={"base_url": ROUTER})
     with pytest.raises(ConfigError, match="router"):
