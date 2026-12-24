@@ -211,6 +211,10 @@ class Ingestor:
             self._quarantine(name, url, ("schema_drift",), "high", None, "schema_drift")
             self.adjust_reputation(name, self.rep.get("schema_drift", -0.10))
 
+        for it in parsed.items:
+            if it.kind == "news" and it.attrs.get("entry"):
+                it.uid = self._entry_uid(it)
+
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
         live = HUB.on
@@ -312,6 +316,15 @@ class Ingestor:
             if set(codes) <= set(filter(None, (r["detector_codes"] or "").split(","))):
                 return True
         return False
+
+    def _entry_uid(self, it: Item) -> str:
+        """The uid of the row this feed entry already has: one with the same link and the same id in its feed (``entry``),
+        whichever feed it came from, or stored by a version that made the uid of that id alone. Else its own. No stored
+        row changes its uid."""
+        row = one(self.conn, "SELECT uid FROM items WHERE source=? AND kind='news' AND url=? AND (uid=? OR uid=? OR "
+                             "json_extract(attrs, '$.entry')=?) ORDER BY uid=? DESC, id LIMIT 1",
+                  (it.source, it.url, it.uid, it.attrs["entry"], it.attrs["entry"], it.uid))
+        return str(row["uid"]) if row else it.uid
 
     def _new_taint(self, it: Item) -> bool:
         """True unless this item is already stored as tainted, with the same title and text and every code it

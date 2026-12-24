@@ -11,6 +11,7 @@ Only id, title, link, dates and a text summary are kept (schema ``feed_entry.v1`
 from __future__ import annotations
 
 import hashlib
+import re
 from html import unescape
 
 from ..config import SourceConfig
@@ -24,6 +25,7 @@ from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
 MAX_FEEDS = 5            # feed URLs per source: one source is one site or one reader's short list, not a crawl
 MAX_CANDIDATES = 20      # distinct entry-link hosts offered per fetched feed
 FEED_MAX_BYTES = 1_000_000
+WORLDWIDE_ID = re.compile(r"(?:https?://|tag:|urn:)", re.I)  # an id no two feeds share, unless they list the same entry
 
 
 def feed_urls(params: dict) -> tuple[list[str], list[str]]:
@@ -162,12 +164,19 @@ class Feed:
             res.notes.append(f"{proj.dropped_rows} {'entry' if proj.dropped_rows == 1 else 'entries'} of {feed_host} left out: "
                              f"{'its' if proj.dropped_rows == 1 else 'their'} title, link or id is missing, not readable or only markup")
         seen: set[str] = set()
+        several = len(feed_urls(src.params)[0]) > 1
         for row in proj.rows:
             at = row.get("published") or row.get("updated")
+            # "1", "2", "3" are only an entry's own within its feed: beside other feeds the id says which one. ``entry`` is the
+            # id without the feed, by which ingest finds an entry stored before, or listed by two of the feeds.
+            uid = plain = item_uid(src.name, row["id"])
+            own = not WORLDWIDE_ID.match(row["id"])
+            if own and several:
+                uid = item_uid(src.name, f"{fetched.plan.url}|{row['id']}")
             item = Item(
-                uid=item_uid(src.name, row["id"]), source=src.name, kind="news", title=row["title"], url=row["link"],
+                uid=uid, source=src.name, kind="news", title=row["title"], url=row["link"],
                 text=row.get("summary", ""), published_at=at, dates=[DateRef("posted", at)] if at else [],
-                attrs={"feed_host": feed_host, "updated_at": row.get("updated")}, legal_basis=src.legal_basis,
+                attrs={"feed_host": feed_host, "updated_at": row.get("updated")} | ({"entry": plain} if own else {}), legal_basis=src.legal_basis,
             )
             apply_taint(item, row)
             res.items.append(item)
