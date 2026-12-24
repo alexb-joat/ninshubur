@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- US drug labels and recalls: a source with `--adapter openfda` and a list of active ingredients reads the newest US label of each from openFDA and its newest 20 recalls. `ninshubur run` prints the label's own words on interactions, contraindications and the boxed warning, with the label's date, a link and openFDA's warning not to base medical decisions on it. Two ingredients stand side by side with the names marked; when neither label names the other it says "not mentioned in these labels", which doesn't mean that they go together. No model is given these texts. It is off until you add it, and has run on invented samples only so far.
+
 - Try on a page, and `ninshubur order try`, list what the page gives for each type of structured data on it: each path an order can read, on how many of the page's records it is, up to three of its values, and the field type that reads all of the values seen. On the Orders page, Add makes a field of it, so a "read from" path is picked instead of guessed. A person's name and contact details are not listed, also on an object the page does not type as a person, and nothing from the page is stored, as before.
 
 - An order's page, and `ninshubur order results`, say how many of its rows have a value in each field and why the others have none: the value was left out (with the reason and the change to the field that would keep it), or there is nothing where the order looks, or no "read from" is set. They also say how many records are not in the table because a required field was missing. The reasons come from the last read of each page. The CSV and JSON are the rows alone, as before.

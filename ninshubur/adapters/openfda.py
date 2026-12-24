@@ -286,7 +286,7 @@ class OpenFda:
             for r in sorted(recalls, key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]:
                 out += _recall_lines(r)
             if not recalls:
-                out.append(f"  recalls of products with {n}: none stored")
+                out.append(f"  recalls of products with {n}: none stored (openFDA found none, or was not asked, or they were dropped or are held)")
         for a, b in combinations(names, 2):
             out += ["", *_pair_lines(a, b, labels, always=len(names) == 2)]
         return out

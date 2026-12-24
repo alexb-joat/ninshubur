@@ -4,14 +4,18 @@
 from __future__ import annotations
 
 import json
+import shlex
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 from ninshubur.__main__ import main
+from ninshubur.adapters import openfda
 from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter, listing
 from ninshubur.config import SourceConfig
 from ninshubur.items import NO_MODEL_KINDS
+from ninshubur.schemas import get_schema
 from tests.conftest import NOW, SAMPLES, load_sample, trust, write_config, write_profiles
 
 BOTH = ["examplamine", "samplitol"]
@@ -237,7 +241,8 @@ def test_of_three_ingredients_only_the_pairs_that_name_each_other_stand_side_by_
 
 def test_no_stored_recall_is_said():
     src = _src(["examplamine"])
-    assert "recalls of products with examplamine: none stored" in _lines(src, _read("label", "examplamine", _label_body(), src))
+    out = _lines(src, _read("label", "examplamine", _label_body(), src))
+    assert "recalls of products with examplamine: none stored (openFDA found none, or was not asked, or" in out
 
 
 @pytest.mark.parametrize("day", ["20261399", "March 2026", None, 5])
@@ -246,3 +251,79 @@ def test_a_label_day_that_is_no_day_is_said_not_guessed(day):
     read = _read("label", "examplamine", _label_body(effective_time=day), src)
     assert read.items[0].attrs["label_date"] is None and read.items[0].published_at is None
     assert "label date not given" in _lines(src, read)
+
+
+# -- the docs say what the code does -------------------------------------------------------------------------------
+ROOT = SAMPLES.parents[1]
+
+
+def _doc(rel: str) -> str:
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def _guide() -> str:
+    """The part of docs/USAGE.md about this adapter, with its line breaks taken out."""
+    return " ".join(_doc("docs/USAGE.md").partition("### US drug labels and recalls")[2].partition("\n## ")[0].split())
+
+
+def _documented_command() -> list[str]:
+    text = _doc("docs/USAGE.md")
+    start = text.index("ninshubur sources add us-drug-labels")
+    return shlex.split(text[start:text.index("\nninshubur run\n", start)].replace("\\\n", " ").replace("<your name>", "alex"))[1:]
+
+
+def _online(monkeypatch, label: dict) -> None:
+    """The source's host as the plan's check found it: robots.txt answers 404, and ``label`` is the answer about labels."""
+    import ninshubur.__main__ as cli_mod
+    from tests.conftest import make_transport, public_resolver
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    monkeypatch.setattr("ninshubur.fetch.resolve_host", public_resolver)
+    routes = {("api.fda.gov", "/robots.txt"): {"status": 404}, ("api.fda.gov", "/drug/label.json"): label}
+    transport, real = make_transport(routes), cli_mod.App
+    monkeypatch.setattr(cli_mod, "App", lambda **kw: real(transport=transport, **kw))
+
+
+def test_the_documented_command_admits_the_source(home, capsys, monkeypatch):
+    write_config(home, {})
+    write_profiles(home)
+    _online(monkeypatch, {"body": load_sample("openfda/label_examplamine.json")})
+    assert main(_documented_command()) == 0
+    assert "admitted: us-drug-labels" in capsys.readouterr().out
+    saved = yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))["sources"]["us-drug-labels"]
+    assert saved["adapter"] == "openfda" and len(saved["params"]["ingredients"]) == 2 and saved["trust"]["schema"] == "fda_label.v1"
+
+
+def test_a_first_ingredient_openfda_does_not_know_is_refused_as_the_guide_says(home, capsys, monkeypatch):
+    write_config(home, {})
+    write_profiles(home)
+    _online(monkeypatch, {"status": 404, "body": {"error": {"code": "NOT_FOUND"}}})
+    assert main(_documented_command()) == 1
+    assert "test fetch status 404" in capsys.readouterr().out
+    assert "us-drug-labels" not in (home / "config.yaml").read_text(encoding="utf-8")
+    assert "tests only the label of the first ingredient" in _guide()
+
+
+def test_the_example_config_has_the_source_switched_off_and_right_once_uncommented():
+    text = _doc("config.example.yaml")
+    assert "us-drug-labels" not in yaml.safe_load(text)["sources"]
+    block = text[text.index("  # us-drug-labels:"):].partition("\n\n")[0]
+    got = yaml.safe_load("\n".join(line.replace("  # ", "", 1) for line in block.splitlines()))["us-drug-labels"]
+    a = get_adapter("openfda")
+    src = SourceConfig(name="us-drug-labels", adapter=got["adapter"], params=got["params"], trust=got["trust"])
+    assert a.plan_problems(src) == [] and len(a.plan(src, {}, NOW)) == 2 * len(got["params"]["ingredients"])
+    assert (got["trust"]["schema"], got["trust"]["expected_content_type"], got["trust"]["tier"]) == (
+        a.spec.schema, a.spec.expected_content_type, a.spec.default_tier)
+
+
+def test_the_guide_names_the_limits_the_code_has_and_openfdas_warning():
+    guide = _guide()
+    for part in (f"up to {openfda.MAX_INGREDIENTS} active ingredients", f"newest {openfda.RECALLS} recalls", WARNING,
+                 f"first {get_schema('fda_label.v1')['fields']['drug_interactions']['max']:,} characters", "not mentioned in these labels"):
+        assert part in guide, part
+    assert "`openfda`" in _doc("README.md")
+
+
+@pytest.mark.parametrize("word", ["TNFα", "μg"])
+def test_a_greek_letter_inside_a_word_flags_the_label_as_the_guide_says(word):
+    (item,) = _read("label", "examplamine", _label_body(drug_interactions=[f"Invented text with {word} in it."])).items
+    assert item.taint_severity == "high" and "TNFα" in _guide()
