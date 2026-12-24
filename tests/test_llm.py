@@ -679,3 +679,37 @@ def test_a_key_as_the_model_name_reaches_neither_the_log_nor_the_reply(home, whe
     except LLMError as e:
         seen = e.message
     assert KEY not in seen + (home / "logs" / "llm.jsonl").read_text() and "[key]" in seen
+
+
+@pytest.mark.parametrize("local", ["http://localhost:8787/v1", "http://[::1]:8787/v1", "http://LOCALHOST:8787/v1/"])
+def test_the_router_under_another_name_of_this_machine_is_not_local(home, local):
+    write_cfg(home, local={"base_url": local})
+    with pytest.raises(ConfigError, match="router's address"):
+        load_config(home, policy=Policy.load(home))
+
+
+@pytest.mark.parametrize("answer, code", [(httpx.Response(503), "http_503"), (httpx.Response(429), "http_429"),
+                                          (httpx.ConnectError("refused"), "transport")])
+def test_nothing_is_sent_while_the_local_server_has_not_said_what_it_is(home, answer, code):
+    """A router that is still starting can't list its models yet; a moment later it would take the texts."""
+    write_cfg(home)
+
+    class Starting(Server):
+        owner: str | None = None
+
+        async def __call__(self, request):
+            if request.url.path.endswith("/models") and self.owner is None:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return await super().__call__(request)
+
+    server = Starting(embed_ok(1))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(client.embed(["invented person data"]))
+    assert e.value.code == code and server.requests == []
+    server.owner = server.models_owner = "trioditis"  # it is up now: asked again, not remembered as fine
+    with pytest.raises(Refused):
+        run(client.embed(["invented person data"]))
+    assert server.requests == []

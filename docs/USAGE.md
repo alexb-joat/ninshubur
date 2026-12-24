@@ -487,6 +487,11 @@ What happens for each company:
 A company whose evidence, question and model are unchanged since its last good answer is not asked
 again; `--again` asks anyway. `--limit N` asks only the first N.
 
+**Local means local.** `llm.local.base_url` must not be the router's address, also not under another name of this
+machine (`localhost`, `127.0.0.1`, `::1`). Before the first call Ninshubur asks the local server's `/models`, and
+refuses a server that says it is Trioditis. While that list can't be had (no connection, a timeout, 429 or a server
+error), nothing is sent.
+
 **Cost.** The local model is the default and costs nothing. A remote slot (`--slot router` or
 `cloud`) runs only with `--max-usd`. Near the cap it asks fewer companies side by side, and it stops when the
 worst case of a single one could pass the cap; what was answered is kept and the next run asks the rest. The daily caps under `llm.caps` apply as well. The only

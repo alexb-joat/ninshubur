@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -269,6 +270,21 @@ def amount(value: Any) -> float | None:
     return n if math.isfinite(n) and n >= 0 else None
 
 
+def same_address(a: str, b: str) -> bool:
+    """True when two model URLs name one server: ``localhost``, ``127.0.0.1`` and ``::1`` are all this machine."""
+    def parts(url: str) -> tuple:
+        u = urlsplit(url.strip().rstrip("/"))
+        host = (u.hostname or "").lower()
+        host = "127.0.0.1" if host in ("localhost", "::1") else host
+        try:
+            port = u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+        except ValueError:
+            return (url,)
+        return u.scheme.lower(), host, port, u.path
+
+    return parts(a) == parts(b)
+
+
 def _validate_llm(cfg: Config) -> None:
     local = cfg.get("llm", "local", "base_url")
     if check_url(str(local), allow_http_local=True) is not None or host_of(str(local)) not in ("127.0.0.1", "localhost", "::1"):
@@ -280,7 +296,7 @@ def _validate_llm(cfg: Config) -> None:
     if cfg.get("llm", "router", "enabled"):
         if check_url(router, allow_http_local=True) is not None:
             raise ConfigError(f"llm.router.base_url must be https, or http on this machine, got {router!r}")
-        if router.rstrip("/") == str(local).rstrip("/"):
+        if same_address(router, str(local)):
             # Same address: the "local" slot would be the router, and person data could reach a cloud model.
             raise ConfigError("llm.local.base_url must not be the router's address (llm.router.base_url)")
         models = cfg.get("llm", "router", "models", default={}) or {}

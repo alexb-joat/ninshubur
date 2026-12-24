@@ -6,7 +6,8 @@ Two slots, and the difference matters for person data:
 
 * ``local``: a model on this machine. The only slot that counts as local, so the only one that may see person data.
   On first use the client asks its ``/models`` list and refuses the slot if the answer comes from a router
-  (``owned_by: trioditis``): a router on 127.0.0.1 may still forward to a cloud model.
+  (``owned_by: trioditis``): a router on 127.0.0.1 may still forward to a cloud model. While ``/models`` gets no
+  answer, nothing is sent.
 * ``router``: an OpenAI-compatible gateway such as Trioditis. Always counts as remote, even on 127.0.0.1.
   (The older ``cloud`` slot is remote too.)
 
@@ -38,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from .config import amount
+from .config import amount, same_address
 from .db import ledger_add, ledger_estimated, ledger_sum, write_lock
 from .logs import JsonlLog
 
@@ -377,18 +378,34 @@ class LLMClient:
             await self._freed.wait()
 
     async def verify_local(self) -> None:
-        """Refuse a 'local' endpoint that is really a router. Checked once per client."""
+        """Refuse a 'local' endpoint that is really a router. Checked once per client, and only an answer counts: while
+        ``/models`` gets none (no connection, a timeout, 429 or a server error) nothing is sent, because a router that is
+        still starting can't be told from a local model and would take the texts a moment later."""
         if self._local_checked:
             return
         slot = slot_from_config(self.cfg, "local")
         router_url = str(self.cfg.get("llm", "router", "base_url", default="") or "").rstrip("/")
-        if router_url and router_url == slot.base_url:
+        if router_url and same_address(router_url, slot.base_url):
             raise Refused("local_is_router", "llm.local.base_url is the router's address")
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                resp = await self._client.get(f"{slot.base_url}/models", timeout=10.0)
+            except httpx.TransportError as e:
+                code = "timeout" if isinstance(e, httpx.TimeoutException) else "transport"
+            except httpx.HTTPError:
+                code = "transport"
+            else:
+                if resp.status_code != 429 and resp.status_code < 500:
+                    break
+                code = f"http_{resp.status_code}"
+            await self._backoff(attempt)
+        else:
+            self._log(slot, None, None, attempts=MAX_TRIES, error=code)
+            raise LLMError(code, "llm.local's /models got no answer, so it is not known to be no router; nothing was sent")
         try:
-            resp = await self._client.get(f"{slot.base_url}/models", timeout=10.0)
             owners = {str(m.get("owned_by", "")).lower() for m in resp.json().get("data", [])} if resp.status_code == 200 else set()
-        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
-            owners = set()  # an unreachable local model fails later, on the real call
+        except (ValueError, AttributeError, TypeError):
+            owners = set()  # it answered, only not with a list
         if "trioditis" in owners:
             raise Refused("local_is_router", "llm.local answers as a Trioditis router; person data must not go there")
         self._local_checked = True
