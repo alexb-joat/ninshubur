@@ -824,3 +824,43 @@ def test_label_sheets_draw_in_key_order_whatever_the_switch(home):
 
     from ninshubur import __main__ as M
     assert "order_subjects" not in inspect.getsource(M.qualify_subjects)
+
+
+@pytest.mark.parametrize("key, sent, reason", [
+    ("sk-invented-0123456789", "sk\\u002dinvented-0123456789", "It sells to [key]."),  # written with a JSON escape
+    ("sk-invented-0123456789", "sk-invented-0123456789", "It sells to [key]."),
+    ("evidence", "firms", "It sells to firms."),  # a stand-in key that is also a field name of the answer
+])
+def test_the_key_is_taken_out_of_the_reason_and_nothing_else(home, key, sent, reason):
+    write_cfg(home)
+    raw = '{"label": "yes", "evidence": [1], "reason": "It sells to KEY."}'.replace("KEY", sent)
+    client, conn, clock = make(home, Server(reply(raw=raw)), env={"NINSHUBUR_ROUTER_KEY": key})
+
+    async def go():
+        try:
+            p = Q.plan(conn, client.cfg, PROFILE, [subject("company:a")], slot_name="router", model="haiku")
+            return await Q.run(conn, client, PROFILE, p, max_usd=1.0, now=clock.now)
+        finally:
+            await client.aclose()
+
+    rep = asyncio.run(go())
+    assert (rep.answered, rep.results[0]["reason"], rep.results[0]["attempts"]) == (1, reason, 1)
+    assert one(conn, "SELECT reason FROM qualifications")["reason"] == reason
+
+
+def test_the_run_row_counts_the_calls_that_are_out(home):
+    """What a run killed now would leave: the same sum as the ledger, also when the last answer came before these calls went out."""
+    write_cfg(home, router={"concurrency": 2})
+    conn = connect(home)
+    seen = []
+
+    async def look(request):
+        await asyncio.sleep(0.01)
+        row = one(conn, "SELECT usd, usd_estimated FROM llm_runs")
+        seen.append((row["usd"], row["usd_estimated"], *conn.execute(
+            "SELECT SUM(amount), SUM(amount*estimated) FROM budget_ledger WHERE kind='llm_usd'").fetchone()))
+        await asyncio.sleep(0.01)
+        return reply(tin=1000, tout=200)
+
+    run_once(home, Server(look), [subject(f"company:c{i}") for i in range(6)])
+    assert len(seen) == 6 and all(s[0] == pytest.approx(s[2]) and s[1] == pytest.approx(s[3]) and s[1] > 0 for s in seen)

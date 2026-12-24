@@ -102,6 +102,7 @@ class Spend:
     tokens_out: int = 0
     held: float = 0.0           # estimates of tries that are out now
     sent: int = 0               # tries that went out
+    on_out: Callable[[], None] | None = None  # called when a try is about to go out, its estimate already held
     cap: float | None = None    # no try starts that could take usd past this
     parent: Spend | None = None
 
@@ -119,6 +120,8 @@ class Spend:
         s: Spend | None = self
         while s is not None:
             s.sent += 1
+            if s.on_out:
+                s.on_out()
             s = s.parent
 
     def check(self, estimate: float) -> None:
@@ -423,6 +426,12 @@ class LLMClient:
     def _key(self, slot: Slot) -> str | None:
         return (self.env.get(slot.api_key_env) or None) if slot.api_key_env else None
 
+    def without_key(self, slot: Slot, text: str) -> str:
+        """Words out of an answer, to show or store. ``Reply.text`` is as the server sent it, because a key replaced there
+        could change the answer's own field names. A key under 8 characters is a stand-in like "none": an ordinary word."""
+        key = self._key(slot)
+        return _without_key(text, key) if key and len(key) >= 8 else text
+
     async def embed(self, texts: list[str], *, ref: str | None = None) -> list[list[float]]:
         """One vector per text, in the texts' order, from ``llm.local.embed_model``. Local only, so any text may go."""
         local = slot_from_config(self.cfg, "local")
@@ -460,8 +469,8 @@ class LLMClient:
                 self._log(slot, ref, session_id, attempts=attempt - 1, error=last.code, stopped_by=e.code, **_cost(call))
                 raise LLMError(last.code, f"the last try failed with {last.code} ({last.message}), and there is no room for another: "
                                f"{e.message}", fatal=True, status=last.status) from e
-            call.went_out()
             try:
+                call.went_out()
                 resp = await self._client.post(url, json=body, headers=headers, timeout=slot.timeout_s)
             except httpx.TransportError as e:
                 last = LLMError("timeout" if isinstance(e, httpx.TimeoutException) else "transport", type(e).__name__)
@@ -561,8 +570,6 @@ class LLMClient:
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response", **_cost(call))
             raise LLMError("bad_response", f"not an OpenAI chat completion ({type(e).__name__})") from e
         key = self._key(slot)
-        if len(key or "") >= 8:  # a shorter one is a stand-in like "none", and an ordinary word in an answer
-            text = _without_key(text, key)
         header_model = _other_model(slot, resp)
         if header_model is not None:
             header_model = _without_key(header_model, key)

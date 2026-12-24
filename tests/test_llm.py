@@ -667,11 +667,11 @@ def test_a_server_that_repeats_the_key_does_not_get_it_shown(home, status, befor
     assert KEY not in (home / "logs" / "llm.jsonl").read_text()
 
 
-@pytest.mark.parametrize("where", ["header", "body", "text"])
-def test_a_key_in_an_answer_reaches_neither_the_log_nor_the_reply(home, where):
+@pytest.mark.parametrize("where", ["header", "body"])
+def test_a_key_as_the_model_name_reaches_neither_the_log_nor_the_reply(home, where):
     write_cfg(home)
     body = {"model": KEY if where == "body" else "haiku", "usage": {"prompt_tokens": 100, "completion_tokens": 20},
-            "choices": [{"message": {"content": f"it is {KEY}" if where == "text" else "fine"}}]}
+            "choices": [{"message": {"content": "fine"}}]}
     server = Server(httpx.Response(200, json=body, headers={"X-Trioditis-Model": KEY} if where == "header" else {}))
     client, _, _ = make(home, server, env={"NINSHUBUR_ROUTER_KEY": KEY})
     try:
