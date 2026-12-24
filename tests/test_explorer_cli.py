@@ -128,7 +128,7 @@ def test_stop_resume_and_status_round_trip(cli, home):
     from ninshubur.logs import read_jsonl
     cli("explore", "offer", "https://ex.org/a")
     code, out = cli("explore", "status")
-    assert code == 0 and "running (no STOP file)" in out and "candidate 1" in out and "in the last 24 h" in out
+    assert code == 0 and "not stopped (no STOP file)" in out and "candidate 1" in out and "in the last 24 h" in out
     code, out = cli("explore", "stop", "--reason", "odd traffic")
     assert code == 0 and "stopped: odd traffic" in out and "systemctl --user stop" in out
     code, out = cli("explore", "stop", "--reason", "second")

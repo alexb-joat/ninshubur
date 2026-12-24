@@ -47,23 +47,25 @@ pipx run ninshubur demo   # Ctrl+C stops it and removes the folder
 ```console
 $ ninshubur status
 sources: ok 5
-  confs-2026           confs_tech   T1 rep 0.79 ok                   next 2026-11-26 14:06 review 2027-02-09
-  event-sites          event_sites  T2 rep 0.53 ok                   next 2026-11-26 17:47 review 2027-01-12
-  hn-freelancer        hn           T2 rep 0.52 ok                   next 2026-11-25 18:21 review 2027-01-10
-  provider-docs-anthropic provider_docs T0 rep 0.90 ok                   next 2026-11-27 16:21 review 2027-01-12
-  provider-docs-openai provider_docs T0 rep 0.90 ok                   next 2026-11-27 15:09 review 2027-01-12
+  confs-2026           confs_tech   T1 rep 0.79 ok                   next 2026-12-24 13:31 review 2027-02-09
+  event-sites          event_sites  T2 rep 0.53 ok                   next 2026-12-24 12:10 review 2027-01-12
+  hn-freelancer        hn           T2 rep 0.52 ok                   next 2026-12-23 16:15 review 2027-01-10
+  provider-docs-anthropic provider_docs T0 rep 0.90 ok                   next 2026-12-25 14:10 review 2027-01-12
+  provider-docs-openai provider_docs T0 rep 0.90 ok                   next 2026-12-25 15:18 review 2027-01-12
+not admitted (no current admission record, not fetched): confs-2026, event-sites, hn-freelancer, provider-docs-anthropic, provider-docs-openai; run `ninshubur sources test --all`
 items held 0, tainted 0; quarantine rows (7 d) 0; new candidates 9
 suggestions: new 3
+retention: last sweep 2026-12-23 14:11 (nothing to remove); forgotten list: 0 person, 0 company mark(s)
 
 $ ninshubur suggest --top 1
-#3 [conference_prospecting] Prospect Remote Growth Summit (Online, 2026-12-01): 7 paying companies, 11 speakers  (T2 unverified)
+#1 [conference_prospecting] Follow up PyCon Portugal (Lisbon, held 2026-11-12): 7 paying companies, 11 speakers  (T2 unverified)
     value 75 USD  cost 23 USD  roi 2.3  confidence 0.50  profile agency-internal
-    due 2026-11-26 (best: 2026-11-25 to 2026-11-25, Europe/Lisbon)  expires 2026-12-02
-    - Remote Growth Summit starts 2026-12-01 in Online; 7 companies paid for presence, 11 speakers listed
+    due - (best: 2026-12-23 to 2027-01-13, Europe/Lisbon)  expires 2027-02-06
+    - PyCon Portugal was held 2026-11-12 in Lisbon; 7 companies paid for presence, 11 speakers listed
     - profile match: 0 target companies, 1 speakers with target titles; geo/topic factor 0.50
 ```
 
-<sub>Captured 2026-11-25 from the replay of `tests/samples` (`ninshubur run --replay tests/samples` in a temporary home), not from live data. Rebuild it with `python scripts/readme_sample.py --update`.</sub>
+<sub>Captured 2026-12-23 from the replay of `tests/samples` (`ninshubur run --replay tests/samples` in a temporary home), not from live data. Rebuild it with `python scripts/readme_sample.py --update`.</sub>
 <!-- /gen -->
 
 ## Three rules
@@ -87,25 +89,29 @@ profile's own question about each company and keeps only answers that cite evide
 
 ## Quick start
 
-`pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository, and `score` and `bench` need a release after 0.3.1 or the clone:
+`pipx install ninshubur` (or `pip install ninshubur`) installs the command from PyPI. A real installation starts from a clone, because the example config files below live in the repository, and `bench` runs only from the clone:
 
 ```bash
-python -m venv .venv && . .venv/bin/activate
+git clone https://github.com/alexb-joat/ninshubur.git && cd ninshubur
+python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
 mkdir -p ~/.ninshubur
 cp config.example.yaml ~/.ninshubur/config.yaml
 cp profiles.example.yaml ~/.ninshubur/profiles.yaml
 ninshubur check                     # policy, config, schemas, review dates
-ninshubur sources test confs-2026   # admission checklist H1-H8 against the live source
-ninshubur run                       # fetch due sources, rebuild suggestions
+ninshubur sources test --all        # admission checklist H1-H8 against each live source; only an admitted one is fetched
+ninshubur run                       # fetch due sources, rebuild suggestions; the first run can take minutes
 ninshubur suggest --plan 45m        # best set for 45 minutes of human time
-ninshubur show 3 && ninshubur accept 3
+ninshubur show ID && ninshubur accept ID   # ID: the number after # in that list
 ninshubur status                    # health, held, quarantined, candidates
 ninshubur score --days 12          # pages, days worked, requests lost by cause with intervals, URLs waiting
 ninshubur score --losses            # causes of loss ranked by what they cost
 ninshubur bench                     # real orders on a hand-written offline web, scored with n (docs/bench.md)
 ninshubur serve                     # its own page at http://127.0.0.1:8790/ (this machine only)
 ```
+
+The first `sources test --all` refuses `event-sites` and exits 1: that source reads the sites of events another source has stored,
+and there are none yet. Run `ninshubur sources test event-sites` after the first `run`, and the next `run` reads it too.
 
 **Try the CLI offline** from a clone, after `pip install -e .`, in a temporary data folder:
 
@@ -114,6 +120,8 @@ export NINSHUBUR_HOME=$(mktemp -d) NINSHUBUR_CONFIG=config.example.yaml NINSHUBU
 ninshubur run --replay tests/samples   # the real pipeline on the shipped samples, no network
 ninshubur suggest --top 3              # ranked suggestions with value, cost and evidence
 ```
+
+The two `provider-docs` lines of that run count errors: a replay has no pages for those two sources, so nothing is read for them.
 
 ## The page
 
@@ -128,11 +136,13 @@ New in 0.3.0. `ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (t
 
 Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c). One command does keep pages: `ninshubur gold build` saves the pages of an evaluation set you ask for, only under `gold/` in your data folder, readable by your user only, for at most 90 days, and `ninshubur forget NAME` deletes the ones that show the name (docs/USAGE.md, section 8g).
 
-The page has four tabs, Overview · Crawler · Prompts · Results, picked at the top or by the address (`#crawler`, `#prompts`, `#results`):
+The page has six tabs, Overview · Crawler · Prompts · Results · Orders · Performance, picked at the top or by the address (`#overview`, `#crawler`, `#prompts`, `#results`, `#orders`, `#performance`):
 
 - **Crawler**: the page text as the crawler saw it beside the steps of the fetch, each step timed; Look now previews a look and starts it only when you confirm (pictured above).
 - **Prompts**: edit a profile's qualify question with a live diff, try the edit on five companies you already decided with the local model before saving it (nothing is saved in the database), then apply it with a backup and undo.
 - **Results**: every company once, with why it was suggested, its latest qualify answer and its evidence; accept or dismiss after a preview; and a 30-day scorecard for each source, every number with its count and window and every share with a 95% interval (docs/USAGE.md, section 8d).
+- **Orders**: what you asked the explorer to collect, one row per order; the same orders as `ninshubur order` on the command line.
+- **Performance**: the daily table and the ranked causes of loss from `ninshubur score` (docs/USAGE.md, section 8f).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/prompts-dark.png">
@@ -266,7 +276,6 @@ whole host is off limits until it can be read, and Ninshubur asks again after te
   written terms invite programs to use that path, and the person running Ninshubur has read them and recorded the path
   and the terms URL for a source; it then holds only on the fixed hosts its adapter names. A group that names
   `Ninshubur` always stands, with or without a version after the name, so the block above ends it (G3).
-- A page answering 401, 403, 404 or 410: the source waits longer before each new try, and after five such answers in
 - A page answering 401, 403, 404 or 410: that address waits longer before each new try, and after five such answers
   in a row it is not asked again until its operator clears it by hand (G43). A link found inside a page that answers
   so is counted against the whole source, which stops after five runs in a row.

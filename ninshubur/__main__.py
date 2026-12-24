@@ -59,6 +59,8 @@ from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
 from .termsafe import guarded_output
 
+REPO_FILES = "https://github.com/alexb-joat/ninshubur/blob/main"  # the example files: a pip install does not have them
+
 
 class App:
     """Everything a command needs, built once. Fails closed on policy, config or schema errors."""
@@ -292,7 +294,7 @@ def cmd_check(args, app: App) -> int:
         try:
             spec = get_adapter(src.adapter).spec
         except KeyError as e:
-            print(f"  source {src.name}: {e}")
+            print(f"  source {src.name}: {e.args[0]}")
             bad += 1
             continue
         due = src.review_due_at()
@@ -393,7 +395,7 @@ def cmd_run(args, app: App) -> int:
     try:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
     except KeyError as e:
-        print(e, file=sys.stderr)
+        print(e.args[0], file=sys.stderr)  # a KeyError prints its message in quotes
         return 2
     except CrawlBusy as e:
         who = e.holder() or "a process"
@@ -401,7 +403,7 @@ def cmd_run(args, app: App) -> int:
               file=sys.stderr)
         return 2
     if not reports:
-        print("nothing due (use --force to run anyway)")
+        print("nothing due (use --force to run anyway)" if app.cfg.sources else _no_sources(app))
     for r in reports:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
@@ -468,11 +470,56 @@ def _print_suggestion(app: App, s: dict, full: bool = False) -> None:
             print("    full list: ninshubur export prospects --event " + s["entity_keys"][0][6:])
 
 
-def _minutes(s: str) -> int:
-    s = s.strip().lower()
-    if s.endswith("h"):
-        return int(float(s[:-1]) * 60)
-    return int(s.rstrip("m"))
+def _minutes(text: str) -> int:
+    """``45m``, ``45``, ``2h`` or ``1.5h`` as whole minutes (an argparse type)."""
+    s = text.strip().lower()
+    try:
+        minutes = int(float(s[:-1]) * 60) if s.endswith("h") else int(s.removesuffix("m"))
+    except (ValueError, OverflowError):  # not a number, or an infinite one
+        minutes = 0
+    if minutes < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a length of time; write minutes (45m) or hours (2h, 1.5h)")
+    return minutes
+
+
+def _one_or_more(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of 1 or more")
+    return n
+
+
+def _no_sources(app: App) -> str:
+    return (f"no sources configured: list them under `sources:` in {app.home / 'config.yaml'} (examples: {REPO_FILES}/config.example.yaml) "
+            "or add one with `ninshubur sources add`")
+
+
+def _why_no_suggestions(args, app: App) -> str:
+    """One line for an empty ``suggest``: the reason that holds, and the next step where there is one."""
+    word = "held" if args.held else "new"
+    status = (word,)
+    if args.plan and (left := app.suggester.list(status=status, profile=args.profile, kind=args.kind, top=1000, explore=False)):
+        shortest = min(float(s["cost_parts"].get("human_minutes", 0)) for s in left)
+        return f"no suggestion fits in {args.plan} min; the shortest takes {shortest:.0f} min"
+    counts = {r["status"]: r["n"] for r in rows(app.conn, "SELECT status, COUNT(*) AS n FROM suggestions GROUP BY status ORDER BY status")}
+    filters = " and ".join(f"{name} {value}" for name, value in (("profile", args.profile), ("kind", args.kind)) if value)
+    if filters and counts.get(word):
+        return f"no {word} suggestions of {filters}; {counts[word]} {word} without that filter"
+    if args.held:
+        return "no suggestions held"
+    if counts:
+        return "no new suggestions; the others are: " + ", ".join(f"{k} {n}" for k, n in counts.items())
+    if not app.cfg.sources:
+        return "no suggestions yet; " + _no_sources(app)
+    if waiting := [n for n, c in app.cfg.sources.items() if c.enabled and admission.current(app.conn, c) is None]:
+        return (f"no suggestions yet; not admitted, so not fetched: {', '.join(waiting)}. Run `ninshubur sources test --all`, "
+                "then `ninshubur run`")
+    if one(app.conn, "SELECT 1 FROM sources WHERE last_run_at IS NOT NULL LIMIT 1") is None:
+        return "no suggestions yet; run `ninshubur run` first"
+    return "no suggestions: nothing fetched so far matches a profile; `ninshubur profiles check` says what each profile can feed"
 
 
 def cmd_suggest(args, app: App) -> int:
@@ -490,18 +537,21 @@ def cmd_suggest(args, app: App) -> int:
         return 0
     status = ("held",) if args.held else ("new",)
     kw = {"status": status, "profile": args.profile, "kind": args.kind}
-    items = app.suggester.plan(_minutes(args.plan), **kw) if args.plan else app.suggester.list(top=args.top, **kw)
+    items = app.suggester.plan(args.plan, **kw) if args.plan else app.suggester.list(top=args.top, **kw)
+    if not items and args.profile and args.profile not in app.profiles:  # one that left profiles.yaml still lists what it has
+        print(f"unknown profile {args.profile!r}; known: {', '.join(app.profiles) or 'none'}", file=sys.stderr)
+        return 2
     if not args.plan and not args.held and (why := app.suggester.exploration()[1]):
         print(f"warning: {why}", file=sys.stderr)
     if args.json:
         print(json.dumps(items, indent=2, default=str))
         return 0
     if not items:
-        print("no suggestions" + (" held" if args.held else "") + "; run `ninshubur run` first")
+        print(_why_no_suggestions(args, app))
         return 0
     if args.plan:
         mins = sum(i["cost_parts"].get("human_minutes", 0) for i in items)
-        print(f"plan for {_minutes(args.plan)} min: {len(items)} suggestion(s), {mins:.0f} min, "
+        print(f"plan for {args.plan} min: {len(items)} suggestion(s), {mins:.0f} min, "
               f"{sum(i['est_value'] for i in items):.0f} USD expected value")
     for s in items:
         _print_suggestion(app, s)
@@ -763,6 +813,8 @@ def cmd_budget(args, app: App) -> int:
 # --- sources ---------------------------------------------------------------------------------
 def cmd_sources_list(args, app: App) -> int:
     app.scheduler.sync_sources()
+    if not app.cfg.sources:
+        print(_no_sources(app))
     for src in app.cfg.sources.values():
         row = app.ingestor.source(src.name) or {}
         print(f"{src.name:<20} {src.adapter:<12} T{src.tier} rep {row.get('reputation', 0):.2f} "
@@ -951,7 +1003,7 @@ def cmd_sources_add(args, app: App) -> int:
     try:
         spec = get_adapter(args.adapter).spec
     except KeyError as e:
-        print(e, file=sys.stderr)
+        print(e.args[0], file=sys.stderr)
         return 2
     tier = int(args.tier)
     trust = {"tier": tier, "owner": args.owner, "owner_url": args.owner_url, "terms_url": args.terms_url, "licence": args.licence,
@@ -1066,7 +1118,7 @@ def cmd_sources_toggle(args, app: App) -> int:
 
 def cmd_profiles(args, app: App) -> int:
     if not app.profiles:
-        print("no profiles (create profiles.yaml in the data dir; see profiles.example.yaml)")
+        print(f"no profiles: create {app.home / 'profiles.yaml'} (an example to start from: {REPO_FILES}/profiles.example.yaml)")
         return 1
     for p in app.profiles.values():
         print(f"{p.name}: {len(p.keywords)} keywords, {len(p.pains)} pains, cities {', '.join(p.cities) or '-'}, "
@@ -1200,7 +1252,7 @@ def cmd_qualify(args, app: App) -> int:
         print(f"unknown profile {args.profile!r}; known: {', '.join(app.profiles) or 'none'}", file=sys.stderr)
         return 2
     if profile.qualify is None:
-        print(f"profile {profile.name} has no qualify: block; add one with a question (see profiles.example.yaml)", file=sys.stderr)
+        print(f"profile {profile.name} has no qualify: block; add one with a question (an example: {REPO_FILES}/profiles.example.yaml)", file=sys.stderr)
         return 2
     if args.show:
         if args.rank:
@@ -1581,9 +1633,9 @@ def build_parser() -> argparse.ArgumentParser:
     sg = sub.add_parser("suggest", help="ranked suggestions")
     sg.add_argument("--profile")
     sg.add_argument("--kind")
-    sg.add_argument("--top", type=int, default=TOP, help=f"how many to list (default {TOP}); exploration_share of them, rounded down, "
+    sg.add_argument("--top", type=_one_or_more, default=TOP, help=f"how many to list (default {TOP}); exploration_share of them, rounded down, "
                                                          "come from below the cut and are marked exploring")
-    sg.add_argument("--plan", metavar="MINUTES", help="e.g. 45m or 2h: best set within that time")
+    sg.add_argument("--plan", type=_minutes, metavar="MINUTES", help="e.g. 45m or 2h: best set within that time")
     sg.add_argument("--held", action="store_true", help="show held suggestions instead")
     sg.add_argument("--json", action="store_true")
     sg.add_argument("--regroup-dry-run", action="store_true",
