@@ -765,6 +765,10 @@ small data file that says where each of the order's fields sits on one site's pa
 `tests/samples/bench/recipes/`. A recipe holds no page text and names no URL; it runs only inside the parser sandbox, and only
 when the page's structured data found nothing (rows G68 to G74 of [guardrails.md](guardrails.md)).
 
+A list page often says a thing once for all its rows, in the heading over the list or in the page's title. A field with
+`from: above` reads it for each row, from the page being read: `kind: {from: above, path: [{tag: h2}]}` takes the nearest `h2`
+before the row, and stays empty when that heading is hidden, empty or belongs to another section.
+
 Check a recipe on a page you saved, then store it:
 
 ```

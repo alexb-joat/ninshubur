@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A recipe's field can be read from above the record: the heading over a list, or the page's own title (`from: above`). Each row gets the nearest one before it, read from the page every time; when that heading is gone, hidden or belongs to another section, the field stays empty in most page layouts, and [the recipe format](docs/design/recipes/SPEC.md) names the one where a list falls under the heading before it. Recipes without it read as before.
+
 - Try on a page, and `ninshubur order try`, list what the page gives for each type of structured data on it: each path an order can read, on how many of the page's records it is, up to three of its values, and the field type that reads all of the values seen. On the Orders page, Add makes a field of it, so a "read from" path is picked instead of guessed. A person's name and contact details are not listed, also on an object the page does not type as a person, and nothing from the page is stored, as before.
 
 - An order's page, and `ninshubur order results`, say how many of its rows have a value in each field and why the others have none: the value was left out (with the reason and the change to the field that would keep it), or there is nothing where the order looks, or no "read from" is set. They also say how many records are not in the table because a required field was missing. The reasons come from the last read of each page. The CSV and JSON are the rows alone, as before.
