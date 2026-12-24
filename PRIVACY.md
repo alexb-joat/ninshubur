@@ -19,12 +19,15 @@ lawful reading is the only reading the code can take.
   signed off by the operator (Alex, 2026-10-14).
 - **Retention.** Every person record carries `retention_until = fetched_at + 12 months`; a new
   sighting moves the date. A sweep runs once an hour under `ninshubur run --daemon`, and at any
-  `ninshubur run` when an hour has passed since the last one. After the computer was off, or its clock
-  jumped, the daemon's sweep first waits until the clock has run steadily for one hour (three hours
-  after more than 4 days), so that one wrong reading deletes nothing. It deletes person records past their
-  date with their page links, replaces their names in suggestion, feedback and qualify texts with
-  `[removed]`, and deletes snapshots older than 30 days (the newest of each source stays) and
-  quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
+  `ninshubur run` when an hour has passed since the last one. The daemon judges the dates by the last time
+  it is sure of, so that one wrong reading of the clock deletes nothing. After more than an hour off, it is
+  sure of the new time once it has run for one hour without a break (three hours after more than 4 days off).
+  A computer that is only ever on for less than that adds its running time up, and deletes late: at most by the
+  time it takes to run twice that long. On for 30 minutes once a week, that was up to 11 weeks in a
+  simulation; on for 5 minutes a day, 25 days. `ninshubur run` by hand does not wait for that.
+  The sweep deletes person records past their date with their page links, replaces their names in
+  suggestion, feedback and qualify texts with `[removed]`, and deletes snapshots older than
+  30 days (the newest of each source stays) and quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
 - **Erasure.** `ninshubur forget person "<name>"` and `ninshubur forget company "<name or domain>"`
   show what they would remove, ask, and then delete it: the record and its page links; for a
   company also its stored postings, signals, aliases and qualify answers, and its own suggestions
@@ -89,7 +92,8 @@ lawful reading is the only reading the code can take.
   (professional context only, no sensitive data, 12-month retention, erasure on request via `forget`,
   no automated decisions, no profiling beyond title/company matching), transparency (identifying
   User-Agent with a contact address on every request; robots.txt honoured).
-- **Retention and erasure:** `retention_until = fetched_at + 12 months`, enforced by the hourly sweep;
+- **Retention and erasure:** `retention_until = fetched_at + 12 months`, enforced by the sweep, which can come
+  late on a computer that is seldom on (see Retention above);
   `ninshubur forget person "<name>"` removes the person and every link and keeps the name from being
   stored again; the erasure is logged with a hash and counts (see Person data above).
 - **Volume:** at most 20 events a day; per event the homepage and at most four pages it links to; one request per second per host.
