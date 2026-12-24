@@ -7,6 +7,9 @@ import random
 
 import pytest
 
+from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+from ninshubur.config import SourceConfig
+from ninshubur.items import item_uid
 from ninshubur.schemas import SCHEMAS, get_schema, parse_when, project
 
 NOW = 1_798_000_000.0
@@ -52,3 +55,26 @@ def test_an_address_with_half_a_character_is_not_an_address(url):
 def test_a_required_text_that_comes_out_empty_counts_as_missing(title):
     proj = jobs(title=title)
     assert proj.rows == [] and proj.dropped_rows == 1
+
+
+def feed_items(items: str):
+    plan = FetchPlan(url="https://blog.example.com/feed.xml", key="feed:x", max_bytes=1_000_000)
+    body = f"<rss><channel>{items}</channel></rss>".encode()
+    src = SourceConfig(name="feed", adapter="feed", params={})
+    return get_adapter("feed").parse(src, Fetched(plan=plan, status=200, body=body), NOW).items
+
+
+@pytest.mark.parametrize("guids", [
+    ("&lt;1@blog.example.com&gt;", "&lt;2@blog.example.com&gt;"),     # markup-shaped: sanitising left nothing
+    ("post &lt;1&gt;", "post &lt;2&gt;"),                               # part of it left, the same for both
+    ("https://blog.example.com/" + "a" * 300 + "1", "https://blog.example.com/" + "a" * 300 + "2"),  # alike past the cap
+])
+def test_two_entries_with_different_guids_stay_two_records(guids):
+    items = feed_items("".join(f"<item><title>t{i}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
+                               for i, g in enumerate(guids)))
+    assert len(items) == 2 and len({i.uid for i in items}) == 2
+
+
+def test_an_ordinary_guid_keeps_the_id_it_always_had():
+    (item,) = feed_items("<item><title>t</title><guid>tag:blog.example.com,2026:1</guid><link>https://blog.example.com/1</link></item>")
+    assert item.uid == item_uid("feed", "tag:blog.example.com,2026:1")
