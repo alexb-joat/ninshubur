@@ -1,0 +1,42 @@
+{
+ "meta": {
+  "disclaimer": "Do not rely on openFDA to make decisions regarding medical care.",
+  "license": "https://open.fda.gov/license/",
+  "last_updated": "2026-10-10",
+  "results": {
+   "skip": 0,
+   "limit": 20,
+   "total": 2
+  }
+ },
+ "results": [
+  {
+   "recall_number": "D-0002-2026",
+   "event_id": "90001",
+   "report_date": "20260902",
+   "recall_initiation_date": "20260902",
+   "classification": "Class II",
+   "status": "Ongoing",
+   "product_description": "Examplamine tablets, 10 mg, 30-count bottle (invented)",
+   "reason_for_recall": "Invented sample reason: failed dissolution test.",
+   "recalling_firm": "Invented Labs",
+   "city": "Sampletown",
+   "product_type": "Drugs",
+   "openfda": {}
+  },
+  {
+   "recall_number": "D-0001-2025",
+   "event_id": "90001",
+   "report_date": "20250505",
+   "recall_initiation_date": "20250505",
+   "classification": "Class III",
+   "status": "Ongoing",
+   "product_description": "Examplamine and samplitol capsules (invented)",
+   "reason_for_recall": "Invented sample reason: wrong carton text.",
+   "recalling_firm": "Invented Labs",
+   "city": "Sampletown",
+   "product_type": "Drugs",
+   "openfda": {}
+  }
+ ]
+}

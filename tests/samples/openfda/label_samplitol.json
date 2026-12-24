@@ -1,0 +1,46 @@
+{
+ "meta": {
+  "disclaimer": "Do not rely on openFDA to make decisions regarding medical care.",
+  "license": "https://open.fda.gov/license/",
+  "last_updated": "2026-10-10",
+  "results": {
+   "skip": 0,
+   "limit": 1,
+   "total": 1
+  }
+ },
+ "results": [
+  {
+   "set_id": "22222222-2222-4222-8222-222222222221",
+   "id": "122222222222-2228-2224-2222-22222222",
+   "version": "3",
+   "effective_time": "20251120",
+   "drug_interactions": [
+    "Drug Interactions Invented sample text: take two made-up hours apart from antacids."
+   ],
+   "contraindications": [
+    "Contraindications Invented sample text: none known in this made-up label."
+   ],
+   "package_label_principal_display_panel": [
+    "Invented package text."
+   ],
+   "openfda": {
+    "brand_name": [
+     "Samplo"
+    ],
+    "generic_name": [
+     "SAMPLITOL"
+    ],
+    "substance_name": [
+     "SAMPLITOL"
+    ],
+    "manufacturer_name": [
+     "Invented Labs"
+    ],
+    "route": [
+     "ORAL"
+    ]
+   }
+  }
+ ]
+}

@@ -14,7 +14,12 @@ DATE_KINDS = frozenset({
 ITEM_KINDS = frozenset({
     "event", "thread", "service_request", "discovery", "hiring", "incident", "status_component",
     "pain", "tooling", "news", "social", "market_model", "deprecation", "person", "company", "prospect_page",
+    "drug_label", "drug_recall",
 })
+
+
+# Shown in the source's own words only: no model embeds, scores or writes about these.
+NO_MODEL_KINDS = ("drug_label", "drug_recall")
 
 
 def item_uid(source: str, canonical_id: str) -> str:

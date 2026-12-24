@@ -3,11 +3,13 @@
 """Replay transport: serve sample files instead of the network (``run --replay DIR``, smoke tests).
 
 Directory layout is by adapter: ``DIR/confs_tech/*.json``, ``DIR/greenhouse/*.json``, ``DIR/ashby/*.json``,
-``DIR/lever/*.json``, ``DIR/hn/{*stories*,*comments*}.json``, ``DIR/statuspage/*.json``, ``DIR/event_sites/*.html``
+``DIR/lever/*.json``, ``DIR/hn/{*stories*,*comments*}.json``, ``DIR/statuspage/*.json``,
+``DIR/openfda/{label,enforcement}_<ingredient>.json``, ``DIR/event_sites/*.html``
 (served for the event hosts named in the confs sample). Any host not covered answers 599.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import httpx
@@ -65,6 +67,13 @@ def replay_transport(root: Path) -> httpx.MockTransport:
                 body = _first(root / "hn", "*comments*.json")
             else:
                 body = b'{"hits": []}'  # a comments fixture is one thread's first page; later pages are empty
+        elif host == "api.fda.gov":  # by ingredient: openfda/label_<name>.json, openfda/enforcement_<name>.json
+            name = req.url.params.get("search", "").partition(":")[2].strip('"')
+            what = path.rsplit("/", 1)[-1].removesuffix(".json")
+            if re.fullmatch(r"[a-z0-9 -]+", name) and what in ("label", "enforcement"):
+                body = _first(root / "openfda", f"{what}_{name.replace(' ', '-')}.json")
+            if body is None:
+                return _wire(404, b'{"error": {"code": "NOT_FOUND", "message": "No matches found!"}}', ct)
         elif host.startswith("status."):
             body = _first(root / "statuspage", "*.json")
         elif (root / "event_sites").is_dir() and not host.endswith((".io", ".com")) or host in ("pycon.pt", "www.saastock.com", "growthsummit.example"):

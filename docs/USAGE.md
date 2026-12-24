@@ -286,6 +286,46 @@ A name that already exists is refused unless you pass `--replace`; either way `c
 A distributed team: profiles are per client *and* per person who works them. If two people in
 different countries cover the same client, make two profiles with different home bases.
 
+### US drug labels and recalls
+
+The `openfda` adapter reads what the newest US label of a medicine says about interactions, and the medicine's US recalls, for
+up to 10 active ingredients you list. openFDA itself says: "Do not rely on openFDA to make decisions regarding medical care."
+That sentence stands under every label and recall Ninshubur prints. It needs no key; no example or default turns it on.
+
+```bash
+ninshubur sources add us-drug-labels --adapter openfda --param 'ingredients=[ibuprofen, warfarin]' --tier 0 \
+    --owner "openFDA (US Food and Drug Administration)" --owner-url https://open.fda.gov \
+    --terms-url https://open.fda.gov/terms/ --licence "CC0, except GMDN device terms" \
+    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day" --reviewed-by <your name>
+ninshubur run
+```
+
+Open both links and read the terms before you add it: they were not opened when this example was written, and the adapter has so
+far run on invented samples only, never against the live service. `sources add` tests only the label of the first ingredient: if
+openFDA has none for it, the source is refused.
+
+What it reads and how it reads:
+
+- **Names.** The active ingredient, not the brand: plain letters, digits, spaces and hyphens. Any other name is left out, and
+  `sources add` and `run` say so.
+- **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
+  combines several ingredients; the active ingredients on it are printed. Kept: the names, the date, and the sections on drug
+  interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
+  whole label on DailyMed.
+- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
+- **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
+  around a listed name. No model writes, sums up, scores or embeds these texts.
+- **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked
+  for both ways and in the whole sections, also past a cut: one label can name a medicine whose own label says nothing back, so
+  Ninshubur says which one does and which one doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
+- **"not mentioned in these labels"** means that neither name was found in those sections of those two labels, and nothing more. It
+  doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
+- **No match is an error here.** openFDA answers 404 when it finds nothing, so an ingredient without a recall counts under `errors`
+  in the run line. Such an address is asked less and less often, and after five such answers in a row not at all (`health` then says
+  that an address is gone). A recall published after that isn't seen until `ninshubur sources review us-drug-labels --clear`.
+- **Dropped labels.** The detectors flag a word that mixes Latin and Greek letters, such as TNFα, and a label with one is dropped
+  whole. The run line counts it under `dropped`.
+
 ## 6a. Companies
 
 Every hiring item (a Greenhouse posting, a "Who is hiring?" comment) gets one company key. The

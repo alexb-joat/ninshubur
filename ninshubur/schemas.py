@@ -280,6 +280,36 @@ SCHEMAS: dict[str, dict] = {
             "updated_at": {"type": "datetime"},
         },
     },
+    # A US drug label from openFDA (adapter openfda, which joins openFDA's lists of texts into one text per field, so each is
+    # scanned). The day stays text, YYYYMMDD, and the adapter reads it: a label in force can be older than ``plausible`` allows a
+    # date to be. No company, person or package text is declared.
+    "fda_label.v1": {
+        "root": "results",
+        "max_items": 1,
+        "required": ["set_id"],
+        "fields": {
+            "set_id": {"type": "str", "max": 36, "pattern": r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z"},
+            "effective_time": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
+            "brand_names": {"type": "str", "max": 300, "text": True},
+            "generic_names": {"type": "str", "max": 300, "text": True},
+            "active_ingredients": {"type": "str", "max": 600, "text": True},
+            "drug_interactions": {"type": "str", "max": 10000, "text": True},
+            "contraindications": {"type": "str", "max": 10000, "text": True},
+            "boxed_warning": {"type": "str", "max": 10000, "text": True},
+        },
+    },
+    "fda_recall.v1": {
+        "root": "results",
+        "max_items": 100,
+        "required": ["recall_number", "product_description"],
+        "fields": {
+            "recall_number": {"type": "str", "max": 40, "pattern": r"^[A-Z0-9-]{3,40}\Z"},
+            "report_date": {"type": "str", "max": 8, "pattern": r"^\d{8}\Z"},
+            "classification": {"type": "enum", "values": ["Class I", "Class II", "Class III", "Not Yet Classified"]},
+            "product_description": {"type": "str", "max": 1000, "text": True},
+            "reason_for_recall": {"type": "str", "max": 1000, "text": True},
+        },
+    },
     # One entry of an RSS 2.0 or Atom 1.0 feed (adapter feed, rows built by parse/feedxml.py). No author or any person
     # field is declared. max_items 100 equals statuspage_summary.v1, the lowest cap of the list-shaped
     # schemas (hn_story.v1 and lever are 200 and up). The adapter hands over only a feed's newest 100 entries (feed.newest),

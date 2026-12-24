@@ -240,7 +240,7 @@ def test_not_json_is_a_structure_finding():
 
 EVENT_HOSTS = ("pycon.example.com", "summit.example.org")  # the hosts an admitted Tier 1 dataset lists, as the scheduler hands them over
 PLAN_PARAMS = {"host": "status.claude.com", "boards": ["acme"], "provider": "anthropic", "year": 2026, "topics": ["general"],
-               "feeds": ["https://blog.example.com/feed.xml"]}
+               "feeds": ["https://blog.example.com/feed.xml"], "ingredients": ["examplamine"]}
 
 
 # Adapters whose hosts come from the source's reviewed trust block (careers sites) need that block to plan anything:

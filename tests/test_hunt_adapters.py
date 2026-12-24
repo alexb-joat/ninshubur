@@ -189,7 +189,7 @@ BODIES = [b"", b"[]", b"{}", b"null", b"1", b'"x"', b"\xff\xfe", b"[1,2]", b'{"j
           b"# x\n| Model | Base input |\n", b"<html></html>", b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[null]]]",
           b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[\"\\ud800\",\"t\"]]]"]
 KEYS = {"lever": "lever:acme:0", "workday": "workday:a.wd1.myworkdayjobs.com:x", "event_sites": "event_sites:u1:home",
-        "provider_docs": "provider_docs:anthropic:pricing"}
+        "provider_docs": "provider_docs:anthropic:pricing", "openfda": "openfda:label:x"}
 
 
 @pytest.mark.parametrize("name", sorted(all_adapters()))
