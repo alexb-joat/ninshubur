@@ -868,7 +868,7 @@ other names, such as a seller's, are.
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
-page's one heading (without one, its title) is the record's name. When different records name one page as their own, none of them gets it. Two or more things on a list that say nothing of an address, each with its own name, get the list's address. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
+page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
 **Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
 list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
@@ -878,7 +878,8 @@ from", and what the structured data gives always comes first. The label may leav
 
 A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), beside another pair in one table row, in bold before its value or before a value in bold,
 in a box of its own beside the value's box, or before a dash (`Weight – 12 kg`). Where no colon marks the label, it counts only when it is one
-of the order's fields. A line in which it isn't clear where one value ends gives nothing.
+of the order's fields. A line in which it isn't clear where one value ends gives nothing. These shapes only fill the fields of a thing that is
+known already: a table or a block becomes rows by its headings and plain `Label: value` facts alone.
 
 When a site uses another word, name its label in the order file:
 
@@ -902,22 +903,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
-  A column headed by the kind of thing the order asks for (one of its types) counts too. Any other first column gives no rows: a list headed
-  `Sailor` or `Guest` looks just like a list of things. When the pages call the column something else, name it in `labels`, such as
-  `name: [Bell]`. The headings may be plain cells when two of them fit the name or a field.
-  When no name on the list is a link, a row or a block gets the one link beside its name that says only "more" or "details", or a picture's
-  whose address has a word of the name. Without any it gets the page's address, so the same thing on two list pages is two rows.
-- Without such blocks, headings of one level that stand side by side each have the text up to the next one, or up to a rule. The last one takes
-  no more than the others have. When facts stand above the first heading, or a heading is a question, nothing is read this way.
-- A page without structured data and without such a list gives one record when its one main heading (without any, the one `h2` that the title
-  has too) says the kind of thing the order asks for: `Tenor bell` for an order with the type `Bell` or with `labels: {name: [Bell]}`. The
-  heading is the name, the page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that
-  heading. A heading that could be a person's name gives nothing, also when it is a thing's (`Upper Mill`); nor does one in the plural of the
-  kind, a question, `Contact` or `Price list`, or a page where a label has two values.
+  A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name, when that name
-  is there once on both sides and the addresses don't differ. When the structured records have only a name and a link, rows that share no word
-  of their names and no address with them give records too.
-- The name is what the order reads from `name`, or else from `headline`, `title` or `legalName`, or a field called `name` or `title`.
+  is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
+- For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
@@ -940,8 +929,7 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
   words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.
 
-Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them. From a
-page without structured data such an order reads only lists whose names are marked as names; other pages are kept for a recipe.
+Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
 ## 6i. Empty cells in an order's rows
 

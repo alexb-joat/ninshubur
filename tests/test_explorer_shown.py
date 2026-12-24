@@ -253,7 +253,7 @@ def test_a_row_that_is_not_surely_a_record_gives_none(rows):
     "<th>Item</th><th>Hull</th><th>Email</th>",                                   # people and how to reach them
     "<th>Name</th><th>Hull</th><th>Mobile phone</th>",
     "<th>Item</th><th>Colour</th><th>Mast</th>",                                  # nothing the order asks for
-    "<td>Item</td><td>Skiff</td><td>Price</td>",                                  # no headings
+    "<td>Item</td><td>Hull</td><td>Price</td>",                                   # no headings
     "<th>Ref</th><th>Hull</th><th>Price</th>",                                    # which column is the name is not said
 ])
 def test_a_table_that_is_not_a_list_of_what_the_order_asks_for_is_not_read(head):

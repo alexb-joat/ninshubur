@@ -14,21 +14,11 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30", and a bold `Start` before `10:30` is read.
 
-- A page about one thing without a main heading (`h1`) gives its record when it has one second heading (`h2`) that names a thing and the page's title has that name too.
-
-- An order reads headings with the facts loose below them. The last thing takes no more than the others have, so a contact line at the end isn't taken for its own. Where facts stand above the first heading, or a heading is a question, nothing is read.
-
 - A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
 
-- An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
+- An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty. They fill fields of a thing that is known already and never make a new row.
 
-- A row or a block whose name is no link gets the one link beside it as its address, when that link says only "more" or "details" or is a picture whose address has a word of the name. Any other link (a seller, a teacher, a material) doesn't count, and the row keeps the list's address.
-
-- An order reads more tables. The column with the names may be headed by the kind of thing the order asks for: one of its types, or a label it names for the name (`labels: {name: [Bell]}`). A first row of plain cells counts as headings when two of them fit the order. Any other first column (`Sailor`, `Guest`, `Stop`) gives no rows, as nothing on the page tells a list of things from a list of people. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
-
-- An order for jobs or articles reads labels, tables and blocks too: its name may come from `title`, `headline` or `legalName`, where only `name` counted before. A page without a main heading is known by its title. When a page lists several things in its structured data and gives none of them an address, they get the page's own. Structured records that leave fields empty are filled from the table row or block with the same name, and records with nothing but a name and a link no longer hide the page's table. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
-
-- An order reads a page about one thing that has no structured data, when its main heading says the kind of thing the order asks for (`Tenor bell` for an order with `labels: {name: [Bell]}`). A heading that could be a person's name gives nothing, and so does a page whose heading names no kind. The page needs at least two of the order's fields and a third of them. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+- Structured records that leave fields empty are filled from the table row or block with the same name, when that name is there once on both sides. The page's labels also fill the one record a page is about when an order reads its name from `title`, `headline` or `legalName`, as for jobs and articles; before, only `name` counted. Neither adds a record. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: numbers with dots between pairs of digits, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
 
