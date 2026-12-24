@@ -235,6 +235,19 @@ const scenarios = {
     await press(bar, /^Apply 1/);
   }),
 
+  async settings_undone() {
+    boot();
+    const input = await until('the settings', () => $('s5').querySelector('input.v[data-key]'));
+    input.type(String(Number(input.value) + 1));
+    await press(() => $('s5-bar'), /^Apply 1/);
+    const applied = await until('the apply', () => /^Applied/.test(text($('s5-bar'))) && text($('s5-bar')));
+    await press(() => $('s5-bar'), /^Undo apply #/);
+    await press(() => $('dlg-acts'), /^Undo apply #/);
+    await until('the undo', () => /^Undid/.test(text($('dlg-h'))));
+    await sleep(300);
+    return { applied, bar: text($('s5-bar')) };
+  },
+
   async results_window_changed_twice() {
     boot({ hash: '#results' });
     const pane = () => $('pg-results');

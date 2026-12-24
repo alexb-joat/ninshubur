@@ -58,7 +58,10 @@
       closeBtn.addEventListener('click', close);
       put(acts, closeBtn);
       closeBtn.focus();
-      if ((res.ok && res.body.written) || res.body.unknown) P.load();
+      if ((res.ok && res.body.written) || res.body.unknown) {
+        if (opts.done) opts.done();
+        P.load();
+      }
     });
     if (opts.field) {
       input = h('input', { class: 'v', type: 'text', maxlength: 300, 'aria-label': opts.field, placeholder: opts.placeholder || '' });
@@ -249,7 +252,8 @@
   }
 
   function undo(id) {
-    flow({ title: 'Undo apply #' + id + '?', path: '/api/settings/undo', payload: () => ({ id }), confirmText: 'Undo apply #' + id });
+    flow({ title: 'Undo apply #' + id + '?', path: '/api/settings/undo', payload: () => ({ id }), confirmText: 'Undo apply #' + id,
+      done: () => { result = null; renderBar(); } }); // the bar's "Applied as #…" is over
   }
 
   function renderBar() {

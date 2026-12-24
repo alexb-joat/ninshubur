@@ -154,6 +154,11 @@ def test_apply_writes_the_values_on_screen_and_keeps_the_one_typed_after(clicks,
     assert "1 setting change" in got["map"]
 
 
+def test_an_undone_apply_is_no_longer_called_applied(clicks):
+    got = clicks("settings_undone")
+    assert got["applied"].startswith("Applied") and "Applied" not in got["bar"]
+
+
 def test_a_late_answer_never_puts_all_time_numbers_under_seven_days(crawled):
     got = crawled("results_window_changed_twice")
     assert got["after"] == got["before"]
