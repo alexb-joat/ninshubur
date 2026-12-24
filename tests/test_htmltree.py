@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from ninshubur.parse.htmltree import card_groups, json_ld, microdata, parse_html
 
 S = Path(__file__).parent / "samples" / "event_sites"
@@ -59,3 +61,27 @@ def test_microdata():
 def test_garbage_input_does_not_raise():
     for raw in (b"", b"\xff\xfe\x00garbage<<<>>>", b"<" * 50_000, b"<a <b <c", "<p>ok</p>".encode("utf-16")):
         parse_html(raw)
+
+
+def _shape(node) -> str:
+    own = "".join(t.strip() for t in node.texts)
+    return f"{node.tag}({own}{' '.join(_shape(c) for c in node.children)})"
+
+
+@pytest.mark.parametrize("left_out, written", [
+    ("<table><tr><th>A<th>B<tr><td>1<td>2</table><p>x</p>",
+     "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table><p>x</p>"),
+    ("<table><thead><tr><th>A<tbody><tr><td><b>1<tr><td>2</table>",
+     "<table><thead><tr><th>A</th></tr></thead><tbody><tr><td><b>1</b></td></tr><tr><td>2</td></tr></tbody></table>"),
+    ("<table><tr><td>1<table><tr><td>in<td>ner</table><td>2</table>",
+     "<table><tr><td>1<table><tr><td>in</td><td>ner</td></tr></table></td><td>2</td></tr></table>"),
+    ("<ul><li>a<ul><li>b<li>c</ul><li>d</ul>", "<ul><li>a<ul><li>b</li><li>c</li></ul></li><li>d</li></ul>"),
+    ("<dl><dt>a<dd>1<dt>b<dd>2</dl>", "<dl><dt>a</dt><dd>1</dd><dt>b</dt><dd>2</dd></dl>"),
+])
+def test_a_page_may_leave_out_closing_tags(left_out, written):
+    assert _shape(parse_html(left_out).root) == _shape(parse_html(written).root)
+
+
+def test_a_long_table_without_closing_tags_is_read_to_its_end():
+    doc = parse_html("<table>" + "<tr><td>a<td>b" * 500 + "</table>")
+    assert len(doc.find_all("tr")) == 500 and not doc.limited

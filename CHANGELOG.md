@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.
+
 - An order reads labels in more shapes: several in one line (`Weight: 12 kg; Tone: A`), two or three pairs in one table row, a label in bold with its value behind it, two boxes side by side, and `Weight – 12 kg`. The shapes without a colon count only when the label is one of the order's fields; a line that could be cut in two ways stays empty.
 
 - A row or a block whose name is no link gets the one link beside it ("more", "get", a picture) as its address, when each row has its own on the same site; before, all of them got the list's address. Links to write, to book or to a seller don't count.

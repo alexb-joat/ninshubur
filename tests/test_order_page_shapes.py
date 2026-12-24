@@ -279,3 +279,14 @@ def test_private_details_stay_out_of_the_new_shapes():
         facts = f"<ul><li><b>River</b> Ash</li><li><b>Stones</b> burr</li>{more}</ul>"
         assert read(f"<h1>Jane Roe</h1>{facts}", **MILL) == []
         assert read(f"<h1>Mills</h1><div><h2>Jane Roe</h2>{facts}</div><div><h2>Ole Sand</h2>{facts}</div>", **MILL) == []
+
+
+# -- old pages that leave out the closing tags -----------------------------------------------------------------------------------
+def test_a_table_without_closing_tags_is_read():
+    page = ("<h1>Kites</h1><table><tr><th>Name<th>Stoff<th>Preis"
+            "<tr><td><a href='/k/bora'>Bora</a><td>Nylon<td>40 €<tr><td><a href='/k/jugo'>Jugo</a><td>Seide<td>90 €</table>")
+    assert read(page, **KITE) == [{"name": "Bora", "url": "https://bells.example/k/bora", "stoff": "Nylon", "preis": "40 €"},
+                                  {"name": "Jugo", "url": "https://bells.example/k/jugo", "stoff": "Seide", "preis": "90 €"}]
+    people = ("<h1>Team</h1><table><tr><th>Name<th>Phone<th>Stoff<th>Preis"
+              "<tr><td>Ana Kos<td>555 0100<td>Nylon<td>4 €<tr><td>Ivo Lam<td>555 0101<td>Seide<td>5 €</table>")
+    assert read(people, **KITE) == []
