@@ -232,8 +232,8 @@ def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
 # "Score 7" is a score of seven, where "Module 7" is the seventh of them.
 _GRADES = frozenset("score rating grade level points note".split())
 _NO_NOUN = frozenset("max maximum most limit min minimum least count number total overall no anzahl nombre numero número antal aantal liczba broj".split())
-_JOINED_BY = frozenset("in at on for of to from with by per and or im am an auf für fuer von mit und de du des en au aux à a pour par avec et del della di da per "
-                       "con e y para por i och og med på til van voor met w na z dla do u "
+_JOINED_BY = frozenset("in at on for of to from with by per and or im am an auf für fuer von mit und de du des en au aux à a pour par avec et del della "
+                       "di da con e y para por i och og med på til van voor met w na z dla do u "
                        "za sa в на для с и".split())
 _COUNTED = frozenset("total altogether overall all gesamt insgesamt totale totaal totalt razem łącznie ukupno укупно всего in au".split())
 _OUTSIDE = frozenset(
