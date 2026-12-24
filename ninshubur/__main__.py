@@ -492,6 +492,16 @@ def _one_or_more(text: str) -> int:
     return n
 
 
+def _minutes_spent(text: str) -> int:
+    try:
+        n = int(text)
+    except ValueError:
+        n = -1
+    if not 0 <= n <= 10080:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of minutes from 0 to 10080 (a week)")
+    return n
+
+
 def _no_sources(app: App) -> str:
     return (f"no sources configured: list them under `sources:` in {app.home / 'config.yaml'} (examples: {REPO_FILES}/config.example.yaml) "
             "or add one with `ninshubur sources add`")
@@ -1482,6 +1492,8 @@ def cmd_export(args, app: App) -> int:
               f"(counts in {label_meta_path(path).name}); no model output is in the sheet")
         for x in sheet.excluded:
             print(f"  left out {x['in_population']} subject(s) already on {x['sheet']}")
+        if sheet.set_aside:
+            print(f"  the meta file of the sheet drawn here before is kept as {sheet.set_aside.name}; read a copy of that sheet with --meta")
         if len(sheet.rows) < sheet.asked:
             print(f"  note: {sheet.asked} were asked for, but only {sheet.population} have evidence")
         print(f"  question: {q.question}")
@@ -1687,7 +1699,7 @@ def build_parser() -> argparse.ArgumentParser:
     dn = sub.add_parser("done")
     dn.add_argument("id", type=int)
     dn.add_argument("--outcome", required=True, choices=["won", "lost", "meeting", "reply", "none"])
-    dn.add_argument("--minutes", type=int)
+    dn.add_argument("--minutes", type=_minutes_spent)
     dn.set_defaults(fn=cmd_feedback, cmd="done")
     add_explore_commands(sub)
     add_settings_commands(sub)

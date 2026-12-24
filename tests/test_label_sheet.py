@@ -309,3 +309,56 @@ def test_the_sheet_links_each_line_to_its_page_and_only_to_web_pages(home):
     assert row["links"] == "[1] https://jobs.example/1"
     fill(path, {1: "fit"})
     assert L.read_sheet(path).rows[0].label == "fit"
+
+
+# --- a filled sheet stays readable ----------------------------------------------------------------
+def test_a_filled_sheet_that_was_moved_keeps_its_meta_file(home):
+    path, _ = L.write(population()[:4], PROFILE, home, sample=4, seed=7, now=NOW)
+    meta = L.meta_path(path)
+    fill(path, {n: "fit" for n in range(1, 5)})
+    done, before = path.rename(path.with_name("done.csv")), meta.read_bytes()
+    with pytest.raises(L.LabelSheetError, match="moved or renamed.*meta.json"):
+        L.write(population(), PROFILE, home, sample=4, seed=7, now=NOW)
+    assert not path.exists() and meta.read_bytes() == before
+    assert not L.read_sheet(done, json.loads(meta.read_text(encoding="utf-8"))).unlabelled()
+
+
+def test_force_sets_the_old_meta_file_aside_so_a_copy_can_still_be_read(home):
+    path, _ = L.write(population()[:4], PROFILE, home, sample=4, seed=7, now=NOW)
+    fill(path, {n: "fit" for n in range(1, 5)})
+    copy = path.with_name("done.csv")
+    copy.write_bytes(path.read_bytes())
+    for n in (5, 6):      # twice: the second time must not replace what the first set aside
+        L.write(population()[:n], PROFILE, home, sample=n, seed=7, now=NOW, force=True)
+    kept = sorted(path.parent.glob("*.old-*.meta.json"))
+    assert len(kept) == 2 and len(L.read_sheet(path).rows) == 6
+    assert len(L.read_sheet(copy, json.loads(kept[0].read_text(encoding="utf-8"))).rows) == 4
+    L.write(population()[:6], PROFILE, home, sample=6, seed=7, now=NOW, force=True)    # the same draw: nothing to keep
+    assert len(list(path.parent.glob("*.old-*.meta.json"))) == 2
+
+
+def test_an_exclude_sheet_in_another_encoding_is_refused_with_a_sentence(home):
+    path, _ = L.write([subj(1, name="Café Vela")], PROFILE, home, sample=1, seed=7, now=NOW)
+    path.write_bytes(path.read_text(encoding="utf-8-sig").encode("cp1252"))
+    with pytest.raises(L.LabelSheetError, match="--exclude .*not UTF-8"):
+        L.sheet_keys(path)
+
+
+@pytest.mark.parametrize("meta", ["{}", "[1]", "null", '{"labels": ["fit"], "rows": [1]}', '{"labels": 3, "rows": []}'])
+def test_a_meta_file_that_is_not_one_is_refused_with_a_sentence(home, meta):
+    path, _ = L.write(population(), PROFILE, home, sample=3, seed=7, now=NOW)
+    L.meta_path(path).write_text(meta, encoding="utf-8")
+    with pytest.raises(L.LabelSheetError, match="is not a label sheet's meta file"):
+        L.read_sheet(path)
+
+
+@pytest.mark.parametrize("mark", [";", "\t"])
+def test_a_sheet_saved_with_another_separator_reads_the_same(home, mark):
+    path, sheet = L.write([subj(1, 3, name="Vela; Sons, Ltd"), subj(2, 2)], PROFILE, home, sample=2, seed=7, now=NOW)
+    fill(path, {1: "fit", 2: "no_fit"})
+    rows = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig"), newline="")))
+    buf = io.StringIO()
+    csv.writer(buf, delimiter=mark).writerows(rows)
+    path.write_text(buf.getvalue(), encoding="utf-8-sig")
+    assert [(r.subject.key, r.label) for r in L.read_sheet(path).rows] == [(sheet.rows[0][0].key, "fit"), (sheet.rows[1][0].key, "no_fit")]
+    assert L.sheet_keys(path) == {"company:c001", "company:c002"}

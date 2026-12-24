@@ -180,3 +180,10 @@ def test_term_safe_keeps_ordinary_text():
     from ninshubur.termsafe import term_safe
     assert term_safe("Konferenz 2026\tBerlin\n\u2764 caf\u00e9") == "Konferenz 2026\tBerlin\n\u2764 caf\u00e9"
     assert term_safe("a\rb\x1b[Kc") == "a?b?[Kc"
+
+
+@pytest.mark.parametrize("minutes", ["-30", "1000000000", "10081", "ten"])
+def test_done_refuses_minutes_nobody_can_have_spent(cli, capsys, minutes):
+    with pytest.raises(SystemExit) as e:
+        cli("done", "1", "--outcome", "reply", "--minutes", minutes)
+    assert e.value.code == 2 and "0 to 10080 (a week)" in capsys.readouterr().err

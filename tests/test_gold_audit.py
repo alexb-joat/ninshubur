@@ -244,3 +244,14 @@ def test_answers_from_another_sheet_or_a_bad_header_are_refused(tmp_path):
     p.write_text("a,b\n1,2\n")
     with pytest.raises(ValueError, match="export it again"):
         A.read_answers(p, "mine")
+
+
+def test_answers_whose_id_is_not_in_the_sample_are_counted_and_named(tmp_path):
+    rs = [A.Record("alpha", i, f"https://e.example/{i}", "t", {"status": "open"}) for i in ("2412.01230", "2412.5")]
+    p = tmp_path / "a.csv"
+    _csv(p, sid := A.sheet_id(rs, 1), [(1, "alpha", "2412.0123", "status", "open", "", "x"), (1, "alpha", "2412.0123", "start", "", "not_shown", "x"),
+                                       (2, "alpha", "2412.5", "status", "open", "", "x"), (3, "alpha", "gone", "status", "", "", "x")])
+    s = A.score(rs, FIELDS, A.read_answers(p, sid))
+    assert s["answered_records"] == 1 and s["unknown_ids"] == ["alpha:2412.0123"]      # an empty cell is no answer
+    assert "1 id in the answers is not in the sample, so its answers are not counted: alpha:2412.0123" in A.format_score(s)
+    assert "not in the sample" not in A.format_score({**s, "unknown_ids": []})

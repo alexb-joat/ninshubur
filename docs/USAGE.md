@@ -522,7 +522,10 @@ holds the web address of the page behind each line, if you need the whole postin
   does not follow the groups. The counts are in the meta file.
 - **Repeatable.** The same seed draws the same rows on any machine. If more rows are asked for
   than there are companies with evidence, all are taken and the command says so.
-- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere.
+- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere. A filled
+  sheet can be read only with its meta file, so when you rename or move the sheet, do the same with that
+  (`done.csv` needs `done.csv.meta.json`). A meta file left without its sheet stops a new draw there too, and
+  `--force` keeps it as `<sheet>.old-1.meta.json`, for `--meta`.
 - **New rows only.** `--exclude feeds/label-sheet-acme-seed7.csv` (repeatable) leaves out every company
   already on that sheet, so a second sheet tests a prompt on companies you haven't judged yet. The
   meta file names the sheets left out, with a hash of each.
@@ -544,7 +547,7 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **Same evidence.** `--from-sheet` asks on the sheet's rows exactly as drawn, not on what the crawler
   has stored since. Each row's evidence hash is rebuilt from the cells and checked against the meta
   file, so an edited evidence cell, a deleted row or an unknown label stops the command with the row
-  number. A spreadsheet's re-save (byte-order mark, an extra empty column) is fine. Keep a read-only
+  number. A spreadsheet's re-save (byte-order mark, an extra empty column, semicolons for commas) is fine. Keep a read-only
   copy of the labelled sheet and score against that copy (its meta file beside it as
   `<copy>.meta.json`, or `--meta` pointing at the original).
 - **A second prompt.** `--qualify-file p2.yaml` asks a `qualify:` block from its own file, checked
@@ -862,8 +865,10 @@ columns with errors, in the rows that fit
 ```
 
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
-table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
-anything or changes the order's records.
+table says when), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
+says how many, and its shares are about the rows the sheet was drawn from. A row number that is there twice, as when two people's copies
+are joined, is refused: keep one of the two. A sheet that is there already is never written over. Neither command fetches anything or
+changes the order's records.
 
 ## 6k. Orders: prices, and when an order stops
 
