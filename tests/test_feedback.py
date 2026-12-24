@@ -83,6 +83,22 @@ def test_a_decision_an_older_version_half_stored_is_stored_by_a_retry(conn, name
     assert stored(conn, sid) == want
 
 
+@pytest.mark.parametrize("again", [30, None], ids=["with the minutes", "without them"])
+def test_minutes_an_older_version_left_out_are_booked_by_the_same_done_again(conn, again):
+    clock = [NOW]
+    fb = Feedback(conn, [], now=lambda: clock[0])
+    sid = suggestion(conn, status="done")            # stopped after the feedback row: no minutes, no counter
+    conn.execute("INSERT INTO feedback(suggestion_id, at, status, outcome, minutes_spent) VALUES (?, ?, 'done', 'won', 30)", (sid, NOW))
+    clock[0] += 3 * 86400
+    for other in (("lost", 30), ("won", 10)):        # another decision is a correction, and needs `accept` first
+        with pytest.raises(FeedbackError, match="accept it first"):
+            fb.done(sid, *other)
+    fb.done(sid, "won", again)
+    assert stored(conn, sid) == ("done", ["done"], (0, 0, 1), 30) and booked(conn) == [(NOW, 30)]
+    with pytest.raises(FeedbackError, match="accept it first"):
+        fb.done(sid, "won", again)
+
+
 def test_a_half_stored_change_of_mind_is_stored_by_a_retry(conn):
     fb = Feedback(conn, [], now=lambda: NOW)
     sid = suggestion(conn)

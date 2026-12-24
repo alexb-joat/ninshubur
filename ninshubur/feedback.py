@@ -57,12 +57,20 @@ class Feedback:
                           f"ON CONFLICT(kind) DO UPDATE SET {col}={col}+1, updated_at=excluded.updated_at", (kind, self.now()))
 
     def _last(self, sid: int) -> dict:
-        return one(self.conn, "SELECT status, reason FROM feedback WHERE suggestion_id=? ORDER BY id DESC LIMIT 1", (sid,)) or {}
+        return one(self.conn, "SELECT at, status, reason, outcome, minutes_spent FROM feedback WHERE suggestion_id=? ORDER BY id DESC LIMIT 1", (sid,)) or {}
 
     def _stored(self, s: dict, status: str) -> bool:
         """True when ``status`` is the suggestion's status and its last decision. Older versions wrote the status first and
         on its own, so a stop in between left it without its decision: that one is stored when the person decides again."""
         return s["status"] == status and self._last(s["id"]).get("status") == status
+
+    def _unbooked(self, s: dict, outcome: str, minutes: int | None) -> bool:
+        """True when this is the ``done`` stored last, given again, and its minutes were never booked: an older version was
+        stopped between the two. The counter comes after the minutes, so it is missing too."""
+        last = self._last(s["id"])
+        return (self._stored(s, "done") and bool(last["minutes_spent"]) and outcome == last["outcome"]
+                and minutes in (None, last["minutes_spent"])
+                and one(self.conn, "SELECT 1 AS x FROM budget_ledger WHERE kind='human_minutes' AND ref=?", (f"suggestion:{s['id']}",)) is None)
 
     def accept(self, sid: int) -> tuple[dict, list[tuple[str, str]]]:
         with transaction(self.conn):
@@ -94,9 +102,13 @@ class Feedback:
             raise FeedbackError(f"outcome must be one of {OUTCOMES}")
         with transaction(self.conn):
             s = self._get(sid)
-            if s["status"] not in ("accepted", "new") and (s["status"] != "done" or self._stored(s, "done")):
+            if self._unbooked(s, outcome, minutes):
+                last = self._last(sid)
+                self._book(sid, last["minutes_spent"], last["at"])
+            elif s["status"] not in ("accepted", "new") and (s["status"] != "done" or self._stored(s, "done")):
                 raise FeedbackError(f"suggestion {sid} is {s['status']}; accept it first")
-            s = self._set(sid, "done", outcome=outcome, minutes=minutes)
+            else:
+                s = self._set(sid, "done", outcome=outcome, minutes=minutes)
             if outcome in ("won", "meeting", "reply"):
                 self._calibrate(s["kind"], "won")
         return s, dispatch(self.conn, self.sinks, s, "done", self.now())
