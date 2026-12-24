@@ -74,6 +74,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A setting that another tab or the command line set to the very value you typed no longer stays counted as "1 setting change waiting" on the map.
 - Look now fetches the source its question names. Choosing a second source while the first preview was still on its way could show "Look at A now?" and fetch B.
 - The Crawler screen no longer says `live` for as long as it is open when the crawler goes away in the middle of a fetch. The fetch counts as over, and the chip says the crawler is not running.
+- Look now says how the look ended. A look that failed, was refused or was stopped was called "Done"; the page now gives the reason, and says when the end did not reach it.
 
 ## 0.3.2 - 2026-12-19
 

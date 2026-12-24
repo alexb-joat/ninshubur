@@ -132,3 +132,15 @@ def test_an_applied_setting_without_an_answer_is_read_again(clicks):
 def test_look_now_fetches_the_source_its_question_names(crawled):
     got = crawled("look_at_two_sources")
     assert got == {"asked": "Look at claude-status now?", "sent": "claude-status"}
+
+
+def test_the_crawler_screen_stops_saying_live_when_the_crawler_is_gone(crawled):
+    got = crawled("crawler_gone_mid_fetch")
+    assert got["idle"] == "daemon not running" and got["during"] == "live · following each fetch"
+    assert got["chip"] == "idle · the crawler is not running" and "working…" not in got["steps"]
+
+
+def test_look_now_says_how_the_look_ended(crawled):
+    said = crawled("look_that_failed")["said"]
+    assert "Done" not in said and "Failed: the look at acme-jobs did not finish: the look took longer than 60 s and was stopped." in said
+    assert "Done: the look at acme-jobs is on the screen. Nothing was stored." in crawled("look_that_worked")["said"]

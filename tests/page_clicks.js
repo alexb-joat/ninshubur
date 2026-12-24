@@ -190,6 +190,22 @@ const scenarios = {
     const sent = await until('the press', () => net.log.find((x) => x.path === '/api/look' && x.body.confirm));
     return { asked, sent: sent.body.source };
   },
+
+  async crawler_gone_mid_fetch() {
+    const idle = await (await fetch(net.base + '/api/live', { headers: { 'X-Ninshubur-Token': net.token } })).text();
+    let asked = 0;
+    net.rules.push({ match: (path) => path.startsWith('/api/live'), answer: () => (asked++
+      ? new Response(idle)
+      : line({ step: 'request', seq: 1, ts: Date.now() / 1000, source: 'acme-jobs', url: 'https://acme.example/jobs' })) });
+    await openCrawler();
+    const during = await until('the fetch', () => /^live/.test(text($('cr-chip'))) && text($('cr-chip')));
+    await until('the line after it', () => asked > 1);
+    await sleep(200);
+    return { idle: JSON.parse(idle).reason, during, chip: text($('cr-chip')), steps: text($('c2-body')) };
+  },
+
+  look_that_failed: () => lookThatEnds({ verdict: 'failed', reason: 'the look took longer than 60 s and was stopped' }),
+  look_that_worked: () => lookThatEnds({ verdict: 'ok' }),
 };
 
 (async () => {

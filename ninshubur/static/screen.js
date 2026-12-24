@@ -112,7 +112,7 @@
     connMsg: '',
     lastTs: 0,
     tick: null, // the daemon's last suggestion event
-    look: { open: false, busy: false, res: null, source: '', running: null },
+    look: { open: false, busy: false, res: null, source: '', running: null, end: null },
     view: { opened: new Set(), closed: new Set(), ranges: new Set(), longs: new Set() },
   };
   const seen = new Set();
@@ -215,7 +215,7 @@
         r = row(f, 'done', 'done', ORDER.done);
         f.done = ev;
         f.closed = true;
-        if (S.look.running && ev.look && ev.source === S.look.running) S.look.running = null;
+        if (S.look.running && ev.look && ev.source === S.look.running) { S.look.running = null; S.look.end = ev; }
         break;
       default: break;
     }
@@ -1034,6 +1034,7 @@
     S.look.res = res;
     if (res.ok && res.body.started) {
       S.look.running = src;
+      S.look.end = null;
       setTimeout(() => { if (S.look.running === src) { S.look.running = null; schedule(); } }, ((res.body.timeout_s || 60) + 10) * 1000);
       S.look.open = false;
       S.want = src;
@@ -1042,11 +1043,20 @@
     schedule();
   }
 
+  /* how the last look ended, from its last step */
+  function lookEnd(src, end) {
+    if (!end) return [st('unk', 'Not known'), ': the last step of the look at ' + src + ' did not reach this page.'];
+    if (end.verdict === 'ok') return [st('ok', 'Done'), ': the look at ' + src + ' is on the screen.'];
+    const why = (end.reason || 'no reason was given').replace(/\.$/, '') + '.';
+    if (end.verdict === 'refused') return [st('stop', 'Refused'), ': ' + src + ' was not fetched to the end: ' + why];
+    return [st('stop', end.verdict === 'stopped' ? 'Stopped' : 'Failed'), ': the look at ' + src + ' did not finish: ' + why];
+  }
+
   function drawLook() {
     const all = sources();
     const src = lookSource();
     const res = S.look.res;
-    const sig = JSON.stringify([all, src, S.look.open, S.look.busy, res && res.body, res && res.status, S.look.running, S.pick === 'look']);
+    const sig = JSON.stringify([all, src, S.look.open, S.look.busy, res && res.body, res && res.status, S.look.running, S.look.end, S.pick === 'look']);
     if (drawn.look === sig) return;
     drawn.look = sig;
     if (!all.length) { put($('c3-body'), h('p', { class: 'empty' }, P.state ? 'No source can be looked at: none is admitted, enabled and fetchable.' : 'Reading the sources…')); return; }
@@ -1057,7 +1067,7 @@
     if (S.look.running) {
       kids.push(h('p', { class: 'small' }, st('info', 'Looking at ' + S.look.running), ': the steps stream in as they happen. A look is stopped after 60 s.'));
     } else if (res && res.ok && res.body.started) {
-      kids.push(h('p', { class: 'small' }, st('ok', 'Done'), ': the look at ' + res.body.source + ' is on the screen. Nothing was stored.'));
+      kids.push(h('p', { class: 'small' }, lookEnd(res.body.source, S.look.end), ' Nothing was stored.'));
     }
     if (S.look.open) {
       const b = (res && res.body) || {};
