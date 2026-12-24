@@ -1313,8 +1313,9 @@ exports are.
 | something was refused | `~/.ninshubur/logs/policy.jsonl` has the reason and the rule |
 | the queue is empty | `ninshubur profiles check`; the profile may lack the fields a kind needs |
 
-`~/.ninshubur/logs/fetch.jsonl` is every request ever made: host, status, bytes, duration. If a
-host is not in an adapter's allowlist it never appears there, because it was never contacted.
+`~/.ninshubur/logs/fetch.jsonl` has a line for each page the crawler asks for: address, status, bytes,
+duration. robots.txt requests are not listed there, and the explorer's requests (`order try`'s too) go to
+`explorer/logs/fetch.jsonl` in the same folder.
 
 ## What it will not do
 
