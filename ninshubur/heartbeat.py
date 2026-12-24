@@ -11,9 +11,9 @@ passes its own. Writing is best effort: a beat that cannot be written never stop
 ``why`` is a short code (lower case letters, digits, ``_`` ``:`` ``-``), never free text: it can reach a page and a
 command's output. ``slept_s`` is how long the machine was suspended since the same process's previous beat
 (``SleepMeter``); the interval ``[at - slept_s, at]`` is time that ``uptime`` and ``health`` excuse. ``boot`` is when the
-machine last started (Linux: from ``/proc/uptime``; None where that is not known): a daemon beat with a later ``boot`` than
-the one before it means the machine was off between the two, and that stretch is excused too, except where the explorer's
-hourly beats went on in it: there the machine was on and only the daemon was gone.
+machine last started (Linux: its uptime; None where that is not known): a beat with a later ``boot`` than the one before it,
+of either process, means the machine was off between the two, and that stretch is excused too. Explorer beats carry it from
+25 Dec 2026 on; where older ones went on hourly in the stretch, the machine was on and only the daemon was gone.
 """
 from __future__ import annotations
 
@@ -94,21 +94,42 @@ def halt_code(halted: str | None) -> str:
 
 
 def explorer_beat(home: Path, *, now: float, due: bool, worked: bool, why: str = "", online: bool | None = None,
-                  began: float | None = None) -> None:
+                  began: float | None = None, boot: float | None = None) -> None:
     """One beat for one ``explore run``: ``due`` is whether there was a URL it may read now, ``worked`` whether it read a page.
     Before 25 Dec 2026 ``due`` was any queued URL, also one held back by its site's pages a day or a paused order; those beats
     have no ``began``."""
-    beat(home, "explorer", now=now, due=due, worked=worked, why=why, online=online, period_s=EXPLORER_PERIOD_S, began=began)
+    beat(home, "explorer", now=now, due=due, worked=worked, why=why, online=online, period_s=EXPLORER_PERIOD_S, began=began,
+         boot=boot)
 
 
-def boot_time(now: float, *, uptime_file: str = "/proc/uptime") -> float | None:
-    """When this machine started, from the seconds it has been up (Linux counts suspended time too, so a suspend does
-    not move it). None where the file is not there."""
+UPTIME_FILE = "/proc/uptime"
+
+
+def _since_boot() -> float | None:
+    """The seconds since the machine started from the kernel's clock, suspended time included. None where there is no such clock."""
+    clock = getattr(time, "CLOCK_BOOTTIME", None)
     try:
-        with open(uptime_file, encoding="ascii") as f:
+        return None if clock is None else time.clock_gettime(clock)
+    except OSError:
+        return None
+
+
+def boot_time(now: float, *, uptime_file: str | None = None) -> float | None:
+    """When this machine started, from the seconds it has been up (Linux counts suspended time too, so a suspend does
+    not move it). The explorer's unit hides ``/proc/uptime`` (``ProcSubset=pid``), so without a file named the kernel's clock
+    is asked instead. None where neither is there."""
+    try:
+        with open(uptime_file or UPTIME_FILE, encoding="ascii") as f:
             return now - float(f.read().split()[0])
     except (OSError, ValueError, IndexError):
-        return None
+        up = None if uptime_file else _since_boot()
+        return None if up is None else now - up
+
+
+def boot_seen(now: float) -> float | None:
+    """``boot_time`` as one more sighting beside the beats, for a question about the present; None when ``now`` is another
+    time, about which this machine's start says nothing."""
+    return boot_time(now) if abs(now - time.time()) < 60 else None
 
 
 def _merge(iv: list[tuple[float, float]]) -> list[tuple[float, float]]:
@@ -171,11 +192,30 @@ def contradicted(beats: list[dict]) -> int:
                and any(s <= b["at"] <= z for s, z in online))
 
 
-def excused(beats: list[dict], now: float, who: str | None = None) -> list[tuple[float, float]]:
+def _is_number(x) -> bool:
+    return type(x) in (int, float)
+
+
+def _restarted(a: float, was: float, at: float, boot: float, on: list[tuple[float, float]], clock: bool) -> list[tuple[float, float]]:
+    """What a later boot time (``was`` seen at ``a``, ``boot`` seen at ``at``) excuses. A start after ``a``: the machine was off,
+    from ``a`` to then. A start that lies before ``a``, when the machine was seen running, moved by no more than the time between
+    the two: the clock was set forward, and by that much the stretch is longer than it was (left out without ``clock``)."""
+    moved = boot - was
+    if moved <= BOOT_JITTER_S:
+        return []
+    if boot > a:
+        return _off(a, min(boot, at), on)
+    return [(max(a, at - moved), at)] if clock and moved <= at - a + BOOT_JITTER_S else []
+
+
+def excused(beats: list[dict], now: float, who: str | None = None, *, boot: float | None = None,
+            clock: bool = True) -> list[tuple[float, float]]:
     """The stretches the beats show as not the process's fault, merged and oldest first: the machine suspended
-    (``slept_s``), offline or not awake (a beat that says so covers the period before it), or off (the daemon's
-    ``boot`` moved between two beats: from the earlier beat to the new boot, less the time in which the explorer kept
-    running, because a daemon that died hours before the machine went off was not off).
+    (``slept_s``), offline or not awake (a beat that says so covers the period before it), or off (``boot`` moved
+    between two beats of either stream: from the earlier beat to the new boot, less the time in which the explorer kept
+    running, because a daemon that died hours before the machine went off was not off). ``boot`` is the machine's start as seen
+    at ``now`` (``boot_seen``), for the time before the first beat after a start. A clock set forward adds time that never
+    was; it is excused as well unless ``clock`` is False.
 
     An offline explorer run is one look an hour, so the hour before it is excused for the explorer only, less the time a
     daemon beat calls online; with ``who`` "daemon" it excuses nothing."""
@@ -192,12 +232,14 @@ def excused(beats: list[dict], now: float, who: str | None = None) -> list[tuple
                 iv.append((at - float(b["period_s"]), at))
             elif who != "daemon":
                 iv.extend(_without((at - float(b["period_s"]), at), online))
-        if b["who"] == "daemon":
-            boot, before = b.get("boot"), (prev or {}).get("boot")
-            if prev is not None and type(boot) in (int, float) and type(before) in (int, float) \
-                    and boot - before > BOOT_JITTER_S:
-                iv.extend(_off(float(prev["at"]), min(float(boot), at), on))
+        if _is_number(b.get("boot")):
+            if prev is not None:
+                iv.extend(_restarted(float(prev["at"]), prev["boot"], at, float(b["boot"]), on, clock))
             prev = b
+        elif b["who"] == "daemon":  # a daemon that could not tell; an explorer beat without it is an older version's
+            prev = None
+    if boot is not None and prev is not None and boot > prev["at"]:
+        iv.extend(_restarted(float(prev["at"]), prev["boot"], now, boot, on, clock))
     return _merge([(a, min(z, now)) for a, z in iv])
 
 

@@ -313,7 +313,7 @@ def _lost_cycles(lost: list[tuple[dict, float]], fetch_times: list[float] | None
 def _away(beats: list[dict], now: float) -> dict[str, list[tuple[float, float]]]:
     """What the beats excuse for each stream (``heartbeat.excused``). The explorer's holds all of it: the daemon's, and the hours
     before its own offline runs."""
-    return {who: heartbeat.excused(beats, now, who) for who in heartbeat.WHO}
+    return {who: heartbeat.excused(beats, now, who, boot=heartbeat.boot_seen(now)) for who in heartbeat.WHO}
 
 
 def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,

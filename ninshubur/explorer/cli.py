@@ -339,7 +339,7 @@ def cmd_run(args, app) -> int:
         """The heartbeat of this run (not of a dry run), then the exit code."""
         if not args.dry_run:
             heartbeat.explorer_beat(app.home, now=app.now(), due=waiting or worked, worked=worked, why=why, online=online,
-                                    began=began)
+                                    began=began, boot=heartbeat.boot_time(app.now()))
         return code
     try:
         if gate.stopped:

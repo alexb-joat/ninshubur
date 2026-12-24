@@ -82,7 +82,9 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         rows.append(stop)
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
-        excused, for_explorer = heartbeat.excused(beats, now, "daemon"), heartbeat.excused(beats, now, "explorer")
+        boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so
+        excused = heartbeat.excused(beats, now, "daemon", boot=boot)
+        for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
         for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue

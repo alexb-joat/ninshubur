@@ -117,10 +117,11 @@ class Report:
 
 
 def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | None = None,
-            before: dict[str, dict] | None = None) -> Report:
+            before: dict[str, dict] | None = None, boot: float | None = None) -> Report:
     """The uptime of ``beats`` (oldest first) over the ``days`` before ``now``. ``fetch_at`` (epoch seconds of the fetch-log
     lines, oldest first) credits the daemon's stretches that have no beat; None credits nothing. ``before`` holds the last beat of each stream
-    before the window: a stream that was silent as the window opened is counted from there, so a dead one is not left out."""
+    before the window: a stream that was silent as the window opened is counted from there, so a dead one is not left out.
+    ``boot`` is when the machine started, as seen at ``now`` (``heartbeat.boot_seen``)."""
     start = now - days * 86400
     beats = [b for b in beats if start <= b["at"] <= now]
     rep = Report(days=days, until=now)
@@ -129,7 +130,7 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
         return rep
     rep.since = beats[0]["at"] if beats else None
     known = sorted([*before.values(), *beats], key=lambda b: b["at"])
-    away = {who: heartbeat.excused(known, now, who) for who in heartbeat.WHO}
+    away = {who: heartbeat.excused(known, now, who, boot=boot) for who in heartbeat.WHO}
     rep.contradicted = heartbeat.contradicted(beats)
     counted_from = rep.since if rep.since is not None else start
     for who in heartbeat.WHO:
@@ -244,7 +245,7 @@ def read(home: Path, now: float, days: float) -> Report:
     start = now - days * 86400
     beats = heartbeat.read(home, start, now)
     before = {who: b for who in heartbeat.WHO if (b := heartbeat.last_before(home, who, start)) is not None}
-    rep = compute(beats, now, days, fetch_times(home, start, now), before)
+    rep = compute(beats, now, days, fetch_times(home, start, now), before, heartbeat.boot_seen(now))
     rep.reconstructed = _reconstructed(home, beats, now, start)
     return rep
 

@@ -30,6 +30,9 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur uptime`, `score` and `health` asked right after a start no longer count the hours the machine was off as lost until the daemon has written its first line. If the daemon does not start, only the time since the machine started is lost.
+- A clock set forward no longer counts as downtime in `ninshubur uptime` (Linux): a daemon that never missed a tick showed 120 lost cycles after a correction of one hour. Only the added time is excused.
+- Each explorer run records when the machine last started (Linux), as the daemon does. A night switched off is excused for an explorer that runs without a daemon, and a daemon that died is lost up to the last run that saw the same start, also when the runs were more than an hour and a half apart.
 - The page no longer says "crawler not running" while a crawl takes longer than 90 seconds: the file the page reads is now also written during a crawl.
 - A daemon or explorer that has been dead for longer than the window of `ninshubur uptime` is no longer said to have "no heartbeat yet", nor left out: its cycles in the window are lost, and the line says since when it is silent. One that was dead as the window opened and came back later is counted from the window's start, no longer from its return. Where nothing at all was written, the report says that a sleeping machine would look the same.
 - One explorer run that found no network no longer excuses a dead daemon for the hour before it, in `uptime`, `score` and `health`. It excuses the explorer only, and never a time the daemon was online; runs that said offline while the daemon was online are named.

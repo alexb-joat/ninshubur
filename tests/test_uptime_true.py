@@ -24,6 +24,8 @@ def clock(home, monkeypatch):
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: now[0])
     monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
     monkeypatch.setattr("ninshubur.explorer.cli._online", lambda app: None)
+    monkeypatch.setattr(heartbeat, "UPTIME_FILE", str(home / "no such file"))   # this machine started a day before, on this clock
+    monkeypatch.setattr(heartbeat, "_since_boot", lambda: now[0] - (MID - D))
     write_config(home, admit=False)
     write_profiles(home)
     return now
@@ -250,3 +252,84 @@ def test_the_page_says_on_in_the_middle_of_a_long_crawl(home, monkeypatch):
     clock.run(go())
     assert seen == [("on", True)] * 16
     assert webstate._crawler(home, env.scheduler.cfg, None, {"active": False}, clock.now() + 200)["state"] == "off"   # and dead is dead
+
+
+# -- the machine's start, in the explorer's beats too; findings 10 and 11 ----------------------------------------------------------
+def test_an_explorer_run_records_when_the_machine_started_also_where_proc_is_hidden(home, clock, monkeypatch, tmp_path):
+    """The explorer's unit has ``ProcSubset=pid``: there is no /proc/uptime in it."""
+    monkeypatch.setattr(heartbeat, "UPTIME_FILE", str(tmp_path / "hidden"))
+    monkeypatch.setattr(heartbeat, "_since_boot", lambda: 5000.0)
+    runs(clock, [1])
+    assert explorer_beats(home)[-1]["boot"] == clock[0] - 5000
+    monkeypatch.setattr(heartbeat, "_since_boot", lambda: None)   # a system without that clock
+    runs(clock, [2])
+    assert explorer_beats(home)[-1]["boot"] is None
+
+
+def test_the_explorers_boot_excuses_a_night_off_without_a_daemon(home):
+    explorer(home, MID, MID + 10 * H, boot=MID - 60)
+    explorer(home, MID + 20 * H, MID + 24 * H, boot=MID + 20 * H - 60)
+    rep = uptime.read(home, MID + 23 * H + 60, 1)
+    assert rep.streams["explorer"].lost == 0 and rep.excused_h == pytest.approx(11, abs=0.02)
+
+
+def test_a_dead_daemon_is_lost_up_to_the_last_run_that_saw_the_same_start(home):
+    """Two runs far apart with one boot time: the machine was on, however long the gap (the older rule excused it)."""
+    daemon(home, MID, MID + H, step=300.0, boot=MID - 60)
+    heartbeat.explorer_beat(home, now=MID + 4 * H, due=True, worked=True, boot=MID - 60)
+    heartbeat.explorer_beat(home, now=MID + 9 * H, due=True, worked=True, boot=MID - 60)
+    daemon(home, MID + 20 * H, MID + 21 * H, step=300.0, boot=MID + 20 * H - 60)
+    st = uptime.read(home, MID + 21 * H, 1).streams["daemon"]
+    assert st.lost == pytest.approx(8 * 12, abs=1)       # 01:00 to 09:00, not the night after it
+
+
+def present(monkeypatch, now, boot):
+    monkeypatch.setattr("ninshubur.heartbeat.time.time", lambda: now)
+    monkeypatch.setattr(heartbeat, "boot_time", lambda at, **kw: boot)
+
+
+def test_right_after_a_boot_the_night_is_excused_before_the_first_beat(home, monkeypatch):
+    from ninshubur import score
+    daemon(home, MID, MID + 8 * H, boot=MID - 60)
+    boot = MID + 18 * H
+    present(monkeypatch, boot + 20, boot)
+    rep = uptime.read(home, boot + 20, 1)
+    assert rep.streams["daemon"].share == 1.0 and rep.excused_h == pytest.approx(10, abs=0.02)
+    assert score.summary(home, boot + 20, 1)["uptime"]["daemon"]["lost"] == 0
+    present(monkeypatch, boot + H, boot)                  # an hour later and no daemon: that hour is lost, the night is not
+    assert uptime.read(home, boot + H, 1).streams["daemon"].lost == 119
+    assert score.summary(home, boot + H, 1)["uptime"]["daemon"]["lost"] == 119
+
+
+def test_a_question_about_another_time_does_not_use_this_machines_start(home, monkeypatch):
+    daemon(home, MID, MID + 8 * H, boot=MID - 60)
+    present(monkeypatch, MID + 99 * D, MID + 12 * H)
+    assert uptime.read(home, MID + 18 * H, 1).streams["daemon"].lost == 1200
+
+
+def test_health_right_after_a_boot_does_not_count_the_night(home, monkeypatch):
+    offer(home, MID, "https://alder.example/a", "https://alder.example/b")
+    read_page(home, MID + 7 * H, "https://alder.example/a")
+    daemon(home, MID, MID + 8 * H, boot=MID - 60, step=300.0)
+    now = MID + D + 60
+    present(monkeypatch, now, now - 30)
+    assert health.check(home, now).state == "ok"
+    present(monkeypatch, now, MID - 60)                   # the machine was never off
+    assert health.check(home, now).state == "degraded"
+
+
+def test_a_clock_set_forward_is_not_downtime_but_a_dead_hour_beside_it_is(home):
+    daemon(home, MID, MID + H, boot=MID - 5 * D)
+    daemon(home, MID + 2 * H, MID + 3 * H, boot=MID - 5 * D + H)        # the clock went forward by an hour
+    assert uptime.read(home, MID + 3 * H, 1).streams["daemon"].lost == 0
+    daemon(home, MID + 6 * H, MID + 7 * H, boot=MID - 5 * D + 2 * H)    # by one more, in a gap of three
+    assert uptime.read(home, MID + 7 * H, 1).streams["daemon"].lost == pytest.approx(2 * 120, abs=1)
+
+
+def test_a_clock_set_forward_is_no_restart_for_the_lease():
+    from ninshubur.lease import machine_excuses
+    rec = {"who": "daemon", "period_s": 30.0, "awake": True, "online": None, "due": True, "worked": True}
+    beats = [{**rec, "at": MID, "boot": MID - D}, {**rec, "at": MID + H, "boot": MID - D + H}]
+    assert machine_excuses(beats, MID - 10, MID + H) is False
+
+
