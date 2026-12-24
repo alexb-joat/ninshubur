@@ -54,7 +54,7 @@ def test_sources_add_refuses_a_disallowed_api_path_and_names_the_two_fields(home
     assert "robots_reviewed_paths" in reason and "robots_reviewed_terms_url" in reason and "source ab-jobs" in reason
 
 
-def test_sources_add_with_the_two_flags_admits_it_and_the_checklist_never_reads_as_a_plain_pass(home, capsys, monkeypatch):
+def test_sources_add_with_the_two_flags_admits_it_and_the_checklist_never_reads_as_a_plain_pass(home, capsys, monkeypatch, pauses):
     write_config(home, {})
     _app(home, monkeypatch, STAR)
     assert cli_mod.main(BASE + FLAGS) == 0
@@ -108,7 +108,7 @@ def test_the_sources_listing_shows_the_exception(home, capsys):
     assert "ab-jobs" in line and f"robots exception for /posting-api (terms: {TERMS})" in line
 
 
-def test_sources_test_shows_the_exception_and_its_checklist_line(home, capsys, monkeypatch):
+def test_sources_test_shows_the_exception_and_its_checklist_line(home, capsys, monkeypatch, pauses):
     _with_exception(home)
     _app(home, monkeypatch, STAR)
     assert cli_mod.main(["sources", "test", "ab-jobs"]) == 0
@@ -117,7 +117,7 @@ def test_sources_test_shows_the_exception_and_its_checklist_line(home, capsys, m
     assert "H2 PASS" in out and "allowed by a reviewed exception" in out and "robots allows" not in out
 
 
-def test_sources_test_of_a_source_without_the_fields_reads_a_plain_pass_where_robots_allows(home, capsys, monkeypatch):
+def test_sources_test_of_a_source_without_the_fields_reads_a_plain_pass_where_robots_allows(home, capsys, monkeypatch, pauses):
     write_config(home, {"ab-jobs": {
         "adapter": "ashby", "params": {"boards": ["acme"], "companies": {"acme": {"name": "Acme Inc", "domain": "acme.example"}}},
         "trust": trust(0, "ashby_jobs.v1")}})

@@ -30,14 +30,17 @@ def page(data, monkeypatch):  # noqa: F811
     p.close()
 
 
-def sleeper(started: list | None = None, cancelled: list | None = None, first: dict | None = None):
-    """A look that never ends by itself: it may emit one event, then waits until it is cancelled."""
+def sleeper(started: list | None = None, cancelled: list | None = None, first: dict | None = None, over: threading.Event | None = None):
+    """A look that never ends by itself: it may emit one event, then waits until it is cancelled (or ``over`` is set)."""
     async def run(home, source):
         if first:
             live.HUB.emit(first["step"], source=source)
         (started if started is not None else []).append(source)
         try:
-            await asyncio.sleep(30)
+            for _ in range(3000):
+                if over is not None and over.is_set():
+                    break
+                await asyncio.sleep(0.01)
         except asyncio.CancelledError:
             (cancelled if cancelled is not None else []).append(source)
             raise
@@ -135,14 +138,14 @@ def test_api_live_the_screens_script_is_served(page):
     assert status == 200 and headers["content-type"].startswith("text/css")
 
 def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
-    monkeypatch.setattr(webscreen, "LOOK_TIMEOUT_S", 3)
-    started: list = []
-    monkeypatch.setattr(webscreen, "run_look", sleeper(started))
+    started, over = [], threading.Event()
+    monkeypatch.setattr(webscreen, "run_look", sleeper(started, over=over))
     assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
     status, _, body = page.post("/api/look", {"source": "claude-status", "confirm": True})
     assert status == 409 and "already running" in json.loads(body)["error"]
     status, _, body = page.post("/api/look", {"source": "claude-status"})
     assert status == 409, "the preview says so too"
+    over.set()
 
 
 def test_api_look_the_look_is_stopped_at_the_timeout(page, monkeypatch):

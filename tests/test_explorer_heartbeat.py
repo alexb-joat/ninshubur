@@ -8,7 +8,7 @@ import pytest
 from ninshubur import heartbeat
 from ninshubur.__main__ import main
 from ninshubur.explorer import cycle
-from tests.conftest import NOW, write_config, write_profiles
+from tests.conftest import NOW, every_beat, write_config, write_profiles
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def cli(home, capsys, monkeypatch):
 
 
 def beats(home):
-    return [b for b in heartbeat.read(home, 0, 4_000_000_000) if b["who"] == "explorer"]
+    return every_beat(home, "explorer")
 
 
 def fake_cycle(monkeypatch, report):
