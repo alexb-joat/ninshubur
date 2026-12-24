@@ -811,7 +811,7 @@ try. A type is offered only when it reads all the values kept from that page (at
 differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
 
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
-page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works; the list shows such a path as `funder.@id`, so write
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. `-`, `N/A`, `null` and `undefined` count as no value.
 

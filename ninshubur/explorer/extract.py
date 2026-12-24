@@ -396,29 +396,40 @@ def _with_currency(value, currency: str):
     return both if len(both) <= MAPPED_CAPS["value"] else value
 
 
-def _nodes_by_id(blobs: list, budget: int = 20_000) -> dict[str, dict]:
-    """The page's JSON-LD nodes by their ``@id``, for the pointers to them (``{"@id": "#org"}``). A node told in several places has the
-    properties of all, the first of each. A Person is not in it, nor is anything with the id of one, and nothing inside one is looked at."""
+def _node_id(i: str, base: str) -> str:
+    """An ``@id`` as the address it stands for on this page, so ``#jane`` and the same told in full are one."""
+    try:
+        u = urlsplit(urljoin(base, i))
+    except ValueError:
+        return i
+    return urlunsplit((u.scheme, u.netloc.lower(), u.path or ("/" if u.netloc else ""), u.query, u.fragment))
+
+
+def _nodes_by_id(blobs: list, base: str, budget: int = 20_000) -> dict[str, dict]:
+    """The page's JSON-LD nodes by their ``@id`` (``_node_id``), for the pointers to them (``{"@id": "#org"}``). A node told in several
+    places has the properties of all, the first of each. A Person is not in it, nor is anything with the id of one, wherever on the page
+    that Person is told; no property told inside a Person is taken."""
     out: dict[str, dict] = {}
     people: set[str] = set()
     for blob in blobs:
-        stack, seen = [blob], 0
+        stack, seen = [(blob, False)], 0
         while stack and seen < budget:
-            cur = stack.pop()
+            cur, in_person = stack.pop()
             seen += 1
             if isinstance(cur, list):
-                stack.extend(reversed(cur))
+                stack.extend((v, in_person) for v in reversed(cur))
             elif isinstance(cur, dict):
                 i = cur.get("@id")
+                key = _node_id(i, base) if isinstance(i, str) else None
                 if _is_person(cur):
-                    if isinstance(i, str):
-                        people.add(i)
-                    continue
-                if isinstance(i, str) and cur.keys() - {"@id", "@type"}:
-                    node = out.setdefault(i, {})   # filled in place: a copy for each telling would cost their number squared
+                    in_person = True   # looked through only for the ids of other people
+                    if key is not None:
+                        people.add(key)
+                elif not in_person and key is not None and cur.keys() - {"@id", "@type"}:
+                    node = out.setdefault(key, {})   # filled in place: a copy for each telling would cost their number squared
                     for k, v in cur.items():
                         node.setdefault(k, v)
-                stack.extend(v for v in reversed(cur.values()) if isinstance(v, (dict, list)))
+                stack.extend((v, in_person) for v in reversed(cur.values()) if isinstance(v, (dict, list)))
     return {i: node for i, node in out.items() if i not in people}
 
 
@@ -614,8 +625,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     def find(ref: str) -> dict | None:
         nonlocal nodes
         if nodes is None:   # once a page, and only for a page with such a pointer
-            nodes = _nodes_by_id(blobs)
-        return nodes.get(ref)
+            nodes = _nodes_by_id(blobs, base)
+        return nodes.get(_node_id(ref, base))
 
     def take(obj) -> bool:
         nonlocal heading

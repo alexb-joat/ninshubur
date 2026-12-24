@@ -336,6 +336,30 @@ def test_a_pointer_that_leads_nowhere_to_itself_or_to_a_person_gives_no_value():
         assert mapped(ld_doc({"@graph": [thing(publisher=to), *others]}), BASE, THING) == [bare], others
 
 
+def test_a_person_is_one_under_an_id_told_short_or_in_full():
+    bare = {"name": "Tide tables", "url": "https://shelf.example/tides"}
+    for short, full in (("#ann", f"{BASE}#ann"), ("/people#ann", "https://shelf.example/people#ann")):
+        for person, named, to in ((full, short, short), (short, full, full), (short, full, short), (full, short, full)):
+            others = [{"@type": "Person", "@id": person}, {"@id": named, "name": "Ann Example"}]
+            assert mapped(ld_doc({"@graph": [thing(publisher={"@id": to}), *others]}), BASE, THING) == [bare], others
+    office = {"@type": "Organization", "@id": f"{BASE}#office", "name": "Harbour Office"}   # the same, for one that is no Person
+    assert mapped(ld_doc([thing(publisher={"@id": "#office"}), office]), BASE, THING) == [{**bare, "by": "Harbour Office"}]
+
+
+def test_a_person_told_only_inside_another_person_is_still_one():
+    bare = {"name": "Tide tables", "url": "https://shelf.example/tides"}
+    ann = {"@type": "Person", "@id": "#ann"}
+    for bob in ({"@type": "Person", "knows": ann}, {"@type": "Person", "knows": [{"@type": "Person", "colleague": ann}]},
+                {"@type": "Person", "worksFor": {"@type": "Organization", "member": ann}}):
+        others = [{"@id": "#ann", "name": "Ann Example"}, bob]
+        assert mapped(ld_doc({"@graph": [thing(publisher={"@id": "#ann"}), *others]}), BASE, THING) == [bare], others
+    # what a Person's own data tells about something that is no Person is not taken from there, and takes nothing away
+    office = {"@type": "Organization", "@id": "#office", "name": "Harbour Office"}
+    bob = {"@type": "Person", "worksFor": {"@type": "Organization", "@id": "#office", "name": "Bob's own words"}}
+    got = mapped(ld_doc([thing(publisher={"@id": "#office"}), bob, office]), BASE, THING)
+    assert got == [{**bare, "by": "Harbour Office"}]
+
+
 def test_many_pointers_cost_no_more_than_the_page():
     n = 2000
     blob = {"@graph": [{"@id": f"#{i}", "publisher": {"@id": f"#{(i + 1) % n}"}, "name": f"n{i}"} for i in range(n)]
