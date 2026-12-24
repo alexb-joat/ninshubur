@@ -281,13 +281,19 @@
     });
   }
   function undoFlow() {
-    const dirty = changed().length > 0;
+    const name = S.profile, typed = changed().length ? JSON.stringify(S.form) : null;
     X.ask({
       title: 'Undo the last change?', path: '/api/qualify/undo', payload: {}, confirm: (b) => ({ id: b.id }),
       confirmText: (b) => (b.id ? 'Undo change #' + b.id : 'Undo'),
-      extra: (b) => (dirty && b.profile === S.profile ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.') : null),
+      extra: (b) => (typed && b.profile === name ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.')
+        : S.drafts[b.profile] ? h('p', null, 'Your edit of ' + b.profile + ' stays, not saved.') : null),
       reread: () => load(S.profile),
-      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[res.body.profile]; load(S.profile); } },
+      done: (res) => {
+        if (!res.ok || !res.body.written) return;
+        const kept = S.drafts[name];
+        if (res.body.profile === name && kept && JSON.stringify(kept.form) === typed) delete S.drafts[name]; // only the edit the dialog named
+        load(S.profile);
+      },
     });
   }
 

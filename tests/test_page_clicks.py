@@ -189,6 +189,13 @@ def test_a_lost_apply_can_be_pressed_again(clicks):
 
 
 # --- typed text is never dropped without a word -----------------------------------------------------------
+def test_undo_keeps_the_typed_question_of_a_profile_not_on_screen(clicks):
+    got = clicks("prompts_undo_of_a_profile_not_on_screen")
+    assert "beta" in got["asked"] and "Your edit of beta stays" in got["asked"]
+    assert got["file"] == "First question of beta?" and got["box"] == "My long typed question of beta?"
+    assert "not saved" in got["chip"] and "Saved elsewhere" in got["page"]
+
+
 # --- an answer is drawn only in the dialog that asked -----------------------------------------------------
 # --- Orders ----------------------------------------------------------------------------------------------
 @pytest.fixture
