@@ -1067,6 +1067,25 @@ def test_a_job_title_is_found_as_a_word_a_plural_or_part_of_a_compound(title, jo
     assert rel.title_in(title, job)
 
 
+@pytest.mark.parametrize("title, job", [
+    ("Lager", "Mitarbeiter Frischlager (m/w/d)"), ("Lager", "Staplerfahrer Fleischlager"), ("Lager", "Tischlager"), ("Agent", "Softwareagent"),
+    ("Agent", "Careagent"), ("Porter", "Theatreporter"), ("Leiter", "Leiterplattenproduktionsleiter"), ("Intern", "Internationalintern"),
+    ("Nurse", "Nursery Nurse"), ("Actor", "Contractor / Actor"),
+])
+def test_a_word_named_as_another_one_hides_no_compound_of_the_title(title, job):
+    assert rel.title_in(title, job)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("Lager", "Schlagersänger"), ("Agent", "Reagents Technician"), ("Leiter", "Flugbegleiterin"), ("Leiter", "Leiterplattenbestücker"),
+    ("Actor", "Subcontractors"), ("Actor", "Factory Hand"), ("Actor", "Refactoring Specialist"), ("Actor", "Tractor Mechanic"), ("Rector", "Subdirector"),
+    ("Cook", "Cookies"), ("Nurse", "Nurseries Lead"), ("Intern", "Internationale Spedition"), ("Porter", "Reporters"), ("Tester", "Protester"),
+    ("Writer", "Underwriters"), ("Editor", "Creditors Clerk"), ("Head", "Overhead Crane"), ("Driver", "Screwdrivers"),
+])
+def test_a_word_named_as_another_one_is_not_the_title(title, job):
+    assert not rel.title_in(title, job)
+
+
 def test_short_titles_pick_the_right_jobs_and_speakers(home):
     from tests.test_companies import add_item
     env, sug = company_env(home, {"client-a": {"titles": ["CRO", "CTO", "COO", "VP Sales"], "topics": ["python"]}})

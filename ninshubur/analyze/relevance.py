@@ -47,11 +47,13 @@ _WHOLE_BEFORE = "(?<![\u0e40-\u0e44\u0ec0-\u0ec4\u1039\u17d2])"
 _WHOLE_AFTER = f"(?!(?![\u0590-\u06ff])[{MARKS}\u0e30\u0e32\u0e33\u0e45\u0eb0\u0eb2\u0eb3])"
 # Other words that hold a job title. No rule on length or endings tells them from the title's own forms and compounds
 # ("Internship", "Leiterin"), so they are named, by title; every other longer word counts.
+# They count at the start of a word only: "schlager" is also in "Frischlager". Three count anywhere, because the longer word
+# is another one too ("Flugbegleiter", "Subcontractor", "Subdirector") and no compound of the title was found to hold them.
 _OTHER_WORDS = {
-    "actor": ("contractor", "subcontractor", "factor", "tractor"), "agent": ("reagent",), "cook": ("cookie",), "driver": ("screwdriver",),
-    "editor": ("creditor",), "head": ("overhead",), "intern": ("internal", "internat"), "lager": ("schlager",),
-    "leiter": ("leiterplatte", "begleiter"), "nurse": ("nursery", "nurseries"), "porter": ("reporter",),
-    "rector": ("director",), "tester": ("protester",), "writer": ("underwriter",),
+    "actor": r"contractor|\b(?:re)?factor|\btractor", "agent": r"\breagent", "cook": r"\bcookie", "driver": r"\bscrewdriver",
+    "editor": r"\bcreditor", "head": r"\boverhead", "intern": r"\binterna[lt]", "lager": r"\bschlager",
+    "leiter": r"\bleiterplatte|begleiter", "nurse": r"\bnurser(?:y|ies)", "porter": r"\breporter", "rector": "director",
+    "tester": r"\bprotester", "writer": r"\bunderwriter",
 }
 
 
@@ -104,7 +106,7 @@ def _title_re(title: str) -> tuple[re.Pattern, re.Pattern | None]:
     if last and _short(last[0], last[0] == title):
         after = "s?" + _after(folded[-1], joined)
     others = _OTHER_WORDS.get(folded)
-    return re.compile(before + re.escape(folded) + after), re.compile(rf"(?:{'|'.join(others)})\w*") if others else None
+    return re.compile(before + re.escape(folded) + after), re.compile(others) if others else None
 
 
 def title_in(title: str, text: str) -> bool:
