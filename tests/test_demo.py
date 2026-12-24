@@ -172,13 +172,34 @@ def test_the_page_answers_and_stopping_removes_the_folder(tmp_path, stop):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _start(args: list[str], **kw) -> subprocess.Popen:
+    """The child as a terminal starts it: Ctrl+C reaches it. A shell script that runs the tests with ``&`` has them ignore
+    SIGINT, and a child inherits that: the demo then never saw the test's SIGINT, and the test waited its 30 s out. A signal
+    this process handles is back to its default in the child (POSIX exec), so it is handled here while the child starts."""
+    was = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        return subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **kw)
+    finally:
+        signal.signal(signal.SIGINT, was)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="an ignored SIGINT is inherited on POSIX only")
+def test_a_child_gets_ctrl_c_even_when_the_tests_run_in_the_background_of_a_script():
+    was = signal.signal(signal.SIGINT, signal.SIG_IGN)  # as `python -m pytest &` in a script starts them
+    try:
+        child = _start([sys.executable, "-c", "import signal; print(signal.getsignal(signal.SIGINT) is signal.default_int_handler)"])
+        assert signal.getsignal(signal.SIGINT) is signal.SIG_IGN, "the tests' own setting is put back"
+    finally:
+        signal.signal(signal.SIGINT, was)
+    assert child.communicate(timeout=30)[0].strip() == "True"
+
+
 def _page_answers_and_stopping_removes_the_folder(tmp_path, tmp, stop):
     env = {**os.environ, "TMPDIR": str(tmp), "HOME": str(tmp_path / "user"), "NINSHUBUR_HOME": str(tmp_path / "real-home")}
     env.pop("NINSHUBUR_CONFIG", None)
     env.pop("NINSHUBUR_PROFILES", None)
     port = demo.free_port(0)
-    proc = subprocess.Popen([sys.executable, "-m", "ninshubur", "demo", "--no-open", "--port", str(port)], env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = _start([sys.executable, "-m", "ninshubur", "demo", "--no-open", "--port", str(port)], env=env)
     try:
         deadline, status = time.monotonic() + 60, None
         while time.monotonic() < deadline and status != 200:
