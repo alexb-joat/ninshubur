@@ -59,13 +59,13 @@ host of its own (it reads the homepages of events other sources stored), so `sou
 event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
 refused and says so: run the conference source first.
 
-**After upgrading, run `ninshubur sources test --all` once, or every source stops fetching.**
+**After upgrading from 0.3.1 or earlier, run `ninshubur sources test --all` once, or every source stops fetching.**
 
 The first runs can take minutes: requests to one host are spaced at least a second apart, and nothing is printed until the
 last source ends. On 23 December 2026 the first `run` took 35 s with four of the example sources, and the next one, the first
 to read `event-sites` (53 event pages), 1 min 32 s: one measurement each. That day's tests and runs downloaded about 4 MB.
 Later runs ask only what is due. A second `run` right away says
-"nothing due": each source has its own cadence (conference data daily, Hacker News every 2 to 12
+"nothing due": each source has its own cadence (conference data daily, up to weekly while it does not change, Hacker News every 2 to 12
 hours). `run --force` fetches anyway.
 
 ## 3. Reading a suggestion
@@ -220,8 +220,8 @@ For a bigger site set `--param max_postings=1000` (at most 2000); a run whose la
 so in its notes. Sites on Lever's EU instance (`jobs.eu.lever.co`) are not read yet.
 
 Five adapters read a company's own careers site, one per platform, under the same three rules as the job boards above:
-a fixed extraction (only the fields the adapter's schema names are kept), a host the code checks, and no retry. Each
-reads one page a day and says so in its source block; `config.example.yaml` has a commented source for each, with the
+a fixed extraction (only the fields the adapter's schema names are kept), a host the code checks, and no retry. Each reads one page
+per board or query, at most five a run, about once a day (less often while nothing changes), and says so in its source block; `config.example.yaml` has a commented source for each, with the
 trust block filled in. Write the block into `config.yaml` by hand, fill in the trust fields from the terms page you read
 yourself, then `ninshubur sources test <name>` shows the admission checks. (`sources add` has no flag for `trust.hosts` yet,
 so the three adapters that need it cannot be added with it.)
