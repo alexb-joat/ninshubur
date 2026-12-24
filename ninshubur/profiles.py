@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -126,6 +127,21 @@ class Profile:
         return {str(t.get("id") or t.get("repo") or t.get("provider") or "").lower() for t in self.tools_in_use}
 
 
+def _marks() -> str:
+    """The combining marks (vowel signs, tone marks, accents) as the inside of a regular expression's ``[...]``: ``\\w`` leaves
+    them out. The marks nobody can see (joiners, variation selectors) are not in it."""
+    unseen = {0x34F, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0xFE00, 0xFE10)}
+    spans: list[list[int]] = []
+    for c in range(0x300, 0x20000):
+        if unicodedata.category(chr(c)) in ("Mn", "Mc") and c not in unseen:
+            if spans and spans[-1][1] == c - 1:
+                spans[-1][1] = c
+            else:
+                spans.append([c, c])
+    return "".join(f"{chr(a)}-{chr(b)}" for a, b in spans)
+
+
+MARKS = _marks()
 _TERM_RE = re.compile(r"^[\w .+#/&'-]{1,60}$")
 
 

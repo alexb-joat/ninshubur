@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
-from ..profiles import Profile
+from ..profiles import MARKS, Profile
 
 HALF_LIFE_DAYS = {"service_request": 7, "social": 7, "thread": 7, "pain": 14, "news": 14, "hiring": 21,
                   "tooling": 30, "discovery": 30, "event": 45, "incident": 1, "status_component": 1}
@@ -36,6 +38,58 @@ class Relevance:
 
 def _term_re(term: str) -> re.Pattern:
     return re.compile(r"(?<!\w)" + re.escape(term.lower()) + r"(?!\w)")
+
+
+# Scripts that put no space between words: Thai, Lao, Myanmar, Khmer, kana and Han. The letter beside a word there says nothing.
+_NO_SPACES = ("\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf"
+              "\u4e00-\u9fff\uf900-\ufaff\uff66-\uff9f\U00020000-\U0003ffff")
+# Scripts that write articles, particles or the next noun onto a word: Hebrew, Arabic and Korean.
+_ATTACHED = "\u0590-\u06ff\u0750-\u077f\u1100-\u11ff\uac00-\ud7af"
+# Half a syllable is no word: no vowel sign or tone mark may follow (Hebrew and Arabic ones are optional in writing, so they may),
+# and no Thai or Lao vowel written before its consonant, or joiner of a Khmer or Myanmar cluster, may stand in front.
+_WHOLE_BEFORE = "(?<![\u0e40-\u0e44\u0ec0-\u0ec4\u1039\u17d2])"
+_WHOLE_AFTER = f"(?!(?![\u0590-\u06ff])[{MARKS}\u0e30\u0e32\u0e33\u0e45\u0eb0\u0eb2\u0eb3])"
+# What a title of four to six letters may end in and still be the same title: plural, feminine and case endings of European
+# languages and Turkish. "Cookie", "Internal" and "Nursery" are other words.
+_ENDING = "(?:e?s|e|e?n|in|innen|er|a|as|ka|[iıuü]|s[iıuü]|l[ae]r[iı]?|[\u0400-\u04ff]{1,3})?"
+
+
+def _fold(text: str) -> str:
+    return unicodedata.normalize("NFC", text.lower())
+
+
+def _before(first: str, joined: str) -> str:
+    """What has to stand in front of a word that starts with ``first``: no other letter, unless it is of a ``joined`` script."""
+    if re.match(f"[{joined}]", first):
+        return _WHOLE_BEFORE
+    return rf"(?<![^\W{joined}])(?:(?<![{MARKS}])|(?<=[{joined}]))"
+
+
+def _after(last: str, joined: str) -> str:
+    """The same for what follows a word that ends with ``last``."""
+    return _WHOLE_AFTER if re.match(f"[{joined}]", last) else rf"(?![^\W{joined}])" + _WHOLE_AFTER
+
+
+@lru_cache(maxsize=4096)
+def _title_re(title: str) -> re.Pattern:
+    title = _fold(title)
+    before = after = ""  # no rule beside a sign: ".NET" is in "ASP.NET", "C++" in "C++20"
+    if first := re.match(rf"[\w{MARKS}]+", title):
+        before = _before(title[0], _NO_SPACES + _ATTACHED)
+        if len(first[0]) >= 4:  # the end of a compound ("Vertriebsleiter", "Cofounder"), but not "Director" for "Rector"
+            before = rf"(?:{before}|(?<=[a-z\u00df-\u052f]{{3}})|(?<=\bco))"
+    if last := re.search(rf"[\w{MARKS}]+\Z", title):
+        if len(last[0]) >= 7:  # long enough to start a compound: "Vertrieb" in "Vertriebsleiter", "Engineer" in "Engineering"
+            after = _WHOLE_AFTER
+        else:
+            after = (_ENDING if len(last[0]) >= 4 else "s?") + _after(title[-1], _NO_SPACES + _ATTACHED)
+    return re.compile(before + re.escape(title) + after)
+
+
+def title_in(title: str, text: str) -> bool:
+    """Whether a job title of a profile is in ``text`` as a word: also in the plural, with another ending, or as part of a
+    compound, but a short one never inside another word ("CTO" is not in "Director")."""
+    return bool(_title_re(title).search(_fold(text)))
 
 
 def lexical(text: str, profile: Profile) -> tuple[float, tuple[str, ...], tuple[str, ...]]:

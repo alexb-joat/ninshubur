@@ -315,7 +315,7 @@ class Suggester:
             topic_hit = str(attrs.get("topic", "")).lower() in {t.lower() for t in profile.topics}
             geo_rel = 1.0 if city_hit else (0.85 if country_hit else (0.7 if topic_hit else 0.5))
             matched_orgs = [o for o in orgs if profile.company_by_name(o["name"]) or (o.get("domain") and profile.company_by_key(f"company:{o['domain']}"))]
-            matched_people = [p for p in persons if p.get("title") and any(t.lower() in p["title"].lower() for t in profile.titles)]
+            matched_people = [p for p in persons if p.get("title") and any(rel.title_in(t, p["title"]) for t in profile.titles)]
             paid = [o for o in orgs if o.get("link_role") in ("sponsor", "exhibitor", "partner")]
             n_matched = len(matched_orgs) + len(matched_people)
             match_ratio = min(1.0, 0.5 + 0.5 * n_matched / max(1, len(paid) + len(persons)) + 0.1 * min(5, n_matched))
@@ -407,7 +407,7 @@ class Suggester:
             posted, how = _since(it)
             company = targets.get(res.key)
             lex, matched, negatives = rel.lexical(it["title"], profile)
-            title_hit = any(t.lower() in it["title"].lower() for t in profile.titles)
+            title_hit = any(rel.title_in(t, it["title"]) for t in profile.titles)
             roles = [r for r in (attrs.get("roles") or []) if isinstance(r, str)]
             if not (company or lex > 0 or title_hit or roles) or negatives:
                 continue

@@ -1031,3 +1031,48 @@ def test_an_outage_without_a_start_does_not_start_again_every_day(home):
     env.clock.advance(2 * DAY)
     s, = [s for s in sug.build_all() if s.kind == "tool_outage"]
     assert s.reasons[0].endswith(f"first seen {_d(NOW)}") and s.evidence[0]["values"]["first_seen"] == _d(NOW)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("CTO", "Director of Nursing"), ("CRO", "Microservices Engineer"), ("COO", "Line Cook"), ("ИТ", "Кредитный аналитик"),
+    ("Leiter", "Leiterplattenbestücker"),
+    ("Intern", "International Tax Lawyer"), ("Cook", "Cookie Developer"), ("Nurse", "Nursery Teacher"), ("Porter", "News Reporter"),
+    ("Rector", "Art Director"), ("VP", "MVP Tester"), ("ที", "ที่ปรึกษา"),  # half a syllable of "adviser"
+])
+def test_a_job_title_is_not_found_inside_another_word(title, job):
+    assert not rel.title_in(title, job)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("VP Sales", "VP Sales, EMEA"), ("vp sales", "VP SALES"), ("CTO", "CTO/Co-Founder"), ("CTO", "Fractional CTOs"), ("SDR", "Senior-SDR (m/w/d)"),
+    ("Founder", "Co-Founder"), ("Founder", "Cofounder"), ("Account Executive", "Account Executives, DACH"), ("Coach", "Coaches"),
+    ("Software Engineer", "Head of Software Engineering"), ("Sales", "Presales Consultant"),
+    ("C++", "Senior C++ Developer"), ("C++", "C++20 Engineer"), (".NET", "Senior .NET Developer"), (".NET", "ASP.NET Developer"), ("C#", "C#/.NET"),
+    ("Leiter", "Vertriebsleiter Nord"), ("Leiter", "Filialleiterin"), ("Manager", "Vertriebsmanager:in"), ("Arzt", "Zahnarzt"), ("Vertrieb", "Vertriebsleiter"), ("Marketing", "Marketingleitung"),
+   
+    ("Entwickler", "Softwareentwicklerinnen"), ("Director", "Directora de Ventas"), ("Müdür", "SATIŞ MÜDÜRÜ"),
+    ("Менеджер", "Ищем менеджера по продажам"), ("Врач", "Главврач"), ("Инженер", "Инженеры"),
+    ("営業", "法人営業部長"), ("マネージャー", "セールスマネージャー"), ("CTO", "CTO候補"), ("销售经理", "高级销售经理（上海）"), ("ผู้จัดการ", "รับสมัครผู้จัดการฝ่ายขาย"),
+    ("개발자", "백엔드개발자"), ("영업", "영업팀장"), ("مدير", "المدير التنفيذي"), ("מנהל", "המנהל"),
+    ("Café Manager", "Cafe\u0301 Manager"),
+])
+def test_a_job_title_is_found_as_a_word_a_plural_or_part_of_a_compound(title, job):
+    assert rel.title_in(title, job)
+
+
+def test_short_titles_pick_the_right_jobs_and_speakers(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"client-a": {"titles": ["CRO", "CTO", "COO", "VP Sales"], "topics": ["python"]}})
+    for title, firm in (("Microservices Engineer", "Aye"), ("Director of Nursing", "Bee"), ("Line Cook", "Cee"), ("VP Sales, EMEA", "Dee"),
+                        ("CTO (m/w/d)", "Eff")):
+        add_item(env.conn, "hn", firm, title=title)
+    add_conference(env.conn)
+    page, = rows(env.conn, "SELECT id FROM items WHERE kind='prospect_page'")
+    for n, title in enumerate(("Director of Nursing", "CTO")):
+        pid = env.conn.execute("INSERT INTO entities(type, key, name, title, source, legal_basis, fetched_at) VALUES ('person', ?, ?, ?, 'made-up', 'x', ?)",
+                               (f"person:{n}", f"Speaker {n}", title, NOW)).lastrowid
+        env.conn.execute("INSERT INTO item_entities(item_id, entity_id, role) VALUES (?,?,'speaker')", (page["id"], pid))
+    built = sug.build_all()
+    assert sorted(s.title for s in built if s.kind == "hiring_signal_outreach") == ["Dee is hiring: VP Sales, EMEA", "Eff is hiring: CTO (m/w/d)"]
+    conf, = [s for s in built if s.kind == "conference_prospecting"]
+    assert "1 speakers with target titles" in conf.reasons[1]
