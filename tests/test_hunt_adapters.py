@@ -3,6 +3,7 @@
 """Bug hunt, adapters area: odd values and malformed input that a site controls must be dropped, never crash a read."""
 from __future__ import annotations
 
+import json
 import random
 
 import pytest
@@ -78,3 +79,25 @@ def test_two_entries_with_different_guids_stay_two_records(guids):
 def test_an_ordinary_guid_keeps_the_id_it_always_had():
     (item,) = feed_items("<item><title>t</title><guid>tag:blog.example.com,2026:1</guid><link>https://blog.example.com/1</link></item>")
     assert item.uid == item_uid("feed", "tag:blog.example.com,2026:1")
+
+
+BAD_LINKS = ["http://[", "//[", "https://[x]/speakers", "http://ex\u2100ample.com/sponsors"]
+
+
+def event_page(html: str):
+    plan = FetchPlan(url="https://conf.example.com/", key="event_sites:u1:home", purpose="event homepage: Conf")
+    src = SourceConfig(name="events", adapter="event_sites", params={})
+    return get_adapter("event_sites").parse(src, Fetched(plan=plan, status=200, body=html.encode()), NOW)
+
+
+@pytest.mark.parametrize("bad", BAD_LINKS)
+def test_a_link_nobody_can_read_does_not_stop_the_event_page(bad):
+    ld = json.dumps({"@type": "Event", "sponsor": {"name": "Ld Co", "url": bad}})
+    res = event_page(f'<a href="{bad}">Speakers</a><a href="/speakers">Speakers</a>'
+                     f'<div class="sponsors"><div class="c"><a href="{bad}"><img alt="Acme"></a></div>'
+                     f'<div class="c"><a href="https://bco.example/"><img alt="Bco"></a></div></div>'
+                     f'<script type="application/ld+json">{ld}</script>'
+                     f'<div itemscope itemtype="https://schema.org/Organization"><span itemprop="name">Md Co</span>'
+                     f'<meta itemprop="url" content="{bad}"></div>')
+    assert {e.name for e in res.items[0].entities} == {"Ld Co", "Md Co", "Acme", "Bco"}
+    assert [p.url for p in res.followups] == ["https://conf.example.com/speakers"]
