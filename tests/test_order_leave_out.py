@@ -314,9 +314,11 @@ def test_a_word_no_value_of_an_enum_has_is_refused():
 
 def test_the_quick_look_before_the_rule_never_hides_a_word():
     """``found`` looks at a cell's letters first and reads its words only when they could be there: the answer is the rule's."""
-    cells = ["Réservé", "isn't sold", "isn’t it sold", "SATILDI", "مُباع", "مـباع", "판매완료 (어제)", "यह बिक गया है", "ＳＯＬＤ", "so\u00adld", "ǾRE", "ﬁnal sale",
+    cells = ["Réservé", "isn't sold", "isn’t it sold", "SATILDI", "مُباع", "مـباع", "판매완료 (어제)", "यह बिक गया है", "ＳＯＬＤ",
+             "so\u00adld", "ǾRE", "ﬁnal sale",
              "Straße", "STRASSE", "Πωλήθηκε", "ещё", "【売約済み】", "می\u200cشود", "İstanbul", "C++", "sold"]
-    words = ["reserve", "sold", "isn't", "satıldı", "مباع", "판매완료", "बिक गया", "ore", "final", "strasse", "πωληθηκε", "еще", "売約済み", "می شود", "istanbul", "c++"]
+    words = ["reserve", "sold", "isn't", "satıldı", "مباع", "판매완료", "बिक गया", "ore", "final", "strasse", "πωληθηκε", "еще", "売約済み",
+             "می شود", "istanbul", "c++"]
     rule = {(w, c) for w in words for c in cells if orderwords.stands_in(w, c)}
     quick = {(w["word"], c) for c in cells for w in orderwords.found({"f": words}, {"f": c})}
     assert quick == rule and len(rule) >= 16
@@ -324,7 +326,8 @@ def test_the_quick_look_before_the_rule_never_hides_a_word():
 
 # -- what other places say -------------------------------------------------------------------------------------------------
 def test_the_fill_box_counts_the_rows_the_words_left_out_too(lot, home, capsys):
-    save(home, van({"status": ["for sale", "sold", "reserved", "unsold", "open"]}, how={"structured": {"types": ["Vehicle"], "map": {"status": "offers.availability"}}}))
+    save(home, van({"status": ["for sale", "sold", "reserved", "unsold", "open"]},
+              how={"structured": {"types": ["Vehicle"], "map": {"status": "offers.availability"}}}))
     assert main(["order", "results", "used-vans"]) == 0
     said = capsys.readouterr().out
     assert "status  6 of 7  nothing at offers.availability on the page" in said and "check the path" not in said
