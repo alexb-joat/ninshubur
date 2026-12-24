@@ -213,3 +213,18 @@ def test_a_plain_row_of_headings_keeps_the_checks_on_people():
     got = read(table("Drachen | Stoff | Spannweite", *rows, cell="td"), **KITE)
     assert [(r["name"], r.get("stoff")) for r in got] == [("Bora", "Nylon"), ("Mistral", None)]
     assert read(table("Drachen | Stoff | Spannweite | Telefon", "Bora | Nylon | 2 m | x", "Mistral | Seide | 3 m | y", cell="td"), **KITE) == []
+
+
+def test_a_row_or_a_block_gets_the_one_link_beside_its_name():
+    def rows(*links: str) -> list:
+        body = "".join(f"<tr><td>{n}</td><td>Nylon</td><td>2 m</td><td>{a}</td></tr>" for n, a in zip(("Bora", "Mistral"), links, strict=True))
+        page = f"<table><tr><th>Drachen</th><th>Stoff</th><th>Spannweite</th><th></th></tr>{body}</table>"
+        cards = "".join(f"<div><h3>{n}</h3><p>Stoff: Nylon</p><p>Spannweite: 2 m</p>{a}</div>" for n, a in zip(("Bora", "Mistral"), links, strict=True))
+        assert [r["url"] for r in read(page, **KITE)] == [r["url"] for r in read(cards, **KITE)]
+        return [r["url"].removeprefix("https://bells.example") for r in read(page, **KITE)]
+    assert rows("<a href='/d/1'>mehr</a>", "<a href='/d/2'><img src='b.jpg'></a> <a href='/d/2'>mehr</a>") == ["/d/1", "/d/2"]
+    here = [BASE.removeprefix("https://bells.example")] * 2
+    assert rows("<a href='/faq'>mehr</a>", "<a href='/faq'>mehr</a>") == here                        # one page for both
+    assert rows("<a href='/d/1'>mehr</a><a href='/x'>x</a>", "<a href='/d/2'>mehr</a><a href='/y'>y</a>") == here   # which one is not said
+    assert rows("<a href='/kontakt?d=1'>Anfrage</a>", "<a href='/kontakt?d=2'>Anfrage</a>") == here
+    assert rows("<a href='https://norden.example/1'>mehr</a>", "<a href='https://watt.example/2'>mehr</a>") == here  # other sites

@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A row or a block whose name is no link gets the one link beside it ("more", "get", a picture) as its address, when each row has its own on the same site; before, all of them got the list's address. Links to write, to book or to a seller don't count.
+
 - An order reads more tables. The column with the names may be called after the kind of thing (`Bell`, `Drachen`): it is the first column before the order's own fields whose cells are all different and made of letters, or the one with the links to the things' pages. A first row of plain cells counts as headings when two of them fit the order. A table of people, of sizes or of services gives nothing. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order for jobs or articles reads labels, tables and blocks too: its name may come from `title`, `headline` or `legalName`, where only `name` counted before. A page without a main heading is known by its title. When a page lists several things in its structured data and gives none of them an address, they get the page's own. Structured records that leave fields empty are filled from the table row or block with the same name, and records with nothing but a name and a link no longer hide the page's table. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)

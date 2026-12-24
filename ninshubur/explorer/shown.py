@@ -20,6 +20,7 @@ import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import date
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
@@ -148,6 +149,8 @@ _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overv
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
+_NOT_ITS_PAGE = re.compile(r"contact|enquir|inquir|report|share|log-?in|cart|basket|checkout|book(?:ing)?\b(?!/)|apply|review|seller|vendor|profile|/users?/|author|"
+                           r"agent|member|maps?\b|kontakt|anfrage|warenkorb|bewert|contacto|avis|panier|melden|kaufen", re.I)
 _STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
@@ -573,6 +576,20 @@ def _counted(names: list[str], dated: list[str]) -> list[str]:
     return [n for n in names if n.removesuffix("_text") == n or n.removesuffix("_text") not in dated]
 
 
+def _own_links(of: list[list[Node]], link: Callable[[str], str | None], budget: list[int]) -> list[str | None]:
+    """For each row or block, given as its nodes, the one address on this site its links give; all None when two of them share one, as such an
+    address is not a thing's own. A link to write, to order or to who offers it doesn't count."""
+    root = urlsplit(link("/") or "").netloc
+    here = link("")
+    out: list[str | None] = []
+    for nodes in of:
+        links = [n for n in nodes if n.tag == "a" and not _NOT_ITS_PAGE.search(f"{text_of(n, budget)} {n.attrs.get('href', '')}")]
+        to = _href(links, link)
+        out.append(to if to and to != here and urlsplit(to).netloc == root else None)
+    found = [u for u in out if u]
+    return out if len(set(found)) == len(found) >= 2 else [None] * len(of)
+
+
 def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
     """At least half of the fields."""
     return bool(rec) and 2 * len(rec) >= len(_counted(names, dated))
@@ -661,7 +678,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         called = [i]
     if len(called) != 1:
         return []
-    out = []
+    out: list[tuple[str, str | None, dict[str, str]]] = []
+    others: list[list[Node]] = []
     for row in rows[1:]:
         cells = _cells(row)
         if budget[0] <= 0 or len(out) >= MAX_ROWS:
@@ -676,7 +694,17 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
-    return out
+            others.append([n for i, c in enumerate(cells) if i != called[0] and not about_a_person(labels[i]) and not set(words(labels[i])) & _BESIDE_A_NAME
+                           for n in _walk(c, budget)])
+    return _linked(out, others, link, budget)
+
+
+def _linked(out: list[tuple[str, str | None, dict[str, str]]], others: list[list[Node]], link,
+            budget: list[int]) -> list[tuple[str, str | None, dict[str, str]]]:
+    """The things with the links beside their names, when no name has one."""
+    if any(url for _, url, _ in out):
+        return out
+    return [(name, url, rec) for (name, _, rec), url in zip(out, _own_links(others, link, budget), strict=True)]
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
@@ -689,7 +717,8 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
     for h in heads:
         for a in h.ancestors():
             holds[id(a)] = holds.get(id(a), 0) + 1
-    out = []
+    out: list[tuple[str, str | None, dict[str, str]]] = []
+    others: list[list[Node]] = []
     for h in heads:
         card = h
         while card.parent is not None and holds[id(card.parent)] == 1:
@@ -706,7 +735,8 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
-    return out if len(out) >= 2 else []
+            others.append(inner[:cut])
+    return _linked(out, others, link, budget) if len(out) >= 2 else []
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
