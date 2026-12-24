@@ -82,12 +82,12 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         rows.append(stop)
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
-        excused = heartbeat.excused(beats, now)
+        excused, for_explorer = heartbeat.excused(beats, now, "daemon"), heartbeat.excused(beats, now, "explorer")
         for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
             try:
-                hit = rule(home, now, excused)
+                hit = rule(home, now, for_explorer if rule is _explorer_idle else excused)
             except (OSError, sqlite3.Error):
                 hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
             if hit is not None:

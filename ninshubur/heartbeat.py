@@ -17,6 +17,7 @@ hourly beats went on in it: there the machine was on and only the daemon was gon
 """
 from __future__ import annotations
 
+import calendar
 import json
 import re
 import time
@@ -143,21 +144,54 @@ def _off(a: float, boot: float, on: list[tuple[float, float]]) -> list[tuple[flo
     return [*out, (a, boot)]
 
 
-def excused(beats: list[dict], now: float) -> list[tuple[float, float]]:
+def _daemon_online(beats: list[dict]) -> list[tuple[float, float]]:
+    """The stretches between two daemon beats in a row, at most a period and a half apart, that both found a network. One such
+    beat alone says nothing about the time before it: the network may have come back that second."""
+    mine = [b for b in beats if b["who"] == "daemon"]
+    return _merge([(float(x["at"]), float(y["at"])) for x, y in zip(mine, mine[1:], strict=False)
+                   if x.get("online") is True and y.get("online") is True and y["at"] - x["at"] <= 1.5 * float(y["period_s"])])
+
+
+def _without(iv: tuple[float, float], out_of: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """``iv`` less the stretches ``out_of`` (merged, oldest first)."""
+    a, z = iv
+    left = []
+    for s, e in out_of:
+        if e <= a or s >= z:
+            continue
+        left.append((a, s))
+        a = e
+    return [(s, e) for s, e in [*left, (a, z)] if e > s]
+
+
+def contradicted(beats: list[dict]) -> int:
+    """How many explorer runs said the machine was offline while a daemon beat around them says it was online."""
+    online = _daemon_online(beats)
+    return sum(1 for b in beats if b["who"] == "explorer" and b.get("online") is False
+               and any(s <= b["at"] <= z for s, z in online))
+
+
+def excused(beats: list[dict], now: float, who: str | None = None) -> list[tuple[float, float]]:
     """The stretches the beats show as not the process's fault, merged and oldest first: the machine suspended
     (``slept_s``), offline or not awake (a beat that says so covers the period before it), or off (the daemon's
     ``boot`` moved between two beats: from the earlier beat to the new boot, less the time in which the explorer kept
-    running, because a daemon that died hours before the machine went off was not off)."""
+    running, because a daemon that died hours before the machine went off was not off).
+
+    An offline explorer run is one look an hour, so the hour before it is excused for the explorer only, less the time a
+    daemon beat calls online; with ``who`` "daemon" it excuses nothing."""
     iv: list[tuple[float, float]] = []
     prev: dict | None = None
     beats = sorted(beats, key=lambda r: r["at"])
-    on = _seen_on(beats)
+    on, online = _seen_on(beats), _daemon_online(beats)
     for b in beats:
         at = float(b["at"])
         if (b.get("slept_s") or 0) > 0:
             iv.append((at - float(b["slept_s"]), at))
         if b.get("awake") is False or b.get("online") is False:
-            iv.append((at - float(b["period_s"]), at))
+            if b["who"] == "daemon":
+                iv.append((at - float(b["period_s"]), at))
+            elif who != "daemon":
+                iv.extend(_without((at - float(b["period_s"]), at), online))
         if b["who"] == "daemon":
             boot, before = b.get("boot"), (prev or {}).get("boot")
             if prev is not None and type(boot) in (int, float) and type(before) in (int, float) \
@@ -210,6 +244,21 @@ def read(home: Path, since: float, until: float | None = None) -> list[dict]:
                 pass
             day += 86400
     return sorted(out, key=lambda r: r["at"])
+
+
+def last_before(home: Path, who: str, t: float) -> dict | None:
+    """The newest beat of ``who`` before ``t`` that is still on disk, however old (a folder nobody writes to is not pruned)."""
+    try:
+        days = sorted((p.stem for p in beat_dir(home, who).glob("*.jsonl") if re.fullmatch(r"\d{4}-\d{2}-\d{2}", p.stem)
+                       and p.stem <= utc_day(t)), reverse=True)
+    except OSError:
+        return None
+    for day in days:
+        start = float(calendar.timegm(time.strptime(day, "%Y-%m-%d")))
+        found = [b for b in read(home, start, min(start + 86399.999, t)) if b["who"] == who and b["at"] < t]
+        if found:
+            return found[-1]
+    return None
 
 
 class SleepMeter:

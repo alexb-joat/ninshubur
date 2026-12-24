@@ -310,16 +310,22 @@ def _lost_cycles(lost: list[tuple[dict, float]], fetch_times: list[float] | None
     return out
 
 
+def _away(beats: list[dict], now: float) -> dict[str, list[tuple[float, float]]]:
+    """What the beats excuse for each stream (``heartbeat.excused``). The explorer's holds all of it: the daemon's, and the hours
+    before its own offline runs."""
+    return {who: heartbeat.excused(beats, now, who) for who in heartbeat.WHO}
+
+
 def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
-                away: list[tuple[float, float]] | None = None) -> tuple[dict, float]:
+                away: dict[str, list[tuple[float, float]]] | None = None) -> tuple[dict, float]:
     """Uptime of [a, b) by stream, and the excused hours in it. ``beats`` (oldest first) reach from before ``a`` up to
     ``now`` (default ``b``), also past ``b``: only the beat after a night says that the machine was off or asleep in it.
-    ``away`` is ``heartbeat.excused`` of them, when the caller has it. The cycles missed between two beats are lost in the
+    ``away`` is ``_away`` of them, when the caller has it. The cycles missed between two beats are lost in the
     span they fell due in (``uptime.lost_within``), so days add up to their window. A stream with no beat before ``a``
     counts from its first beat in the span and says so (``since``); one with no beat and no lost cycle in it is left out."""
     now = b if now is None else now
     beats = [x for x in beats if x["at"] <= now]
-    away = heartbeat.excused(beats, now) if away is None else away
+    away = _away(beats, now) if away is None else away
     out: dict[str, dict] = {}
     for who in heartbeat.WHO:
         mine = [x for x in beats if x["who"] == who]
@@ -329,7 +335,7 @@ def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
         inside = [x for x in mine if a <= x["at"] < b]
         for x in inside:
             count[uptime.kind_of(x)] += 1
-        gaps = sum(uptime.lost_within(away, x, after, now, a, b) for x, after in zip(mine, [*mine[1:], None], strict=True))
+        gaps = sum(uptime.lost_within(away[who], x, after, now, a, b) for x, after in zip(mine, [*mine[1:], None], strict=True))
         if not inside and not gaps:
             continue
         lost = count["lost"] + gaps
@@ -338,7 +344,7 @@ def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
         out[who] = {"share": count["worked"] / n if n else None, "n": n, "worked": count["worked"], "lost": lost,
                     "since": first["at"] if first["at"] > a + float(first["period_s"]) else None}
     start = max(a, beats[0]["at"]) if beats else b
-    return out, sum(max(0.0, min(z, b, now) - max(s, start)) for s, z in away) / 3600
+    return out, sum(max(0.0, min(z, b, now) - max(s, start)) for s, z in away["explorer"]) / 3600
 
 
 def _budget(home: Path) -> int:
@@ -362,10 +368,10 @@ def read_beats(home: Path, a: float, now: float) -> list[dict]:
 
 def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: list[dict] | None = None,
             point_in_time: bool = False, record_at: list[float] | None = None,
-            away: list[tuple[float, float]] | None = None) -> dict:
+            away: dict[str, list[tuple[float, float]]] | None = None) -> dict:
     """The score of the span ``a`` to ``b`` (``b`` at most ``now``). ``point_in_time`` adds what is only known as of now.
     ``beats`` reach back before ``a`` and on to ``now`` (``read_beats``); ``record_at`` is ``record_times(home)`` and ``away``
-    is ``heartbeat.excused`` of the beats, each worked out once. Raises ``Unreadable`` for a database it cannot read."""
+    is ``_away`` of the beats, each worked out once. Raises ``Unreadable`` for a database it cannot read."""
     b = min(b, now + 1e-6)
     kept = records_from(now)
     beats = read_beats(home, a, now) if beats is None else beats
@@ -426,7 +432,7 @@ def stored(home: Path) -> dict[str, dict]:
 
 
 def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None, *, current: bool = False,
-              record_at: list[float] | None = None, away: list[tuple[float, float]] | None = None) -> dict:
+              record_at: list[float] | None = None, away: dict[str, list[tuple[float, float]]] | None = None) -> dict:
     a = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
     m = measure(home, a, a + DAY, now, days=1, beats=beats, point_in_time=current, record_at=record_at, away=away)
     return {"day": day, "partial": now < a + DAY, **{k: v for k, v in m.items() if k not in ("from", "to", "days", "span_days")}}
@@ -503,7 +509,7 @@ def summary(home: Path, now: float, days: int) -> dict:
     names = window_days(now, days)
     a = datetime.strptime(names[0], "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
     beats = read_beats(home, a, now)
-    away = heartbeat.excused(beats, now)
+    away = _away(beats, now)
     record_at = record_times(home)
     whole = measure(home, a, now, now, days=days, beats=beats, point_in_time=True, record_at=record_at, away=away)
     old = stored(home)

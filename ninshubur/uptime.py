@@ -90,6 +90,14 @@ class Report:
     # Lost explorer runs with no reason, from before beats said when a run began: "due" was any queued URL then, so a run with
     # nothing it was allowed to read looks the same as a run that failed. Counted as lost, and said.
     unsure_runs: int = 0
+    # The last beat before the window of each stream that was silent as the window opened, with its missing cycles from there
+    # to its first beat in the window (or to the end, when there is none: it is in ``silent_since`` then).
+    lead: dict[str, tuple[float, int]] = field(default_factory=dict)
+    silent_since: dict[str, float] = field(default_factory=dict)
+    explorer_only_h: float = 0.0    # hours in ``excused_h`` that excuse the explorer and not the daemon
+    contradicted: int = 0           # explorer runs that said offline while the daemon was online
+    # The last beat of either stream, when nothing at all was written for a while up to the end: asleep or dead, who knows.
+    dark_since: float | None = None
 
     def as_json(self) -> dict:
         out = {"days": self.days, "since": self.since, "until": self.until, "excused_hours": round(self.excused_h, 2),
@@ -99,6 +107,8 @@ class Report:
                "why_lost": dict(self.why_lost),
                "pauses": [{"who": p.who, "at": p.at, "gap_s": round(p.gap_s, 1), "cycles": p.cycles, "cause": p.cause,
                            "cause_s": p.cause_s} for p in self.pauses]}
+        if self.silent_since:
+            out["silent_since"] = dict(self.silent_since)
         if self.unsure_runs:
             out["unsure_runs"] = self.unsure_runs
         if self.reconstructed is not None:
@@ -106,22 +116,39 @@ class Report:
         return out
 
 
-def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | None = None) -> Report:
+def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | None = None,
+            before: dict[str, dict] | None = None) -> Report:
     """The uptime of ``beats`` (oldest first) over the ``days`` before ``now``. ``fetch_at`` (epoch seconds of the fetch-log
-    lines, oldest first) credits the daemon's stretches that have no beat; None credits nothing."""
+    lines, oldest first) credits the daemon's stretches that have no beat; None credits nothing. ``before`` holds the last beat of each stream
+    before the window: a stream that was silent as the window opened is counted from there, so a dead one is not left out."""
     start = now - days * 86400
     beats = [b for b in beats if start <= b["at"] <= now]
     rep = Report(days=days, until=now)
-    if not beats:
+    before = before or {}
+    if not beats and not before:
         return rep
-    rep.since = beats[0]["at"]
-    excused = heartbeat.excused(beats, now)
-    rep.excused_h = sum(max(0.0, min(b, now) - max(a, rep.since)) for a, b in excused) / 3600
+    rep.since = beats[0]["at"] if beats else None
+    known = sorted([*before.values(), *beats], key=lambda b: b["at"])
+    away = {who: heartbeat.excused(known, now, who) for who in heartbeat.WHO}
+    rep.contradicted = heartbeat.contradicted(beats)
+    counted_from = rep.since if rep.since is not None else start
     for who in heartbeat.WHO:
+        excused = away[who]
         mine = [b for b in beats if b["who"] == who]
-        if not mine:
+        last = before.get(who)
+        # a short stretch across the window's start is left out, as it always was: only a silence is counted
+        silent = last is not None and (mine[0]["at"] if mine else now) - last["at"] > max(PAUSE_MAX_S, 1.5 * last["period_s"])
+        if not mine and not silent:
             continue
         st = rep.streams[who] = Stream(who)
+        if silent:
+            counted_from = start
+            st.lost = lost_within(excused, last, mine[0] if mine else None, now, start, now + 1.0)
+            rep.lead[who] = (last["at"], st.lost)
+            if not mine:
+                rep.silent_since[who] = last["at"]
+            if st.lost:
+                rep.why_lost["no_beat"] = rep.why_lost.get("no_beat", 0) + st.lost
         for i, b in enumerate(mine):
             kind = kind_of(b)
             setattr(st, kind, getattr(st, kind) + 1)
@@ -141,6 +168,14 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
             elif gone - got:
                 st.lost += gone - got
                 rep.why_lost["no_beat"] = rep.why_lost.get("no_beat", 0) + gone - got
+
+    def hours(who: str) -> float:
+        return sum(max(0.0, min(b, now) - max(a, counted_from)) for a, b in away[who]) / 3600
+    rep.excused_h = hours("explorer")
+    rep.explorer_only_h = max(0.0, rep.excused_h - hours("daemon"))
+    newest = float(known[-1]["at"])
+    if now - newest > 1.5 * heartbeat.EXPLORER_PERIOD_S:
+        rep.dark_since = newest
     return rep
 
 
@@ -208,7 +243,8 @@ def read(home: Path, now: float, days: float) -> Report:
     explorer hours before the first real explorer heartbeat, counted apart in ``Report.reconstructed``."""
     start = now - days * 86400
     beats = heartbeat.read(home, start, now)
-    rep = compute(beats, now, days, fetch_times(home, start, now))
+    before = {who: b for who in heartbeat.WHO if (b := heartbeat.last_before(home, who, start)) is not None}
+    rep = compute(beats, now, days, fetch_times(home, start, now), before)
     rep.reconstructed = _reconstructed(home, beats, now, start)
     return rep
 
@@ -235,8 +271,7 @@ def fetch_times(home: Path, since: float, until: float) -> list[float]:
 
 def _reconstructed(home: Path, beats: list[dict], now: float, start: float) -> Report | None:
     first_real = next((b["at"] for b in beats if b["who"] == "explorer"), now)
-    before = heartbeat.read(home, now - heartbeat.KEEP_DAYS * 86400, start - 0.001)
-    if any(b["who"] == "explorer" for b in before):   # real explorer beats began before the window: nothing to rebuild
+    if heartbeat.last_before(home, "explorer", start) is not None:   # real explorer beats began before the window: nothing to rebuild
         return None
     pseudo = [b for b in uptime_backfill.load(home) if start <= b["at"] < first_real]
     if not pseudo:
@@ -264,25 +299,35 @@ def lines(rep: Report, local=None) -> list[str]:
     """The report as printed: one line per stream, then the excused hours, then (if any) the reconstructed part."""
     fmt = local or (lambda t: f"{t:.0f}")
     days = f"{rep.days:g} day{'s' if rep.days != 1 else ''}"
-    if rep.since is None:
+    if rep.since is None and not rep.silent_since:
         none = [f"uptime, last {days}: no heartbeat yet; the daemon and `explore run` write one each tick and run, "
                 "so the count starts with the next one"]
         return none + _reconstructed_lines(rep, fmt)
     return _real_lines(rep, fmt, days) + _reconstructed_lines(rep, fmt)
 
 
+def _silent(rep: Report, who: str, fmt) -> str:
+    return f"; no heartbeat since {fmt(rep.silent_since[who])}" if who in rep.silent_since else ""
+
+
 def _real_lines(rep: Report, fmt, days: str) -> list[str]:
-    out = [f"uptime, last {days}, counted from the first heartbeat at {fmt(rep.since)}"]
+    out = [f"uptime, last {days}, counted from the first heartbeat at {fmt(rep.since)}" if rep.since is not None else
+           f"uptime, last {days}: no heartbeat in this window, so its cycles are counted from the ones before it"]
     for who in heartbeat.WHO:
         st = rep.streams.get(who)
         if st is None:
             out.append(f"  {who:<9} no heartbeat in this window")
         elif st.share is None:
-            out.append(f"  {who:<9} no due cycle (n=0; {st.idle} beats with nothing due)")
+            out.append(f"  {who:<9} no due cycle (n=0; {st.idle} beats with nothing due)" + _silent(rep, who, fmt))
         else:
             out.append(f"  {who:<9} {st.share * 100:5.1f}%  worked {st.worked + st.credited} of {st.n} due cycles "
                        f"(n={st.n}, lost {st.lost}"
-                       + (f"; includes {st.credited} credited from the fetch log, below" if st.credited else "") + ")")
+                       + (f"; includes {st.credited} credited from the fetch log, below" if st.credited else "") + ")"
+                       + _silent(rep, who, fmt))
+    for who, (at, lost) in rep.lead.items():
+        if lost and who not in rep.silent_since:
+            out.append(f"  before    the {who} was silent since {fmt(at)}, before this window: {lost} of its lost cycles fell due "
+                       "in the window before its first heartbeat there")
     if rep.pauses:
         gaps = [p.gap_s for p in rep.pauses]
         causes: dict[str, int] = {}
@@ -299,7 +344,16 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
             out.append(f"  credited  {st.credited} {who} cycles, from the fetch log and not from heartbeats: stretches with "
                        f"no heartbeat that hold requests (older versions beat once per tick, after the crawl). "
                        f"Without them: {own:.1f}%")
-    out.append(f"  excused   {rep.excused_h:.1f} h asleep, offline or off (in neither count)")
+    out.append(f"  excused   {rep.excused_h:.1f} h asleep, offline or off (in neither count)"
+               + (f"; {rep.explorer_only_h:.1f} h of it for the explorer only: its runs found no network, which says nothing "
+                  "about the daemon" if rep.explorer_only_h >= 0.05 and "daemon" in rep.streams else ""))
+    if rep.contradicted:
+        one = rep.contradicted == 1
+        out.append(f"  not sure  {rep.contradicted} explorer run{'' if one else 's'} said offline while the daemon was online; "
+                   f"{'it is' if one else 'they are'} in neither count, though something may keep the explorer from the network")
+    if rep.dark_since is not None and any(s.lost for s in rep.streams.values()):
+        out.append(f"  not sure  nothing was written after {fmt(rep.dark_since)}; the cycles since then count as lost, but a machine "
+                   "asleep all that time would look the same")
     if rep.why_lost:
         top = sorted(rep.why_lost.items(), key=lambda kv: -kv[1])[:5]
         out.append("  lost with a reason: " + ", ".join(f"{k} {v}" for k, v in top))
