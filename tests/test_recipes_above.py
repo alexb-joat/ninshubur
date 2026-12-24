@@ -95,6 +95,37 @@ def test_a_node_the_record_is_inside_is_not_above_it():
     assert read(page(f"<h2>Boats</h2>{lst('Ada')}"), how(whole))["mapped"] == [{"name": "Ada"}]
 
 
+LINK = {"from": "above", "path": [{"tag": "h2"}, {"tag": "a"}]}
+WRAP = {"from": "above", "path": [{"tag": "div", "class": ["head"]}]}
+
+
+@pytest.mark.parametrize("later", ["<h2>Trains</h2>", "<h2 hidden><a href='/t'>Trains</a></h2>", "<h1>Trains</h1>", "<h2></h2>"])
+def test_a_node_in_a_heading_or_around_one_reaches_as_far_as_that_heading(later):
+    assert kinds(f"<h2><a href='/b'>Boats</a></h2><h3>Sail</h3>{lst('Ada')}{later}{lst('Cog')}", LINK) == {"Ada": "Boats", "Cog": None}
+    body = f"<div class='head'><h2>Boats</h2><i></i></div><h3>Sail</h3>{lst('Ada')}{later}{lst('Cog')}"
+    assert kinds(body, WRAP) == {"Ada": "Boats", "Cog": None}
+
+
+LI = [{"tag": "li"}]
+TR = [{"tag": "tr"}]
+
+
+@pytest.mark.parametrize(("body", "path", "record"), [
+    ("<h2>Boats</h2><ul><li><b>Ada</b></li><li><h2>Trains</h2></li><li><b>Cog</b></li></ul>", [{"tag": "h2"}], LI),
+    ("<h2>Boats</h2><ul><li><b>Ada</b></li><li><h1>Trains</h1></li><li><b>Cog</b></li></ul>", [{"tag": "h2"}], LI),
+    ("<p class='k'>Boats</p><table><tr><td><b>Ada</b></td></tr><tr><td><p class='k'>Trains</p></td></tr><tr><td><b>Cog</b></td></tr></table>",
+     [{"tag": "p", "class": ["k"]}], TR),
+    ("<h2>Boats</h2><ul><li><b>Ada</b></li><li><h2>Trains</h2><ul><li><b>Cog</b></li></ul></li></ul>", [{"tag": "h2"}], LI),
+])
+def test_a_group_label_in_a_row_of_its_own_ends_the_label_before_it(body, path, record):
+    assert kinds(body, {"from": "above", "path": path}, record=record) == {"Ada": "Boats", "Cog": None}
+
+
+def test_a_label_left_open_around_its_list_never_gives_the_label_before_it():
+    label = {"from": "above", "path": [{"tag": "p", "class": ["k"]}]}
+    assert kinds(f"<p class='k'>Boats</p>{lst('Ada')}<p class='k'>Trains{lst('Cog')}", label) == {"Ada": "Boats", "Cog": None}
+
+
 def test_a_text_over_the_value_cap_is_left_out_whole():
     assert kinds(f"<h2>{'x' * 501}</h2>{lst('Ada')}") == {"Ada": None}
     assert kinds(f"<h2>{'x' * 500}</h2>{lst('Ada')}") == {"Ada": "x" * 500}

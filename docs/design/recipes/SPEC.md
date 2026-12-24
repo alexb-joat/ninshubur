@@ -166,19 +166,26 @@ belong, and the field is empty, when:
 
 - it is empty, or a cut's text is not in it;
 - it sits in a `section`, `article`, `aside` or `nav` that the record is not in;
-- it is a heading (`h1` to `h6`), and a heading of the same or a higher level stands between it and the record. A hidden heading
-  counts here, though its text is never read: a list whose own heading is hidden does not get the heading of the list before it.
+- it is a heading (`h1` to `h6`), sits in one or holds one (a link in the heading, a box around it), and a heading of the same or a
+  higher level stands between it and the record. A hidden heading counts here, though its text is never read: a list whose own
+  heading is hidden does not get the heading of the list before it;
+- the record is inside it, as when a label's tag was never closed;
+- a group's label in a row of its own stands between it and the record (next paragraph).
 
-What stands inside any node the `record` path picks is never "above" the next one (a group's label in a table row of its own is
-read only when the `record` path leaves that row out). A node after the record, or one the record is inside,
-is not above it; with `record: []` nothing is, and such a recipe reads the title or a heading with a plain path.
+What stands inside a node the `record` path picks is never read as "above" the next one. In a record it is the record's own and
+changes nothing: a card's title does not end the heading over the cards. In a node that gives no record, or that has other records
+inside, a heading of that level or a match of the same path is taken for a group's label (`<tr><th>Steam</th></tr>`): the rows
+after it have an empty field, not the label before it. To read such labels, leave their rows out of the `record` path. A node after
+the record is not above it; with `record: []` nothing is, and such a recipe reads the title or a heading with a plain path.
 
 **A record still needs a value of its own.** A value from above, like the page's address, never makes a record by itself: a root
 that gives nothing from inside itself is no record, even when every required field is read from above.
 
 **What the reader cannot know.** On a page with no `section` around each list, a list whose heading was removed stands under the
 heading before it, for the reader as for a person. A cut on a word the heading must hold (`before: " airlines"`) narrows this. The
-same holds for a label that is no heading (a `div` or `p`): only a `section`, `article`, `aside` or `nav` ends its reach.
+same holds for a label that is no heading (a `div` or `p`): when the next list's own label is hidden or gone, only a `section`,
+`article`, `aside` or `nav` ends its reach. And a group's row that itself passes for a record is one: the rows after it keep the
+label before it, so `recipe check` is the place to see that the record path leaves such rows out.
 
 **Why one form.** A plain path from the page's root would read the saved pages of 24 Dec 2026 too, but it gives every record of the
 page the same value and finds a list's heading only by counting headings. "The nearest heading" alone cannot read a title or a

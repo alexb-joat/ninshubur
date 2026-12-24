@@ -35,7 +35,7 @@ import json
 import math
 import re
 import sys
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable
 from dataclasses import dataclass
 from html import unescape
@@ -1068,27 +1068,46 @@ _HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 @dataclass
 class _AboveIndex:
     """Where the page's nodes stand, for the fields read from above a record: ``at`` numbers every node in page order (hidden ones
-    too), ``end`` is the number of the last node inside it, ``inside`` the nodes in a record root (or one themselves) and
-    ``heads`` the places of the headings outside every root, a list a level, in page order."""
+    too) and ``end`` is the number of the last node inside it. ``root`` is the record root nearest around a node (or the node itself),
+    ``nested`` the roots with another root inside. ``heads`` has the places of the headings a list a level, in page order: those
+    outside every root, and those of a root once ``ends_reach`` took them over from ``held``."""
     at: dict[int, int]
     end: list[int]
-    inside: set[int]
+    root: dict[int, int]
+    nested: set[int]
     heads: dict[str, list[int]]
+    held: dict[int, list[tuple[str, int]]]
+
+
+@dataclass
+class _Above:
+    """What one field's path finds: ``out`` the nodes outside every root, by place; ``held`` the places of those inside one, by root;
+    ``ends`` the held places that end the reach of what stands before them (``ends_reach``), in page order."""
+    out: list[tuple[int, Node]]
+    held: dict[int, list[int]]
+    ends: list[int]
 
 
 def _above_index(doc: Doc, roots: list[Node], budget: list[int]) -> _AboveIndex | None:
     """One walk over the whole page, one visit a node. None when the visit budget does not reach the end of the page."""
-    ix = _AboveIndex({}, [], {id(r) for r in roots}, {h: [] for h in _HEADINGS})
+    ix = _AboveIndex({}, [], {id(r): id(r) for r in roots}, set(), {h: [] for h in _HEADINGS}, {})
     nodes: list[Node] = []
     for n in iter_nodes(doc.root):
         if budget[0] <= 0:
             return None
         budget[0] -= 1
         ix.at[id(n)] = len(nodes)
-        if n.parent is not None and id(n.parent) in ix.inside:
-            ix.inside.add(id(n))
-        elif n.tag in ix.heads and id(n) not in ix.inside:
-            ix.heads[n.tag].append(len(nodes))
+        around = ix.root.get(id(n.parent)) if n.parent is not None else None
+        if around is not None:
+            if id(n) in ix.root:
+                ix.nested.add(around)
+            else:
+                ix.root[id(n)] = around
+        if n.tag in ix.heads:
+            if id(n) in ix.root:
+                ix.held.setdefault(ix.root[id(n)], []).append((n.tag, len(nodes)))
+            else:
+                ix.heads[n.tag].append(len(nodes))
         nodes.append(n)
     ix.end = list(range(len(nodes)))
     for i in range(len(nodes) - 1, 0, -1):
@@ -1097,30 +1116,62 @@ def _above_index(doc: Doc, roots: list[Node], budget: list[int]) -> _AboveIndex 
     return ix
 
 
-def _found_above(doc: Doc, path: list[dict], ix: _AboveIndex, budget: list[int]) -> list[tuple[int, Node]]:
-    """What a path finds from the page's root outside every record, by place. Nothing when the visit budget ran out on the way: the
-    nearest node may be one the walk did not reach."""
-    found = sorted(((ix.at[id(n)], n) for n in _follow([doc.root], path, budget) if id(n) not in ix.inside), key=lambda f: f[0])
-    return found if budget[0] > 0 else []
+def _found_above(doc: Doc, path: list[dict], ix: _AboveIndex, budget: list[int]) -> _Above:
+    """What a path finds from the page's root. Nothing when the visit budget ran out on the way: the nearest node may be one the walk
+    did not reach."""
+    f = _Above([], {}, [])
+    nodes = _follow([doc.root], path, budget)
+    if budget[0] <= 0:
+        return f
+    for i, n in sorted(((ix.at[id(n)], n) for n in nodes), key=lambda x: x[0]):
+        if id(n) in ix.root:
+            f.held.setdefault(ix.root[id(n)], []).append(i)
+        else:
+            f.out.append((i, n))
+    return f
 
 
-def _nearest_above(root: Node, found: list[tuple[int, Node]], ix: _AboveIndex) -> Node | None:
-    """The last found node that ends before ``root`` starts, when it belongs to it: the section it sits in holds the root too, and
-    no heading of its level or a higher one (hidden ones count) stands between a heading and the root. Never an earlier node."""
+def _ends_reach(root: Node, ix: _AboveIndex, found: dict[str, _Above]) -> None:
+    """A root that gives no record, or has other roots inside, may be a group's label in a row of its own: its headings and what a
+    path finds in it end the reach of what stands before them. In a record they are the record's own and end nothing."""
+    for tag, i in ix.held.get(id(root), ()):
+        insort(ix.heads[tag], i)
+    for f in found.values():
+        for i in f.held.get(id(root), ()):
+            insort(f.ends, i)
+
+
+def _between(places: list[int], i: int, here: int) -> bool:
+    return bisect_left(places, here) > bisect_right(places, i)
+
+
+def _heading_of(n: Node, ix: _AboveIndex) -> tuple[int, int] | None:
+    """The level (0 is h1) and the last place of the heading a node is, is in, or holds (the highest one it holds)."""
+    head = n if n.tag in _HEADINGS else next((a for a in n.ancestors() if a.tag in _HEADINGS), None)
+    if head is not None:
+        return _HEADINGS.index(head.tag), ix.end[ix.at[id(head)]]
+    i = ix.at[id(n)]
+    return next(((lv, ix.end[i]) for lv, h in enumerate(_HEADINGS) if _between(ix.heads[h], i, ix.end[i] + 1)), None)
+
+
+def _nearest_above(root: Node, f: _Above, ix: _AboveIndex) -> Node | None:
+    """The last found node before ``root``, when it belongs to it, else None and never an earlier node. It does not when the root is
+    inside it, when the section it sits in does not hold the root, when a group's label of the same path stands between them, or when
+    it is a heading, is in one or holds one, and a heading of that level or a higher one (hidden ones count) stands between them."""
     here = ix.at[id(root)]
-    k = bisect_left(found, here, key=lambda f: f[0]) - 1
-    while k >= 0 and ix.end[found[k][0]] >= here:   # the root is inside it: at most as many as the page is deep
-        k -= 1
+    k = bisect_left(f.out, here, key=lambda x: x[0]) - 1
     if k < 0:
         return None
-    i, n = found[k]
+    i, n = f.out[k]
+    if ix.end[i] >= here or _between(f.ends, i, here):
+        return None
     section = next((a for a in n.ancestors() if a.tag in _SECTIONS), None)
     if section is not None and ix.end[ix.at[id(section)]] < here:
         return None
-    if n.tag in _HEADINGS:
-        for h in _HEADINGS[:_HEADINGS.index(n.tag) + 1]:
-            if bisect_left(ix.heads[h], here) > bisect_right(ix.heads[h], i):
-                return None
+    if head := _heading_of(n, ix):
+        level, last = head
+        if any(_between(ix.heads[h], last, here) for h in _HEADINGS[:level + 1]):
+            return None
     return n
 
 
@@ -1163,6 +1214,8 @@ def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[lis
             if v:
                 rec[name] = v
                 read = True
+        if ix and (id(r) in ix.nested or not (read and all(k in rec for k in w["need"] if k not in above))):
+            _ends_reach(r, ix, found)
         if read and all(k in rec for k in w["need"]) and rec not in out:
             out.append(rec)
     return out, len(roots)
