@@ -808,7 +808,8 @@ the type of data into How. Change the field's name, type or "required" in What.
 
 `ninshubur order try ID URL` prints the same list. A host can be tried once every 10 minutes, so pick all the fields you need from one
 try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
-differently, so try a second page of another site before you apply the order. Names and contact details of people are not in the list.
+differently, so try a second page of another site before you apply the order. What the page types as a person or a contact point is not in the list, nor are the parts of a name and contact details;
+other names, such as a seller's, are.
 
 ## 6i. Empty cells in an order's rows
 
