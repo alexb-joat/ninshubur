@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Alex Bubnov
-// Runs a blind-check page's own script in two tabs that share one storage: node blind_check_tabs.js PAGE.html [events]
+// Runs a blind-check page's own script in two tabs that share one storage: node blind_check_tabs.js PAGE.html [events|full|blocked]
 // A small stand-in for the page's elements; with "events" the other tab hears of each save, as browsers tell it.
+// With "full" or "blocked" the storage fails after the page has opened: no save works, or no reading either.
 "use strict";
 const fs = require("fs"), vm = require("vm");
 const html = fs.readFileSync(process.argv[2], "utf8"), events = process.argv[3] === "events";
 const data = html.split('<script id="data" type="application/json">')[1].split("</script>")[0];
 const code = html.split("<script>")[1].split("</script>")[0];
 const store = {}, tabs = [];
+let fault = "";
 
 class El {
-  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.on = {}; this.value = ""; this.text = ""; }
+  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.on = {}; this.value = ""; this.text = ""; this.said = []; }
   get textContent() { return this.text; }
-  set textContent(v) { this.text = v; this.children = []; }
+  set textContent(v) { this.text = v; this.said.push(v); this.children = []; }
   set innerHTML(v) { this.children = [1, 2, 3].map(() => new El("span")); }
   appendChild(c) { this.children.push(c); return c; }
   addEventListener(k, f) { this.on[k] = f; }
@@ -30,7 +32,11 @@ function tab() {
   const document = {getElementById: id => ids[id] || (ids[id] = new El("div")), createElement: tag => new El(tag), createTextNode: () => new El("text"),
     querySelectorAll: () => [], addEventListener() {}, documentElement: new El("html"), body: new El("body")};
   document.getElementById("data").text = data;
-  const localStorage = {getItem: k => (k in store ? store[k] : null), setItem: (k, v) => {
+  const localStorage = {getItem: k => {
+    if (fault === "blocked") throw new Error("SecurityError");
+    return k in store ? store[k] : null;
+  }, setItem: (k, v) => {
+    if (fault) throw new Error(fault === "full" ? "QuotaExceededError" : "SecurityError");
     if (store[k] === String(v)) return;
     store[k] = String(v);
     if (events) for (const o of tabs) if (o !== t) o.heard.forEach(f => f({key: k}));
@@ -45,12 +51,33 @@ function tab() {
   t.flag = i => { const x = t.input(i); x._cb.checked = true; x._cb.on.change(); };
   t.exported = () => { ids.export.click(); return t.csv.trim().split("\n").slice(1).map(l => l.split(",")[5] || l.split(",")[6]); };
   t.count = () => ids.count.text;
+  t.saved = () => ids.saved;
   tabs.push(t);
   vm.runInContext(code, vm.createContext(win));
   return t;
 }
 const saved = () => Object.values(JSON.parse(store[Object.keys(store).find(k => !k.endsWith(":theme"))]).a).map(a => a.value || a.flag).sort();
 
+function failing(kind) {
+  const out = {}, t = tab(), told = () => t.saved().said.filter(x => x.includes("can't be saved")).length;
+  t.type(0, "old");
+  fault = kind;
+  t.type(0, "corrected"); t.open(1); t.type(0, "second"); t.open(0);
+  out.shown = t.input(0).value;
+  out.exported = t.exported().sort();
+  out.again = t.exported().sort();        // the first export's own save failed too
+  out.count = t.count(); out.told = told(); out.line = t.saved().text;
+  const late = tab();                     // a page opened while nothing can be saved
+  late.type(0, "late"); out.late = late.exported().includes("late");
+  fault = "";
+  t.open(2); out.after = t.saved().text; out.saved = saved();
+  return out;
+}
+
+if (process.argv[3] === "full" || process.argv[3] === "blocked") {
+  console.log(JSON.stringify(failing(process.argv[3])));
+  process.exit(0);
+}
 const out = {}, one = tab(), two = tab();
 one.type(0, "first"); one.open(1); one.type(0, "second");
 two.open(2); two.type(0, "third");

@@ -249,18 +249,35 @@ def test_answers_from_another_sheet_or_a_bad_header_are_refused(tmp_path):
         A.read_answers(p, "mine")
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="runs the page's script in Node")
-@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
-def test_two_tabs_of_one_sheet_keep_each_others_answers(tmp_path, events):
+in_node = pytest.mark.skipif(shutil.which("node") is None, reason="runs the page's script in Node")
+
+
+def _in_tabs(tmp_path, *mode: str) -> dict:
     fields = {"alpha": (A.Field("status", "Status"),)}
     some = [A.Record("alpha", f"a{i}", f"https://alpha.example/a{i}", "2026-12-07T13:00:00Z", {"status": "x"}) for i in range(3)]
     page = tmp_path / "sheet.html"
     page.write_text(A.render_sheet(some, fields, seed=1), encoding="utf-8")
     script = Path(__file__).with_name("blind_check_tabs.js")
-    run = subprocess.run(["node", str(script), str(page), *(["events"] if events else [])], capture_output=True, text=True, timeout=60)
+    run = subprocess.run(["node", str(script), str(page), *mode], capture_output=True, text=True, timeout=60)
     assert run.returncode == 0, run.stderr[-800:]
-    got = json.loads(run.stdout)
+    return json.loads(run.stdout)
+
+
+@in_node
+@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
+def test_two_tabs_of_one_sheet_keep_each_others_answers(tmp_path, events):
+    got = _in_tabs(tmp_path, *(["events"] if events else []))
     assert got["saved"] == ["first", "second", "third"] and got["shown"] == "first"
     assert got["last"] == ["changed", "second", "third"]
     assert got["exported"] == ["changed", "latest", "second"] and got["line"]
     assert got["live"] is events and got["count"] == "3 of 3 done"
+
+
+@in_node
+@pytest.mark.parametrize("fault", ["full", "blocked"])
+def test_an_answer_the_browser_cannot_save_stays_in_the_page_and_is_exported(tmp_path, fault):
+    got = _in_tabs(tmp_path, fault)
+    assert got["shown"] == "corrected" and got["exported"] == got["again"] == ["corrected", "second"]
+    assert got["count"] == "2 of 3 done" and got["late"]
+    assert got["told"] == 1 and "export the CSV" in got["line"]
+    assert got["saved"] == ["corrected", "second"] and got["after"].startswith("Saved in this browser · last export")

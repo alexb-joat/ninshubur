@@ -60,6 +60,7 @@ main{max-width:760px;margin:0 auto;padding:18px 16px 60px}
 .nav{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
 .nav .sp{flex:1}
 .saved{font-size:13px;color:var(--ink2)}
+.saved.bad{color:var(--warn);font-weight:700}
 .end{background:var(--okbg);border:1px solid var(--ok);border-radius:10px;padding:14px 18px;margin-bottom:16px}
 .end b{color:var(--ink)}
 #help{position:fixed;right:16px;top:60px;max-width:360px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 16px;box-shadow:0 6px 24px rgba(0,0,0,.18);font-size:14px}
@@ -101,7 +102,7 @@ kbd{font:12px var(--mono);border:1px solid var(--ink2);border-bottom-width:2px;b
     <button class="btn" id="prev">← Previous</button>
     <button class="btn pri" id="next">Next →</button>
     <span class="sp"></span>
-    <span class="saved" id="saved"></span>
+    <span class="saved" id="saved" role="status"></span>
   </div>
 </main>
 <script id="data" type="application/json">{{DATA}}</script>
@@ -109,7 +110,9 @@ kbd{font:12px var(--mono);border:1px solid var(--ink2);border-bottom-width:2px;b
 "use strict";
 const D = JSON.parse(document.getElementById("data").textContent);
 const KEY = "ninshubur-blind-check:" + D.sheet;
-const S = Object.assign({at: 0, a: {}, exported: null}, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const S = Object.assign({at: 0, a: {}, exported: null}, JSON.parse(read(KEY) || "{}"));
+const unsaved = new Set();   // the answers given here that the browser has not stored
+let failed = false;          // the last save did not work
 const $ = id => document.getElementById(id);
 const fieldsOf = row => D.sources[row.source].fields;
 const akey = (row, f) => row.source + "\u0000" + row.id + "\u0000" + f;
@@ -121,17 +124,24 @@ function state(row) {
   for (const f of fs) { const a = S.a[akey(row, f.name)]; if (a && (a.flag || a.value.trim())) k++; }
   return k === 0 ? "" : k === fs.length ? "done" : "part";
 }
+// The browser's storage can be full or blocked, also after the page has opened. The page goes on without it.
+function read(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function write(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
 function take() {   // the sheet may be open in another tab too: its answers come in before this tab writes or exports
-  const o = JSON.parse(localStorage.getItem(KEY) || "{}");
-  Object.assign(S.a, o.a);
-  S.exported = o.exported || S.exported;
+  const o = JSON.parse(read(KEY) || "{}");
+  for (const k in o.a) if (!unsaved.has(k)) S.a[k] = o.a[k];   // an answer not stored yet is newer than the stored one
+  S.exported = (failed && S.exported) || o.exported || S.exported;
 }
 function save() {
-  localStorage.setItem(KEY, JSON.stringify(S));
+  failed = !write(KEY, JSON.stringify(S));
+  if (!failed) unsaved.clear();
   savedLine();
 }
 function savedLine() {
-  $("saved").textContent = "Saved in this browser" + (S.exported ? " · last export " + S.exported : " · not exported yet");
+  const line = failed ? "Your answers can't be saved in this browser. This page keeps them while it is open: export the CSV before you close it."
+    : "Saved in this browser" + (S.exported ? " · last export " + S.exported : " · not exported yet");
+  if ($("saved").textContent === line) return;   // said once, not again at every key
+  $("saved").textContent = line; $("saved").className = failed ? "saved bad" : "saved";
 }
 function counts() {
   const done = D.rows.filter(r => state(r) === "done").length;
@@ -190,6 +200,7 @@ function card() {
     const put = () => {
       take();
       S.a[k] = {value: inp.value, flag: cb.checked ? "not_shown" : "", at: new Date().toISOString()};
+      unsaved.add(k);
       inp.disabled = cb.checked; save(); counts(); markStrip();
     };
     inp.addEventListener("input", put);
@@ -239,7 +250,7 @@ function exportCsv() {
 function theme(t) {
   if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.dataset.theme = t;
   for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(b.dataset.t === t));
-  localStorage.setItem("ninshubur-blind-check:theme", t);
+  write("ninshubur-blind-check:theme", t);
 }
 function toggleHelp() {
   const h = $("help"), open = h.hidden;
@@ -276,7 +287,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && !$("help").hidden) { toggleHelp(); }
 });
 $("sid").textContent = D.sheet;
-theme(localStorage.getItem("ninshubur-blind-check:theme") || "system");
+theme(read("ninshubur-blind-check:theme") || "system");
 if (S.cur) { const i = D.rows.findIndex(r => rkey(r) === S.cur); if (i >= 0) S.at = i; }  // the record, not the position
 if (S.at >= D.rows.length) S.at = 0;
 S.cur = rkey(D.rows[S.at]);
