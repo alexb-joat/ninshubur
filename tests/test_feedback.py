@@ -10,6 +10,7 @@ import pytest
 
 from ninshubur.db import connect, one, rows
 from ninshubur.feedback import Feedback, FeedbackError
+from ninshubur.results import decisions_by_company
 from tests.conftest import NOW
 
 KIND = "service_request_lead"
@@ -146,3 +147,14 @@ def test_two_sessions_deciding_at_once_store_it_once(home, conn, name):
     for t in threads:
         t.join(20)
     assert not errors and stored(conn, sid) == want
+
+
+def test_a_company_shows_the_decision_made_last_after_the_clock_was_set_back(conn):
+    clock = [NOW]
+    fb = Feedback(conn, [], now=lambda: clock[0])
+    sid = suggestion(conn)
+    conn.execute("UPDATE suggestions SET entity_keys='[\"company:quillfeather.example\"]' WHERE id=?", (sid,))
+    fb.accept(sid)
+    clock[0] -= 3600
+    fb.dismiss(sid)
+    assert decisions_by_company(conn, "p") == {"company:quillfeather.example": "dismissed"}

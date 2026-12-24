@@ -83,9 +83,10 @@ def candidates() -> list[Setting]:
 
 # --- reading -------------------------------------------------------------------------------------
 def decisions_from(conn: sqlite3.Connection) -> list[Decision]:
-    """Every recorded decision, oldest first. A decision whose suggestion is gone (forgotten) has no kind and is left out."""
+    """Every recorded decision, in the order they were stored, so a clock that was set back can't bring an older one
+    in front. A decision whose suggestion is gone (forgotten) has no kind and is left out."""
     q = ("SELECT f.suggestion_id, s.kind, f.at, f.status, f.outcome, f.minutes_spent FROM feedback f "
-         "JOIN suggestions s ON s.id = f.suggestion_id ORDER BY f.at, f.id")
+         "JOIN suggestions s ON s.id = f.suggestion_id ORDER BY f.id")
     return [Decision(int(r[0]), str(r[1]), float(r[2]), str(r[3]), r[4], r[5]) for r in conn.execute(q)]
 
 
@@ -180,7 +181,7 @@ def propose_one(setting: Setting, layers: Layers, decisions: list[Decision], sta
     if family == "value":
         if setting.key in starts:
             at, p.since = starts[setting.key]
-            mine = [d for d in mine if d.at > at]
+            mine = [d for d in _latest(mine).values() if d.at > at]  # the latest first: an older one must not stand in for it
         c = p.counts = vote_counts(mine)
         n = c["decided"]
     else:
