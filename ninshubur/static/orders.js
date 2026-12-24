@@ -114,7 +114,7 @@
   function undoFlow(change) {
     X.ask({
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
-      confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
+      confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
       closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit') go('list'); else afterWrite(res); } },
     });
   }

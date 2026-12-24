@@ -208,3 +208,15 @@ def ordered(home):
     page = Page(home)
     yield partial(_run, page)
     page.close()
+
+
+def test_undo_of_an_order_undoes_the_change_its_dialog_shows(ordered):
+    got = ordered("undo_order_while_another_changes")
+    assert got["sent"] == {"change": 1, "confirm": True}
+    assert got["states"] == {"first-one": "running", "second-one": "paused"} and "Undid change #1" in got["page"]
+
+
+def test_undo_of_an_order_is_refused_when_that_order_changed_again(ordered):
+    got = ordered("undo_order_changed_again")
+    assert got["states"]["first-one"] == "running" and got["open"] is True
+    assert "Not done" in got["said"] and "changed since change #1" in got["said"]

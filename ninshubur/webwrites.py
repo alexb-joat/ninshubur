@@ -522,10 +522,13 @@ def order_resume_route(site: Site, body: dict) -> tuple[int, dict]:
 
 
 def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
-    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since."""
+    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since.
+    The write needs ``change``, the number the preview showed, so that it never undoes another one."""
     ident = body.get("change")
     if ident is not None and type(ident) is not int:
         return _refuse("the change to undo is a whole number", 422)
+    if ident is None and _confirmed(body):
+        return _refuse("preview first: the undo needs the number of the change the preview showed", 422)
     now = site.now()
     pre = orders.undo(ident, home=site.home, write=False, now=now)
     if pre.refusals or pre.error:
