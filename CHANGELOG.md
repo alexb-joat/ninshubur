@@ -80,6 +80,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A page left open overnight no longer calls yesterday "today": the notices, the status line, the sources and the explorer are drawn again when the day changes.
 - The Settings section no longer says "Applied as #1" after #1 was undone.
 - The Stop dialog keeps its answer. Pressing Stop right after typing the reason could replace "stopped" with "already stopped".
+- The page counts only sources that are switched off as paused. A new folder said "0 ok · 5 paused" before its first run, and a quarantined source counted as paused; the map now says "5 not run yet" or "1 quarantined".
 
 ## 0.3.2 - 2026-12-19
 
