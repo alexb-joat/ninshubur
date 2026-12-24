@@ -298,6 +298,19 @@ SCHEMAS: dict[str, dict] = {
             "boxed_warning": {"type": "str", "max": 10000, "text": True},
         },
     },
+    "fda_recall.v1": {
+        "root": "results",
+        "max_items": 100,
+        "any_date": True,
+        "required": ["recall_number", "product_description"],
+        "fields": {
+            "recall_number": {"type": "str", "max": 40, "pattern": r"^[A-Z0-9-]{3,40}\Z"},
+            "report_date": {"type": "date"},
+            "classification": {"type": "enum", "values": ["Class I", "Class II", "Class III", "Not Yet Classified"]},
+            "product_description": {"type": "str", "max": 1000, "text": True},
+            "reason_for_recall": {"type": "str", "max": 1000, "text": True},
+        },
+    },
     # One entry of an RSS 2.0 or Atom 1.0 feed (adapter feed, rows built by parse/feedxml.py). No author or any person
     # field is declared. max_items 100 equals statuspage_summary.v1, the lowest cap of the list-shaped
     # schemas (hn_story.v1 and lever are 200 and up). The adapter hands over only a feed's newest 100 entries (feed.newest),

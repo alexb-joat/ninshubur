@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""US drug labels from openFDA (Tier 0): what the label itself says about interactions, for a short list of active ingredients.
+"""US drug labels and recalls from openFDA (Tier 0): what the label itself says about interactions, for a short list of active
+ingredients.
 
 The texts are kept and shown as openFDA gives them, with the label's date and a link to it. Nothing here rates, sums up or
 interprets them, and no model does (``items.NO_MODEL_KINDS``). One request per ingredient and endpoint, on one fixed host."""
@@ -18,6 +19,7 @@ from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
 HOST = "api.fda.gov"
 WARNING = "Do not rely on openFDA to make decisions regarding medical care."  # openFDA's own words
 MAX_INGREDIENTS = 10
+RECALLS = 20  # the newest ones per ingredient
 MAX_BYTES = 4_000_000  # one label can hold long tables, each also as HTML
 SECTIONS = {"drug_interactions": "drug interactions", "contraindications": "contraindications", "boxed_warning": "boxed warning"}
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 -]{0,59}")
@@ -105,10 +107,11 @@ def _total(data: dict, at_least: int) -> int:
 @register
 class OpenFda:
     spec = AdapterSpec(
-        name="openfda", kind="news", hosts=frozenset({HOST}), schema="fda_label.v1", schemas=("fda_label.v1",),
+        name="openfda", kind="news", hosts=frozenset({HOST}), schema="fda_label.v1", schemas=("fda_label.v1", "fda_recall.v1"),
         expected_content_type="application/json", base_interval_s=24 * 3600, max_interval_s=7 * 24 * 3600, default_tier=0,
         legal_basis="public_business_info",
-        questions=("What does the newest US label of a medicine say about interactions?",),
+        questions=("What does the newest US label of a medicine say about interactions?",
+                   "Was a product with it recalled in the US, when and why?"),
     )
     read_params = ("ingredients",)  # a name added to the list is looked for in the labels already read
 
@@ -116,18 +119,23 @@ class OpenFda:
         return ingredients(src.params)[1]
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
-        return [FetchPlan(url=_url("label", f'openfda.substance_name:"{n}"', "effective_time"), key=f"openfda:label:{n}",
-                          purpose=f"newest US label with {n}", max_bytes=MAX_BYTES) for n in ingredients(src.params)[0]]
+        out = []
+        for n in ingredients(src.params)[0]:
+            out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{n}"', "effective_time"), key=f"openfda:label:{n}",
+                                 purpose=f"newest US label with {n}", max_bytes=MAX_BYTES))
+            out.append(FetchPlan(url=_url("enforcement", f'product_description:"{n}"', "report_date", RECALLS), key=f"openfda:recall:{n}",
+                                 purpose=f"US recalls of products with {n}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
+        return out
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
-        _, _, name = fetched.plan.key.split(":", 2)
+        _, what, name = fetched.plan.key.split(":", 2)
         try:
             data = fetched.json()
         except (ValueError, UnicodeDecodeError) as e:
             p = Projection()
             p.findings.append(Finding("high", "not_json", str(e)[:80]))
             return ParseResult(projection=p)
-        return self._labels(src, name, data, now)
+        return (self._recalls if what == "recall" else self._labels)(src, name, data, now)
 
     def _labels(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
         """One item for the ingredient: its newest label, with how many labels openFDA has."""
@@ -156,4 +164,33 @@ class OpenFda:
                 legal_basis=src.legal_basis,
             )
             res.items.append(apply_taint(item, row))
+        return res
+
+    def _recalls(self, src: SourceConfig, name: str, data, now: float) -> ParseResult:
+        """One item per recall. A product with two of the listed ingredients comes in both answers and is the same item."""
+        raws: dict[str, dict] = {}
+        if isinstance(data, dict) and isinstance(data.get("results"), list):
+            texts = ("product_description", "reason_for_recall")
+            rows = [{**r, **{t: _comparisons(r.get(t)) for t in texts}} if isinstance(r, dict) else r for r in data["results"]]
+            data = {**data, "results": rows}
+            raws = {r["recall_number"]: r for r in rows if isinstance(r, dict) and isinstance(r.get("recall_number"), str)}
+        proj = project(data, get_schema("fda_recall.v1"), now, allowlisted_hosts=(HOST,))
+        res = ParseResult(projection=proj)
+        for row in proj.rows:
+            number = row["recall_number"]
+            raw = raws.get(number, {})
+            day = written_day(raw.get("report_date")) if row.get("report_date") else None
+            product, reason = _kept(row, "product_description") or "", _kept(row, "reason_for_recall") or ""
+            of = [n for n in ingredients(src.params)[0] if _name_in(n).search(_whole(raw, "product_description"))] or [name]
+            item = Item(
+                uid=item_uid(src.name, f"recall:{number}"), source=src.name, kind="drug_recall",
+                title=f"{row.get('classification') or 'Unclassified'} recall, {day or 'no date given'}: {product[:120]}",
+                url=_url("enforcement", f'recall_number:"{number}"'), text=reason, published_at=row.get("report_date"),
+                attrs={"ingredients": of, "recall_number": number, "report_date": day, "classification": row.get("classification"),
+                       "product": product, "cut": _cut(raw, row, ("product_description", "reason_for_recall")), "warning": WARNING},
+                legal_basis=src.legal_basis,
+            )
+            res.items.append(apply_taint(item, row))
+        if (total := _total(data, len(proj.rows))) > len(proj.rows):
+            res.notes.append(f"{name}: the newest {len(proj.rows)} of {total} recalls are kept")
         return res

@@ -14,7 +14,7 @@ DATE_KINDS = frozenset({
 ITEM_KINDS = frozenset({
     "event", "thread", "service_request", "discovery", "hiring", "incident", "status_component",
     "pain", "tooling", "news", "social", "market_model", "deprecation", "person", "company", "prospect_page",
-    "drug_label",
+    "drug_label", "drug_recall",
 })
 
 
