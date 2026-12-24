@@ -871,6 +871,8 @@ stay together from the page to the file:
   sign, and a number with no currency anywhere.
 - In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
+- A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
+  would make two rows of one record.
 - The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before

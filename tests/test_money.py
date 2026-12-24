@@ -262,3 +262,11 @@ def test_a_value_stored_before_its_field_changed_type_is_still_shown():
 def test_an_amount_kept_from_another_page_must_still_be_money():
     assert handoff._still_fits(m("5", "EUR"), {"type": "money"}) and not handoff._still_fits(49.9, {"type": "money"})
     assert not handoff._still_fits(m("5", "EUR"), {"type": "float"})
+
+
+def test_an_order_that_makes_a_money_field_required_is_refused_in_one_line():
+    with pytest.raises(orders.OrderError) as refused:
+        make(fee={"type": "money", "required": True})
+    assert str(refused.value) == ("field fee: a money field can't be required, because one price written two ways would make two rows; "
+                                  "leave required off")
+    assert make(fee={"type": "money", "required": False}).required == ["name"]

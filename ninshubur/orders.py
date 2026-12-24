@@ -180,6 +180,9 @@ def _field(name: Any, spec: Any) -> dict:
         if not isinstance(spec["required"], bool):
             raise OrderError(f"{where}: required must be true or false, got {spec['required']!r}")
         if spec["required"]:
+            if t == "money":   # a row's id holds its required values as the page writes them, so one price written two ways is two rows
+                raise OrderError(f"{where}: a money field can't be required, because one price written two ways would make two rows; "
+                                 "leave required off")
             out["required"] = True
     lim = ORDER_LIMITS
     if t == "enum":
