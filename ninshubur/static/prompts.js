@@ -42,6 +42,7 @@
     question: String((b && b.question) || '').trim(), subject: String((b && b.subject) || 'company').trim(),
     labels: ((b && b.labels) || S.defaults).map(lab), must: rules(((b && b.must) || []).map(String)), must_not: rules(((b && b.must_not) || []).map(String)),
   });
+  const formOf = (f) => JSON.stringify(norm({ ...f, labels: labelsOf(f) }));
   const FIELDS = ['question', 'subject', 'labels', 'must', 'must_not'];
   function changed() {
     if (!S.form) return [];
@@ -54,6 +55,13 @@
   function rebase() {
     S.base = S.saved;
     if (changed().length) S.drafts[S.profile] = { form: S.form, base: S.base }; else delete S.drafts[S.profile];
+  }
+  /* An apply was written: that block is the saved question from now on, and words typed since the press are an edit of it. */
+  function applied(name, block) {
+    const kept = S.drafts[name];
+    if (kept && formOf(kept.form) === JSON.stringify(norm(block))) delete S.drafts[name]; else if (kept) kept.base = block;
+    if (name === S.profile) { S.saved = S.base = block; drawHead(); drawPreview(); }
+    load(S.profile);
   }
   /* The server refused because the file holds another question than the edit started from, and sent that question along. */
   function savedElsewhere(name, res) {
@@ -87,7 +95,7 @@
         const kept = S.drafts[S.profile];
         S.form = kept ? kept.form : fromBlock(S.saved);
         S.base = kept ? kept.base : S.saved;
-        if (!changed().length) rebase();
+        if (!changed().length || !stale()) rebase();
       }
     }
     S.loading = false;
@@ -279,7 +287,7 @@
       title: 'Change the question of ' + name + '?', path: '/api/qualify', payload: { profile: name, block, saved: S.base },
       confirm: (b) => ({ expect: b.before }), confirmText: 'Apply the change', extra: (b) => counts(b.diff), refused: (res) => savedElsewhere(name, res),
       reread: () => load(S.profile),
-      done: (res) => { if (savedElsewhere(name, res)) return; if (res.ok && res.body.written) { delete S.drafts[name]; load(S.profile); } },
+      done: (res) => { if (savedElsewhere(name, res)) return; if (res.ok && res.body.written) applied(name, block); },
     });
   }
   function undoFlow() {

@@ -202,6 +202,12 @@ def test_a_late_apply_answer_leaves_the_question_typed_for_another_profile(click
     assert got["alpha"] == {"box": "My own question of alpha?", "chip": "", "file": "My own question of alpha?"}
 
 
+def test_typing_on_after_the_own_apply_is_not_called_saved_elsewhere(clicks):
+    got = clicks("prompts_typed_on_after_the_own_apply")
+    assert got["box"] == "My own question of alpha, and more?"
+    assert "Saved elsewhere" not in got["page"] and got["apply"] is True
+
+
 # --- an answer is drawn only in the dialog that asked -----------------------------------------------------
 @pytest.mark.parametrize("name", ["late_preview_of_another_dialog", "late_answer_of_another_dialog"])
 def test_a_late_answer_never_changes_another_dialog(crawled, name):
