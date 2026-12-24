@@ -59,13 +59,13 @@ host of its own (it reads the homepages of events other sources stored), so `sou
 event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
 refused and says so: run the conference source first.
 
-**After upgrading, run `ninshubur sources test --all` once, or every source stops fetching.**
+**After upgrading from 0.3.1 or earlier, run `ninshubur sources test --all` once, or every source stops fetching.**
 
 The first runs can take minutes: requests to one host are spaced at least a second apart, and nothing is printed until the
 last source ends. On 23 December 2026 the first `run` took 35 s with four of the example sources, and the next one, the first
 to read `event-sites` (53 event pages), 1 min 32 s: one measurement each. That day's tests and runs downloaded about 4 MB.
 Later runs ask only what is due. A second `run` right away says
-"nothing due": each source has its own cadence (conference data daily, Hacker News every 2 to 12
+"nothing due": each source has its own cadence (conference data daily, up to weekly while it does not change, Hacker News every 2 to 12
 hours). `run --force` fetches anyway.
 
 ## 3. Reading a suggestion
@@ -123,8 +123,8 @@ ninshubur suggest --held
 
 A suggestion is held, and never exported to a calendar, when its evidence was tainted (the text
 contained something that looked like an injected instruction, a script, a key), its source is
-under suspicion (one bad item puts a source in `suspect`; new items from it are held until it
-behaves), or a single T2/T3 source claims something worth more than the corroboration threshold.
+under suspicion (a high-severity item or a changed page structure puts a source in `suspect` at once,
+a lesser item lowers its reputation until it gets there; new items from a suspect source are held), or a single T2/T3 source claims something worth more than the corroboration threshold.
 `ninshubur sources review <name>` shows why a source is suspect or quarantined, with hashes, not
 the content; `--clear` restores it after a human looked.
 
@@ -220,8 +220,8 @@ For a bigger site set `--param max_postings=1000` (at most 2000); a run whose la
 so in its notes. Sites on Lever's EU instance (`jobs.eu.lever.co`) are not read yet.
 
 Five adapters read a company's own careers site, one per platform, under the same three rules as the job boards above:
-a fixed extraction (only the fields the adapter's schema names are kept), a host the code checks, and no retry. Each
-reads one page a day and says so in its source block; `config.example.yaml` has a commented source for each, with the
+a fixed extraction (only the fields the adapter's schema names are kept), a host the code checks, and no retry. Each reads one page
+per board or query, at most five a run, about once a day (less often while nothing changes), and says so in its source block; `config.example.yaml` has a commented source for each, with the
 trust block filled in. Write the block into `config.yaml` by hand, fill in the trust fields from the terms page you read
 yourself, then `ninshubur sources test <name>` shows the admission checks. (`sources add` has no flag for `trust.hosts` yet,
 so the three adapters that need it cannot be added with it.)
@@ -409,7 +409,7 @@ speaker, sponsor, exhibitor, partner, lineup or agenda. At most 20 events a day 
 re-crawled weekly, held events once. Pages on another host (a separate speakers site, a ticketing
 platform) are never fetched; they appear in `sources candidates` for a human.
 
-**What is kept.** Per person: name, title, company, talk, role, and a public LinkedIn profile URL if
+**What is kept.** Per person: name, title, company, role, and a public LinkedIn profile URL if
 the page shows one (stored as text, never visited: LinkedIn is a denied host). Per organisation:
 name, website domain (never visited), role (sponsor, exhibitor, partner, organizer). Emails, phone
 numbers, photos, bios and addresses on a page are counted and discarded. Person rows are deleted by
@@ -465,11 +465,11 @@ ninshubur qualify --profile acme --slot router --model haiku --max-usd 0.50   # 
 
 What happens for each company:
 
-1. **Evidence.** Up to 12 lines, one per stored item: the title, the declared fields (for a job
+1. **Evidence.** Up to 12 lines, one per stored hiring item: the title, the declared fields (for a job
    posting: location, department, workplace, employment, remote, roles) and the start of the text.
    Lines naming most of the profile's own terms come first (unwanted terms count too), newest
    first among equals. Tainted and held items and anything marked as person data are left out.
-   E-mail addresses, links, @handles and phone numbers are replaced by placeholders before the
+   E-mail addresses, links with `://` or `www.`, @handles and phone numbers are replaced by placeholders before the
    line leaves the database; names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
 3. **Check.** The reply must be one JSON object with an allowed label and at least one cited line
@@ -492,7 +492,7 @@ network call is to the slot's `base_url`.
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own
 `config.yaml`, set `enabled: true`, point `base_url` at your router, and list under `models` each model you will ask
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur
-ships no prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
+ships no router prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
 `api_key_env` is the name of the environment variable that holds the key, never the key. With the router enabled and
 no priced model, or with a price below 0, `ninshubur check` refuses the config and names the key.
 
@@ -1007,8 +1007,8 @@ the weekly digests. It opens no network port (the page in section 8b is a separa
 resolves or has a route (a laptop waking before Wi-Fi is back), it waits instead of fetching and
 writes `offline` and `online` to `logs/policy.jsonl`; a waiting source is not counted as failing.
 
-A running daemon follows changes to `sources` in `config.yaml` within one tick (`sources enable`,
-`sources disable`, `sources add`, a hand edit). Any other setting, and `profiles.yaml`, needs a
+A running daemon follows changes to `sources` in `config.yaml` (`sources enable`, `sources disable`,
+`sources add`, a hand edit) and to `profiles.yaml` within one tick. Any other setting needs a
 restart: `systemctl --user restart ninshubur`. Pausing leaves a source's health alone, so a
 quarantine lasts until `sources review <name> --clear`.
 
@@ -1051,9 +1051,10 @@ the same for a company and also removes its stored postings, signals and qualify
   never asked for again for that record, a later page that shows the name (at any number of words) is not
   saved, and a record whose address or API values name it is not asked for.
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed) deletes person
-  records not seen for 12 months, snapshots older than 30 days, quarantine rows older than 90 days and saved
+  records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
   evaluation pages older than 90 days.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
+  A shorter `months` reaches a stored person record only when that person is seen again.
   `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a
   value below 60 is refused with the fix (section 7, "Your own policy").
 
@@ -1122,7 +1123,7 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 
 **Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`), in the data folder: the daemon to `logs/beats/YYYY-MM-DD.jsonl`, the explorer to `explorer/logs/beats/YYYY-MM-DD.jsonl` (its unit may write only `explorer/`): whether a source or a queued URL was due, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `crawl_stalled`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `tick_error:<Type>`). While a crawl runs longer than a tick the daemon also beats once per tick: the first beat comes 0.4 tick after the crawl starts and says it worked, each later one says `worked` only if a request finished since the one before (the newest row of the `fetches` table moved) or a wait the crawl can name is on (a host's Retry-After or its pacing gap), and otherwise `crawl_stalled`; a Crawl-delay longer than a tick that the crawl is sitting out shows as `crawl_stalled`. The daemon's line also carries how long the machine was suspended since its last tick (on Linux the boot clock's advance minus the monotonic clock's, exact from one second up; elsewhere the wall clock's advance minus the monotonic clock's, counted from one minute up because a shorter gain may be a time correction) and, on Linux, when the machine last started. Files are mode 0600, append-only, and removed after 35 days. A line holds no page text and no URL.
 
-**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Five rules:
+**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Six rules:
 
 - `stop_file` (stopped): the global STOP file or the explorer's own exists.
 - `explorer_idle` (degraded): the explorer read no page for more than 3 awake hours while URLs wait.
@@ -1292,8 +1293,9 @@ exports are.
   `suggest --plan` fits it to the time you have. Each source needs a few minutes of re-review every
   90 to 180 days, and fetching stops automatically when a review lapses.
 
-- **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c). The local
-  model is free; a remote one needs `--max-usd`, and `--dry-run` prints the estimate first.
+- **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c) or `ninshubur embed`,
+  press Try it on the Prompts tab, or turn on `relevance.embeddings`. The local model is free; a remote one (`qualify`
+  only) needs `--max-usd`, and `--dry-run` prints the estimate first.
 
 ## 11. When something looks wrong
 
@@ -1308,17 +1310,18 @@ exports are.
 | refused with `robots.txt on <host> disallows <path>; if you have read the site's terms ...` | the site disallows that path for every crawler; only if its terms invite programs to use it, record `robots_reviewed_paths` and `robots_reviewed_terms_url` in the source's trust block (section 6). The line is not shown when robots.txt names Ninshubur or the host is not one of the adapter's own |
 | refused with `robots.txt on <host> disallows <path>` for a URL an older version fetched | robots.txt is now matched as RFC 9309 says (the longest matching rule decides, `*` and a closing `$` are wildcards, the query counts), so a rule the old reading missed now applies; the site's file decides and there is nothing to set |
 | a source shows `broken` | one of three things: five failed runs in a row, the latest with a 401/403/404/410 from an address it plans, from a link found in a page, or from an address still waiting out its refusal (the reason says `5 consecutive 401/403/404/410 responses` when every failed run was a refusal, else `5 failed runs in a row, 4 with errors other than 401/403/404/410 (the latest refusal 403)`; this is the rule the crawler had before addresses were counted one by one, and it holds whatever mix of errors came between; a gone address no longer counts, it is not asked); every address it plans answered 401/403/404/410 five times in a row; or links found in its pages (follow-ups) were refused with 401/403/404/410 in five runs in a row (the reason says `follow-up pages refused: 403 on 5 runs in a row`, and `health` names it); the URLs or the service changed, or the site said no. Fix the config, then `ninshubur sources review <name> --clear` |
-| a source shows `1 of 24 addresses gone` (in `status`, on the page, in `health`) | that address answered 401/403/404/410 five times in a row and is not asked again (not by `look` or `lookup` either), while the source's other addresses run as usual; before that it waited, twice as long each time, and the crawler's own runs did not ask it early (`look` and `lookup` still ask an address that waits but is not gone, as before); remove it from the config, or after fixing it run `ninshubur sources review <name> --clear`. The policy log has one `address_gone` line when it went and one when it was cleared or left the config |
+| a source shows `1 of 24 addresses gone` (in `status`, on the page, in `health`) | that address answered 401/403/404/410 five times in a row and is not asked again by a run, `look` or `lookup` (a `sources test` still asks it), while the source's other addresses run as usual; before that it waited, twice as long each time, and the crawler's own runs did not ask it early (`look` and `lookup` still ask an address that waits but is not gone, as before); remove it from the config, or after fixing it run `ninshubur sources review <name> --clear`. The policy log has one `address_gone` line when it went and one when it was cleared or left the config |
 | nothing fetched | `ninshubur run --force`; check `~/.ninshubur/logs/fetch.jsonl`, where a network error carries its reason in `detail` |
 | something was refused | `~/.ninshubur/logs/policy.jsonl` has the reason and the rule |
 | the queue is empty | `ninshubur profiles check`; the profile may lack the fields a kind needs |
 
-`~/.ninshubur/logs/fetch.jsonl` is every request ever made: host, status, bytes, duration. If a
-host is not in an adapter's allowlist it never appears there, because it was never contacted.
+`~/.ninshubur/logs/fetch.jsonl` has a line for each page the crawler asks for: address, status, bytes,
+duration. robots.txt requests are not listed there, and the explorer's requests (`order try`'s too) go to
+`explorer/logs/fetch.jsonl` in the same folder.
 
 ## What it will not do
 
 Log into anything, solve CAPTCHAs, bypass paywalls, use proxies, scrape LinkedIn, Facebook, X
-or Reddit, follow links found inside content, store a raw page (outside the evaluation pages `gold build` saves, section 8g), send person data to a cloud
-model, or push anything anywhere without a human accepting it first. These are tested
+or Reddit, follow links found inside content (except an event site's speaker and sponsor pages, section 6b, and the explorer, sections 6d to 6f), store a raw page (outside the evaluation pages `gold build` saves, section 8g), send anything marked as person data
+to a cloud model, or push anything anywhere without a human accepting it first. These are tested
 invariants, not settings.

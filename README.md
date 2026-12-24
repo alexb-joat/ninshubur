@@ -72,9 +72,9 @@ $ ninshubur suggest --top 1
 
 | Source trust policy | Declared extraction | Fail closed, degrade gracefully |
 |---|---|---|
-| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, never fetch targets. | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
+| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
-These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify`.
+These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the Prompts tab, or turn on `relevance.embeddings` (the daemon then embeds new items). Only `qualify --slot router` or `--slot cloud` uses a remote model.
 
 ## Status
 
@@ -202,10 +202,10 @@ What it does not do yet, each with the place that shows it (a test, a doc or a l
 - **One labeller, small samples.** The case study rests on one person's labels; nobody else labelled, so there is no human-to-human agreement to compare against. (docs/case-study.md:204)
 - **The explorer runs on Linux only.** On macOS and Windows every `ninshubur explore` command refuses with the reason; the rest of Ninshubur runs as before. (tests/test_linux_only.py:3; ninshubur/explorer/__init__.py:21)
 - **A host whose robots.txt answers 401 or 403 is off limits** until a person has read its terms and recorded that exact answer as `robots_reviewed_status` for the source, and only on the adapter's fixed hosts. (ninshubur/fetch.py:1107; tests/test_fetch.py:237)
-- **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an RSS or Atom feed, which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:60)
+- **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an RSS or Atom feed, which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:95)
 - **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
 - **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:88)
-- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:390)
+- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:976)
 
 ## Layout
 
@@ -229,14 +229,15 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
-X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything containing
-person data. These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything marked as
+person data (a name inside running text is not detected). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
 pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
 same site only (G17). The explorer is the one part that
-follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, or install its hourly timer
+follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, ask for one page with `ninshubur order try`
+(Try on a page on the Orders tab), or install its hourly timer
 with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
 `mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
 finds, at most 2 hops (3 on a site whose page just brought a new record) and 20 links per page. Its pages are
@@ -277,10 +278,11 @@ whole host is off limits until it can be read, and Ninshubur asks again after te
   and the terms URL for a source; it then holds only on the fixed hosts its adapter names. A group that names
   `Ninshubur` always stands, with or without a version after the name, so the block above ends it (G3).
 - A page answering 401, 403, 404 or 410: that address waits longer before each new try, and after five such answers
-  in a row it is not asked again until its operator clears it by hand (G43). A link found inside a page that answers
+  in a row, a run, `look` and `lookup` no longer ask it until its operator clears it by hand; a `sources test` that the
+  operator starts still does (G43). A link found inside a page that answers
   so is counted against the whole source, which stops after five runs in a row.
-- 429 or 503: a `Retry-After` given in seconds is honoured for your host, up to one hour. A missing one, or one given
-  as a date, counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
+- 429 or 503 on a page: the running process waits out your `Retry-After`, in seconds or as a date, up to one hour; a
+  missing or unreadable one counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
 
 **Report it.** Public reports: [GitHub issues](https://github.com/alexb-joat/ninshubur/issues). Anything sensitive:
 [a private report](https://github.com/alexb-joat/ninshubur/security/advisories/new) ([SECURITY.md](SECURITY.md)).
