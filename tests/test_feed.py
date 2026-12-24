@@ -590,6 +590,24 @@ def test_dropped_elements_still_drop_their_content_around_an_embed():
     assert "Shown" in text and "also shown" in text and "hidden" not in text and "track" not in text and "no" not in text.split()
 
 
+def _titled(titles) -> list[str]:
+    from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+    body = "<rss><channel>" + "".join(f"<item><title>{t}</title><guid>{i}</guid><link>https://blog.example.com/{i}</link></item>"
+                                      for i, t in enumerate(titles)) + "</channel></rss>"
+    plan = FetchPlan(url=FEED, key="feed:x", max_bytes=1_000_000)
+    res = get_adapter("feed").parse(_src([FEED]), Fetched(plan=plan, status=200, body=body.encode()), 1_798_000_000.0)
+    assert len(res.items) == titles.count("Kept")
+    return res.notes
+
+
+def test_a_post_left_out_because_its_title_is_only_markup_leaves_a_note():
+    assert _titled(["Kept", "&lt;dialog&gt;"]) == [
+        "1 entry of blog.example.com left out: its title, link or id is missing, not readable or only markup"]
+    assert _titled(["Kept", "&lt;dialog&gt;", "", "&amp;lt;dialog&amp;gt;"]) == [
+        "3 entries of blog.example.com left out: their title, link or id is missing, not readable or only markup"]
+    assert _titled(["Kept"]) == []
+
+
 def _dated_rss(n: int, edit: str = "") -> bytes:
     """n clean entries, entry i posted i hours after 1 Nov 2026 09:00 UTC, listed oldest first; ``edit`` changes the newest title."""
     from datetime import UTC, datetime, timedelta

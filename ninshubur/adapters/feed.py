@@ -152,6 +152,9 @@ class Feed:
         if left_out:
             res.notes.append(f"{left_out} {'entry' if left_out == 1 else 'entries'} of {feed_host} dated more than "
                              f"{FIVE_YEARS / 31_557_600:.0f} years back or {THREE_YEARS / 31_557_600:.0f} ahead left out")
+        if proj.dropped_rows:
+            res.notes.append(f"{proj.dropped_rows} {'entry' if proj.dropped_rows == 1 else 'entries'} of {feed_host} left out: "
+                             f"{'its' if proj.dropped_rows == 1 else 'their'} title, link or id is missing, not readable or only markup")
         seen: set[str] = set()
         for row in proj.rows:
             at = row.get("published") or row.get("updated")
