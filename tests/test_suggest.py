@@ -809,3 +809,47 @@ def test_an_accepted_call_follows_its_deadline_up_to_the_day_it_was_accepted_for
         # the day decided on stays on record, beside the day it is now
         seen = [e["values"]["cfpEndDate"] for e in json.loads(row["evidence"])]
         assert seen == [time.strftime("%Y-%m-%d", time.gmtime(NOW + 45 * DAY)), day]
+
+
+def between_read_and_write(monkeypatch, start, act):
+    """Runs ``act`` once, right after the build's first read whose SQL starts with ``start``."""
+    from ninshubur.analyze import suggest
+    todo = [act]
+    for name in ("one", "rows"):
+        def read(conn, sql, *args, _real=getattr(suggest, name)):
+            got = _real(conn, sql, *args)
+            if todo and sql.startswith(start):
+                todo.pop()()
+            return got
+        monkeypatch.setattr(suggest, name, read)
+    return todo
+
+
+@pytest.mark.parametrize("decision, status", [("accept", "accepted"), ("dismiss", "dismissed")])
+def test_a_decision_made_while_a_build_writes_is_kept(home, monkeypatch, decision, status):
+    env, sug = company_env(home, ONE)
+    add_cfp(env.conn)
+    sug.build_all()
+    todo = between_read_and_write(monkeypatch, "SELECT id, status FROM suggestions WHERE fingerprint", lambda: decide(env, decision))
+    built, = [s for s in sug.build_all() if s.kind == "cfp_submit"]
+    assert not todo and states(env.conn) == [("client-a", status)] and built.status == status
+
+
+def test_a_decision_made_while_an_outage_is_closed_is_kept(home, monkeypatch):
+    env, sug = company_env(home, ONE)
+    incident = add_outage(env.conn)
+    sug.build_all()
+    env.conn.execute("UPDATE items SET attrs=json_set(attrs, '$.resolved', json('true')) WHERE id=?", (incident,))
+    todo = between_read_and_write(monkeypatch, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage'", lambda: decide(env, "dismiss"))
+    sug.build_all()
+    assert not todo and states(env.conn, "tool_outage") == [("client-a", "dismissed")]
+
+
+def test_two_first_builds_at_once_store_each_suggestion_once(home, monkeypatch):
+    env, sug = company_env(home, ONE)
+    other = Suggester(env.conn, env.policy, env.cfg, load_profiles(home), now=env.clock.now, home=home)
+    add_cfp(env.conn)
+    todo = between_read_and_write(monkeypatch, "SELECT id, status FROM suggestions WHERE fingerprint", other.build_all)
+    built, = [s for s in sug.build_all() if s.kind == "cfp_submit"]
+    row, = of_kind(env.conn, "cfp_submit")
+    assert not todo and row["status"] == "new" and built.id == row["id"]

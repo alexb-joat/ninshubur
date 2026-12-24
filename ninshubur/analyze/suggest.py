@@ -674,22 +674,28 @@ class Suggester:
         return True
 
     def _upsert(self, built: list[Suggestion]) -> None:
+        """Store what was built. Another build or a person can write between a read and a write here: an insert gives way to
+        the row another build stored first, and an update writes only while the row has the status it was read with."""
         now = self.now()
         revive = self._match_stored(built)
         for s in built:
             existing = one(self.conn, "SELECT id, status FROM suggestions WHERE fingerprint=?", (s.fingerprint,))
             if existing is None:
-                if s.kind == "hiring_signal_outreach":
-                    self._new_company_rows[str(s.profile)] = self._new_company_rows.get(str(s.profile), 0) + 1
                 cur = self.conn.execute(
                     """INSERT INTO suggestions(fingerprint, kind, profile, title, steps, reasons, evidence, confidence, est_value, est_cost,
                        cost_parts, deadline, best_window_start, best_window_end, expires_at, status, held_reason, created_at, updated_at,
-                       entity_keys, item_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       entity_keys, item_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(fingerprint) DO NOTHING""",
                     (s.fingerprint, s.kind, s.profile, s.title, j(s.steps), j(s.reasons), j(s.evidence), s.confidence, s.est_value,
                      s.est_cost, j(s.cost_parts), s.deadline, s.best_window[0] if s.best_window else None,
                      s.best_window[1] if s.best_window else None, s.expires_at, s.status, s.held_reason, now, now, j(s.entity_keys), j(s.item_ids)))
-                s.id = int(cur.lastrowid)
-            else:
+                if cur.rowcount:
+                    s.id = int(cur.lastrowid)
+                    if s.kind == "hiring_signal_outreach":
+                        self._new_company_rows[str(s.profile)] = self._new_company_rows.get(str(s.profile), 0) + 1
+                else:
+                    existing = one(self.conn, "SELECT id, status FROM suggestions WHERE fingerprint=?", (s.fingerprint,))
+            if existing is not None:
                 s.id = int(existing["id"])
                 status = existing["status"]
                 if status in LIVE or (status == "expired" and s.fingerprint in revive):
@@ -700,13 +706,14 @@ class Suggester:
                 else:
                     s.status = status
                     continue
-                self.conn.execute(
+                written = self.conn.execute(
                     """UPDATE suggestions SET title=?, steps=?, reasons=?, evidence=?, confidence=?, est_value=?, est_cost=?, cost_parts=?,
-                       deadline=?, best_window_start=?, best_window_end=?, expires_at=?, status=?, held_reason=?, updated_at=?, item_ids=? WHERE id=?""",
+                       deadline=?, best_window_start=?, best_window_end=?, expires_at=?, status=?, held_reason=?, updated_at=?, item_ids=?
+                       WHERE id=? AND status=?""",
                     (s.title, j(s.steps), j(s.reasons), j(s.evidence), s.confidence, s.est_value, s.est_cost, j(s.cost_parts), s.deadline,
                      s.best_window[0] if s.best_window else None, s.best_window[1] if s.best_window else None, s.expires_at, status,
-                     held_reason, now, j(s.item_ids), s.id))
-                s.status = status
+                     held_reason, now, j(s.item_ids), s.id, existing["status"])).rowcount
+                s.status = status if written else one(self.conn, "SELECT status FROM suggestions WHERE id=?", (s.id,))["status"]
 
     def expire(self) -> int:
         now = self.now()
@@ -716,14 +723,12 @@ class Suggester:
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):
             ids = {int(i) for i in uj(s["item_ids"], [])}
             if ids and ids <= gone:
-                self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=?", (now, s["id"]))
-                n += 1
+                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held')", (now, s["id"])).rowcount
         # outages resolve themselves
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage' AND status IN ('new','held','accepted')"):
             ids = uj(s["item_ids"], [])
             if ids and all(uj(i["attrs"]).get("resolved") for i in rows(self.conn, f"SELECT attrs FROM items WHERE id IN ({','.join('?' * len(ids))})", ids)):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-                self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=?", (now, s["id"]))
-                n += 1
+                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held','accepted')", (now, s["id"])).rowcount
         return int(n)
 
     # -- reading ----------------------------------------------------------------------------------
