@@ -53,6 +53,14 @@ def test_a_job_off_its_board_is_marked_and_a_returning_one_is_open_again(board):
     assert gone(env) == []
 
 
+def test_a_job_with_a_blank_title_on_the_board_does_not_keep_vanished_jobs_open(board):
+    env, answer, full = board
+    blank = {**full["jobs"][0], "title": "<br>"}
+    answer["body"] = {**full, "jobs": [blank, full["jobs"][1]]}
+    assert visit(env).ingests[0].gone == 1
+    assert len(gone(env)) == 1
+
+
 def test_an_empty_or_damaged_board_closes_nothing(board):
     env, answer, full = board
     answer["body"] = {**full, "jobs": []}

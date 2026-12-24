@@ -145,6 +145,11 @@ class Feed:
         rows, left_out = without_implausible_dates(read.rows, now)
         rows, trimmed = newest(rows, int(schema["max_items"]))
         proj = project(whole_ids(rows), schema, now, allowlisted_hosts=(feed_host,))
+        # A title of markup or invisible characters only comes out empty: nothing to show. One with a high finding goes on,
+        # so that it is recorded and dropped like every hostile entry.
+        titled = [r for r in proj.rows if r["title"] or r["_severity"] == "high"]
+        proj.dropped_rows += len(proj.rows) - len(titled)
+        proj.rows = titled
         res = ParseResult(projection=proj)
         if trimmed:
             res.notes.append(f"{trimmed} older {'entry' if trimmed == 1 else 'entries'} of {feed_host} left out: "

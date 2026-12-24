@@ -58,12 +58,6 @@ def test_an_address_with_half_a_character_is_not_an_address(url):
     assert jobs(absolute_url=url).rows == []
 
 
-@pytest.mark.parametrize("title", ["", "   ", "<br>", "<img src=x>", "\u200b", "&lt;p&gt;"])
-def test_a_required_text_that_comes_out_empty_counts_as_missing(title):
-    proj = jobs(title=title)
-    assert proj.rows == [] and proj.dropped_rows == 1
-
-
 def feed_items(items: str):
     plan = FetchPlan(url="https://blog.example.com/feed.xml", key="feed:x", max_bytes=1_000_000)
     body = f"<rss><channel>{items}</channel></rss>".encode()
@@ -80,6 +74,17 @@ def test_two_entries_with_different_guids_stay_two_records(guids):
     items = feed_items("".join(f"<item><title>t{i}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
                                for i, g in enumerate(guids)))
     assert len(items) == 2 and len({i.uid for i in items}) == 2
+
+
+@pytest.mark.parametrize("title", ["", "   ", "&lt;br&gt;", "&lt;img src=x&gt;", "\u200b", "&amp;lt;p&amp;gt;"])
+def test_a_post_whose_title_comes_out_empty_is_left_out(title):
+    """Only in feeds: a job with such a title still counts as a job on its board (tests/test_careers_adapters.py)."""
+    assert feed_items(f"<item><title>{title}</title><guid>1</guid><link>https://blog.example.com/1</link></item>") == []
+
+
+def test_a_title_of_hidden_characters_only_is_still_a_finding():
+    (item,) = feed_items("<item><title>\u202e</title><guid>1</guid><link>https://blog.example.com/1</link></item>")
+    assert (item.taint_severity, item.taint_codes) == ("high", ("hidden_unicode",))
 
 
 def test_an_ordinary_guid_keeps_the_id_it_always_had():
@@ -201,9 +206,9 @@ def test_a_long_run_of_digits_in_an_overview_cell_is_read_at_once(cell):
     assert time.perf_counter() - start < 1
 
 
-@pytest.mark.parametrize("cell, n", [("1M tokens", 1_000_000), ("200K", 200_000), ("1.5M", 1_500_000), ("200,000 tokens", 200_000), ("~64 k", 64_000),
-                                     ("up to 1,000,000, in beta", 1_000_000), ("100,000,000", 100_000_000), ("none", None), ("", None),
-                                     ("9" * 5_000 + " or 200K", 200_000)])
+@pytest.mark.parametrize("cell, n", [
+    ("1M tokens", 1_000_000), ("200K", 200_000), ("1.5M", 1_500_000), ("200,000 tokens", 200_000), ("~64 k", 64_000), ("100,000,000", 100_000_000),
+    ("up to 1,000,000, in beta", 1_000_000), ("none", None), ("", None), ("9" * 5_000 + " or 200K", 200_000)])
 def test_an_ordinary_number_of_tokens_is_read_as_before(cell, n):
     assert _tokens(cell) == n
 
