@@ -265,7 +265,7 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
     if v is None:
         return None
     s = _map(v, "how.structured")
-    _only(s, ("types", "map", "labels"), "how.structured")
+    _only(s, ("types", "map", "labels", "parts"), "how.structured")
     types = _list(s, "types", "how.structured", 10)
     if not types or not all(isinstance(t, str) and TYPE_NAME.match(t) for t in types):
         raise OrderError("how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
@@ -280,17 +280,51 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
                              "such as offers.price")
         out_map[fname] = path
     labels = _labels(s.get("labels"), declared, out_map)
-    return {"types": list(types), "map": out_map, **({"labels": labels} if labels else {})}
+    parts = _parts(s.get("parts"), declared, labels, out_map)
+    return {"types": list(types), "map": out_map, **({"labels": labels} if labels else {}), **({"parts": parts} if parts else {})}
+
+
+def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], paths: dict[str, str]) -> dict[str, str]:
+    """``how.structured.parts``: which part of a shared value a field takes (``explorer/parts.py``), and the check of every label named for
+    two fields: only when it is sure who gets what."""
+    from .explorer.extract import _name_fields
+    from .explorer.parts import TEXTS, WORDS, fit, role, shared
+    from .explorer.shown import whole
+    where = "how.structured.parts"
+    out: dict[str, str] = {}
+    two = shared({n: dict.fromkeys(whole(x) for x in xs) for n, xs in labels.items()})
+    for fname, part in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if not isinstance(part, str) or part not in WORDS:
+            raise OrderError(f"{where}.{fname} must be one of {', '.join(WORDS)}, got {part!r}")
+        if declared[fname]["type"] not in TEXTS:
+            raise OrderError(f"{where}: {fname} is a {declared[fname]['type']}, and only a field of type {' or '.join(sorted(TEXTS))} takes a part named here")
+        if not any(fname in names for names in two.values()):
+            raise OrderError(f"{where}: {fname} shares no label with another field; name the same label for both under how.structured.labels")
+        out[fname] = part
+    called = _name_fields({n: tuple(p.split(".")) for n, p in paths.items()})
+    for said, names in two.items():
+        label = next(x for x in labels[names[-1]] if whole(x) == said)
+        both = f"how.structured.labels: {label!r} is named for {'both ' if len(names) == 2 else ''}{' and '.join(names)}"
+        if len(names) > 2:
+            raise OrderError(f"{both}; a label can fill two fields at most")
+        if name := next((n for n in names if n in called), None):
+            raise OrderError(f"{both}; {name} holds the thing's name, and a name is never cut")
+        if not fit(*(role(declared[n]["type"], out.get(n)) for n in names)):
+            raise OrderError(f"{both}; a label can fill two fields only when one is a text and the other an int, a float or a money, or when "
+                             f"{where} says which text takes the time, or what stands before and after the dash: "
+                             f"{{{names[0]}: time}} or {{{names[0]}: before, {names[1]}: after}}")
+    return out
 
 
 def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[str, list[str]]:
     """``how.structured.labels``: for a field, the labels a site itself writes beside its value (``fee: [Money]``). Each is matched whole,
     small and capital letters alike (``shown.words``); none may be for a person or a way to reach one (``shown.refused``)."""
     from .explorer.extract import _URL_PROPS
-    from .explorer.shown import MAX_NAMED, about_a_person, refused, words
+    from .explorer.shown import MAX_NAMED, about_a_person, refused, whole
     where, none_of_these = "how.structured.labels", "an address or a way to reach someone, and an order reads none of these"
     out: dict[str, list[str]] = {}
-    taken: dict[tuple[str, ...], str] = {}
     for fname, labels in _map({} if v is None else v, where).items():
         if fname not in declared:
             raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
@@ -307,11 +341,21 @@ def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[st
             label = label.strip()
             if refused(label):
                 raise OrderError(f"{where}.{fname}: {label!r} names a person, {none_of_these}; leave it out")
-            if not (said := words(label)):
+            if not whole(label):
                 raise OrderError(f"{where}.{fname}: {label!r} has no word that tells it from another label")
-            if taken.setdefault(said, fname) != fname:
-                raise OrderError(f"{where}: {label!r} is named for both {taken[said]} and {fname}; a label can fill one field only")
             out[fname].append(label)
+    return out
+
+
+def who_gets_what(order: Order) -> list[str]:
+    """For each label two fields share, a line for ``order preview``: ``Starts: doors takes the time, hall the rest``."""
+    from .explorer.parts import SAID, role, shared
+    from .explorer.shown import whole
+    s = order.how.get("structured") or {}
+    labels, told, out = s.get("labels", {}), s.get("parts", {}), []
+    for said, (one, two) in shared({n: dict.fromkeys(whole(x) for x in xs) for n, xs in labels.items()}).items():
+        a, b = (SAID[role(order.fields[n]["type"], told.get(n))] for n in (one, two))
+        out.append(f"{next(x for x in labels[one] if whole(x) == said)}: {one} takes {a}, {two} {b}")
     return out
 
 
@@ -657,7 +701,7 @@ def edited(order: Order, assignments: list[str]) -> Order:
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "labels", "stop", "leave_out") and val is not None:
+                if isinstance(node, dict) and p in ("structured", "labels", "parts", "stop", "leave_out") and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")

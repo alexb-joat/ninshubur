@@ -179,7 +179,10 @@ def test_labels_can_be_edited_from_the_command_line():
      f"how.structured.labels.charge: {'x' * 41!r} must be text of 1 to 40 characters on one line; put quotes around it"),
     ({"charge": ["Mon\ney"]}, "how.structured.labels.charge: 'Mon\\ney' must be text of 1 to 40 characters on one line; put quotes around it"),
     ({"charge": ["To the?"]}, "how.structured.labels.charge: 'To the?' has no word that tells it from another label"),
-    ({"charge": ["Money"], "hull": ["money:"]}, "how.structured.labels: 'money:' is named for both charge and hull; a label can fill one field only"),
+    ({"charge": ["Money"], "hull": ["money:"]},
+     "how.structured.labels: 'money:' is named for both charge and hull; a label can fill two fields only when one is a text and the other an int, "
+     "a float or a money, or when how.structured.parts says which text takes the time, or what stands before and after the dash: "
+     "{charge: time} or {charge: before, hull: after}"),
     ({"url": ["Page"]}, "how.structured.labels: 'url' is a link, and links are not read from a label"),
 ])
 def test_a_block_that_cannot_work_is_refused_with_the_reason(labels, says):

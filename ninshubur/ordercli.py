@@ -144,6 +144,7 @@ def _facts(order: Order, home: Path, now: float) -> dict:
               f"{_plural(len(plan.queued), 'URL')} queued on {_plural(len(plan.sites), 'site')}")
     words = _words_facts(order, home)
     return {"order": order.id, "state": order.state, "writes": writes, **({"leave_out": words} if words else {}),
+            **({"shared_labels": shared} if (shared := orders.who_gets_what(order)) else {}),
             "counts": {"files": files, "schemas": 1 if schema["ok"] else 0, "urls": len(plan.queued), "sites": len(plan.sites)},
             "file": str(shown.path.name) if shown.path else None, "diff": shown.diff, "refusals": shown.refusals,
             "schema": schema, "urls": [{"url": o.url, "site": o.site, "queued": o.queued, "code": o.code} for o in plan.offers],
@@ -184,6 +185,7 @@ def cmd_preview(args, _app) -> int:
         text.append(f"  url: {u['url']}  " + ("queued" if u["queued"] else f"not queued ({u['code']})"))
     if order.where["search"]:
         text.append(f"  search terms: {len(order.where['search'])}, asked by `explore reach` inside its per-run limit (no URL queued now)")
+    text += [f"  one label, two fields: {line}" for line in facts.get("shared_labels", ())]
     if "leave_out" in facts:
         text.append(f"  {facts['leave_out']['line']}")
     text += ["", *facts["forecast_lines"], "", "what an order cannot do:", *[f"  - {x}" for x in CANNOT]]
