@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapter
 from ninshubur.adapters.provider_docs import parse_page
 from ninshubur.config import SourceConfig
 from ninshubur.items import item_uid
@@ -158,3 +158,45 @@ def test_a_section_heading_still_names_the_role_of_the_cards_under_it():
             "</section><section class='two'><h3>Partners</h3><ul><li class='b'><img alt='Cco'></li><li class='b'><img alt='Dco'></li></ul></section>")
     got = {(o["name"], o["role"]) for o in extract(parse_html(html), "https://conf.example.com/").orgs}
     assert got == {("Acme", "exhibitor"), ("Bco", "exhibitor"), ("Cco", "partner"), ("Dco", "partner")}
+
+
+ODD = [None, True, 0, -1, 10**400, -10**400, 1e308, float("inf"), float("nan"), "", " ", "<br>", "\ud800", "a" * 10_000, [], {}, [None], [{}],
+       ["x", "\udfff"], {"a": 1}, "https://[", "https://example.com/\udfff", "Mon, 1 Jan 99999999999999999999 00:00:00 +0000",
+       "9999-12-31T23:59:59-23:59", "0001-01-01T00:00:00+23:00", "1e400", "nan"]
+
+
+@pytest.mark.parametrize("sid", sorted(s for s in SCHEMAS if not s.startswith("order.")))
+def test_no_mix_of_odd_values_raises_or_yields_a_value_storage_cannot_take(sid):
+    rng = random.Random(sid)
+    schema = get_schema(sid)
+    for _ in range(300):
+        rec: dict = {}
+        for name, spec in schema["fields"].items():
+            *parents, leaf = (spec.get("path") or name).split(".")
+            cur = rec
+            for p in parents:
+                cur = cur.setdefault(p.removesuffix("[]"), {})
+            cur[leaf] = rng.choice(ODD)
+        data: object = [rec]
+        for p in reversed((schema.get("root") or "").split(".")) if schema.get("root") else ():
+            data = {p: data}
+        for row in project(data, schema, NOW).rows:
+            json.dumps(row, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+BODIES = [b"", b"[]", b"{}", b"null", b"1", b'"x"', b"\xff\xfe", b"[1,2]", b'{"jobs":1}', b'{"jobs":[null]}', b'{"data":null}',
+          b'{"data":{"positions":1,"count":5}}', b'{"hits":{}}', b'{"incidents":{},"components":[]}', b'[{"id":1e400}]', b"<rss/>",
+          b"# x\n| Model | Base input |\n", b"<html></html>", b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[null]]]",
+          b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[\"\\ud800\",\"t\"]]]"]
+KEYS = {"lever": "lever:acme:0", "workday": "workday:a.wd1.myworkdayjobs.com:x", "event_sites": "event_sites:u1:home",
+        "provider_docs": "provider_docs:anthropic:pricing"}
+
+
+@pytest.mark.parametrize("name", sorted(all_adapters()))
+def test_every_adapter_reads_a_junk_body_without_raising(name):
+    src = SourceConfig(name=name, adapter=name, params={"provider": "anthropic"}, trust={"hosts": ["careers.example.com"]})
+    for schema in (None, "hn_comment.v1") if name == "hn" else (None,):
+        plan = FetchPlan(url="https://careers.example.com/x", key=KEYS.get(name, f"{name}:x"), max_bytes=10**6,
+                         purpose="event homepage: x", schema=schema)
+        for body in BODIES:
+            get_adapter(name).parse(src, Fetched(plan=plan, status=200, body=body), NOW)
