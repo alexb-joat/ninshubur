@@ -367,11 +367,12 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
         state.pop(FOLLOWUPS, None)
 
 
-def note_no_answer(state: dict, report: RunReport, now: float) -> None:
+def note_no_answer(state: dict, report: RunReport, now: float, *, others_answer: bool = False) -> None:
     """The source's streak of runs that asked and got nothing usable (errors, refusals, answers we could not read), kept in
     ``state["no_answer"]`` as ``{"n", "since", "last"}`` (``last`` is a code) so ``health`` can say so. One good answer ends
-    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in."""
-    if report.good:
+    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in. ``others_answer``: the adapter knows
+    that this run says nothing against the source (``still_answers`` of ``event_sites``)."""
+    if report.good or others_answer:
         state.pop(NO_ANSWER, None)
     elif report.errors or report.refused:
         rec = no_answer(state) or {"n": 0, "since": now}
@@ -670,11 +671,13 @@ class Scheduler:
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None or not self._usable(src) or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
+            if src is None or not self._usable(src):
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
                 self.ingestor.review_lapsed(row["name"])
+                continue
+            if self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
@@ -784,7 +787,7 @@ class Scheduler:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
-        state.pop("events", None)  # not persisted
+        events = state.pop("events", [])  # not persisted
         state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:
@@ -814,7 +817,8 @@ class Scheduler:
             report.note = "all fetching is stopped"
             return report
         note_followups(state, report, now, integrity=integrity)
-        note_no_answer(state, report, now)
+        still_answers = getattr(adapter, "still_answers", None)
+        note_no_answer(state, report, now, others_answer=bool(still_answers) and still_answers(src, state, events, now, asked=bool(queue)))
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
         note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)

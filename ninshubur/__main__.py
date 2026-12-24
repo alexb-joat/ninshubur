@@ -838,7 +838,7 @@ def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tupl
     if Policy.admitted(checks):
         admission.write(app.conn, src, checks, how=how, now=app.now())
         row = app.ingestor.source(src.name)
-        if row is not None and row["health"] == "review_overdue":  # a renewed review holds from now on, not from the next run
+        if row is not None:  # a renewed review holds from now on, not from the next run
             app.ingestor.ensure_source(src, get_adapter(src.adapter).spec)
     return checks, test
 
@@ -1071,12 +1071,16 @@ def cmd_sources_review(args, app: App) -> int:
         print(f"  {app.local(q['ts'])}  {q['severity']:<9} {q['action']:<18} {q['detector_codes']}  "
               f"url#{q['url_hash'] or '-'} excerpt#{q['excerpt_hash'] or '-'}")
     state = uj(row["state"])
-    flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) >= 3}
+    flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) > 0}
     if flagged:
+        from .adapters.event_sites import MAX_FAILS
         print(f"  per-event flags ({len(flagged)}):")
         for uid, st in list(flagged.items())[:30]:
-            ev = one(app.conn, "SELECT title FROM items WHERE uid=?", (uid,))
-            print(f"    {uid}  {(ev or {}).get('title', '?')[:50]:<50} fails {st.get('fails', 0)} {','.join(st.get('flagged', []))}")
+            ev = one(app.conn, "SELECT title, url FROM items WHERE uid=?", (uid,)) or {}
+            codes = ",".join(st.get("flagged") or [st.get("code") or ""])
+            ends = "no longer asked" if st.get("flagged") or int(st.get("fails", 0)) >= MAX_FAILS else "may be asked again"
+            print(f"    {uid}  {ev.get('title', '?')[:50]:<50} {host_of(ev.get('url') or '') or '-'}  fails {st.get('fails', 0)} "
+                  f"{codes}  {ends}")
     if args.clear_event:
         pe = state.setdefault("per_event", {})
         if args.clear_event in pe:

@@ -126,8 +126,10 @@ class Ingestor:
 
     def _note_resumed(self, name: str) -> None:
         """When a source that was stopped or paused may fetch again. Its due time can lie far back and is left alone;
-        ``health`` counts its lateness from here."""
+        ``health`` counts its lateness from here, and its streak of runs without a good answer anew."""
+        from .schedule import NO_ANSWER  # schedule imports this module
         state = uj(self.source(name)["state"])
+        state.pop(NO_ANSWER, None)
         state[RESUMED] = self.now()
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
 

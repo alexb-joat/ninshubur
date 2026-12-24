@@ -5,10 +5,11 @@
 Nine rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
-``source_stopped``  an enabled source is quarantined, past its review or broken, so nothing is fetched from it: ``degraded``.
+``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
+                    tested since, so nothing is fetched from it: ``degraded``.
                     A broken source that ``address_gone`` names is not repeated here.
-``source_failing``  an enabled source gave no good answer in three runs in a row over an awake day or more, or in
-                    two over a week or more (``FAILING_AFTER``): ``degraded``.
+``source_failing``  an enabled source gave no good answer in its last three runs or more, the first of them an awake
+                    day ago or more, or in its last two, the first a week ago or more (``FAILING_AFTER``): ``degraded``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``. The time counts from
                     when it could first run, if that is later than its due time: its admission, or the end of a pause or
@@ -34,6 +35,7 @@ import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from . import control, heartbeat, lockfile
@@ -86,8 +88,10 @@ def _names(names: list[str]) -> str:
     return ", ".join(names[:MAX_NAMED]) + more
 
 
-def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = ()) -> Health:
-    """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
+def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
+          untested: frozenset[str] = frozenset()) -> Health:
+    """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
+    ``unusable`` and ``untested`` come from the config, so ``read`` passes them in."""
     home = Path(home)
     rows: list[Reason] = []
     stop = _stop_rule(home, now)
@@ -96,7 +100,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_source_stopped, _source_failing, _explorer_idle, _sources_overdue, _address_gone, _source_failed,
+        for rule in (partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
+                     partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
@@ -106,7 +111,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
                 hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
             if hit is not None:
                 rows.append(hit)
-        if unusable:  # from the config, so ``read`` passes it in
+        if unusable:
             from .schedule import unusable_text
             more = f" ({len(unusable) - 1} more sources can't be set up)" if len(unusable) > 1 else ""
             name, why = unusable[0]
@@ -124,17 +129,34 @@ def unusable(cfg) -> list[tuple[str, str]]:
     return [(n, found[1]) for n, s in cfg.sources.items() if s.enabled and (found := unusable_setting(s))]
 
 
+def untested(cfg, home: Path, now: float) -> frozenset[str]:
+    """Enabled sources that were tested once, but not since their trust block (a renewed review) or their hosts changed: the
+    crawler asks them nothing. One whose review is overdue is left out: renewing it comes first."""
+    from . import admission  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return frozenset()
+    try:
+        return frozenset(n for n, s in cfg.sources.items() if s.enabled and ((due := s.review_due_at()) is None or due > now)
+                         and admission.latest(conn, n) is not None and admission.current(conn, s) is None)
+    except sqlite3.Error:
+        return frozenset()
+    finally:
+        conn.close()
+
+
 def read(home: Path, now: float) -> Health:
     """``check`` for a command or the page: it also asks the config whether main reads the hand-off files at all (when
     the config cannot be read, it assumes it does)."""
-    inbox, broken = True, []
+    inbox, broken, waiting = True, [], frozenset()
     try:
         cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
         inbox = cfg.get("explorer", "read_inbox", default=True) is not False
         broken = unusable(cfg)
+        waiting = untested(cfg, home, now)
     except (PolicyError, ConfigError, OSError):
         pass
-    return check(home, now, inbox_enabled=inbox, unusable=broken)
+    return check(home, now, inbox_enabled=inbox, unusable=broken, untested=waiting)
 
 
 def lines(h: Health, local=None) -> list[str]:
@@ -224,7 +246,8 @@ def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
     return ""
 
 
-def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]], *,
+                     untested: frozenset[str] = frozenset()) -> Reason | None:
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -237,7 +260,9 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
         conn.close()
     late = []
     for r in found:
-        since = _could_run_since(r)
+        if r["name"] in untested:  # ``source_stopped`` names it, with the cure
+            continue
+        since = _could_run_since(r, now)
         if (heartbeat.awake_s(excused, since, now) > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))
                 and not _on_demand(r["adapter"])):
             late.append((since, r["name"]))
@@ -249,15 +274,16 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]])
                                     f"{OVERDUE_INTERVALS} intervals.", since, "degraded")
 
 
-def _could_run_since(r: sqlite3.Row) -> float:
+def _could_run_since(r: sqlite3.Row, now: float) -> float:
     """The latest of a source's due time, its admission and the moment it was started again. Not ``updated_at``: the daemon
-    writes that on every tick, so a source it never gets to would never be late."""
+    writes that on every tick, so a source it never gets to would never be late. A start dated later than now was written by a clock that ran
+    ahead, and says nothing."""
     from .ingest import RESUMED  # lazy, so health stays light
     try:
         resumed = json.loads(r["state"] or "{}").get(RESUMED)
     except (ValueError, AttributeError):
         resumed = None
-    return max(float(r["next_due_at"]), float(r["admitted_at"]), float(resumed) if type(resumed) in (int, float) else 0.0)
+    return max(float(r["next_due_at"]), float(r["admitted_at"]), float(resumed) if type(resumed) in (int, float) and resumed <= now else 0.0)
 
 
 def _on_demand(adapter: str) -> bool:
@@ -269,27 +295,40 @@ def _on_demand(adapter: str) -> bool:
         return False
 
 
-def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], *,
+                    untested: frozenset[str] = frozenset()) -> Reason | None:
     """Enabled, admitted sources the crawler no longer asks at all. One that was never admitted never started, and a fresh
-    install's example sources are such: they raise no alarm."""
+    install's example sources are such: they raise no alarm. No run asks a page source (``gold build`` does), so nothing may
+    have marked it when its review lapsed: its dates are read here."""
     conn = _main_conn(home)
     if conn is None:
         return None
     try:
-        found = conn.execute("""SELECT s.name, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at, s.review_every_days
-                                FROM sources s WHERE s.enabled=1 AND s.health IN ('quarantined','review_overdue','broken')
+        found = conn.execute("""SELECT s.name, s.adapter, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at,
+                                       s.review_every_days
+                                FROM sources s WHERE s.enabled=1 AND s.health<>'disabled'
                                   AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
                                 ORDER BY s.name""").fetchall()
     finally:
         conn.close()
-    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "broken": []}
+    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "untested": [], "broken": []}
     since = []
     for r in found:
-        if r["health"] == "broken" and _gone_line(r["state"], now) is not None:
+        kind = r["health"]
+        if kind == "broken" and _gone_line(r["state"], now) is not None:
             continue
-        kinds[r["health"]].append(_name(r["name"]))
-        if r["health"] == "review_overdue" and r["reviewed_at"] is not None:
-            at = r["reviewed_at"] + (r["review_every_days"] or 0) * 86400
+        lapses = None if r["reviewed_at"] is None else r["reviewed_at"] + (r["review_every_days"] or 0) * 86400
+        if kind in ("ok", "suspect", "review_overdue") and r["name"] in untested:
+            kind = "untested"
+        elif kind in ("ok", "suspect") and lapses is not None and lapses <= now and _on_demand(r["adapter"]):
+            kind = "review_overdue"
+        if kind not in kinds:
+            continue
+        kinds[kind].append(_name(r["name"]))
+        if kind == "untested":  # when the config changed is not on record
+            at = now
+        elif kind == "review_overdue" and lapses is not None:
+            at = lapses
         else:  # it was stopped by a run, and has had none since
             at = r["last_run_at"] or r["created_at"]
         since.append(min(float(at), now))
@@ -302,6 +341,9 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]]) 
     if kinds["review_overdue"]:
         said.append(f"Past the review date: {_names(kinds['review_overdue'])}; re-check the terms, renew reviewed_at in the "
                     "trust block, then run `ninshubur sources test NAME`.")
+    if kinds["untested"]:
+        said.append(f"Changed in the config (a renewed review, for one) and not tested since: {_names(kinds['untested'])}; "
+                    "run `ninshubur sources test NAME`.")
     if kinds["broken"]:
         said.append(f"Broken: {_names(kinds['broken'])}; `ninshubur sources review NAME` shows why, and with --clear it "
                     "starts again.")
@@ -336,7 +378,8 @@ def _source_failing(home: Path, now: float, excused: list[tuple[float, float]]) 
     if not hits:
         return None
     return Reason("source_failing", f"No good answer for a day or longer: {_names([text for _, text in hits])}. `ninshubur look NAME` "
-                                    "asks once and shows what comes back; `ninshubur sources disable NAME` pauses it.",
+                                    "asks once and shows what comes back; if it is well again, `ninshubur run --source NAME` "
+                                    "reads it and ends this line; `ninshubur sources disable NAME` pauses it.",
                   min(at for at, _ in hits), "degraded")
 
 

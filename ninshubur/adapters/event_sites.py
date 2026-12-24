@@ -32,6 +32,8 @@ PRIORITY = ("sponsor", "exhibitor", "partner", "speaker", "lineup", "agenda")
 _TERM_RE = re.compile("|".join(PATH_TERMS), re.I)
 # a path that names a document or media file is never a page to read: following one costs bytes and flags the event
 _NOT_A_PAGE = re.compile(r"\.(pdf|zip|gz|tgz|rar|7z|png|jpe?g|gif|webp|avif|svg|ico|mp3|mp4|mov|webm|docx?|xlsx?|pptx?|odt|ics|csv)$", re.I)
+MAX_FAILS = 3  # a site that failed this often in a row is no longer asked
+STILL_ANSWERS_S = 30 * DAY  # how long a site read once, and not asked again since, counts as one that answers
 PERSON_ROLES = {"speaker", "host", "panelist"}
 
 
@@ -67,7 +69,7 @@ class EventSites:
             if check_url(url) or not ev.get("uid"):
                 continue
             st = per_event.get(ev["uid"], {})
-            if st.get("flagged") or int(st.get("fails", 0)) >= 3:
+            if st.get("flagged") or int(st.get("fails", 0)) >= MAX_FAILS:
                 continue
             start = ev.get("start") or 0.0
             end = ev.get("end") or start
@@ -86,6 +88,30 @@ class EventSites:
             plans.append(FetchPlan(url=ev["url"], key=f"event_sites:{ev['uid']}:home", max_bytes=2_000_000,
                                    expected_content_type="text/html", purpose=f"event homepage: {ev.get('title', '')[:60]}"))
         return plans
+
+    @staticmethod
+    def still_answers(src: SourceConfig, state: dict, events: list[dict], now: float, *, asked: bool) -> bool:
+        """Whether runs without a good answer say nothing against the source, for ``health``. Each address is another site and
+        a page read well is not asked again soon, so a run can consist of the retries of one dead site. True when a site
+        still answers (its last ask went well, and its event is to come or it was read in the last ``STILL_ANSWERS_S``),
+        when only one site is dead and any other was read, or when nothing was asked because every event is over."""
+        daily = state.get("daily") or {}
+        used = int(daily.get("n", 0)) if daily.get("day") == time.strftime("%Y-%m-%d", time.gmtime(now)) else 0
+        if not asked and used < int(src.params.get("events_per_day", 20)) and not any((ev.get("start") or 0.0) >= now for ev in events):
+            return True
+        read = dead = 0
+        for ev in events:
+            st = (state.get("per_event") or {}).get(ev.get("uid"))
+            if not st:
+                continue
+            last = float(st.get("last", 0.0))
+            if st.get("flagged") or not last or last < float(st.get("failed_at", 0.0)):
+                dead += 1
+            elif (ev.get("start") or 0.0) >= now or now - last < STILL_ANSWERS_S:
+                return True
+            else:
+                read += 1
+        return read > 0 and dead <= 1
 
     @staticmethod
     def event_uid(plan: FetchPlan) -> str:
@@ -215,6 +241,7 @@ class EventSites:
             st["fails"] = 0
         else:
             st["fails"] = int(st.get("fails", 0)) + 1
+            st["failed_at"], st["code"] = now, str(codes[0]) if codes else ""
         bad = [c for c in codes if c in ("off_host_redirect", "content_type_mismatch", "body_too_large", "decompression_bomb",
                                          "structure_limit", "too_many_items", "schema_drift", "binary_magic", "cert_error")]
         if bad:

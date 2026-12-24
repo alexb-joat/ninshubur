@@ -528,3 +528,139 @@ def test_a_page_source_that_no_run_asks_is_never_overdue(home):
     assert health.check(home, NOW).state == "ok"
     set_due(env, NOW - 100 * interval(env), adapter="gone_from_this_version")
     assert codes(health.check(home, NOW)) == ["source_overdue"]
+
+
+# -- event sites: each address is another site -------------------------------------------------------------------------
+DEAD = {"status": 500, "body": ""}
+SITES = {"pycon.pt": "/2026", "www.saastock.com": "/", "growthsummit.example": "/"}
+
+
+def events_env(home, dead, *, over=False):
+    """The three sample events' own sites, those in ``dead`` answering 500; with ``over`` the events were held a month ago."""
+    from tests.conftest import NOW as START
+    from tests.conftest import SAMPLE_ROUTES
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
+    env = Env(home, SAMPLE_ROUTES)
+    env.run_once()
+    at = START - 30 * 24 * H if over else START + 200 * 24 * H
+    env.conn.execute("UPDATE item_dates SET at=?, end_at=NULL WHERE kind='event_start'", (at,))
+    write_config(home, {"event-sites": DEFAULT_SOURCES["event-sites"]})
+    return Env(home, {**SAMPLE_ROUTES, **{(h, SITES[h]): DEAD for h in dead}}, clock=env.clock)
+
+
+def degraded_days(env, home, days) -> list[int]:
+    out = []
+    for day in range(days):
+        for _ in range(4):
+            env.run_once(admitted_only=True)
+            env.clock.advance(6 * H)
+        if health.check(home, env.clock.now()).state != "ok":
+            out.append(day)
+    return out
+
+
+def test_one_dead_event_site_raises_no_alarm_while_the_others_answer_or_when_every_event_is_over(home):
+    for over in (False, True):
+        env = events_env(home, ["www.saastock.com"], over=over)
+        assert degraded_days(env, home, 60) == []
+        env.conn.execute("UPDATE sources SET state='{}', next_due_at=0")
+        env.conn.execute("DELETE FROM fetch_state")
+        env.conn.close()
+
+
+def test_event_sites_that_are_all_dead_are_named_until_their_events_are_over(home):
+    env = events_env(home, list(SITES))
+    days = degraded_days(env, home, 60)
+    assert days and days[0] <= 9 and days[-1] == 59  # still true after three tries each, when nothing is asked any more
+    env.conn.execute("UPDATE item_dates SET at=?", (env.clock.now() - 24 * H,))
+    assert 19 not in degraded_days(env, home, 20)
+
+
+def test_event_sites_that_all_die_later_are_named(home):
+    good = events_env(home, [])
+    assert degraded_days(good, home, 10) == []
+    env = Env(home, {(h, "/robots.txt"): {"status": 404, "body": ""} for h in SITES} | {(h, "*"): DEAD for h in SITES}, clock=good.clock)
+    assert degraded_days(env, home, 40)[-1:] == [39]
+
+
+def test_the_dead_event_site_is_named_where_the_source_s_details_are_shown(home, capsys):
+    env = events_env(home, ["www.saastock.com"])
+    degraded_days(env, home, 20)
+    env.conn.close()
+    capsys.readouterr()
+    assert main(["sources", "review", "event-sites"]) == 0
+    out = capsys.readouterr().out
+    assert "www.saastock.com" in out and "http_500" in out and "no longer asked" in out and "pycon.pt" not in out
+
+
+# -- a changed source that waits for its test, and page sources past their review ----------------------------------------
+def test_a_source_changed_after_its_test_is_named_at_once_until_it_is_tested(home):
+    from ninshubur import admission
+    from tests.conftest import trust
+    env = source_env(home)
+    now = env.clock.now()
+    set_due(env, now + H)
+    assert health.read(home, now).state == "ok"
+    renewed = {**DEFAULT_SOURCES["confs"], "trust": trust(1, "confs_tech.v1", "text/plain|application/json", reviewed_at="2026-10-11")}
+    write_config(home, {"confs": renewed}, admit=False)
+    h = health.read(home, now)
+    assert codes(h) == ["source_stopped"] and "ninshubur sources test NAME" in h.why[0].text and "confs" in h.why[0].text
+    env = Env(home, {}, admit=False)
+    env.scheduler.sync_sources()
+    assert codes(health.read(home, now + 60 * 24 * H)) == ["source_stopped"]  # not "overdue" as well, which names no cure
+    admission.write(env.conn, env.cfg.sources["confs"], [], how="test", now=now)
+    assert health.read(home, now).state == "ok"
+
+
+def test_a_lapsed_source_renewed_but_not_tested_stays_named_with_the_missing_step(home):
+    from tests.conftest import trust
+    env = source_env(home)
+    env.clock.advance(200 * 24 * H)
+    env.run_once(admitted_only=True)
+    now = env.clock.now()
+    assert "Past the review date: confs" in health.read(home, now).why[0].text
+    renewed = {**DEFAULT_SOURCES["confs"], "trust": trust(1, "confs_tech.v1", "text/plain|application/json", reviewed_at="2027-04-01")}
+    write_config(home, {"confs": renewed}, admit=False)
+    Env(home, {}, clock=env.clock, admit=False).run_once(admitted_only=True)
+    h = health.read(home, now)
+    assert codes(h) == ["source_stopped"] and "not tested since: confs" in h.why[0].text and "Past the review" not in h.why[0].text
+
+
+def test_a_source_that_was_never_tested_is_not_named_by_the_config_either(home):
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]}, admit=False)
+    env = Env(home, {}, admit=False)
+    env.scheduler.sync_sources()
+    assert health.read(home, env.clock.now()).state == "ok"
+
+
+def test_a_page_source_past_its_review_is_named_and_a_clock_set_back_does_not_reopen_it(home):
+    from tests.conftest import trust
+    page = {"adapter": "page_arxiv", "params": {"probe_url": "https://arxiv.org/abs/2601.00001"},
+            "trust": trust(3, "gold_page.v1", "text/html")}
+    write_config(home, {"papers": page})
+    env = Env(home, {})
+    env.scheduler.sync_sources()
+    assert health.read(home, env.clock.now()).state == "ok"
+    env.clock.advance(100 * 24 * H)
+    h = health.read(home, env.clock.now())  # no run has looked at it
+    assert codes(h) == ["source_stopped"] and "Past the review date: papers" in h.why[0].text
+    assert env.run_once(admitted_only=True) == [] and env.source("papers")["health"] == "review_overdue"
+    env.clock.advance(-90 * 24 * H)
+    env.scheduler.sync_sources()
+    assert env.source("papers")["health"] == "review_overdue"
+
+
+def test_a_start_dated_in_the_future_does_not_hide_an_overdue_source(home):
+    env = source_env(home)
+    set_due(env, NOW - 30 * 24 * H, state=json.dumps({"resumed_at": NOW + 60 * 24 * H}))
+    assert codes(health.check(home, NOW)) == ["source_overdue"]
+
+
+def test_a_pause_ends_the_streak_of_failed_runs(home):
+    env = failing_env(home, {"status": 500, "body": ""}, days=0)
+    for _ in range(3):
+        env.run_once(force=True)
+    env.ingestor.set_enabled("confs", False, "x")
+    env.clock.advance(10 * 24 * H)
+    env.ingestor.set_enabled("confs", True, "x")
+    assert health.check(home, env.clock.now()).state == "ok"

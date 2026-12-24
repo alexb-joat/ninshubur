@@ -26,7 +26,7 @@ def held_note(name: str, verb: str, row: dict | None) -> str:
     if not held:
         return ""
     until = (f"its trust block's reviewed_at is renewed and `ninshubur sources test {name}` has passed"
-                 if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`")
+             if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`")
     return f"; still {row['health']} ({row['health_reason'] or '-'})" + (f": it fetches nothing until {until}" if verb == "enable" else "")
 
 
