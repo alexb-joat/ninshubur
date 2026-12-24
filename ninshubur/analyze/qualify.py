@@ -594,7 +594,7 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                 status, rep.detail = f"stopped:{last}", f"{silent} companies in a row got no reply, the last failed with {last}"
                 break
         else:
-            status = "failed" if rep.asked and not rep.answered else "done"
+            status = "failed" if (rep.asked or rep.failed) and not rep.answered else "done"
     finally:
         rep.status = status
         rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated

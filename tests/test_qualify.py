@@ -911,3 +911,15 @@ def test_cli_says_an_account_without_credit_stopped_the_run(cli):
     cli.server.answers = [httpx.Response(402, json={"error": {"message": "insufficient credit"}})]
     code, out = cli("qualify", "--profile", "agency-eu")
     assert code == 1 and "stopped:http_402" in out and "insufficient credit" in out
+
+
+def test_a_run_that_could_send_nothing_does_not_say_done(home):
+    write_cfg(home)
+
+    class Starting(Server):
+        async def __call__(self, request):
+            return httpx.Response(503)
+
+    server = Starting(reply())
+    _, rep, _ = run_once(home, server, [subject("company:a")], slot="local", model=None)
+    assert (rep.status, rep.asked, rep.failed) == ("failed", 0, 1)
