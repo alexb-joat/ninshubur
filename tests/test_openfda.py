@@ -34,7 +34,11 @@ def _read(what: str, name: str, body, src: SourceConfig | None = None):
     src = src or _src()
     raw = body if isinstance(body, bytes) else json.dumps(body).encode()
     got = Fetched(plan=_plan(what, name, src), status=200, body=raw, headers={"content-type": "application/json"}, changed=True, fetched_at=NOW)
-    return get_adapter("openfda").parse(src, got, NOW)
+    a, state = get_adapter("openfda"), {}
+    res = a.parse(src, got, NOW)
+    a.update_state(state, got.plan, ok=True, codes=(), now=NOW)
+    res.answers = state["answers"]
+    return res
 
 
 def _label_body(**over) -> dict:
@@ -156,12 +160,12 @@ def test_a_recall_text_passes_the_detectors_and_a_bad_number_gives_no_item():
 
 # -- how it reads --------------------------------------------------------------------------------------------------
 def _rows(*results) -> list[dict]:
-    return [{"kind": i.kind, "title": i.title, "url": i.url, "text": i.text, "published_at": i.published_at, "attrs": i.attrs}
+    return [{"kind": i.kind, "title": i.title, "url": i.url, "text": i.text, "published_at": i.published_at, "fetched_at": NOW, "attrs": i.attrs}
             for r in results for i in r.items]
 
 
 def _lines(src, *results) -> str:
-    return "\n".join(listing(get_adapter("openfda"), src, _rows(*results)))
+    return "\n".join(listing(get_adapter("openfda"), src, _rows(*results), {"answers": {k: v for r in results for k, v in r.answers.items()}}))
 
 
 def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
@@ -169,7 +173,8 @@ def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
     out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
                  _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
     assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
-    assert "label date 2026-03-12, the newest of 214 labels" in out and "drugInfo.cfm?setid=11111111-" in out
+    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of 214 labels openFDA had for examplamine" in out
+    assert "drugInfo.cfm?setid=11111111-" in out
     assert "recall D-0002-2026, Class II, 2026-09-02" in out and "failed dissolution test" in out
     assert out.count(WARNING) == 3                                        # the label and each of the two recalls
 
@@ -197,7 +202,7 @@ def test_an_absent_unread_or_cut_section_and_a_missing_label_are_said():
     assert "boxed warning: openFDA lists no such section for this label" in out
     assert "contraindications: openFDA gave this section in a form Ninshubur can't read" in out
     assert "[cut at 9,999 characters; the whole section is at the link]" in out
-    assert "samplitol: no label to show" in out and "not compared, there is no label to show for samplitol" in out
+    assert "samplitol: no label to show" in out and "not checked for examplamine in the samplitol label, there is no label to show" in out
     b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333"))
     assert "the examplamine label names samplitol in its drug interactions" in _lines(src, a, b)     # found after the cut
 
@@ -205,7 +210,8 @@ def test_an_absent_unread_or_cut_section_and_a_missing_label_are_said():
 def test_a_label_read_before_a_name_was_listed_is_not_compared():
     old = _read("label", "examplamine", _label_body(), _src(["examplamine"]))
     out = _lines(_src(), old, _read("label", "samplitol", _label_body()))
-    assert "not compared yet" in out and "not mentioned" not in out
+    assert "the examplamine label was not checked for samplitol: it was read before samplitol was listed; run again with --force" in out
+    assert "not mentioned in these labels" not in out and "samplitol is not mentioned" not in out
 
 
 def test_run_on_the_replay_samples_lists_labels_and_recalls(home, capsys, monkeypatch):
@@ -250,10 +256,10 @@ def test_a_name_in_one_label_only_is_found_whichever_comes_first_and_the_silent_
     assert "not mentioned in these labels" not in out
 
 
-def test_a_silent_label_with_a_section_that_could_not_be_read_says_so():
+def test_a_silent_label_with_a_section_that_could_not_be_read_is_not_checked():
     a = _read("label", "examplamine", _label_body(drug_interactions=["Invented text on samplitol."]))
     b = _read("label", "samplitol", _label_body(set_id="43333333-3333-4333-8333-333333333333", contraindications={"a": 1}))
-    assert "examplamine is not mentioned in the samplitol label (a section of the samplitol label could not be read)" in _lines(_src(), a, b)
+    assert "the samplitol label was not checked for examplamine: a section of it could not be read" in _lines(_src(), a, b)
 
 
 def test_no_stored_recall_is_said():

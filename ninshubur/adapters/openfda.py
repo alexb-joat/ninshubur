@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import textwrap
+import time
 from itertools import combinations, zip_longest
 from urllib.parse import quote
 
@@ -110,10 +111,47 @@ def _wrapped(text: str, indent: str = "    ") -> list[str]:
     return textwrap.wrap(text, 110, initial_indent=indent, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False)
 
 
-def _day_and_count(at: dict) -> str:
+def _utc_day(at: float) -> str:
+    return time.strftime("%Y-%m-%d UTC", time.gmtime(at))
+
+
+def _what_happened(answer: dict | None) -> str:
+    """Why the newest answer about an ingredient's label gave none to show, as one sentence."""
+    if not answer:
+        return "It is not known when openFDA was last asked for it."
+    code, seen = answer["code"], answer["seen"]
+    if answer["ok"]:
+        if not seen or not seen["made"]:
+            what = "openFDA's answer held no label Ninshubur could read"
+        else:
+            what = f"openFDA gave a label dated {seen['day']}" if seen["day"] else "openFDA gave a label without a usable date"
+            what += ", but the detectors flagged its text, so it is not shown" if seen["flagged"] else ", but it is held or was not stored"
+    elif code == "http_404":
+        what = "openFDA answered 404, which is what it says when it finds no label"
+    elif code.startswith("http_"):
+        what = f"openFDA answered with the error {code.removeprefix('http_')}"
+    elif code.startswith("refused:"):
+        what = "Ninshubur did not ask openFDA, because one of its own rules refused the request"
+    elif code == "read_error":
+        what = "openFDA answered, but Ninshubur failed to read the answer"
+    else:
+        what = "the request brought no usable answer"
+    return f"On {_utc_day(answer['tried'])} {what}."
+
+
+def _is_newest(row: dict, answer: dict | None) -> bool:
+    """Whether the stored label is the one in openFDA's newest answer, and the last request got an answer."""
+    seen = answer["seen"] if answer and answer["ok"] else None
+    return bool(seen and seen["made"]) and seen["at"] == row["fetched_at"]
+
+
+def _day_and_count(row: dict, answer: dict | None) -> str:
+    """The label's date, when it was read, and whether it is the newest: only a label from openFDA's newest answer is called that."""
+    at, newest = row["attrs"], _is_newest(row, answer)
     n = at["labels_found"]
-    return f"label date {at['label_date'] or 'not given'}, " + (
-        "the only label openFDA has for it" if n == 1 else f"the newest of {n} labels openFDA has for it")
+    which = f"the only label openFDA had for {at['ingredient']}" if n == 1 else f"the newest of {n} labels openFDA had for {at['ingredient']}"
+    return (f"label date {at['label_date'] or 'not given'}, read on {_utc_day(answer['good'] if newest else row['fetched_at'])}: "
+            + (which if newest else "not known to be the newest"))
 
 
 def _section(row: dict, field: str) -> tuple[str, str]:
@@ -132,10 +170,12 @@ def _section(row: dict, field: str) -> tuple[str, str]:
     return text, "; ".join(notes)
 
 
-def _label_lines(name: str, row: dict) -> list[str]:
+def _label_lines(name: str, row: dict, answer: dict | None) -> list[str]:
     at = row["attrs"]
-    out = [f"{name}: {row['title']}", f"  active ingredients on the label: {at['active_ingredients'] or 'not given'}",
-           f"  {_day_and_count(at)}", f"  link: {row['url']}", f"  openFDA's warning: {at['warning']}"]
+    old = [] if _is_newest(row, answer) else [f"  NOT KNOWN TO BE THE NEWEST LABEL. {_what_happened(answer)} What follows was read on "
+                                              f"{_utc_day(row['fetched_at'])}."]
+    out = [f"{name}: {row['title']}", *old, f"  active ingredients on the label: {at['active_ingredients'] or 'not given'}",
+           f"  {_day_and_count(row, answer)}", f"  link: {row['url']}", f"  openFDA's warning: {at['warning']}"]
     for field in ("boxed_warning", "drug_interactions", "contraindications"):
         text, note = _section(row, field)
         out.append(f"  {SECTIONS[field]}, in the label's own words:" if text else f"  {SECTIONS[field]}: {note}")
@@ -153,35 +193,52 @@ def _recall_lines(row: dict) -> list[str]:
             f"    link: {row['url']}", f"    openFDA's warning: {at['warning']}"]
 
 
-def _column(name: str, row: dict, other: str) -> list[str]:
+def _column(name: str, row: dict, other: str, answer: dict | None) -> list[str]:
     text, note = _section(row, "drug_interactions")
     marked = _name_in(other).sub(lambda m: f">>{m.group()}<<", text)
-    parts = [f"{name}: drug interactions", _day_and_count(row["attrs"]), row["url"], "", marked, f"[{note}]" if note else ""]
+    parts = [f"{name}: drug interactions", _day_and_count(row, answer), row["url"], "", marked, f"[{note}]" if note else ""]
     return [line for i, part in enumerate(parts) for line in (textwrap.wrap(part, 54) or ([""] if i == 3 else []))]
 
 
-def _pair_lines(a: str, b: str, labels: dict[str, dict]) -> list[str]:
+def _unchecked(name: str, other: str, row: dict, answer: dict | None) -> list[str]:
+    """Why finding nothing in ``name``'s label does not show that ``other`` isn't mentioned there; empty when it does."""
+    at = row["attrs"]
+    why = []
+    if other not in at["looked_for"]:
+        why.append(f"it was read before {other} was listed; run again with --force")
+    if not _is_newest(row, answer):
+        why.append("it is not known to be the newest")
+    if at["unread"]:
+        why.append("a section of it could not be read")
+    return why
+
+
+def _pair_lines(a: str, b: str, labels: dict[str, dict], answers: dict[str, dict]) -> list[str]:
     """What the two labels say of each other, by name only, looked for both ways: one label can name a medicine whose own label
     says nothing back, and then the silent one is named too. It never says that two medicines go together: finding no name is
-    reported as finding no name."""
+    reported as finding no name, and only for the newest label, read whole. Anything less is "not checked"."""
     head = f"{a} and {b}: "
-    if missing := [n for n in (a, b) if n not in labels]:
-        return [f"{head}not compared, there is no label to show for {' or '.join(missing)}"]
-    if any(o not in labels[n]["attrs"]["looked_for"] for n, o in ((a, b), (b, a))):
-        return [f"{head}not compared yet, a label was read before the other name was listed; run again with --force"]
-    named = [(n, o, labels[n]["attrs"]["mentions"].get(o)) for n, o in ((a, b), (b, a))]
-    unread = [n for n, _, where in named if not where and labels[n]["attrs"]["unread"]]
-    but = f" (a section of the {' and '.join(unread)} label could not be read)" if unread else ""
-    out = [f"{head}the {n} label names {o} in its {' and '.join(SECTIONS[s] for s in where)}" for n, o, where in named if where]
-    if out:
-        out += [f"{head}{o} is not mentioned in the {n} label{but}" for n, o, where in named if not where]
-    else:
-        out = [f"{head}not mentioned in these labels{but}",
+    out, silent = [], []
+    for n, o in ((a, b), (b, a)):
+        if n not in labels:
+            out.append(f"{head}not checked for {o} in the {n} label, there is no label to show")
+        elif where := labels[n]["attrs"]["mentions"].get(o):
+            out.append(f"{head}the {n} label names {o} in its {' and '.join(SECTIONS[s] for s in where)}")
+        elif why := _unchecked(n, o, labels[n], answers.get(n)):
+            out.append(f"{head}the {n} label was not checked for {o}: {'; '.join(why)}")
+        else:
+            silent.append(f"{head}{o} is not mentioned in the {n} label")
+    if len(silent) == 2:
+        out = [f"{head}not mentioned in these labels",
                "  This says only that neither name was found. A label can name a group of medicines instead of each one."]
-    left, right = _column(a, labels[a], b), _column(b, labels[b], a)
-    out += [f"  {x:<54} | {y}".rstrip() for x, y in zip_longest(left, right, fillvalue="")]
-    if any(where for _, _, where in named):
-        out.append("  The marks >> << were added by Ninshubur; the words are the label's.")
+    else:
+        out += silent
+    if a in labels and b in labels:
+        columns = (_column(n, labels[n], o, answers.get(n)) for n, o in ((a, b), (b, a)))
+        both = [f"  {x:<54} | {y}".rstrip() for x, y in zip_longest(*columns, fillvalue="")]
+        out += both
+        if any(">>" in line for line in both):
+            out.append("  The marks >> << were added by Ninshubur; the words are the label's.")
     return [*out, f"  openFDA's warning: {WARNING}"]
 
 
@@ -196,6 +253,9 @@ class OpenFda:
     )
     read_params = ("ingredients",)  # a name added to the list is looked for in the labels already read
 
+    def __init__(self) -> None:
+        self._seen: dict[str, dict] = {}  # by plan key: what the answer just parsed held, until ``update_state`` keeps it
+
     def plan_problems(self, src: SourceConfig) -> list[str]:
         return ingredients(src.params)[1]
 
@@ -208,7 +268,22 @@ class OpenFda:
                                  purpose=f"US recalls of products with {n}", max_bytes=MAX_BYTES, schema="fda_recall.v1"))
         return out
 
+    def update_state(self, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple[str, ...], now: float) -> None:
+        """Keep how the last request for each address went, so that a stored label is called the newest only when it is: a newer
+        one can fail to load or be dropped while the old one stays stored."""
+        answers = state.setdefault("answers", {})
+        was, seen = answers.get(plan.key) or {}, self._seen.pop(plan.key, None)
+        answers[plan.key] = {"tried": now, "ok": ok, "code": "" if ok else (codes or ("",))[0], "good": now if ok else was.get("good"),
+                             "seen": (seen if ok else None) or was.get("seen")}  # without a new answer the last one still holds
+
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
+        res = self._parse(src, fetched, now)
+        first = res.items[0] if res.items else None
+        self._seen[fetched.plan.key] = {"at": fetched.fetched_at or now, "made": len(res.items),
+                                        "flagged": bool(first and first.taint_severity), "day": first.attrs.get("label_date") if first else None}
+        return res
+
+    def _parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         _, what, name = fetched.plan.key.split(":", 2)
         try:
             data = fetched.json()
@@ -276,19 +351,21 @@ class OpenFda:
             res.notes.append(f"{name}: the newest {len(proj.rows)} of {total} recalls are kept")
         return res
 
-    def listing(self, src: SourceConfig, rows: list[dict]) -> list[str]:
+    def listing(self, src: SourceConfig, rows: list[dict], state: dict) -> list[str]:
         """What `ninshubur run` prints of this source's stored items: each label, its recalls, then every two of the labels
-        side by side."""
+        side by side. ``state`` is the source's, where ``update_state`` keeps how the last requests went."""
         names = ingredients(src.params)[0]
+        kept = state.get("answers") or {}
+        answers = {n: kept.get(f"openfda:label:{n}") for n in names}
         labels = {r["attrs"]["ingredient"]: r for r in rows if r["kind"] == "drug_label"}
         out: list[str] = []
         for n in names:
-            out += ["", *(_label_lines(n, labels[n]) if n in labels else [f"{n}: no label to show (openFDA found none, or it was dropped or is held)"])]
+            out += ["", *(_label_lines(n, labels[n], answers[n]) if n in labels else [f"{n}: no label to show. {_what_happened(answers[n])}"])]
             recalls = [r for r in rows if r["kind"] == "drug_recall" and n in r["attrs"]["ingredients"]]
             for r in sorted(recalls, key=lambda r: r["published_at"] or 0, reverse=True)[:RECALLS]:
                 out += _recall_lines(r)
             if not recalls:
                 out.append(f"  recalls of products with {n}: none stored (openFDA found none, or was not asked, or they were dropped or are held)")
         for a, b in combinations(names, 2):
-            out += ["", *_pair_lines(a, b, labels)]
+            out += ["", *_pair_lines(a, b, labels, answers)]
         return out

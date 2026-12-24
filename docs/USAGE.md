@@ -325,6 +325,8 @@ What it reads and how it reads:
   that an address is gone). A recall published after that isn't seen until `ninshubur sources review us-drug-labels --clear`.
 - **Dropped labels.** The detectors flag a word that mixes Latin and Greek letters, such as TNFα, and a label with one is dropped
   whole. The run line counts it under `dropped`.
+- **An older label.** When the newest label is dropped or can't be loaded, the one stored before stays on show. It then starts with
+  "NOT KNOWN TO BE THE NEWEST LABEL", the reason, and the day it was read, and its pairs read "not checked" where no name was found.
 
 ## 6a. Companies
 
