@@ -807,6 +807,19 @@ is read exactly as without recipes. The switch changes only with `ninshubur orde
 Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
 when you edit other keys there.
 
+## 6h. Fields for an order, from one page
+
+An order's "read from" is the name a site gives a value in its structured data, such as `offers.price`. You don't need to know those
+names: on the Orders page, give a title, a question and a site, put the address of one page that shows a thing you want under **Try on a
+page**, and press the button. **What this page gives** lists each path with up to three of its values, on how many of the page's records it
+is, and the type that reads every value seen. **Add** makes a field of it (or fills the field of that name that has no path yet) and puts
+the type of data into How. Change the field's name, type or "required" in What.
+
+`ninshubur order try ID URL` prints the same list. A host can be tried once every 10 minutes, so pick all the fields you need from one
+try. A type is offered only when it reads all the values kept from that page (at most five different ones); another page may write them
+differently, so try a second page of another site before you apply the order. What the page types as a person or a contact point is not in the list, nor are the parts of a name and contact details;
+other names, such as a seller's, are.
+
 ## 6i. Empty cells in an order's rows
 
 Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
@@ -846,6 +859,39 @@ columns with errors, in the rows that fit
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
 table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
 anything or changes the order's records.
+
+## 6k. Orders: prices, and when an order stops
+
+**Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
+stay together from the page to the file:
+
+| The page says | The field holds | In the CSV: `price`, `price_currency` |
+|---|---|---|
+| `1.250,00 €` | 1250 EUR | `1250`, `EUR` |
+| `620 EUR` | 620 EUR | `620`, `EUR` |
+| `1675.00`, with `priceCurrency: GBP` in the page's markup | 1675 GBP | `1675`, `GBP` |
+| `£1,400.00` | 1400 £ | `1400`, `£` |
+| `£1,400.00`, with `priceCurrency: GBP` in the markup | 1400 GBP | `1400`, `GBP` |
+
+- A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
+  when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
+- Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250` and `£1,250` are a thousand
+  and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
+  sign, and a number with no currency anywhere.
+- In the CSV the amount is a plain number with a decimal point, so a column can be summed; filter by the currency column first. In the
+  JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
+- A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
+  would make two rows of one record.
+- The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+
+To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
+the change stay in the table, with an empty currency.
+
+**When an order stops.** *Stop at records* counts different records, the rows you will see in the table: a record on two pages of a site,
+or read again, counts once. The Orders list counts the same way. Two records are the same when their site and the values of their
+required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
+slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
+hold whatever the count says.
 
 ## 7. Tuning before real work starts
 

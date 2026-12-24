@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import __version__, admission, control, learn
+from . import __version__, admission, control, learn, money
 from .analyze.suggest import TOP, exploration_share, todays_list
 from .config import Config
 from .db import connect_readonly
@@ -374,7 +374,7 @@ def build_state(home: Path, policy: Policy, cfg: Config, conn: sqlite3.Connectio
 # ``results.order_table``, ``score``'s intervals). An order's title, question and sites are what its person typed; a record's values
 # and a page's host are crawled, so they pass through ``clean`` here and are drawn as text on the page. No URL of a page is sent.
 ORDER_LOSS_DAYS = 7
-FIELD_TYPES = ("str", "int", "float", "bool", "date", "datetime", "url", "host", "enum", "list_str")  # the ten types of schemas._TYPES, in menu order
+FIELD_TYPES = ("str", "int", "float", "money", "bool", "date", "datetime", "url", "host", "enum", "list_str")  # the types of schemas._TYPES, in menu order
 TRACE_STEPS = 50
 TABLE_ROWS = 200
 # The two bundled orders (SPEC D4): made in code, shown read-only so every topic lives in one list. ``kinds`` are the stored item kinds
@@ -505,7 +505,7 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
 
 
 def _order_progress(order, home: Path, now: float) -> dict | None:
-    """How far a running order is along its stop rule: records since its current stretch began, and the day of the stretch."""
+    """How far a running order is along its stop rule: different records since its current stretch began, and the day of the stretch."""
     from . import orders
     stop = order.much.get("stop")
     since = orders.running_since(home, order)
@@ -513,7 +513,7 @@ def _order_progress(order, home: Path, now: float) -> dict | None:
         return None
     out: dict[str, Any] = {"since": since}
     if "records" in stop:
-        out["records"] = sum(1 for r in orders.record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since)
+        out["records"] = orders.records_since(home, order, since)
         out["records_of"] = stop["records"]
     if "days" in stop:
         out["day"] = int((now - since) // 86400) + 1
@@ -604,7 +604,7 @@ def order_table_raw(home: Path, order, now: float) -> dict:
     try:
         conn = connect_readonly(home)
     except (FileNotFoundError, sqlite3.Error):
-        return {"order": order.id, "columns": list(order.fields), "rows": [], "left_out": 0}
+        return {"order": order.id, "columns": list(order.fields), "money": results.money_columns(order), "rows": [], "left_out": 0}
     try:
         return results.order_table(conn, order, now)
     finally:
@@ -628,6 +628,8 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
     def cell(name: str, v: Any) -> Any:
         if v is None or isinstance(v, (bool, int, float)):
             return v
+        if isinstance(v, dict):   # a money value: the amount and its currency in one cell
+            v = money.text(v)
         one = _link_text if kinds.get(name) == "url" else (lambda x: clean(x, 200))
         return [one(x) for x in v] if isinstance(v, list) else one(v)
     for r in rows_:

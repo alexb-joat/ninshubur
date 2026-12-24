@@ -14,7 +14,7 @@ code, which is shown as two bundled orders made in code.
 id: courses-ml                # lower-case, 3–40 chars, unique; the id records and frontier rows carry
 title: Free machine-learning courses
 question: Which free online machine-learning courses start in the next three months?
-fields:                       # each field has one of the ten existing types (schemas.py:258)
+fields:                       # each field has one of the types of schemas.py (`money` was added on 23 Dec)
   name:     {type: str, required: true}
   provider: {type: str}
   starts:   {type: date}
@@ -35,11 +35,15 @@ how:
 much:
   pages_per_day: 40           # inside the explorer's caps, never above them
   budget_share: 0.20          # of budgets.daily_bytes (50 MB today)
-  stop: {records: 200, days: 30}   # whichever comes first; both optional
+  stop: {records: 200, days: 30}   # different records, or days: whichever comes first; both optional
   look_again: 7d              # how often a page that gave records is read again
 ```
 
 A map path is dotted property names; a list takes its first item that has the property. No expressions, no code.
+
+A field of type `money` holds an amount with its currency (`{"amount": "1400", "currency": "EUR"}`); its map path leads to the amount
+(`offers.price`), and the currency is the one written with it or named in the markup around it (`offers.priceCurrency`). Which texts
+are read is in guardrail G57 and `ninshubur/money.py`.
 
 ## 2. Before drawing (craft-interfaces §1)
 
@@ -65,7 +69,7 @@ undone.
 | draft | saved, not running; nothing queued | preview, then apply |
 | running | its URLs are in the frontier; the timer reads them inside the caps | pause, its stop rule, a stop code |
 | paused | its URLs stay queued and are skipped | resume |
-| done | its stop rule was met (records or days), and main has read every record it handed off | resume with a new stop rule |
+| done | its stop rule was met (different records, or days), and main has read every record it handed off | resume with a new stop rule |
 | stopped | a safety stop code on the order's sites or schema; waits for Alex | the code's own review |
 
 CLI, one verb per step, each with `--json`:
@@ -92,7 +96,7 @@ next look. Bundled orders (Hiring, Events) sit below a rule, marked "made in cod
 
 **B. Editor and preview.** Left: four blocks, What, Where, How, How much. Right: the preview, live as Alex types.
 - *What*: the question (free text, kept for people and for recipe writing later) and the fields table: name, type
-  (a menu of the ten types), required, and the map path once How is filled.
+  (a menu of the types), required, and the map path once How is filled.
 - *Where*: sites and URLs, one per line; search terms; admitted sources as chips. A site not yet known to the explorer
   is shown "new: starts in trial" (the existing ladder, `explorer/ladder.py`).
 - *How*: structured data types (Course, Product, …, typed or picked from what "Try on a page" found), the map, the

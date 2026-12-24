@@ -89,7 +89,8 @@ def test_one_text_for_a_list_field_is_a_list_of_that_text_and_nothing_is_split()
 
 
 # Every type an order may declare but ``list_str``, each with two values the field would take one at a time.
-TWO = {"str": ["Tide talk", "Reef talk"], "int": ["3", "4"], "float": ["1.5", "2.5"], "bool": ["true", "false"], "date": ["2026-05-04", "2026-05-05"],
+TWO = {"str": ["Tide talk", "Reef talk"], "int": ["3", "4"], "float": ["1.5", "2.5"], "money": ["5 EUR", "£6"],
+       "bool": ["true", "false"], "date": ["2026-05-04", "2026-05-05"],
        "datetime": ["2026-05-04T10:00:00Z", "2026-05-05T10:00:00Z"], "host": ["a.example", "b.example"],
        "url": ["https://shelf.example/a.jpg", "https://shelf.example/b.jpg"], "enum": ["red", "blue"]}
 
@@ -153,6 +154,8 @@ def test_several_values_keep_the_record_when_the_field_is_optional_and_refuse_it
     rec = {"name": "Tide talk", "one": TWO[kind]}
     writer, [line] = hand_off(home, Log(), rec, with_field(kind))
     assert (writer.written, writer.refused, line["fields"]) == (1, 0, {"name": "Tide talk"})
+    if kind == "money":   # an order can't require a money field (tests/test_money.py), so there is nothing to refuse
+        return
     writer, lines = hand_off(home, Log(), rec, with_field(kind, required=True))
     assert (writer.written, writer.refused, len(lines)) == (0, 1, 1)      # the one line is the optional field's, above
     assert writer.reasons == {"missing_required_field": 1}

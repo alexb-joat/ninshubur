@@ -86,6 +86,13 @@ def test_static_a_try_says_why_a_field_is_left_out_and_does_not_count_it_as_fill
     assert "x.value !== undefined && !x.left_out).length" in js
 
 
+def test_static_what_a_page_gives_is_added_to_the_form_and_an_older_try_is_not_shown_as_the_forms_answer():
+    js = src("orders.js")
+    assert "add.addEventListener('click', () => { if (!as) addPath(type, p); });" in js and "f.map[row.name] = p.path;" in js
+    assert "const same = t.sig === readSig(S.form);" in js and "!same ? sinceTry(t) : rows.length" in js
+    assert "'not shown: a check flagged the text'" in js
+    assert js.index("'The order reads no type of data yet. '") < js.index("'The page tried does not carry '")   # no type picked is not a page without data
+
 def test_static_the_records_panel_says_how_full_each_field_is_before_the_rows():
     js = src("orders.js")
     assert js.index("fillBox(o, d.fill),") < js.index("t.rows.length ? X.orderTable(")
@@ -112,9 +119,9 @@ def test_static_the_tab_bar_wraps_and_the_two_column_pages_stay_two_columns_at_1
     assert "@media (max-width:900px){.or-lay,.or-od{grid-template-columns:minmax(0,1fr)}}" in css     # the design width is 1000 px
 
 
-def test_static_field_types_in_the_menu_are_the_ten_of_the_schema():
+def test_static_field_types_in_the_menu_are_those_of_the_schema():
     from ninshubur.schemas import _TYPES
-    assert set(webstate.FIELD_TYPES) == _TYPES and len(webstate.FIELD_TYPES) == 10
+    assert set(webstate.FIELD_TYPES) == _TYPES and len(webstate.FIELD_TYPES) == 11
 
 
 def test_static_the_pages_files_are_in_the_package_data():

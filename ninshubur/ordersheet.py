@@ -64,10 +64,14 @@ def draw(rows: list[dict], n: int, seed: int) -> list[dict]:
 
 
 def render(order, rows: list[dict]) -> str:
+    from . import money
     from .export import render_csv_table
     names = list(order.fields)
+
+    def cell(v):   # an amount with its currency, as a person writes it
+        return money.text(v) if isinstance(v, dict) else v
     return render_csv_table([*FIRST, *names, FITS, WRONG, NOTE],
-                            [[n, r["look"], *(r["fields"].get(f) for f in names), None, None, None] for n, r in enumerate(rows, 1)])
+                            [[n, r["look"], *(cell(r["fields"].get(f)) for f in names), None, None, None] for n, r in enumerate(rows, 1)])
 
 
 # -- the answers ---------------------------------------------------------------------------------------------------------

@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from . import control, forecast, ordercli, orders, ordertry, settings, sourcectl, webstate
+from . import control, forecast, money, ordercli, orders, ordertry, settings, sourcectl, webstate
 from .config import ConfigError, load_config
 from .db import connect, connect_readonly, one
 from .explorer import linux_only
@@ -544,12 +544,15 @@ def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
 
 def _try_view(res: dict, order: orders.Order) -> dict:
     """A try's answer for the page: the page's address as its host only, and every crawled text through ``clean`` (a link as host and path)."""
+    from .explorer import extract
     from .policy import host_of
     kinds = {n: s["type"] for n, s in order.fields.items()}
 
     def text(v: Any, kind: str | None = None) -> Any:
         if v is None or isinstance(v, (bool, int, float)):
             return v
+        if isinstance(v, dict):
+            v = money.text(v)
         one = webstate._link_text if kind == "url" else (lambda x: clean(x, 200))
         return [one(x) for x in v] if isinstance(v, list) else one(v)
     out = {k: v for k, v in res.items() if k not in ("url", "final_url", "records")}
@@ -560,6 +563,11 @@ def _try_view(res: dict, order: orders.Order) -> dict:
     out["records"] = [{"handed_off": r["handed_off"],
                        "fields": [{**f, "value": text(f["value"], kinds.get(f["name"])), "problem": clean(f.get("problem", ""), 120)} for f in r["fields"]]}
                       for r in res.get("records", [])]
+
+    def shown(p: dict) -> dict:   # a path that ends in a property for links gives links, in a list too
+        link = p["path"].split(".")[-1] in extract._URL_PROPS
+        return {**p, "values": [webstate._link_text(v) if link else clean(v, 120) for v in p["values"]]}
+    out["paths"] = {clean(t, 40): [shown(p) for p in found] for t, found in res.get("paths", {}).items()}
     return out
 
 
