@@ -215,12 +215,123 @@ def test_client_errors_and_redirects_stop_at_once(home, status):
     assert e.value.fatal and len(server.requests) == 1
 
 
-def test_a_different_model_from_the_router_is_rejected_and_not_billed(home):
+def test_a_different_model_from_the_router_is_rejected_but_its_cost_counts(home):
+    """This test used to want $0 in the ledger. Rejecting the answer is right; the router's provider bills it all the
+    same, and with $0 booked a run could buy one wrong answer per company and never meet its cap. The other model has no
+    price here, so the cost is at least the estimate, and marked as one."""
     write_cfg(home)
     client, conn, _ = make(home, Server(ok(model="sonnet")))
     with pytest.raises(LLMError) as e:
         run(call(client))
-    assert e.value.code == "model_mismatch" and ledger_sum(conn, "llm_usd", 0) == 0
+    assert e.value.code == "model_mismatch" and booked(conn) == [(pytest.approx(estimate()), 1)]
+
+
+def test_a_different_model_with_a_price_of_its_own_costs_that_price(home):
+    write_cfg(home, router={"models": {"haiku": HAIKU, "sonnet": {"price_usd_per_mtok": {"input": 3.0, "output": 15.0}}}})
+    client, conn, _ = make(home, Server(ok(model="sonnet", tin=1000, tout=200)))
+    with pytest.raises(LLMError):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(0.003 + 0.003), 0)]
+
+
+# -- what a call may have cost counts ---------------------------------------------------------------
+def booked(conn, kind: str = "llm_usd") -> list[tuple[float, int]]:
+    """The ledger rows of one kind: the amount, and whether it is marked as an estimate (0 where the mark does not exist)."""
+    return [(r["amount"], dict(r).get("estimated", 0)) for r in conn.execute("SELECT * FROM budget_ledger WHERE kind=? ORDER BY id", (kind,))]
+
+
+def estimate(max_tokens: int = 2000) -> float:
+    return len(PROMPT) / 4 * 1.0 / 1e6 + max_tokens * 5.0 / 1e6
+
+
+def answer(usage="absent", **over) -> httpx.Response:
+    data = {"model": "upstream-id", "choices": [{"message": {"content": "{}"}}], **over}
+    if usage != "absent":
+        data["usage"] = usage
+    return httpx.Response(200, content=json.dumps(data).encode())
+
+
+@pytest.mark.parametrize("usage", [
+    "absent", None, {}, [], "n/a", {"prompt_tokens": 0, "completion_tokens": 0}, {"prompt_tokens": -1000, "completion_tokens": -200},
+    {"prompt_tokens": "n/a", "completion_tokens": "n/a"}, {"prompt_tokens": float("nan"), "completion_tokens": float("inf")},
+    {"prompt_tokens": [1], "completion_tokens": True}, {"prompt_tokens": 10**400, "completion_tokens": 10**30},
+])
+def test_an_answer_without_usable_token_counts_is_booked_at_the_estimate_and_marked(home, usage):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer(usage)))
+    reply = run(call(client))
+    assert booked(conn) == [(pytest.approx(estimate()), 1)]
+    assert booked(conn, "llm_tokens") == [(len(PROMPT) // 4 + 2000, 1)]
+    assert reply.usd == reply.usd_estimated == pytest.approx(estimate()) and (reply.input_tokens, reply.output_tokens) == (0, 0)
+    rec = json.loads((home / "logs" / "llm.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["usd_estimated"] == pytest.approx(estimate(), abs=1e-6)
+
+
+def test_real_token_counts_are_booked_as_a_fact_and_a_missing_one_is_filled_in(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": "1000", "completion_tokens": 200.0})))
+    assert run(call(client)).usd_estimated == 0
+    assert booked(conn) == [(pytest.approx(0.002), 0)] and booked(conn, "llm_tokens") == [(1200, 0)]
+    conn.execute("DELETE FROM budget_ledger")
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000})))
+    assert run(call(client)).input_tokens == 1000
+    assert booked(conn) == [(pytest.approx(0.001 + 0.01), 1)]
+
+
+def test_an_empty_answer_may_report_no_output_tokens(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000, "completion_tokens": 0}, choices=[{"message": {"content": ""}}])))
+    run(call(client))
+    assert booked(conn) == [(pytest.approx(0.001), 0)]
+
+
+def test_an_answer_that_is_thrown_away_is_booked_with_its_own_counts(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000, "completion_tokens": 200}, choices=[])))
+    with pytest.raises(LLMError, match="bad_response"):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(0.002), 0)]
+
+
+@pytest.mark.parametrize("failure, tries_that_count", [
+    (httpx.ReadTimeout("late"), 4), (httpx.RemoteProtocolError("cut off"), 4), (httpx.Response(504), 4),
+    (httpx.ConnectError("refused"), 0), (httpx.ConnectTimeout("nobody"), 0), (httpx.Response(503), 0), (httpx.Response(429), 0),
+    (httpx.Response(401), 0),
+])
+def test_each_try_that_may_have_cost_money_counts_and_no_other(home, failure, tries_that_count):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(failure))
+    with pytest.raises(LLMError):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(estimate()), 1)] * tries_that_count
+
+
+def test_retries_stop_at_the_daily_cap(home):
+    write_cfg(home, caps={"daily_usd": 0.025})
+    server = Server(httpx.ReadTimeout("late"))
+    client, conn, _ = make(home, server)
+    with pytest.raises(BudgetSpent):
+        run(call(client))
+    assert len(server.requests) == 2 and ledger_sum(conn, "llm_usd", 0) <= 0.025
+
+
+def test_a_cancelled_call_stays_in_the_ledger_as_an_estimate_for_a_day(home):
+    write_cfg(home)
+
+    async def hang(request):
+        await asyncio.sleep(60)
+
+    client, conn, clock = make(home, Server(hang))
+
+    async def go():
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(call(client), 0.05)
+
+    run(go())
+    assert booked(conn) == [(pytest.approx(estimate()), 1)]
+    assert client.spent_today()[0] == pytest.approx(estimate())
+    clock.t += 86401
+    assert client.spent_today()[0] == 0
 
 
 # -- request shape, log and concurrency -----------------------------------------------------------

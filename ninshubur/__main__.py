@@ -802,8 +802,11 @@ def cmd_budget(args, app: App) -> int:
     b = budgets(app.conn, app.cfg, app.now())
     print(f"bytes today      {b['bytes']['used']:,.0f} / {b['bytes']['cap']:,}")
     print(f"human minutes    {b['human_minutes']['used']:.0f} / {b['human_minutes']['cap']}")
-    print(f"llm usd          {b['llm_usd']['used']:.4f} / {b['llm_usd']['cap']}")
-    print(f"llm tokens       {b['llm_tokens']['used']:.0f} / {b['llm_tokens']['cap']}")
+    guess = {k: b[k]["estimated"] for k in ("llm_usd", "llm_tokens")}
+    print(f"llm usd          {b['llm_usd']['used']:.4f} / {b['llm_usd']['cap']}"
+          + (f" ({guess['llm_usd']:.4f} of it estimated)" if guess["llm_usd"] else ""))
+    print(f"llm tokens       {b['llm_tokens']['used']:.0f} / {b['llm_tokens']['cap']}"
+          + (f" ({guess['llm_tokens']:.0f} of it estimated)" if guess["llm_tokens"] else ""))
     print("per source (bytes today, parse ok/fail, taint events):")
     for r in per_source_stats(app.conn, app.now()):
         print(f"  {r['source']:<20} {r['bytes']:>12,.0f}  {r['parse_ok']}/{r['parse_fail']}  {r['taint_events']}")
@@ -1351,13 +1354,15 @@ def cmd_qualify(args, app: App) -> int:
         return 1
     if args.json:
         print(json.dumps({"run_id": rep.run_id, "status": rep.status, "asked": rep.asked, "answered": rep.answered,
-                          "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd, "input_tokens": rep.input_tokens,
+                          "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd,
+                          "usd_estimated": rep.usd_estimated, "input_tokens": rep.input_tokens,
                           "output_tokens": rep.output_tokens, "labels": dict(rep.labels), "errors": dict(rep.errors)}, indent=2))
     else:
         labels = ", ".join(f"{k} {v}" for k, v in sorted(rep.labels.items())) or "none"
         failed = f"; failed {rep.failed} ({', '.join(f'{k} {v}' for k, v in sorted(rep.errors.items()))})" if rep.failed else ""
+        guess = f" ({_money(rep.usd_estimated)} of it estimated: the real cost of some calls is not known)" if rep.usd_estimated else ""
         print(f"run {rep.run_id} {rep.status}: asked {rep.asked} of {len(plan.todo)}, answered {rep.answered} ({labels}){failed}; "
-              f"{rep.input_tokens} + {rep.output_tokens} tokens, {_money(rep.usd)}")
+              f"{rep.input_tokens} + {rep.output_tokens} tokens, {_money(rep.usd)}{guess}")
         print(f"stored in table qualifications; `ninshubur qualify --profile {profile.name} --show` lists the answers")
     if rep.status != "done":
         print(f"the run stopped early ({rep.status.split(':', 1)[1]}); what was answered is kept, and the next run asks the rest",

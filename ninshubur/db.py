@@ -165,10 +165,15 @@ MIGRATIONS: list[tuple[str, str]] = [
     ("fetch_state", "ALTER TABLE fetch_state ADD COLUMN read_by TEXT"),
     # 10: when a complete reading of its board first came without this job (NULL: still listed, or not known)
     ("items", "ALTER TABLE items ADD COLUMN gone_at REAL"),
+    # 11: what of a model call's cost is this program's own estimate, because the real figure is not known
+    ("budget_ledger", "ALTER TABLE budget_ledger ADD COLUMN estimated INTEGER NOT NULL DEFAULT 0"),
+    ("llm_runs", "ALTER TABLE llm_runs ADD COLUMN usd_estimated REAL NOT NULL DEFAULT 0"),
+    ("qualifications", "ALTER TABLE qualifications ADD COLUMN usd_estimated REAL NOT NULL DEFAULT 0"),
 ]
 
-SCHEMA_VERSION = 10  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
-#                     7: qualifications.fit; 8: embeddings.text_sha; 9: fetch_state.read_by; 10: items.gone_at
+SCHEMA_VERSION = 11  # 3: company_aliases; 4: llm_runs, qualifications; 5: forgotten; 6: board_candidates, board_mentions;
+#                     7: qualifications.fit; 8: embeddings.text_sha; 9: fetch_state.read_by; 10: items.gone_at;
+#                     11: budget_ledger.estimated, usd_estimated in llm_runs and qualifications
 
 
 def db_path(home: Path | None = None) -> Path:
@@ -268,13 +273,27 @@ def uj(s: str | None, default: Any = None) -> Any:
         return default if default is not None else {}
 
 
-def ledger_add(conn: sqlite3.Connection, kind: str, amount: float, ref: str | None = None, ts: float | None = None) -> None:
-    conn.execute("INSERT INTO budget_ledger(ts, kind, amount, ref) VALUES (?,?,?,?)",
-                 (ts if ts is not None else time.time(), kind, float(amount), ref))
+def ledger_add(conn: sqlite3.Connection, kind: str, amount: float, ref: str | None = None, ts: float | None = None,
+               *, estimated: bool = False) -> int:
+    cur = conn.execute("INSERT INTO budget_ledger(ts, kind, amount, ref) VALUES (?,?,?,?)",
+                       (ts if ts is not None else time.time(), kind, float(amount), ref))
+    if estimated:
+        conn.execute("UPDATE budget_ledger SET estimated=1 WHERE id=?", (cur.lastrowid,))
+    return int(cur.lastrowid or 0)
 
 
 def ledger_sum(conn: sqlite3.Connection, kind: str, since: float) -> float:
     row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM budget_ledger WHERE kind=? AND ts>=?", (kind, since)).fetchone()
+    return float(row["s"]) if row else 0.0
+
+
+def ledger_estimated(conn: sqlite3.Connection, kind: str, since: float) -> float:
+    """The part of ``ledger_sum`` that is this program's own estimate. 0 on a database from before schema 11 opened read-only."""
+    try:
+        row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM budget_ledger WHERE kind=? AND ts>=? AND estimated=1",
+                           (kind, since)).fetchone()
+    except sqlite3.OperationalError:
+        return 0.0
     return float(row["s"]) if row else 0.0
 
 

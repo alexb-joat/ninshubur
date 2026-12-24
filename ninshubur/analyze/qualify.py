@@ -23,7 +23,8 @@ module or in its prompt knows what the subjects are. One call per subject:
 
 Money. ``plan()`` estimates a run without sending anything. A remote model runs only under ``max_usd``,
 and the run stops before a batch whose worst case (every answer needing its retry) could pass it. The
-estimate counts four characters per token, so it is a guide, not a meter; the ledger holds the real cost.
+estimate counts four characters per token, so it is a guide, not a meter; the ledger holds the real cost, or the
+estimate, marked as one, where the real cost is not known (``llm.py``). No single try goes out past ``max_usd`` either.
 
 The only network call is ``LLMClient.chat`` to the slot's configured ``base_url``.
 """
@@ -42,7 +43,7 @@ from typing import Any
 from ..config import Config
 from ..db import j, rows, uj
 from ..detectors import load_json
-from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, estimate_usd, slot_from_config
+from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, slot_from_config
 from ..profiles import Profile, Qualify
 from ..redact import redact
 from ..schemas import get_schema, project, sanitize_str
@@ -394,6 +395,7 @@ class RunReport:
     failed: int = 0
     unchanged: int = 0
     usd: float = 0.0
+    usd_estimated: float = 0.0  # the part of usd that is an estimate, because the server's own figures are missing
     input_tokens: int = 0
     output_tokens: int = 0
     labels: Counter = field(default_factory=Counter)
@@ -401,27 +403,34 @@ class RunReport:
     results: list[dict] = field(default_factory=list)
 
 
-async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float]) -> dict:
-    """Ask about one subject, with one retry. Returns the row to store. A fatal LLMError passes through."""
+async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float],
+               spend: Spend | None = None) -> dict:
+    """Ask about one subject, with one retry. Returns the row to store. A fatal LLMError passes through; what was spent
+    until then is in ``spend``."""
+    spend = spend if spend is not None else Spend()
+    out = await _ask_twice(client, slot, q, s, run_id, now, spend)
+    out.update(input_tokens=spend.tokens_in, output_tokens=spend.tokens_out, usd=spend.usd, usd_estimated=spend.usd_estimated)
+    return out
+
+
+async def _ask_twice(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float],
+                     spend: Spend) -> dict:
     msgs = build_messages(q, s)
     out: dict = {"subject": s, "status": "failed", "label": None, "fit": None, "cited": (), "reason": None, "error": None,
-                 "attempts": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0, "latency_ms": 0}
+                 "attempts": 0, "latency_ms": 0}
     problem: str | None = None
     for attempt in (1, 2):
         send = msgs if attempt == 1 else msgs + [retry_message(problem or "", q, s)]
         try:
             reply = await client.chat(slot.name, send, model=slot.model, person_data=False, max_tokens=MAX_REPLY_TOKENS,
                                       response_format=response_format(q), session_id=f"{TASK}-{run_id}",
-                                      ref=f"{TASK}:{run_id}:{s.key}")
+                                      ref=f"{TASK}:{run_id}:{s.key}", spend=spend)
         except LLMError as e:
             if e.fatal:
                 raise
             out["error"] = e.code
             return out
         out["attempts"] = attempt
-        out["input_tokens"] += reply.input_tokens
-        out["output_tokens"] += reply.output_tokens
-        out["usd"] += reply.usd
         out["latency_ms"] += reply.latency_ms
         parsed = parse_reply(reply.text, now(), rank=q.rank)
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
@@ -437,11 +446,12 @@ def _store(conn: sqlite3.Connection, run_id: int, p: Plan, r: dict, now: float) 
     s: Subject = r["subject"]
     conn.execute(
         """INSERT INTO qualifications(run_id, profile, subject_key, subject_name, model, prompt_hash, evidence_hash, status,
-               label, fit, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, latency_ms, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               label, fit, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, usd_estimated, latency_ms,
+               created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (run_id, p.profile, s.key, s.name, p.slot.model, p.prompt_hash, s.evidence_hash, r["status"], r["label"], r.get("fit"),
          j(list(r["cited"])), j(list(s.item_ids)), r["reason"], r["error"], r["attempts"], r["input_tokens"],
-         r["output_tokens"], r["usd"], r["latency_ms"], now))
+         r["output_tokens"], r["usd"], r["usd_estimated"], r["latency_ms"], now))
 
 
 async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: Plan, *, max_usd: float | None = None,
@@ -458,15 +468,16 @@ async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: 
     rep = RunReport(run_id=int(cur.lastrowid), unchanged=p.unchanged)
     status = "done"
     step = max(1, p.slot.concurrency)
+    spend = Spend(cap=None if p.slot.local else max_usd)
     try:
         for i in range(0, len(p.todo), step):
             batch = p.todo[i:i + step]
             if max_usd is not None and not p.slot.local:
                 worst = 2 * sum(p.per_subject_usd.get(s.key, 0.0) for s in batch)
-                if rep.usd + worst > max_usd:
+                if spend.usd + worst > max_usd:
                     status = "stopped:max_usd"
                     break
-            got = await asyncio.gather(*(_ask(client, p.slot, q, s, rep.run_id, now) for s in batch), return_exceptions=True)
+            got = await asyncio.gather(*(_ask(client, p.slot, q, s, rep.run_id, now, Spend(parent=spend)) for s in batch), return_exceptions=True)
             stop: BaseException | None = None
             for r in got:
                 if isinstance(r, BaseException):
@@ -474,9 +485,6 @@ async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: 
                     continue
                 _store(conn, rep.run_id, p, r, now())
                 rep.asked += 1
-                rep.usd += r["usd"]
-                rep.input_tokens += r["input_tokens"]
-                rep.output_tokens += r["output_tokens"]
                 if r["status"] == "ok":
                     rep.answered += 1
                     rep.labels[r["label"]] += 1
@@ -494,9 +502,12 @@ async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: 
                 break
     finally:
         rep.status = status
-        conn.execute("""UPDATE llm_runs SET finished_at=?, status=?, answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?
-                        WHERE id=?""", (now(), status, rep.answered, rep.failed, rep.input_tokens, rep.output_tokens, rep.usd,
-                                        rep.run_id))
+        rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated
+        rep.input_tokens, rep.output_tokens = spend.tokens_in, spend.tokens_out
+        conn.execute("""UPDATE llm_runs SET finished_at=?, status=?, answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?,
+                               usd_estimated=? WHERE id=?""",
+                     (now(), status, rep.answered, rep.failed, rep.input_tokens, rep.output_tokens, rep.usd, rep.usd_estimated,
+                      rep.run_id))
     return rep
 
 

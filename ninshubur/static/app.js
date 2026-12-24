@@ -318,7 +318,8 @@
       const over = cap !== null && cap > 0 && x.used >= cap;
       const bar = h('b');
       bar.style.width = (cap ? Math.min(100, (x.used / cap) * 100) : 0) + '%';
-      const val = cap === null ? fu(x.used || 0) + ' · no cap' : key === 'bytes' ? mbNum(x.used) + ' / ' + Math.round(cap / 1e6).toLocaleString('en') + ' MB' : fu(x.used) + ' / ' + fc(cap);
+      const plain = cap === null ? fu(x.used || 0) + ' · no cap' : key === 'bytes' ? mbNum(x.used) + ' / ' + Math.round(cap / 1e6).toLocaleString('en') + ' MB' : fu(x.used) + ' / ' + fc(cap);
+      const val = plain + (x.estimated > 0 ? ' · ' + fu(x.estimated) + ' of it estimated' : '');
       return h('div', { class: 'meter' + (over ? ' over' : '') }, h('span', null, label),
         h('i', { role: 'img', 'aria-label': label + ': ' + val + (over ? ', over the cap' : '') }, bar), h('span', null, val, over ? [' · ', st('stop', 'over')] : null));
     }));

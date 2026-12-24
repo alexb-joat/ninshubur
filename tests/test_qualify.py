@@ -356,6 +356,37 @@ def test_the_cap_stops_the_run_before_it_is_passed_and_keeps_the_work(home):
     assert len(p2.todo) == 4 - rep.asked and rep2.status == "done"
 
 
+def no_usage(**over) -> httpx.Response:
+    """A good answer from a server that leaves the token counts out."""
+    data = json.loads(reply().content) | over
+    del data["usage"]
+    return httpx.Response(200, json=data)
+
+
+@pytest.mark.parametrize("answer", [
+    no_usage(), reply(model="sonnet", tin=200, tout=300), ok(tin=200, tout=300, text=None), httpx.ReadTimeout("late"),
+    httpx.Response(200, json={"choices": [], "usage": {"prompt_tokens": 200, "completion_tokens": 300}}),
+], ids=["no-counts", "wrong-model", "empty", "late", "no-choices"])
+def test_a_run_stops_at_its_cap_whatever_the_answers_look_like(home, answer):
+    write_cfg(home, caps={"daily_usd": 1000, "daily_tokens": 10**9})
+    server = Server(answer)
+    _, rep, conn = run_once(home, server, [subject(f"company:c{i:02}") for i in range(40)], max_usd=0.02)
+    assert rep.status == "stopped:max_usd" and len(server.requests) < 16
+    assert 0 < rep.usd <= 0.02
+    assert one(conn, "SELECT SUM(amount) AS s FROM budget_ledger WHERE kind='llm_usd'")["s"] == pytest.approx(rep.usd)
+
+
+def test_an_estimated_cost_is_recorded_as_one(home):
+    write_cfg(home)
+    p, rep, conn = run_once(home, Server(no_usage()), [subject()])
+    assert rep.answered == 1 and rep.usd == rep.usd_estimated == pytest.approx(p.usd)
+    for table in ("llm_runs", "qualifications"):
+        row = one(conn, f"SELECT * FROM {table}")
+        assert (row["usd"], row["usd_estimated"], row["input_tokens"]) == (pytest.approx(p.usd), pytest.approx(p.usd), 0)
+    _, rep, conn = run_once(home, Server(reply()), [subject()], again=True)
+    assert rep.usd > 0 and rep.usd_estimated == 0
+
+
 def test_a_local_model_needs_no_cap_and_costs_nothing(home):
     write_cfg(home, local={"base_url": LOCAL, "model": "qwen"})
     server = Server(reply(model=None))
@@ -484,6 +515,17 @@ def test_cli_dry_run_then_run_then_show(cli, home):
     assert code == 0 and len(json.loads(out)) == n
     code, out = cli("qualify", "--profile", "agency-eu", "--again", "--limit", "1", "--json")
     assert code == 0 and json.loads(out[out.index("{\n"):])["asked"] == 1
+
+
+def test_cli_says_which_part_of_a_cost_is_an_estimate(cli):
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    data = json.loads(cli.server.answers[0].content)
+    del data["usage"]
+    cli.server.answers = [httpx.Response(200, json=data)]
+    code, out = cli("qualify", "--profile", "agency-eu", "--slot", "router", "--model", "haiku", "--max-usd", "0.5", "--limit", "1")
+    assert code == 0 and "of it estimated: the real cost of some calls is not known" in out
+    code, out = cli("budget")
+    assert code == 0 and [ln.endswith("of it estimated)") for ln in out.splitlines() if ln.startswith("llm ")] == [True, True]
 
 
 def test_cli_rank_asks_for_fit_under_its_own_prompt_hash_and_shows_it(cli):

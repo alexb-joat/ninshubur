@@ -489,6 +489,13 @@ the cap; what was answered is kept and the next run asks the rest. The estimate 
 characters per token, so read it as a guide. The daily caps under `llm.caps` apply as well. The only
 network call is to the slot's `base_url`.
 
+Every try that may have cost money counts, also when its answer is thrown away or never comes. Where the
+server gives no usable token counts, the call timed out or the program was stopped, the real cost isn't
+known: the estimate for that try counts (its longest allowed reply included), and the run's last line,
+`ninshubur budget` and the logs say how much of a cost is an estimate. A try that was refused, or never
+reached the server, counts nothing. If your provider bills less than the estimate, the caps stop a
+run earlier than they had to.
+
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own
 `config.yaml`, set `enabled: true`, point `base_url` at your router, and list under `models` each model you will ask
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur

@@ -45,7 +45,8 @@ The footer of the page says which tables were read and the command that rebuilds
 - **Sources.** Sources as of now, by adapter and health. *Enabled* counts sources that are switched on. The adapter
   `explorer` is the explorer's inbox source (a row that is never fetched).
 - **Model runs.** Rows of `llm_runs` started in the window, by model name: runs, answered, failed, input and output
-  tokens, and the USD each run recorded for itself, summed. The cost is *as recorded*; it is not an invoice. A model
+  tokens, and the USD each run recorded for itself, summed. The cost is *as recorded*; it is not an invoice. Beside it stands how
+  much of it is Ninshubur's own estimate, for calls whose real cost is not known. A model
   name that is not a plain identifier (letters, digits and `. _ : / + @ -`, up to 64 characters) is counted under "other
   (not a plain model name)".
 - **Explorer ladder.** The explorer's candidates by state (`candidate`, `probed`, `trial`, `admitted`, `rejected`,

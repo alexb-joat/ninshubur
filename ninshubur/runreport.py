@@ -301,17 +301,20 @@ def _llm(r: _Reader, since: float | None) -> dict:
         return _missing("llm_runs")
     w, p = _where("started_at", since)
     by_model: dict[str, dict] = {}
+    guess = "usd_estimated" if any(c[1] == "usd_estimated" for c in r.all("PRAGMA table_info(llm_runs)")) else "0"  # older schema
     sql = ("SELECT model, COUNT(*), COALESCE(SUM(answered), 0), COALESCE(SUM(failed), 0), COALESCE(SUM(input_tokens), 0), "  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-           f"COALESCE(SUM(output_tokens), 0), COALESCE(SUM(usd), 0) FROM llm_runs{w} GROUP BY model")
-    for model, runs, answered, failed, tin, tout, usd in r.all(sql, p):
+           f"COALESCE(SUM(output_tokens), 0), COALESCE(SUM(usd), 0), COALESCE(SUM({guess}), 0) FROM llm_runs{w} GROUP BY model")
+    for model, runs, answered, failed, tin, tout, usd, est in r.all(sql, p):
         row = by_model.setdefault(model if _MODEL_NAME.match(str(model)) else "other (not a plain model name)",
-                                  {"runs": 0, "answered": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "usd_as_recorded": 0.0})
+                                  {"runs": 0, "answered": 0, "failed": 0, "input_tokens": 0, "output_tokens": 0, "usd_as_recorded": 0.0,
+                                   "usd_estimated": 0.0})
         row["runs"] += runs
         row["answered"] += answered
         row["failed"] += failed
         row["input_tokens"] += tin
         row["output_tokens"] += tout
         row["usd_as_recorded"] = round(row["usd_as_recorded"] + usd, 6)
+        row["usd_estimated"] = round(row["usd_estimated"] + est, 6)
     return {"by_model": dict(sorted(by_model.items())), "runs": sum(v["runs"] for v in by_model.values())}
 
 
@@ -488,10 +491,11 @@ def render_markdown(rep: dict) -> str:
         out.append("None in the window.\n")
     else:
         out.append(f"{ll['runs']:,} runs of `ninshubur qualify`. The cost column is the sum of what each run recorded as its USD, as recorded, "
-                   "not a bill.\n")
-        out.append(_table(["model", "runs", "answered", "failed", "input tokens", "output tokens", "USD (as recorded)"],
+                   "not a bill. The last column is the part of it that is Ninshubur's own estimate, for calls whose real cost is not known.\n")
+        out.append(_table(["model", "runs", "answered", "failed", "input tokens", "output tokens", "USD (as recorded)",
+                           "of it estimated"],
                           [[m, f"{v['runs']:,}", f"{v['answered']:,}", f"{v['failed']:,}", f"{v['input_tokens']:,}", f"{v['output_tokens']:,}",
-                            f"{v['usd_as_recorded']:.4f}"] for m, v in ll["by_model"].items()]) + "\n")
+                            f"{v['usd_as_recorded']:.4f}", f"{v['usd_estimated']:.4f}"] for m, v in ll["by_model"].items()]) + "\n")
 
     ex = s["explorer"]
     out.append("## Explorer ladder\n")
