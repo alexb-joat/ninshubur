@@ -151,7 +151,7 @@ def _as_drawn(cells: tuple[str, ...], names: list[str], named: list[str], now: l
     if not named or cells in now:
         return cells
     typed = [False, *(n in named for n in names)]
-    fits = {t for t in now if all(a == b or (may and not b) for a, b, may in zip(cells, t, typed))}
+    fits = {t for t in now if all(a == b or (may and not b) for a, b, may in zip(cells, t, typed, strict=False))}
     return fits.pop() if len(fits) == 1 else cells
 
 
@@ -238,7 +238,7 @@ def read(path: Path, order, table: list[dict]) -> Score:
             continue
         out.fit += 1
         out.clean += not x.named
-        for n, cell in zip(names, x.cells[1:]):
+        for n, cell in zip(names, x.cells[1:], strict=False):
             c = out.columns[n]
             c["filled" if cell else "empty"] += 1
             if n in x.named:
