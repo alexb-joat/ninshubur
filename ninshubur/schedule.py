@@ -638,7 +638,7 @@ class Scheduler:
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
-                self.ingestor.set_health(row["name"], "review_overdue", "trust review overdue (H8)")
+                self.ingestor.review_lapsed(row["name"])
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue

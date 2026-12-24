@@ -1306,7 +1306,7 @@ exports are.
 | a source shows `suspect` or `quarantined` | `ninshubur sources review <name>`; `--clear` after reading the reasons |
 | a source shows `paused` | someone ran `sources disable`; `sources enable <name>` resumes it |
 | "has no current admission record" | `ninshubur sources test NAME` (or `sources test --all`); a changed trust block needs a new test |
-| a source shows `review_overdue` | update `reviewed_at` in its trust block after re-checking its terms |
+| a source shows `review_overdue` | re-check its terms, update `reviewed_at` in its trust block, then `ninshubur sources test NAME`; it fetches again with the health and reputation it had, and a quarantine stays |
 | refused with `robots.txt on <host> answers 401` | the host hides robots.txt behind a login; after reading its terms, set `robots_reviewed_status` in the source's trust block (section 6) |
 | refused with `robots.txt on <host> disallows <path>; if you have read the site's terms ...` | the site disallows that path for every crawler; only if its terms invite programs to use it, record `robots_reviewed_paths` and `robots_reviewed_terms_url` in the source's trust block (section 6). The line is not shown when robots.txt names Ninshubur or the host is not one of the adapter's own |
 | refused with `robots.txt on <host> disallows <path>` for a URL an older version fetched | robots.txt is now matched as RFC 9309 says (the longest matching rule decides, `*` and a closing `$` are wildcards, the query counts), so a rule the old reading missed now applies; the site's file decides and there is nothing to set |

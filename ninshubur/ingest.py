@@ -29,6 +29,7 @@ from .live import HUB
 from .logs import JsonlLog
 from .policy import Policy
 
+REVIEW_LAPSED = "trust review overdue (H8)"  # how the reason of ``review_overdue`` begins; the health it had follows
 INTEGRITY_CODES = frozenset({"cert_error", "off_host_redirect", "content_type_mismatch", "body_too_large",
                              "decompression_bomb", "invalid_utf8"})
 
@@ -96,6 +97,8 @@ class Ingestor:
                  t.get("licence"), src.legal_basis, t.get("rate_limit"), src.expected_content_type, src.schema_id,
                  t.get("reviewed_by"), src.reviewed_at_ts(), int(t.get("review_every_days", 0)), base, mx, now, src.name))
             self.set_enabled(src.name, src.enabled, "re-enabled from config" if src.enabled else "disabled in config")
+            if row["health"] == "review_overdue" and (due_at := src.review_due_at()) is not None and due_at > now:
+                self._review_renewed(row)
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (src.name,))  # type: ignore[return-value]
 
     def source(self, name: str) -> dict | None:
@@ -109,6 +112,29 @@ class Ingestor:
             self.policy_log.write({"event": "health", "source": name, "from": row["health"], "to": health, "reason": reason})
         self.conn.execute("UPDATE sources SET health=?, health_reason=?, updated_at=? WHERE name=?",
                           (health, reason, self.now(), name))
+
+    def review_lapsed(self, name: str) -> None:
+        """Stop a source whose trust review is overdue. The reason keeps the health it had, for ``_review_renewed``."""
+        row = self.source(name)
+        if row is None or row["health"] == "review_overdue":
+            return
+        before = f"it was suspect: {row['health_reason'] or '-'}" if row["health"] == "suspect" else f"it was {row['health']}"
+        self.set_health(name, "review_overdue", f"{REVIEW_LAPSED}; {before}")
+
+    def _review_renewed(self, row: dict) -> None:
+        """A new ``reviewed_at`` ends ``review_overdue`` and nothing else: the source gets back the health it had, so one
+        that was suspect still has its items held, and its reputation is left alone."""
+        name, reason = row["name"], row["health_reason"] or ""
+        kept, suspect = f"{REVIEW_LAPSED}; it was ", f"{REVIEW_LAPSED}; it was suspect: "
+        if reason.startswith(suspect):
+            self.set_health(name, "suspect", reason[len(suspect):])
+            return
+        if not reason.startswith(kept):  # stopped by a version that did not keep the health: a source with a mark
+            stats = one(self.conn, "SELECT taint_events FROM source_stats WHERE source=?", (name,))  # against it stays suspect
+            if (stats and stats["taint_events"]) or row["reputation"] < float(self.policy.tier(int(row["tier"]))["reputation"]):
+                self.set_health(name, "suspect", "review renewed; it may have been suspect before")
+                return
+        self.set_health(name, "ok", "review renewed")
 
     def set_enabled(self, name: str, enabled: bool, reason: str) -> None:
         """Pause or resume a source. Its health is left alone, so a quarantine outlasts a pause: only

@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A source that stopped because its review was overdue fetches again once `reviewed_at` is renewed and `ninshubur sources test NAME` has passed, as the guide says. It never did before; only `sources review NAME --clear` started it again, and that costs reputation. The source keeps its reputation, one that was suspect comes back suspect, and a source stopped for another reason stays stopped.
 - The page's Stop and Resume no longer say "the action failed" after doing it when the reason holds half an emoji, as a cut-off paste can leave, and they write their log line. A setting whose note holds one is saved. The half shows as �.
 - A source with a `params` setting it can't use (`queries:` left empty, `events_per_day: twenty`) no longer ends the daemon's tick, and with it every other source, the clean-up and the sinks. Only that source stops and backs off; `run` and `health` name it and the setting.
 - So does a source with a mistyped `adapter`, a `params` key that isn't text, or a list where a `trust` field takes one value: it is left out and named, and the other sources are read.
