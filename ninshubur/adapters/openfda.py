@@ -59,7 +59,7 @@ OXIDES = frozenset({"oxide", "hydroxide"})  # part of a plain substance's name (
 GROUP_ENDINGS = ("yl", "ylene", "ic", "ous")
 YL_MEDICINES = frozenset({"fentanyl", "carfentanyl"})
 NO_NAME_ALONE = METALS | frozenset("""barium bismuth carbon chromium cobalt copper gallium hydrogen indium iron isosorbide lanthanum
-    manganese nitrogen rubidium samarium selenium silver strontium sulfur technetium thallium titanium""".split())
+    manganese nitrogen rubidium samarium silver strontium sulfur technetium thallium titanium""".split())
 NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
 OTHER = "other"
 READING = 2  # what a stored item's attributes hold; one stored by an older reader is not shown, because it knows less
