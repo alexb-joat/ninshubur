@@ -511,25 +511,66 @@ class Target:
                     or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.boards or self.snapshots)
 
 
-def _name_re(names: list[str]) -> re.Pattern[str] | None:
-    usable = sorted({n.strip() for n in names if len(n.strip()) >= 3}, key=len, reverse=True)
-    if not usable:
-        return None
-    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in usable) + r")(?!\w)", re.I)
+_WORD = re.compile(r"\w+")
 
 
-def _like(conn: sqlite3.Connection, table: str, col: str, names: list[str]) -> list[dict]:
-    usable = sorted({n.strip() for n in names if len(n.strip()) >= 3})
-    if not usable:
-        return []
-    where = " OR ".join(f"{col} LIKE ? ESCAPE '\\'" for _ in usable)
-    args = ["%" + n.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for n in usable]
-    return rows(conn, f"SELECT id, {col} AS v FROM {table} WHERE {col} IS NOT NULL AND ({where})", args)  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+def _fold(text: str) -> str:
+    return text.casefold().replace("i\u0307", "i").replace("\u0131", "i")      # re.I reads a dotted I and a dotless i as i
 
 
-def _scrub(value: Any, rx: re.Pattern[str]) -> Any:
+class _Written:
+    """The names as written text shows them: whole words, in any case and with any whitespace between them, an accented letter
+    written as one character or as a letter and its accent. A text is searched only for the names whose first word is one of
+    its words, so thousands of people expiring together cost little more than one."""
+
+    def __init__(self, names: list[str]):
+        usable = {" ".join(n.split()) for n in names if len(n.strip()) >= 3}
+        self.by_word: dict[str | None, set[str]] = {}
+        for n in usable | {unicodedata.normalize(form, n) for n in usable for form in ("NFC", "NFD")}:
+            first = _WORD.search(_fold(n))
+            self.by_word.setdefault(first.group() if first else None, set()).add(n)
+        self._made: dict[frozenset, re.Pattern[str]] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self.by_word)
+
+    def _pattern(self, text: str) -> re.Pattern[str] | None:
+        words = frozenset(self.by_word.keys() & {*_WORD.findall(_fold(text)), None})
+        if not words:
+            return None
+        if words not in self._made:
+            names = sorted({n for w in words for n in self.by_word[w]}, key=lambda n: (-len(n), n))
+            self._made[words] = re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(re.escape, n.split())) for n in names) + r")(?!\w)", re.I)
+        return self._made[words]
+
+    def search(self, text: str) -> bool:
+        rx = self._pattern(text)
+        return rx is not None and rx.search(text) is not None
+
+    def remove(self, text: str) -> str:
+        rx = self._pattern(text)
+        return text if rx is None else rx.sub(REMOVED, text)
+
+
+def _values(conn: sqlite3.Connection, table: str, col: str) -> Iterator[tuple[int, str]]:
+    """(row id, value) of every row that has one. The names are looked for in Python, by ``_Written``: SQL's
+    LIKE ignores the case of A to Z only, sees a quotation mark in a JSON column as it is escaped there, and refuses more than
+    about 1,000 names at once."""
+    for r in conn.execute(f"SELECT id, {col} AS v FROM {table} WHERE {col} IS NOT NULL").fetchall():  # noqa: S608 — table and column are this module's constants
+        yield int(r["id"]), str(r["v"])
+
+
+def _mentions(value: Any, rx: _Written) -> bool:
+    if isinstance(value, dict):
+        return any(_mentions(v, rx) for v in value.values())
+    if isinstance(value, list):
+        return any(_mentions(v, rx) for v in value)
+    return isinstance(value, str) and rx.search(value)
+
+
+def _scrub(value: Any, rx: _Written) -> Any:
     if isinstance(value, str):
-        return rx.sub(REMOVED, value)
+        return rx.remove(value)
     if isinstance(value, list):
         return [_scrub(v, rx) for v in value]
     if isinstance(value, dict):
@@ -539,17 +580,18 @@ def _scrub(value: Any, rx: re.Pattern[str]) -> Any:
 
 def _named_texts(conn: sqlite3.Connection, names: list[str], skip_suggestions: set[int]) -> list[tuple[str, str, bool, int, str]]:
     """(table, column, is_json, row id, new value) for each written text that names one of ``names``."""
-    rx = _name_re(names)
-    if rx is None:
+    rx = _Written(names)
+    if not rx:
         return []
     out = []
     for table, col, is_json in _TEXTS:
-        for r in _like(conn, table, col, names):
-            if table == "suggestions" and r["id"] in skip_suggestions:
+        for rid, v in _values(conn, table, col):
+            if table == "suggestions" and rid in skip_suggestions:
                 continue
-            new = j(_scrub(uj(r["v"], []), rx)) if is_json else rx.sub(REMOVED, r["v"])
-            if new != r["v"]:
-                out.append((table, col, is_json, int(r["id"]), new))
+            old = uj(v, []) if is_json else v
+            new = _scrub(old, rx)
+            if new != old:      # compared as values: JSON written with other spacing is not a change
+                out.append((table, col, is_json, rid, j(new) if is_json else new))
     return out
 
 
@@ -677,9 +719,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         seen = pages.count_showing(home, t.wide)
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
     if etype == "person":
-        rx = _name_re(t.names)
-        if rx is not None:
-            t.crawled_mentions = sum(1 for table, col in _CRAWLED for r in _like(conn, table, col, t.names) if rx.search(r["v"]))
+        rx = _Written(t.names)
+        if rx:
+            t.crawled_mentions = sum(1 for table, col in _CRAWLED for _, v in _values(conn, table, col) if _mentions(uj(v, v), rx))
     return t
 
 
@@ -813,8 +855,8 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     (config, profiles, aliases) and the files under ``gold/`` (a gold sample among them). They are the operator's own:
     listed, not changed."""
     from .gold.pages import slug_re
-    rx, slug = _name_re(names), slug_re(list(names))
-    if rx is None:
+    rx, slug = _Written(names), slug_re(list(names))
+    if not rx:
         return []
     home = Path(home)
     out = []

@@ -1567,7 +1567,7 @@ name in the company's place loses the name and stays.
   "Radium Labs Inc" or "Radium Labs GmbH & Co. KG", and the other way round) and prints the
   forgotten names it lifted.
 - **Your notes and gold go by two lists.** The texts Ninshubur wrote for you lose the name as stored
-  and as typed only: `forget company "Radium Ltd"` leaves "the radium summit" in a note. Saved
+  and as typed only, in any case and spacing: `forget company "Radium Ltd"` leaves "the radium summit" in a note. Saved
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under

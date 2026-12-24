@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ninshubur import erase
 from ninshubur.companies import Resolver
 from ninshubur.db import one, rows
@@ -96,3 +98,63 @@ def test_cli_forget_company_counts_the_found_boards_and_the_list_no_longer_shows
     assert code == 0 and "nothing stored matches" not in out
     assert "1 found job board(s): greenhouse quillfeather" in out and "1 found job board(s) deleted" in out
     assert "quillfeather" not in cli("sources", "boards", "--all")[1].lower()
+
+
+# --- a name as people write it -------------------------------------------------------------------------
+def _person(conn, name, key, retention=None):
+    conn.execute("INSERT INTO entities(type, key, name, source, legal_basis, fetched_at, retention_until) VALUES ('person',?,?,'s','b',?,?)",
+                 (key, name, NOW, retention))
+
+
+def _texts(conn, sid):
+    s = one(conn, "SELECT steps FROM suggestions WHERE id=?", (sid,))
+    return json.loads(s["steps"])[0], one(conn, "SELECT reason FROM feedback WHERE suggestion_id=? ORDER BY id DESC", (sid,))["reason"]
+
+
+@pytest.mark.parametrize(("written", "typed"), [
+    ('Jane "JD" Roe', 'Jane "JD" Roe'),             # a quotation mark is stored as \\" in a JSON column
+    ("Мария Петрова", "мария петрова"),             # SQLite's LIKE ignores the case of A to Z only
+    ("élodie durand", "Élodie Durand"),
+    ("E\u0301lodie Durand", "Élodie Durand"),       # the accent as a character of its own
+    ("Jane\n  Roe", "Jane Roe"),
+    ("Back\\Slash Roe", "back\\slash roe"),
+])
+def test_forget_takes_a_name_out_of_the_written_texts_however_it_is_spelled(env, written, typed):
+    built = erase.find(env.conn, "person", "Nobody Atall").texts
+    sid = _note(env.conn, written)
+    _person(env.conn, written, "person:x")
+    t, done = _forget(env, "person", typed)
+    assert t.stored and done["texts"] == built + 2
+    assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")
+
+
+def test_forget_company_with_quotation_marks_leaves_no_text_that_names_it(env):
+    sid = _note(env.conn, 'ООО "Ромашка"')
+    _, done = _forget(env, "company", 'ооо "ромашка"')
+    assert done["texts"] == 2 and "омашка" not in " ".join(_texts(env.conn, sid))
+
+
+def test_a_text_that_does_not_name_it_is_neither_counted_nor_rewritten(env):
+    sid = _note(env.conn, "Ada Lovelace")       # _note stores its JSON with other spacing than Ninshubur writes
+    before = rows(env.conn, "SELECT * FROM suggestions")
+    t, done = _forget(env, "person", "Nobody Atall")
+    assert t.texts == 0 and not t.stored and done["texts"] == 0
+    assert rows(env.conn, "SELECT * FROM suggestions") == before and sid
+
+
+def test_the_count_of_crawled_mentions_sees_a_quoted_name_inside_json(env):
+    item = one(env.conn, "SELECT id FROM items WHERE kind='hiring' ORDER BY id")["id"]
+    env.conn.execute("UPDATE items SET attrs=? WHERE id=?", (json.dumps({"lead": 'Jane "JD" Roe', "n": [1, None]}), item))
+    env.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,'title','Ask JANE \"JD\" ROE','x')", (item, NOW))
+    assert erase.find(env.conn, "person", 'Jane "JD" Roe').crawled_mentions == 2
+
+
+# --- many people expiring together ---------------------------------------------------------------------
+def test_the_sweep_deletes_any_number_of_people_that_expire_together(env):
+    sid = _note(env.conn, "Person Number1099")
+    for i in range(1100):       # SQLite refuses an expression over 1,000 deep
+        _person(env.conn, f"Person Number{i}", f"person:n{i}", NOW - 1)
+    rep = erase.sweep(env.conn, env.policy, NOW, env.ingestor.policy_log)
+    assert rep["persons"] == 1100 and erase.last_sweep(env.conn)[0] == NOW
+    assert not {n for n in _names(env.conn, "person") if n.startswith("Person Number")}
+    assert _texts(env.conn, sid) == ("Ask [removed] for an intro", "wrote to [removed], no reply")

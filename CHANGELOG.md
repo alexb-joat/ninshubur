@@ -343,6 +343,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A forgotten company stays out of the snapshots Ninshubur keeps of each source. The next crawl after `ninshubur forget company` left its postings out of the tables you see and still wrote them, name included, into the newest snapshot, which is never swept. Run the same `forget` again to clear a snapshot written that way.
 - `ninshubur forget company` also deletes the job boards found in crawled text (`ninshubur sources boards`) that name the company or carry its name as their token, counts them in its preview, and keeps them out; it said "nothing stored matches" and left them. `ninshubur forget person` takes the name off a board that shows it in the company's place.
+- `ninshubur forget` takes a name out of your suggestions, notes and qualify answers however it is written there: with quotation marks in it (`ООО "Ромашка"`), with Cyrillic or accented letters in another case, with the accent as a character of its own, or over two lines. It said "nothing stored matches", or removed the record and left the name in the text.
+- The retention sweep deletes any number of people whose time is up together. Past about 1,000 it failed, deleted nobody, and stopped the daemon's work after it at every tick.
 
 ## 0.3.2 - 2026-12-19
 
