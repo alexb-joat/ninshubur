@@ -8,7 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- A recipe's field can be read from above the record: the heading over a list, or the page's own title (`from: above`). Each row gets the nearest one before it, read from the page every time; when that heading is gone, hidden or belongs to another section, the field stays empty in most page layouts, and [the recipe format](docs/design/recipes/SPEC.md) names the one where a list falls under the heading before it. Recipes without it read as before.
+- A recipe's field can be read from above the record: the heading over a list, or the page's own title (`from: above`). Each row gets the nearest one before it, read from the page every time. The field stays empty when the list's own heading is empty or marked hidden, or when the nearest heading sits in a `section` that ended before the list. On a page with no `section` around each list, a list that lost its heading can get the heading of the list before it; [the recipe format](docs/design/recipes/SPEC.md) lists such cases. Recipes without it read as before.
 
 - Try on a page, and `ninshubur order try`, list what the page gives for each type of structured data on it: each path an order can read, on how many of the page's records it is, up to three of its values, and the field type that reads all of the values seen. On the Orders page, Add makes a field of it, so a "read from" path is picked instead of guessed. A person's name and contact details are not listed, also on an object the page does not type as a person, and nothing from the page is stored, as before.
 

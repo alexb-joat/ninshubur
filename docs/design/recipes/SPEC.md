@@ -161,8 +161,8 @@ The path starts at the page's root, and of all the nodes it finds the field take
 starts**, in page order. So two tables under two headings each get their own heading, with no position to count. `take`, `after`,
 `before`, the length limits and the hidden-node rule are the same as inside a record, and the value is read anew from each page.
 
-The nearest node either belongs to the record or the field is empty; the reader never goes back to an earlier one. It does not
-belong, and the field is empty, when:
+The nearest visible node either belongs to the record or the field is empty; the reader never goes back to an earlier visible one.
+It does not belong, and the field is empty, when:
 
 - it is empty, or a cut's text is not in it;
 - it sits in a `section`, `article`, `aside` or `nav` that the record is not in;
@@ -181,18 +181,20 @@ the record is not above it; with `record: []` nothing is, and such a recipe read
 **A record still needs a value of its own.** A value from above, like the page's address, never makes a record by itself: a root
 that gives nothing from inside itself is no record, even when every required field is read from above.
 
-**What the reader cannot know.** On a page with no `section` around each list, a list whose heading was removed stands under the
-heading before it, for the reader as for a person. A cut on a word the heading must hold (`before: " airlines"`) narrows this. The
-same holds for a label that is no heading (a `div` or `p`): when the next list's own label is hidden or gone, only a `section`,
-`article`, `aside` or `nav` ends its reach. And a group's row that itself passes for a record is one: the rows after it keep the
-label before it, so `recipe check` is the place to see that the record path leaves such rows out.
+**What the reader cannot know.** On a page with no `section`, `article`, `aside` or `nav` around each list, a list whose heading
+is gone, or became a bold line or a lower heading, can get the heading before it. A cut on a word the heading must hold
+(`before: " airlines"`) helps only when the heading before it lacks that word. The same holds for a label that is no heading (a `div` or
+`p`): when the next list's own label is hidden or gone, only a `section`, `article`, `aside` or `nav` ends its reach. And a
+group's row that itself passes for a record is one: the rows after it keep the label before it, so `recipe check` is the place to
+see that the record path leaves such rows out.
 
 **Why one form.** A plain path from the page's root would read the saved pages of 24 Dec 2026 too, but it gives every record of the
 page the same value and finds a list's heading only by counting headings. "The nearest heading" alone cannot read a title or a
 `meta`. The nearest match of a path covers both.
 
 **Cost.** Each such path is followed once a page, not once a record, and the page is numbered once; both count toward the 200,000
-visits. When they run out, no field is read from above.
+visits. When they run out, the records not yet read are missing, the last one may lack fields, and a very large page may
+give no record; the answer's notes say that the limit was reached.
 
 ## 3. The reader, in its order of work
 

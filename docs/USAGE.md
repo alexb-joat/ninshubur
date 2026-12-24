@@ -767,7 +767,9 @@ when the page's structured data found nothing (rows G68 to G74 of [guardrails.md
 
 A list page often says a thing once for all its rows, in the heading over the list or in the page's title. A field with
 `from: above` reads it for each row, from the page being read: `kind: {from: above, path: [{tag: h2}]}` takes the nearest `h2`
-before the row, and stays empty when that heading is hidden, empty or belongs to another section.
+before the row. It stays empty when that `h2` is empty or marked hidden, or sits in a `section`, `article`, `aside` or `nav` that
+ended before the row. With no such box around each list, a list that lost its `h2` can get the one of the list before it, and
+nothing in the results marks it: compare the rows `recipe check` prints with the page.
 
 Check a recipe on a page you saved, then store it:
 
