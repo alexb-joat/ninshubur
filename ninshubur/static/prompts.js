@@ -276,10 +276,10 @@
   function undoFlow() {
     const dirty = changed().length > 0;
     X.ask({
-      title: 'Undo the last change?', path: '/api/qualify/undo', payload: {},
+      title: 'Undo the last change?', path: '/api/qualify/undo', payload: {}, confirm: (b) => ({ id: b.id }),
       confirmText: (b) => (b.id ? 'Undo change #' + b.id : 'Undo'),
-      extra: () => (dirty ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.') : null),
-      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[S.profile]; load(S.profile); } },
+      extra: (b) => (dirty && b.profile === S.profile ? h('p', null, st('warn', 'Your edit on this page'), ' is replaced by the question the file holds after the undo.') : null),
+      done: (res) => { if (res.ok && res.body.written) { delete S.drafts[res.body.profile]; load(S.profile); } },
     });
   }
 

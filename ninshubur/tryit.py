@@ -27,7 +27,7 @@ Routes (every POST keeps web.py's Host, Origin and token checks, and comes as pr
   block its edit started from as ``saved``: 409, with the block the file holds, when that is another one by now.
 * ``POST /api/qualify``: the same preview, then with ``confirm`` and ``expect`` (the file hash the preview showed) the write
   (``profilewrites.apply``).
-* ``POST /api/qualify/undo``: what undo would put back, then with ``confirm`` the undo.
+* ``POST /api/qualify/undo``: what undo would put back, then with ``confirm`` and ``id`` (the change the preview showed) the undo.
 * ``POST /api/tryit``: which companies and model a try would use; with ``confirm`` a one-time ticket, good for
   ``TICKET_S`` seconds, for ``GET /api/tryit/stream?ticket=T`` (token needed), which streams one JSON line per company
   (``application/x-ndjson``). Web.py's POST answers are single JSON documents, hence the ticket.
@@ -424,9 +424,12 @@ def qualify_route(site: Site, body: dict) -> tuple[int, dict]:
 
 
 def qualify_undo_route(site: Site, body: dict) -> tuple[int, dict]:
+    ident = body.get("id")
+    if (ident is not None or _confirmed(body)) and type(ident) is not int:
+        return _refuse("preview first: the undo needs the number of the change the preview showed", 422)
     try:
         with profilewrites.exclusive(site.home):
-            out = profilewrites.undo(home=site.home, write=_confirmed(body), now=site.now())
+            out = profilewrites.undo(home=site.home, write=_confirmed(body), now=site.now(), expect=ident)
     except profilewrites.Busy as busy:
         return _refuse(f"another change to profiles.yaml is being written (it holds {busy}); nothing was written. "
                        "Try again in a moment")
@@ -434,13 +437,14 @@ def qualify_undo_route(site: Site, body: dict) -> tuple[int, dict]:
         return _refuse("; ".join(r[:300] for r in out.refusals), 409, refusals=[r[:300] for r in out.refusals])
     if out.error:
         return _refuse(out.error[:300], 500)
+    what = f"change #{out.target}" + (f", the question of {out.profile}" if out.profile else "")
     if not _confirmed(body):
-        return 200, {"written": False, "id": out.target, "lines": ["Puts back the file exactly as it was before that change.",
+        return 200, {"written": False, "id": out.target, "profile": out.profile, "lines": ["Puts back the file exactly as it was before that change.",
                                                                    "Nothing is written yet."],
-                     **_write_answer(out, f"Undo change #{out.target}?")}
-    return 200, {"written": True, "id": out.record["id"] if out.record else None,
+                     **_write_answer(out, f"Undo {what}?")}
+    return 200, {"written": True, "id": out.record["id"] if out.record else None, "profile": out.profile,
                  "lines": [f"Change #{out.target} is undone; the file is back byte for byte.", f"Logged in {profilewrites.AUDIT}."],
-                 **_write_answer(out, f"Undid change #{out.target}")}
+                 **_write_answer(out, f"Undid {what}")}
 
 
 def tryit_route(site: Site, body: dict) -> tuple[int, dict]:

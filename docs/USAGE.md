@@ -1178,8 +1178,9 @@ The write replaces only that profile's `qualify:` lines. Every other byte of `pr
 profiles, an `icp:` block. When the block can't be found safely (YAML anchors, a flow-style `{...}` block, a duplicate key)
 it refuses instead of rewriting the file. Before the write, the old file is kept in `backups/profiles/`, and one line goes to
 `logs/profiles.jsonl` with the profile, the time and the file's hash before and after (never the question's text).
-`POST /api/qualify/undo` (preview, then `"confirm": true`) puts the previous file back byte for byte, and refuses when the file
-was edited by hand since.
+`POST /api/qualify/undo` (preview, then `"confirm": true` and `"id": <the change the preview returned>`) puts the previous file
+back byte for byte. It refuses when the file was edited by hand since, or when another change came after the one the preview
+showed. The dialog names the profile, because the last change can be to another one than you have open.
 
 A running daemon (`ninshubur run --daemon`) notices the changed file on its next tick, by its modification time and hash,
 and loads the profiles again: `profiles_reloaded` in `logs/policy.jsonl`. When the new file doesn't load, it keeps the

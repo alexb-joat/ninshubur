@@ -68,6 +68,31 @@ const scenarios = {
     await until('the answer', () => button(dialog(), /^Close/));
     return { dialog: text(dialog()), file: await questionOf('alpha') };
   },
+
+  async prompts_undo_after_another_change() {
+    await openPrompts();
+    await otherTab('beta', 'Second question of beta?');
+    await press(prompts, /^Undo last change/);
+    await until('the preview', () => button(dialog(), /^Undo change #1/));
+    const asked = text(dialog());
+    await otherTab('gamma', 'Second question of gamma?');
+    await press(dialog, /^Undo change #1/);
+    await until('the answer', () => button(dialog(), /^Close/));
+    return { asked, said: text(dialog()), beta: await questionOf('beta'), gamma: await questionOf('gamma') };
+  },
+
+  async prompts_undo_of_another_profile() {
+    await openPrompts();
+    await otherTab('beta', 'Second question of beta?');
+    box().type('My own question of alpha?');
+    await press(prompts, /^Undo last change/);
+    await until('the preview', () => button(dialog(), /^Undo change #1/));
+    const asked = text(dialog());
+    await press(dialog, /^Undo change #1/);
+    await until('the answer', () => button(dialog(), /^Close/));
+    await sleep(200);
+    return { asked, said: text(dialog()), beta: await questionOf('beta'), box: box().value };
+  },
 };
 
 (async () => {

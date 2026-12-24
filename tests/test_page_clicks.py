@@ -71,3 +71,16 @@ def test_a_question_saved_elsewhere_under_the_apply_dialog_stays(clicks):
     got = clicks("prompts_saved_elsewhere_under_the_dialog")
     assert "Not done" in got["dialog"] and "changed" in got["dialog"]
     assert got["file"] == "Second question of alpha?"
+
+
+def test_undo_refuses_when_another_change_came_after_the_one_shown(clicks):
+    got = clicks("prompts_undo_after_another_change")
+    assert got["asked"].startswith("Undo change #1, the question of beta?")
+    assert "Not done" in got["said"] and "change #1 is no longer the last one (#2 is)" in got["said"]
+    assert got["beta"] == "Second question of beta?" and got["gamma"] == "Second question of gamma?"
+
+
+def test_undo_of_another_profile_keeps_the_edit_on_the_page(clicks):
+    got = clicks("prompts_undo_of_another_profile")
+    assert "is replaced by" not in got["asked"] and got["said"].startswith("Undid change #1, the question of beta")
+    assert got["beta"] == "First question of beta?" and got["box"] == "My own question of alpha?"
