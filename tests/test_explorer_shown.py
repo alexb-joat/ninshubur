@@ -65,6 +65,84 @@ def test_the_labels_of_a_page_go_only_to_the_record_the_page_is_about(page):
     assert all("hull" not in r for r in read(page))
 
 
+BESIDE = FIELDS | {"condition": {"type": "str"}, "place": {"type": "str"}, "length": {"type": "str"}, "closing_date": {"type": "date"}}
+
+
+@pytest.mark.parametrize("part", [
+    '<h2>You may also like</h2><div><a href="/punt"><img src="p.jpg"></a><h3>Punt</h3><p>Price: £3</p><p>Condition: Broken</p></div>',
+    '<div><a href="/punt"><img src="p.jpg"></a><h3>Punt</h3><p>Price: £3</p><p>Location: York</p><a href="/punt">View</a></div>',
+    '<h2>Related</h2><ul><li><a href="/punt">Punt</a><br>Price: £3<br>Condition: Broken</li></ul>',
+    '<ul><li><a href="/punt">Punt</a><br>Price: £3<br>Condition: Broken</li></ul>',
+    '<div><p>Price: £3</p><p>Condition: Broken</p><a href="/punt">View</a></div>',        # the link comes after
+    "<h2>Delivery</h2><p>Cost: £12</p><p>Duration: 3 days</p>",
+    "<p><strong>Delivery</strong></p><p>Cost: £12</p><p>Duration: 3 days</p>", "<p>Delivery</p><p>Cost: £12</p>",
+    "<h3>Reviews</h3><p>Condition: arrived scratched</p><p>Location: Bristol</p>",
+    '<div class="product-reviews"><p>Condition: arrived scratched</p></div>',
+    "<h2>Our shop</h2><p>Closes: 5 pm</p>",
+    "<h2>Cookies</h2><table><tr><th>Name</th><td>_ga</td></tr><tr><th>Duration</th><td>2 years</td></tr><tr><th>Place</th><td>Third party</td></tr></table>",
+    "<h2>Reviews</h2><h3>Details</h3><p>Condition: Broken</p>",                          # facts of the other part
+])
+def test_values_of_another_thing_or_another_part_of_the_page_are_not_taken(part):
+    assert read(f"{OWN}<h1>Skiff</h1>{part}", fields=BESIDE) == [{"name": "Skiff", "url": BASE}]
+    assert read(f"{OWN}<p>Hull: oak</p><h1>Skiff</h1><p>Hull: larch</p>{part}", fields=BESIDE) == [{"name": "Skiff", "url": BASE, "hull": "larch"}]
+
+
+@pytest.mark.parametrize("heading", ["Details", "Key facts", "About the Skiff", "Skiff specifications"])
+def test_a_heading_for_facts_goes_on_about_the_page_s_thing(heading):
+    assert read(f"{OWN}<h1>Skiff</h1><h2>{heading}</h2><p>Hull: larch</p>")[0]["hull"] == "larch"
+
+
+# -- people ------------------------------------------------------------------------------------------------------------------
+PEOPLE = {"name": {"type": "str"}, "url": {"type": "url"}, "seller": {"type": "str"}, "owner": {"type": "str"}, "place": {"type": "str"},
+          "price": {"type": "money"}, "made_by": {"type": "str"}, "posted_by": {"type": "str"},
+          "condition": {"type": "str"}}
+
+
+@pytest.mark.parametrize("line", [
+    "Posted by: Jane Roe",
+    "Seller: Jane Roe", "Owner: Jane Roe", "Seller: jane.roe@mail.example", "Seller: Jane Roe, 0777 123456", "Owner: Jane Roe, 14 Mill Lane",
+    "Place: Ring Jane on 0777 123456", "Location: 14 Mill Lane, York YO1 7AA", "Location: Mill Lane, York", "Place: 3 Oak Close", "Place: York YO1 7AA",
+    "Place: Hauptstraße 5, Bonn", "Place: 12 rue du Port", "Price: email jane.roe@mail.example for price", "Price: ring +44 20 7946 0000",
+    "Place: jane at mail dot example",
+])
+def test_nothing_about_a_person_is_taken_from_a_label(line):
+    assert read(f"{OWN}<h1>Skiff</h1><p>{line}</p>", fields=PEOPLE) == [{"name": "Skiff", "url": BASE}]
+
+
+@pytest.mark.parametrize("offer", [{"seller": {"@type": "Person", "name": "Jane Roe"}}, {"seller": [{"@type": "Person", "name": "Jane Roe"}]}])
+def test_a_field_whose_path_meets_a_person_stays_empty(offer):
+    how = {**HOW, "structured": {"types": ["Product"], "map": {"name": "name", "url": "url", "made_by": "offers.seller.name"}}}
+    assert read(f'{ld("Skiff", url=BASE, offers=offer)}<h1>Skiff</h1><p>Made by: Jane Roe</p>', fields=PEOPLE, how=how) == [{"name": "Skiff", "url": BASE}]
+
+
+@pytest.mark.parametrize("value", ["York", "Larch, 3.5 m", "£1,250", "2027-01-15", "15/01/2027 - 20/01/2027", "1200 x 800 x 650 mm", "0.75 m", "St Ives",
+                                   "2 weeks"])
+def test_an_ordinary_value_is_not_taken_for_a_person_s(value):
+    assert not shown.reaches_a_person(value)
+
+
+@pytest.mark.parametrize("column", ["Telefon", "Cell", "Contact", "Téléphone", "Kontakt", "E-Mail", "Teléfono", "WhatsApp", "Телефон"])
+def test_a_table_of_people_is_not_read(column):
+    head = f"<tr><th>Name</th><th>Location</th><th>Condition</th><th>Price</th><th>{column}</th></tr>"
+    assert read(f"<table>{head}<tr><td>Jane Roe</td><td>York</td><td>member</td><td>£4</td><td>x</td></tr></table>", fields=PEOPLE) == []
+
+
+@pytest.mark.parametrize(("place", "other"), [("York", "0777 123456"), ("York", "jane@mail.example"), ("14 Mill Lane, York", "")])
+def test_a_row_or_a_block_that_shows_how_to_reach_someone_is_not_read(place, other):
+    fields = {n: PEOPLE[n] for n in ("name", "url", "place", "condition")}
+    head = "<tr><th>Name</th><th>Location</th><th>Condition</th><th>Nr</th></tr>"
+    row = f"<tr><td>Jane Roe</td><td>{place}</td><td>member</td><td>{other}</td></tr>"
+    got = read(f"<table>{head}{row}<tr><td>Skiff</td><td>Hull</td><td>good</td><td>7</td></tr></table>", fields=fields)
+    assert [r["name"] for r in got] == ["Skiff"]
+    card = f"<div><h3>Jane Roe</h3><p>Location: {place}</p><p>Condition: member</p><p>Nr: {other}</p></div>"
+    assert read(card * 2, fields=fields) == []
+
+
+@pytest.mark.parametrize("heading", ["<h2>Cookies</h2>", "<h2>Our team</h2>", "<h2>Delivery</h2>"])
+def test_a_table_under_a_heading_for_another_part_of_the_page_is_not_read(heading):
+    assert read(f"{heading}<table><tr><th>Name</th><th>Hull</th><th>Price</th></tr><tr><td>_ga</td><td>x</td><td>£4</td></tr></table>") == []
+
+
 # -- a page that lists things ------------------------------------------------------------------------------------------------
 HEAD = "<tr><th>Item</th><th>Hull</th><th>Asking price</th></tr>"
 
@@ -112,7 +190,8 @@ def test_an_order_with_recipes_on_or_without_a_name_reads_no_labels():
     ("application_deadline", "Closing date", True), ("place", "Where", True), ("number_of_rooms", "Rooms", True), ("licence", "License", True),
     ("styles", "Style", True), ("price", "Current price", True),
     ("application_deadline", "Application", False), ("start_date", "Date", False), ("price", "Shipping price", False), ("place", "Place of birth", False),
-    ("size", "Size guide", False), ("house_price", "House", False), ("hull", "", False), ("date_of_birth", "Date", False),
+    ("birth_place", "Location", False), ("delivery_cost", "Cost", False), ("rental_price", "Price", False), ("size", "Size guide", False),
+    ("house_price", "House", False), ("hull", "", False), ("date_of_birth", "Date", False),
 ])
 def test_a_label_is_a_field_s_when_it_has_its_words(field, label, same):
     assert shown.matches(field, label) is same
@@ -170,3 +249,17 @@ def test_a_huge_page_is_read_in_seconds(body):
     read(body)
     read(f"{OWN}<h1>Skiff</h1>{body}")
     assert time.monotonic() - t < 8
+
+
+@pytest.mark.parametrize("body", [
+    "".join(f"<p>L{i}: v</p>" for i in range(60_000)), "<table><tr>" + "".join(f"<th>L{i}</th>" for i in range(90_000)) + "</tr></table>",
+    "<table><tr><th>Name</th><th>F1</th></tr></table>" * 20_000, "<div>" * 5_000 + "".join(f"<p>L{i}: v</p>" for i in range(30_000)),
+    "<p>" + '<a href="/x">y</a>' * 60_000 + "</p>", "".join(f"<p><b>Details</b></p><p>L{i}: v</p>" for i in range(30_000)),
+])
+def test_many_different_labels_and_many_fields_cost_no_time_and_no_record(body):
+    fields = FIELDS | {f"f{i}": {"type": "str"} for i in range(24)}
+    t = time.process_time()
+    [got] = read(f"{OWN}<h1>Skiff</h1>{body}", fields=fields)
+    assert got["name"] == "Skiff" and time.process_time() - t < 5   # the sandbox stops a parser at 10 CPU seconds
+    read(body, fields=fields)
+    assert time.process_time() - t < 10

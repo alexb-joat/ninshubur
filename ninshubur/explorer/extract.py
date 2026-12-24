@@ -715,6 +715,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
     heading: str | None = None
+    people: set[str] = set()   # the fields whose path meets a Person: left empty, so the page's text does not fill them either
     out: list[tuple[dict, str, str]] = []   # each record, and for one without its ``url`` the page it is the main thing of, and its name
 
     def find(ref: str) -> dict | None:
@@ -738,6 +739,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             if heading is None:
                 heading = _heading(doc)
             page = _page_of(obj, base, heading)
+        people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
         entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
         if rec and entry not in out:
             out.append(entry)
@@ -766,10 +768,21 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
-        labelled = [n for n in _labelled(how, fields) if n not in rec]
+        labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
             rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how))))
     return recs
+
+
+def _person_at(obj: dict, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
+    """Whether a field's path meets a Person, at its end or on the way."""
+    cur = [obj]
+    for seg in segs:
+        told = [_told(x.get(seg), find) for x in cur]
+        cur = [x for v in told for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)][: MAPPED_CAPS["scan"]]
+        if any(_is_person(x) for x in cur):
+            return True
+    return False
 
 
 def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:

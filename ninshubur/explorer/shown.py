@@ -6,20 +6,27 @@ About half of web pages carry no structured data, and many that do give only a n
 page itself says what a value is. A label counts for a field only when it has the field's own words (``matches``); a few words that mean the
 same on any page (``where`` and ``place``) count as one. Nothing is guessed: a label with two different values on one page gives none.
 
-It runs inside the parser sandbox, on the parsed page, and every walk is bounded by a budget of nodes. Hidden parts, menus, side boxes and
-footers are not read, nor is a list that has a column or label for a person's contact details."""
+A label counts only where it surely speaks of the thing: on a page about one thing, what follows a heading such as "Delivery" or "You may
+also like", or a link to another page, is not read. An empty cell is better than another thing's value.
+
+Nobody's details are read: no label for a person (seller, owner, contact), no value with an e-mail address, a phone number or a street, and
+no row or block that shows one. It runs inside the parser sandbox, on the parsed page. The walks and the matching of labels to fields share
+one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator
 from datetime import date
+from functools import lru_cache
 
 from ..parse.htmltree import Doc, Node, in_page_order
+from ..redact import redact
 
-VISITS = 200_000       # nodes one page's labels may visit, all walks together
+VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
 MAX_VALUE = 500        # extract.MAPPED_CAPS["value"] (a test keeps the two equal)
 MAX_LABEL = 40
+MAX_COLUMNS = 100
 MAX_HEADINGS = 500     # a page with more headings of one level is not read as cards
 _WS = re.compile(r"\s+")
 _WORD = re.compile(r"[^\W_]+")
@@ -32,13 +39,42 @@ _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "t
 _LINES = frozenset({"li", "p", "div", "span", "dd", "td"})   # where a "Label: value" line may stand
 _STOP = frozenset({"a", "an", "the", "of", "or", "and", "in", "for", "to", "on", "by", "is"})
 _GENERAL = frozenset({"date", "number", "type", "time", "total", "name"})   # alone, such a label does not say which one it means
+_VAGUE = _GENERAL | {"application", "item", "asking", "current"}   # a label may leave these words of a field's name out, and no others
 _EXTRA = frozenset({"asking", "current", "date"})                           # "asking price" is the price, "closing date" the deadline
 _PHRASES = (("apply by", "deadline"), ("closing date", "deadline"), ("due date", "deadline"))
 _SAME = {w: g[0] for g in (("place", "location", "where", "town", "city", "venue"), ("price", "cost"), ("deadline", "closes"),
                            ("licence", "license"), ("length", "duration"), ("colour", "color")) for w in g}
 _NAMES = frozenset({"name", "title", "item"})
-_PEOPLE = frozenset({"email", "mail", "phone", "telephone", "tel", "mobile", "role"})
-_PERSONAL = _PEOPLE | {"contact"}   # no label like these is read for any field: an order's person fields are off
+# A list with a label like these is a list of people, or of things and whom to ask: it is not read.
+_REACH = re.compile(r"e?mail\w*|e?mejl|epost|courriel|correo|(tele)?phone\w*|t[eé]l[eé](f|ph)\w*|tel|tlf|tél|mob|mobile?|móvil|gsm|cell|cellphone|"
+                    r"handy|handynummer|fax|sms|whats\s?app|viber|telegram|[ck]onta[ck]t\w*|contatt\w*|role|surname|birthday|"
+                    r"телефон\w*|тел|почта|контакт\w*")
+# No field is filled from a label that names a person or an address: an order's person fields are off, and main takes nothing of a Person.
+_PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlord", "landlady", "agent", "person", "member", "author", "creator",
+                       "artist", "performer", "host", "organiser", "organizer", "employee", "advertiser",
+                       "instructor", "teacher", "tutor", "speaker", "founder", "guardian", "address", "street", "postcode", "zip"})
+_SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written) by\b", re.I)
+_DIALLED =re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
+_NUMERIC_DATE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}")
+_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b")
+_WAYS = "street|st|road|rd|lane|ln|avenue|ave|boulevard|blvd|terrace|crescent|mews"
+_WAYS_TOO = re.compile(r"\b\d{1,5}[a-z]?,? (?:[A-Z][\w'’.-]{0,30} ){1,3}(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)\b")
+_STREET = re.compile(rf"\b\d{{1,5}}[a-z]?,? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:{_WAYS})\b|\b(?:street|road|lane|avenue|boulevard) \d{{1,5}}\b"
+                     r"|\b[^\W\d_][\w'’-]{1,30} (?:street|road|lane|avenue|boulevard)\b"
+                     r"|\w{2,30}(?:straße|strasse|str\.|gasse|weg|platz|gatan|gata|vägen|gade|vej|straat|laan) ?\d{1,5}\b"
+                     r"|\b(?:rue|calle|via|ulica|ul\.|avenida|rua|viale|piazza|plaza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,5}\b"
+                     r"|\b\d{1,5},? (?:bis |ter )?(?:rue|avenue|boulevard|allée) ", re.I)
+_HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "summary", "legend", "caption"})
+_FACTS = frozenset({"detail", "specification", "spec", "fact", "information", "info", "about", "overview", "feature", "characteristic", "summary",
+                    "description", "glance"})
+_FACTS_TOO = frozenset({"key", "quick", "technical", "at", "this", "product", "item", "full", "main"})
+_SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "cookie", "related", "similar", "recommended", "recommendation", "payment",
+                       "you", "may", "might", "also", "like", "more", "other", "our", "your", "u", "us", "we", "team", "staff", "member", "people",
+                       "volunteer", "shop", "privacy", "newsletter", "contact", "seller", "customer", "testimonial", "opening", "hour", "policy",
+                       "option", "item", "product", "from", "this", "information", "detail", "about"})
+_SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
+                   "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
+_STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
 _MONTHS = {m[:n]: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
@@ -80,7 +116,8 @@ def _dated(recs: list[dict[str, str]], names: list[str]) -> None:
             r[name] = v
 
 
-def words(label: str) -> list[str]:
+@lru_cache(maxsize=4096)
+def words(label: str) -> tuple[str, ...]:
     """The words that say what a label means, in order: small letters, one form for words that mean the same, no filler words."""
     text = " ".join(_WORD.findall(label.casefold()))
     for phrase, word in _PHRASES:
@@ -90,15 +127,30 @@ def words(label: str) -> list[str]:
         if w not in _STOP:
             w = _SAME.get(w, w)
             out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
-    return out
+    return tuple(out)
+
+
+def _reaches(labels: tuple[str, ...]) -> bool:
+    return any(_REACH.fullmatch(w) for w in labels)
+
+
+def reaches_a_person(value: str) -> bool:
+    """Whether a value holds an e-mail address, a handle, a phone number or a street, by the store's own patterns (``redact``) and those a
+    person's address needs. Such a value is never cut: what is left of it would not be what the page says."""
+    if redact(value).counts.keys() & {"email", "handle", "phone"} or _POSTCODE.search(value) or _STREET.search(value) or _WAYS_TOO.search(value):
+        return True
+    return any(not _NUMERIC_DATE.search(m[0]) and 9 <= sum(c.isdigit() for c in m[0]) <= 15 for m in _DIALLED.finditer(value))
 
 
 def matches(field: str, label: str) -> bool:
     """Whether a label on a page names an order's field: the same words in any order; or fewer of them, when they have the field's main
-    word: ``Deadline`` for ``application_deadline``, ``Rooms`` or ``Number`` of ``number_of_rooms``, any of the words in ``fee_or_stipend``."""
+    word and leave out only a vague one: ``Deadline`` for ``application_deadline``, ``Rooms`` for ``number_of_rooms``, but not ``Cost`` for
+    ``delivery_cost``; or any of the words in ``fee_or_stipend``."""
     parts = field.casefold().split("_")
     f, said = words(field.replace("_", " ")), words(label)
-    if not f or not said or _PERSONAL & {*f, *said}:
+    if _SOLD_BY.search(label) or _SOLD_BY.search(field.replace("_", " ")):
+        return False
+    if not f or not said or _PERSONAL & {*f, *said} or _reaches((*f, *said)):
         return False
     if set(said) == set(f) or set(f) < set(said) and set(said) - set(f) <= _EXTRA:
         return True
@@ -106,6 +158,8 @@ def matches(field: str, label: str) -> bool:
         return False
     if "or" in parts:
         return True
+    if not set(f) - set(said) <= _VAGUE:
+        return False
     mains = [words(part.replace("_", " ")) for part in field.casefold().split("_of_")]
     return any(m and m[-1] in said for m in mains)
 
@@ -125,7 +179,7 @@ def _walk(root: Node, budget: list[int]) -> Iterator[Node]:
     while stack and budget[0] > 0:
         n = stack.pop()
         budget[0] -= 1
-        if n.tag in _ASIDE or _hides(n):
+        if n.tag in _ASIDE or _hides(n) or _SIDE & set(_WORD.findall(n.attrs.get("class", "").casefold())):
             continue
         yield n
         stack.extend(reversed(n.children))
@@ -196,44 +250,106 @@ def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
     return [(label.rstrip(" :?"), value, n) for label, value, n in out if 0 < len(label) <= MAX_LABEL + 2]
 
 
-def _taken(pairs: list[tuple[str, str]], names: list[str]) -> dict[str, str]:
-    """The value of each field whose label is there with one value only. The field's exact words go before fewer of them."""
+def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int]) -> dict[str, str]:
+    """The value of each field whose label is there with one value only. The field's exact words go before fewer of them.
+    Each different label is matched once; {} when the budget does not reach for all of them, as a second value may be among the rest."""
+    said: dict[str, set[str]] = {}
+    for label, v in pairs:
+        if v:
+            said.setdefault(label, set()).add(v)
+    budget[0] -= len(said) * len(names)
+    if budget[0] <= 0:
+        return {}
     out: dict[str, str] = {}
     for name in names:
-        exact = {v for label, v in pairs if v and _said_in_full(name, label)}
-        found = exact or {v for label, v in pairs if v and matches(name, label)}
+        fits = [label for label in said if matches(name, label)]
+        full = [label for label in fits if _said_in_full(name, label)]
+        found = set().union(*(said[label] for label in full or fits))
         if len(found) == 1:
             [out[name]] = found
     return out
 
 
 def _of_people(labels: list[str]) -> bool:
-    return any(_PEOPLE & {w for w in _WORD.findall(label.casefold())} for label in labels)
+    return any(_reaches(tuple(_WORD.findall(label.casefold()))) for label in labels)
+
+
+def _heads(n: Node) -> bool:
+    """Whether a node is a heading: by its tag, or a line that is bold as a whole."""
+    if n.tag in _HEADINGS:
+        return True
+    if n.tag not in ("p", "div") or len(n.children) != 1 or n.children[0].tag not in ("b", "strong"):
+        return False
+    return not any(isinstance(c, str) and c.strip() for c in in_page_order(n))
+
+
+def _section(text: str) -> bool:
+    """Whether a heading or a line only names a part of a page (``Delivery``, ``You may also like``), not a thing."""
+    said = words(text) if len(text) <= MAX_LABEL else []
+    return bool(said) and set(said) <= _SECTIONS
+
+
+def _of_facts(text: str, thing: set[str]) -> bool:
+    """Whether a heading goes on about the page's thing: ``Details``, ``Key facts``, ``About the Skiff``."""
+    said = set(words(text)) if len(text) <= MAX_VALUE else set()
+    return bool(said & _FACTS) and said <= _FACTS | _FACTS_TOO | thing
+
+
+def _leaves(n: Node) -> bool:
+    """Whether a node is a link to another page (not to a place on this one, a picture's file or an address to write to)."""
+    href = n.attrs.get("href", "").strip() if n.tag == "a" else ""
+    return bool(href) and not _STAYS.match(href)
+
+
+def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
+    """The nodes that surely speak of the thing a page is about: those after its ``h1``, up to the first heading that is not one for facts,
+    the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
+    start = next((i for i, n in enumerate(nodes) if n.tag == "h1"), None)
+    if start is None:
+        return []
+    h1 = nodes[start]
+    own = {id(h1)} | {id(a) for a in h1.ancestors()}
+    inside: set[int] = {id(h1)}   # the heading's own nodes
+    thing = set(words(text_of(h1, budget)))
+    linked: set[int] = set()
+    for n in nodes[start + 1:]:
+        if _leaves(n):
+            for a in (n, *n.ancestors()):
+                if id(a) in own or id(a) in linked:
+                    break
+                linked.add(id(a))
+    out = []
+    for n in nodes[start + 1:]:
+        if n.parent is not None and id(n.parent) in inside:
+            inside.add(id(n))
+            continue
+        if budget[0] <= 0 or _leaves(n):
+            break
+        if _heads(n):
+            text = text_of(n, budget)
+            if ":" not in text and not _of_facts(text, thing):
+                break
+        elif n.tag in _LINES and not n.children and _section(text_of(n, budget)):
+            break
+        if n.parent is not None and id(n.parent) in linked:
+            linked.add(id(n))
+        if id(n) not in linked:
+            out.append(n)
+    return out
 
 
 def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str]) -> dict[str, str]:
-    """The fields a page about one thing shows with their labels. Not read: what stands in a block with a linked heading of its own (another
-    thing the page mentions), and a label that is there more than twice (a list's)."""
-    nodes = list(_walk(doc.root, budget))
-    own: set[int] = set()
-    for h in (n for n in nodes if n.tag == "h1"):
-        own.update({id(h)} | {id(a) for a in h.ancestors()})
-    others: set[int] = set()
-    for h in (n for n in nodes if n.tag in ("h2", "h3", "h4", "h5", "h6")):
-        up = list(h.ancestors())
-        if any(a.tag == "a" for a in up) or any(c.tag == "a" and c.attrs.get("href") for c in _walk(h, budget)):
-            for a in up:
-                if id(a) in own or id(a) in others:
-                    break
-                others.add(id(a))
-    pairs = [(label, v) for label, v, n in _pairs(nodes, budget) if id(n) not in others and not any(id(a) in others for a in n.ancestors())]
-    if budget[0] <= 0:
-        return {}
+    """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
+    (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person is left out."""
+    pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)]
     times: dict[str, int] = {}
     for label, _ in pairs:
         key = " ".join(words(label))
         times[key] = times.get(key, 0) + 1
-    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names)
+    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget)
+    if budget[0] <= 0:
+        return {}
+    rec = {n: v for n, v in rec.items() if not reaches_a_person(v)}
     _dated([rec], dated)
     return rec
 
@@ -250,7 +366,8 @@ def _enough(rec: dict[str, str], names: list[str]) -> bool:
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
-    if len(head) < 2 or any(c.tag != "th" for c in head):
+    budget[0] -= len(head) * len(names)
+    if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
         return []
     labels = [text_of(c, budget) for c in head]
     if _of_people(labels):
@@ -273,7 +390,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[
             continue   # which column a cell belongs to is not sure
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
-        if name:
+        if name and not any(reaches_a_person(text_of(c, budget)) for c in cells):
             out.append((name, _href(list(_walk(cell, budget)), link), {f: v for f, i in at.items() if (v := text_of(cells[i], budget))}))
     return out
 
@@ -294,10 +411,13 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             card = card.parent
         if card is h or budget[0] <= 0 or len(out) >= MAX_ROWS:
             continue
-        pairs = [(label, v) for label, v, _ in _pairs(list(_walk(card, budget)), budget)]
+        inner = list(_walk(card, budget))
+        cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
+        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
-        rec = _taken(pairs, names)
-        if name and _enough(rec, names) and not _of_people([label for label, _ in pairs]):
+        rec = _taken(pairs, names, budget)
+        if (name and not _section(name) and _enough(rec, names) and not _of_people([label for label, _ in pairs])
+                and not any(reaches_a_person(v) for v in (name, *(v for _, v in pairs)))):
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
     return out if len(out) >= 2 else []
@@ -308,9 +428,11 @@ def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: 
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields."""
     nodes = list(_walk(doc.root, budget))
-    out = []
+    out, aside = [], False
     for t in nodes:
-        if t.tag == "table":
+        if _heads(t):
+            aside = _section(text_of(t, budget))
+        elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
             found = _table(_rows(t, budget), names, link, budget)
             _dated([rec for _, _, rec in found], dated)
             out += found

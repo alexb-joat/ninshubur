@@ -872,16 +872,21 @@ page's one heading is the record's name. When different records name one page as
 
 **Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
 list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
-from", and what the structured data gives always comes first. The label may have fewer words when the main one is there: `Deadline` fits
-`application_deadline`, and `Fee` fits `fee_or_stipend`. A few words count as one: `place`, `location`, `where`, `town`, `city` and
+from", and what the structured data gives always comes first. The label may leave out a vague word: `Deadline` fits
+`application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 
-- On a page about one thing, the labels fill what its structured data leaves out.
+- On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
+  first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
+  about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title`, or the block's heading) and at least half of the order's other fields.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
-  a table with an email or phone column, and any field for reaching a person.
+  and a table under a heading such as `Cookies` or `Our team`.
+- Nothing about a person: no field or label for a seller, an owner, an author or a contact, no value with an email address, a phone number or
+  a street, and no table or block that shows one. Where the structured data has a person for a field, the field stays empty. A name in a column
+  called `Name` is read as the name of a thing, so a plain list of people without contact details can still give rows.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`).
 
