@@ -912,6 +912,14 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
   page that says it only in a sentence ("she is in our Leeds yard") still gets the business's town, which can be wrong. A town in a footer is
   not read, because there a town and a person's name look the same.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `640 cm (outside)`, `12,5 kg`. Say the unit
+  in the field's name (`length_cm`, `weight_kg`, `age_months`, `miles`) or in a label you name (`Beam (cm)`): `6.4 m` then gives 640, and
+  `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
+  centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
+- Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` and `1,649 km` stay empty: they say more, or can be read in two ways. In an `int`
+  field a comma before three digits marks thousands (`91,450 miles`). A phone number, an order number or a year beside words fills no
+  size, and a field with a name for a price reads no remarks. The words it knows are from twelve languages; one it does not know, in a
+  remark that changes the number, can get through.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`).
 - A page may say `Rolling`, `Open all year` or `15 January` where the order asks for a `date`. The date stays empty, because it is none. To keep
@@ -986,7 +994,7 @@ stay together from the page to the file:
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
   would make two rows of one record.
-- The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+- The type `float` takes no currency, and Try says so when a price has a currency with it.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.

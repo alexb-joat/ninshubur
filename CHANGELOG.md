@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, `1,649 km`, a phone number or a year beside words fill nothing.
+
 - An order can name the label a site uses for a field: `labels: {fee_or_stipend: [Money], cats: ["OK with cats?"]}` under `how.structured`. It is matched whole, and for the name it says which table column holds the names. Labels for a person or a way to reach one are refused with the reason, and so is a block too large for the page reader. An order without it is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
 
 - An order can keep a page's words where a date is missing: with a `str` field `deadline_text` beside the date `deadline`, a page that says "Rolling" or "Open all year" fills the first and leaves the date empty. Only words about time are kept, never a name or a way to reach someone. An order without such a field is read as before. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The strict typed read of an order's mapped values (explorer/reach/orders.py::typed_fields): a page gives text, so an int, float or
 bool field is filled only from a string that reads cleanly; anything else is left out, never guessed. The hand-off reader (G57) still
-coerces nothing."""
+coerces nothing. A number with a unit or a remark has its own tests (test_order_value_numbers.py)."""
 from __future__ import annotations
 
 import json
@@ -51,7 +51,7 @@ def test_an_int_field_reads_whole_digits(text, value):
     assert got == value and type(got) is int
 
 
-@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "1,200", "+12", "012", " 12", "12 seats", "1e3", "twelve", "9007199254740993",
+@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "1,200", "+12", "012", " 12", "1e3", "twelve", "9007199254740993",
                                   "-9007199254740993"])
 def test_an_int_field_drops_what_is_not_whole_digits(text):
     assert "seats" not in one(seats=text, name="x")

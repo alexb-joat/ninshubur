@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""One value out of a text written for a reader: ``6 berths``, ``12,5 kg``, ``640 cm (outside)``.
+
+The strict reading of an order's fields (``reach/orders.py``) goes first and takes a value that stands alone. This is asked only for what
+it left out. It never picks: a text with two numbers, a separator with two readings, a unit that is not the field's or a word that changes
+what the value means gives nothing, with the reason. The words are short closed lists in the languages the labels are checked in (English,
+German, French, Spanish, Italian, Dutch, Swedish, Danish, Norwegian, Polish, Serbian, Russian), so a word in another language that changes
+a number can get through where a remark may stand."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from fractions import Fraction
+
+LONGEST = 64   # characters: a longer text says more than one value
+
+SEVERAL = "several numbers"
+TWO_WAYS = "a number that reads as thousands and as decimals"
+OTHER_UNIT = "a unit the field's name does not ask for"
+NOT_WHOLE = "it is no whole number, or none in the field's unit"
+
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _names(table: str) -> dict[str, str]:
+    """``key: name name ...`` a line, as each name with its key."""
+    out = {}
+    for line in table.strip().splitlines():
+        key, _, names = line.strip().partition(": ")
+        out |= {n.replace("_", " "): key for n in names.split()}
+    return out
+
+
+# -- words ---------------------------------------------------------------------------------------------------------------------------
+# Month names, in the form a day is written with too (5 марта, 5 marca). "Listopad" is left out: October in Croatian and November in Polish.
+MONTHS = {name: int(key) for name, key in _names("""
+    1: january jan januar jänner janvier janv enero ene gennaio gen januari stycznia styczeń januara января январь јануар јануара
+    2: february feb februar février fevrier févr fevr febrero febbraio februari lutego luty februara февраля февраль фебруар фебруара
+    3: march mar märz maerz mär mars marzo maart mrt marts marca marzec mart marta марта март
+    4: april apr avril avr abril abr aprile kwietnia kwiecień aprila апреля апрель април априла
+    5: may mai mayo maggio mag mei maj maja мая май мај маја
+    6: june jun juni juin junio giugno giu czerwca czerwiec juna июня июнь јун јуна
+    7: july jul juli juillet juil julio luglio lug lipca lipiec jula июля июль јул јула
+    8: august aug août aout agosto ago augustus augusti sierpnia sierpień avgust avgusta августа август
+    9: september sep sept septembre septiembre setiembre settembre set września wrzesień septembar septembra сентября сентябрь септембар септембра
+    10: october oct oktober okt octobre octubre ottobre ott października październik oktobar oktobra октября октябрь октобар октобра
+    11: november nov novembre noviembre novembar novembra ноября ноябрь новембар новембра
+    12: december dec dezember dez décembre décembre déc diciembre dic dicembre grudnia grudzień decembar decembra декабря декабрь децембар децембра
+""").items()}
+_AT_MOST = frozenset("up to at max maximum most maximal höchstens bis zu jusqu à hasta fino tot til do до".split())
+_AT_LEAST = frozenset("from min at minimum least mindestens ab à partir de desde da od od vanaf från fra от".split())
+# Any of these beside a number changes what it says, unless the field's own name has the word.
+_CHANGES = frozenset("""
+    not no never none without except minus less was were formerly previously originally instead cancelled sold
+    nicht kein keine keinen nie ohne statt früher ehemals pas non sans sauf sin menos antes senza meno prima niet geen zonder ikke inte ej uten uden utan
+    bez нет не без кроме раньше
+    over under above below least most more minimum maximum min max than up from until till to and or plus of
+    mindestens höchstens maximal minimal über unter mehr weniger als ab bis und oder von plus moins jusqu ou et partir más mas hasta o y e u più fino ed
+    meer minder tot vanaf of en mer mindre än enn end eller och og från fra til od do lub i oraz ili od до от или и более менее больше меньше свыше
+    about approx approximately around roughly nearly almost maybe circa ca c etwa ungefähr rund fast vielleicht environ aproximadamente unos casi quasi
+    presque cirka ongeveer oko otprilike około около примерно приблизительно почти
+    per pro each every je jede jeder par chaque por cada ogni voor elk na po za на за каждый
+    half halb halbe demi demie media medio mezzo mezza halv pół pola пол половина
+    hundred thousand million billion dozen k m mio mrd tsd hundert tausend millionen dutzend cent cents mille millions douzaine cien mil millones
+    docena cento mila milioni dozzina duizend miljoen tusen tusind tysiąc tysięcy hiljada тыс тысяч млн хиљада
+    two three four five six seven eight nine ten eleven twelve twenty zwei drei vier fünf sechs sieben acht neun zehn elf zwölf
+    deux trois quatre cinq sept huit neuf dix onze douze dos tres cuatro cinco seis siete ocho nueve diez due tre quattro cinque sei sette otto nove dieci
+    twee drie zes zeven negen tien två fyra fem sex sju åtta nio tio fire seks syv otte ni ti dwa trzy cztery pięć sześć siedem osiem dziewięć dziesięć
+    dva tri četiri pet šest sedam osam devet deset два две три четыре пять шесть семь восемь девять десять
+    am pm uhr noon midnight clock heures klokken
+    order ref reference tel telephone telefon téléphone teléfono phone
+    call mobile fax whatsapp code sku id nr num number nummer numéro número numero тел телефон номер
+    euro euros eur dollar dollars usd gbp chf franc francs franken kr kronor kroner złoty złotych zł zl pln dinar dinara din rsd руб рублей рубля динара
+""".split())
+# A field for money has the type for it, which keeps the currency; beside a plain number a remark says more than this list knows.
+_PRICES = frozenset("price cost fee rent deposit pay pays salary wage stipend charge fare amount budget donation preis miete prix loyer precio prezzo "
+                    "costo prijs huur pris cena cijena".split())
+_YEARS = frozenset("year built vintage founded established jahr baujahr annee anno".split())
+_A_YEAR = re.compile(r"(?:1[5-9]|20)[0-9]{2}")
+
+# -- units ---------------------------------------------------------------------------------------------------------------------------
+# Unit: its kind and how many of the kind's first unit it is. Kinds with one unit are never converted: which horsepower, gallon, ton or
+# gigabyte is meant differs from country to country.
+_UNIT = {"mm": ("length", "1/1000"), "cm": ("length", "1/100"), "dm": ("length", "1/10"), "m": ("length", "1"), "km": ("length", "1000"),
+         "in": ("length", "0.0254"), "ft": ("length", "0.3048"), "yd": ("length", "0.9144"), "mi": ("length", "1609.344"),
+         "mg": ("mass", "1/1000000"), "g": ("mass", "1/1000"), "kg": ("mass", "1"), "t": ("mass", "1000"), "lb": ("mass", "0.45359237"),
+         "oz": ("mass", "0.028349523125"), "ton": ("ton", "1"),
+         "mm2": ("area", "1/1000000"), "cm2": ("area", "1/10000"), "m2": ("area", "1"), "km2": ("area", "1000000"), "ha": ("area", "10000"),
+         "ft2": ("area", "0.09290304"), "acre": ("area", "4046.8564224"),
+         "ml": ("volume", "1/1000"), "cl": ("volume", "1/100"), "dl": ("volume", "1/10"), "l": ("volume", "1"), "m3": ("volume", "1000"),
+         "gal": ("gallon", "1"),
+         "sec": ("time", "1"), "min": ("time", "60"), "h": ("time", "3600"), "day": ("time", "86400"), "week": ("time", "604800"),
+         "month": ("months", "1"), "year": ("months", "12"),
+         "kmh": ("speed", "1"), "mph": ("speed", "1.609344"), "ms": ("speed", "3.6"), "knot": ("speed", "1.852"),
+         "w": ("power", "1"), "kw": ("power", "1000"), "mw": ("power", "1000000"), "hp": ("horsepower", "1"), "ps": ("metric horsepower", "1"),
+         "v": ("voltage", "1"), "kv": ("voltage", "1000"), "mah": ("charge", "1/1000"), "ah": ("charge", "1"), "wh": ("energy", "1"), "kwh": ("energy", "1000"),
+         "hz": ("frequency", "1"), "khz": ("frequency", "1000"), "mhz": ("frequency", "1000000"), "ghz": ("frequency", "1000000000"),
+         "kb": ("kb", "1"), "mb": ("mb", "1"), "gb": ("gb", "1"), "tb": ("tb", "1"), "kcal": ("kcal", "1"), "percent": ("percent", "1"),
+         "c": ("celsius", "1"), "f": ("fahrenheit", "1")}
+_UNITS = {unit: (kind, Fraction(size)) for unit, (kind, size) in _UNIT.items()}
+# How pages write each unit. An underscore is a space.
+_WRITTEN = _names("""
+    mm: mm millimetre millimetres millimeter millimeters мм
+    cm: cm centimetre centimetres centimeter centimeters centimètre centimètres centímetro centímetros centimetro centimetri zentimeter см
+    dm: dm дм
+    m: m metre metres meter meters mètre mètres metro metros metri metrów м метр метра метров
+    km: km kms kilometre kilometres kilometer kilometers kilomètre kilomètres kilómetro kilómetros chilometro chilometri kilometrów км
+    in: in inch inches " ″ ” '' ′′ zoll pouce pouces pulgada pulgadas pollice pollici tum дюйм дюйма дюймов
+    ft: ft foot feet ' ′ ’ fuß pied pieds фут фута футов
+    yd: yd yds yard yards
+    mi: mi mile miles meile meilen milla millas miglia
+    mg: mg мг
+    g: g gr gram grams gramm gramme grammes gramo gramos grammi г
+    kg: kg kgs kilo kilos kilogram kilograms kilogramm kilogramme kilogrammes kilogramo kilogramos chilogrammi кг
+    t: t tonne tonnes tonnen т
+    ton: ton tons
+    lb: lb lbs pound pounds
+    oz: oz ounce ounces
+    mm2: mm² mm2
+    cm2: cm² cm2 sq_cm
+    m2: m² m2 sqm sq_m sq._m qm square_metres square_meters square_metre square_meter quadratmeter mètres_carrés metros_cuadrados kvm м² м2 кв._м
+    km2: km² km2 sq_km км²
+    ha: ha hectare hectares hektar hectárea hectáreas ettari hektarów га
+    ft2: ft² ft2 sqft sq_ft sq._ft. sq._ft square_feet square_foot
+    acre: acre acres
+    ml: ml millilitre millilitres milliliter milliliters мл
+    cl: cl
+    dl: dl
+    l: l L litre litres liter liters litro litros litri litrów л литр литра литров
+    m3: m³ m3 cubic_metres cubic_meters kubikmeter м³
+    gal: gal gallon gallons
+    sec: s sec secs second seconds sekunde sekunden seconde secondes segundos secondi сек
+    min: min mins minute minutes minuten minuto minutos minuti minuter minutter minut minuta мин минут минуты
+    h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer godzin godziny sati ч час часа часов
+    day: day days tag tage tagen jour jours día días dia dias giorno giorni dag dagen dagar dage dni dana дней дня
+    week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger tygodni nedelja недель недели
+    month: month months monat monate monaten mois mes meses mese mesi maand maanden månader måneder miesiąc miesiące miesięcy meseci месяц месяца месяцев
+    year: year years yr yrs jahr jahre jahren an ans année années año años jaar jaren år lat lata godina лет год года
+    kmh: km/h kmh kph км/ч
+    mph: mph
+    ms: m/s
+    knot: kn kt kts knot knots
+    w: W watt watts
+    kw: kw kilowatt kilowatts
+    mw: MW
+    hp: hp bhp horsepower
+    ps: ps cv pk
+    v: V volt volts
+    kv: kv
+    mah: mah
+    ah: ah
+    wh: wh
+    kwh: kwh
+    hz: hz
+    khz: khz
+    mhz: mhz
+    ghz: ghz
+    kb: kb
+    mb: mb
+    gb: gb go
+    tb: tb
+    kcal: kcal ккал
+    percent: % percent per_cent prozent pour_cent por_ciento per_cento procent процентов
+    c: °c ° °_c ℃ celsius
+    f: °f °_f ℉ fahrenheit
+""")
+_LONGEST_FIRST = "|".join(re.escape(n) for n in sorted(_WRITTEN, key=len, reverse=True))
+# "3 in stock": the short word for inches is one only where nothing or a word for a measure follows.
+_AFTER = re.compile(rf"\s?-?\(?({_LONGEST_FIRST})(?![\w²³/])\)?\.?", re.IGNORECASE)
+_IN_STOCK = re.compile(r"\s+(?!wide|high|tall|long|deep|thick|across|diameter|\()\w", re.IGNORECASE)
+# A field's name says its unit with one of these words (width_cm, age_months, miles). The singular of a time does not: a "day" is a date.
+_ASKED = {**{n: u for n, u in _WRITTEN.items() if n.isascii() and n.isalnum() and len(n) > 1 and n not in {
+    "in", "min", "an", "go", "gr", "ton", "tons", "gal", "kn", "kt", "pk", "cv", "ora", "ore", "lat", "tum", "mes", "std", "sec", "kilo", "metro", "meter",
+    "foot", "pied", "second",
+    "minute", "hour", "stunde", "heure", "hora", "day", "tag", "jour", "dia", "dag", "week", "woche", "semaine", "semana", "month", "monat",
+    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "uur", "dni", "pound", "mile", "inch", "acre", "yard", "volt", "watt"}},
+    "inch": "in", "mois": "month"}
+_LAST_ONLY = {"m": "m", "g": "g", "l": "l", "h": "h", "t": "t", "min": "min", "sec": "sec", "w": "w", "v": "v"}   # width_m, but not m_type or min_age
+_MEASURED = {word: frozenset(kinds.split()) for kinds, line in {
+    "length": "width wide height tall depth deep thickness diameter distance span range mileage elevation altitude draught draft beam wingspan bore reach "
+              "breite hoehe tiefe dicke largeur hauteur profondeur ancho altura largo larghezza altezza breedte hoogte diepte bredd hojd dybde bredde "
+              "szerokosc wysokosc sirina visina duzina",
+    "length time": "length long laenge longueur longitud lunghezza lengte langd laengde dlugosc",
+    "mass": "weight weighs mass load payload gewicht poids peso vikt vaegt vekt waga tezina",
+    "area": "area surface acreage floor_area flaeche superficie oppervlakte povrsina",
+    "length area volume mb gb tb": "size groesse taille storlek",
+    "volume gallon mass energy charge": "capacity volume tank displacement",
+    "time months": "duration runtime playtime warranty dauer duree duracion durata age alter edad eta",
+    "celsius fahrenheit": "temperature temp", "speed": "speed", "power horsepower": "power", "voltage": "voltage",
+    "energy charge": "battery", "frequency": "frequency", "kb mb gb tb": "memory storage ram", "percent": "share humidity alcohol abv discount",
+}.items() for word in line.split()}
+_HORSES = {"metric horsepower": "horsepower"}
+_CONTRADICTS = ""   # what ``asked`` gives for a name that asks for a unit this module does not convert to (kg_per_m2)
+
+
+def asked(field: str, labels: tuple[str, ...] = ()) -> str | None:
+    """The unit a field is to be in: the one its name says (``width_cm``), else the one the order's own labels for it say in brackets
+    (``Width (cm)``). None when neither does; "" when the name asks for a unit made of two (``price_per_kg``) or names two."""
+    name = field.casefold().replace("sq_ft", "ft2").replace("sq_m", "m2").replace("km_h", "kmh")
+    parts = name.split("_")
+    if {"per", "pro", "par", "por"} & set(parts):
+        return _CONTRADICTS
+    found = {_ASKED[p] for p in parts if p in _ASKED}
+    if len(parts) > 1 and parts[-1] in _LAST_ONLY:
+        found.add(_LAST_ONLY[parts[-1]])
+    if len(parts) > 1 and parts[-1] == "in" and "length" in _MEASURED.get(parts[-2], ()):
+        found.add("in")
+    if len(parts) > 1 and parts[-1] in "cf" and parts[-2].startswith("temp"):
+        found.add(parts[-1])
+    if not found:
+        said = [m[1].strip() for label in labels if (m := re.search(r"[(\[]([^)\]]*)[)\]]\s*$", label))]
+        found = {u for s in said if (u := _WRITTEN.get(s) or _WRITTEN.get(s.casefold()))}
+    return None if not found else found.pop() if len(found) == 1 else _CONTRADICTS
+
+
+def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
+    if have == want:
+        return n
+    if (have, want) == ("f", "c"):
+        return (n - 32) * 5 / 9
+    if (have, want) == ("c", "f"):
+        return n * 9 / 5 + 32
+    (kind, size), (other, unit) = _UNITS[have], _UNITS[want]
+    return n * size / unit if kind == other else None
+
+
+# -- numbers -------------------------------------------------------------------------------------------------------------------------
+_NUMBER = re.compile(r"[0-9](?:[0-9.,'’ ]*[0-9])?")
+_WHOLE = re.compile(r"0|[1-9][0-9]*")
+_GROUPED = re.compile(r"[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\1[0-9]{3})*")
+_DECIMAL = re.compile(r"(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\2[0-9]{3})*)([.,])([0-9]{1,9})")
+
+
+def _spelt(text: str, kind: str, unit: bool) -> tuple[Fraction | None, bool, str]:
+    """The one number ``text`` is, whether it is written whole, and why it is none. A mark before exactly three digits has two readings
+    (``1,649`` is a thousand and more in one country, one and more in the next), so it is no number. In an ``int`` field a comma marks
+    thousands there, as such a field holds no decimals. A space parts thousands only with a unit after them, as it also parts two numbers."""
+    if _WHOLE.fullmatch(text):
+        return Fraction(text), True, ""
+    if m := _GROUPED.fullmatch(text):
+        marks = sum(not c.isdigit() for c in text)
+        if m[1] == " " and not unit:
+            return None, True, SEVERAL
+        if m[1] in ".," and marks == 1 and not (m[1] == "," and kind == "int"):
+            return None, True, TWO_WAYS
+        return Fraction(re.sub(r"\D", "", text)), True, ""
+    if (m := _DECIMAL.fullmatch(text)) and m[2] != m[3]:
+        if len(m[4]) == 3 and m[1] != "0" and not m[2]:
+            return None, False, TWO_WAYS
+        return Fraction(f"{re.sub(r'[^0-9]', '', m[1])}.{m[4]}"), False, ""
+    return None, False, SEVERAL if re.search(r"[.,'’]? ", text) else "not one number"
+
+
+def _words(text: str) -> list[str]:
+    return _WORD.findall(text.casefold())
+
+
+def _plain(n: Fraction) -> float:
+    """A converted number: exact when it ends within six decimals, else to six digits (100 km are 62.1371 miles)."""
+    return float(n) if (n * 10 ** 6).denominator == 1 else float(f"{float(n):.6g}")
+
+
+def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
+    """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
+    word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
+    s = " ".join(text.split()).replace("−", "-")
+    own = field.casefold().split("_")
+    if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
+        return None, ""
+    lead, rest = s[:m.start()], s[m.end():]
+    minus = lead == "-"
+    grown = set(own) | (_AT_MOST if {"max", "maximum", "most", "limit"} & set(own) else set())
+    grown |= _AT_LEAST if {"min", "minimum", "least"} & set(own) else set()
+    if not minus and (re.search(r"[^\s.:(\w'’]|[\w.]$", lead) or any(w not in grown for w in _words(lead))):
+        return None, ""
+
+    unit, after = None, rest
+    if u := _AFTER.match(rest):
+        name = u[1] if u[1] in _WRITTEN else u[1].casefold()
+        if name not in _WRITTEN or name == "in" and _IN_STOCK.match(rest[u.end():]):
+            name = ""
+        unit, after = _WRITTEN.get(name), rest[u.end():] if name else rest
+    if any(c.isnumeric() for c in lead + after):
+        return None, SEVERAL if any(c.isdigit() for c in after) else ""
+    if re.match(r"[^\W\d_]", after) or re.match(r"\.\s*\w|-[^\W\d_]{0,2}(?![^\W\d_])|\s*[-–—]\s*$", after) or re.search(r"[/+*×%@#&=<>°?~≈]|://|www\.", after):
+        return None, ""
+    if any(unicodedata.category(c) == "Sc" for c in s):
+        return None, ""
+    if (set(_words(after)) & _CHANGES | set(_words(after)) & MONTHS.keys()) - grown:
+        return None, ""
+
+    n, whole, why = _spelt(m[0], kind, unit is not None)
+    if n is None:
+        return None, why
+    want = asked(field, labels)
+    if _YEARS & set(own):
+        ok = unit is None and _A_YEAR.fullmatch(m[0]) and not minus
+        return (int(n), "") if ok and want is None else (None, "")
+    if unit is None:
+        digits = len(m[0])
+        if want == _CONTRADICTS or want and re.match(r"\s?-?\w", after):
+            return None, OTHER_UNIT
+        if m[0].isdigit() and (digits > 6 or after and _A_YEAR.fullmatch(m[0])):   # a phone or an order number, a year
+            return None, ""
+    elif want is None:
+        kinds = frozenset().union(*(_MEASURED.get(p, frozenset()) for p in own))
+        of = _HORSES.get(_UNITS[unit][0], _UNITS[unit][0])
+        if of not in kinds or of in ("time", "months") and not (unit == "year" and "age" in own):   # "2 weeks" as 2 says nothing
+            return None, OTHER_UNIT
+    elif want == _CONTRADICTS or (n := _converted(-n if minus else n, unit, want)) is None:
+        return None, OTHER_UNIT
+    else:
+        minus = False
+    n = -n if minus else n
+    if kind == "int":
+        if n.denominator != 1 or not whole and (unit == want or want is None):
+            return None, NOT_WHOLE
+        return (int(n), "") if abs(n) <= 2 ** 53 else (None, "")
+    return (_plain(n), "") if abs(n) <= 10 ** 18 else (None, "")
