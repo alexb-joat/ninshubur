@@ -171,7 +171,12 @@
   }
 
   function add(ev) {
-    if (ev.step === 'idle') { S.idle = ev; return 'idle'; }
+    if (ev.step === 'idle') {
+      S.idle = ev;
+      // the crawler is gone, or sends nothing any more: the end of a fetch it had started will not come. A look runs without it.
+      if (ev.reason === 'daemon not running' || ev.reason === 'no viewer socket') for (const f of S.fetches) if (!f.look) f.closed = true;
+      return 'idle';
+    }
     if (ev.step === 'hello') return 'idle';
     if (ev.step === 'suggestion' && !ev.source) { S.tick = ev; return 'tick'; }
     const f = fetchFor(ev);

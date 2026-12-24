@@ -73,6 +73,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - When the connection drops after you confirmed something on the page (Stop, Apply, Accept, Undo, Look now), the page no longer says "nothing was written": the server may have done it. It says that no answer came and that it is not known, and reads its state again. A preview still says that nothing was written.
 - A setting that another tab or the command line set to the very value you typed no longer stays counted as "1 setting change waiting" on the map.
 - Look now fetches the source its question names. Choosing a second source while the first preview was still on its way could show "Look at A now?" and fetch B.
+- The Crawler screen no longer says `live` for as long as it is open when the crawler goes away in the middle of a fetch. The fetch counts as over, and the chip says the crawler is not running.
 
 ## 0.3.2 - 2026-12-19
 
