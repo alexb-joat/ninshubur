@@ -346,7 +346,8 @@ and `company_aliases` (the decisions above) for anyone reading the database dire
 
 Hiring suggestions follow the same keys: one per company and profile, covering every posting of
 the last 30 days (`<Name> is hiring: <n> roles (<most relevant title>)`, the five newest postings as
-evidence, the total in the reasons). A new posting updates that suggestion instead of adding one.
+evidence, the total in the reasons). A posting without a date counts from the day Ninshubur first saw it, and the
+suggestion then says "first seen", not "posted". A new posting updates that suggestion instead of adding one.
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
 when you decided; then a new suggestion starts.
 

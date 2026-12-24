@@ -553,7 +553,7 @@ def add_conference(conn, uid="meetup", days=-10.0):
     return item_id
 
 
-def add_request(conn, uid="ask"):  # no date of its own, so it qualifies every week
+def add_request(conn, uid="ask"):  # no date of its own, so it qualifies for 7 days from the day it was first seen
     return add_event(conn, uid, "Looking for outbound help", dates={}, kind="service_request")
 
 
@@ -592,7 +592,8 @@ def test_one_event_gives_one_suggestion_for_all_its_weeks(home, kind, decision):
     build_for_weeks(env, sug, 5)
     after, = of_kind(env.conn, kind)
     assert after["id"] == first["id"] and after["fingerprint"] == first["fingerprint"]
-    assert after["status"] == {"accept": "accepted", "dismiss": "dismissed", None: first["status"]}[decision]
+    left = "expired" if kind == "service_request_lead" else first["status"]  # five weeks are too old for a request
+    assert after["status"] == {"accept": "accepted", "dismiss": "dismissed", None: left}[decision]
 
 
 @pytest.mark.parametrize("kind", ONE_TIME)
@@ -693,7 +694,7 @@ def test_stored_weekly_copies_of_an_undecided_event_leave_one(home, kind):
     ONE_TIME[kind](env.conn)
     sug.build_all()
     weekly_copies(env.conn, "new", "held", "new", kind=kind)
-    build_for_weeks(env, sug, 2)
+    build_for_weeks(env, sug, 1 if kind == "service_request_lead" else 2)  # a request is too old after 7 days
     got = [r["status"] for r in of_kind(env.conn, kind)]
     assert got[:3] == ["expired"] * 3 and got[3] in ("new", "held") and len(got) == 4
 
@@ -949,3 +950,84 @@ def test_two_first_builds_at_once_store_each_suggestion_once(home, monkeypatch):
     built, = [s for s in sug.build_all() if s.kind == "cfp_submit"]
     row, = of_kind(env.conn, "cfp_submit")
     assert not todo and row["status"] == "new" and built.id == row["id"]
+
+
+def undated_job(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    item = add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=None, first_seen=NOW - 5 * DAY)
+    return env, sug, item
+
+
+def test_a_job_without_a_date_counts_from_the_day_it_was_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug, _ = undated_job(home)
+    seen = _d(NOW - 5 * DAY)
+    for _ in range(3):  # the same day on every later build
+        s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+        assert f"first seen {seen} in unknown location" in s.reasons and "posted" not in " ".join(s.reasons)
+        assert s.evidence[0]["values"]["first_seen"] == seen and "posted" not in s.evidence[0]["values"]
+        assert s.deadline == s.expires_at == NOW + 25 * DAY
+        env.clock.advance(8 * DAY)
+    env.clock.advance(2 * DAY)  # 31 days after it was first seen
+    assert [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"] == [] and live_hiring(env.conn) == []
+
+
+def test_the_newest_of_several_jobs_says_whether_its_day_is_posted_or_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    from tests.test_companies import add_item
+    env, sug, _ = undated_job(home)
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - 9 * DAY)
+    s, = sug.build_hiring_signal_outreach(sug.profiles["agency-eu"])
+    assert f"newest first seen {_d(NOW - 5 * DAY)}" in s.reasons[1]
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - DAY)
+    s, = sug.build_hiring_signal_outreach(sug.profiles["agency-eu"])
+    assert f"newest posted {_d(NOW - DAY)}" in s.reasons[1]
+
+
+@pytest.mark.parametrize("decision", ["accept", "dismiss"])
+def test_a_decided_job_without_a_date_keeps_its_decision_and_its_due_date(home, decision):
+    """As an earlier version left it: decided with a due date counted from the day of that build."""
+    env, sug, _ = undated_job(home)
+    s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+    due = NOW + 30 * DAY
+    env.conn.execute("UPDATE suggestions SET deadline=?, expires_at=?, reasons=? WHERE id=?", (due, due, '["posted today"]', s.id))
+    getattr(Feedback(env.conn, [], now=env.clock.now), decision)(s.id)
+    for days in (1, 20, 20):  # the last one is past the 30 days
+        env.clock.advance(days * DAY)
+        sug.build_all()
+        row, = rows(env.conn, "SELECT * FROM suggestions WHERE kind='hiring_signal_outreach'")
+        assert row["status"] == {"accept": "accepted", "dismiss": "dismissed"}[decision]
+        assert row["deadline"] == due and row["reasons"] == '["posted today"]'
+
+
+def test_an_open_row_of_an_earlier_version_ends_when_its_undated_job_is_too_old(home):
+    env, sug, item = undated_job(home)
+    s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+    env.conn.execute("UPDATE items SET first_seen_at=? WHERE id=?", (NOW - 60 * DAY, item))
+    env.conn.execute("UPDATE suggestions SET expires_at=? WHERE id=?", (NOW + 30 * DAY, s.id))
+    sug.build_all()
+    assert sug.get(s.id)["status"] == "expired"
+
+
+def test_a_request_without_a_date_counts_from_the_day_it_was_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug = company_env(home, ONE)
+    add_request(env.conn)
+    for _ in range(2):
+        s, = [s for s in sug.build_all() if s.kind == "service_request_lead"]
+        assert s.reasons[1].startswith(f"first seen {_d(NOW)} by") and s.deadline == NOW + 7 * DAY
+        assert s.evidence[0]["values"]["first_seen"] == _d(NOW) and "created_at" not in s.evidence[0]["values"]
+        env.clock.advance(3 * DAY)
+    env.clock.advance(2 * DAY)
+    assert [s for s in sug.build_all() if s.kind == "service_request_lead"] == []
+
+
+def test_an_outage_without_a_start_does_not_start_again_every_day(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug = company_env(home, ONE)
+    add_outage(env.conn)
+    env.conn.execute("DELETE FROM item_dates")
+    env.clock.advance(2 * DAY)
+    s, = [s for s in sug.build_all() if s.kind == "tool_outage"]
+    assert s.reasons[0].endswith(f"first seen {_d(NOW)}") and s.evidence[0]["values"]["first_seen"] == _d(NOW)
