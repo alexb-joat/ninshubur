@@ -8,6 +8,10 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An empty field called `town`, `city`, `place` or `location` takes the town of a thing's own `location` or `jobLocation` in the structured data, also when the order names no path for it. Never the street, and nothing when there are two towns or a place without one.
+
+- On a page about one thing, a price or a full date beside its label goes before a different one in the page's structured data, which is often out of date. It must be one plain amount or day; "from £750 to £800" or two different prices change nothing.
+
 - A label before a value in bold is read without a colon (`Entry <strong>12 €</strong>`), when nothing follows in the line. One such line alone needs a number in its value, so `Price <b>list</b>` gives nothing.
 
 - A number without a label fills a field when it stands alone beside the field's own word (`36 seats` for `seats`) or beside the unit in the field's name (`940 m` for `height_m`), once per thing. Not in running text or a table, not when another text just before it may say what it is, and not when two fields share the unit.

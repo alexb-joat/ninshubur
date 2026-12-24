@@ -752,6 +752,7 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
     called = _name_fields(fields)
+    towns = [n for n in _labelled(how, fields) if n in _TOWN_FIELDS and n not in fields]
     blobs = _ld_blobs(doc)
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
@@ -783,6 +784,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
                 heading, title = _heading(doc), _title(doc)
             name = _own_name(obj, rec, called)
             page = _page_of(obj, base, _is_named(name, heading) or bool(name) and _is_named(title, name))
+        if rec and towns and (town := _own_town(obj, find)):
+            rec.update({n: town for n in towns if n not in rec})
         people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
         entry = (rec, page, name if page else "")
         if rec and entry not in out:
@@ -956,6 +959,17 @@ def _town_name(address: dict) -> str:
     v = address.get("addressLocality")
     text = _WS.sub(" ", unescape(v)).strip() if isinstance(v, str) else ""
     return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
+
+
+def _own_town(obj: dict, find: Callable[[str], dict | None]) -> str:
+    """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, or when a place has none."""
+    places = [p for key in ("location", "jobLocation") for p in (obj.get(key) if isinstance(obj.get(key), list) else [obj.get(key)]) if p]
+    towns = []
+    for p in places[:20]:
+        p = _told(p, find)
+        a = _told(p.get("address"), find) if isinstance(p, dict) and not _is_person(p) else None
+        towns.append(_town_name(a) if isinstance(a, dict) else "")
+    return towns[0] if towns and len(places) <= 20 and len({t.casefold() for t in towns}) == 1 else ""
 
 
 def _md_doubt(doc: Doc, town: str) -> bool:

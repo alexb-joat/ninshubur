@@ -515,3 +515,30 @@ SAID = {"price": "900 GBP", "closes": "2027-03-01"}
 ])
 def test_a_labelled_price_or_day_on_the_page_goes_before_an_old_one_in_its_data(facts, want):
     assert _sale("900", "2027-03-01", facts) == want
+
+
+# -- where a thing is, when the order has a field for it without a path ----------------------------------------------------------------
+def _at(*places, **more) -> dict:
+    head = ld("Event", name="Glockentag", url=BASE, location=list(places) if len(places) != 1 else places[0], **more)
+    [got] = read("<h1>Glockentag</h1>", head=head, **order("name url town", types="Event"))
+    return got
+
+
+def _place(town, **more) -> dict:
+    return {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": town, "streetAddress": "Glockengasse 4"}, **more}
+
+
+def test_a_thing_s_own_place_fills_the_town():
+    assert _at(_place("Aachen", name="Alte Halle")) == {"name": "Glockentag", "url": BASE, "town": "Aachen"}
+    assert _at(_place("Aachen"), _place("aachen"))["town"] == "Aachen"
+    job = ld("JobPosting", name="Glockengießer", url=BASE, jobLocation=_place("Aachen"))
+    assert read("<h1>Glockengießer</h1>", head=job, **order("name url city", types="JobPosting"))[0]["city"] == "Aachen"
+
+
+@pytest.mark.parametrize("places", [
+    [_place("Aachen"), _place("Bonn")], [_place("Aachen"), {"@type": "Place", "name": "Online"}], ["Glockengasse 4, Aachen"],
+    [{"@type": "Person", "name": "Ana Kos", "address": {"addressLocality": "Aachen"}}], [_place("Glockengasse 4")], [_place("0777 123456")],
+    [{"@type": "Place", "address": "Glockengasse 4, Aachen"}],
+])
+def test_a_place_that_is_not_surely_one_town_fills_nothing(places):
+    assert "town" not in _at(*places)
