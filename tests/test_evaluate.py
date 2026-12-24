@@ -12,6 +12,7 @@ import pytest
 from ninshubur import evaluate as E
 from ninshubur import labelsheet as L
 from ninshubur import stats as S
+from ninshubur.analyze import qualify as Q
 from ninshubur.db import connect
 from tests.conftest import NOW
 from tests.test_label_sheet import PROFILE, fill, subj
@@ -296,3 +297,26 @@ def test_stored_fits_rank_and_a_database_from_before_fit_still_scores(home, shee
     assert E.ranking([x.label for x in s.rows], r.fits, "fit", reps=200)["ap"] == pytest.approx(HAND_AP)
     conn.execute("ALTER TABLE qualifications DROP COLUMN fit")
     assert E.stored_rater(conn, s, "opus", "p0r").fits is None
+
+
+def test_an_outage_does_not_turn_good_answers_into_the_models_mistakes(home, sheet):
+    s = L.read_sheet(sheet)
+    conn = connect(home)
+    store(conn, s, {i: ("ok", TRUTH[i]) for i in range(1, N)})
+    conn.execute("UPDATE qualifications SET attempts=1")
+    store(conn, s, {i: ("failed", None) for i in range(1, N + 1)})  # asked again while the server was down
+    conn.execute("UPDATE qualifications SET attempts=0, error='http_503' WHERE run_id=2")
+    r = E.stored_rater(conn, s, "local-3b", "p0")
+    assert (r.failed, r.missing) == (0, 1)  # row 50 never had a reply at all
+    assert r.labels[:N - 1] == [TRUTH[i] for i in range(1, N)] and r.labels[-1] == E.FAILED
+    shown = {x["subject_key"]: x["status"] for x in Q.latest(conn, "acme")}
+    assert shown[s.rows[0].subject.key] == "ok" and shown[s.rows[-1].subject.key] == "failed"
+
+
+def test_a_bad_reply_before_an_outage_still_counts_against_the_model(home, sheet):
+    s = L.read_sheet(sheet)
+    conn = connect(home)
+    store(conn, s, {1: ("ok", TRUTH[1])})
+    store(conn, s, {1: ("failed", None)})
+    conn.execute("UPDATE qualifications SET attempts=1, error='http_503' WHERE run_id=2")  # one reply came, the retry did not
+    assert E.stored_rater(conn, s, "local-3b", "p0").failed == 1

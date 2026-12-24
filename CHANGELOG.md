@@ -30,6 +30,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A model server that was down no longer turns good answers into the model's mistakes: asking again during the outage hid them from `evaluate`, `qualify --show` and the results. A row that never got a reply is counted as not answered.
 - One page too long for the embedding model no longer stops all embedding: its batch was refused on every run, so nothing behind it got a vector. The refused text is left out and counted, and the rest are embedded.
 - An answer with words around it no longer counts: a model that declined an instruction planted in a page, and quoted it, was recorded as having obeyed it. It is asked once more, and if the words stay the company is recorded as failed with `unclear_reply`.
 - `--max-usd` and the daily caps under `llm.caps` count every model call that may have cost money. An answer without usable token counts, one from another model than asked, one that can't be read, a timeout, most server errors and a stopped program were booked as $0, so a run could go on past its cap. Where the real cost isn't known, Ninshubur's own estimate counts, and `qualify`, `budget`, the budgets on the page, `export run-report` and `logs/llm.jsonl` say which part is an estimate. The caps are checked again before each retry, so a run on a server that answers late stops sooner than before.

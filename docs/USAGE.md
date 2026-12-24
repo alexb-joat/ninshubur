@@ -577,7 +577,9 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **What is scored.** `evaluate` reads every model and prompt that answered on this sheet's evidence
   (or `--model` / `--prompt-hash` only), plus any `--rater copy.csv[=name]`: a copy of the sheet with
   its `label` column filled by someone or something else. A row with no usable answer counts as a
-  disagreement and is also shown on its own.
+  disagreement and is also shown on its own. A later run that got no reply at all (the server was down or
+  timed out) doesn't take the place of an answer stored before it; a row that never got a reply counts as
+  not answered, not as the model's failure.
 - **The numbers.** Agreement with your labels (Wilson 95% interval); Cohen's kappa, agreement beyond
   chance (seeded bootstrap interval, `--reps`, `--seed`); precision and recall of the first label; an
   exact McNemar test of whether the model says the first label more or less often than you; and the

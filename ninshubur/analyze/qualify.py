@@ -591,14 +591,28 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
     return rep
 
 
+def unheard(r: dict) -> bool:
+    """True for a stored failure where no reply came at all: the server's or the network's fault, not the model's."""
+    code = r["error"] or ""
+    return r["status"] != "ok" and not r["attempts"] and (code in ("timeout", "transport", "rate_limited") or code.startswith("http_"))
+
+
+def replaces(new: dict, old: dict | None) -> bool:
+    """Whether a later stored row takes an earlier one's place. An outage never takes the place of a good answer to the
+    same question on the same evidence."""
+    same = old is not None and (old["prompt_hash"], old["evidence_hash"]) == (new["prompt_hash"], new["evidence_hash"])
+    return not (same and old["status"] == "ok" and unheard(new))
+
+
 def latest(conn: sqlite3.Connection, profile: str, model: str | None = None) -> list[dict]:
-    """The newest stored row per subject (and model), good or failed, for showing what a profile's runs said."""
-    sql = """SELECT q.* FROM qualifications q JOIN (SELECT subject_key, model, MAX(id) AS id FROM qualifications
-             WHERE profile=? {m} GROUP BY subject_key, model) x ON x.id=q.id ORDER BY q.subject_name, q.model"""
-    params: list = [profile]
-    if model:
-        params.append(model)
-    out = rows(conn, sql.format(m="AND model=?" if model else ""), params)
+    """The newest stored row per subject (and model), good or failed, for showing what a profile's runs said (``replaces``)."""
+    sql = "SELECT * FROM qualifications WHERE profile=? AND (? IS NULL OR model=?) ORDER BY id"
+    newest: dict[tuple[str, str], dict] = {}
+    for r in rows(conn, sql, (profile, model or None, model or None)):
+        key = (r["subject_key"], r["model"])
+        if replaces(r, newest.get(key)):
+            newest[key] = r
+    out = sorted(newest.values(), key=lambda r: (r["subject_name"], r["model"]))
     for r in out:
         r["cited"], r["item_ids"] = uj(r["cited"], []), uj(r["item_ids"], [])
     return out

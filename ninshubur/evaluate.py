@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import stats as S
+from .analyze.qualify import unheard
 from .db import rows
 from .detectors import load_json
 from .labelsheet import FilledSheet, LabelSheetError, read_sheet
@@ -90,13 +91,14 @@ def stored_pairs(conn: sqlite3.Connection, sheet: FilledSheet) -> list[tuple[str
 
 
 def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, prompt_hash: str) -> Rater:
-    """The newest answer per row from ``ninshubur qualify`` for one model and prompt, on the row's own evidence."""
+    """The newest reply per row from ``ninshubur qualify`` for one model and prompt, on the row's own evidence."""
     newest: dict[tuple[str, str], dict] = {}
     # q.*: a database from before schema 7 has no fit column, and evaluate never migrates; r.get("fit") is None there.
     for r in rows(conn, """SELECT q.*, l.slot FROM qualifications q JOIN llm_runs l ON l.id = q.run_id
                            WHERE q.profile=? AND q.model=? AND q.prompt_hash=? ORDER BY q.id""",
                   (sheet.meta["profile"], model, prompt_hash)):
-        newest[(r["subject_key"], r["evidence_hash"])] = r
+        if not unheard(r):  # no reply came: an earlier answer stands, or the row is not answered
+            newest[(r["subject_key"], r["evidence_hash"])] = r
     labels, failed, missing, runs, local = [], 0, 0, set(), True
     usage, latencies, times, fits = [], [], [], []
     for row in sheet.rows:

@@ -234,8 +234,8 @@ def _item_sources(conn: sqlite3.Connection, ids: list[int]) -> set[str]:
 def _answers(conn: sqlite3.Connection, profile: str) -> dict[str, dict]:
     """The newest qualify answer per company for this profile, whatever the model."""
     best: dict[str, dict] = {}
-    for r in Q.latest(conn, profile):
-        if r["subject_key"] not in best or r["id"] > best[r["subject_key"]]["id"]:
+    for r in sorted(Q.latest(conn, profile), key=lambda r: r["id"]):
+        if Q.replaces(r, best.get(r["subject_key"])):
             best[r["subject_key"]] = r
     return best
 
