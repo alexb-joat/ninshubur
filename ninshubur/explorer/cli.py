@@ -328,17 +328,23 @@ def _may_read(app, conn, frontier) -> bool:
 def cmd_run(args, app) -> int:
     """One cycle: probe, fetch, parse in the sandbox, follow links, move sites on the trial ladder."""
     from .. import heartbeat, stopcodes
+    from . import due
     from .cycle import order_batch, run_cycle
     from .gate import ExplorerGate
     began = app.now()
     conn = store.connect(app.home)
     gate = ExplorerGate(conn, app.policy, app.cfg, app.home, now=app.now)
     waiting = _may_read(app, conn, gate.frontier)
+    held = ""  # why work waits that this run may not read: the last tries failed, or an order's file is refused
+    if not waiting:
+        failure = due.last_failure(app.home, began)
+        held = (failure if due.held_back(app.home, conn, began, failure) else
+                due.ORDER_REFUSED if due.of_refused_orders(app.home, conn) else "")
 
     def beat(code: int, why: str = "", *, worked: bool = False, online: bool | None = None) -> int:
         """The heartbeat of this run (not of a dry run), then the exit code."""
         if not args.dry_run:
-            heartbeat.explorer_beat(app.home, now=app.now(), due=waiting or worked, worked=worked, why=why, online=online,
+            heartbeat.explorer_beat(app.home, now=app.now(), due=bool(waiting or held or worked), worked=worked, why=why, online=online,
                                     began=began, boot=heartbeat.boot_time(app.now()))
         return code
     try:
@@ -397,8 +403,9 @@ def cmd_run(args, app) -> int:
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
         offline = heartbeat.halt_code(rep.halted) == "offline"
-        return beat(run_exit(rep), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else ""),
-                    worked=any(not x.error_step for x in rep.lines), online=False if offline else None)
+        worked, why = due.run_result(rep.lines)
+        return beat(run_exit(rep), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else why or held),
+                    worked=worked, online=False if offline else None)
     finally:
         asyncio.run(gate.aclose())
         conn.close()

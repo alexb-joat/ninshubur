@@ -118,7 +118,7 @@ def events(home):
 
 def test_a_run_that_starts_offline_waits_and_then_reads(cli, home, monkeypatch):
     cli("explore", "offer", "https://ex.org/a")
-    page = cycle.Line(url="https://ex.org/a", code="ok")
+    page = cycle.Line(url="https://ex.org/a", code="ok", status=200)
     clock, ran = setup(monkeypatch, answers(False, False, True), cycle.CycleReport(lines=[page]))
     code, out = cli("explore", "run")
     assert code == 0
