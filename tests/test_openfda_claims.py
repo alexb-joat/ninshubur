@@ -512,3 +512,10 @@ def test_marks_stand_around_each_name_once_and_change_no_other_letter():
     out = Shelf(A, "betarin sodium").label(A, drug_interactions=[text]).label("betarin sodium", 2).out()
     column = " ".join(line[2:57].strip(" |") for line in out[out.index("drug interactions   "):].splitlines()).replace("  ", " ")
     assert "Avoid >>betarin sodium<<, >>Betarin-Sodium<< and >>betarin<< (>>betarin<<1)." in column
+
+
+@pytest.mark.parametrize("ending", ["MEDOXOMIL", "CILEXETIL", "AXETIL", "PROXETIL", "ETEXILATE MESYLATE", "MOFETIL HYDROCHLORIDE", "CYPIONATE",
+                                    "UNDECANOATE", "BUTYRATE", "CAPROATE"])
+def test_a_label_with_an_ester_of_the_listed_name_is_not_called_another_medicines(ending):
+    out = Shelf(A, B).label(A, openfda={"substance_name": [f"ALPHADOL {ending}"]}).label(B, 2).out()
+    assert "ANOTHER MEDICINE" not in out and f"{A} and {B}: not mentioned in these labels" in out

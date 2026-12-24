@@ -50,7 +50,8 @@ SALTS = METALS | frozenset("""acetate adipate anhydrous arginine ascorbate aspar
     lactate lactobionate lysine malate maleate meglumine mesylate mesilate monohydrate mononitrate mucate napsylate nitrate olamine
     oleate orotate oxalate palmitate pamoate pentahydrate phosphate polistirex propionate salicylate sesquihydrate stearate
     succinate sulfate sulphate tannate tartrate tosylate trihydrate trihydrochloride trisodium tromethamine valerate
-    xinafoate""".split())  # general knowledge, not a full list: a name with another ending is looked for as listed only
+    xinafoate axetil butyrate caproate cilexetil cypionate etexilate medoxomil mofetil proxetil undecanoate""".split())
+# ^ general knowledge, not a full list: a name with another ending is looked for as listed only
 OXIDES = frozenset({"oxide", "hydroxide"})  # part of a plain substance's name (zinc oxide, nitrous oxide), not a salt of the word before
 NAMES = "names"  # the product names and active ingredients, which openFDA keeps under "openfda"
 OTHER = "other"
