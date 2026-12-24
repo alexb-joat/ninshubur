@@ -35,11 +35,13 @@ import json
 import math
 import re
 import sys
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
+from dataclasses import dataclass
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
+from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
 
 VERSION = 1
@@ -816,13 +818,14 @@ def fit_mapped(recs: list[dict], answer: dict) -> tuple[list[dict], list[str]]:
 #
 # What a recipe can do is follow steps (a tag, classes, one kept attribute, a position, child or descendant) and take one node's
 # visible text or one kept attribute, cut by two literal texts. There is no expression, no constant, no join and no URL in it:
-# every value is one contiguous piece of one visible node's text or attribute, or the page's own address.
+# every value is one contiguous piece of one visible node's text or attribute, or the page's own address. A field may read above its
+# record (``from: above``: the heading over a list, the page's title): the same path, takes and cuts, from the page's root.
 RECIPE_CAPS = {"steps": 6, "fields": 30, "classes": 4, "nth": 50, "cut": 40, "token": 80, "attr": 200}
 RECIPE_VISITS = 200_000   # nodes one page's recipe may visit, the walks and the text reads together
 RECIPE_TEXT = 4_000       # characters of one node's visible text read for a value (a value is at most MAPPED_CAPS["value"])
 RECIPE_WIRE_KEYS = ("id", "v", "record", "fields", "need")
 RECIPE_STEP_KEYS = ("tag", "class", "attr", "nth", "in")
-RECIPE_FIELD_KEYS = ("path", "take", "after", "before")
+RECIPE_FIELD_KEYS = ("path", "from", "take", "after", "before")
 RECIPE_ATTRS = ("itemprop", "name", "property", "rel", "type", "title", "alt")
 RECIPE_TAKES = ("text", "href", "content", "datetime", "title", "alt", "page")
 RECIPE_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")       # as an order id (schemas.ORDER_ID); \Z: $ lets a final newline through
@@ -900,15 +903,19 @@ def recipe_field_problem(name, rule) -> str | None:
         return f"{where} is not a mapping of {', '.join(RECIPE_FIELD_KEYS)}"
     if p := _unknown(rule, RECIPE_FIELD_KEYS, where):
         return p
+    if "from" in rule and rule["from"] != "above":
+        return f"{where}: from must be above (leave it out to read inside the record), got {rule['from']!r}"
     take = rule.get("take", "text")
     if take not in RECIPE_TAKES:
         return f"{where}: take must be one of {', '.join(RECIPE_TAKES)}, got {take!r}"
     if take == "page":
-        if rule.get("path") or "after" in rule or "before" in rule:
-            return f"{where}: take page is the page's own address, with no path and no after or before"
+        if rule.get("path") or "from" in rule or "after" in rule or "before" in rule:
+            return f"{where}: take page is the page's own address, with no path, no from and no after or before"
         return recipe_path_problem(rule.get("path", []), f"{where}.path")
     if p := recipe_path_problem(rule.get("path", []), f"{where}.path"):
         return p
+    if "from" in rule and not rule.get("path"):
+        return f"{where}: from above needs a path of at least one step, from the page's root"
     for cut in ("after", "before"):
         if cut in rule and (not isinstance(rule[cut], str) or not 0 < len(rule[cut]) <= RECIPE_CAPS["cut"]):
             return f"{where}: {cut} must be a text of 1 to {RECIPE_CAPS['cut']} characters, got {rule[cut]!r}"
@@ -1054,10 +1061,78 @@ def _field_value(node: Node, rule: dict, base: str, budget: list[int]) -> str | 
     return v if v and len(v) <= MAPPED_CAPS["value"] else None
 
 
+_SECTIONS = frozenset({"section", "article", "aside", "nav"})
+_HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+
+
+@dataclass
+class _AboveIndex:
+    """Where the page's nodes stand, for the fields read from above a record: ``at`` numbers every node in page order (hidden ones
+    too), ``end`` is the number of the last node inside it, ``inside`` the nodes in a record root (or one themselves) and
+    ``heads`` the places of the headings outside every root, a list a level, in page order."""
+    at: dict[int, int]
+    end: list[int]
+    inside: set[int]
+    heads: dict[str, list[int]]
+
+
+def _above_index(doc: Doc, roots: list[Node], budget: list[int]) -> _AboveIndex | None:
+    """One walk over the whole page, one visit a node. None when the visit budget does not reach the end of the page."""
+    ix = _AboveIndex({}, [], {id(r) for r in roots}, {h: [] for h in _HEADINGS})
+    nodes: list[Node] = []
+    for n in iter_nodes(doc.root):
+        if budget[0] <= 0:
+            return None
+        budget[0] -= 1
+        ix.at[id(n)] = len(nodes)
+        if n.parent is not None and id(n.parent) in ix.inside:
+            ix.inside.add(id(n))
+        elif n.tag in ix.heads and id(n) not in ix.inside:
+            ix.heads[n.tag].append(len(nodes))
+        nodes.append(n)
+    ix.end = list(range(len(nodes)))
+    for i in range(len(nodes) - 1, 0, -1):
+        up = ix.at[id(nodes[i].parent)]
+        ix.end[up] = max(ix.end[up], ix.end[i])
+    return ix
+
+
+def _found_above(doc: Doc, path: list[dict], ix: _AboveIndex, budget: list[int]) -> list[tuple[int, Node]]:
+    """What a path finds from the page's root outside every record, by place. Nothing when the visit budget ran out on the way: the
+    nearest node may be one the walk did not reach."""
+    found = sorted(((ix.at[id(n)], n) for n in _follow([doc.root], path, budget) if id(n) not in ix.inside), key=lambda f: f[0])
+    return found if budget[0] > 0 else []
+
+
+def _nearest_above(root: Node, found: list[tuple[int, Node]], ix: _AboveIndex) -> Node | None:
+    """The last found node that ends before ``root`` starts, when it belongs to it: the section it sits in holds the root too, and
+    no heading of its level or a higher one (hidden ones count) stands between a heading and the root. Never an earlier node."""
+    here = ix.at[id(root)]
+    k = bisect_left(found, here, key=lambda f: f[0]) - 1
+    while k >= 0 and ix.end[found[k][0]] >= here:   # the root is inside it: at most as many as the page is deep
+        k -= 1
+    if k < 0:
+        return None
+    i, n = found[k]
+    section = next((a for a in n.ancestors() if a.tag in _SECTIONS), None)
+    if section is not None and ix.end[ix.at[id(section)]] < here:
+        return None
+    if n.tag in _HEADINGS:
+        for h in _HEADINGS[:_HEADINGS.index(n.tag) + 1]:
+            if bisect_left(ix.heads[h], here) > bisect_right(ix.heads[h], i):
+                return None
+    return n
+
+
 def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[list[dict], int]:
     """The records a recipe (its checked wire form) gives on a page, and how many roots it found. Each root gives a record when it
-    has a value for every field in ``need`` and at least one value read from the page; repeats are dropped; at most ``MAX_RECORDS``."""
+    has a value for every field in ``need`` and at least one value read from inside it; repeats are dropped; at most ``MAX_RECORDS``.
+    A field with ``from: above`` takes the nearest node its path finds before the root (``_nearest_above``)."""
     roots = _follow([doc.root], w["record"], budget) if w["record"] else [doc.root]
+    above = {name: rule for name, rule in w["fields"].items() if "from" in rule}
+    ix = _above_index(doc, roots, budget) if above and roots else None
+    found = {name: _found_above(doc, rule["path"], ix, budget) for name, rule in above.items()} if ix else {}
+    told: dict[tuple[str, int], str | None] = {}   # a field's value from one node above: read once, for all its records
     roots = roots[:MAX_RECORDS]
     page = _link(base, base)
     out: list[dict] = []
@@ -1071,6 +1146,15 @@ def recipe_records(doc: Doc, base: str, w: dict, budget: list[int]) -> tuple[lis
                 continue
             if budget[0] <= 0:
                 break
+            if name in above:
+                n = _nearest_above(r, found[name], ix) if ix else None
+                if n is not None:
+                    key = (name, id(n))
+                    if key not in told:
+                        told[key] = _field_value(n, rule, base, budget)
+                    if v := told[key]:
+                        rec[name] = v
+                continue
             nodes = _follow([r], rule.get("path", []), budget, first=True) if rule.get("path") else [r]
             v = _field_value(nodes[0], rule, base, budget) if nodes else None
             if v:

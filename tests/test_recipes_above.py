@@ -4,6 +4,7 @@
 docs/design/recipes/SPEC.md, "A value from above the record". Every page here is invented."""
 from __future__ import annotations
 
+import random
 import time
 
 import pytest
@@ -13,7 +14,7 @@ from ninshubur.explorer import extract as ex
 from ninshubur.explorer.extract import extract
 from ninshubur.explorer.sandbox import Sandbox, read_page
 from tests.test_explorer_sandbox import needs_bwrap
-from tests.test_recipes_reader import URL, how, read
+from tests.test_recipes_reader import URL, _visible_texts, how, read
 
 H2 = {"from": "above", "path": [{"tag": "h2"}]}
 ROWS = [{"tag": "ul", "class": ["list"]}, {"tag": "li"}]
@@ -118,6 +119,25 @@ def test_at_most_fifty_records_and_each_has_its_heading():
 
 
 # -- the rules every value keeps ----------------------------------------------------------------------------------------------
+def test_every_value_from_above_is_a_piece_of_one_visible_node_before_its_record():
+    """A property over many random paths on a page with hidden nodes, text after the lists and headings in the records."""
+    body = page(f"<div class='a'><h1>Top <i hidden>SECRET</i>page</h1><p title='tip'>Lead text</p></div><h2>Boats</h2>{lst('Ada')}"
+                f"<div hidden><h2>SECRET</h2></div><div class='a'><h3>Steam</h3></div>{lst('Bee', 'Cog')}<h2>AFTER</h2>",
+                "<title>Open calls | Harlow</title>")
+    rnd, pieces, seen = random.Random(11), _visible_texts(body), set()
+    for _ in range(300):
+        steps = [{"tag": rnd.choice(["*", "h1", "h2", "h3", "div", "p", "title", "body"]),
+                  **({"nth": rnd.randint(1, 3)} if rnd.random() < 0.3 else {})} for _ in range(rnd.randint(1, 2))]
+        rule = {"from": "above", "path": steps, **({"after": rnd.choice([" ", "o", "|"])} if rnd.random() < 0.4 else {}),
+                **({"take": "title"} if rnd.random() < 0.2 else {})}
+        for r in read(body, how({"record": ROWS, "fields": {"name": {"path": [{"tag": "b"}]}, "kind": rule}}))["mapped"]:
+            if v := r.get("kind"):
+                seen.add(v)
+                assert any(v in x for x in pieces) and "SECRET" not in v and "AFTER" not in v, (rule, v)
+                assert v not in ("Ada", "Bee", "Cog")
+    assert len(seen) > 5
+
+
 def test_an_order_with_person_fields_on_reads_nothing_from_above():
     h = how({"record": ROWS, "fields": {"name": {"path": [{"tag": "b"}]}, "kind": H2}}, person="on")
     o = read(page(f"<h2>Jane Roe</h2>{lst('Ada')}"), h)
