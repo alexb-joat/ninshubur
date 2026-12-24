@@ -103,3 +103,30 @@ def test_hunt_a_body_that_overflows_the_json_reader_is_a_plain_400(hpage, monkey
     monkeypatch.setattr(web.json, "loads", deep)
     out = post(hpage.port, hpage.site.token, b"[[[[")
     assert status(out) == 400
+
+
+# --- half an emoji ----------------------------------------------------------------------------------
+def test_stopping_with_half_an_emoji_in_the_reason_says_so_and_is_logged(hpage):
+    # A paste cut in the middle of an emoji. The page answered "the action failed" and logged nothing, though fetching had stopped.
+    log = hpage.site.home / "logs" / "policy.jsonl"
+    raw = post(hpage.port, hpage.site.token, b'{"reason": "busy \\ud83d", "confirm": true}')
+    assert status(raw) == 200, raw[-120:]
+    assert (hpage.site.home / "STOP").exists() and "busy \ufffd" in log.read_text(encoding="utf-8")
+    before = len(log.read_text(encoding="utf-8").splitlines())
+    raw = post(hpage.port, hpage.site.token, b'{"confirm": true}', path="/api/resume")
+    assert status(raw) == 200, raw[-120:]
+    assert not (hpage.site.home / "STOP").exists() and len(log.read_text(encoding="utf-8").splitlines()) == before + 1
+
+
+def test_a_setting_is_saved_when_its_note_holds_half_an_emoji(hpage):
+    body = b'{"changes": {"base_value_usd.cfp_submit": 900}, "note": "a \\ud83d", "confirm": true}'
+    raw = post(hpage.port, hpage.site.token, body, path="/api/settings")
+    assert status(raw) == 200, raw[-160:]
+    assert not list(hpage.site.home.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("text", ["whole \U0001f600", "written out \\ud83d", "가 힣"])
+def test_other_text_reaches_the_log_as_it_was_typed(hpage, text):
+    assert status(post(hpage.port, hpage.site.token, json.dumps({"reason": text, "confirm": True}).encode())) == 200
+    lines = (hpage.site.home / "logs" / "policy.jsonl").read_text(encoding="utf-8").splitlines()
+    assert text in json.dumps([json.loads(n) for n in lines], ensure_ascii=False).replace("\\\\", "\\")
