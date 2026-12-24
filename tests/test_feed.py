@@ -371,6 +371,19 @@ def test_a_feed_that_declares_a_doctype_is_quarantined_and_stores_nothing(home):
     assert sorted(t["title"] for t in rows(env.conn, "SELECT title FROM items")) == ["Version 2.0.3", "Version 2.1 is out"]  # the Atom feed still lands
 
 
+def test_an_entry_whose_long_id_hides_a_text_direction_character_is_not_stored(home):
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    entry = "<item><title>{}</title><guid>{}</guid><link>https://blog.example.com/{}</link></item>"
+    body = "<rss version='2.0'><channel>" + entry.format("Honest", "a" * 320, 1) + entry.format("Hidden", "\u202e" + "a" * 320, 2) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    env.run_once()
+    assert [r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE title IN ('Honest', 'Hidden')")] == ["Honest"]
+    q = rows(env.conn, "SELECT detector_codes, action FROM quarantine WHERE source='site-feeds'")
+    assert [(r["detector_codes"], r["action"]) for r in q] == [("hidden_unicode", "dropped_item")]
+
+
 def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch):
     """The command docs/USAGE.md shows: the probe fetches the listed feed through the one gate, then the source is written."""
     import yaml

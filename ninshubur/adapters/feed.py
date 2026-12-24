@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 
 from ..config import SourceConfig
+from ..detectors import has_hidden_unicode
 from ..items import DateRef, Item, apply_taint, item_uid
 from ..parse.feedxml import read_feed
 from ..policy import check_url, host_of, same_site
@@ -72,7 +73,8 @@ def newest(rows: list[dict], cap: int) -> tuple[list[dict], int]:
 def whole_ids(rows: list[dict]) -> list[dict]:
     """The rows with every id in a form the schema keeps whole. An id is what tells two entries apart, and the text
     sanitiser strips ``<...>`` and cuts at the field's cap, which made different guids one record. Such an id gets a hash
-    of what the feed wrote; every other one is left as it is, so stored records keep theirs."""
+    of what the feed wrote; every other one is left as it is, so stored records keep theirs. The schema looks for hidden
+    characters in what it is handed, and a replaced id has none left, so what the feed wrote is looked at here."""
     cap = int(get_schema("feed_entry.v1")["fields"]["id"]["max"])
     out = []
     for row in rows:
@@ -82,6 +84,8 @@ def whole_ids(rows: list[dict]) -> list[dict]:
             if len(clean) > cap or not clean or ("<" in raw and ">" in raw):
                 mark = "#" + hashlib.sha256(raw.encode()).hexdigest()[:32]
                 row = {**row, "id": clean[:cap - len(mark)].rstrip() + mark}
+                if has_hidden_unicode(raw):
+                    row["_pretaint"] = [("high", "hidden_unicode")]
         out.append(row)
     return out
 

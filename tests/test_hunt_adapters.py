@@ -85,6 +85,19 @@ def test_an_ordinary_guid_keeps_the_id_it_always_had():
     assert item.uid == item_uid("feed", "tag:blog.example.com,2026:1")
 
 
+@pytest.mark.parametrize("guid", ["\u202e" + "a" * 320, "\u202epost &lt;1&gt;", "post &lt;\u202e1&gt;", "a" * 320 + "\u202e"],
+                         ids=["long", "tag-shaped", "inside a tag", "past the cap"])
+def test_a_hidden_character_in_an_id_that_is_replaced_is_still_a_finding(guid):
+    """The id was cleaned before the schema looked at it, so the check for hidden characters saw a clean one."""
+    (item,) = feed_items(f"<item><title>t</title><guid>{guid}</guid><link>https://blog.example.com/1</link></item>")
+    assert (item.tainted, item.taint_severity, item.taint_codes) == (True, "high", ("hidden_unicode",))
+
+
+def test_a_replaced_id_without_a_hidden_character_is_no_finding():
+    (item,) = feed_items(f"<item><title>t</title><guid>{'a' * 320}</guid><link>https://blog.example.com/1</link></item>")
+    assert not item.tainted and item.taint_codes == ()
+
+
 BAD_LINKS = ["http://[", "//[", "https://[x]/speakers", "http://ex\u2100ample.com/sponsors"]
 
 
