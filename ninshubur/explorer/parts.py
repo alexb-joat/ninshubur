@@ -94,6 +94,8 @@ _SMALL = frozenset("""of the on in upon under near and & de la le les du des del
 _NO_PLACE = frozenset("""sold out reserved available open full new easy moderate hard difficult strenuous gentle steep very medium light beginner beginners
     intermediate advanced expert all level levels loop circular circuit linear oneway round trip single double spring summer autumn fall winter
     season service timetable express local slow fast direct delayed free paid yes no red blue green yellow black white grey gray brown orange purple pink
+    adult adults child children concession concessions senior seniors student students member members family families
+    morning afternoon evening night outward inward outbound inbound bronze silver gold
     leicht mittel schwer rundweg verkauft reserviert sommer frühling herbst facile moyen difficile vendu été hiver boucle fácil moderado difícil vendido
     verano invierno medio lako srednje teško prodato leto zima легко средне сложно продано лето зима""".split())
 _FROM = frozenset({"from", "origin", "departure", "departs", "departing", "start", "starts", "von", "ab"})
@@ -138,7 +140,7 @@ def _rest(pieces: list[str], field: str) -> str | None:
         return None   # a number of its own: the other end of a range
     if any(_PRICE.search(x) or _CLOCK.search(x) or _SAYS_NOTHING.fullmatch(x) for x in pieces):
         return ""
-    if any(_may_be_a_person(x) and not _days(x) for x in pieces):
+    if any(not _days(x) and _no_place(x) for x in pieces):
         return ""
     if any(map(_days, pieces)) and not (_ABOUT_DAYS & set(field.casefold().split("_")) and all(map(_days, pieces))):
         return ""
@@ -177,8 +179,9 @@ def _with_a_value(value: str, kind: str, field: str) -> tuple[str, str | None] |
         i = next((i for i, x in enumerate(pieces) if _COUNT.match(x) and not re.match(r"\d+(?:st|nd|rd|th)\b", x)), None)
     if i is None or kind == "number" and _days(pieces[i]) or prices and _NOT_IT.match(pieces[i]) or i and _NOT_IT.fullmatch(pieces[i - 1]):
         return None
-    rest = _rest(pieces[:i] + pieces[i + 1:], field)
-    return None if rest is None else (pieces[i], rest)
+    others = pieces[:i] + pieces[i + 1:]
+    rest = _rest(others, field)
+    return None if rest is None else (pieces[i], rest if all(_may_be_a_place(x) or _days(x) for x in others) else "")
 
 
 def _side(value: str, which: str) -> str:

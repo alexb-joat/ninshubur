@@ -101,6 +101,19 @@ def test_a_field_for_days_takes_days_only():
     assert one("<p>Starts: Mondays 18:30, Atelier Nord</p>", more) == {"doors": "18:30"}
 
 
+@pytest.mark.parametrize(("value", "fee", "place"), [
+    ("£5, taught by Jane Smith", "£5", ""), ("£12, per person", "£12", ""), ("£5, concessions", "£5", ""), ("£5, Members only", "£5", ""),
+    ("€90 - Sold", "€90", ""), ("£5, Adults", "£5", ""), ("£5, Great Barn", "£5", "Great Barn"), ("Village hall (£5)", "£5", "Village hall"),
+])
+def test_only_words_that_can_be_a_place_stand_beside_an_amount(value, fee, place):
+    assert one(f"<p>Entry: {value}</p>", FEE) == {k: v for k, v in (("fee", fee), ("hall", place)) if v}
+
+
+@pytest.mark.parametrize("value", ["Adults - Children", "Morning - Evening", "Outward - Inward", "Bronze - Silver"])
+def test_two_words_that_are_no_places_are_no_way(value):
+    assert one(f"<p>Path: {value}</p>", PATH) == {}
+
+
 # -- 5: the page's form ------------------------------------------------------------------------------------------------------------
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 @pytest.mark.parametrize(("one_way", "other_way"), [
