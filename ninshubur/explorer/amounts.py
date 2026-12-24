@@ -4,7 +4,8 @@
 
 The strict reading (``money.read``) goes first and decides every number and currency here too; this only takes off a remark that leaves the
 amount what it was, from a closed list, or one that says what the field's own name says already. Every other word stays, so the strict
-reading refuses the rest: a price per night, plus tax, a deposit, "from" and "members only" fill no field that does not ask for them. An
+reading refuses the rest: a price per night, plus tax, a deposit, "from" and "members only" fill no field that does not ask for them. A
+second sum is left out only in brackets, with words that say it is for something more or for other people ("(with lunch: 40 €)"). An
 amount is never made from "free", as nothing says its currency."""
 from __future__ import annotations
 
@@ -51,6 +52,9 @@ _UNIT_NAMES = _WRITTEN | _names("""
     day: daily täglich
     week: weekly wöchentlich
     month: monthly monatlich mensuel mensual mensile
+    seat: seat place ticket entry participant sitz sitzplatz platz karte ticket teilnehmer teilnehmerin billet entrée participant participante entrada
+        plaza biglietto posto partecipante deelnemer kaartje biljett deltagare billett billet deltaker deltager bilet miejsce uczestnik karta mesto
+        место билет участник
     year: yearly annual annually jährlich annuel anual annuo
     h: hourly
 """)
@@ -65,6 +69,41 @@ _RATE = re.compile(
     rf"\s*[,;]?\s*\(?(?:(?:/|(?<![^\W\d_])(?:{_PER_WORDS})(?![^\W\d_]))\s*(?:(?:{_PER_WORDS})\s+)?(?P<unit>{_UNIT_WORDS})"
     rf"|(?<![^\W\d_])(?P<short>{'|'.join(re.escape(s) for s in sorted(_SHORT_RATES, key=len, reverse=True))}"
     r"|each|nightly|daily|weekly|monthly|yearly|annually|hourly|monatlich|täglich|wöchentlich|jährlich))(?![^\W\d_])\)?", re.I)
+
+# "£12 per person" is the sum one visitor pays where the field asks for a fee to take part; for a price it may be a share of a cabin's.
+_FEES = frozenset("entry entrance admission course class workshop tuition participation registration eintritt teilnahme".split())
+_RENTS = frozenset("rent miete loyer alquiler affitto huur hyra husleie czynsz".split())
+# What is in the sum already ("including breakfast"), to the end. A word here makes it another sum, or takes the "included" back.
+_HOLDS = re.compile(
+    r"\s*[,;]?\s*\(?(?<![^\W\d_])(?:(?:incl?\.?|including|includes|inkl\.?|inklusive|y\s+compris|incluyendo|inclusief|включая)\s+(?P<a>[^0-9()+/]{2,40})"
+    r"|(?P<b>(?:[^\W\d_]+\s+){1,3})(?:is\s+|are\s+)?(?:included|inbegriffen|inklusive|compris|incluido|incluso|inbegrepen))\)?$", re.I)
+_CHANGES_IT = frozenset("""
+    no not non nicht ohne without sans sin senza zonder excluding except plus or but discount discounts reduction rabatt remise descuento sconto korting
+    deposit kaution caution fianza cauzione member members only from up per vat tax taxes mwst tva iva btw moms fee fees charge charges gebühr gebühren
+    frais shipping delivery postage versand livraison booking surcharge service extra zuschlag if when wenn si until
+    was now sale save off cheaper card karte carte tarjeta carta paypal online invoice
+    pas kein keine keinen nie nije не niet inte ikke ej
+""".split())
+_PAID = _remark(_any("payable_on_arrival payable_in_advance payable_in_cash cash_or_card card_or_cash one-off one-time einmalig pauschal"))
+_PARTS_OF_IT = re.compile(
+    r"\s*[,;]?\s*\(?(?:for\s+)?[0-9]{1,2}\s+(?:monthly\s+)?(?:payments|instalments|installments|months|raten|monate|mensualités|cuotas|rate)\)?$", re.I)
+# A second sum in brackets is for something more, for other people, or an older one.
+_WITH = frozenset("with mit avec con met med z с".split())
+_OTHERS = frozenset("""
+    members member concessions concession reduced_rate children child kids students student seniors mitglieder ermässigt kinder studenten adhérents
+    tarif réduit enfants étudiants socios reducida niños estudiantes soci ridotto bambini studenti leden kinderen medlemmar barn was previously
+""".split())
+
+
+def _without_the_second(s: str, named: set[str]) -> str:
+    """The text without a second sum in brackets behind it, when the words there say that it is not the first one's rival."""
+    m = re.fullmatch(r"([^()]*[^\s()])\s*\(([^()]*)\)", s)
+    if not m or len(re.findall(r"[0-9][0-9.,]*", m[2])) != 1:
+        return s
+    words = set(_parts(m[2])) - {"eur", "gbp", "usd", "chf", "pln", "sek", "nok", "dkk"}
+    fits = words and words <= _OTHERS or words & _WITH and not words & _CHANGES_IT and len(words) <= 4
+    return m[1] if fits and not words & named else s
+
 
 # Words of a field's name that say only that it is a price.
 _GENERIC = frozenset("price prices cost costs fee fees amount "
@@ -116,16 +155,24 @@ def amount(field: str, text: str, labels: tuple[str, ...] = ()) -> dict | None:
     for pattern, code in _CURRENCY_WORDS:
         s = pattern.sub(f" {code} ", s)
 
-    asked = {_UNIT_NAMES[w] for w in named if len(w) > 1 and w in _UNIT_NAMES} - {"in"}
+    if own <= _GENERIC and not own & (_LOW | _HIGH):
+        s = _without_the_second(s, named)
+    asked = {_UNIT_NAMES[w] for w in named if len(w) > 1 and w in _UNIT_NAMES} - {"in", "seat"}
     rates = [" ".join((m["unit"] or m["short"]).casefold().split()) for m in _RATE.finditer(s)]
     found = {_SHORT_RATES.get(r) or _UNIT_NAMES.get(r) for r in rates}
-    if found and found != asked:
+    seats = all(w in _GENERIC or _UNIT_NAMES.get(w) == "seat" for w in own)
+    alone = found == {"seat"} and seats or found == {"person"} and bool(own & _FEES) or found == {"month"} and own <= _RENTS
+    if found and found != asked and (asked or not alone):
         return None
+    if "month" in found:
+        s = _PARTS_OF_IT.sub("", s)
     s = _RATE.sub(" ", s)
 
-    s = _PLAIN.sub(" ", s)
+    s = _PLAIN.sub(" ", _PAID.sub(" ", s))
     if not named & _NOT_TAXED and not _TAX_FIRST.match(s):
         s = _WITH_TAX.sub(" ", s)
+    if (m := _HOLDS.search(s)) and not set(_parts(m["a"] or m["b"])) & _CHANGES_IT:
+        s = s[:m.start()]
     if not asked and own <= _GENERIC:
         s = _TOTAL.sub(" ", s)
     says = own - _GENERIC - _LOW - _HIGH

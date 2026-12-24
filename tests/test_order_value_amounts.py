@@ -69,7 +69,7 @@ EMPTY = [
     ("price", "£45 per night"), ("price", "45 € / Nacht"), ("price", "45 € par nuit"), ("price", "£45 pcm"), ("price", "£5 each"), ("price", "3,20 €/kg"),
     ("price", "£12 pp"), ("price", "12 € p. P."), ("price", "45 € за ночь"), ("price", "£20 an hour"), ("price", "20 zł za osobę"),
     ("price_per_night", "£300 per week"), ("price_per_night", "£45 per person per night"), ("price_per_person", "£45 per night"),
-    ("price_per_person_per_night", "£45 per person"), ("price_per_night", "£450 total"), ("rent", "£950 monthly"),
+    ("price_per_person_per_night", "£45 per person"), ("price_per_night", "£450 total"), ("rent", "£950 weekly"),
     # tax that is not in it
     ("price", "£40 plus VAT"), ("price", "£40 + VAT"), ("price", "£40 ex VAT"), ("price", "40 € zzgl. MwSt."), ("price", "40 € HT"), ("price", "£40 excl. VAT"),
     ("price", "£40 (VAT not included)"), ("price", "40 € senza IVA"), ("price", "40 € netto"), ("price_ex_vat", "£40 incl. VAT"),

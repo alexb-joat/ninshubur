@@ -1003,10 +1003,13 @@ stay together from the page to the file:
   sign, and a number with no currency anywhere.
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.
+- `€40 per seat` or `per ticket`, `£40 including breakfast`, and `£12 per person` in a field for an entry or course fee give the amount.
+  A second sum in brackets is left out when its words say that it is for something more, for other people, or an older price:
+  `25 € (with lunch: 40 €)`, `£12 (members £8)`, `£40 (was £60)`. `£60 (now £40)` stays empty.
 - A remark that says what the price is for counts only when the field's name says the same: `£45 per night` fills `price_per_night` and
   not `price`, `£200 deposit` fills `deposit`, `£40 ex VAT` fills `price_ex_vat`. `from £45` fills `price_from` or `min_price`, and a
   range such as `£45–£60` gives its lower end to `price_min` and its upper end to `price_max`. In every other field these stay empty: `£40 plus VAT`,
-  `£12 members`, `£5 each`. To keep the page's words, map a second field of type `str` to the same place. `Free` fills no `money`
+  `£12 members`, `£5 each`, `£12 per person` (a cabin's price may be four of those), `from £45`, `£12, £8 children`. To keep the page's words, map a second field of type `str` to the same place. `Free` fills no `money`
   field, as it names no currency.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways. Only pounds: petrol is priced with three decimals in euros
   and dollars (`1,649 €` a litre). A page that writes decimals with a comma and quotes pounds to three of them (`1,476 £`) is read wrong.
