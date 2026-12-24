@@ -152,3 +152,8 @@ def test_apply_writes_the_values_on_screen_and_keeps_the_one_typed_after(clicks,
     assert got["holds"] == got["first"] and got["box"] == got["second"]
     assert f"now {got['first']}" in got["bar"] and f"would be {got['second']}" in got["bar"]
     assert "1 setting change" in got["map"]
+
+
+def test_a_late_answer_never_puts_all_time_numbers_under_seven_days(crawled):
+    got = crawled("results_window_changed_twice")
+    assert got["after"] == got["before"]

@@ -234,6 +234,21 @@ const scenarios = {
     input.type(second);
     await press(bar, /^Apply 1/);
   }),
+
+  async results_window_changed_twice() {
+    boot({ hash: '#results' });
+    const pane = () => $('pg-results');
+    await press(pane, /^7 days/i);
+    await until('the results', () => /Sources · scorecards · the last 7 days \(/.test(text(pane())));
+    const before = text(pane());
+    const release = hold((path) => path.startsWith('/api/results?window=all'));
+    await press(pane, /^all/i);
+    await press(pane, /^7 days/i);
+    await sleep(300);
+    release();
+    await sleep(300);
+    return { before, after: text(pane()) };
+  },
 };
 
 (async () => {
