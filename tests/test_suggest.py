@@ -1037,7 +1037,8 @@ def test_an_outage_without_a_start_does_not_start_again_every_day(home):
     ("CTO", "Director of Nursing"), ("CRO", "Microservices Engineer"), ("COO", "Line Cook"), ("ИТ", "Кредитный аналитик"),
     ("Leiter", "Leiterplattenbestücker"),
     ("Intern", "International Tax Lawyer"), ("Cook", "Cookie Developer"), ("Nurse", "Nursery Teacher"), ("Porter", "News Reporter"),
-    ("Rector", "Art Director"), ("VP", "MVP Tester"), ("ที", "ที่ปรึกษา"),  # half a syllable of "adviser"
+    ("Rector", "Art Director"), ("VP", "MVP Tester"), ("cto", "Doctor"), ("IT Manager", "Credit Manager"),
+    ("Head of PR", "Head of Product"), ("Editor", "Creditor Clerk"), ("ที", "ที่ปรึกษา"),  # half a syllable of "adviser"
 ])
 def test_a_job_title_is_not_found_inside_another_word(title, job):
     assert not rel.title_in(title, job)
@@ -1049,10 +1050,15 @@ def test_a_job_title_is_not_found_inside_another_word(title, job):
     ("Software Engineer", "Head of Software Engineering"), ("Sales", "Presales Consultant"),
     ("C++", "Senior C++ Developer"), ("C++", "C++20 Engineer"), (".NET", "Senior .NET Developer"), (".NET", "ASP.NET Developer"), ("C#", "C#/.NET"),
     ("Leiter", "Vertriebsleiter Nord"), ("Leiter", "Filialleiterin"), ("Manager", "Vertriebsmanager:in"), ("Arzt", "Zahnarzt"),
+    ("VP Sales", "SVP Sales"), ("VP Sales", "EVP Sales, EMEA"), ("VP", "SVP, Finance"), ("QA Engineer", "SQA Engineer"), ("SDE", "SDE2"),
+    ("Sales Rep", "Sales Representative"), ("Dev", "Developer"), ("Ops", "DevOps Engineer"), ("Admin", "Administrator"), ("Intern", "Internship"),
+    ("Pflege", "Pflegefachkraft (m/w/d)"), ("Export", "Exportleiter"), ("Zorg", "Zorgmedewerker"), ("Myynti", "Myyntijohtaja"), ("Kock", "Kockar"),
+    ("Lekarz", "Lekarzy POZ"), ("Tester", "Testerów"), ("Orvos", "Orvosok"), ("Læge", "Lægesekretær"), ("Врач", "Врачи"), ("Aşçı", "Aşçıbaşı"),
     ("Vertrieb", "Vertriebsleiter"), ("Marketing", "Marketingleitung"),
     ("Entwickler", "Softwareentwicklerinnen"), ("Director", "Directora de Ventas"), ("Müdür", "SATIŞ MÜDÜRÜ"),
     ("Менеджер", "Ищем менеджера по продажам"), ("Врач", "Главврач"), ("Инженер", "Инженеры"),
-    ("営業", "法人営業部長"), ("マネージャー", "セールスマネージャー"), ("CTO", "CTO候補"), ("销售经理", "高级销售经理（上海）"), ("ผู้จัดการ", "รับสมัครผู้จัดการฝ่ายขาย"),
+    ("営業", "法人営業部長"), ("マネージャー", "セールスマネージャー"), ("CTO", "CTO候補"), ("销售经理", "高级销售经理（上海）"),
+    ("ผู้จัดการ", "รับสมัครผู้จัดการฝ่ายขาย"),
     ("개발자", "백엔드개발자"), ("영업", "영업팀장"), ("مدير", "المدير التنفيذي"), ("מנהל", "המנהל"),
     ("Café Manager", "Cafe\u0301 Manager"),
 ])
@@ -1081,11 +1087,19 @@ def test_short_titles_pick_the_right_jobs_and_speakers(home):
 @pytest.mark.parametrize("word, text", [
     ("हिन्दी", "यह हिन्दी में लिखा है।"), ("काम", "मुझे काम, अभी चाहिए"), ("फ़ोन", "नया फ\u093cोन"), ("น้ำ", "ราคาน้ำมันวันนี้"), ("น้ำ", "น้ำ"),
     ("ที่ปรึกษา", "หาที่ปรึกษาด้านการขาย"), ("営業", "法人営業部長を募集"), ("python", "Python開発"), ("café", "le cafe\u0301 noir"), ("ការងារ", "ស្វែងរកការងារថ្មី"),
-    ("مدير", "مديرٌ جديد"),
+    ("مدير", "مديرٌ جديد"), ("برنامه\u200cنویس", "استخدام برنامه\u200cنویس ارشد"), ("מנכ״ל", "דרוש מנכ״ל לחברה"),
 ])
 def test_a_keyword_of_any_script_is_found_in_a_text(word, text):
     p = Profile("a", keywords=[word])
     assert rel.lexical(text, p)[1] == (word,)
+
+
+def test_a_negative_keyword_has_to_stand_alone_in_every_script():
+    """Found inside a sentence it would drop jobs that a profile kept until now: 正社員 is a permanent position."""
+    p = Profile("a", negative_keywords=["社員", "น้ำ", "python", "हिन्दी"])
+    for text in ("営業マネージャー 正社員", "ราคาน้ำมัน", "Python開発"):
+        assert rel.lexical(text, p)[2] == ()
+    assert rel.lexical("社員 น้ำ Python हिन्दी", p)[2] == ("社員", "น้ำ", "python", "हिन्दी")
 
 
 @pytest.mark.parametrize("word, text", [
@@ -1094,3 +1108,17 @@ def test_a_keyword_of_any_script_is_found_in_a_text(word, text):
 ])
 def test_a_keyword_is_not_found_in_half_a_word(word, text):
     assert rel.lexical(text, Profile("a", keywords=[word]))[1] == ()
+
+
+def test_an_open_suggestion_from_an_old_wrong_match_stays_until_its_last_day(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"client-a": {"titles": ["Director"]}})
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", title="Director of Nursing", at=NOW - DAY)
+    sug.build_all()
+    sug.profiles["client-a"].titles = ["CTO"]  # what main matched for this title
+    env.clock.advance(28 * DAY)
+    sug.build_all()
+    assert len(live_hiring(env.conn)) == 1
+    env.clock.advance(2 * DAY)
+    sug.build_all()
+    assert live_hiring(env.conn) == []

@@ -143,7 +143,9 @@ def _marks() -> str:
 
 MARKS = _marks()
 # Terms get into regular expressions, tables and messages, so signs and characters nobody can see stay out.
-_TERM_RE = re.compile(rf"^(?![{MARKS}])[\w{MARKS} .+#/&'-]{{1,60}}$")
+# One of these is part of the spelling: the joiner inside a Persian, Hindi or Sinhala word, never at its edge or beside Latin.
+_JOINER = "(?<=[\u0600-\u0dff])[\u200c\u200d](?=[\u0600-\u0dff])"
+_TERM_RE = re.compile(rf"^(?![{MARKS}])(?:[\w{MARKS} .+#/&'\u05f3\u05f4\u30fb-]|{_JOINER}){{1,60}}$")
 
 
 def profiles_path(home: Path | None = None) -> Path | None:

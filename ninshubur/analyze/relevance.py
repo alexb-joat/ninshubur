@@ -45,9 +45,14 @@ _ATTACHED = "\u0590-\u06ff\u0750-\u077f\u1100-\u11ff\uac00-\ud7af"
 # and no Thai or Lao vowel written before its consonant, or joiner of a Khmer or Myanmar cluster, may stand in front.
 _WHOLE_BEFORE = "(?<![\u0e40-\u0e44\u0ec0-\u0ec4\u1039\u17d2])"
 _WHOLE_AFTER = f"(?!(?![\u0590-\u06ff])[{MARKS}\u0e30\u0e32\u0e33\u0e45\u0eb0\u0eb2\u0eb3])"
-# What a title of four to six letters may end in and still be the same title: plural, feminine and case endings of European
-# languages and Turkish. "Cookie", "Internal" and "Nursery" are other words.
-_ENDING = "(?:e?s|e|e?n|in|innen|er|a|as|ka|[iıuü]|s[iıuü]|l[ae]r[iı]?|[\u0400-\u04ff]{1,3})?"
+# Other words that hold a job title. No rule on length or endings tells them from the title's own forms and compounds
+# ("Internship", "Leiterin"), so they are named, by title; every other longer word counts.
+_OTHER_WORDS = {
+    "actor": ("contractor", "subcontractor", "factor", "tractor"), "agent": ("reagent",), "cook": ("cookie",), "driver": ("screwdriver",),
+    "editor": ("creditor",), "head": ("overhead",), "intern": ("internal", "internat"), "lager": ("schlager",),
+    "leiter": ("leiterplatte", "begleiter"), "nurse": ("nursery", "nurseries"), "porter": ("reporter",),
+    "rector": ("director",), "tester": ("protester",), "writer": ("underwriter",),
+}
 
 
 def _fold(text: str) -> str:
@@ -56,45 +61,58 @@ def _fold(text: str) -> str:
 
 def _before(first: str, joined: str) -> str:
     """What has to stand in front of a word that starts with ``first``: no other letter, unless it is of a ``joined`` script."""
-    if re.match(f"[{joined}]", first):
+    if joined and re.match(f"[{joined}]", first):
         return _WHOLE_BEFORE
     return rf"(?<![^\W{joined}])(?:(?<![{MARKS}])|(?<=[{joined}\u0590-\u06ff]))"
 
 
 def _after(last: str, joined: str) -> str:
     """The same for what follows a word that ends with ``last``."""
-    return _WHOLE_AFTER if re.match(f"[{joined}]", last) else rf"(?![^\W{joined}])" + _WHOLE_AFTER
+    return _WHOLE_AFTER if joined and re.match(f"[{joined}]", last) else rf"(?![^\W{joined}])" + _WHOLE_AFTER
 
 
 @lru_cache(maxsize=4096)
-def _term_re(term: str) -> re.Pattern:
-    """A keyword as a whole word of the folded text; next to a script without spaces its edges can't be checked further."""
+def _term_re(term: str, joined: str = _NO_SPACES) -> re.Pattern:
+    """A keyword as a whole word of the folded text; beside a letter of a ``joined`` script nothing more can be checked."""
     term = _fold(term)
-    before = _before(term[0], _NO_SPACES) if re.match(r"\w", term) else r"(?<!\w)"
-    after = _after(term[-1], _NO_SPACES) if re.search(rf"[\w{MARKS}]\Z", term) else r"(?!\w)"
+    before = _before(term[0], joined) if re.match(r"\w", term) else r"(?<!\w)"
+    after = _after(term[-1], joined) if re.search(rf"[\w{MARKS}]\Z", term) else r"(?!\w)"
     return re.compile(before + re.escape(term) + after)
 
 
+def _short(word: str, alone: bool) -> bool:
+    """Whether a word of a title is an abbreviation, which other words hold by chance: at most three letters, not written as
+    a word ("Dev", "Rep"). In small letters nobody can tell, so there only a title that is nothing else counts as one."""
+    return len(word) <= 3 and (word.isupper() or (alone and word == word.lower()))
+
+
 @lru_cache(maxsize=4096)
-def _title_re(title: str) -> re.Pattern:
-    title = _fold(title)
-    before = after = ""  # no rule beside a sign: ".NET" is in "ASP.NET", "C++" in "C++20"
-    if first := re.match(rf"[\w{MARKS}]+", title):
-        before = _before(title[0], _NO_SPACES + _ATTACHED)
-        if len(first[0]) >= 4:  # the end of a compound ("Vertriebsleiter", "Cofounder"), but not "Director" for "Rector"
-            before = rf"(?:{before}|(?<=[a-z\u00df-\u052f]{{3}})|(?<=\bco))"
-    if last := re.search(rf"[\w{MARKS}]+\Z", title):
-        if len(last[0]) >= 7:  # long enough to start a compound: "Vertrieb" in "Vertriebsleiter", "Engineer" in "Engineering"
-            after = _WHOLE_AFTER
-        else:
-            after = (_ENDING if len(last[0]) >= 4 else "s?") + _after(title[-1], _NO_SPACES + _ATTACHED)
-    return re.compile(before + re.escape(title) + after)
+def _title_re(title: str) -> tuple[re.Pattern, re.Pattern | None]:
+    """The pattern of a title, and the one of the words that hold it by chance."""
+    folded = _fold(title)
+    word = rf"[\w{MARKS}]+"
+    joined = _NO_SPACES + _ATTACHED + r"\d_"  # a digit may stand beside a title: "SDE2"
+    first, last = re.match(word, title), re.search(rf"{word}\Z", title)
+    before = _WHOLE_BEFORE if first else ""  # no rule beside a sign: ".NET" is in "ASP.NET", "C++" in "C++20"
+    after = _WHOLE_AFTER if last else ""
+    if first and _short(first[0], first[0] == title):
+        before = _before(folded[0], joined)
+        if first[0] != title:  # "SVP Sales" for "VP Sales", but not "Credit Manager" for "IT Manager"
+            before = rf"(?:{before}|(?<=\b[^\W\d_]))"
+        elif folded == "vp":
+            before = rf"(?:{before}|(?<=\b[aegrs]))"
+    if last and _short(last[0], last[0] == title):
+        after = "s?" + _after(folded[-1], joined)
+    others = _OTHER_WORDS.get(folded)
+    return re.compile(before + re.escape(folded) + after), re.compile(rf"(?:{'|'.join(others)})\w*") if others else None
 
 
 def title_in(title: str, text: str) -> bool:
-    """Whether a job title of a profile is in ``text`` as a word: also in the plural, with another ending, or as part of a
-    compound, but a short one never inside another word ("CTO" is not in "Director")."""
-    return bool(_title_re(title).search(_fold(text)))
+    """Whether a job title of a profile is in ``text``: anywhere, also in a longer word ("Pflege" in "Pflegefachkraft"), but an
+    abbreviation only as a word of its own ("CTO" is not in "Director"), and not in a word known to be another one."""
+    wanted, others = _title_re(title)
+    low = _fold(text)
+    return bool(wanted.search(others.sub(" ", low) if others else low))
 
 
 def lexical(text: str, profile: Profile) -> tuple[float, tuple[str, ...], tuple[str, ...]]:
@@ -102,7 +120,8 @@ def lexical(text: str, profile: Profile) -> tuple[float, tuple[str, ...], tuple[
     if not low:
         return 0.0, (), ()
     matched = tuple(t for t in dict.fromkeys(profile.all_terms()) if _term_re(t).search(low))
-    negatives = tuple(t for t in profile.negative_keywords if _term_re(t).search(low))
+    # one that is found more often drops more jobs, so it has to stand alone in every script
+    negatives = tuple(t for t in profile.negative_keywords if _term_re(t, "").search(low))
     if not matched:
         score = 0.0
     else:
