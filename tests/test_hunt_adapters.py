@@ -101,3 +101,11 @@ def test_a_link_nobody_can_read_does_not_stop_the_event_page(bad):
                      f'<meta itemprop="url" content="{bad}"></div>')
     assert {e.name for e in res.items[0].entities} == {"Ld Co", "Md Co", "Acme", "Bco"}
     assert [p.url for p in res.followups] == ["https://conf.example.com/speakers"]
+
+
+@pytest.mark.parametrize("odd_type", [[{}], [["Person"]], [1, {"a": 1}], {"@id": "x"}, 7])
+def test_json_ld_with_an_odd_type_does_not_stop_the_event_page(odd_type):
+    ld = json.dumps([{"@type": odd_type, "name": "Nobody"},
+                     {"@type": "Event", "sponsor": {"name": "Ld Co"}}])
+    res = event_page(f'<script type="application/ld+json">{ld}</script>')
+    assert [e.name for e in res.items[0].entities] == ["Ld Co"]
