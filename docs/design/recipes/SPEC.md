@@ -287,7 +287,7 @@ The text output says how many pages a recipe matched nothing on, and `bench --ag
 
 Rows G68 to G74 of [docs/guardrails.md](../../guardrails.md), each with the function that enforces it and its tests; the wording
 there is the one that holds. In short: a recipe is data followed only inside the parser sandbox (G68); every value is a piece of
-one visible node or kept attribute, or the page's address (G69); a recipe names no URL and causes no fetch (G70); it fits the
+one visible node or kept attribute, or the page's address, also when it is read from above the record (G69); a recipe names no URL and causes no fetch (G70); it fits the
 4,096-byte request line with its order's `how` block (G71); structured data comes first (G72); the commands change files only
 with a backup and one audit line (G73); an order with person fields on, or with `recipes: off`, runs no recipe (G74).
 
