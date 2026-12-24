@@ -23,20 +23,21 @@ def read(text):
 
 YES = ["Yes", "yes", "YES", "Yes.", "Yes!", "Ja", "Oui", "Sí", "Sì", "Tak", "Da", "Да", "Yes, on the ground floor", "Yes (level access)",
     "Yes – behind the house",
-       "Ja, im Hof", "Oui, derrière la maison", "Sí, en el patio", "Tak, na podwórku", "Да, во дворе", "Ja, i gården"]
+       "Ja, im Hof", "Oui, derrière la maison", "Sí, en el patio", "Tak, na podwórku", "Да, во дворе", "Ja, i gården",
+    "Yes, 2 spaces", "available"]   # a count of places, and a word of meaning that fits a thing (tests/yes_no_cells.py)
 NO = ["No", "no", "NO", "No.", "Nein", "Non", "Nee", "Nej", "Nei", "Nie", "Ne", "Нет", "No, sorry", "No (street parking nearby)", "Nein, leider",
-    "Нет, к сожалению"]
+    "Нет, к сожалению", "None"]
 EMPTY = [
     # a word that goes on is no answer
     "No charge", "No smoking", "No-smoking", "No problem", "No parking fee", "Non-smoking", "Non fumeur", "No entry", "No. 12", "No 4", "Yes please",
     "Yesterday",
-    "None", "Not yet", "Nothing", "Nord", "Jazz", "Dachboden", "Ne pas utiliser", "Nie wieder", "Da Marco", "Notes",
+    "Not yet", "Nothing", "Nord", "Jazz", "Dachboden", "Ne pas utiliser", "Nie wieder", "Da Marco", "Notes",
     # both, or neither
-    "Yes/No", "yes / no", "Yes or no", "Yes, no", "No, yes", "yes?", "No?", "?", "n/a", "Y", "N", "maybe", "unknown", "✓", "x", "1", "0", "available", "",
+    "Yes/No", "yes / no", "Yes or no", "Yes, no", "No, yes", "yes?", "No?", "?", "n/a", "Y", "N", "maybe", "unknown", "✓", "x", "1", "0", "",
     # a condition, or a remark that takes it back
     "Yes, but only on weekdays", "Yes, on request", "Yes (by arrangement)", "Yes, if booked", "Yes, for a fee", "Yes – limited", "Yes, small dogs",
     "Yes, in summer",
-    "Yes, not included", "Yes, 2 spaces", "Yes, £5", "No, but there is a car park", "No, only on request", "No, not yet", "No longer", "No, except guide dogs",
+    "Yes, not included", "Yes, £5", "No, but there is a car park", "No, only on request", "No, not yet", "No longer", "No, except guide dogs",
     "Yes (planned)", "Yes, until 2026", "Yes*", "Ja, aber nur im Sommer", "Ja, auf Anfrage", "Ja, gegen Gebühr", "Oui, sur demande", "Oui, mais payant",
     "Sí, bajo petición", "Sì, su richiesta", "Ja, op aanvraag", "Ja, mot avgift", "Tak, na życzenie", "Tak, ale tylko latem", "Da, uz doplatu",
     "Да, по запросу",

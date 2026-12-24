@@ -24,7 +24,7 @@ from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
 from ...schemas import _MONTH_WORDS, _WEEKDAYS, ORDER_LIMITS, parse_when, written_day
-from .. import amounts, days, store, values
+from .. import amounts, days, store, values, yesno
 from ..frontier import Frontier, Limits, Offer
 from ..shown import _gives_a_street, reaches_a_person
 
@@ -182,6 +182,12 @@ def _number(order: Order, name: str, kind: str, text) -> tuple[int | float | Non
     return values.number(kind, name, text, _labels(order, name))
 
 
+def _answer(order: Order, name: str, text: str) -> tuple[bool | None, str]:
+    """The yes or no a text says for the field (``yesno.read``), with the order's own words for it, else None and why."""
+    spec = order.fields[name]
+    return yesno.read(name, _labels(order, name), text, spec.get("means_yes", ()), spec.get("means_no", ()))
+
+
 def _dated(kind: str, value: str):
     """A ``date`` as the day the page wrote (``schemas.written_day``), a ``datetime`` as the page wrote it when main can read it, else
     its day when it gives no time; or ``_NOT_TYPED``."""
@@ -244,8 +250,9 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     """The record's fields as the order declares them, and for each field left out why, in words.
 
     An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a number also from a text
-    that has one, with a unit or a remark (``values.number``), and a bool from a text that starts with a yes or a no (``values.answer``), a
-    ``money`` value from a text that is one amount and its currency (``money.read``), or that with a remark that leaves it what it was
+    that has one, with a unit or a remark (``values.number``), and a bool from a text that says yes or no by a leading word or by its
+    meaning (``yesno.read``),
+    a ``money`` value from a text that is one amount and its currency (``money.read``), or that with a remark that leaves it what it was
     (``amounts.amount``), a ``date`` is the day as written (``_dated``), also in a text that names one day (``days.day``), an ``enum`` value
     is one the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed, so a required field
     it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value is left
@@ -267,7 +274,7 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
         elif kind in ("int", "float", "bool"):
             value = _typed(kind, raw)
             if value is _NOT_TYPED and isinstance(raw, str):
-                read, why = values.answer(raw) if kind == "bool" else _number(order, name, kind, raw)
+                read, why = _answer(order, name, raw) if kind == "bool" else _number(order, name, kind, raw)
                 value = _NOT_TYPED if read is None else read
         elif kind == "money":
             value = money.read(raw)[0]
