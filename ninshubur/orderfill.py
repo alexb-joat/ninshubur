@@ -98,7 +98,7 @@ def fill(home: Path, order, rows: list[dict]) -> dict:
         if filled + sum(whys.values()) < len(rows):
             path = paths.get(name)
             if not path and by_path:
-                others = "no “read from” path is set for it"
+                others = "no “read from” path is set for it, and its name was not beside a value on the page"
             elif not filled and not whys and by_path:
                 others = f"no page read so far has a value at {path}: try one of its pages and check the path"
             else:   # the page may still show the value to a reader: the order looks only where its path points

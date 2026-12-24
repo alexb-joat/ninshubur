@@ -799,7 +799,8 @@ inside a transient unit with those same limits, and installs nothing if the sand
 An **order** is one file that tells the explorer what to collect, where to look and how much to spend: `ninshubur order --help`
 lists its commands, and section 1 of [docs/design/orders/SPEC.md](design/orders/SPEC.md) shows the file.
 
-An order reads the fields it maps from a page's JSON-LD or microdata. A page that has neither can be read with a **recipe**: a
+An order reads the fields it maps from a page's JSON-LD or microdata, and the rest where the page shows a field's name as a label
+([section 6h](#6h-fields-for-an-order-from-one-page)). A page that neither can read can be read with a **recipe**: a
 small data file that says where each of the order's fields sits on one site's pages of one URL shape
 ([docs/design/recipes/SPEC.md](design/recipes/SPEC.md) has the format and its limits). The bench's two recipes are in
 `tests/samples/bench/recipes/`. A recipe holds no page text and names no URL; it runs only inside the parser sandbox, and only
@@ -868,6 +869,23 @@ Some things a page leaves out are read from where the page itself says them. A v
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
+
+**Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
+list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
+from", and what the structured data gives always comes first. The label may have fewer words when the main one is there: `Deadline` fits
+`application_deadline`, and `Fee` fits `fee_or_stipend`. A few words count as one: `place`, `location`, `where`, `town`, `city` and
+`venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
+
+- On a page about one thing, the labels fill what its structured data leaves out.
+- A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
+  own. It needs a name (a column called `Name`, `Item` or `Title`, or the block's heading) and at least half of the order's other fields.
+  A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
+- Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
+  a table with an email or phone column, and any field for reaching a person.
+- A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
+  which number is the day (`14/01/2027`).
+
+Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
 ## 6i. Empty cells in an order's rows
 

@@ -42,6 +42,7 @@ from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
+from . import shown
 from .caps import RECORD_CAPS
 
 VERSION = 1
@@ -349,12 +350,23 @@ def _bare(name) -> str:
     return re.split(r"[/#:]", name.strip().rstrip("/"))[-1] if isinstance(name, str) else ""
 
 
+SHOWN_ROOM = 1200   # characters the block may have with the names of the unmapped fields in it (a request line leaves about 1,900)
+
+
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
-    fields, so the currency the page's markup names beside such a price is read with it (``_read``). Without one, the order's own."""
+    fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
+    which are read only where the page shows their name as a label (``shown``), and of the dates. These two are left out when the block is large, so an order
+    that fits the request line without them still does. Without either, the order's own."""
     s = how.get("structured")
     names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"] if s else []
-    return {**how, "structured": {**s, "money": names}} if names else how
+    out = {**how, "structured": {**s, "money": names}} if names else how
+    if s and how.get("recipes") != "on":
+        said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
+        more = {**out, "structured": {**out["structured"], **{k: v for k, v in said.items() if v}}}
+        if len(json.dumps(more)) <= SHOWN_ROOM:
+            return more
+    return out
 
 
 def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]], frozenset[str]] | None:
@@ -753,7 +765,63 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
+        labelled = [n for n in _labelled(how, fields) if n not in rec]
+        if labelled and _is_the_pages(rec, called, addresses, heading, base):
+            rec.update(_with_room(rec, shown.beside(doc, labelled, [shown.VISITS], _dates(how))))
     return recs
+
+
+def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
+    """The fields that may be read where the page shows their name as a label: those without a path (``sent_how`` names them) and the
+    mapped ones, but not a record's name and links, which have places of their own."""
+    s = how.get("structured")
+    unmapped = s.get("shown") if isinstance(s.get("shown"), list) else []
+    names = [n for n, segs in fields.items() if segs != ("name",) and segs[-1] not in _URL_PROPS]
+    names += [n for n in unmapped if isinstance(n, str) and 0 < len(n) <= MAPPED_CAPS["name"] and n not in fields]
+    return names[: MAPPED_CAPS["fields"]]
+
+
+def _dates(how) -> list[str]:
+    named = how["structured"].get("dates")
+    return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+
+
+def _with_room(rec: dict, more: dict[str, str]) -> dict[str, str]:
+    """The values read by their labels, without the longest ones when the record would not fit its hand-off line with them: a record over
+    the line's size is dropped whole (``fit_mapped``), and it had a place without them."""
+    kept = dict(more)
+    while kept and _json_bytes({**rec, **kept}, ascii_only=False) > MAPPED_RECORD_BYTES:
+        del kept[max(kept, key=lambda n: len(kept[n]))]
+    return kept
+
+
+def _is_the_pages(rec: dict, called: list[str], addresses: list[str], heading: str, base: str) -> bool:
+    """Whether a record is what its page is about: it has the page's one heading as its name, and no address of another page."""
+    here = _link(base, base)
+    return bool(heading) and any(str(rec.get(n, "")).casefold() == heading.casefold() for n in called) and all(
+        rec.get(n, here) == here for n in addresses)
+
+
+def shown_records(doc: Doc, base: str, how) -> list[dict]:
+    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
+    link is its name's, else the page's own address."""
+    spec = _spec(how)
+    if spec is None:
+        return []
+    fields = spec[1]
+    called = [n for n, segs in fields.items() if segs == ("name",)]
+    names = _labelled(how, fields)
+    if not called or not names:
+        return []
+    page = _link(base, base)
+    out: list[dict] = []
+    for name, url, rec in shown.rows(doc, names, lambda href: _link(base, href), [shown.VISITS], _dates(how)):
+        address = url or page
+        own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
+        rec = {**own, **_with_room(own, rec)}
+        if rec not in out:
+            out.append(rec)
+    return out
 
 
 # What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
@@ -1324,6 +1392,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         recs, info, notes = mapped(doc, url, how), None, []
         if isinstance(how, dict) and "recipe" in how:
             recs, info, notes = _by_recipe(doc, url, how, recs)
+        if not recs and not (info and info["used"]):
+            recs = shown_records(doc, url, how)
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:

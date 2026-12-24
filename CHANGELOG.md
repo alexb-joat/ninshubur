@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An order reads values a page only shows: `Condition | Good` in a table or `Deadline: rolling` in a list fills the field whose name has the label's words, also when the page has no structured data at all. Structured data still comes first, and a label with two different values fills nothing. Orders that already run may get new rows and fuller ones the next time their pages are read, and a field you left without a "read from" can now have values. The [guide](docs/USAGE.md) says which labels count and what is left out.
+
 - A recipe's field can be read from above the record: the heading over a list, or the page's own title (`from: above`). Each row gets the nearest one before it, read from the page every time; when that heading is gone, hidden or belongs to another section, the field stays empty in most page layouts, and [the recipe format](docs/design/recipes/SPEC.md) names the one where a list falls under the heading before it. Recipes without it read as before.
 
 - US drug labels and recalls: a source with `--adapter openfda` and a list of active ingredients reads the newest US label of each from openFDA and its newest 20 recalls. `ninshubur run` prints the label's own words on interactions, contraindications and the boxed warning, with the label's date, a link and openFDA's warning not to base medical decisions on it. Every two ingredients stand side by side with the names marked, and it says which label names the other and which doesn't; when neither does it says "not mentioned in these labels", which doesn't mean that they go together. No model is given these texts. It is off until you add it, and has run on invented samples only so far.
