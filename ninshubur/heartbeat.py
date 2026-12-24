@@ -278,11 +278,11 @@ def _valid(rec) -> bool:
             and type(rec.get("period_s")) in (int, float))
 
 
-def read(home: Path, since: float, until: float | None = None) -> list[dict]:
-    """The beats with ``since <= at <= until``, oldest first. Lines that are not whole, or not beats, are skipped."""
+def read(home: Path, since: float, until: float | None = None, whose: tuple[str, ...] = WHO) -> list[dict]:
+    """The beats of ``whose`` with ``since <= at <= until``, oldest first. Lines that are not whole, or not beats, are skipped."""
     until = time.time() if until is None else until
     out: list[dict] = []
-    for who in WHO:
+    for who in whose:
         day = int(since // 86400) * 86400
         while day <= until:
             try:

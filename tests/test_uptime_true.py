@@ -446,6 +446,79 @@ def test_one_site_that_answers_makes_the_run_work_and_the_rest_of_the_day_is_idl
     assert (st.worked, st.lost, st.idle) == (1, 0, 11)
 
 
+@pytest.fixture
+def web(monkeypatch):
+    """The sites that give no answer (a set to change); every other one answers with a page that is not there. Real cycles."""
+    from ninshubur.explorer.gate import ExplorerGate, Outcome
+    dead = set()
+
+    def silent(at):
+        return "all" in dead or any(f"{d}.example" in at for d in dead)
+
+    async def probe(self, host):
+        self.probe_error = "ConnectTimeout" if silent(host) else ""
+        return None if silent(host) else False
+
+    async def fetch(self, url, record=False):
+        return Outcome(url, None, "ConnectTimeout") if silent(url) else Outcome(url, 404, "http_404", bytes=9)
+    monkeypatch.setattr(ExplorerGate, "probe_soft404", probe)
+    monkeypatch.setattr(ExplorerGate, "fetch", fetch)
+    return dead
+
+
+def states_of(home, clock, hours):
+    out = []
+    for h in hours:
+        runs(clock, [h])
+        out.append(health.check(home, clock[0] + 1800).state)
+    return out
+
+
+def test_one_dead_site_offered_during_the_day_does_not_break_25_healthy_ones(home, clock, web):
+    web.add("dead")
+    offer(home, clock[0], *(f"https://s{i}.example/{p}" for i in range(25) for p in "abcd"))
+    states = states_of(home, clock, range(5))
+    offer(home, clock[0], "https://dead.example/a", "https://dead.example/b")
+    states += states_of(home, clock, range(5, 30))
+    assert set(states) == {"ok"}
+    st = uptime.read(home, clock[0], 7).streams["explorer"]
+    assert st.lost == 1 and st.worked >= 2                 # the run that asked the dead site and nothing else
+
+
+def test_a_dead_site_left_after_eight_finished_ones_is_not_a_standstill_once_it_is_stopped(home, clock, web):
+    web.add("dead")
+    offer(home, clock[0], *(f"https://s{i}.example/a" for i in range(8)), "https://dead.example/a")
+    states = states_of(home, clock, range(0, 72, 3))
+    assert set(states[:8]) == {"ok"}                       # day 0: eight sites answered
+    conn = store.connect(home)
+    assert conn.execute("SELECT status FROM explorer_sites WHERE site='dead.example'").fetchone()[0] == "stopped"
+    conn.close()
+    assert set(states[17:]) == {"ok"}
+
+
+def test_every_site_silent_after_good_days_is_a_standstill_also_once_they_are_stopped(home, clock, web):
+    offer(home, clock[0], *(f"https://s{i}.example/{p}" for i in range(25) for p in "abcdefgh"))
+    assert set(states_of(home, clock, range(24))) == {"ok"}
+    web.add("all")
+    states = states_of(home, clock, range(24, 24 * 5))
+    assert set(states[4:]) == {"degraded"}                 # the sites are stopped from the third day of it on
+    st = uptime.read(home, clock[0], 4).streams["explorer"]
+    assert (st.worked, st.lost, st.share) == (0, 96, 0.0)
+
+
+@pytest.mark.parametrize("answered_before", [False, True])
+def test_the_only_site_of_an_install_silent_is_a_standstill(home, clock, web, answered_before):
+    offer(home, clock[0], *(f"https://only.example/{p}" for p in "abcdefgh"))
+    if not answered_before:
+        web.add("all")
+    states_of(home, clock, range(0, 24, 3))
+    web.add("all")
+    states = states_of(home, clock, range(24, 24 * 4))
+    assert set(states[4:]) == {"degraded"}
+    st = uptime.read(home, clock[0], 3).streams["explorer"]
+    assert (st.worked, st.share) == (0, 0.0) and st.lost >= 71
+
+
 def test_an_order_paused_after_a_failed_run_has_nothing_due(home, clock):
     offer(home, clock[0], "https://birch.example/a", order_id="paused-one")
     heartbeat.explorer_beat(home, now=clock[0], due=True, worked=False, why="no_answer", began=clock[0])
@@ -489,6 +562,16 @@ def test_a_dead_daemons_days_stay_lost_when_the_machine_restarts(home, monkeypat
     daemon(home, boot + 2 * H, boot + 3 * H, step=300.0, boot=boot)       # it is back: excused, and still said
     rep = uptime.read(home, boot + 3 * H, 7)
     assert rep.excused_h == pytest.approx(120, abs=0.2) and "can't tell" in printed(rep)
+
+
+def test_nights_switched_off_are_not_called_unsure_but_a_longer_stretch_is_named(home):
+    for d in (0, 1, 2, 5):
+        boot = MID + d * D + 8 * H
+        daemon(home, boot + 60, boot + 15 * H, step=300.0, boot=boot)
+    nights = uptime.read(home, MID + 2 * D + 20 * H, 7)
+    assert "not sure" not in printed(nights) and nights.as_json()["restart_hours"] == pytest.approx(18, abs=0.3)
+    (line,) = [x for x in uptime.lines(uptime.read(home, MID + 5 * D + 20 * H, 7), lambda t: f"@{(t - MID) / H:.0f}h") if "not sure" in x]
+    assert "from @71h to @128h" in line
 
 
 def test_health_waits_ten_minutes_for_the_daemon_after_a_start(home, monkeypatch):

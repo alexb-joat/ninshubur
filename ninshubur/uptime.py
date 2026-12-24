@@ -41,6 +41,7 @@ from . import heartbeat, uptime_backfill
 
 MAX_CREDIT_S = 600.0   # a stretch with no beat longer than this is never credited from the fetch log
 CREDITED_WHO = "daemon"
+NIGHT_S = 86400.0      # a stretch without a heartbeat before a restart is named when it is longer: a night switched off is no news
 PAUSE_MAX_S = 600.0    # schedule.WATCHDOG_LOST_TICKS * 30 s: a daemon still silent after this is killed and restarted
 
 
@@ -101,6 +102,7 @@ class Report:
     # Hours before a restart of the machine in which nothing was written: off, or on with nothing of ours running. Excused once
     # something is written after the restart; until then lost, and ``restarted_at`` is that restart.
     restart_h: float = 0.0
+    restart_long: tuple[float, float] | None = None  # the longest single stretch of ``restart_h``, when it is over ``NIGHT_S``
     restart_lost_h: float = 0.0
     restarted_at: float | None = None
     lead_dark: set[str] = field(default_factory=set)  # of ``lead``: the other stream was silent as well, for most of that time
@@ -190,7 +192,10 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
 
     def dark(iv: list[tuple[float, float]]) -> float:
         return sum(max(0.0, min(z, now) - max(a, counted_from)) for a, z in iv if z - a > PAUSE_MAX_S) / 3600
-    rep.restart_h = dark(heartbeat.restarts(known, now))
+    gone_before = [(a, z) for a, z in heartbeat.restarts(known, now) if z > counted_from]
+    rep.restart_h = dark(gone_before)
+    longest = max(gone_before, key=lambda iv: iv[1] - iv[0], default=(0.0, 0.0))
+    rep.restart_long = longest if longest[1] - longest[0] > NIGHT_S else None
     if boot is not None:
         rep.restart_lost_h = dark(heartbeat.restarts(known, now, boot))
         rep.restarted_at = boot if rep.restart_lost_h else None
@@ -393,9 +398,10 @@ def _real_lines(rep: Report, fmt, days: str) -> list[str]:
         one = rep.contradicted == 1
         out.append(f"  not sure  {rep.contradicted} explorer run{'' if one else 's'} said offline while the daemon was online; "
                    f"{'it is' if one else 'they are'} in neither count, though something may keep the explorer from the network")
-    if rep.restart_h >= 0.05:
-        out.append(f"  not sure  {rep.restart_h:.1f} h of the excused time came before a restart of the machine, with no heartbeat: "
-                   "it was off, or it was on and nothing ran; the heartbeats can't tell")
+    if rep.restart_long is not None:
+        a, z = rep.restart_long
+        out.append(f"  not sure  from {fmt(a)} to {fmt(z)}, when the machine started again, there is no heartbeat; the time is excused, "
+                   "but it was off, or it was on and nothing ran: the heartbeats can't tell")
     if rep.restarted_at is not None:
         out.append(f"  not sure  the machine started at {fmt(rep.restarted_at)} and there is no heartbeat since; the {rep.restart_lost_h:.1f} h "
                    "without one before that count as lost, but a machine that was off would look the same")
