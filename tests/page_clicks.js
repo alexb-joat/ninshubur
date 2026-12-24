@@ -93,6 +93,18 @@ const scenarios = {
     await sleep(200);
     return { asked, said: text(dialog()), beta: await questionOf('beta'), box: box().value };
   },
+
+  async prompts_two_quick_picks() {
+    await openPrompts();
+    const release = hold((path) => path.includes('profile=beta'));
+    button(prompts(), /^beta$/).click();
+    await until('the question about beta', () => net.log.some((x) => x.path.includes('profile=beta')));
+    const between = { box: !!box(), title: text($('p2-h')) };
+    await pick('gamma');
+    release();
+    await sleep(200);
+    return { between, title: text($('p2-h')), box: box().value, chip: chip() };
+  },
 };
 
 (async () => {

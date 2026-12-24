@@ -66,9 +66,12 @@
   }
 
   /* ---- loading ---- */
+  let loadSeq = 0;
   async function load(profile) {
+    const seq = ++loadSeq; // a newer pick asked again: the older answer belongs to a profile that is no longer shown
     S.loading = true;
     const list = await X.get('/api/qualify');
+    if (seq !== loadSeq) return;
     if (!list.ok) { S.error = list.body.error || 'The prompt editor could not be read.'; S.loading = false; S.loaded = true; draw(); return; }
     S.profiles = list.body.profiles || [];
     S.defaults = list.body.labels_default || S.defaults;
@@ -76,6 +79,7 @@
     S.error = S.profiles.length ? '' : 'No profile yet: add one to profiles.yaml, then reload this page.';
     if (S.profile) {
       const one = await X.get('/api/qualify?profile=' + encodeURIComponent(S.profile));
+      if (seq !== loadSeq) return;
       if (!one.ok) S.error = one.body.error || 'The profile could not be read.';
       else {
         S.saved = one.body.block || null;
@@ -95,6 +99,8 @@
     if (name === S.profile) return;
     S.profile = name;
     S.saved = null; S.form = null; S.tried = null; S.rows = []; S.info = null; S.tryError = '';
+    S.preview = null; S.previewSeq++;
+    draw();
     load(name);
   }
 

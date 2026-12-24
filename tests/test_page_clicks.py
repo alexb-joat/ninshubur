@@ -84,3 +84,9 @@ def test_undo_of_another_profile_keeps_the_edit_on_the_page(clicks):
     got = clicks("prompts_undo_of_another_profile")
     assert "is replaced by" not in got["asked"] and got["said"].startswith("Undid change #1, the question of beta")
     assert got["beta"] == "First question of beta?" and got["box"] == "My own question of alpha?"
+
+
+def test_a_late_answer_never_puts_one_profiles_question_under_another(clicks):
+    got = clicks("prompts_two_quick_picks")
+    assert got["title"].endswith("gamma.qualify") and got["box"] == "First question of gamma?" and got["chip"] == ""
+    assert got["between"]["title"].endswith("beta.qualify") and got["between"]["box"] is False  # no box to type alpha's into
