@@ -22,7 +22,7 @@ from tests.conftest import NOW, write_config
 ROOT = Path(__file__).resolve().parents[1]
 
 # What may never be learnable, by prefix: anything that changes what is fetched, stored, sent or admitted.
-GUARDRAIL_PREFIXES = ("llm", "sinks", "sources", "scheduler", "retention_months", "budgets.daily_bytes", "user_agent", "api", "timezone")
+GUARDRAIL_PREFIXES = ("llm", "sinks", "sources", "scheduler", "budgets.daily_bytes", "user_agent", "api", "timezone")
 LEARNABLE_GROUPS = ("base_value_usd.", "costs.")
 LEARNABLE_SINGLES = {"budgets.daily_human_minutes", "budgets.hourly_rate_usd", "corroboration_value_usd", "exploration_share"}
 
@@ -173,7 +173,7 @@ def test_preview_reads_a_float_a_negative_number_and_a_quoted_number_as_what_the
 
 @pytest.mark.parametrize("spec, reason", [
     ("llm.local.model=x", "a guardrail key"), ("llm.caps.daily_usd=50", "a guardrail key"), ("scheduler.tick_s=1", "a guardrail key"),
-    ("retention_months=1", "a guardrail key"), ("budgets.daily_bytes=5", "a guardrail key"), ("user_agent=x", "a guardrail key"),
+    ("retention_months=1", "not a key of the configuration"), ("budgets.daily_bytes=5", "a guardrail key"), ("user_agent=x", "a guardrail key"),
     ("api.port=1", "a guardrail key"), ("sinks.ics.path=x", "a guardrail key"), ("timezone=UTC", "a guardrail key"),
     ("sources=x", "a guardrail key"),
     ("base_value_usd.cfp_submt=900", "not a key of the configuration; did you mean base_value_usd.cfp_submit?"),
@@ -591,3 +591,13 @@ def test_settings_never_set_a_browser_user_agent_and_say_why(cli, home):
     assert cfg.user_agent.startswith("Ninshubur/")
     assert any(w.startswith("settings.yaml: user_agent: not a learnable key") and "must start with `Ninshubur/`" in w
                for w in cfg.warnings)
+
+
+def test_a_config_that_still_has_retention_months_loads_and_the_list_shows_no_such_default(cli, home):
+    """Nothing reads it (the policy key ``retention.months`` decides), so ``settings list --all`` must not show it as a limit in force."""
+    from ninshubur.config import load_config
+    assert "retention_months" not in cli("settings", "list", "--all")[1]
+    write_config(home, sources={}, extra={"retention_months": 6})
+    cfg = load_config(home)
+    assert not cfg.warnings
+    assert cli("settings", "list", "--all")[0] == 0
