@@ -798,6 +798,46 @@ is read exactly as without recipes. The switch changes only with `ninshubur orde
 Orders tab does not show it, so it refuses to save or apply a form that would change it, either way, and keeps the file's value
 when you edit other keys there.
 
+## 6i. Empty cells in an order's rows
+
+Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
+many rows have a value, and why the others have none.
+
+| It says | It means | What helps |
+|---|---|---|
+| left out of 3 records: not a plain float | the page gives a value in a form the field does not take, so it is left out and never guessed | the change named beside it, such as making the field a `str` |
+| nothing at `offers.price` on the page | the page's structured data has no such value for that record; a reader may still see one in the text | another path, or nothing: some pages just don't say |
+| no page read so far has a value at `size.width` | the path is probably wrong for this site | Try on one of its pages |
+| 1 record is not in the table: no usable url, which the order requires | a required field was missing, so the record was refused | make the field optional if you can do without it |
+
+The counts are from the last read of each page, so after a change to the order they are right once its pages have been read again.
+
+## 6j. Asking whether an order's rows are right
+
+Only the person who asked, with the page open, can say whether a row is what they wanted and whether its values are right.
+
+```
+ninshubur order sheet used-looms --out looms-check.csv     # 20 rows, each site giving its share; the same --seed draws the same rows
+ninshubur order score used-looms looms-check.csv           # what their answers say
+```
+
+The sheet opens in any spreadsheet. Each row has the page it was read on under "look here" (and the page of a field that came from another
+one), the order's fields, and three empty columns: is it what you asked for (yes or no), the names of the columns that are wrong or that
+are empty though the page gives the value, and a note. `order sheet` prints a note to send with it. The answers come back as, for example:
+
+```
+20 of 20 rows answered; the order has 143 rows now
+  what was asked for        18 of 20  90% [70–97]
+  nothing wrong or missing  15 of 18  83% [61–94], of the rows that fit
+in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn
+columns with errors, in the rows that fit
+  price  wrong in 1 of 14; empty in 2 of 4 though the page gives it
+```
+
+Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
+table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
+anything or changes the order's records.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then
