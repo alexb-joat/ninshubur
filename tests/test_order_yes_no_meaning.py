@@ -128,3 +128,20 @@ def test_an_order_s_own_words_give_a_plain_thing_included():
     order = _order("projector", means_yes=["Included"], means_no=["Not included"])
     assert read_fields(order, {"projector": "Included"})[0]["projector"] is True
     assert read_fields(order, {"projector": "Not included"})[0]["projector"] is False
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("breakfast", "Supplément", "Aucun"), ("parking", "Parkgebühr", "Keine"), ("parking", "Frais de parking", "Aucun"),
+    ("breakfast", "Aufpreis", "Keiner"), ("breakfast", "Meerprijs", "Geen"), ("dogs", "Leinenpflicht", "Keine"),
+    ("booking", "Stornierung", "Nicht verfügbar"), ("parking", "Parking fee", "None"), ("parking", "Parking fee", "Not available"),
+])
+def test_none_of_a_price_or_of_another_thing_does_not_deny_the_field(name, label, text):
+    assert read_fields(_order(name, label), {name: text})[0].get(name) is None
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("parking", "", "None"), ("parking", "Parking", "Not available"), ("parking", "Car parking", "Not available"),
+    ("fee", "Gebühr", "Keine"), ("deposit", "Kaution", "None"), ("permit_required", "Permit needed", "None"),
+])
+def test_none_still_denies_the_field_its_label_names(name, label, text):
+    assert read_fields(_order(name, label), {name: text})[0].get(name) is False

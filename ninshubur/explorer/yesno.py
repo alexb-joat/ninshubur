@@ -189,6 +189,25 @@ def _opposite(word: str) -> bool:
             or any(word.endswith(e) and word != e for e in _OPPOSITE_END))
 
 
+def _price(word: str) -> bool:
+    return word in _COSTS or word.startswith(_COSTS_START) or word.endswith(_COSTS_END)
+
+
+def _not_denied(name: str, labels: tuple[str, ...]) -> frozenset[str]:
+    """Which of "none" and "not available" do not deny the field ``name`` under ``labels``. "Fee: none" or "Cancellation: not available"
+    under a thing's field speaks of something else. A field about a price keeps both. Another keeps them where the labels add no word to
+    its name; where a label shares the thing's word with the name it also keeps "not available" ("Car parking"), and "none" only if
+    the name asks its question itself ("permit_required", "Permit needed"), since "Parking suspension: none" says that there is parking."""
+    own = set(values._WORD.findall(plain(name.replace("_", " "))))
+    said = [set(values._WORD.findall(plain(t))) for t in labels]
+    if any(map(_price, own)) or all(words <= own for words in said):
+        return frozenset()
+    asks = frozenset().union(*_ASKS.values())
+    if any(map(_price, frozenset().union(*said))) or not all(words & (own - asks) for words in said):
+        return _NONE | _SAYS["available"][1]
+    return frozenset() if own & asks else _NONE
+
+
 def _part(words: list[str], of: list[str]) -> bool:
     """Whether ``words`` stand in ``of`` and are not all of it."""
     return len(words) < len(of) and any(of[i:i + len(words)] == words for i in range(len(of) - len(words) + 1))
@@ -201,19 +220,18 @@ def _meaning(name: str, labels: tuple[str, ...], cell: str) -> tuple[bool | None
     kinds = {kind for kind, words in _ASKS.items() for w in said if w in words or kind == "required" and w.endswith("pflicht")}
     if len(kinds) > 1:
         return None, ""
-    # "none" denies what the label names: for a thing or a limit it is read only where the labels add no word to the field's name
-    named = set(said) <= set(values._WORD.findall(plain(name.replace("_", " "))))
     if kinds:
         yes, no = _SAYS[next(iter(kinds))]
         if kinds != {"allowed"}:
             no = no | _NONE
-    elif any(w in _COSTS or w.startswith(_COSTS_START) or w.endswith(_COSTS_END) for w in said):
+    elif any(map(_price, said)):
         yes, no = frozenset(), _NONE
     elif set(said) & _LIMITS:
-        yes, no = frozenset(), _NONE if named else frozenset()
+        yes, no = frozenset(), _NONE
     else:   # a plain thing: is it there? "Included", "allowed" or "required" beside it may speak of a price or a ban in words no list has
         yes = _SAYS["available"][0]
-        no = _SAYS["available"][1] | (_NONE if named else frozenset())
+        no = _SAYS["available"][1] | _NONE
+    no = no - _not_denied(name, labels)
     # the whole name or a whole label may stand before the word of meaning ("Booking required", "Dogs not allowed", "Parking available"),
     # never a part of one, which names another thing ("Baby allowed" says nothing of a baby cot)
     asks = frozenset().union(*_ASKS.values())
