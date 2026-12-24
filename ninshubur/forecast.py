@@ -9,7 +9,8 @@
   explorer's own planner and trial ladder (``planned_pages``) over the pages that wait now, oldest first, so an older order's pages
   on the same site come before this one's. It is the first day's number; ``later`` is the same with every open site admitted.
   A limit with no data behind it is left out of the minimum and says so. Runs counted over less than a day, mostly refused, or
-  not measured at all make the number "a guess".
+  not measured at all make the number "a guess"; so does another running order on one of its sites (what each finds there is not
+  known), and an order that has only search words.
 * **Records a day** is pages a day times the order's measured yield, with a Wilson 95% interval from ``stats.wilson``. The yield is
   counted over the pages the explorer read for this order in the window the hand-off keeps: how many of them gave at least one record
   (the interval is on that share), and how many records a page that gave any gave. Under ``MIN_PAGES`` pages it is "no history"
@@ -46,6 +47,7 @@ MIN_BEATS = MIN_N                       # with fewer beats than this in those da
 MIN_AWAKE_S = 3 * 3600.0                # less awake time than this says nothing about runs a day
 STOPPED = "fetching is stopped (the STOP file is there): nothing is read until it is resumed"
 SHARED = "counts on pages always waiting on its sites; pages no order asked for share the same runs and bytes and can lower it"
+SAME_SITE = "another order reads the same site, and who goes first depends on the links each finds"
 
 
 @dataclass
@@ -69,7 +71,7 @@ class Forecast:
     per_productive_page: float | None   # records on a page that gave any
     records_per_day: dict | None        # {"value", "lo", "hi"}; None: no history
     notes: list[str] = field(default_factory=list)
-    guess: str = ""                     # why pages a day is a guess; empty when the runs were counted over a day or more
+    guess: str = ""                     # why pages a day is a guess; empty when it is not one
     stopped: bool = False               # a STOP file is there now
     later: int | None = None            # pages a day once its open sites are admitted, where that is more than now
 
@@ -256,7 +258,8 @@ def planned_pages(order: Order, others: list[Order], queue: Waiting, lim: Limits
             conn.execute(stmt)
         with conn:
             conn.execute("BEGIN")
-            conn.executemany(f"INSERT INTO explorer_sites({SITE_COLS}, first_seen) VALUES (?,?,?,?,?,?,?,0)", queue.sites)
+            conn.executemany(f"INSERT INTO explorer_sites({SITE_COLS}, first_seen) VALUES (?,?,?,?,?,?,?,0)",  # noqa: S608 — the column names are a constant; values go as parameters
+                             queue.sites)
             if admitted:
                 conn.execute("UPDATE explorer_sites SET stage='admitted', last_clean=NULL")
             # only the oldest page of each site and order is in the table, the next one follows when it is read: the planner takes
@@ -382,8 +385,10 @@ def forecast(order: Order, home: Path, now: float, *, others: list[Order] | None
         beside = f"; {len(others)} other running order{'s' if len(others) > 1 else ''} counted, older pages first" if others else ""
         limits.append(Limit("sites", pages, f"the trial ladder: {sites_words(rungs, lim)}; one page a site in each of {a_day:.1f} runs "
                                             f"a day{most}{beside}"))
+        if any(rungs[s] != "stopped" for o in others for s in named[o.id] if s in rungs):
+            guess = SAME_SITE + (f"; {guess}" if guess else "")
     elif order.where["search"]:
-        guess = "its sites are not known until its search has found them" + (f", and {guess}" if guess else "")
+        guess = "its sites are not known until its search has found them" + (f"; {guess}" if guess else "")
     known = [x for x in limits if x.pages is not None]
     low = min(known, key=lambda x: x.pages)
     if later is not None:

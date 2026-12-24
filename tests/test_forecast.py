@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 import random
-import sqlite3
 import time
 from pathlib import Path
 
@@ -246,19 +245,21 @@ def seed_queue(home: Path, o, n: int, at: float, *, stage: str) -> None:
     conn.close()
 
 
-def planner_day(home: Path, orders_: list, runs: int) -> dict[str, int]:
+def planner_day(home: Path, orders_: list, runs: int, *, links: int = 0) -> dict[str, int]:
     """What the explorer's own code hands to each order in a day of ``runs`` runs over the queue in ``home``: every page is a clean
-    one, and moves its site on the trial ladder as a cycle does."""
+    one, moves its site on the trial ladder as a cycle does, and brings ``links`` new pages of its site for its order."""
     conn = store.connect(home)
     fr = frontier.Frontier(conn, Policy.load(home), home, now=lambda: NOW)
     ladder = Ladder(fr)
     got = {o.id: 0 for o in orders_}
-    for _ in range(runs):
+    for run in range(runs):
         left = {o.id: pages_left(conn, o, NOW) for o in orders_}
         for row in list(order_batch(fr, 20, got, left)):
             fr.record(row["url"], status=200, useful=True)
             ladder.after_fetch(row["site"], row["url"], code="ok", clean=True, taint=None)
             got[row["order_id"]] += 1
+            conn.executemany("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, order_id) VALUES (?,?,?,'/',1,?,?)",
+                             [(f"{row['url']}-{k}", row["site"], row["site"], NOW + 60 * (run + 1) + k, row["order_id"]) for k in range(links)])
     conn.close()
     return got
 
@@ -336,6 +337,25 @@ def test_thirteen_orders_on_a_site_each_all_read(home, monkeypatch):
         seed_queue(home, o, 60, NOW - 86400, stage="admitted")
     said = {o.id: forecast.forecast(o, home, NOW, others=orders_).pages_per_day for o in orders_}
     assert said == planner_day(home, orders_, 24) == dict.fromkeys(said, 20)
+
+
+def test_a_site_that_another_order_reads_makes_the_number_a_guess_in_both_directions(home, monkeypatch):
+    """Second look at the review: who goes first depends on the links each order finds, so the number can be too low or too high."""
+    a_day_of(monkeypatch, 24)
+    old, new = running("old-order", [SITE_A], 40), running("new-order", [SITE_A], 40)
+    why = "another order reads the same site, and who goes first depends on the links each finds"
+    for case, read, side in (("just-started", 0, 1), ("has-read-a-page", 1, -1)):
+        h = home / case
+        seed_queue(h, old, 1 if not read else 3, NOW - 3600, stage="admitted")
+        if read:                                                 # yesterday: its front page, which brought the three that wait
+            seed_pages(h, 1, order_id=old.id, at=NOW - 90000)
+        f = forecast.forecast(new, h, NOW, others=[old])
+        seed_queue(h, new, 1, NOW, stage="admitted")
+        gives = planner_day(h, [old, new], 24, links=3)[new.id]
+        assert (gives - f.pages_per_day) * side > 3, (case, gives, f.pages_per_day)
+        assert f.guess == why and forecast.lines(f)[0].endswith(f"a guess: {why}")
+        for beside in ([], [running("far-order", ["elm.example"], 40)]):               # alone, or beside an order on its own site
+            assert forecast.forecast(new, h, NOW, others=beside).guess == ""
 
 
 def test_pages_queued_for_no_order_and_for_a_paused_order_on_the_same_site(home, monkeypatch):

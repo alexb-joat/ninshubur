@@ -146,8 +146,10 @@ Shown in the preview and on apply. Every number comes from stored data or says i
   gets once its sites are admitted. Both count on pages always waiting on the order's sites; pages no order asked for share
   the same runs and bytes, and the forecast says so.
 - **Runs per day** are counted over the last 7 days, or over all the days kept (35) when those 7 hold under 20 runs. The
-  forecast says how many runs and days that is, and calls itself a guess when it is less than one day, when no runs a
-  day are measured yet, or when most runs were refused or failed. While a STOP file is there it says that fetching is stopped.
+  forecast says how many runs and days that is. While a STOP file is there it says that fetching is stopped.
+- **A guess** is what the forecast calls itself, with the reason, when those runs cover less than one day, when no runs a
+  day are measured yet, when most runs were refused or failed, when the order has only search words (its sites are not known
+  yet), and when another running order names one of its sites (who goes first there depends on the links each finds).
 - **Records a day** = pages a day × records per page measured on those sites for this map, with its Wilson interval;
   "no history" for new sites, with the line "the first 20 pages measure it".
 - **Structured data found** (only after "Try on a page"): which tried pages carry the listed types. If none do, the

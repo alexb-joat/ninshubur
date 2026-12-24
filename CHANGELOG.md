@@ -31,7 +31,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 ### Fixed
 
 - An order's forecast no longer counts pages the explorer cannot read. A run reads at most one page of a site, and the forecast left that out: two admitted sites on a machine that makes ten runs a day were forecast at 40 pages, and give about 20. It now plays the day through with the explorer's own planner, the limits of your policy file and the pages of the other running orders, the oldest first. An order beside many others is no longer forecast at 0 because of quotas they cannot use. Records a day follow.
-- For sites that are not admitted yet, the forecast gives the first day's pages and what the order gets once they are. It says that pages no order asked for share the same runs and bytes.
+- For sites that are not admitted yet, the forecast gives the first day's pages and what the order gets once they are. It says that pages no order asked for share the same runs and bytes. It calls the number a guess when another running order reads one of the same sites, as who goes first depends on the links each finds, and when an order has only search words.
 - Runs that were refused or failed (the STOP file, no sandbox, offline) no longer count as capacity in the forecast; it says how many were left out and why, and that fetching is stopped while a STOP file is there.
 - The forecast's runs a day no longer come from a few hours after days off: with under 20 runs in the last week, it counts all the days kept. It says how many runs and days the number rests on, and calls it a guess when that is less than a day, or when most runs were refused or failed.
 - An order's page gives the same forecast as `ninshubur order preview`; it left out the other running orders.
