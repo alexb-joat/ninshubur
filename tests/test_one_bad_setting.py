@@ -99,3 +99,14 @@ def test_an_error_of_this_computer_backs_no_source_off(home, monkeypatch):
         env.run_once(only="claude-status")
     row = env.source("claude-status")
     assert row["fail_count"] == 0 and row["next_due_at"] == 0
+
+
+def test_a_failure_after_the_setup_does_not_blame_the_settings(home, monkeypatch):
+    write_config(home)
+    env = Env(home, routes_with_hn())
+
+    async def bug(*a, **kw):
+        raise KeyError("ours")
+    monkeypatch.setattr(env.fetcher, "fetch", bug)
+    note = env.run_once(only="claude-status")[0].note
+    assert "it failed (KeyError" in note and "config.yaml" not in note and "params" not in note

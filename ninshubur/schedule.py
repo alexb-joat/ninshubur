@@ -80,8 +80,8 @@ def unusable_text(name: str, why: str) -> str:
 
 
 def wrong_setting(adapter, src: SourceConfig, state: dict, now: float) -> str | None:
-    """The one key of ``src.params`` without which the adapter can plan and with which it raises, or None when that can't
-    be told (it plans, so the failure is elsewhere, or no single key is to blame). Only the key's name is ever said."""
+    """None when the adapter can plan with ``src.params``, so the failure is elsewhere. Otherwise the one key without which
+    it plans, or ``""`` when no single key is to blame. Only the key's name is ever said."""
     def planned(params: dict) -> list | None:
         try:
             return list(adapter.plan(replace(src, params=params), copy.deepcopy(state), now))
@@ -92,7 +92,7 @@ def wrong_setting(adapter, src: SourceConfig, state: dict, now: float) -> str | 
         return None
     without = {k: planned({n: v for n, v in src.params.items() if n != k}) for k in src.params}
     found = [k for k, p in without.items() if p] or [k for k, p in without.items() if p is not None]
-    return found[0] if len(found) == 1 and re.fullmatch(r"[a-z0-9_]{1,40}", str(found[0])) else None
+    return found[0] if len(found) == 1 and re.fullmatch(r"[a-z0-9_]{1,40}", str(found[0])) else ""
 
 
 def failed_text(name: str, state: dict) -> str | None:
@@ -100,8 +100,10 @@ def failed_text(name: str, state: dict) -> str | None:
     rec = state.get(FAILED)
     if not isinstance(rec, dict):
         return None
-    what = (f"its setting params.{rec['setting']} can't be used; correct it in config.yaml" if rec.get("setting")
-            else f"it failed ({rec.get('error')} at {rec.get('where')}); its params in config.yaml may be wrong")
+    setting = rec.get("setting")  # None: planning works; "": it raises, and no one key is to blame
+    failed = f"it failed ({rec.get('error')} at {rec.get('where')})"
+    what = (f"its setting params.{setting} can't be used; correct it in config.yaml" if setting
+            else f"{failed}; its params in config.yaml may be wrong" if setting == "" else failed)
     return f"Source {name} is not being read: {what}. `ninshubur run --only {name}` tries it again."
 
 
