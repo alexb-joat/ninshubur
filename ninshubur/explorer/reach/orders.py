@@ -131,7 +131,7 @@ def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
 
 _THOUSANDS = r"[1-9][0-9]{0,2}(?:,[0-9]{3})+"   # a comma before every group of exactly three digits, and none missing
 _INT = re.compile(rf"-?(?:0|[1-9][0-9]*|{_THOUSANDS})")
-_FLOAT = re.compile(rf"-?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|{_THOUSANDS})")
+_FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")   # no comma: `1,649` is 1.649 on some pages
 _BOOLS = {"true": True, "false": False}
 _SCHEMA_ORG = re.compile(r"https?://schema\.org/([A-Za-z0-9]+)")
 _NOT_TYPED = object()
@@ -139,11 +139,11 @@ _NOT_TYPED = object()
 
 def _typed(kind: str, value):
     """``value`` (a string a page gave) read as an ``int``, ``float`` or ``bool``, or ``_NOT_TYPED``. Strict, nothing guessed: digits
-    with an optional minus sign and, for a float, one decimal point with digits after it; or a whole number with a comma before every
-    group of exactly three digits (``91,450``, ``1,234,567``; not ``91,45`` or ``1,23,456``, and no decimals after it). No plus sign,
-    leading zero, other separator, exponent, space, currency sign, ``nan`` or ``inf``. ``true`` or ``false`` in any case; and a number no
-    larger than the hand-off line takes (2**53 for an int, 1e18 for a float). Known risk: a page that writes decimals with a comma and
-    gives three of them (``1,649`` for 1.649) is read 1,000 times too high."""
+    with an optional minus sign and, for a float, one decimal point with digits after it. An int may have a comma before every group of
+    exactly three digits (``91,450``, ``1,234,567``; not ``91,45`` or ``1,23,456``); a float has none, because ``1,649`` is 1.649 on some
+    pages. No plus sign, leading zero, other separator, exponent, space, currency sign, ``nan`` or ``inf``. ``true`` or ``false`` in any
+    case; and a number no larger than the hand-off line takes (2**53 for an int, 1e18 for a float). Known risk: an int field filled from a
+    page that writes 1.649 as ``1,649`` is read 1,000 times too high."""
     if not isinstance(value, str):
         return _NOT_TYPED
     if kind == "bool":

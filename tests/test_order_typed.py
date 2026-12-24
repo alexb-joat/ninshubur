@@ -33,14 +33,14 @@ def one(**fields) -> dict:
     return typed_fields(make(), fields)
 
 
-@pytest.mark.parametrize("text, value", [("49.90", 49.9), ("49", 49.0), ("0", 0.0), ("-3.5", -3.5), ("0.05", 0.05),
-                                         ("91,450", 91450.0), ("1,234,567", 1234567.0)])
+@pytest.mark.parametrize("text, value", [("49.90", 49.9), ("49", 49.0), ("0", 0.0), ("-3.5", -3.5), ("0.05", 0.05)])
 def test_a_float_field_reads_a_plain_decimal(text, value):
     got = one(price=text)["price"]
     assert got == value and type(got) is float
 
 
-@pytest.mark.parametrize("text", ["", " 49.90", "49.90 ", "49,90", "1,049.90", "0,285", "1,2345", "91,45", "9,1450", "1,23,456", "+49.90", "049.90",
+@pytest.mark.parametrize("text", ["", " 49.90", "49.90 ", "49,90", "1,049.90", "91,450", "1,234,567",
+                                  "1,649", "52,520", "4,625", "1,250", "-1,250", "0,285", "1,2345", "91,45", "9,1450", "1,23,456", "+49.90", "049.90",
                                   "$49.90", "49.90 EUR", "4.9e1", "5e-05", ".5", "5.", "nan", "inf", "-inf", "0x10", "٤٩", "49.90\n", "free",
                                   "1e999", "1" + "0" * 30, "1000000000000000000000"])
 def test_a_float_field_drops_what_is_not_a_plain_decimal(text):
