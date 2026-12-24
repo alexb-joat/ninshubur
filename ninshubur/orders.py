@@ -54,6 +54,7 @@ LOOK_AGAIN = re.compile(r"^([1-9][0-9]{0,2})([dh])$")
 STATES = ("draft", "running", "paused", "done", "stopped")
 RESERVED_IDS = frozenset({"hiring", "events"})  # the two bundled orders, made in code (SPEC D4)
 MAX_BYTES = 65_536
+MAX_INT_BITS = 64      # no number of an order comes near; Python refuses to print one of over 4,300 digits, so no refusal could show it
 MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
@@ -110,7 +111,31 @@ class Order:
 
 # --- reading ----------------------------------------------------------------------------------------
 class _Loader(yaml.SafeLoader):
-    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word)."""
+    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word), and turns a value it
+    cannot make (2026-02-30 is written like a date and is none) into a refusal with its line, not into an error of its own kind."""
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            v = super().construct_object(node, deep)
+        except (yaml.YAMLError, RecursionError):
+            raise
+        except Exception:  # noqa: BLE001 — the constructors raise ValueError, KeyError, IndexError or AttributeError, by the value
+            raise yaml.constructor.ConstructorError(None, None, _unreadable(node), node.start_mark) from None
+        if isinstance(v, str) and any("\ud800" <= c <= "\udfff" for c in v):
+            raise yaml.constructor.ConstructorError(None, None, "a text holds half a character (\\ud800 to \\udfff)", node.start_mark)
+        if type(v) is int and v.bit_length() > MAX_INT_BITS:
+            raise yaml.constructor.ConstructorError(None, None, "a whole number is too large", node.start_mark)
+        return v
+
+
+def _unreadable(node: yaml.Node) -> str:
+    text = node.value if isinstance(node, yaml.ScalarNode) else ""
+    shown = ascii(text if len(text) <= 40 else text[:40] + "...")
+    kind = str(node.tag).rsplit(":", 1)[-1]
+    if kind == "timestamp":
+        return f"{shown} is written like a date or time but is none; put it in quotes if it is text"
+    kind = {"int": "a whole number", "float": "a number", "bool": "true or false"}.get(kind, ascii(kind[:20]))
+    return f"{shown} cannot be read as {kind}; put it in quotes if it is text"
 
 
 def _no_repeats(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -143,8 +168,8 @@ def _yaml(text: str) -> Any:
         raise OrderError("the file nests too deeply to read") from None
     except OrderError:
         raise
-    except ValueError as e:   # YAML makes a date of 2027-02-30, and a number of thousands of digits, by itself and stops there
-        raise OrderError(f"a date or a number in the file can't be read: {str(e)[:120]}") from None
+    except (ValueError, OverflowError):   # a value the loader could not make is refused above, with its line
+        raise OrderError("the file is not valid YAML: a \\U code in a text names no character") from None
 
 
 def _only(block: dict, allowed: tuple[str, ...], where: str) -> None:
@@ -194,7 +219,7 @@ def _field(name: Any, spec: Any) -> dict:
     spec = _map(spec, where)
     _only(spec, FIELD_KEYS, where)
     t = spec.get("type")
-    if t not in _TYPES:
+    if not isinstance(t, str) or t not in _TYPES:
         raise OrderError(f"{where}: type {t!r} is not one of {', '.join(sorted(_TYPES))}")
     out: dict = {"type": t}
     if "required" in spec:
@@ -703,7 +728,7 @@ def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
         try:
             good.append(load(home, oid))
         except OrderError as e:
-            bad[p.name] = str(e)
+            bad[p.name.encode("utf-8", "backslashreplace").decode()] = str(e)   # a name that is not UTF-8 is shown with its bytes escaped
     return good, bad
 
 
