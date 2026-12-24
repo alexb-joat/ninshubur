@@ -582,10 +582,10 @@ class Ingestor:
         n = 0
         now = self.now()
         for platform, board, url, company in boards:
-            if self.forgotten.blocks_board(platform, board, company):
-                continue
             if company and self.forgotten.has("person", name=company):      # a poster's name can stand in for the company's
                 company = None
+            if self.forgotten.blocks_board(platform, board, company):
+                continue
             if self.conn.execute("INSERT OR IGNORE INTO board_mentions(platform, board, url, seen_at) VALUES (?,?,?,?)",
                                  (platform, board, url, now)).rowcount:
                 n += 1

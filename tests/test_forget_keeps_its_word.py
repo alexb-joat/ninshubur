@@ -271,3 +271,59 @@ def test_the_preview_counts_crawled_texts_that_still_name_a_company_and_lists_th
     assert code == 0 and "not changed: 2 crawled text(s) that mention the name" in out      # its own posting goes, so it isn't counted
     assert str(home / "orders" / "q.yaml") in out and str(home / "recipes" / "q.yaml") in out
     assert "1 explorer hand-off file(s)" in out
+
+
+# --- somebody else's board, and what the preview says --------------------------------------------------
+def _found(conn, board, company):
+    conn.execute("INSERT INTO board_candidates(platform, board, company, example_url, found_in_source, first_seen, last_seen) "
+                 "VALUES ('greenhouse', ?, ?, ?, 'hn', ?, ?)", (board, company, PAGE + "1", NOW, NOW))
+
+
+def test_a_board_that_shows_another_company_is_neither_deleted_nor_kept_out(env):
+    store = env.ingestor.store_boards
+    store("hn", [("greenhouse", "quill", PAGE + "1", "Quill Insurance Group"), ("lever", "quill", PAGE + "1", None)])
+    t, done = _forget(env, "company", "Quill")
+    assert [(b["platform"], b["company"]) for b in t.boards] == [("lever", None)] and done["boards"] == 1
+    assert store("hn", [("greenhouse", "quill", PAGE + "2", "Quill Insurance Group"), ("ashby", "quill", PAGE + "2", "Quill Dental")]) == 2
+    assert store("hn", [("ashby", "Quill-", PAGE + "3", None), ("workable", "quill", PAGE + "3", "Quill Inc")]) == 0
+    # the board that went by its token alone is somebody else's once a page says so
+    assert store("hn", [("lever", "quill", PAGE + "4", None)]) == 0
+    assert store("hn", [("lever", "quill", PAGE + "4", "Quill Bakery")]) == 1
+
+
+def test_a_forgotten_posters_name_does_not_bring_a_forgotten_companys_board_back(env):
+    _forget(env, "company", "Quillfeather Works")
+    _forget(env, "person", "Jane Example")
+    assert env.ingestor.store_boards("hn", [("ashby", "quillfeather-works", PAGE + "1", "Jane Example")]) == 0
+
+
+def test_forgetting_a_person_keeps_no_companys_board_out(env):
+    store = env.ingestor.store_boards
+    _forget(env, "person", "Charles Quill")
+    assert store("hn", [("greenhouse", "charlesquill", PAGE + "1", "Charles Quill Bank"), ("lever", "charles-quill", PAGE + "1", None)]) == 2
+
+
+def test_a_company_with_a_forgotten_persons_name_is_kept_out_until_it_is_lifted(env):
+    store = env.ingestor.store_boards
+    _forget(env, "person", "Charles Quill")
+    _forget(env, "company", "Charles Quill Ltd")
+    assert store("hn", [("lever", "charles-quill", PAGE + "1", None)]) == 0
+    erase.lift(env.conn, "company", "Charles Quill")
+    assert store("hn", [("lever", "charles-quill", PAGE + "1", None)]) == 1
+
+
+def test_a_list_written_before_the_company_board_marks_is_still_read(env):
+    _forget(env, "company", "Quillfeather Works")
+    new = erase.Forgotten(env.conn)._mark("company-seq", "joined:quillfeatherworks")
+    assert env.conn.execute("DELETE FROM forgotten WHERE mark=?", (new,)).rowcount == 1     # now as an earlier version left it
+    assert env.ingestor.store_boards("hn", [("lever", "quillfeather-works", PAGE + "1", None)]) == 0
+
+
+def test_cli_the_preview_says_which_company_a_board_shows(cli, home):
+    from ninshubur.db import connect
+    conn = connect(home)
+    _found(conn, "qfw", "Quillfeather Works Inc")
+    _found(conn, "quillfeather-works", None)
+    conn.close()
+    out = cli("forget", "company", "Quillfeather Works", "--dry-run")[1]
+    assert "greenhouse qfw (shows Quillfeather Works Inc), greenhouse quillfeather-works (shows no company)" in out

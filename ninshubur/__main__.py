@@ -886,9 +886,12 @@ def cmd_forget(args, app: App) -> int:
         if t.snapshots:
             print(f"  its postings in {t.snapshots} kept snapshot(s) of the sources that listed them")
         if t.boards:
-            named = ", ".join(f"{b['platform']} {b['board']}" for b in t.boards[:20]) + (", ..." if len(t.boards) > 20 else "")
-            print(f"  the name on {len(t.boards)} found job board(s): {named} (the board stays)" if t.etype == "person" else
-                  f"  {len(t.boards)} found job board(s): {named}, with the pages that linked them")
+            if t.etype == "person":
+                named = ", ".join(f"{b['platform']} {b['board']}" for b in t.boards[:20]) + (", ..." if len(t.boards) > 20 else "")
+                print(f"  the name on {len(t.boards)} found job board(s): {named} (the board stays)")
+            else:       # every one, with the company it shows: the reader can see a board that is somebody else's
+                named = ", ".join(f"{b['platform']} {b['board']} (shows {b['company'] or 'no company'})" for b in t.boards)
+                print(f"  {len(t.boards)} found job board(s): {named}, with the pages that linked them")
         if t.candidates:
             print(f"  its own host in {len(t.candidates)} row(s) of the hosts found in content (`ninshubur sources candidates`)")
         if t.suggestions:

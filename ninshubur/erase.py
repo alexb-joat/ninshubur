@@ -313,13 +313,23 @@ class Forgotten:
 
     def blocks_board(self, platform: str, board: str, company: str | None) -> bool:
         """True for a found job board of a forgotten company: the page names the company, the board is one ``forget`` took
-        away, or its token is a forgotten name written as an address writes it (quillfeather-works, quillfeatherworks)."""
+        away, or it shows no company and its token is a forgotten company's name written as an address writes it
+        (quillfeather-works, quillfeatherworks). A board that shows another company is that company's."""
         if not self.any():
             return False
         if self.has("company", name=company, domain=split_name(company)[1] if company else None, key=board_key(platform, board)):
             return True
         token = _joined(board)
-        return bool(token) and one(self.conn, "SELECT 1 AS x FROM forgotten WHERE mark=?", (self._mark("seq", f"joined:{token}"),)) is not None
+        if company or not token:
+            return False
+        # the second mark is what lists written before ``_board_mark`` hold; its type says whether a company's name made it
+        return one(self.conn, "SELECT 1 AS x FROM forgotten WHERE mark=? OR (mark=? AND type='company-seq')",
+                   (self._board_mark(token), self._mark("seq", f"joined:{token}"))) is not None
+
+    def _board_mark(self, joined: str) -> str:
+        """A company name's words written together, as a board's token can write them. The "joined:" mark of the text check is
+        one for people and companies, and a person's name must keep no board out."""
+        return self._mark("company-seq", f"joined:{joined}")
 
     # --- the text check of ``gold build`` (row G64): any forgotten name, at any number of words ---------------------------
     # ``add_names`` puts five kinds of salted hash on the list for each name ``match_names`` gives, under the type
@@ -339,6 +349,8 @@ class Forgotten:
                 marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
                           self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}"),
                           *(self._mark("seq", f"pre:{' '.join(words[:k])}") for k in range(2, len(words)))}
+                if etype == "company":
+                    marks.add(self._board_mark("".join(words)))
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_pre_since', ?)", (repr(float(now)),))
         links = set()
@@ -379,15 +391,17 @@ class Forgotten:
     def seq_marks(self, etype: str, names: Any, *, exact: bool = False) -> list[str]:
         """The name marks ``add_names`` lists for ``names`` (what ``lift`` takes off; first-word and length marks stay,
         as other names may share them, and only make the check look a little further). With ``exact``, for the one name
-        as given: its name mark first, then its joined mark."""
+        as given: its name mark first, then its joined mark and, for a company, its board mark."""
+        def of(name: str) -> list[str]:
+            words = match_norm(name).split()
+            if not words:
+                return []
+            return [self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}"),
+                    *([self._board_mark("".join(words))] if etype == "company" else [])]
+
         if exact:
-            words = match_norm(" ".join(names)).split()
-            return [self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")] if words else []
-        out = set()
-        for n in match_names(etype, names):
-            if words := match_norm(n).split():
-                out |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
-        return sorted(out)
+            return of(" ".join(names))
+        return sorted({m for n in match_names(etype, names) for m in of(n)})
 
     def linked(self, name: str) -> tuple[list[str], list[str], list[str]]:
         """What ``add_names`` linked to the company name ``name`` without its legal form: (link rows, the name marks of
@@ -602,17 +616,24 @@ def _named_texts(conn: sqlite3.Connection, names: list[str], skip_suggestions: s
 
 def _boards_of(conn: sqlite3.Connection, t: Target) -> list[dict]:
     """The found job boards (``sources boards``) that name ``t``. A company's: by the company named on it, by the board of one
-    of its postings (``company_aliases``), or by a token that is one of its names. A person's: by the poster's name, which
-    stands in the company's place until a page names a better one."""
+    of its postings (``company_aliases``), or, when it shows no company, by a token that is one of its names (``by_token``: a
+    page may show later that the board is somebody else's, so ``forget`` lists no mark of the board itself). A person's: by
+    the poster's name, which stands in the company's place until a page names a better one."""
     found = rows(conn, "SELECT id, platform, board, company, status FROM board_candidates ORDER BY id")
     if t.etype == "person":
         wanted = {person_norm(n) for n in t.names} - {""}
         return [b for b in found if person_norm(b["company"]) in wanted]
     norms, tokens, domains, keys = {normalise_name(n) for n in t.names} - {""}, Names(t.wide).joined, set(t.domains), set(t.keys)
     own = {r["alias"] for r in rows(conn, "SELECT alias, company_key FROM company_aliases WHERE alias LIKE 'board:%'") if r["company_key"] in keys}
-    return [b for b in found if (b["company"] and (normalise_name(b["company"]) in norms
-                                                   or company_domain(split_name(b["company"])[1]) in domains))
-            or board_key(b["platform"], b["board"]) in own or _joined(b["board"]) in tokens]
+    out = []
+    for b in found:
+        shown = b["company"]
+        if board_key(b["platform"], b["board"]) in own or (shown and (
+                normalise_name(shown) in norms or company_domain(split_name(shown)[1]) in domains)):
+            out.append({**b, "by_token": False})
+        elif not shown and _joined(b["board"]) in tokens:
+            out.append({**b, "by_token": True})
+    return out
 
 
 def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver | None) -> list[tuple[int, list]]:
@@ -804,7 +825,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     fg = Forgotten(conn)
     with _tx(conn):
         _renew(conn, t)
-        boards = [board_key(b["platform"], b["board"]) for b in t.boards] if t.etype == "company" else []
+        boards = [board_key(b["platform"], b["board"]) for b in t.boards if not b["by_token"]] if t.etype == "company" else []
         marks = fg.marks(t.etype, t.names, t.domains, [*t.keys, *boards])
         done = _apply(conn, t, now)
         done["listed"] = fg.add(t.etype, marks, now)
