@@ -8,7 +8,9 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, a phone number, a year beside words and a remark it does not know (`6 berths` for `cabins`) fill nothing. `1,649 km` is 1649 in an `int` field and fills nothing in a `float` field, where the comma may be a decimal one, unless the page settles it: beside `12,5 km`, or on a page in German, `3.418 m` is 3418.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Any other two numbers, `up to 6`, a phone number, a year beside words and a remark it does not know (`6 berths` for `cabins`) fill nothing. `1,649 km` is 1649 in an `int` field and fills nothing in a `float` field, where the comma may be a decimal one, unless the page settles it: beside `12,5 km`, or on a page in German, `3.418 m` is 3418.
+
+- Two numbers in one text fill a number field whose name or label says which one it wants: `2–6 guests` gives `max_guests` 6, `640 cm (21 ft)` gives `length_cm` 640, and `1 h 30 min` gives `duration_min` 90. A label can say which day of a span a `date` field wants (`Starts`).
 
 - A `date` field reads a day with an hour, a weekday or a place around it, in twelve languages, such as `12 de marzo de 2027, 19:00`. A span of days fills only a field whose name says first or last day (`start`, `end_date`). Two dates, a weekday that is another day's, and any word after the day that it does not know (`postponed`, `results announced`) fill nothing.
 

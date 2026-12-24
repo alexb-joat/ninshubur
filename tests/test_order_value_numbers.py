@@ -63,8 +63,7 @@ def test_one_number_with_its_unit_or_a_remark_is_read(case):
 EMPTY = [
     # two numbers, a range, a sum, a number in words
     ("berths", "int", "4-6 berths"), ("berths", "int", "4 or 5"), ("berths", "int", "4 to six"), ("berths", "int", "4 + 2"),
-    ("length_cm", "float", "640 cm (21 ft)"),
-    ("length_cm", "float", "6 ft 2 in"), ("length_cm", "float", "640 x 210 cm"), ("berths", "int", "3 oder vier"), ("berths", "int", "2 à quatre"),
+    ("length", "float", "6 ft 2 in"), ("length_cm", "float", "640 x 210 cm"), ("berths", "int", "3 oder vier"), ("berths", "int", "2 à quatre"),
     ("hours", "float", "3 ½ hours"), ("hours", "float", "3½ hours"), ("hours", "int", "3 and a half hours"), ("berths", "int", "6, was 8"),
     ("berths", "int", "12, 14"),
     ("berths", "int", "6 (two of them small)"),

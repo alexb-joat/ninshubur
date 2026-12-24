@@ -916,7 +916,9 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   in the field's name (`length_cm`, `weight_kg`, `age_months`, `miles`) or in a label you name (`Beam (cm)`): `6.4 m` then gives 640, and
   `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
   centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
-- Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
+- Two numbers fill a field only when its name or label says which one it wants: `2–6 guests` gives `min_guests` 2 and `max_guests` 6;
+  `640 cm (21 ft)` gives `length_cm` 640 and `length_ft` 21, when both are the same size; `1 h 30 min` gives `duration_min` 90.
+- Any other two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
   three digits marks thousands in an `int` field (`1,649 km` is 1649); in a `float` field that text stays empty. A number the page shows with
   its unit is settled by the page's other numbers (`3.418 m` is 3418 beside `12,5 km`) or by its declared language where that groups with a
   point (`de`, `it`, `nl`), if no other number on the page says the opposite. A weight or a volume needs the other number: `1.250 kg` may
@@ -939,7 +941,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
   2027 often open in 2026; `Season 2027` and `2026/27` give no year.
 - `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
-  5th, `end`, `end_date`, `closes` or `last_day` the 9th. `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
+  5th, `end`, `end_date`, `closes` or `last_day` the 9th. If the name says neither, a label you name can
+  (`Starts`). `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
   and a `deadline`.
 - A page may say `Rolling`, `Open all year` or `15 January` without a year where the order asks for a `date`. The date stays empty, because it is none. To keep
   the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`

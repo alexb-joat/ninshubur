@@ -331,6 +331,62 @@ def _plain(n: Fraction) -> float:
     return float(n) if (n * 10 ** 6).denominator == 1 else float(f"{float(n):.6g}")
 
 
+_RANGE = re.compile(r"([0-9][0-9.,'’]*)(\s*[^\W\d_]{1,12}(?:/h)?\.?)?(\s*[-–—]\s*|\s+(?:to|bis|à|a|al|tot|till|til|do|до)\s+)([0-9][0-9.,'’]*)(.*)")
+_MOST, _LEAST = frozenset("max maximum maximal most highest upto".split()), frozenset("min minimum minimal least lowest".split())
+_STEPS = {("h", "min"): 60, ("min", "s"): 60, ("ft", "in"): 12, ("lb", "oz"): 16, ("kg", "g"): 1000, ("m", "cm"): 100}
+_UNIT_THERE = re.compile(rf"\s?({_LONGEST_FIRST})(?![^\W\d_]|[²³]|/(?!\s?[0-9]))\.?", re.IGNORECASE)
+_AND = re.compile(r"\s*(?:(?:and|und|et|y|e|en|og|och|i|и)\s+)?")
+
+
+def _wants(name: str) -> str:
+    """"most", "least" or "" for the name of a field or a label. "min" says it only in front, as it is also minutes (``duration_min``)."""
+    said = _words(name.replace("_", " "))
+    most, least = bool(_MOST & set(said)), bool((_LEAST - {"min"}) & set(said)) or said[:1] == ["min"]
+    return "" if most == least else "most" if most else "least"
+
+
+def _measure(s: str) -> tuple[Fraction, str, str] | None:
+    """The number and the unit a text starts with, and what follows them."""
+    if not (m := re.match(r"[0-9]+(?:[.,][0-9]+)?", s)) or not (u := _UNIT_THERE.match(s[m.end():])):
+        return None
+    unit = _WRITTEN.get(u[1]) or _WRITTEN.get(u[1].casefold())
+    n = _spelt(m[0], "float", True)[0]
+    return (n, unit, s[m.end():][u.end():]) if unit and n is not None else None
+
+
+def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | float | None:
+    """The one of two numbers that the field's name or label asks for: an end of a range for "max" or "min", the unit it names where one
+    size stands in two (``640 cm (21 ft)``), or the sum of one size said in two steps (``1 h 30 min``)."""
+    if m := _RANGE.fullmatch(s):
+        said = {_wants(label) for label in labels}
+        end = _wants(field) or (said.pop() if len(said) == 1 else "")
+        low, unit, dash, high, rest = m.groups()
+        unit = (unit or "").strip()
+        plain = not rest.strip() and (len(low) > 3 or len(high) > 3)   # a phone number
+        if not end or plain or _A_YEAR.fullmatch(low) and _A_YEAR.fullmatch(high) or unit and unit.casefold() != rest.strip().casefold():
+            return None
+        rest = rest or " " + field.casefold().split("_")[-1]
+        ends = [number(kind, field, n + rest, labels)[0] for n in (low, high)]
+        return None if None in ends or ends[0] >= ends[1] else ends[end == "most"]
+    want = asked(field, labels)
+    if not want or not (one := _measure(s)):
+        return None
+    n, unit, rest = one
+    if (m := re.match(r"\s*([(/=])\s*", rest)) and (two := _measure(rest[m.end():])):
+        same = _converted(two[0], two[1], unit)
+        if two[2].strip() != (")" if m[1] == "(" else "") or two[1] == unit or same is None or abs(same - n) > max(abs(n) * 3 / 100, unit in "cf"):
+            return None
+        total = n if unit == want else two[0] if two[1] == want else None
+    elif (two := _measure(rest[_AND.match(rest).end():])) and not two[2].strip() and n.denominator == 1 and two[0] < _STEPS.get((unit, two[1]), 0):
+        parts = _converted(n, unit, want), _converted(two[0], two[1], want)
+        total = None if None in parts else sum(parts)
+    else:
+        return None
+    if total is None or kind == "int" and total.denominator != 1:
+        return None
+    return int(total) if kind == "int" else _plain(total)
+
+
 def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
     word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
@@ -338,6 +394,8 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
         return None, ""
+    if (value := _of_two(kind, field, s, labels)) is not None:
+        return value, ""
     lead, rest = s[:m.start()], s[m.end():]
     minus = lead == "-"
     grown = set(own) | (_AT_MOST if {"max", "maximum", "most", "limit"} & set(own) else set())

@@ -132,8 +132,14 @@ def _span(m: re.Match) -> tuple[date | None, date | None]:
     return (first, last) if first and first < last else (None, None)
 
 
-def asked(field: str) -> str:
-    """Which day of a span a field's name asks for: "first", "last", or "" when it says neither or both."""
+def asked(field: str, labels: tuple[str, ...] = ()) -> str:
+    """Which day of a span a field's name asks for: "first", "last", or "" when it says neither or both. Where the name says neither, its
+    labels may, all the same; a label that says the other end leaves none."""
+    if labels:
+        name, said = asked(field), {asked("_".join(_words(label))) for label in labels}
+        if name:
+            return name if said <= {name, ""} else ""
+        return said.pop() if len(said) == 1 else ""
     own = set(field.casefold().split("_"))
     first = bool(own & _FIRST) or "first" in own and own <= _NIGHTS | {"first"}
     last = bool(own & _LAST) or "last" in own and own <= _NIGHTS | {"last"}
@@ -146,7 +152,7 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
     s = _CLOCK.sub(" ", " ".join(unicodedata.normalize("NFC", text).casefold().replace("−", "-").split()))
     if len(text) > LONGEST or not s.strip():
         return None, ""
-    which, spans, m = asked(field), True, None
+    which, spans, m = asked(field, labels), True, None
     for form in _SPANS:
         if m := form.search(s):
             break
