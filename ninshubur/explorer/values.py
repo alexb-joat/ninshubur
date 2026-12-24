@@ -287,32 +287,46 @@ def _spelt(text: str, kind: str, unit: bool) -> tuple[Fraction | None, bool, str
     return None, False, SEVERAL if re.search(r"[.,'’]? ", text) else "not one number"
 
 
-# What a mark before three digits means on one page. A decimal counts as a sign only with a unit or a currency, as "rooms 4,5" is a list.
-_BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|€|£|\$|eur|euros?|kr|zł|ft|lbs?|mi|miles)(?![^\W\d_])"
-_POINT_GROUPS = frozenset("de it nl da pt id tr hr sl sr ro el es-es es-ar es-cl es-co es-uy es-py".split())
-_NOT_SO_THERE = frozenset("de-ch de-li it-ch en-za".split())
+# What a mark before three digits means on one page. A decimal counts as a sign only with a unit, as "rooms 4,5" is a list.
+_BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|ft|lbs?|mi|miles)(?![^\W\d_])"
+_A_SUM = r"\s?(?:€|£|\$|eur|euros?|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])"
+# Languages whose numbers have a point before the decimals. A page in any other is taken to write them with a comma.
+_POINT_DECIMALS = frozenset("en zh ja ko he hi th ms ta bn ur ga cy mt sw".split())
 _ONE_GROUP = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
+_POURED = re.compile(r"[0-9]\s?(?:[mk]?g|gr|gram\w*|kgs|[mcdh]?l|t|kilo\w*|(?:[mc]illi|centi|deci|hecto)?lit\w*|ton\w*|lbs?|pounds?|oz|ounces?|gal\w*|"
+                     r"[кмг]г|г|мл|л|т|кило\w*|литр\w*|тонн\w*)(?![^\W\d_])", re.I)
 
 
 def groups_with(lang: str, shown: str, text: str = "") -> str:
-    """The mark a page puts before each three digits of a whole number, or "" when that is not clear. Its other numbers say it (``12,5 km``
-    leaves the point), or its language does for the point, as long as no number on it has that mark before one or two digits. The language
-    ``en`` alone says nothing, as many a template has it, and no language alone settles a weight or a volume: a shop's own number for
-    1¼ kg is ``1.250 kg`` in every country."""
-    code = lang.strip().casefold().replace("_", "-")
-    main, known = code.partition("-")[0], code not in _NOT_SO_THERE
-
-    def decimals(mark: str, sure: bool) -> bool:
-        n = rf"[0-9]+{re.escape(mark)}[0-9]{{1,2}}"
-        if sure:
-            return bool(re.search(rf"(?<![\w.,]){n}{_BESIDE}|[€£$]\s?{n}(?![0-9.,][0-9])", shown, re.I))
-        sign = rf"(?<![0-9.,/:-]){n}(?![0-9]|[.,/:-][0-9])|(?<![0-9.,])0{re.escape(mark)}[0-9]"
-        return bool(re.search(sign, shown))
-
-    point = known and bool({code, main} & _POINT_GROUPS) and not re.search(r"[0-9]\s?(?:kg|kilo\w*|t|l|lit\w*)(?![^\W\d_])", text, re.I)
-    if (point or main != "en" and decimals(",", True)) and not decimals(".", False):
+    """The mark a page puts before each three digits of a whole number, or "" when that is not clear. Another number on it says so, with a
+    unit and one or two decimals (``12,5 km`` leaves the point), as long as none has the other mark there. No language says it alone, and no
+    price does. A weight or a volume (``text``) is never settled: a shop's own number for 1¼ kg is ``1.250 kg`` in every country."""
+    if _POURED.search(text):
+        return ""
+    english = _main(lang) == "en"
+    if not english and _decimals(",", shown, _BESIDE) and not _decimals(".", shown):
         return "."
-    return "," if known and main == "en" and decimals(".", True) and not decimals(",", False) else ""
+    return "," if english and _decimals(".", shown, _BESIDE, _A_SUM) and not _decimals(",", shown) else ""
+
+
+def comma_decimals(lang: str, shown: str) -> bool:
+    """Whether a page writes decimals with a comma, by its numbers or by its language, so that ``3,418 m`` on it may be under four metres."""
+    return _decimals(",", shown, _BESIDE, _A_SUM) or bool(lang.strip()) and _main(lang) not in _POINT_DECIMALS
+
+
+def _main(lang: str) -> str:
+    """The language without its country; South African English apart, as it writes decimals with a comma."""
+    code = lang.strip().casefold().replace("_", "-")
+    return code if code == "en-za" else code.partition("-")[0]
+
+
+def _decimals(mark: str, shown: str, *beside: str) -> bool:
+    """Whether a text has a number with ``mark`` before one or two decimals; with ``beside``, one that has such a unit after it."""
+    n = rf"[0-9]+{re.escape(mark)}[0-9]{{1,2}}"
+    if beside:
+        before = rf"|[€£$]\s?{n}(?![0-9.,][0-9])" if _A_SUM in beside else ""
+        return bool(re.search(rf"(?<![\w.,]){n}(?:{'|'.join(beside)}){before}", shown, re.I))
+    return bool(re.search(rf"(?<![0-9.,/:-]){n}(?![0-9]|[.,/:-][0-9])|(?<![0-9.,])0{re.escape(mark)}[0-9]", shown))
 
 
 def ungrouped(text: str, mark: str) -> str:
@@ -320,6 +334,12 @@ def ungrouped(text: str, mark: str) -> str:
     found = _NUMBER.findall(text)
     m = _ONE_GROUP.search(text) if len(found) == 1 and mark else None
     return f"{text[:m.start()]}{m[1]}{m[3]}{text[m.end():]}" if m and m[2] == mark else text
+
+
+def doubted(text: str) -> str:
+    """A text whose one number has one comma before its last three digits, with a point there, which no field reads as thousands."""
+    m = _ONE_GROUP.search(text) if len(_NUMBER.findall(text)) == 1 else None
+    return f"{text[:m.start(2)]}.{text[m.end(2):]}" if m and m[2] == "," else text
 
 
 def _words(text: str) -> list[str]:

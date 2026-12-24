@@ -29,15 +29,22 @@ def read(cell, lang="", around="", field="height_m", kind="float", ld=False):
 
 
 @pytest.mark.parametrize("lang", ["de", "de-AT", "it", "nl", "da", "pt-BR", "tr", "es-ES"])
-def test_a_language_that_groups_with_a_point_settles_it(lang):
-    assert read("3.418 m", lang) == 3418.0
-    assert read("3.418 m", lang, kind="int") == 3418
+def test_a_language_with_a_decimal_comma_needs_a_number_of_the_page(lang):
+    """A shop's length of 3.418 m stands on German pages too, so the language alone does not say it."""
+    assert read("3.418 m", lang) is None
+    assert read("3.418 m", lang, "12,5 km") == 3418.0
+    assert read("3.418 m", lang, "12,5 km", kind="int") == 3418
+
+
+@pytest.mark.parametrize("lang,around,want", [
+    ("de", "", None), ("fr", "", None), ("pl", "", None), ("", "12,5 km", None), ("", "Bilet 4,50 zł", None), ("en", "12,5 km", None),
+    ("en-ZA", "", None), ("en", "", 3418), ("en-GB", "12.5 km", 3418), ("", "", 3418), ("ja", "", 3418)])
+def test_a_comma_in_a_whole_number_field_where_decimals_have_one(lang, around, want):
+    assert read("3,418 m", lang, around, kind="int") == want
 
 
 def test_another_number_of_the_page_settles_it():
     assert read("3.418 m", around="Der Weg ist 12,5 km lang.") == 3418.0
-    assert read("3.418 m", around="Eintritt 4,50 €") == 3418.0
-    assert read("1.250 kg", "de", "Anhänger 7,5 t", field="weight_kg") == 1250.0
     assert read("3,418 m", "en", "The path is 12.5 km long.") == 3418.0
     assert read("3,418 m", "en-GB", "Tickets £4.50") == 3418.0
 
@@ -45,8 +52,10 @@ def test_another_number_of_the_page_settles_it():
 @pytest.mark.parametrize("cell,lang,around", [
     # nothing says it, or a language with two customs
     ("3.418 m", "", ""), ("3.418 m", "en", ""), ("3,418 m", "en", ""), ("3.418 m", "es", ""), ("3.418 m", "de-CH", ""), ("3.418 m", "es-MX", ""),
-    # a shop writes one and a quarter kilos that way
-    ("1.250 kg", "de", ""), ("1.250 l", "it", ""),
+    # a shop writes one and a quarter kilos that way, whatever stands beside it
+    ("1.250 kg", "de", ""), ("1.250 l", "it", ""), ("1.250 kg", "de", "Anhänger 7,5 t"), ("1.500 l", "de", "Flasche 0,5 l"), ("1,250 kg", "en", "12.5 km"),
+    # a price says nothing about a length
+    ("3.418 m", "de", "Eintritt 4,50 €"),
     # the page writes decimals with the same mark, or both ways
     ("3.418 m", "de", "Gewicht 0.250 kg"), ("3.418 m", "de", "Der Weg ist 12.5 km lang."), ("3.418 m", "en", "Weight 12,5 kg and 12.5 kg"),
     ("3.418 m", "de", "ab 4.50 €"), ("3,418 m", "de", ""), ("3,418 m", "de", "12.5 km"), ("3.418 m", "en", "12,5 km"), ("3,418 m", "en", "12,5 km and 4.5 km"),
@@ -61,8 +70,8 @@ def test_without_one_clear_custom_it_stays_empty(cell, lang, around):
 
 def test_a_number_only_the_markup_writes_is_not_settled_by_the_page():
     """Markup writes decimals with a point in every language."""
-    assert read("3.418 m", "de", ld=True) is None
-    assert read("3.418 m", "de", "Höhe: 3.418 m", ld=True) == 3418.0
+    assert read("3.418 m", "de", "Weg 12,5 km", ld=True) is None
+    assert read("3.418 m", "de", "Höhe: 3.418 m, Weg 12,5 km", ld=True) == 3418.0
 
 
 def test_every_other_number_is_read_as_before():

@@ -919,10 +919,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
 - Two numbers fill a field only when its name or label says which one it wants: `2–6 guests` gives `min_guests` 2 and `max_guests` 6;
   `640 cm (21 ft)` gives `length_cm` 640 and `length_ft` 21, when both are the same size; `1 h 30 min` gives `duration_min` 90.
 - Any other two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
-  three digits marks thousands in an `int` field (`1,649 km` is 1649); in a `float` field that text stays empty. A number the page shows with
-  its unit is settled by the page's other numbers (`3.418 m` is 3418 beside `12,5 km`) or by its declared language where that groups with a
-  point (`de`, `it`, `nl`), if no other number on the page says the opposite. A weight or a volume needs the other number: `1.250 kg` may
-  be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
+  three digits marks thousands in an `int` field (`1,649 km` is 1649), but not on a page that writes its decimals with a comma or declares a
+  language that does (`de`, `fr`, `pl`); in a `float` field that text stays empty. A number the page shows with its unit is settled by
+  another number there with a unit (`3.418 m` is 3418 beside `12,5 km`), if none says the opposite. A price or the language alone does not
+  settle it, and a weight or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
   size, and a field with a name for a price reads no remarks. After the number only
   a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
   field empty, as it may be another thing's number: `6 berths` for `cabins`, `30 min break`. So harmless remarks are lost too, such as

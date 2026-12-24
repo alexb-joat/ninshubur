@@ -46,7 +46,7 @@ from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
-from .values import groups_with, ungrouped
+from .values import comma_decimals, doubted, groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -949,7 +949,8 @@ def _with_the_figures(doc: Doc, recs: list[dict], how, lang: str) -> None:
 
 def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
     """A number field's whole number in groups of three (``3.418 m``) without the mark, where the page settles what the mark means. Only
-    for a text the page shows: markup writes decimals with a point in every language."""
+    for a text the page shows: markup writes decimals with a point in every language. An ``int`` field takes a comma there for thousands, so
+    on a page that writes its decimals with one the text gets a point instead, which leaves the field empty."""
     named = how["structured"].get("numbers")
     names = [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
     if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
@@ -957,8 +958,9 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
     shown = " ".join(doc.text(MAX_TEXT).split())
     for name in names:
         for r in recs:
-            if isinstance(v := r.get(name), str) and " ".join(v.split()) in shown:
-                r[name] = ungrouped(v, groups_with(lang, shown, v)) if _MARKED.search(v) else v
+            if isinstance(v := r.get(name), str) and _MARKED.search(v) and " ".join(v.split()) in shown:
+                told = ungrouped(v, groups_with(lang, shown, v))
+                r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
 
 
 def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
