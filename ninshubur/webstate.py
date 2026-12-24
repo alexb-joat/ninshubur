@@ -627,7 +627,8 @@ def _link_text(v: str) -> str:
 def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROWS) -> dict:
     """The table for the page: at most ``limit`` rows (``total`` says how many there are). Cells are crawled text, so each goes through
     ``clean`` (a ``url`` field shows as host and path, and so does a text that is one link and nothing else, such as a licence's address,
-    which ``clean`` would show as ``[link]``); the page draws them as text."""
+    which ``clean`` would show as ``[link]``); the page draws them as text. The rows the order's
+    words left out go the same way, at most ``TABLE_ROWS`` of them."""
     table = order_table_raw(home, order, now)
     total = len(table["rows"])
     rows_ = table["rows"] if limit is None else table["rows"][:limit]
@@ -643,10 +644,15 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
         def one(x: Any) -> Any:
             return _link_text(x) if kinds.get(name) == "url" or isinstance(x, str) and _ONE_LINK.fullmatch(x) else clean(x, 200)
         return [one(x) for x in v] if isinstance(v, list) else one(v)
-    for r in rows_:
+    words = table.get("left_out_by_words")
+    gone = words["rows"][:TABLE_ROWS] if words else []
+    for r in [*rows_, *gone]:
         r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}
         r["source"], r["stage"] = clean(r["source"], 80), clean(r["stage"], 40)
-    return {**table, "rows": rows_, "total": total}
+    out = {**table, "rows": rows_, "total": total}
+    if words:
+        out["left_out_by_words"] = {**words, "rows": gone, "total": len(words["rows"])}
+    return out
 
 
 def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:

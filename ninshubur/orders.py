@@ -24,14 +24,14 @@ import os
 import re
 import sqlite3
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from . import lockfile, money
+from . import lockfile, money, orderwords
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -57,7 +57,7 @@ MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
 MAX_PAGES_PER_DAY = PAGES_PER_RUN * 24      # the most the explorer can read in a day: an order's quota lives under it
-TOP_KEYS = ("id", "title", "question", "state", "fields", "where", "how", "much")
+TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "where", "how", "much")
 FIELD_KEYS = ("type", "required", "values", "max", "max_items")
 
 
@@ -68,7 +68,8 @@ class OrderError(ValueError):
 @dataclass(frozen=True)
 class Order:
     """A checked order. ``fields`` keeps each field as written (a spec with ``type`` and, only when given, ``required``,
-    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out."""
+    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out. ``leave_out`` holds the words that keep
+    a row out of the table, by field (``orderwords``), and only the fields that have some."""
     id: str
     title: str
     question: str
@@ -77,6 +78,7 @@ class Order:
     where: dict[str, list[str]]
     how: dict[str, Any]
     much: dict[str, Any]
+    leave_out: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def required(self) -> list[str]:
@@ -95,6 +97,7 @@ class Order:
         """The order as the plain mapping the file holds (what ``render`` writes and ``parse`` reads back)."""
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,
                 "fields": {n: dict(s) for n, s in self.fields.items()},
+                **({"leave_out": {n: list(w) for n, w in self.leave_out.items()}} if self.leave_out else {}),
                 "where": {k: list(v) for k, v in self.where.items()},
                 "how": {"structured": self.how["structured"], "recipes": self.how["recipes"], "person_fields": "off"}
                 if self.how["structured"] else {"recipes": self.how["recipes"], "person_fields": "off"},
@@ -218,6 +221,29 @@ def _field(name: Any, spec: Any) -> dict:
         if not _whole(spec["max_items"]) or not 1 <= spec["max_items"] <= lim["list_max"]:
             raise OrderError(f"{where}: max_items must be a whole number from 1 to {lim['list_max']}, got {spec['max_items']!r}")
         out["max_items"] = spec["max_items"]
+    return out
+
+
+def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
+    """``leave_out``: for a field of the order, the words that keep a row out of the table (``orderwords``). Only a declared field with
+    words in it: a record keeps nothing else, and the person can see in the table's own column why a row went."""
+    out: dict[str, list[str]] = {}
+    block = _map({} if v is None else v, "leave_out")
+    for name in block:
+        if name not in declared:
+            raise OrderError(f"leave_out: {name!r} is not a field of the order (fields: {', '.join(declared)})")
+        if (t := declared[name]["type"]) not in orderwords.FIELD_TYPES:
+            raise OrderError(f"leave_out: {name} is a {t}, and words are looked for in fields of type {', '.join(orderwords.FIELD_TYPES)} only")
+        seen: set[tuple[str, ...]] = set()
+        words = _list(block, name, "leave_out", orderwords.MAX_WORDS)
+        for word in words:
+            if why := orderwords.refusal(word):
+                raise OrderError(f"leave_out.{name}: {why}")
+            if (said := orderwords.same(word)) in seen:
+                raise OrderError(f"leave_out.{name}: {word.strip()!r} is there twice (capitals, accents and punctuation don't matter)")
+            seen.add(said)
+        if words:
+            out[name] = [w.strip() for w in words]
     return out
 
 
@@ -440,6 +466,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"fields must list 1 to {MAX_FIELDS} fields, got "
                          f"{len(raw_fields) if isinstance(raw_fields, dict) else _kind(raw_fields)}")
     fields = {n: _field(n, s) for n, s in raw_fields.items()}
+    leave_out = _leave_out(data.get("leave_out"), fields)
 
     where = _map(data.get("where", {}) if data.get("where") is not None else {}, "where")
     _only(where, ("sites", "search", "sources"), "where")
@@ -492,7 +519,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
                  how=how_block,
-                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
+                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look},
+                 leave_out=leave_out)
 
 
 def path_for(home: Path, order_id: str) -> Path:
@@ -592,7 +620,7 @@ def copy_of(source: Order, order_id: str) -> Order:
 def with_state(order: Order, state: str) -> Order:
     if state not in STATES:
         raise OrderError(f"state {state!r} must be one of {', '.join(STATES)}")
-    return Order(order.id, order.title, order.question, state, order.fields, order.where, order.how, order.much)
+    return replace(order, state=state)
 
 
 def _value(text: str) -> Any:
@@ -607,7 +635,7 @@ def _value(text: str) -> Any:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
+    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
     state are not editable. Raises OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
@@ -620,13 +648,13 @@ def edited(order: Order, assignments: list[str]) -> Order:
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
         val = _value(raw)
-        if key in LIST_KEYS and isinstance(val, str):
+        if (key in LIST_KEYS or key.startswith("leave_out.")) and isinstance(val, str):
             val = [x.strip() for x in val.split(",") if x.strip()]
         parts = key.split(".")
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "labels", "stop") and val is not None:
+                if isinstance(node, dict) and p in ("structured", "labels", "stop", "leave_out") and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")

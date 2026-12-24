@@ -12,6 +12,7 @@ the policy file for what the gate would say about a site.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sqlite3
 import sys
@@ -141,12 +142,32 @@ def _facts(order: Order, home: Path, now: float) -> dict:
     files = 0 if shown.nothing else 1
     writes = (f"{_plural(files, 'file')}, {_plural(1 if schema['ok'] else 0, 'schema')}, "
               f"{_plural(len(plan.queued), 'URL')} queued on {_plural(len(plan.sites), 'site')}")
-    return {"order": order.id, "state": order.state, "writes": writes,
+    words = _words_facts(order, home)
+    return {"order": order.id, "state": order.state, "writes": writes, **({"leave_out": words} if words else {}),
             "counts": {"files": files, "schemas": 1 if schema["ok"] else 0, "urls": len(plan.queued), "sites": len(plan.sites)},
             "file": str(shown.path.name) if shown.path else None, "diff": shown.diff, "refusals": shown.refusals,
             "schema": schema, "urls": [{"url": o.url, "site": o.site, "queued": o.queued, "code": o.code} for o in plan.offers],
             "search": list(order.where["search"]), "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc),
             "cannot": list(CANNOT)}
+
+
+def _words_facts(order: Order, home: Path) -> dict | None:
+    """What the order's ``leave_out`` does to the records stored now; None for an order without it. A database that can't be read is no row."""
+    if not order.leave_out:
+        return None
+    from . import orderwords
+    from .db import connect_readonly
+    from .results import order_words
+    of, said = 0, orderwords.split(order.leave_out, [])[1]
+    with contextlib.suppress(FileNotFoundError, sqlite3.Error):
+        conn = connect_readonly(home)
+        try:
+            of, said = order_words(conn, order)
+        finally:
+            conn.close()
+    n = len(said["rows"])
+    return {"rows": n, "of": of, "words": said["words"],
+            "line": f"leaves out of the table: {n} of the {_plural(of, 'row')} stored now ({orderwords.counts(said['words'])})"}
 
 
 def cmd_preview(args, _app) -> int:
@@ -163,6 +184,8 @@ def cmd_preview(args, _app) -> int:
         text.append(f"  url: {u['url']}  " + ("queued" if u["queued"] else f"not queued ({u['code']})"))
     if order.where["search"]:
         text.append(f"  search terms: {len(order.where['search'])}, asked by `explore reach` inside its per-run limit (no URL queued now)")
+    if "leave_out" in facts:
+        text.append(f"  {facts['leave_out']['line']}")
     text += ["", *facts["forecast_lines"], "", "what an order cannot do:", *[f"  - {x}" for x in CANNOT]]
     if facts["refusals"]:
         text += ["", *[f"refused: {x}" for x in facts["refusals"]]]

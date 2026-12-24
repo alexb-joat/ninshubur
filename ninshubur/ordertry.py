@@ -503,6 +503,7 @@ def _field_reads(order, rec: dict) -> RecordRead:
 async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, transport=None, resolve=None, sleep=asyncio.sleep,
                    sandbox=None) -> TryResult:
     """One try. Never raises for a page's sake: a refusal, a failed fetch and a page that could not be read are each a result."""
+    from . import orderwords
     from .adapters.base import AdapterSpec, FetchPlan
     from .explorer.cycle import OrderRead, _parse
     from .explorer.extract import _bare
@@ -609,6 +610,10 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
             res.notes.append(f"what else this page gives could not be listed ({e.code})")
     res.record_count = len(page.mapped)
     res.records = [_field_reads(order, r) for r in page.mapped[:MAX_SHOWN]]
+    if order.leave_out:
+        for n, rec in enumerate(res.records, 1):
+            if by := orderwords.found(order.leave_out, {f.name: f.value for f in rec.fields if not f.left_out}):
+                res.notes.append(f"record {n} would be left out of the order's table: {', '.join(map(orderwords.named, by))}")
     if not page.mapped:
         res.records = [_field_reads(order, {})] if page.taint != "high" else []
     return res
@@ -725,6 +730,7 @@ def add_verbs(osub) -> None:
     t.set_defaults(fn=cmd_try, main_db=False)
     r = osub.add_parser("results", help="what an order found: one row per record (--csv or --json for export)")
     r.add_argument("id", help="an order id")
+    r.add_argument("--left-out", action="store_true", help="only the rows that the order's leave_out words keep out of the table, with the words")
     fmt = r.add_mutually_exclusive_group()
     fmt.add_argument("--csv", action="store_true", help="CSV, through the export formula guard")
     fmt.add_argument("--json", action="store_true", help="the rows as one JSON document")
