@@ -140,12 +140,14 @@ def test_api_live_the_screens_script_is_served(page):
 def test_api_look_a_second_look_while_one_runs_is_refused(page, monkeypatch):
     started, over = [], threading.Event()
     monkeypatch.setattr(webscreen, "run_look", sleeper(started, over=over))
-    assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
-    status, _, body = page.post("/api/look", {"source": "claude-status", "confirm": True})
-    assert status == 409 and "already running" in json.loads(body)["error"]
-    status, _, body = page.post("/api/look", {"source": "claude-status"})
-    assert status == 409, "the preview says so too"
-    over.set()
+    try:
+        assert page.post("/api/look", {"source": "acme-jobs", "confirm": True})[0] == 200
+        status, _, body = page.post("/api/look", {"source": "claude-status", "confirm": True})
+        assert status == 409 and "already running" in json.loads(body)["error"]
+        status, _, body = page.post("/api/look", {"source": "claude-status"})
+        assert status == 409, "the preview says so too"
+    finally:
+        over.set()  # a look left running would fail the tests after this one
 
 
 def test_api_look_the_look_is_stopped_at_the_timeout(page, monkeypatch):
