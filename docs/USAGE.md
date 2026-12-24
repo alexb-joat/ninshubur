@@ -469,7 +469,7 @@ What happens for each company:
    posting: location, department, workplace, employment, remote, roles) and the start of the text.
    Lines naming most of the profile's own terms come first (unwanted terms count too), newest
    first among equals. Tainted and held items and anything marked as person data are left out.
-   E-mail addresses, links, @handles and phone numbers are replaced by placeholders before the
+   E-mail addresses, links with `://` or `www.`, @handles and phone numbers are replaced by placeholders before the
    line leaves the database; names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
 3. **Check.** The reply must be one JSON object with an allowed label and at least one cited line
@@ -1322,6 +1322,6 @@ duration. robots.txt requests are not listed there, and the explorer's requests 
 ## What it will not do
 
 Log into anything, solve CAPTCHAs, bypass paywalls, use proxies, scrape LinkedIn, Facebook, X
-or Reddit, follow links found inside content (except an event site's speaker and sponsor pages, section 6b, and the explorer, sections 6d to 6f), store a raw page (outside the evaluation pages `gold build` saves, section 8g), send person data to a cloud
-model, or push anything anywhere without a human accepting it first. These are tested
+or Reddit, follow links found inside content (except an event site's speaker and sponsor pages, section 6b, and the explorer, sections 6d to 6f), store a raw page (outside the evaluation pages `gold build` saves, section 8g), send anything marked as person data
+to a cloud model, or push anything anywhere without a human accepting it first. These are tested
 invariants, not settings.

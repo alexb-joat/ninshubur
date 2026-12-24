@@ -229,8 +229,8 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
-X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything containing
-person data. These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything marked as
+person data (a name inside running text is not detected). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
