@@ -76,21 +76,32 @@ _ASKS = {kind: frozenset(text.split()) for kind, text in {
     "available": """available availability verfügbar vorhanden disponible disponibilidad disponibilité disponibile disponibilità
         beschikbaar tillgänglig tilgængelig tilgjengelig dostępne dostupno доступно доступен наличие""",
 }.items()}
-# A name with one of these asks the opposite, or the word turns an answer round: no built-in word is read for it.
-_OPPOSITE = frozenset("""no not non never without free forbidden prohibited prohibition banned ban restricted excluded exclude excludes
-    exempt exemption optional extra closed closure unavailable sold booked taken full occupied rented reserved missing discontinued
-    cancelled unnecessary nicht kein keine ohne frei gesperrt ausverkauft ausgebucht sans interdit gratuit sin prohibido gratis senza
-    vietato geen niet verboden ikke inte förbjudet forbudt bez zabronione zabranjeno besplatno без не нет запрещено бесплатно
-    бесплатный бесплатная бесплатен optionnel facultatif opcional facoltativo optioneel""".split())
-_OPPOSITE_END = ("verbot", "free", "frei", "less", "los")
-# A field about money: "Included" beside "fee" can mean that there is none, so only "none" is read.
-_COSTS = frozenset("""fee fees charge charges surcharge deposit cost costs price prices tax payment gebühr gebühren kosten preis kaution
-    frais tarif caution coste costo cuota avgift gebyr opłata kaucja naknada cijena cena плата взнос залог цена""".split())
+# A name or a label with a word of a ban, of an absence, of "not" or of "free of" asks the opposite, or turns an answer round: no built-in
+# word of meaning is read for it. Whole words first, then the beginnings, the parts and the ends of compounds.
+_OPPOSITE = frozenset("""no not non never without free ban bans banned banning restricted excluded exclude excludes exempt exemption optional
+    extra closed closure unavailable sold booked taken full occupied rented reserved missing discontinued cancelled unnecessary refused
+    absence lack nil nicht kein keine keinen ohne frei befreit untersagt gesperrt ausverkauft ausgebucht ausschluss ne pas sans aucun aucune
+    défense défendu défendus gratuit sin ningún ningun ninguna ausencia vedado vedada gratis senza nessun nessuna assenza chiuso geen niet
+    zonder vrij vrijgesteld ej inte ingen inga utan fri fritt befriad stängt ikke uden uten lukket stengt nie bez brak wolne wolny zamknięte
+    nije nema zatvoreno besplatno без не нет нема закрыто нельзя optionnel facultatif opcional facoltativo optioneel""".split())
+_OPPOSITE_START = tuple("""prohib proib interdi vietat diviet forbid disallow nonsmok nosmok zakaz zabron zabran esclus exclu exent exonér
+    забран запрет запрещ отсутств освобож некур беспл""".split())
+_OPPOSITE_PART = ("verbot", "verbod", "verbied", "förbud", "förbjud", "forbud", "forbod")
+_OPPOSITE_END = ("free", "frei", "less", "los", "vrij", "fri", "fritt")
+# A field about money, or about limits: "Included" beside "fee" can mean that there is none, and "Allowed" beside "restrictions" says
+# nothing, so only "none" is read.
+_COSTS = frozenset("""fee fees charge charges surcharge deposit cost costs price prices tax payment admission tuition rent toll fare dues
+    subscription supplement kaution eintritt kurtaxe frais tarif prix caution loyer péage redevance supplément cotisation taxe coste costo
+    cuota precio tasa alquiler fianza peaje tarifa suplemento matrícula prezzo tariffa tassa quota canone affitto cauzione pedaggio
+    supplemento retta huur borg tol leje husleje leie husleie hyra hyran kaucja czynsz cena wpisowe czesne myto naknada cijena taksa kirija
+    depozit članarina плата взнос залог цена сбор стоимость пошлина тариф налог доплата такса накнада кирија депозит чланарина""".split())
+_COSTS_START = ("opłat", "dopłat", "оплат", "аренд", "стоимост")
+_COSTS_END = ("gebühr", "gebühren", "kosten", "geld", "preis", "preise", "beitrag", "steuer", "miete", "avgift", "avgiften", "gebyr", "prijs",
+              "pris")
+_LIMITS = frozenset("""restriction restrictions limitation limitations einschränkung einschränkungen beschränkungen restricciones
+    restrizioni beperkingen begränsningar begrænsninger begrensninger ograniczenia ograničenja ограничения ограничење""".split())
 
 # -- remarks --------------------------------------------------------------------------------------------------------------------------
-# A remark behind a word of meaning that has one of these takes it back or narrows it. ``values.answer`` refuses more.
-_NARROWS = frozenset("""not nor or except excluding excluded optional required mandatory forbidden prohibited allowed included available
-    none booked full fully closed suspended removed ended coming leash""".split())
 _PLACES = ("spaces|space|places|place|bays|bay|spots|spot|rooms|room|seats|seat|beds|bed|berths|berth|plätze|platz|stellplätze|parkplätze|"
            "plazas|posti|plaatsen|platser|pladser|plasser|miejsc|miejsca|mjesta|mesta|мест|места|место")
 _PEOPLE = "staff|residents|members|guests|customers|students|employees|visitors|patrons|tenants"
@@ -99,7 +110,7 @@ _COUNT = re.compile(rf"(?!0+\s)\d{{1,4}} (?:{_PLACES})")
 _HOURS = re.compile(rf"(?:(?:until|till|from|bis|ab|à partir de|jusqu'à|hasta|desde|fino alle|dalle|tot|vanaf|till|från|indtil|do|od|до|с) )?"
                     rf"{_CLOCK}(?: ?[-–—] ?{_CLOCK})?")
 _ONLY = re.compile(rf"(?:{_PEOPLE}) only")
-# The only other remarks a built-in word of meaning stands before: any other may narrow it ("Allowed, in the garden").
+# The only other remarks a word of meaning, built in or the order's, stands before: any other may narrow it ("Allowed, in the garden").
 _PLAIN = re.compile(r"sorry|all year(?: round)?|all day|year[- ]round|at (?:the )?(?:desk|reception|entrance)|on (?:a )?(?:lead|leash)|on leads")
 _LEADING = re.compile(r"([^\W\d_]+)(?: ?[,:] ?| ?\( ?| ?[–—] ?| - )(.+)")
 _MARK = re.compile(r" ?[,(;] ?| ?[–—] ?| - |[.!] ")   # not a colon: what follows one is often a list ("Allowed: guide dogs")
@@ -119,6 +130,8 @@ def order_words(spec: dict) -> tuple[dict[str, list[str]], str]:
         words = spec[key]
         if spec.get("type") != "bool":
             return {}, f"{key} belongs to type bool only"
+        if any(isinstance(w, bool) for w in (words if isinstance(words, list) else [words])):
+            return {}, f"{key}: YAML reads an unquoted On, Off, Yes or No as true or false; put quotes around it"
         if not isinstance(words, list) or not 1 <= len(words) <= MAX_PHRASES:
             return {}, f"{key} must list 1 to {MAX_PHRASES} words or short phrases as the page writes them, such as [Garage]"
         for w in words:
@@ -131,11 +144,6 @@ def order_words(spec: dict) -> tuple[dict[str, list[str]], str]:
     return out, ""
 
 
-def _harmless(remark: str, also: frozenset[str] = frozenset()) -> bool:
-    words = set(values._WORD.findall(remark))
-    return not words & (_NARROWS | also) and values.answer(f"yes, {remark}")[0] is True
-
-
 def _remark(cell: str, phrase: str) -> str | None:
     """"" when the cell is the phrase, the remark when a mark and a remark follow it, else None."""
     if cell == phrase:
@@ -146,10 +154,9 @@ def _remark(cell: str, phrase: str) -> str | None:
     return rest[:-1] if "(" in m[0] and rest.endswith(")") else rest
 
 
-def _fits(remark: str, said: bool, also: frozenset[str] = frozenset()) -> bool:
-    """Whether what follows a mark leaves the answer ``said`` as it is: nothing, a count of places for a yes, "staff only" for a no, or a
-    remark that adds no condition."""
-    return not remark or bool((_COUNT if said else _ONLY).fullmatch(remark)) or _harmless(remark, also)
+def _fits(remark: str, said: bool) -> bool:
+    """Whether what follows a mark leaves the answer ``said`` as it is: nothing, a count of places for a yes, or one of a few remarks."""
+    return not remark or said and bool(_COUNT.fullmatch(remark)) or bool(_PLAIN.fullmatch(remark))
 
 
 def _own(cell: str, yes: list[str], no: list[str]) -> tuple[bool | None, str] | None:
@@ -158,8 +165,7 @@ def _own(cell: str, yes: list[str], no: list[str]) -> tuple[bool | None, str] | 
     for phrase, said in sorted(theirs, key=lambda t: -len(t[0])):
         if (remark := _remark(cell, phrase)) is None:
             continue
-        other = frozenset(w for p, s in theirs if s is not said for w in values._WORD.findall(p))
-        return (said, "") if _fits(remark, said, other) else (None, values.DEPENDS)
+        return (said, "") if _fits(remark, said) else (None, values.DEPENDS)
     return None
 
 
@@ -173,9 +179,19 @@ def _leading(cell: str) -> bool | None:
     return False if _ONLY.fullmatch(remark) else None
 
 
+def _opposite(word: str) -> bool:
+    return (word in _OPPOSITE or word.startswith(_OPPOSITE_START) or any(p in word for p in _OPPOSITE_PART)
+            or any(word.endswith(e) and word != e for e in _OPPOSITE_END))
+
+
+def _part(words: list[str], of: list[str]) -> bool:
+    """Whether ``words`` stand in ``of`` and are not all of it."""
+    return len(words) < len(of) and any(of[i:i + len(words)] == words for i in range(len(of) - len(words) + 1))
+
+
 def _meaning(name: str, labels: tuple[str, ...], cell: str) -> tuple[bool | None, str]:
     said = [w for text in (name.replace("_", " "), *labels) for w in values._WORD.findall(plain(text))]
-    if any(w in _OPPOSITE or w.endswith(_OPPOSITE_END) for w in said):
+    if any(map(_opposite, said)):
         return None, ""
     kinds = {kind for kind, words in _ASKS.items() for w in said if w in words or kind == "required" and w.endswith("pflicht")}
     if len(kinds) > 1:
@@ -184,22 +200,21 @@ def _meaning(name: str, labels: tuple[str, ...], cell: str) -> tuple[bool | None
         yes, no = _SAYS[next(iter(kinds))]
         if kinds != {"allowed"}:
             no = no | _NONE
-    elif set(said) & _COSTS:
+    elif any(w in _COSTS or w in _LIMITS or w.startswith(_COSTS_START) or w.endswith(_COSTS_END) for w in said):
         yes, no = frozenset(), _NONE
     else:   # a thing: it is there, or it is not; whether it "is required" says nothing, and "not included" may mean at a price
         yes = _SAYS["available"][0] | _SAYS["allowed"][0] | _SAYS["included"][0]
         no = _SAYS["available"][1] | _SAYS["allowed"][1] | _NONE
-    # the field's own words may stand before the word of meaning: "Booking required", "Dogs not allowed", "Parking available"
+    # the whole name or a whole label may stand before the word of meaning ("Booking required", "Dogs not allowed", "Parking available"),
+    # never a part of one, which names another thing ("Baby allowed" says nothing of a baby cot)
     asks = frozenset().union(*_ASKS.values())
-    own = {w for w in said if w not in asks}
-    head, _, tail = cell.partition(" ")
-    for text in (cell, tail) if head in own else (cell,):
+    things = [[w for w in values._WORD.findall(plain(t)) if w not in asks] for t in (name.replace("_", " "), *labels)]
+    whole = [" ".join(t) for t in things if t and not any(_part(t, other) for other in things)]
+    for text in [cell, *(cell[len(t) + 1:] for t in whole if cell.startswith(f"{t} "))]:
         for phrase, answer_ in [(p, True) for p in yes] + [(p, False) for p in no]:
             if (remark := _remark(text, phrase)) is None:
                 continue
-            if not remark or (_COUNT if answer_ else _ONLY).fullmatch(remark) or answer_ and _HOURS.fullmatch(remark) or _PLAIN.fullmatch(remark):
-                return answer_, ""
-            return None, values.DEPENDS
+            return (answer_, "") if _fits(remark, answer_) else (None, values.DEPENDS)
     return None, ""
 
 

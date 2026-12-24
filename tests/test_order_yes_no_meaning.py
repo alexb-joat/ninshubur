@@ -29,7 +29,7 @@ OWN = {"means_yes": ["Garage", "Private car park", "Free of charge"], "means_no"
 
 
 @pytest.mark.parametrize("text, answer", [
-    ("Garage", True), ("garage.", True), ("Private  Car Park", True), ("Garage, behind the house", True), ("Garage (20 spaces)", True),
+    ("Garage", True), ("garage.", True), ("Private  Car Park", True), ("Garage, behind the house", None), ("Garage (20 spaces)", True),
     ("Free of charge", True), ("Street only", False), ("Street only - sorry", False), ("Members only", False), ("Yes, members", False),
     ("Garage, but not on Sundays", None), ("Garage, on request", None), ("Garage or street only", None), ("Garages nearby", None),
     ("A garage", None), ("Garage, street only", None), ("Yes", True), ("No", False), ("Available", True),
@@ -65,3 +65,42 @@ def test_the_words_are_kept_in_the_file_and_changed_with_order_edit():
     assert "means_yes" not in orders.edited(order, ["fields.parking.means_yes="]).fields["parking"]
     with pytest.raises(orders.OrderError, match="in both"):
         orders.edited(order, ["fields.parking.means_no=Garage"])
+
+
+@pytest.mark.parametrize("label, text", [
+    ("Interdiction de fumer", "Autorisé"), ("Prohibición de fumar", "Permitido"), ("Divieto di fumo", "Consentito"),
+    ("Rookverbod", "Toegestaan"), ("Rökförbud", "Tillåtet"), ("Rygeforbud", "Tilladt"), ("Røykeforbud", "Tillatt"),
+    ("Zakaz palenia", "Dozwolone"), ("Zabrana pušenja", "Dozvoljeno"), ("Запрет курения", "Разрешено"), ("Rauchverbot", "Erlaubt"),
+    ("Prohibits dogs", "Allowed"), ("Nonsmoking", "Not allowed"),
+])
+def test_a_label_of_a_ban_in_any_language_gets_no_word_of_meaning(label, text):
+    assert read_fields(_order("smoking", label), {"smoking": text})[0].get("smoking") is None
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("baby_cot", "", "Baby allowed"), ("car_charger", "", "Car allowed"), ("pool_towels", "", "Pool available"),
+    ("bike_rental", "", "Bike not allowed"), ("fires", "Camp fire", "Fire not allowed"),
+])
+def test_a_part_of_the_name_names_another_thing(name, label, text):
+    assert read_fields(_order(name, label), {name: text})[0].get(name) is None
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("parking_allowed", "", "Forbidden, visitors only"), ("parking", "", "Not allowed, residents only"),
+    ("parking", "", "Not available, guests only"), ("fee", "Anmeldegebühr", "Inbegriffen"), ("admission", "", "Included"),
+    ("tuition", "", "Included"), ("rent", "", "Included"), ("toll", "", "Included"), ("restrictions", "", "Allowed"),
+])
+def test_a_ban_for_some_and_an_included_fee_say_nothing(name, label, text):
+    assert read_fields(_order(name, label), {name: text})[0].get(name) is None
+
+
+@pytest.mark.parametrize("text", ["Garage, demolished", "Garage, rented out", "Garage, gone", "Garage (neighbour's)", "Garage, from 22:00"])
+def test_an_order_s_own_word_stands_before_the_same_few_remarks(text):
+    assert read_fields(_order(**OWN), {"parking": text})[0].get("parking") is None
+
+
+@pytest.mark.parametrize("words", [["On"], "Off"])
+def test_an_unquoted_on_or_off_is_refused_with_the_reason(words):
+    spec = yaml.safe_load(f"means_yes: {words if isinstance(words, str) else '[' + words[0] + ']'}")
+    with pytest.raises(orders.OrderError, match="true or false; put quotes"):
+        _order(**spec)

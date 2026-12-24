@@ -945,8 +945,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
   `Included`, `Not included`, `Extra`. A plain thing such as `parking`: `Available`, `Permitted`, `Included`, or `Not available`,
   `Forbidden`, `None`; `Required` and `Optional` say nothing about it. The word stands alone, or after the field's own words (`Booking
-  required`); a remark behind it leaves the field empty, except a few such as `(all year)` or `(20 spaces)`. A field that asks the
-  opposite (`fee_free`, `no_dogs`, `closed`) gets none of these words.
+  required`); a remark behind it leaves the field empty, except a few such as `(all year)` or `(20 spaces)`. A field whose name or
+  label has a word for a ban, an absence, "not" or "free of" (`fee_free`, `no_dogs`, `Rauchverbot`, `Zakaz palenia`) gets none of these
+  words, and a field about a price, a fee or a deposit, or about restrictions, reads only `None`. Those words are closed lists in the twelve
+  languages; one they do not have can get through.
 - Where a topic has words of its own, name them for the field, whole words or short phrases, up to 20 for each answer:
 
   ```yaml
@@ -954,8 +956,8 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
     parking: {type: bool, means_yes: [Garage, Own car park], means_no: [Street only]}
   ```
 
-  Capitals don't matter. A cell counts when it is the phrase, or starts with it before a comma, a bracket or a dash and a remark with no
-  condition. An order is refused when one phrase is in both lists. From the command line:
+  Capitals don't matter. A cell counts when it is the phrase, or starts with it before a comma, a bracket or a dash and one of the
+  same few remarks. An order is refused when one phrase is in both lists. From the command line:
   `ninshubur order edit ID 'fields.parking.means_no=Street only, No car park'` (an empty value takes the words away).
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`). With a time, a weekday or a remark around it the day is read too, in the twelve languages:
