@@ -161,7 +161,7 @@ def test_a_name_in_any_section_of_a_shop_label_is_found_and_the_section_named(se
     assert f"{A} and {B}: the {A} label names {B} in its {words}\n" in out
     assert f"{A} and {B}: {A} is not mentioned in the {B} label (looked for in the only section openFDA gives)" in out
     assert "not mentioned in these labels" not in out
-    assert f"  not printed by Ninshubur, read it at the link of the {A} label: {words}\n" in out
+    assert f"{A} and {B}: not printed by Ninshubur, read it at the link of the {A} label: {words}\n" in out
 
 
 def test_the_sections_read_are_named_under_the_label_and_counted_with_the_pair():
@@ -216,3 +216,35 @@ def test_a_label_stored_by_another_version_of_the_reader_is_not_shown_until_it_i
     out = shelf.out()
     assert f"{A}: no label to show. The stored one was read by another version of Ninshubur" in out
     assert f"not checked for {B} in the {A} label, there is no label to show" in out and "not mentioned in these labels" not in out
+
+
+# -- finding 4: whole names only ----------------------------------------------------------------------------------------
+SHORT, LONG = "dolin", "ethyl dolin"
+
+
+def test_a_name_inside_a_longer_listed_name_is_not_that_medicine():
+    shelf = Shelf(SHORT, LONG, B).label(SHORT, 1).label(LONG, 2).label(B, 3, drug_interactions=["Avoid ethyl dolin."])
+    out = shelf.out()
+    assert f"{SHORT} and {B}: the {B} label names {SHORT}" not in out
+    assert f"{SHORT} and {B}: the {B} label has {SHORT} inside the longer name {LONG}, in its drug interactions" in out
+    assert f"{SHORT} and {B}: {SHORT} by itself is not mentioned in the {B} label" in out
+    assert f"{LONG} and {B}: the {B} label names {LONG} in its drug interactions" in out
+    pair = out[out.index(f"{SHORT} and {B}:"):out.index(f"{LONG} and {B}:")]
+    assert "Avoid ethyl dolin." in pair and ">>" not in pair and "marks" not in pair       # nothing is marked as the short name
+    out = shelf.label(B, 3, drug_interactions=["Avoid Ethyl-Dolin and dolin."]).out()
+    assert f"{SHORT} and {B}: the {B} label names {SHORT} in its drug interactions" in out and "Avoid Ethyl-Dolin and >>dolin<<." in out
+
+
+def test_a_label_of_another_medicine_with_the_name_in_it_says_so_and_is_not_checked():
+    """openFDA's search for the short name can answer with the label of the longer one."""
+    out = Shelf(SHORT, B).label(SHORT, openfda={"substance_name": ["ETHYL DOLIN"]}).label(B, 2).out()
+    assert f"  THIS CAN BE THE LABEL OF ANOTHER MEDICINE: none of its active ingredients is given as {SHORT} by itself." in out
+    assert f"the {SHORT} label was not checked for {B}: it can be the label of another medicine" in out
+    assert "not mentioned in these labels" not in out
+    assert "ANOTHER MEDICINE" in Shelf(SHORT).label(SHORT, openfda={}).out()             # no active ingredients given: not known either
+    assert "ANOTHER MEDICINE" not in Shelf(SHORT).label(SHORT, openfda={"substance_name": ["OTHERINE", "DOLIN"]}).out()
+
+
+def test_a_recall_of_a_longer_listed_name_is_not_one_of_the_short_name():
+    shelf = Shelf(SHORT, LONG).read("recall", SHORT, _body(_recall("Ethyl dolin", 1), _recall("Dolin", 2)))
+    assert [r["attrs"]["ingredients"] for r in shelf.items.values()] == [[LONG], [SHORT]]

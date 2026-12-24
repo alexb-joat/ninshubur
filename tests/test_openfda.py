@@ -91,7 +91,7 @@ def test_a_text_cut_at_the_cap_says_so_and_a_name_after_the_cut_still_counts():
     long = "word " * 3000 + "samplitol"
     (item,) = _read("label", "examplamine", _label_body(drug_interactions=[long])).items
     assert len(item.text) <= 10_000 and "samplitol" not in item.text
-    assert item.attrs["cut"] == ["drug_interactions"] and item.attrs["mentions"] == {"samplitol": {"drug_interactions": "text"}}
+    assert item.attrs["cut"] == ["drug_interactions"] and item.attrs["mentions"] == {"samplitol": {"drug_interactions": {"as": "samplitol", "raw": False}}}
 
 
 def test_a_label_text_passes_the_detectors_in_every_section():
@@ -173,7 +173,7 @@ def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
     out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
                  _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
     assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
-    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of 214 labels openFDA had for examplamine" in out
+    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of 214 labels openFDA found for examplamine" in out
     assert "drugInfo.cfm?setid=11111111-" in out
     assert "recall D-0002-2026, Class II, 2026-09-02" in out and "failed dissolution test" in out
     assert out.count(WARNING) == 3                                        # the label and each of the two recalls

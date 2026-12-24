@@ -323,6 +323,10 @@ What it reads and how it reads:
   and active ingredients. Labels of medicines sold without a prescription often have no drug interactions section and name other
   medicines in their warnings. The sections are named under each label. Only three of them are printed; when the name stands in
   another one, the pair names that section, and you read it at the label's link.
+- **Whole names.** Only the names you list are looked for, as whole words. When one listed name holds another (ethinyl estradiol and
+  estradiol), the longer one doesn't count as the shorter one, and the line says so. Ninshubur can't know a longer name you didn't
+  list. openFDA can also answer with a label whose active ingredient has the longer name; the label then says that it can be the
+  label of another medicine, and its pairs read "not checked".
 - **"not mentioned in these labels"** means that neither name was found in the sections named under those two labels, and nothing
   more. It doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
 - **"not checked"** stands there instead when finding no name would prove nothing: a section came in a form Ninshubur can't read, or
