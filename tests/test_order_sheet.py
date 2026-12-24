@@ -276,6 +276,49 @@ def test_two_draws_joined_in_one_file_are_refused_also_when_their_answers_agree(
     assert "row 2: is there with different pages or values" in said     # an open line of another draw is no copy either
 
 
+@pytest.mark.parametrize("lost", ["publisher", "row"])
+@pytest.mark.parametrize("wrong", ["no", ""])
+def test_a_line_from_a_copy_that_lost_a_column_is_refused_instead_of_read_shifted(shelf, home, tmp_path, capsys, lost, wrong):
+    head, body = drawn(tmp_path / "s.csv", {n: ("yes", wrong) for n in range(1, 5)}, "--rows", "4")
+    at = head.index(lost)
+    code, said = score(tmp_path / "s.csv", [head, *body[:2], *([*r[:at], *r[at + 1:]] for r in body[2:])], capsys)
+    where = "row 3" if lost == "publisher" else "row 3 of the file"
+    assert code == 2 and f"{where}: has fewer cells than the header" in said and "copies with different columns" in said and "row 1" not in said
+
+
+def test_an_open_line_that_lost_a_column_does_not_become_a_no(shelf, home, tmp_path, capsys):
+    head, body = drawn(tmp_path / "s.csv", {}, "--rows", "9")
+    row = next(r for r in body if r[head.index("price")])
+    row[head.index(ordersheet.WRONG)] = "no"
+    del row[head.index("publisher")]
+    code, said = score(tmp_path / "s.csv", [head, *body], capsys)
+    assert code == 2 and f"row {row[0]}: has fewer cells than the header" in said
+
+
+@pytest.mark.parametrize("replaced", [0, 30])
+def test_a_line_whose_empty_last_cells_a_spreadsheet_cut_is_read(shelf, home, tmp_path, capsys, replaced):
+    head, body = drawn(tmp_path / "s.csv", {1: ("yes", ""), 2: ("no", ""), 3: ("yes", "price")}, "--rows", "5")
+    for r in body:
+        while not r[-1]:
+            r.pop()
+    replace_rows(home, replaced)      # also when the table has changed since the sheet was drawn
+    code, said = score(tmp_path / "s.csv", [head, *body], capsys)
+    assert code == 0 and "3 of 5 rows answered" in said and "2 of 3 " in said and "1 of 2 " in said
+
+
+@pytest.mark.parametrize("mark", ["", "\ufeff"])
+def test_copies_joined_file_after_file_are_read_past_the_second_header(shelf, home, tmp_path, capsys, mark):
+    head, mine = drawn(tmp_path / "s.csv", {1: ("yes", ""), 2: ("no", "")}, "--rows", "4")
+    _, yours = drawn(tmp_path / "s.csv", {3: ("yes", ""), 4: ("no", "")}, "--rows", "4")
+    code, said = score(tmp_path / "s.csv", [head, *mine, [mark + head[0], *head[1:], ""], *yours], capsys)
+    assert code == 0 and "4 of 4 rows answered" in said and "2 of 4 " in said
+    code, said = score(tmp_path / "s.csv", [head, *mine, [mark + yours[0][0], *yours[0][1:]], *yours[1:]], capsys)     # its header taken out
+    assert code == 0 and "4 of 4 rows answered" in said
+    for other in ([mark + head[0], *head[1:3], *head[4:]], [mark + ";".join(head)]):      # another column set, another separator
+        code, said = score(tmp_path / "s.csv", [head, *mine, other, *yours], capsys)
+        assert code == 2 and "line 5 of the file is a second header with other columns" in said and "is not yes or no" not in said
+
+
 def test_a_table_that_grew_since_the_draw_is_not_spoken_for(shelf, home, tmp_path, capsys):
     head, body = drawn(tmp_path / "s.csv", {n: ("yes", "") for n in range(1, 31)}, "--rows", "30")
     conn = connect(home)
@@ -284,7 +327,7 @@ def test_a_table_that_grew_since_the_draw_is_not_spoken_for(shelf, home, tmp_pat
     conn.close()
     code, said = score(tmp_path / "s.csv", [head, *body], capsys)
     assert code == 0 and "the order has 330 rows now" in said
-    assert "all the rows the sheet was drawn from" in said and "all the order's rows" not in said
+    assert "if you had checked every row the sheet was drawn from" in said and "left open" not in said and "all the order's rows" not in said
 
 
 def test_a_column_the_order_gained_is_named_as_not_judged(shelf, home, tmp_path, capsys):
@@ -294,6 +337,8 @@ def test_a_column_the_order_gained_is_named_as_not_judged(shelf, home, tmp_path,
     (home / "orders" / "shelf-data.yaml").write_text(text)
     code, said = score(tmp_path / "s.csv", [head, *body], capsys)
     assert code == 0 and "the table's own shares" not in said and "not on the sheet, so nobody judged it: pieces" in said
+    assert main(["order", "score", "shelf-data", str(tmp_path / "s.csv"), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["not_judged"] == ["pieces"]
 
 
 def test_a_note_and_an_error_have_the_sheets_own_row_number(shelf, home, tmp_path, capsys):

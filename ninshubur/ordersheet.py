@@ -86,6 +86,7 @@ class Score:
     columns: dict[str, dict[str, int]] = field(default_factory=dict)    # of the rows that fit: filled, empty, wrong, missing
     notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number
     repeats: int = 0                # lines left out because they give a row's answer again
+    not_judged: list[str] = field(default_factory=list)     # the order's fields that are not on the sheet
 
 
 def _cells(path: Path, order_id: str) -> list[list[str]]:
@@ -107,6 +108,14 @@ def _cells(path: Path, order_id: str) -> list[list[str]]:
         if rows and FITS in rows[0] and WRONG in rows[0]:
             return rows
     raise SheetError(f"{path} is not a sheet of order {order_id}: it has no column “{FITS}” and “{WRONG}”")
+
+
+def _header(r: list[str]) -> list[str]:
+    """A header line's names, without the quotes a byte order mark leaves in front and the empty columns a spreadsheet adds."""
+    names = [c.strip().strip('"') for c in r]
+    while names and not names[-1]:
+        names.pop()
+    return names
 
 
 def _plain(cell: str) -> str:
@@ -146,6 +155,15 @@ def _as_drawn(cells: tuple[str, ...], names: list[str], named: list[str], now: l
     return fits.pop() if len(fits) == 1 else cells
 
 
+def _shifted(r: list[str], cells: tuple[str, ...], now: list[tuple[str, ...]]) -> bool:
+    """Whether a line shorter than the header lacks a column, so its answers stand under other columns. A spreadsheet may also cut the empty
+    cells at a line's end, and the table may have changed since: then no answer stands among the drawn cells, and the line is read."""
+    if cells in now:
+        return False
+    return (any(c.strip().lower().rstrip(".") in YES | NO for c in r[1:len(cells) + 1])
+            or any((*t[:j], *t[j + 1:], "") == cells for t in now for j in range(len(t))))
+
+
 def _once(found: list[_Line], bad: list[str]) -> tuple[list[_Line], int]:
     """One line for each row, and how many lines were left out for saying the same again. A line without an answer gives way to one with
     an answer. Lines of one number that hold different rows (two draws in one file) or different answers go to ``bad``."""
@@ -178,12 +196,22 @@ def read(path: Path, order, table: list[dict]) -> Score:
     names = head[len(FIRST):end]
     if tuple(head[:len(FIRST)]) != FIRST or not names or not set(names) <= set(order.fields):
         raise SheetError(f"{path} is not a sheet of order {order.id}: its columns are not the order's fields ({', '.join(order.fields)})")
-    out, bad = Score(columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names}), []
+    out, bad = Score(columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names},
+                     not_judged=[n for n in order.fields if n not in names]), []
     now, found = _cells_now(names, order, table), []
     for k, r in enumerate(body, 1):
-        r = r + [""] * (len(head) - len(r))
+        r = [r[0].lstrip("\ufeff"), *r[1:]]    # files joined end to end: the second one's byte order mark, and its header
+        if any(FITS in c for c in r):
+            if _header(r) == _header(head):
+                continue
+            raise SheetError(f"line {k} of the file is a second header with other columns or another separator; score each copy by itself")
+        short, r = len(r) < len(head), r + [""] * (len(head) - len(r))
         n = row_number(r[0])
         at = f"{k} of the file" if n is None else str(n)    # no number there: its place, so it is never taken for another row
+        if short and _shifted(r, tuple(_plain(c) for c in r[1:end]), now):
+            bad.append(f"row {at}: has fewer cells than the header, and its answer is not where the header has it; if the file joins copies with "
+                       "different columns, score each copy by itself")
+            continue
         said = r[fits].strip().lower().rstrip(".")
         named = [x.strip().lower() for x in re.split(r"[,;|\n]", _unguard(r[wrong])) if x.strip()]
         if len(named) == 1 and named[0].rstrip(".") in NOTHING and named[0] not in names:
@@ -231,8 +259,7 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
     out = [f"{s.answered} of {s.rows} rows answered; the order has {now_rows} rows now"]
     if not s.answered:
         return [*out, "no row is answered yet: write yes or no under “" + FITS + "”"]
-    unseen = [n for n in order.fields if n not in s.columns]
-    whole = s.answered == s.rows == now_rows == s.in_table and not unseen
+    whole = s.answered == s.rows == now_rows == s.in_table and not s.not_judged
     gone = s.rows - s.in_table
     if s.repeats:
         out.append(f"{s.repeats} {'line repeats' if s.repeats == 1 else 'lines repeat'} a row and its answer, so "
@@ -242,11 +269,11 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
     if gone:
         out.append(f"{gone} of the sheet's {s.rows} rows {'is' if gone == 1 else 'are'} not in the table now as the sheet has "
                    f"{'it' if gone == 1 else 'them'}: read again since, or a value was written another way when the sheet was saved")
-    if unseen:
-        out.append(f"not on the sheet, so nobody judged {'it' if len(unseen) == 1 else 'them'}: {', '.join(unseen)}")
+    if s.not_judged:
+        out.append(f"not on the sheet, so nobody judged {'it' if len(s.not_judged) == 1 else 'them'}: {', '.join(s.not_judged)}")
     out.append("every row was answered, so these are the table's own shares" if whole else
-               "in brackets: where the share of all the rows the sheet was drawn from lies with 95% confidence, if the answered rows are the "
-               "ones drawn")
+               "in brackets: where the share would most likely lie (95% confidence) if you had checked every row the sheet was drawn from" +
+               (", unless the rows left open differ from the others" if s.answered < s.rows else ""))
     errors = {n: c for n, c in s.columns.items() if c["wrong"] or c["missing"]}
     if errors:
         wide = max(map(len, errors))
