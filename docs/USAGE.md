@@ -123,8 +123,8 @@ ninshubur suggest --held
 
 A suggestion is held, and never exported to a calendar, when its evidence was tainted (the text
 contained something that looked like an injected instruction, a script, a key), its source is
-under suspicion (a high-severity item puts a source in `suspect` at once, a lesser one lowers its
-reputation until it gets there; new items from a suspect source are held), or a single T2/T3 source claims something worth more than the corroboration threshold.
+under suspicion (a high-severity item or a changed page structure puts a source in `suspect` at once,
+a lesser item lowers its reputation until it gets there; new items from a suspect source are held), or a single T2/T3 source claims something worth more than the corroboration threshold.
 `ninshubur sources review <name>` shows why a source is suspect or quarantined, with hashes, not
 the content; `--clear` restores it after a human looked.
 
@@ -1294,7 +1294,7 @@ exports are.
   90 to 180 days, and fetching stops automatically when a review lapses.
 
 - **Models:** nothing is sent to a model unless you run `ninshubur qualify` (section 6c) or `ninshubur embed`,
-  press Try it on the page, or turn on `relevance.embeddings`. The local model is free; a remote one (`qualify`
+  press Try it on the Prompts tab, or turn on `relevance.embeddings`. The local model is free; a remote one (`qualify`
   only) needs `--max-usd`, and `--dry-run` prints the estimate first.
 
 ## 11. When something looks wrong
