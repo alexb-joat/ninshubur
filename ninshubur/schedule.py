@@ -15,15 +15,17 @@ so these rules can only bring ``broken`` sooner, never later.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import json
 import math
 import os
 import random
+import re
 import sqlite3
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import admission, control, heartbeat, lockfile, sdnotify
@@ -42,6 +44,7 @@ MAX_FOLLOWUP_ROUNDS = 2
 ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-address streaks
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
+FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
@@ -51,6 +54,32 @@ def raised_at(e: BaseException) -> str:
     while tb is not None and tb.tb_next is not None:
         tb = tb.tb_next
     return f"{Path(tb.tb_frame.f_code.co_filename).name}:{tb.tb_lineno}" if tb else "unknown"
+
+
+def wrong_setting(adapter, src: SourceConfig, state: dict, now: float) -> str | None:
+    """The one key of ``src.params`` without which the adapter can plan and with which it raises, or None when that can't
+    be told (it plans, so the failure is elsewhere, or no single key is to blame). Only the key's name is ever said."""
+    def planned(params: dict) -> list | None:
+        try:
+            return list(adapter.plan(replace(src, params=params), copy.deepcopy(state), now))
+        except Exception:  # noqa: BLE001 - the question is only whether it raises
+            return None
+
+    if planned(src.params) is not None:
+        return None
+    without = {k: planned({n: v for n, v in src.params.items() if n != k}) for k in src.params}
+    found = [k for k, p in without.items() if p] or [k for k, p in without.items() if p is not None]
+    return found[0] if len(found) == 1 and re.fullmatch(r"[a-z0-9_]{1,40}", str(found[0])) else None
+
+
+def failed_text(name: str, state: dict) -> str | None:
+    """The sentence ``health`` shows for a source whose last run raised, or None."""
+    rec = state.get(FAILED)
+    if not isinstance(rec, dict):
+        return None
+    what = (f"its setting params.{rec['setting']} can't be used; correct it in config.yaml" if rec.get("setting")
+            else f"it failed ({rec.get('error')} at {rec.get('where')}); its params in config.yaml may be wrong")
+    return f"Source {name} is not being read: {what}. `ninshubur run --only {name}` tries it again."
 
 
 @dataclass
@@ -599,7 +628,12 @@ class Scheduler:
     async def run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
         token = current_source.set(name)
         try:
-            report = await self._run_source(name, force=force, boosted=boosted)
+            try:
+                report = await self._run_source(name, force=force, boosted=boosted)
+            except sqlite3.Error:  # the database, not this source: the tick reports it
+                raise
+            except Exception as e:  # noqa: BLE001 - a wrong setting, or a bug of ours: this source backs off, the others go on
+                report = self._source_failed(name, e)
         finally:
             current_source.reset(token)
         if HUB.on:
@@ -608,6 +642,30 @@ class Scheduler:
                      reason=report.note or None, fetched=report.fetched, changed=report.changed,
                      unchanged=report.unchanged, refused=report.refused, errors=report.errors, stored=report.stored,
                      held=report.held, dropped=report.dropped, health=report.health, next_due_at=report.next_due_at or None)
+        return report
+
+    def _source_failed(self, name: str, e: Exception) -> RunReport:
+        """A run that raised counts as a failed run of its source. The error's own text can quote a setting or a page, so
+        it is not kept: its type, where it was raised, and the setting's name."""
+        src = self.cfg.sources[name]
+        adapter = self.adapter(src.adapter)
+        state = uj(self.ingestor.ensure_source(src, adapter.spec)["state"])
+        now = self.now()
+        try:
+            events = {"events": self.events_for(adapter.spec)} if "events" in adapter.spec.needs else {}
+            setting = wrong_setting(adapter, src, {**state, **events}, now)
+        except sqlite3.Error:
+            raise
+        except Exception:  # noqa: BLE001 - naming the setting is a help, never a second way to fail
+            setting = None
+        state[FAILED] = {"setting": setting, "error": type(e).__name__, "where": raised_at(e), "at": now}
+        self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+        self.ingestor.policy_log.write({"event": "source_failed", "source": name, "setting": setting,
+                                        "error": type(e).__name__, "where": raised_at(e)})
+        report = RunReport(source=name, errors=1, note=failed_text(name, state))
+        self._reschedule(src, adapter.spec, report)
+        row = self.ingestor.source(name)
+        report.health, report.next_due_at = row["health"], float(row["next_due_at"])
         return report
 
     async def _run_source(self, name: str, *, force: bool = False, boosted: bool = False) -> RunReport:
@@ -635,6 +693,7 @@ class Scheduler:
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
         state.pop("events", None)  # not persisted
+        state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:
             report.note = "; ".join(problems)[:300]

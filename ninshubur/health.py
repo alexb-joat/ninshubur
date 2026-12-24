@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Six rules, each a short code, one plain sentence and a start time:
+Seven rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
@@ -10,6 +10,7 @@ Six rules, each a short code, one plain sentence and a start time:
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
                     five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
+``source_failed``   the last run of an enabled source raised, most often on a wrong setting: ``degraded``.
 ``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
 ``lock_expired``    a lock file is older than its lease (``lockfile.STALE_S``): ``degraded``.
 
@@ -80,7 +81,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True) -> Health:
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
-        for rule in (_explorer_idle, _sources_overdue, _address_gone, _handoff_unread, _lock_expired):
+        for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
             try:
@@ -247,6 +248,33 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
     since, name, line = min(hits)
     more = f" ({len(hits) - 1} more sources have addresses gone)" if len(hits) > 1 else ""
     return Reason("address_gone", f"Source {name}: {_plain(line)}{more}", float(since), "degraded")
+
+
+def _source_failed(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """An enabled source whose last run raised (``schedule.failed_text``): nothing is read from it, though its health
+    stays ``ok``."""
+    from .schedule import FAILED, failed_text  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("SELECT name, state FROM sources WHERE enabled=1 ORDER BY name").fetchall()
+    finally:
+        conn.close()
+    hits = []
+    for r in found:
+        try:
+            state = json.loads(r["state"] or "{}")
+            text = failed_text(_name(r["name"]), state)
+            if text:
+                hits.append((float(state[FAILED]["at"]), text))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    if not hits:
+        return None
+    since, text = min(hits)
+    more = f" ({len(hits) - 1} more sources failed too)" if len(hits) > 1 else ""
+    return Reason("source_failed", text + more, since, "degraded")
 
 
 def _plain(text: str, limit: int = 300) -> str:
