@@ -301,6 +301,20 @@ def test_a_new_boot_between_two_daemon_beats_excuses_the_time_the_machine_was_of
     assert heartbeat.excused(beats, T0 + 9 * 3600) == [(T0 + 30, T0 + 8 * 3600 - 120)]
 
 
+def test_a_daemon_that_died_before_the_power_off_is_excused_only_from_the_explorers_last_run():
+    H = 3600.0
+    runs = [_b(T0 + h * H, who="explorer", period_s=H) for h in (-1, 0.1, 1.1, 2.1)]
+    beats = [_b(T0, boot=T0 - 5000), *runs, _b(T0 + 12 * H, boot=T0 + 11 * H)]
+    assert heartbeat.excused(beats, T0 + 13 * H) == [(T0 + 2.1 * H, T0 + 11 * H)]
+
+
+def test_a_restart_between_two_explorer_runs_stays_excused():
+    H = 3600.0
+    beats = [_b(T0 - 600, who="explorer", period_s=H), _b(T0, boot=T0 - 5000), _b(T0 + 1200, boot=T0 + 1170),
+             _b(T0 - 600 + H, who="explorer", period_s=H)]
+    assert heartbeat.excused(beats, T0 + 2 * H) == [(T0, T0 + 1170)]
+
+
 def test_a_boot_time_that_moves_by_jitter_excuses_nothing_and_an_unknown_one_excuses_nothing():
     jitter = [_b(T0, boot=T0 - 5000), _b(T0 + 30, boot=T0 - 5000 + 20)]
     assert heartbeat.excused(jitter, T0 + 100) == []
