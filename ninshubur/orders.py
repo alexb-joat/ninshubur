@@ -239,6 +239,9 @@ def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
         for word in words:
             if why := orderwords.refusal(word):
                 raise OrderError(f"leave_out.{name}: {why}")
+            if t == "enum" and not any(orderwords.stands_in(word, v) for v in declared[name]["values"]):
+                raise OrderError(f"leave_out.{name}: no value of {name} has {word.strip()!r}, so it would never leave out a row "
+                                 f"(values: {', '.join(declared[name]['values'])[:200]})")
             if (said := orderwords.same(word)) in seen:
                 raise OrderError(f"leave_out.{name}: {word.strip()!r} is there twice (capitals, accents and punctuation don't matter)")
             seen.add(said)
@@ -635,8 +638,8 @@ def _value(text: str) -> Any:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
-    state are not editable. Raises OrderError, and nothing is changed in that case."""
+    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes
+    the key. The id and the state are not editable. Raises OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
     data = {**order.to_data()}

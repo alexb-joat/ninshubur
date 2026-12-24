@@ -10,7 +10,8 @@ empty cell the page has a value for.
 
 The draw is by the seed alone (a hash, as in ``labelsheet``), each site giving its share, so nobody picks the good rows. An answer that
 can't be read is named with its row and nothing is counted: no answer is guessed. The sheet leaves out what the table leaves out (records
-a detector flagged, rows with a word of the order's ``leave_out``, whose number is printed) and goes through the exports' formula guard. Neither command fetches anything or writes to the database."""
+a detector flagged, rows with a word of the order's ``leave_out``, whose number is printed) and goes through the exports' formula guard.
+Neither command fetches anything or writes to the database."""
 from __future__ import annotations
 
 import csv
@@ -158,12 +159,15 @@ def _share(k: int, n: int, whole: bool) -> str:
     return f"{f'{k} of {n}':<9} {100 * k / n:.0f}%" + ("" if whole else f" [{100 * lo:.0f}–{100 * hi:.0f}]")
 
 
-def lines(s: Score, order, now_rows: int) -> list[str]:
-    """What ``order score`` prints. With every row of the order answered the shares are the table's own, so no interval is given."""
+def lines(s: Score, order, now_rows: int, left_out: str = "") -> list[str]:
+    """What ``order score`` prints. With every row of the order answered the shares are the table's own, so no interval is given.
+    ``left_out`` says which rows the order's words took out of the table: the sheet may hold them, so then the shares are not its own."""
     out = [f"{s.answered} of {s.rows} rows answered; the order has {now_rows} rows now"]
     if not s.answered:
         return [*out, "no row is answered yet: write yes or no under “" + FITS + "”"]
-    whole = s.answered == s.rows == now_rows
+    whole = s.answered == s.rows == now_rows and not left_out
+    if left_out:
+        out.append(f"{left_out}. A sheet drawn before the words were set may hold such rows; `ninshubur order sheet {order.id}` draws a new one")
     out += [f"  what was asked for        {_share(s.fit, s.answered, whole)}",
             f"  nothing wrong or missing  {_share(s.clean, s.fit, whole)}, of the rows that fit"]
     out.append("every row was answered, so these are the table's own shares" if whole else
@@ -182,7 +186,7 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
 
 # -- the commands --------------------------------------------------------------------------------------------------------
 def _order_and_rows(args, app):
-    """The order, its rows, and how many rows its ``leave_out`` words keep out of the table as a line ("" for an order without them)."""
+    """The order, its rows, and what its ``leave_out`` words keep out of the table (``orderwords.split``; {} when that is nothing)."""
     from .db import connect_readonly
     from .orders import load
     from .results import order_words
@@ -190,9 +194,10 @@ def _order_and_rows(args, app):
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):
-        return order, [], ""
+        return order, [], {}
     try:
-        return order, rows_of(conn, order, app.now()), order_words(conn, order)[1]["line"] if order.leave_out else ""
+        said = order_words(conn, order)[1] if order.leave_out else {}
+        return order, rows_of(conn, order, app.now()), said if said.get("rows") else {}
     finally:
         conn.close()
 
@@ -202,10 +207,11 @@ def cmd_sheet(args, app) -> int:
     from .logs import write_private
     from .orders import OrderError
     try:
-        order, rows, left_out = _order_and_rows(args, app)
+        order, rows, said = _order_and_rows(args, app)
     except OrderError as e:
         print(f"order sheet: {e}", file=sys.stderr)
         return 2
+    left_out = said.get("line", "")
     if not rows:
         print(f"order sheet: order {order.id} has no row {'left: ' + left_out if left_out else 'yet'}", file=sys.stderr)
         return 1
@@ -238,12 +244,14 @@ def cmd_score(args, app) -> int:
 
     from .orders import OrderError
     try:
-        order, rows, _ = _order_and_rows(args, app)
+        order, rows, said = _order_and_rows(args, app)
         got = read(Path(args.sheet), order)
     except (OrderError, SheetError) as e:
         print("\n".join(f"order score: {x}" for x in str(e).split("\n")), file=sys.stderr)
         return 2
-    print(json.dumps({"order": order.id, "rows_now": len(rows), **asdict(got)}, ensure_ascii=True) if args.json else "\n".join(lines(got, order, len(rows))))
+    gone = {"left_out_by_words": len(said["rows"])} if said else {}
+    print(json.dumps({"order": order.id, "rows_now": len(rows), **gone, **asdict(got)}, ensure_ascii=True) if args.json else
+          "\n".join(lines(got, order, len(rows), said.get("line", ""))))
     return 0
 
 

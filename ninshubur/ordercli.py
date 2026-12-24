@@ -280,7 +280,19 @@ def _row(order: Order, home: Path, now: float) -> dict:
     return {"id": order.id, "state": order.state, "title": order.title, "pages_today": u.pages_today,
             "pages_quota": order.much["pages_per_day"], "records": u.records, "records_today": u.records_today,
             "last_record": u.last_record, "history_pages": f.pages_read, "records_per_100_pages": per100,
-            "stop": order.much.get("stop")}
+            "stop": order.much.get("stop"), **_shown(order, home)}
+
+
+def _shown(order: Order, home: Path) -> dict:
+    """How many of the order's stored rows are in its table, and how many its words left out; {} when they left out none. ``records`` and the
+    stop rule don't look at the words, and they count something else: the hand-off files of the last 14 days."""
+    words = _words_facts(order, home)
+    return {"in_table": words["of"] - words["rows"], "left_out_by_words": words["rows"]} if words and words["rows"] else {}
+
+
+def _shown_text(r: dict) -> str:
+    n, gone = r["in_table"], r["left_out_by_words"]
+    return f"{_plural(n + gone, 'stored row')}: {n} in the table, {gone} left out by the order's words"
 
 
 def _yield_text(r: dict) -> str:
@@ -295,10 +307,11 @@ def cmd_list(args, _app) -> int:
     done = orders.finish_met(home, now)
     good, bad = orders.load_all(home)
     rows = [_row(o, home, now) for o in sorted(good, key=lambda o: o.id)]
-    text = [f"{r['state']:<8} {r['id']:<24} records {r['records']} ({r['records_today']} today)  pages {r['pages_today']}/{r['pages_quota']}  "
+    said = {r["id"]: f"; {_shown_text(r)}" if "in_table" in r else "" for r in rows}
+    text = [f"{r['state']:<8} {r['id']:<24} records {r['records']} ({r['records_today']} today){said[r['id']]}  pages {r['pages_today']}/{r['pages_quota']}  "
             f"yield {_yield_text(r)}  last {_iso(r['last_record']) or '-'}  {r['title'][:50]}" for r in rows]
     text += [f"refused   {name}: {why}" for name, why in sorted(bad.items())]
-    text += [f"set {o.id} done ({why})" + ("" if out.code == 0 else f", but the file could not be written: {out.error or out.refusals}")
+    text += [f"set {o.id} done ({why}{said.get(o.id, '')})" + ("" if out.code == 0 else f", but the file could not be written: {out.error or out.refusals}")
              for o, why, out in done]
     _say(args, {"orders": rows, "refused": bad,
                 "set_done": [{"order": o.id, "why": why, "written": out.code == 0} for o, why, out in done]},
