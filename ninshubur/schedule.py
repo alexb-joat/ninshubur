@@ -1267,6 +1267,10 @@ class Scheduler:
                     steps.mark("suggest")
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
+                if isinstance(e, (sqlite3.Error, OSError)) and storage_code(e) == "disk_full":
+                    # Whichever write failed. With nothing free it is the first one (the sources' rows), so no site is asked.
+                    why = "disk_full"
+                    due = bool(due) or self._store_failed is not None  # the crawl that could not be stored is still due
                 why = why or "tick_error:" + type(e).__name__
                 steps.mark("error")
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,

@@ -101,3 +101,39 @@ def test_only_a_full_disk_is_told_from_other_storage_errors_and_excused_by_the_w
     assert schedule.storage_code(sqlite3.OperationalError("database is locked")) == "store_error"
     assert schedule.feeds_watchdog(due=True, worked=False, why="disk_full")
     assert not schedule.feeds_watchdog(due=True, worked=False, why="store_error")
+
+
+def test_a_disk_too_full_for_the_tick_s_first_write_is_a_wait_too_and_feeds_the_watchdog(home, monkeypatch):
+    """With nothing at all free, writing the sources' rows fails before the crawl is reached."""
+    env = daemon_env(home)
+    pings = []
+    monkeypatch.setattr(schedule.sdnotify, "notify", pings.append)
+    fill(env)
+    ticks(env, 1, monkeypatch)
+    once, real = pages(env), env.scheduler.sync_sources
+
+    def full():
+        env.conn.execute("CREATE TABLE no_room(x)")
+
+    monkeypatch.setattr(env.scheduler, "sync_sources", full)
+    pings.clear()
+    ticks(env, 30, monkeypatch)
+    assert pages(env) == once and whys(home) == ["disk_full"] * 31
+    assert pings.count("WATCHDOG=1") == 30
+    monkeypatch.setattr(env.scheduler, "sync_sources", real)
+    env.conn.execute("PRAGMA max_page_count=1000000")
+    ticks(env, 1, monkeypatch)
+    assert env.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] > 0
+
+
+def test_another_error_in_the_tick_s_first_write_is_no_excuse(home, monkeypatch):
+    env = daemon_env(home)
+    pings = []
+    monkeypatch.setattr(schedule.sdnotify, "notify", pings.append)
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(env.scheduler, "sync_sources", locked)
+    ticks(env, 3, monkeypatch)
+    assert whys(home) == ["tick_error:operationalerror"] * 3 and "WATCHDOG=1" not in pings
