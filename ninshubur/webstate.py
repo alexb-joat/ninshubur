@@ -646,7 +646,8 @@ _ONE_LINK = re.compile(r"https?://\S+")
 
 
 def _link_text(v: str) -> str:
-    """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``."""
+    """A crawled link as text for a table cell: host and path, no query, no scheme. ``clean`` would show it as ``[link]``.
+    A LinkedIn profile stays ``[link]``: ``clean`` knows its address without the scheme too."""
     try:
         sp = urlsplit(v)
     except ValueError:   # a text field's own words, never checked as an address

@@ -567,8 +567,9 @@ What happens for each company:
    posting: location, department, workplace, employment, remote, roles) and the start of the text.
    Lines naming most of the profile's own terms come first (unwanted terms count too), newest
    first among equals. Tainted and held items and anything marked as person data are left out.
-   E-mail addresses, links with `://` or `www.`, LinkedIn profile addresses written without either, @handles and phone
-   numbers are replaced by placeholders before the line leaves the database; names of people in running text are not detected.
+   E-mail addresses, links with `://` or `www.`, LinkedIn profile addresses (`linkedin.com/in/…`, `/pub/…`) written
+   without either, @handles and phone numbers are replaced by placeholders before the line leaves the database;
+   names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
 3. **Check.** The reply must hold one JSON object with an allowed label and at least one cited line
    number, and every cited number must be a line that was shown. A reply that fails gets one
