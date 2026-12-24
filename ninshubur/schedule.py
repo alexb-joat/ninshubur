@@ -370,8 +370,8 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
 def note_no_answer(state: dict, report: RunReport, now: float, *, others_answer: bool = False) -> None:
     """The source's streak of runs that asked and got nothing usable (errors, refusals, answers we could not read), kept in
     ``state["no_answer"]`` as ``{"n", "since", "last"}`` (``last`` is a code) so ``health`` can say so. One good answer ends
-    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in. ``others_answer``: the adapter knows
-    that this run says nothing against the source (``still_answers`` of ``event_sites``)."""
+    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in.
+    ``others_answer``: the adapter knows that this run says nothing against the source (``still_answers`` of ``event_sites``)."""
     if report.good or others_answer:
         state.pop(NO_ANSWER, None)
     elif report.errors or report.refused:
