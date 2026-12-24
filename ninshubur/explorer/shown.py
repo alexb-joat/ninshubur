@@ -373,6 +373,7 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
 
 
 _GOES_ON_AFTER = re.compile(r"[,:;&/(–—-]$|\b(?:and|of|the|or|for|with|in|und|der|die|das|von|mit|y|de|del|la|el|i|et|du)$", re.I)
+_AFTER_A_NAME = re.compile(r"^\s*[–—,;|·•-]+\s*")
 _COUNTS = re.compile(r"(\d{1,3})\s?[.)]\s+(?=[^\W\d_])")
 
 
@@ -837,28 +838,116 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
     for h in heads:
         for a in h.ancestors():
             holds[id(a)] = holds.get(id(a), 0) + 1
-    out: list[tuple[str, str | None, dict[str, str]]] = []
-    firsts: list[str] = []
-    others: list[list[Node]] = []
+    blocks: list[tuple[Node, list[Node]]] = []
     for h in heads:
         card = h
         while card.parent is not None and holds[id(card.parent)] == 1:
             card = card.parent
-        if card is h or budget[0] <= 0 or len(out) >= MAX_ROWS:
+        if card is h or budget[0] <= 0:
             continue
         inner = list(_walk(card, budget))
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
-        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
+        blocks.append((h, inner[:cut]))
+    return _blocks(blocks or _under(heads, budget), names, link, budget, named, dated)
+
+
+def _blocks(blocks: list[tuple[Node, list[Node]]], names: list[str], link, budget: list[int],
+            named: Named, dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+    """A thing for each node with a name and the nodes that speak of it, when these have enough of the order's fields and reach no person."""
+    out: list[tuple[str, str | None, dict[str, str]]] = []
+    firsts: list[str] = []
+    others: list[list[Node]] = []
+    for h, inner in blocks:
+        if budget[0] <= 0 or len(out) >= MAX_ROWS:
+            break
+        pairs = [(label, v) for label, v, _ in _pairs(inner, budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
         if (name and not _section(name) and _enough(rec, names, dated) and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
-            around = [a for a in h.ancestors() if a.tag == "a"][:1]
+            around = [a for a in (h, *h.ancestors()) if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
             firsts.append(_first_line(h, budget))
-            others.append(inner[:cut])
+            others.append(inner)
     return _linked(out, firsts, others, link, budget) if len(out) >= 2 else []
+
+
+def _block_of(like: Node, parts: list[Node | str], budget: list[int]) -> list[Node]:
+    """A block with copies of these parts of the page, as if they had one of their own; its nodes."""
+    block = Node("div", {}, None, like.depth)
+    todo: list[tuple[Node, list[Node | str]]] = [(block, parts)]
+    while todo and budget[0] > 0:
+        at, inside = todo.pop()
+        for part in inside:
+            if isinstance(part, str):
+                at.texts.append(part)
+                at.text_at.append(len(at.children))
+            else:
+                budget[0] -= 1
+                at.children.append(Node(part.tag, part.attrs, at, at.depth + 1))
+                todo.append((at.children[-1], in_page_order(part)))
+    return [block, *_walk(block, budget)]
+
+
+def _under(heads: list[Node], budget: list[int]) -> list[tuple[Node, list[Node]]]:
+    """Headings that stand in one block with what is said under each: every one has the parts up to the next heading, or a rule. Where the last
+    one's end isn't marked, it takes no more parts, and no other kind of part, than the others have."""
+    parent = heads[0].parent
+    if parent is None or any(h.parent is not parent for h in heads):
+        return []
+    own, found = {id(h) for h in heads}, []
+    budget[0] -= len(parent.children)
+    for part in in_page_order(parent):
+        if not isinstance(part, str) and id(part) in own:
+            found.append((part, []))
+            ended = False
+        elif found and not ended:
+            if not isinstance(part, str):
+                ended = part.tag == "hr" or _heads(part) or any(n.tag in _HEADINGS for n in _walk(part, budget)) or _section(text_of(part, budget))
+            if not ended:
+                found[-1][1].append(part)
+    before = [parts for _, parts in found[:-1]]
+    kinds, most = {p.tag for parts in before for p in parts if not isinstance(p, str)}, max(map(len, before), default=0)
+    last = found[-1][1]
+    end = next((i for i, p in enumerate(last) if i >= most or not isinstance(p, str) and p.tag not in kinds), len(last))
+    del last[end:]
+    return [(h, _block_of(h, parts, budget)) for h, parts in found if parts]
+
+
+def _entries(nodes: list[Node], names: list[str], budget: list[int], named: Named) -> list[tuple[Node, list[Node]]]:
+    """The entries of a list that each start with a bold or a linked name, where no heading names them; each with what follows the name. A
+    start that is one of the order's fields is a label."""
+    lists: dict[tuple[int, str], list[tuple[Node, Node, list[Node | str]]]] = {}
+    holders: set[int] = set()
+    aside = False
+    for n in nodes:
+        if n.tag in _HEADINGS:
+            text = text_of(n, budget)
+            aside = _section(text) or bool(_LEADS.match(text))
+        if aside or n.tag not in ("li", "p", "div", "article", "section") or n.parent is None or budget[0] <= 0:
+            continue
+        parts, after = [n], []
+        while len(parts) and not isinstance(parts[0], str) and parts[0].tag in ("li", "p", "div", "article", "section", "span") and len(after) < 50:
+            after[:0] = parts[1:]
+            budget[0] -= len(parts[0].children)
+            parts = [p for p in in_page_order(parts[0]) if isinstance(p, str) or p.children or p.texts or p.tag == "br"]
+        if not parts or isinstance(parts[0], str) or parts[0].tag not in ("b", "strong", "a"):
+            continue
+        after[:0] = parts[1:]
+        name = text_of(parts[0], budget)
+        budget[0] -= len(names)
+        if (not name or len(name) > MAX_NAME or not after or name.endswith(":") or isinstance(after[0], str) and after[0].lstrip().startswith(":")
+                or any(matches(f, name, named) for f in names)):
+            continue
+        if isinstance(after[0], str):
+            after[0] = _AFTER_A_NAME.sub("", after[0])
+        lists.setdefault((id(n.parent), n.key), []).append((n, parts[0], after))
+        holders.update(id(a) for a in n.ancestors())
+    out = [(name, _block_of(n, after, budget)) for found in lists.values() if 2 <= len(found) <= MAX_HEADINGS
+           for n, name, after in found if id(n) not in holders]
+    return [(name, inner) for name, inner in out if not (
+        _may_be_a_name(text_of(name, budget)) and any(_LIFE & set(words(label)) for label, _, _ in _pairs(inner, budget)))]
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
@@ -879,4 +968,7 @@ def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: 
         if not out:
             out = _cards(nodes, level, names, link, budget, named, dated)
             _dated([rec for _, _, rec in out], dated)
+    if not out:
+        out = _blocks(_entries(nodes, names, budget, named), names, link, budget, named, dated)
+        _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- An order reads lists whose things have no heading, only a bold or a linked name at the start of each entry (`<b>Bora</b> Cloth: nylon, Price: 4 €`), and headings with the facts loose below them. A bold start that is one of the order's fields stays a label. The last thing under loose headings takes no more than the others have, so a contact line at the end isn't taken for its own.
+
 - A name in a table cell or a block's heading comes without the number a list counts its things with (`1. Bora`, `2. Jugo`) and without a second line of another kind below it. It stays whole when both lines look alike, when the first line goes on, or when only the second line tells two things apart.
 
 - A page that leaves out the closing tags of table cells, rows and list items, as HTML allows and old pages do, is read like any other; before, each cell stood inside the one before and the table was lost.

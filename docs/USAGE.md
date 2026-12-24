@@ -908,6 +908,9 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   wrong column, name the right one in `labels`. The headings may be plain cells when two of them fit the name or a field.
   When no name on the list is a link, a row or a block gets the one link beside its name, if each has its own on the same site and it isn't
   one to write, to book or to a seller. Without any it gets the page's address, so the same thing on two list pages is two rows.
+- Without such blocks, headings of one level that stand side by side each have the text up to the next one, or up to a rule. The last one takes
+  no more than the others have. Without headings, the entries of a list (or paragraphs, or boxes of one kind) that start with a bold or a linked
+  name are read in the same way; not when that start is one of the order's fields, as it is a label then.
 - Of a name cell or a block's heading only the first line is the name, when it is marked up by itself and a line of another kind follows. A
   number the list counts with (`1.`, `2.`) is left out. If that makes two names the same, the names stay whole.
 - A page without structured data and without such a list gives one record when it is about one thing: its one main heading is the name, the
