@@ -898,6 +898,10 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
+  When no column is called so, the name is the first column before the order's fields whose cells are all different and mostly letters, or the
+  one with the links to the things' pages; columns such as `No.`, `Type`, `Photo` or `Maker` are passed over. A column called `Size`, `Service` or
+  `Player` there means that the table is not a list of things, and when two columns could be the name, the table gives nothing. If it picks a
+  wrong column, name the right one in `labels`. The headings may be plain cells when two of them fit the name or a field.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
 - A page without structured data and without such a list gives one record when it is about one thing: its one main heading is the name, the
   page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes

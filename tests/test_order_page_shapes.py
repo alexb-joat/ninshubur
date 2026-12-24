@@ -124,7 +124,8 @@ def test_things_of_a_list_without_addresses_get_the_list_s():
     assert all("url" not in r for r in read("<h1>Bells</h1>", head=two + ld("Product", name="Tenor bell", weight="3 kg"), **mapped("weight")))
 
 
-TABLE = ("<h1>Bells</h1><table><tr><th>Name</th><th>Metal</th><th>Weight</th></tr><tr><td><a href='/tenor'>Tenor bell</a></td><td>bronze</td><td>412 kg</td></tr>"
+TABLE = ("<h1>Bells</h1><table><tr><th>Name</th><th>Metal</th><th>Weight</th></tr>"
+         "<tr><td><a href='/tenor'>Tenor bell</a></td><td>bronze</td><td>412 kg</td></tr>"
          "<tr><td><a href='/treble'>Treble bell</a></td><td>iron</td><td>90 kg</td></tr></table>")
 TWO = order("name url metal weight")
 
@@ -158,3 +159,57 @@ def test_a_field_that_meets_a_person_is_not_filled_from_a_row():
     o["how"]["structured"]["map"]["metal"] = "maker.name"
     head = ld("Product", name="Tenor bell", maker={"@type": "Person", "name": "Jane Roe"}) + ld("Product", name="Treble bell")
     assert all("metal" not in r for r in read(TABLE, head=head, **o))
+
+
+# -- tables: a name column called after the kind of thing, and headings in plain cells -------------------------------------------
+def table(head: str, *rows: str, cell: str = "th") -> str:
+    """A table from rows written as ``a | b | c``; a name in ``<...>`` links to its own page."""
+    def tr(row: str, tag: str) -> str:
+        cells = (f'<a href="/{c.strip()[1:-1].lower()}">{c.strip()[1:-1]}</a>' if c.strip().startswith("<") else c.strip() for c in row.split("|"))
+        return "<tr>" + "".join(f"<{tag}>{c}</{tag}>" for c in cells) + "</tr>"
+    return f"<table>{tr(head, cell)}{''.join(tr(row, 'td') for row in rows)}</table>"
+
+
+KITE = order("name url stoff spannweite preis")
+
+
+@pytest.mark.parametrize(("page", "names"), [
+    (table("Drachen | Stoff | Spannweite", "<Bora> | Nylon | 2 m", "<Mistral> | Seide | 3 m"), ["Bora", "Mistral"]),
+    (table("Drachen | Stoff | Spannweite", "Bora | Nylon | 2 m", "Mistral | Seide | 3 m"), ["Bora", "Mistral"]),                  # without links
+    (table("Nr. | Drachen | Stoff | Spannweite", "1 | Bora | Nylon | 2 m", "2 | Mistral | Seide | 3 m"), ["Bora", "Mistral"]),
+    (table("Typ | Drachen | Stoff | Spannweite", "Lenk | Bora | Nylon | 2 m", "Einleiner | Mistral | Seide | 3 m"), ["Bora", "Mistral"]),
+    (table("Stoff | Spannweite | Drachen", "Nylon | 2 m | <Bora>", "Seide | 3 m | <Mistral>"), ["Bora", "Mistral"]),              # the links tell
+    ("<table><tr><td colspan=3>Alle Drachen</td></tr>" + table("Drachen | Stoff | Spannweite", "Bora | Nylon | 2 m", "Drachen | Stoff | Spannweite",
+                                                               "Mistral | Seide | 3 m")[7:], ["Bora", "Mistral"]),                # a title, headings twice
+    (table("Name | Stoff | Spannweite", "Bora | Nylon | 2 m", "Mistral | Seide | 3 m", cell="td"), ["Bora", "Mistral"]),          # plain cells
+    (table("Drachen | Stoff | Spannweite", "Bora | Nylon | 2 m", "Mistral | Seide | 3 m", cell="td"), ["Bora", "Mistral"]),
+])
+def test_a_table_is_read_when_its_name_column_or_its_headings_are_not_marked_so(page, names):
+    got = read(page, **KITE)
+    assert [(r["name"], r["stoff"], r["spannweite"]) for r in got] == list(zip(names, ("Nylon", "Seide"), ("2 m", "3 m"), strict=True))
+
+
+@pytest.mark.parametrize("page", [
+    table("Größe | Stoff | Spannweite", "Klein | Nylon | 2 m", "Groß | Seide | 3 m"),                          # sizes of one kite
+    table("Spieler | Stoff | Spannweite", "Jana Roth | Nylon | 2 m", "Ole Sand | Seide | 3 m"),                # people
+    table("Verkäufer | Stoff | Spannweite", "Jana Roth | Nylon | 2 m", "Ole Sand | Seide | 3 m"),
+    table("Drachen | Beruf | Stoff | Spannweite", "Jana Roth | Lehrerin | Nylon | 2 m", "Ole Sand | Koch | Seide | 3 m"),
+    table("Drachen | Stoff | Spannweite", "Bora | Nylon | 2 m", "Bora | Seide | 3 m"),                         # one name twice tells nothing apart
+    table("Drachen | Stoff | Spannweite", "1021 | Nylon | 2 m", "1022 | Seide | 3 m"),
+    table("Drachen | Werkstatt | Stoff | Spannweite", "Bora | <Norden> | Nylon | 2 m", "Mistral | <Watt> | Seide | 3 m"),   # which one is the name?
+    table("Stoff | Spannweite | Werkstatt", "Nylon | 2 m | Norden", "Seide | 3 m | Watt"),
+    table("Suppe | Brot | Getränk", "Linsen | Roggen | Tee", "Erbsen | Weizen | Saft"),                        # a menu
+    table("Leistung | Preis | Dauer", "Reparatur | 20 € | 1 h", "Beratung | 10 € | 2 h"),                      # a price list of something else
+    table("Stoff | Nylon", "Spannweite | 2 m", "Preis | 40 €", cell="td"),                                     # facts of one kite, two cells a row
+    table("Stoff | Nylon | Spannweite | 2 m", "Preis | 40 € | Farbe | rot", "Schnur | 30 m | Alter | 2", cell="td"),
+    table("Stoff | Spannweite", "Preis | Farbe", "Schnur | Alter", cell="td"),
+])
+def test_a_table_whose_names_are_not_surely_known_gives_nothing(page):
+    assert read(page, **KITE) == []
+
+
+def test_a_plain_row_of_headings_keeps_the_checks_on_people():
+    rows = ("Bora | Nylon | 2 m", "Jana | Seide | 0777 123456", "Mistral | Hauptstraße 12a | 3 m")
+    got = read(table("Drachen | Stoff | Spannweite", *rows, cell="td"), **KITE)
+    assert [(r["name"], r.get("stoff")) for r in got] == [("Bora", "Nylon"), ("Mistral", None)]
+    assert read(table("Drachen | Stoff | Spannweite | Telefon", "Bora | Nylon | 2 m | x", "Mistral | Seide | 3 m | y", cell="td"), **KITE) == []

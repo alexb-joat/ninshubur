@@ -31,6 +31,7 @@ MAX_LABEL = 40
 MAX_NAMED = 5          # labels an order may name for one field
 MAX_TOWN = 60
 MAX_COLUMNS = 100
+MAX_NAME = 120         # a longer text in a column that isn't called a name is a description
 MAX_HEADINGS = 500     # a page with more headings of one level is not read as cards
 _WS = re.compile(r"\s+")
 _WORD = re.compile(r"[^\W_]+")
@@ -122,6 +123,21 @@ _SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "c
 _LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizenship", "education", "qualification", "pronoun", "hobby", "hobbie",
                    "experience", "position", "beruf", "geboren", "ausbildung", "profesión", "nacido", "nacida", "métier", "né", "née", "zanimanje",
                    "rođen", "rođena", "профессия", "родился", "родилась"})
+# Columns that stand beside the things' names, and columns that tell sizes or options of one thing apart: neither gives a name.
+_BESIDE_A_NAME = frozenset({"ref", "reference", "no", "nr", "number", "num", "id", "sku", "code", "lot", "rank", "row", "pos", "photo", "picture", "image",
+                            "bild", "foto", "slika", "imagen", "category", "type", "kind", "group", "section", "kategorie", "art", "typ", "tip", "tipo",
+                            "categoría", "catégorie", "kategorija", "status", "state", "note", "comment", "remark", "description", "link", "website",
+                            "web", "download", "file", "map", "place", "country", "region", "county", "date", "year", "when", "ort", "land", "jahr", "datum",
+                            "mesto", "lugar", "fecha", "lieu", "pays", "ville", "годиште", "год", "место", "maker", "brand", "manufacturer", "hersteller"})
+_TELLS_APART = frozenset({"size", "colour", "weight", "length", "width", "height", "material", "finish", "option", "variant", "version", "package", "plan",
+                          "ticket", "admission", "season", "period", "month", "day", "week", "quantity", "unit", "service", "level", "grade", "condition",
+                          "größe", "farbe", "gewicht", "leistung", "tarif", "saison", "talla", "color", "temporada", "servicio", "taille", "couleur",
+                          "veličina", "boja", "usluga", "sezona", "размер", "цвет", "услуга", "label", "field", "detail", "feature"})
+_PEOPLE = frozenset({"player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
+                     "patient", "client", "customer", "colleague", "doctor", "nurse", "driver", "pilot", "champion", "runner", "rider", "athlete", "judge",
+                     "chair", "chairman", "secretary", "treasurer", "president", "spieler", "spielerin", "mitglied", "lehrer", "lehrerin", "schüler",
+                     "trainerin", "wer", "jugador", "alumno", "profesor", "profesora", "miembro", "joueur", "élève", "professeur", "membre", "igrač",
+                     "učenik", "nastavnik", "član", "ko", "игрок", "ученик", "учитель", "член", "кто"})
 # A page's heading made of these words, or of the ones above, names a part of a site and no thing.
 _PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
                     "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
@@ -189,6 +205,11 @@ def words(label: str) -> tuple[str, ...]:
             w = _SAME.get(w, w)
             out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
     return tuple(out)
+
+
+# These lists are compared with ``words``, so each is kept as it writes them.
+_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _TELLS_APART, _PEOPLE = (
+    frozenset(said for w in told for said in words(w)) for told in (_PARTS, _MANY, _LIFE, _BESIDE_A_NAME, _TELLS_APART, _PEOPLE))
 
 
 def _reaches(labels: tuple[str, ...]) -> bool:
@@ -566,23 +587,79 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
 
 
+def _named_by(labels: list[str], claimed: set[int], rows: list[list[Node]], link, budget: list[int]) -> int | None:
+    """The column that holds the things' names when none is called so: often it is called after the kind of thing (``Bell``). It is the first
+    column before those the order's fields claim whose cells are all different and mostly letters; one with a number, a picture or a kind is
+    passed over. None when that column is for a person or tells the things of one table apart in another way (``Size``), or when another free
+    column has the links to the things' pages and this one has none, as it isn't sure then which of the two is the name."""
+    said = [set(words(label)) for label in labels]
+    if len(rows) < 2 or any(w & (_PEOPLE | _LIFE | _PERSONAL_TOO) or "name" in w and w & _NAME_PARTS for w in said):
+        return None
+    good = []
+    for i in range(len(labels)):
+        if i in claimed or said[i] & _BESIDE_A_NAME:
+            continue
+        texts = [text_of(row[i], budget) for row in rows if i < len(row)]
+        texts = [t for t in texts if t]
+        letters = all(len(t) <= MAX_NAME and 2 * sum(c.isalpha() for c in t) > sum(not c.isspace() for c in t) for t in texts)
+        if len(texts) < 2 or not letters or len({t.casefold() for t in texts}) != len(texts) or any(_DAY_MONTH.fullmatch(t.casefold()) for t in texts):
+            continue
+        to = [_href(list(_walk(row[i], budget)), link) for row in rows if i < len(row)]
+        good.append((i, len(to) - to.count(None) > len(to) // 2 and len(set(to) - {None}) == len(to) - to.count(None)))
+        if budget[0] <= 0:
+            return None
+    if not good:
+        return None
+    linked = [i for i, links in good if links]
+    i, links = good[0]
+    if said[i] & _TELLS_APART or about_a_person(labels[i]) or any(about_a_person(labels[k]) for k in linked):
+        return None
+    if links or not linked:
+        return i if links and len(linked) == 1 or said[i] and i < min(claimed, default=0) else None
+    return None
+
+
+def _heads_a_table(head: list[Node], labels: list[str], rows: list[list[Node]], names: list[str], budget: list[int], named: Named,
+                   heads: frozenset[tuple[str, ...]]) -> bool:
+    """Whether a first row is a row of headings: all of it is marked up so (an empty corner may be a plain cell), or its plain cells are short
+    words, at least two of them the name's or a field's, and no cell below says a field's name in the same column."""
+    if all(c.tag == "th" or not label for c, label in zip(head, labels, strict=True)) and any(c.tag == "th" for c in head):
+        return True
+    if labels.count("") > 1 or any(len(label) > MAX_LABEL or any(c.isdigit() for c in label) for label in labels):
+        return False
+    fits = [i for i, label in enumerate(labels) if i in _called(labels, heads) or any(matches(n, label, named) for n in names)]
+    budget[0] -= sum(map(len, rows)) * len(names)
+    return len(fits) >= 2 and budget[0] > 0 and not any(
+        i < len(row) and (text := text_of(row[i], budget)) and len(text) <= MAX_LABEL
+        and (text.casefold() == labels[i].casefold() or any(matches(n, text, named) for n in names)) for row in rows for i in fits)
+
+
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
            heads: frozenset[tuple[str, ...]], dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+    while rows and len(_cells(rows[0])) == 1:   # the table's own title over its headings
+        rows = rows[1:]
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
-    if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
+    if not 2 <= len(head) <= MAX_COLUMNS or budget[0] <= 0 or any(c.attrs.get("colspan") for c in head):
         return []
     labels = [text_of(c, budget) for c in head]
-    if _of_people(labels):
+    body = [cells for row in rows[1:MAX_ROWS * 4] if len(cells := _cells(row)) == len(head)]
+    if _of_people(labels) or not _heads_a_table(head, labels, body, names, budget, named, heads):
         return []
     called = _called(labels, heads)
     at: dict[str, int] = {}
+    claimed: set[int] = set()
     for name in names:
         exact = [i for i, label in enumerate(labels) if _said_in_full(name, label, named)]
-        found = exact or [i for i, label in enumerate(labels) if matches(name, label, named)]
-        if len(found) == 1:
+        some = [i for i, label in enumerate(labels) if matches(name, label, named)]
+        claimed.update(some)
+        if len(found := exact or some) == 1:
             at[name] = found[0]
-    if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
+    if not _enough(dict.fromkeys(at, ""), names, dated):
+        return []
+    if not called and (i := _named_by(labels, claimed, body, link, budget)) is not None:
+        called = [i]
+    if len(called) != 1:
         return []
     out = []
     for row in rows[1:]:
@@ -591,6 +668,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
             break
         if len(cells) != len(head) or any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells):
             continue   # which column a cell belongs to is not sure
+        if [text_of(c, budget) for c in cells] == labels:
+            continue   # the headings once more
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
