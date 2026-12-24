@@ -169,17 +169,17 @@ def _labels(order: Order, name: str) -> tuple[str, ...]:
     return tuple(((order.how.get("structured") or {}).get("labels") or {}).get(name, ()))
 
 
-def _day_in(order: Order, name: str, text: str, named: tuple[str, ...]) -> tuple[str | None, str]:
+def _day_in(order: Order, name: str, text: str) -> tuple[str | None, str]:
     """The one day a text with an hour, a weekday or a remark gives a ``date`` field (``days.day``), else None and why."""
-    return (None, "") if reaches_a_person(text) else days.day(name, text, _labels(order, name), named)
+    return (None, "") if reaches_a_person(text) else days.day(name, text, _labels(order, name))
 
 
-def _number(order: Order, name: str, kind: str, text, named: tuple[str, ...]) -> tuple[int | float | None, str]:
+def _number(order: Order, name: str, kind: str, text) -> tuple[int | float | None, str]:
     """The one number a text with a unit or a remark gives the field (``values.number``), else None and why. A text that is for reaching a
     person, or a street with its number, is none."""
     if not isinstance(text, str) or reaches_a_person(text) or _gives_a_street(text, ""):
         return None, ""
-    return values.number(kind, name, text, _labels(order, name), named)
+    return values.number(kind, name, text, _labels(order, name))
 
 
 def _dated(kind: str, value: str):
@@ -258,7 +258,7 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     (``Order.words_beside``); the date stays left out. Everything else is as it came. The hand-off reader still coerces nothing (G57):
     this is the explorer's reading, before its writer."""
     from ..handoff import _order_field
-    out, left, named = {}, {}, values.places(fields)
+    out, left = {}, {}
     for name, raw in fields.items():
         spec = order.fields.get(name)
         value, kind, why = raw, spec["type"] if spec else None, ""
@@ -267,7 +267,7 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
         elif kind in ("int", "float", "bool"):
             value = _typed(kind, raw)
             if value is _NOT_TYPED and isinstance(raw, str):
-                read, why = values.answer(raw) if kind == "bool" else _number(order, name, kind, raw, named)
+                read, why = values.answer(raw) if kind == "bool" else _number(order, name, kind, raw)
                 value = _NOT_TYPED if read is None else read
         elif kind == "money":
             value = money.read(raw)[0]
@@ -277,7 +277,7 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
         elif kind in ("date", "datetime") and isinstance(raw, str):
             value = _dated(kind, raw)
             if value is _NOT_TYPED and kind == "date":
-                found, why = _day_in(order, name, raw, named)
+                found, why = _day_in(order, name, raw)
                 value = found or _NOT_TYPED
         elif kind == "enum" and isinstance(raw, str):
             value = _member(raw, spec["values"])

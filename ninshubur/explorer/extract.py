@@ -949,7 +949,7 @@ def _with_the_figures(doc: Doc, recs: list[dict], how, lang: str) -> None:
 
 def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
     """A number field's whole number in groups of three (``3.418 m``) without the mark, where the page settles what the mark means. Only
-    for a text the page shows: markup writes decimals with a point in every language. An ``int`` field takes a comma there for thousands, so
+    a text the page shows is settled: markup writes decimals with a point in every language. An ``int`` field takes a comma there for thousands, so
     on a page that writes its decimals with one the text gets a point instead, which leaves the field empty."""
     named = how["structured"].get("numbers")
     names = [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
@@ -958,8 +958,8 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
     shown = " ".join(doc.text(MAX_TEXT).split())
     for name in names:
         for r in recs:
-            if isinstance(v := r.get(name), str) and _MARKED.search(v) and " ".join(v.split()) in shown:
-                told = ungrouped(v, groups_with(lang, shown, v))
+            if isinstance(v := r.get(name), str) and _MARKED.search(v):
+                told = ungrouped(v, groups_with(lang, shown, v)) if " ".join(v.split()) in shown else v
                 r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
 
 

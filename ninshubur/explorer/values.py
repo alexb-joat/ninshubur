@@ -227,48 +227,14 @@ def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
 
 
 # -- the words after a value -------------------------------------------------------------------------------------------------------------
-# What a remark may say is open, so after a number or a day only words known to change nothing may stand. A place shows itself in no language: German
-# writes "in Aussicht" and French "à Confirmer" as they write "in Kassel". So only a name the same record gives as its place may stand there.
-_PLACES = frozenset("town city village place location venue hall region county country ort stadt dorf veranstaltungsort spielort ville lieu commune salle "
-                    "ciudad lugar pueblo sala sede città luogo comune stad plaats locatie sted by miasto miejsce grad mesto город место".split())
-# What a cell for the place says when there is none, or when the whole row is off.
-_NO_PLACE = frozenset("""
-    cancelled canceled postponed off tba tbc tbd open closed pending unknown none online various several varies moved date dates to be announced confirmed
-    interviews results details see soon full sold out draft provisional
-    entfällt abgesagt ausgefallen fällt aus verschoben verlegt offen unbekannt folgt noch geschlossen geplant ausverkauft voraussichtlich vorläufig
-    diverse verschiedene aussicht prüfung klärung planung
-    annulé annulée reporté reportée supprimé supprimée fermé complet confirmer définir préciser attente prévu provisoire
-    cancelado cancelada aplazado aplazada suspendido suspendida confirmar definir pendiente cerrado cerrada agotado
-    annullato annullata rinviato rinviata sospeso sospesa confermare definire forse rischio chiuso chiusa esaurito
-    geannuleerd afgelast uitgesteld verplaatst onbekend gesloten volgt uitverkocht
-    inställt inställd uppskjuten framflyttad stängt aflyst udsat avlyst utsatt lukket ukjent ukendt okänt
-    odwołane odwołany odwołana przełożone przełożony przełożona nieznane zamknięte otkazano odloženo pomereno zatvoreno отказано одложено померено
-    отменено отменён отменен отменена перенесено перенесён перенесен перенесена закрыто неизвестно уточняется
-""".split())
-_IN = r"(?:in|at|near|bei|à|au|en|a|i|på|w|we|u|в|во|у)"
-
-
-def places(fields: dict) -> tuple[str, ...]:
-    """The names a record gives as its town or venue, the longest first. One that stands in another field too, that has a figure or a mark, or
-    that says there is no place, is none."""
-    texts = [" ".join(v.split()).casefold() for v in fields.values() if isinstance(v, str)]
-    of = {" ".join(v.split()) for n, v in fields.items() if isinstance(v, str) and _PLACES & set(n.casefold().split("_")[-1:])}
-    return tuple(sorted((p for p in of if len(p) > 2 and p[0].isupper() and re.fullmatch(r"[^\W\d_]+(?:[ '’-][^\W\d_]+){0,5}", p)
-                         and texts.count(p.casefold()) == 1 and not set(_words(p)) & (_NO_PLACE | _CHANGES)), key=len, reverse=True))
-
-
-def without_the_place(text: str, named: tuple[str, ...]) -> str:
-    """The text without one of the record's places, and the word for "in" before it."""
-    for p in named:
-        cut = re.sub(rf"(?<![\w-])(?:{_IN}\s+)?{re.escape(p)}(?![\w-])", " ", text, count=1, flags=re.I)
-        if cut != text:
-            return cut
-    return text
-
-
+# What a remark may say is open, so after a number or a day only words known to change nothing may stand. A place is none of them: "in Aussicht"
+# is written as "in Kassel" is, and a cancelled row can say so in its cell for the place too.
 # "Score 7" is a score of seven, where "Module 7" is the seventh of them.
 _GRADES = frozenset("score rating grade level points note".split())
-_NO_NOUN = frozenset("max maximum most limit min minimum least count number total of no".split())
+_NO_NOUN = frozenset("max maximum most limit min minimum least count number total overall no anzahl nombre numero número antal aantal liczba broj".split())
+_JOINED_BY = frozenset("in at on for of to from with by per and or im am an auf für fuer von mit und de du des en au aux à a pour par avec et del della di da per "
+                       "con e y para por i och og med på til van voor met w na z dla do u "
+                       "za sa в на для с и".split())
 _COUNTED = frozenset("total altogether overall all gesamt insgesamt totale totaal totalt razem łącznie ukupno укупно всего in au".split())
 _OUTSIDE = frozenset(
     "outside external externally exterior overall außen extérieur exterior esterno buiten utvändigt utvendig udvendig zewnątrz спаружи снаружи".split())
@@ -286,7 +252,7 @@ _SIDES = [(frozenset(a.split()), frozenset(b.split())) for a, b in (
 def _same(a: str, b: str) -> bool:
     """One word in the singular and the plural, where only the ending differs: cabin and cabins."""
     a, b = sorted(("".join(c for c in unicodedata.normalize("NFKD", w) if not unicodedata.combining(c)) for w in (a, b)), key=len)
-    return a == b or len(a) >= 3 and b[len(a):] in ("s", "es", "e", "n", "en", "er") and b.startswith(a)
+    return a == b or len(a) >= 3 and b.startswith(a) and (b[len(a):] in ("s", "es") or b[len(a):] == "n" and a.endswith("e"))
 
 
 # "85 kg net" fills a field for a weight whose name says nothing else of it, and "gross" only one that says so.
@@ -324,15 +290,27 @@ def _of_the_weight(words: list[str], own: list[str], labels: tuple[str, ...]) ->
     return (_NET if not told & _GROSS else _GROSS if not told & _NET else frozenset()) if len(words) == 1 else frozenset()
 
 
-def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
-    """The words of a remark that a field's name or its labels cover. The name counts by its noun, the last word of it that is no unit and no
-    word for a count: ``guest_rooms`` counts rooms, so "12 guests" is not its number, and ``group_size`` counts no groups. A label of
-    several words counts only as a whole."""
-    out: set[str] = set()
+def _noun(field: str) -> str:
+    """The word of a field's name that says what is counted or measured, or "" when that is not plain. With a word such as "in" or "of" it is
+    the one before it (``students_in_class``); else the last one, if it is a measure or a plural after a word that is none (``guest_rooms``).
+    Italian and French put it first (``camere_hotel``), so such a name has none. A unit and a word for a count are left out."""
     words = field.casefold().split("_")
-    noun = next((w for w in reversed(words) if len(words) == 1 or w not in _NO_NOUN and w not in _ASKED and w not in _LAST_ONLY), "")
-    for needed, name in [([noun], words), *((w, w) for w in map(_words, labels) if w)]:
-        if all(any(_same(w, n) for w in said) for n in needed):
+    while len(words) > 1 and words[0] in _NO_NOUN | _JOINED_BY:
+        words = words[1:]
+    words = words[:next((i for i, w in enumerate(words) if i and w in _JOINED_BY), len(words))]
+    while len(words) > 1 and (words[-1] in _NO_NOUN or words[-1] in _ASKED or words[-1] in _LAST_ONLY):
+        words = words[:-1]
+    if len(words) == 1 or words[-1] in _MEASURED or words[-1] == "people" or words[-1].endswith("s") and not words[-2].endswith("s"):
+        return words[-1]
+    return ""
+
+
+def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
+    """The words of a remark that a field's name or its labels cover: the name's noun in the singular or the plural, so "12 guests" is no number
+    of ``guest_rooms``, and a name or a label of several words where the text has them all."""
+    out = {w for w in said if _same(w, _noun(field))}
+    for name in (field.casefold().split("_"), *filter(None, map(_words, labels))):
+        if all(any(_same(w, n) for w in said) for n in name):
             out |= {w for w in said if any(_same(w, n) for n in name)}
     return out
 
@@ -369,16 +347,17 @@ _BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|ft|lbs?|mi|miles)(?![^
 _A_SUM = r"\s?(?:€|£|\$|eur|euros?|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])"
 # Languages whose numbers have a point before the decimals. A page in any other is taken to write them with a comma.
 _POINT_DECIMALS = frozenset("en zh ja ko he hi th ms ta bn ur ga cy mt sw".split())
+_ONE_COMMA = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])")
 _ONE_GROUP = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
-_POURED = re.compile(r"[0-9]\s?(?:[mk]?g|gr|gram\w*|kgs|[mcdh]?l|t|kilo\w*|(?:[mc]illi|centi|deci|hecto)?lit\w*|ton\w*|lbs?|pounds?|oz|ounces?|gal\w*|"
-                     r"[кмг]г|г|мл|л|т|кило\w*|литр\w*|тонн\w*)(?![^\W\d_])", re.I)
 
 
-def groups_with(lang: str, shown: str, text: str = "") -> str:
+def groups_with(lang: str, shown: str, text: str) -> str:
     """The mark a page puts before each three digits of a whole number, or "" when that is not clear. Another number on it says so, with a
     unit and one or two decimals (``12,5 km`` leaves the point), as long as none has the other mark there. No language says it alone, and no
-    price does. A weight or a volume (``text``) is never settled: a shop's own number for 1¼ kg is ``1.250 kg`` in every country."""
-    if _POURED.search(text):
+    price does. Only a length (``text``) is settled, no weight, area or volume: a shop's own number for 1¼ kg is ``1.250 kg`` in every country."""
+    m = _ONE_GROUP.search(text)
+    u = m and _UNIT_THERE.match(text[m.end():])
+    if not u or _UNITS[_WRITTEN.get(u[1]) or _WRITTEN[u[1].casefold()]][0] != "length":
         return ""
     english = _main(lang) == "en"
     if not english and _decimals(",", shown, _BESIDE) and not _decimals(".", shown):
@@ -414,9 +393,9 @@ def ungrouped(text: str, mark: str) -> str:
 
 
 def doubted(text: str) -> str:
-    """A text whose one number has one comma before its last three digits, with a point there, which no field reads as thousands."""
-    m = _ONE_GROUP.search(text) if len(_NUMBER.findall(text)) == 1 else None
-    return f"{text[:m.start(2)]}.{text[m.end(2):]}" if m and m[2] == "," else text
+    """A text with a point for the comma of each number that has one before its last three digits, so that no field reads thousands there. A text
+    that is only the number stays as it is."""
+    return text if _NUMBER.fullmatch(text.strip()) else _ONE_COMMA.sub(r"\1.\2", text)
 
 
 def _words(text: str) -> list[str]:
@@ -484,9 +463,9 @@ def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | flo
     return int(total) if kind == "int" else _plain(total)
 
 
-def number(kind: str, field: str, text: str, labels: tuple[str, ...] = (), named: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
+def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
-    word for "at most" where they ask for that; after it a unit, or a remark that does not change it. ``named`` are the record's places."""
+    word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
     s = " ".join(text.split()).replace("−", "-")
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
@@ -520,12 +499,12 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = (), named
         return None, ""
     a_year = bool(_YEARS & set(own))
     if a_year:
-        said, about = _words(without_the_place(after, named)), grown.union(*map(_words, labels))
+        about = grown.union(*map(_words, labels))
     else:
         about = _said_of({*said, *_words(lead)}, field, labels) | (grown - set(own))
         if any(w in own and w not in about | _AT_MOST | _AT_LEAST for w in _words(lead)):
             return None, ANOTHER
-    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if asks & set(own)))
+    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks))
     if any(w not in known and not any(_same(w, o) for o in about) for w in said):
         return None, ANOTHER
     if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(

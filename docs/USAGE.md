@@ -922,12 +922,14 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   three digits marks thousands in an `int` field (`1,649 km` is 1649), but not on a page that writes its decimals with a comma or declares a
   language that does (`de`, `fr`, `pl`); in a `float` field that text stays empty. A number the page shows with its unit is settled by
   another number there with a unit (`3.418 m` is 3418 beside `12,5 km`), if none says the opposite. A price or the language alone does not
-  settle it, and a weight or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
+  settle it, and a weight, an area or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
   size, and a field with a name for a price reads no remarks. After the number only
-  a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
-  field empty, as it may be another thing's number: `6 berths` for `cabins`, `12 guests` for `guest_rooms`, `30 min break`. So harmless remarks are lost too, such as
+  a unit, the noun of the field's name in the singular or the plural, your labels for it and a few harmless words may stand (`in total`,
+  `outside`). The noun is the last word (`guest_rooms`) or the one before `in`, `of` and the like (`students_in_class`). Any other word leaves
+  the field empty, as it may be another thing's number: `6 berths` for `cabins`, `12 guests` for `guest_rooms`, `30 min break`. So harmless remarks are lost too, such as
   `6 berths, freshly painted`. Two remarks are known: `net` after a weight, when the field's name does not ask for another one (`gross` needs
-  that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`). If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
+  that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`).
+  If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
   weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
@@ -936,8 +938,9 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
   many a template says). `14.05.27` also needs the year in full somewhere on the page. A date only the page's markup writes this way is
   not settled by the page. With a time or a weekday around it the day is read too, in the twelve languages:
-  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`. A place may follow (`15. Januar 2027, Kassel`) when another field of the same record,
-  such as `town` or `venue`, holds exactly that name. The field stays empty when any other word stands after the day (`postponed`, `results announced`), when there is a second date, or when the weekday is another day's.
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`. The field stays empty when any other
+  word stands after the day (`postponed`, `results announced`), also a place (`15. Januar 2027, Kassel`), as a cancelled day is
+  written the same way (`Entfällt`), when there is a second date, or when the weekday is another day's.
 - `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
   it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
   2027 often open in 2026; `Season 2027` and `2026/27` give no year.

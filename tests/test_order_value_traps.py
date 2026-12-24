@@ -76,23 +76,46 @@ def test_a_day_with_a_word_that_only_looks_like_a_place(text, beside):
     assert read("date", "date", text, **beside) is None
 
 
-# The near ones that are read.
 @pytest.mark.parametrize("text,beside", [
-    ("12 March 2027, Leeds", {"town": "Leeds"}), ("12 March 2027 in Leeds", {"town": "Leeds"}), ("12. März 2027 (Kassel)", {"town": "Kassel"}),
-    ("12 March 2027, Leeds Town Hall", {"venue": "Leeds Town Hall"}), ("12 March 2027, 19:00, Leeds", {"town": "Leeds", "status": "Open"}),
-    ("12 mars 2027 à Saint-Malo", {"ville": "Saint-Malo"})])
-def test_a_day_with_the_place_its_own_record_gives(text, beside):
-    assert read("date", "date", text, **beside) == "2027-03-12"
+    ("12 March 2027, Leeds", {"town": "Leeds"}), ("12. März 2027 in Kassel", {"town": "Kassel"}), ("12 March 2027, Suspended", {"venue": "Suspended"}),
+    ("12 maart 2027, Vervalt", {"locatie": "Vervalt"}), ("12. mart 2027 (Otkazan)", {"mesto": "Otkazan"})])
+def test_a_day_with_a_word_the_place_cell_has_too(text, beside):
+    """A cancelled row may say so in both cells, and nothing tells that word from a town."""
+    assert read("date", "date", text, **beside) is None
 
 
-def test_a_year_with_the_place_its_own_record_gives():
-    assert read("year_built", "int", "1998 in Kiel", town="Kiel") == 1998
-    assert read("year_built", "int", "1998 in Kiel", town="Husum") is None
+def test_a_year_with_a_place():
+    assert read("year_built", "int", "1998 in Kiel", town="Kiel") is None
 
 
+@pytest.mark.parametrize("field,kind,text,lang,around", [
+    ("max_weight_kg", "int", "1,250–1,500 kg", "de", "Weg 12,5 km"), ("min_volume_l", "int", "1,250 - 2,500 l", "fr", ""),
+    ("max_height_m", "int", "1,200–1,500 m", "", "Preis 4,50 €"), ("max_height_m", "int", "800–1,500 m", "de", ""),
+    ("max_height_m", "float", "1.200–1.500 m", "de", "Weg 12,5 km"), ("volume_m3", "float", "1.250 m³", "de", "Weg 12,5 km"),
+    ("volume_m3", "float", "1.250 m3", "de", "Weg 12,5 km"), ("volume_m3", "int", "1,250 m³", "de", ""),
+    ("area_m2", "float", "1.250 m²", "de", "Weg 12,5 km"),
+    ("area_ha", "float", "1.250 ha", "de", "Weg 12,5 km"), ("volume_m3", "float", "1.250 cbm", "de", "Weg 12,5 km")])
+def test_spans_areas_and_volumes_on_a_page_with_decimal_commas(field, kind, text, lang, around):
+    assert read(field, kind, text, lang, around) is None
+
+
+def test_a_span_on_an_english_page_keeps_its_thousands():
+    assert read("max_weight_kg", "int", "1,250–1,500 kg", "en-GB") == 1500
+
+
+@pytest.mark.parametrize("field,text", [
+    ("students_in_class", "3 classes"), ("seats_at_table", "4 tables"), ("camere_hotel", "2 hotel"), ("berths_in_cabins", "3 cabins"),
+    ("camp_count", "12 Camper"),
+    ("places_tentes", "12 tentes"), ("tables_for_people", "6 people"), ("nombre_de_places_par_table", "4 tables"), ("camp_count", "12 campen")])
+def test_a_number_of_a_word_that_is_not_the_field_s_noun(field, text):
+    assert read(field, "int", text) is None
+
+
+# The near ones that are read.
 @pytest.mark.parametrize("field,text,want", [
     ("guest_rooms", "12 rooms", 12), ("guest_rooms", "12 guest rooms", 12), ("max_guests", "max. 12 guests", 12), ("guests_max", "12 guests", 12),
-    ("berth_count", "6 berths", 6), ("class_size", "Class size: 12", 12), ("rooms_total", "5 rooms in total", 5)])
+    ("berth_count", "6 berths", 6), ("class_size", "Class size: 12", 12), ("rooms_total", "5 rooms in total", 5),
+    ("students_in_class", "24 students", 24), ("number_of_rooms", "5 rooms", 5), ("camp_count", "3 camps", 3), ("camere_hotel", "12", 12)])
 def test_a_number_with_the_noun_its_field_counts(field, text, want):
     assert read(field, "int", text) == want
 
