@@ -15,7 +15,7 @@ from ninshubur.explorer.handoff import Writer, check_line
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach.orders import one_page_records, read_fields
 from ninshubur.parse.htmltree import parse_html
-from tests.conftest import NOW
+from tests.conftest import NOW, needs_linux
 
 
 def m(amount: str, currency: str) -> dict:
@@ -212,6 +212,7 @@ def test_a_long_text_in_a_money_field_never_costs_the_page_its_answer():
     assert len(text) <= extract.MAPPED_CAPS["value"] and money.read(text)[0] is None
 
 
+@needs_linux
 def test_a_record_with_money_goes_from_the_explorer_s_writer_through_main_s_check(home):
     o = make()
     log = type("Log", (), {"events": [], "write": lambda self, r: self.events.append(r)})()
