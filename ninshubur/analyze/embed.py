@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import sqlite3
+import time
 from array import array
 from collections.abc import Awaitable, Callable, Sequence
 
@@ -39,6 +40,9 @@ MAX_CHARS = 2000  # about 500 tokens: a title, the attributes and the start of t
 BATCH = 32
 REFUSED_STATUSES = (400, 413, 500)  # a server's ways to say that a text is too long for it
 PROBE_TEXT = "a short test text"
+REFUSED_KEY = "embed_refused:"  # meta: when the server last refused the text with this hash
+REFUSED_WAIT_S = 86400          # a capped fill leaves such a text alone this long
+REFUSED: list[float] = []       # stands for "the server refused this text" among a batch's vectors
 ANCHOR_KEY = "embed_anchor:"
 SCALE_KEY = "embed_scale:"
 MIN_SCALE_ITEMS = 50  # fewer stored vectors than this fit no scale
@@ -290,7 +294,7 @@ async def _embed(embedder: Embedder, texts: list[str], batch: int) -> list[list[
 
 async def _ask_batch(embedder: Embedder, chunk: list[str]) -> list[list[float]]:
     """One batch's vectors. When the server refuses the batch for what is in it, the texts are asked one at a time and a
-    refused one gets an empty vector, which ``_usable`` drops: one long page must not hold back everything behind it."""
+    refused one gets ``REFUSED``, an empty vector, which ``_usable`` drops: one long page must not hold back everything behind it."""
     try:
         vecs = await embedder(chunk)
     except LLMError as e:
@@ -307,7 +311,7 @@ async def _ask_batch(embedder: Embedder, chunk: list[str]) -> list[list[float]]:
             except LLMError as one:
                 if one.status not in REFUSED_STATUSES:
                     raise
-                got = [[]]
+                got = [REFUSED]
             vecs.extend(got)
     if len(vecs) != len(chunk):
         raise ValueError(f"the embedder was sent {len(chunk)} texts, {len(vecs)} vectors came back")
@@ -340,6 +344,13 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
     items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id DESC")]
     have = cached(conn, model, items, prefix=document)
     todo = [it for it in items if int(it["id"]) not in have]
+    # Texts the server refused go last, and under a limit not at all for a day: else the newest ones fill every fill.
+    refused = {r["key"]: float(r["value"]) for r in rows(conn, "SELECT key, value FROM meta WHERE key LIKE ?",
+                                                        (f"{REFUSED_KEY}{model}:%",))}
+    key_of = {int(it["id"]): f"{REFUSED_KEY}{model}:{text_sha(document + item_text(it))}" for it in todo} if refused else {}
+    if limit is not None:
+        todo = [it for it in todo if time.time() - refused.get(key_of.get(int(it["id"]), ""), -math.inf) >= REFUSED_WAIT_S]
+    todo.sort(key=lambda it: key_of.get(int(it["id"])) in refused)  # stable: newest first among equals
     if limit is not None:
         todo = todo[:max(0, limit)]
     texts = sorted({query + a for p in profiles.values() for a in anchors(p)})
@@ -359,6 +370,11 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
             conn.executemany("INSERT OR REPLACE INTO embeddings(item_id, model, vec, text_sha) VALUES (?, ?, ?, ?)",
                              [(int(it["id"]), model, pack(v), text_sha(d))
                               for it, d, v, ok in zip(chunk, docs, vecs, good, strict=True) if ok])
+            conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+                             [(f"{REFUSED_KEY}{model}:{text_sha(d)}", str(time.time()))
+                              for d, v in zip(docs, vecs, strict=True) if v is REFUSED])
+            conn.executemany("DELETE FROM meta WHERE key=?",
+                             [(f"{REFUSED_KEY}{model}:{text_sha(d)}",) for d, ok in zip(docs, good, strict=True) if ok])
     if new_anchors:
         vecs = await _embed(embedder, new_anchors, batch)
         good = _usable(vecs)

@@ -377,3 +377,18 @@ def test_a_server_that_refuses_everything_still_stops_the_fill(home):
     with pytest.raises(LLMError, match="context length"):
         fill(conn, fake, {})
     assert len(fake.calls) == 2  # the batch, then one short text to tell a bad server from a bad text
+
+
+def test_refused_texts_step_aside_so_that_others_get_their_turn(home):
+    conn = connect(home)
+    for i in range(1, 13):
+        add_item(conn, i, f"Request {i}", text="enormous page" if i > 8 else "")  # the four newest are refused
+    fake = Refusing(400, "enormous")
+    for _ in range(3):
+        fill(conn, fake, {}, limit=4, batch=4)
+    assert [r["item_id"] for r in rows(conn, "SELECT item_id FROM embeddings ORDER BY item_id")] == list(range(1, 9))
+    conn.execute("UPDATE meta SET value='0' WHERE key LIKE 'embed_refused:%'")  # a day later they are tried again
+    fake.word = "no such word"
+    fill(conn, fake, {}, limit=4)
+    assert len(rows(conn, "SELECT item_id FROM embeddings")) == 12
+    assert not rows(conn, "SELECT 1 FROM meta WHERE key LIKE 'embed_refused:%'")
