@@ -7,6 +7,7 @@ import json
 import random
 import sys
 import time
+from html import escape
 
 import pytest
 
@@ -68,6 +69,7 @@ def feed_items(items: str):
 @pytest.mark.parametrize("guids", [
     ("&lt;1@blog.example.com&gt;", "&lt;2@blog.example.com&gt;"),     # markup-shaped: sanitising left nothing
     ("post &lt;1&gt;", "post &lt;2&gt;"),                               # part of it left, the same for both
+    ("post &amp;lt;1&amp;gt;", "post &amp;lt;2&amp;gt;"),               # the same, escaped twice
     ("https://blog.example.com/" + "a" * 300 + "1", "https://blog.example.com/" + "a" * 300 + "2"),  # alike past the cap
 ])
 def test_two_entries_with_different_guids_stay_two_records(guids):
@@ -87,9 +89,10 @@ def test_a_title_of_hidden_characters_only_is_still_a_finding():
     assert (item.taint_severity, item.taint_codes) == ("high", ("hidden_unicode",))
 
 
-def test_an_ordinary_guid_keeps_the_id_it_always_had():
-    (item,) = feed_items("<item><title>t</title><guid>tag:blog.example.com,2026:1</guid><link>https://blog.example.com/1</link></item>")
-    assert item.uid == item_uid("feed", "tag:blog.example.com,2026:1")
+@pytest.mark.parametrize("guid", ["tag:blog.example.com,2026:1", "v2 -> a < b", "a < b", "a > b", "b" * 300])
+def test_an_ordinary_guid_keeps_the_id_it_always_had(guid):
+    (item,) = feed_items(f"<item><title>t</title><guid>{escape(guid)}</guid><link>https://blog.example.com/1</link></item>")
+    assert item.uid == item_uid("feed", guid)
 
 
 @pytest.mark.parametrize("guid", ["\u202e" + "a" * 320, "\u202epost &lt;1&gt;", "post &lt;\u202e1&gt;", "a" * 320 + "\u202e"],

@@ -11,13 +11,14 @@ Only id, title, link, dates and a text summary are kept (schema ``feed_entry.v1`
 from __future__ import annotations
 
 import hashlib
+from html import unescape
 
 from ..config import SourceConfig
 from ..detectors import has_hidden_unicode
 from ..items import DateRef, Item, apply_taint, item_uid
 from ..parse.feedxml import read_feed
 from ..policy import check_url, host_of, same_site
-from ..schemas import FIVE_YEARS, THREE_YEARS, Projection, get_schema, parse_when, plausible, project, sanitize_str
+from ..schemas import _TAG, FIVE_YEARS, THREE_YEARS, Projection, get_schema, parse_when, plausible, project, sanitize_str
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register
 
 MAX_FEEDS = 5            # feed URLs per source: one source is one site or one reader's short list, not a crawl
@@ -81,7 +82,7 @@ def whole_ids(rows: list[dict]) -> list[dict]:
         raw = row.get("id")
         if raw is not None:
             clean = sanitize_str(raw, len(raw) * 4) or ""
-            if len(clean) > cap or not clean or ("<" in raw and ">" in raw):
+            if len(clean) > cap or not clean or _TAG.search(unescape(raw)):
                 mark = "#" + hashlib.sha256(raw.encode()).hexdigest()[:32]
                 row = {**row, "id": clean[:cap - len(mark)].rstrip() + mark}
                 if has_hidden_unicode(raw):
