@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Bug hunt, adapters area: odd values and malformed input that a site controls must be dropped, never crash a read."""
+from __future__ import annotations
+
+import json
+import random
+import time
+
+import pytest
+
+from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapter
+from ninshubur.adapters.provider_docs import parse_page
+from ninshubur.config import SourceConfig
+from ninshubur.items import item_uid
+from ninshubur.parse.htmltree import parse_html
+from ninshubur.parse.people import extract
+from ninshubur.schemas import SCHEMAS, get_schema, parse_when, project
+
+NOW = 1_798_000_000.0
+JOB = {"id": 1, "title": "Engineer", "absolute_url": "https://example.com/1"}
+
+
+def jobs(**extra):
+    return project({"jobs": [{**JOB, **extra}]}, get_schema("greenhouse_jobs.v1"), NOW)
+
+
+@pytest.mark.parametrize("value", [10**400, -10**400, "Mon, 1 Jan 99999999999999999999 00:00:00 +0000",
+                                   "Mon, 1 Jan 2026 00:00:00 +99999999999999999999"])
+def test_a_date_too_large_for_the_clock_is_not_a_date(value):
+    assert parse_when(value) is None
+    proj = jobs(updated_at=value)
+    assert proj.rows and "updated_at" not in proj.rows[0]
+
+
+def test_a_number_too_large_for_a_float_field_drops_the_field():
+    rec = {"provider": "openai", "model_id": "abc", "page": "x", "input_per_mtok": 10**400}
+    proj = project([rec], get_schema("provider_model.v1"), NOW)
+    assert proj.rows and "input_per_mtok" not in proj.rows[0]
+
+
+@pytest.mark.parametrize("pre", [[1], [["high"]], [["high", "a", "b"]], ["hi"], [None], [["high", "\ud800"]], [[["high"], "x"]]])
+def test_a_pretaint_key_a_site_writes_in_its_own_record_does_not_stop_the_read(pre):
+    proj = jobs(_pretaint=pre)
+    assert len(proj.rows) == 1
+    assert proj.rows[0]["_taint"] == ()
+
+
+def test_an_extractor_still_hands_over_its_findings():
+    assert jobs(_pretaint=[("medium", "instruction_like")]).rows[0]["_taint"] == ("instruction_like",)
+
+
+@pytest.mark.parametrize("url", ["https://example.com/\ud800", "https://example.com/?q=\udfff"])
+def test_an_address_with_half_a_character_is_not_an_address(url):
+    """A lone surrogate is valid JSON but no database can take it: the insert raised."""
+    assert jobs(absolute_url=url).rows == []
+
+
+@pytest.mark.parametrize("title", ["", "   ", "<br>", "<img src=x>", "\u200b", "&lt;p&gt;"])
+def test_a_required_text_that_comes_out_empty_counts_as_missing(title):
+    proj = jobs(title=title)
+    assert proj.rows == [] and proj.dropped_rows == 1
+
+
+def feed_items(items: str):
+    plan = FetchPlan(url="https://blog.example.com/feed.xml", key="feed:x", max_bytes=1_000_000)
+    body = f"<rss><channel>{items}</channel></rss>".encode()
+    src = SourceConfig(name="feed", adapter="feed", params={})
+    return get_adapter("feed").parse(src, Fetched(plan=plan, status=200, body=body), NOW).items
+
+
+@pytest.mark.parametrize("guids", [
+    ("&lt;1@blog.example.com&gt;", "&lt;2@blog.example.com&gt;"),     # markup-shaped: sanitising left nothing
+    ("post &lt;1&gt;", "post &lt;2&gt;"),                               # part of it left, the same for both
+    ("https://blog.example.com/" + "a" * 300 + "1", "https://blog.example.com/" + "a" * 300 + "2"),  # alike past the cap
+])
+def test_two_entries_with_different_guids_stay_two_records(guids):
+    items = feed_items("".join(f"<item><title>t{i}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
+                               for i, g in enumerate(guids)))
+    assert len(items) == 2 and len({i.uid for i in items}) == 2
+
+
+def test_an_ordinary_guid_keeps_the_id_it_always_had():
+    (item,) = feed_items("<item><title>t</title><guid>tag:blog.example.com,2026:1</guid><link>https://blog.example.com/1</link></item>")
+    assert item.uid == item_uid("feed", "tag:blog.example.com,2026:1")
+
+
+BAD_LINKS = ["http://[", "//[", "https://[x]/speakers", "http://ex\u2100ample.com/sponsors"]
+
+
+def event_page(html: str):
+    plan = FetchPlan(url="https://conf.example.com/", key="event_sites:u1:home", purpose="event homepage: Conf")
+    src = SourceConfig(name="events", adapter="event_sites", params={})
+    return get_adapter("event_sites").parse(src, Fetched(plan=plan, status=200, body=html.encode()), NOW)
+
+
+@pytest.mark.parametrize("bad", BAD_LINKS)
+def test_a_link_nobody_can_read_does_not_stop_the_event_page(bad):
+    ld = json.dumps({"@type": "Event", "sponsor": {"name": "Ld Co", "url": bad}})
+    res = event_page(f'<a href="{bad}">Speakers</a><a href="/speakers">Speakers</a>'
+                     f'<div class="sponsors"><div class="c"><a href="{bad}"><img alt="Acme"></a></div>'
+                     f'<div class="c"><a href="https://bco.example/"><img alt="Bco"></a></div></div>'
+                     f'<script type="application/ld+json">{ld}</script>'
+                     f'<div itemscope itemtype="https://schema.org/Organization"><span itemprop="name">Md Co</span>'
+                     f'<meta itemprop="url" content="{bad}"></div>')
+    assert {e.name for e in res.items[0].entities} == {"Ld Co", "Md Co", "Acme", "Bco"}
+    assert [p.url for p in res.followups] == ["https://conf.example.com/speakers"]
+
+
+@pytest.mark.parametrize("odd_type", [[{}], [["Person"]], [1, {"a": 1}], {"@id": "x"}, 7])
+def test_json_ld_with_an_odd_type_does_not_stop_the_event_page(odd_type):
+    ld = json.dumps([{"@type": odd_type, "name": "Nobody"},
+                     {"@type": "Event", "sponsor": {"name": "Ld Co"}}])
+    res = event_page(f'<script type="application/ld+json">{ld}</script>')
+    assert [e.name for e in res.items[0].entities] == ["Ld Co"]
+
+
+@pytest.mark.parametrize("page, md, ids", [
+    ("models-overview", "| Feature | A | B |\n| Claude API ID | a-1 | b-2 |\n| Context window | 1M |\n| Max output |\n"
+                        "| Default effort | high |\n| Retirement |\n", ["a-1", "b-2"]),
+    ("pricing", "| Model | Base input |\n| Claude A (over , tokens) | $1 | - | - | - | $2 |\n| Claude B | $1 | - | - | - | $2 |\n",
+     ["claude-b"]),
+])
+def test_a_table_with_a_short_row_or_a_bare_comma_is_still_read(page, md, ids):
+    assert [r["model_id"] for r in parse_page("anthropic", page, md)] == ids
+
+
+def test_a_model_page_with_punctuation_where_numbers_stand_keeps_what_it_can_read():
+    md = ("Model ID: `gpt-x`\na large, context window and, max output tokens\n"
+          "| Input | $. | 1M tokens |\n| Output | $1.2.3 | 1M tokens |\n")
+    assert parse_page("openai", "model-pages", md) == [{"model_id": "gpt-x", "status": "active"}]
+
+
+def test_a_long_context_multiplier_that_is_no_number_is_left_out():
+    md = ("Model ID: `gpt-x`\n| Input | $2 | 1M tokens |\n| Output | $8 | 1M tokens |\n"
+          "Prompts with more than 200K input tokens are priced at ..x input and 1.5x output.\n")
+    (row,) = parse_page("openai", "model-pages", md)
+    assert row["input_per_mtok"] == 2 and "long_context_input" not in row
+
+
+def test_a_long_run_of_digits_and_commas_is_read_in_linear_time():
+    md = "Model ID: `gpt-x`\n" + "1," * 100_000   # the page's cap is 200,000 bytes; this took minutes
+    start = time.perf_counter()
+    parse_page("openai", "model-pages", md)
+    assert time.perf_counter() - start < 5
+
+
+def test_a_deeply_nested_page_with_many_card_groups_is_read_in_seconds():
+    """Every group asked every ancestor for its heading by walking that ancestor's whole subtree."""
+    html = "<div>" * 190 + "<ul><li class='a'>x</li><li class='a'>y</li></ul>" * 5000
+    start = time.perf_counter()
+    extract(parse_html(html), "https://conf.example.com/")
+    assert time.perf_counter() - start < 15
+
+
+def test_a_section_heading_still_names_the_role_of_the_cards_under_it():
+    html = ("<section class='one'><div><h2>Our exhibitors</h2></div><ul><li class='a'><img alt='Acme'></li><li class='a'><img alt='Bco'></li></ul>"
+            "</section><section class='two'><h3>Partners</h3><ul><li class='b'><img alt='Cco'></li><li class='b'><img alt='Dco'></li></ul></section>")
+    got = {(o["name"], o["role"]) for o in extract(parse_html(html), "https://conf.example.com/").orgs}
+    assert got == {("Acme", "exhibitor"), ("Bco", "exhibitor"), ("Cco", "partner"), ("Dco", "partner")}
+
+
+ODD = [None, True, 0, -1, 10**400, -10**400, 1e308, float("inf"), float("nan"), "", " ", "<br>", "\ud800", "a" * 10_000, [], {}, [None], [{}],
+       ["x", "\udfff"], {"a": 1}, "https://[", "https://example.com/\udfff", "Mon, 1 Jan 99999999999999999999 00:00:00 +0000",
+       "9999-12-31T23:59:59-23:59", "0001-01-01T00:00:00+23:00", "1e400", "nan"]
+
+
+@pytest.mark.parametrize("sid", sorted(s for s in SCHEMAS if not s.startswith("order.")))
+def test_no_mix_of_odd_values_raises_or_yields_a_value_storage_cannot_take(sid):
+    rng = random.Random(sid)
+    schema = get_schema(sid)
+    for _ in range(300):
+        rec: dict = {}
+        for name, spec in schema["fields"].items():
+            *parents, leaf = (spec.get("path") or name).split(".")
+            cur = rec
+            for p in parents:
+                cur = cur.setdefault(p.removesuffix("[]"), {})
+            cur[leaf] = rng.choice(ODD)
+        data: object = [rec]
+        for p in reversed((schema.get("root") or "").split(".")) if schema.get("root") else ():
+            data = {p: data}
+        for row in project(data, schema, NOW).rows:
+            json.dumps(row, allow_nan=False, ensure_ascii=False).encode("utf-8")
+
+
+BODIES = [b"", b"[]", b"{}", b"null", b"1", b'"x"', b"\xff\xfe", b"[1,2]", b'{"jobs":1}', b'{"jobs":[null]}', b'{"data":null}',
+          b'{"data":{"positions":1,"count":5}}', b'{"hits":{}}', b'{"incidents":{},"components":[]}', b'[{"id":1e400}]', b"<rss/>",
+          b"# x\n| Model | Base input |\n", b"<html></html>", b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[null]]]",
+          b"AF_initDataCallback({key: 'ds:1', hash: '1', data:[[[\"\\ud800\",\"t\"]]]"]
+KEYS = {"lever": "lever:acme:0", "workday": "workday:a.wd1.myworkdayjobs.com:x", "event_sites": "event_sites:u1:home",
+        "provider_docs": "provider_docs:anthropic:pricing"}
+
+
+@pytest.mark.parametrize("name", sorted(all_adapters()))
+def test_every_adapter_reads_a_junk_body_without_raising(name):
+    src = SourceConfig(name=name, adapter=name, params={"provider": "anthropic"}, trust={"hosts": ["careers.example.com"]})
+    for schema in (None, "hn_comment.v1") if name == "hn" else (None,):
+        plan = FetchPlan(url="https://careers.example.com/x", key=KEYS.get(name, f"{name}:x"), max_bytes=10**6,
+                         purpose="event homepage: x", schema=schema)
+        for body in BODIES:
+            get_adapter(name).parse(src, Fetched(plan=plan, status=200, body=body), NOW)
