@@ -295,6 +295,21 @@ def test_what_the_rule_costs_a_clock_that_is_wrong_on_two_days_is_believed(env):
     assert kept(env)["persons"] == 0
 
 
+@pytest.mark.parametrize("period, on_min, sessions, due", [(1, 5, 2, 2), (7, 30, 2, 2), (5, 5, 3, 2), (5, 5, 3, 3), (5, 5, 3, 4)])
+def test_short_sessions_delete_what_is_due(env, period, on_min, sessions, due):
+    """Due just after a session: deleted in the second one after it (5 minutes every 5 days: in the third at the latest, for the 10 minutes' wait)."""
+    start = env.clock.t
+    n = gone = 0
+    env.conn.execute("UPDATE entities SET retention_until=? WHERE type='person'", (start + due * period * DAY + 3600,))
+    while not gone and n < 20:
+        n += 1
+        env.clock.t = start + n * period * DAY
+        one_tick(env)
+        ticks(env, on_min / 60, step=30)
+        gone = kept(env)["persons"] == 0
+    assert due < n <= due + sessions, n
+
+
 def test_status_shows_when_the_sweep_ran_not_the_time_it_went_by(env):
     env.clock.advance(3 * DAY)
     one_tick(env)

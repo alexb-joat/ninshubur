@@ -826,7 +826,9 @@ def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLo
     every = float(policy.get("retention", "sweep_every_s", default=3600))
     clock = now if at is None else at
     last, _ = last_sweep(conn)
-    if last is not None and 0 <= clock - last < every:
+    age = last_sweep_age(conn)
+    # also due when the time ages go by has moved on that far since: a short session comes to believe a new time after its first tick
+    if last is not None and 0 <= clock - last < every and not (age is not None and at is not None and now - age >= every):
         return None
     busy = one(conn, "SELECT value FROM meta WHERE key='sweep_busy_at'")
     try:

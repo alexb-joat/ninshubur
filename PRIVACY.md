@@ -22,9 +22,12 @@ lawful reading is the only reading the code can take.
   `ninshubur run` when an hour has passed since the last one. The daemon judges the dates by the last time
   it is sure of, so that one wrong reading of the clock deletes nothing. After more than an hour off, it is
   sure of the new time once it has run for one hour without a break (three hours after more than 4 days off).
-  A computer that is only ever on for less than that adds its running time up, and deletes late: at most by the
-  time it takes to run twice that long. On for 30 minutes once a week, that was up to 11 weeks in a
-  simulation; on for 5 minutes a day, 25 days. `ninshubur run` by hand does not wait for that.
+  A computer that is only ever on for less than that goes by two sessions: once it has run for two minutes
+  at least 20 hours after an earlier session, it is sure of that earlier session's time. So it deletes late. In
+  tests with an invented clock that was 2 days late for 5 minutes a day, 14 days for 30 minutes once a
+  week, and up to 15 days for 5 minutes every 5 days. A session under two minutes counts for nothing.
+  `ninshubur run` by hand does not wait for that. A clock that is wrong in two sessions a day apart, or for
+  three hours without a break, is believed, and then the sweep deletes too early.
   The sweep deletes person records past their date with their page links, replaces their names in
   suggestion, feedback and qualify texts with `[removed]`, and deletes snapshots older than
   30 days (the newest of each source stays) and quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
