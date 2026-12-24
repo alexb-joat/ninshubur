@@ -8,11 +8,11 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
-- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, `1,649 km`, a phone number or a year beside words fill nothing.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `12,5 kg`, `640 cm (outside)`. A unit is converted when the field's name says which one it wants (`6.4 m` for `length_cm` gives 640), and a unit that does not fit leaves the field empty. Two numbers, `up to 6`, a phone number, a year beside words and a remark it does not know (`6 berths` for `cabins`) fill nothing. `1,649 km` is 1649 in an `int` field and fills nothing in a `float` field, where the comma may be a decimal one.
 
-- A `date` field reads a day with an hour, a weekday or a remark around it, in twelve languages: `Fri 12 March 2027, 7 pm`, `12 de marzo de 2027`. `5–9 March 2027` fills only a field whose name says first or last day (`start`, `end_date`). A postponed day, two dates, and a weekday that is another day's fill nothing.
+- A `date` field reads a day with an hour, a weekday or a place around it, in twelve languages, such as `12 de marzo de 2027, 19:00`. A span of days fills only a field whose name says first or last day (`start`, `end_date`). Two dates, a weekday that is another day's, and any word after the day that it does not know (`postponed`, `results announced`) fill nothing.
 
-- A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The weekday must fit, and where the year may be another one (a deadline, a list over New Year, `2026/27`) the field stays empty.
+- A date without its year takes the year from the page's heading: `Fri 12 March` under `Concerts 2027`. The text must have a weekday, and it must be the day's in that year; without one the field stays empty, as scholarships for one year often open in the year before.
 
 - A `money` field reads a price with a remark that leaves it what it was: `25 euro`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`. A price per night, a deposit, `from £45` or one end of `£45–£60` fills only a field whose name asks for it (`price_per_night`, `deposit`, `price_from`, `price_max`); `£40 plus VAT` and `£12 members` fill no `price`.
 

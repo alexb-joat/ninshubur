@@ -18,6 +18,7 @@ LONGEST = 64   # characters: a longer text says more than one value
 SEVERAL = "several numbers"
 TWO_WAYS = "a number that reads as thousands and as decimals"
 OTHER_UNIT = "a unit the field's name does not ask for"
+ANOTHER = "a word beside it that may make it the number of something else"
 NOT_WHOLE = "it is no whole number, or none in the field's unit"
 
 _WORD = re.compile(r"[^\W\d_]+")
@@ -225,6 +226,40 @@ def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
     return n * size / unit if kind == other else None
 
 
+# -- the words after a value -------------------------------------------------------------------------------------------------------------
+# What a remark may say is open, so after a number or a day only words known to change nothing may stand. Words for a place are open too, but
+# they show themselves: a word for "in" and then a name ("in Leeds"). German writes a state of a thing that way too ("in Prüfung").
+_CAPITAL = "A-ZÀ-ÖØ-ÞŁŚŻŹĆŠŽČĐА-ЯЁЈЉЊЋЂЏ"
+_IN_A_PLACE = re.compile(
+    r"(?<![^\W\d_])(?:in|at|near|bei|à|au|en|a|i|på|w|we|u|в|во|у) (?![^\W\d_]+ung\b|(?:Arbeit|Kürze|Frage|Verzug|Revision)\b)"
+    rf"[{_CAPITAL}][^\W\d_]*[^\W\d_{_CAPITAL}](?:[ -][{_CAPITAL}][^\W\d_]+){{0,3}}(?=\s*(?:$|[,;.)(]))")
+# "Score 7" is a score of seven, where "Module 7" is the seventh of them.
+_GRADES = frozenset("score rating grade level points note".split())
+_COUNTED = frozenset("total altogether overall all gesamt insgesamt totale totaal totalt razem łącznie ukupno укупно всего in au".split())
+_OUTSIDE = frozenset(
+    "outside external externally exterior overall außen extérieur exterior esterno buiten utvändigt utvendig udvendig zewnątrz спаружи снаружи".split())
+# What a word speaks of, and the words of a field's name that ask for it: "640 cm wide" is no length.
+_SIDES = [(frozenset(a.split()), frozenset(b.split())) for a, b in (
+    ("long lang largo lungo longueur länge lengte", "length long loa länge longueur"),
+    ("wide across breit ancho largeur breite breedte broad", "width wide beam breadth breite largeur"),
+    ("high tall hoch hauteur höhe alto hoogte", "height high tall höhe hauteur"),
+    ("deep tief profondeur tiefe diep", "depth deep draught draft tiefe profondeur"),
+    ("thick dick", "thickness thick"), ("diameter durchmesser", "diameter"), ("old alt", "age"),
+    ("people persons guests personen personnes personas persone osób человек", "capacity people persons guests visitors"),
+    ("p pp s pages seiten", "pages"), ("stars sterne étoiles estrellas stelle", "rating score stars"))]
+
+
+def _same(a: str, b: str) -> bool:
+    """One word in the singular and the plural, where only the ending differs: cabin and cabins."""
+    a, b = sorted(("".join(c for c in unicodedata.normalize("NFKD", w) if not unicodedata.combining(c)) for w in (a, b)), key=len)
+    return a == b or len(a) >= 3 and b[len(a):] in ("s", "es", "e", "n", "en", "er") and b.startswith(a)
+
+
+def of_a_place(text: str) -> set[str]:
+    """The words in ``text``, as it is written, that say where: "in Leeds"."""
+    return set(_words(" ".join(_IN_A_PLACE.findall(text))))
+
+
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
 _NUMBER = re.compile(r"[0-9](?:[0-9.,'’ ]*[0-9])?")
 _WHOLE = re.compile(r"0|[1-9][0-9]*")
@@ -287,14 +322,22 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
         return None, ""
     if any(unicodedata.category(c) == "Sc" for c in s):
         return None, ""
-    if (set(_words(after)) & _CHANGES | set(_words(after)) & MONTHS.keys()) - grown:
+    said = _words(after)
+    if set(said) & (_CHANGES | MONTHS.keys()) - grown:
         return None, ""
+    a_year, about = bool(_YEARS & set(own)), grown.union(*map(_words, labels))
+    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if asks & set(own)))
+    if any(w not in known and not any(_same(w, o) for o in about) for w in (set(said) - of_a_place(after) if a_year else said)):
+        return None, ANOTHER
+    if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(
+            w in own and not w.endswith("s") and own != [w] * (w in _GRADES) and w not in _MEASURED and w not in _AT_MOST | _AT_LEAST for w in _words(lead)):
+        return None, ANOTHER   # "Module 7" is the seventh, not seven of them
 
     n, whole, why = _spelt(m[0], kind, unit is not None)
     if n is None:
         return None, why
     want = asked(field, labels)
-    if _YEARS & set(own):
+    if a_year:
         ok = unit is None and _A_YEAR.fullmatch(m[0]) and not minus
         return (int(n), "") if ok and want is None else (None, "")
     if unit is None:
@@ -328,6 +371,8 @@ _ANSWER = re.compile(r"([^\W\d_]+)(?:\s*[.!]?$|\s*[,;:.!(]|\s+[-–—]\s)")
 _IF = _CHANGES - _YES - frozenset("en na i a o e u y m k c um ni ti ca of at и о на".split()) | _NO | frozenset("""
     but if only when unless until though however except request requested arrangement arranged appointment ask enquire inquire depends depending subject
     sometimes occasionally usually mostly partly partially partial limited limit restricted some certain selected few small extra additional charge fee fees
+    closed broken defective unusable defekt kaputt geschlossen gesperrt fermé fermée hors service cassé cerrado averiado roto chiuso guasto rotto
+    gesloten kapot stängt trasig lukket ødelagt defekte zamknięte zepsute zatvoreno pokvareno закрыто сломано не_работает затворено покварено
     paid payant payante payantes pago платно platno surcharge deposit permission approval agreement prior notice advance with for by during while
     seasonal seasonally summer winter spring autumn
     weekends weekdays weekend soon planned future yet still anymore currently temporarily once first outside outdoors own please contact see check

@@ -916,20 +916,22 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   in the field's name (`length_cm`, `weight_kg`, `age_months`, `miles`) or in a label you name (`Beam (cm)`): `6.4 m` then gives 640, and
   `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
   centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
-- Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` and `1,649 km` stay empty: they say more, or can be read in two ways. In an `int`
-  field a comma before three digits marks thousands (`91,450 miles`). A phone number, an order number or a year beside words fills no
-  size, and a field with a name for a price reads no remarks. The words it knows are from twelve languages; one it does not know, in a
-  remark that changes the number, can get through.
+- Two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
+  three digits marks thousands in an `int` field (`1,649 km` is 1649); in a `float` field that text stays empty. A phone number, an order number or a year beside words fills no
+  size, and a field with a name for a price reads no remarks. After the number only
+  a unit, the field's own words, your labels for it and a few harmless words may stand (`in total`, `outside`). Any other word leaves the
+  field empty, as it may be another thing's number: `6 berths` for `cabins`, `30 min break`. So harmless remarks are lost too, such as
+  `4 bedrooms (one downstairs)`. If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
   weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
-  which number is the day (`14/01/2027`). With a time, a weekday or a remark around it the day is read too, in the twelve languages:
-  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 (Kassel)`. The field stays empty when the remark moves the day
-  (`postponed`, `tbc`, `or later`), when there is a second date, or when the weekday is another day's.
+  which number is the day (`14/01/2027`). With a time, a weekday or a place around it the day is read too, in the twelve languages:
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`, `15. Januar 2027 in Kassel`. The field stays empty when any other word
+  stands after the day (`postponed`, `results announced`, also a bare `Kassel`), when there is a second date, or when the weekday is another day's.
 - `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
-  it. The weekday must fit. Without a weekday the date stays empty for a deadline (a grant for 2027 often closes in 2026), when the year
-  is in the name of the thing itself, and in a list that runs over New Year; `Season 2027` and `2026/27` give no year.
+  it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
+  2027 often open in 2026; `Season 2027` and `2026/27` give no year.
 - `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
   5th, `end`, `end_date`, `closes` or `last_day` the 9th. `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
   and a `deadline`.

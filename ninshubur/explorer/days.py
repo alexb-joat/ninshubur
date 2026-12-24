@@ -4,8 +4,8 @@
 
 The strict reading (``schemas.written_day``) goes first; this is asked only for what it left out. The text must name one day in full, with
 its month in words or in ISO order: ``05/01/2027`` is May in one country and January in the next. A span of days fills only a field whose
-name asks for its first or its last day. A word that changes which day is meant ("postponed", "or", "from" in a field for a last day), a
-second date and a weekday that is another day's give nothing, with the reason. The words are the closed lists of ``values.py`` and the
+name asks for its first or its last day. A second date, a weekday that is another day's and a word
+that is not known to leave the day alone ("postponed", "or", "results") give nothing, with the reason. The words are the closed lists of ``values.py`` and the
 ones here, in the same languages."""
 from __future__ import annotations
 
@@ -13,12 +13,12 @@ import re
 import unicodedata
 from datetime import date
 
-from .values import _CHANGES, LONGEST, MONTHS, _names, _words
+from .values import _CHANGES, LONGEST, MONTHS, _names, _words, of_a_place
 
 SPAN = "a span of days"
 SEVERAL = "more than one date"
 OTHER_WEEKDAY = "its weekday is another day's"
-CHANGED = "a word beside it changes which day is meant"
+CHANGED = "a word beside it that may change which day is meant"
 
 WEEKDAYS = {name: int(key) for name, key in _names("""
     0: monday mon montag lundi lunes lunedì maandag måndag mandag poniedziałek ponedeljak понедельник понедељак
@@ -46,18 +46,19 @@ _LAST = frozenset("end ends ending until till to closes closing expires expiry b
 _ITS_END = frozenset("deadline due by closes closing".split())   # one day, not a span: "until" is said of it, "5-9 March" is not
 _CALLS = frozenset("apply applications application submissions entries bewerbungen bewerbung candidatures candidaturas candidature заявки".split())
 _NIGHTS = {"day", "date", "night"}
-# Beside a day these change it, with those that change a number. The clock's own words do not.
-_MOVES = (_CHANGES - frozenset("am pm uhr noon midnight clock heures klokken of".split())) | frozenset("""
-    canceled postponed moved rescheduled changed extended provisional provisionally tentative tentatively tbc tba tbd expected planned earliest latest
-    onwards onward later after before last previous past updated modified edited posted published weekly monthly yearly daily annually except
-    other further another
-    abgesagt verschoben verlegt verlängert vorläufig voraussichtlich geplant frühestens spätestens nach vor letzte letzter jeden jährlich wöchentlich monatlich
-    annulé annulée reporté reportée prolongé provisoire prévu après avant dernier dernière cancelado cancelada aplazado aplazada pospuesto
-    prorrogado previsto prevista después antes annullato annullata rinviato rinviata prorogato dopo geannuleerd afgelast uitgesteld verplaatst verlengd
-    verwacht na voor aflyst udsat avlyst utsatt forlænget inställd inställt uppskjuten framflyttad förlängt efter etter före før odwołane odwołany
-    przełożone przełożony przedłużony przed planowany otkazano otkazan odloženo odložen produžen posle pre отменен отменён отменено отменена перенесен
-    перенесён перенесено перенесена продлен продлён продлено после ориентировочно предварительно планируется отказано одложено после пре
-""".split()) | (_FROM | _UNTIL) - {"a", "at", "open", "au", "du", "del", "la", "al"}
+# After a day only these may stand, a time, a weekday, or a word for "in" and a name ("in Leeds"). A remark may say anything, in any
+# language: that the day is off, that it is another thing's. So a word not known to leave the day alone leaves the field empty.
+_AFTER = frozenset("""
+    am pm noon midnight clock uhr heures klokken h kl at um à alle às o the local time ortszeit gmt utc cet cest bst est edt cst cdt pst pdt msk uk
+    morning afternoon evening night matinee matinée vormittags mittags nachmittags abends matin après-midi soir mañana tarde noche mattina sera ochtend
+    middag avond morgen förmiddag eftermiddag kväll formiddag ettermiddag aften kveld rano wieczorem ujutru uveče утра дня вечера
+    in the a las alle godz godzina godzinie uur u в во
+    sold out ausverkauft complet agotado esaurito uitverkocht
+    doors open online zoom town city village hall library museum church main
+    г года году год r roku god godine года године
+""".split())
+# Words before a day that say why it is none, for the reason only.
+_MOVES = _CHANGES | _FROM | _UNTIL
 
 
 def _any(names) -> str:
@@ -88,7 +89,7 @@ _SPANS = [re.compile(_START + _form(_WEEKDAY, *a, tag="a") + _TO + _form(_WEEKDA
     ((_DAY_MONTH,), (_DAY_MONTH, _YEAR)), ((_MONTH_DAY,), (_MONTH_DAY, _YEAR)),
     ((rf"(?P<@d>{_DAY})",), (_DAY_MONTH, _YEAR)), ((_MONTH_DAY,), (rf"(?P<@d>{_DAY})", _YEAR)))]
 # A time of day, or two. With a point only beside a word for the hour, as "14.04" is also a day.
-_HOUR = r"(?:[ap]\.?m\b\.?|uhr\b|hrs?\b|h\b|o['’]clock\b|ч\b)"
+_HOUR = r"(?:[ap]\.?m\b\.?|uhr\b|uur\b|hrs?\b|h\b|o['’]clock\b|ч\b)"
 _ONE_TIME = r"[0-2]?[0-9]:[0-5][0-9](?::[0-5][0-9])?"
 _AT = rf"(?:{_ONE_TIME}(?:\s*{_HOUR})?|[0-2]?[0-9](?:\.[0-5][0-9])?\s*{_HOUR}|[0-2]?[0-9]h[0-5][0-9])"
 _BARE = r"[0-2]?[0-9](?:[.:][0-5][0-9])?"
@@ -171,22 +172,23 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
             return None, SPAN
         if not _agrees(m, "a", first) or not _agrees(m, "b", last):
             return None, OTHER_WEEKDAY
-        got, free = first if which == "first" else last, _FROM
+        got, free, fit = first if which == "first" else last, _FROM, {first.weekday(), last.weekday()}
     else:
         got = _day(m, "b")
         if got is None:
             return None, ""
         if not _agrees(m, "b", got):
             return None, OTHER_WEEKDAY
+        fit = {got.weekday()}
         free = _FROM if which == "first" else _UNTIL if which == "last" else _UNTIL | _CALLS if own & _ITS_END else frozenset()
     if any(w not in _BEFORE | own | free | WEEKDAYS.keys() and w not in _words(" ".join(labels)) for w in _words(lead)):
         return None, CHANGED if set(_words(lead)) & _MOVES else ""
     if re.match(r"\s*,?\s*[-–—]\s*$", after) and (spans or which != "first"):
         return None, CHANGED
     said = set(_words(after))
-    if said & _MOVES - (free if not spans else frozenset()) or said & MONTHS.keys():
+    if said - _AFTER - own - WEEKDAYS.keys() - (of_a_place(" ".join(unicodedata.normalize("NFC", text).split())) - MONTHS.keys()):
         return None, CHANGED
-    if any(WEEKDAYS[w] != got.weekday() for w in said & WEEKDAYS.keys()):
+    if any(WEEKDAYS[w] not in fit for w in said.union(_words(lead)) & WEEKDAYS.keys()):
         return None, OTHER_WEEKDAY
     return got.isoformat(), ""
 
@@ -200,7 +202,6 @@ _NOT_THIS_YEAR = frozenset("since founded established est from until to before a
                            "sinds opgericht sedan grundat "
                            "siden grundlagt stiftet od założony osnovan с основан winter hiver invierno inverno vinter zima зима "
                            "season saison temporada stagione seizoen säsong sæson sesong sezon sezona сезон".split())
-_CLOSES = _ITS_END | {"apply", "applications", "entry", "entries", "submission", "submissions", "expires", "expiry", "register", "registration"}
 _YEARLESS = [re.compile(_START + _form(_WEEKDAY, *a, tag="a") + (_TO + _form(_WEEKDAY, *b, tag="b") if b else "") + r"(?![\w:])") for a, b in (
     ((_DAY_MONTH,), (_DAY_MONTH,)), ((_MONTH_DAY,), (_MONTH_DAY,)), ((rf"(?P<@d>{_DAY})",), (_DAY_MONTH,)),
     ((_MONTH_DAY,), (rf"(?P<@d>{_DAY})",)), ((_DAY_MONTH,), None), ((_MONTH_DAY,), None))]
@@ -222,28 +223,15 @@ def _yearless(text: str) -> tuple[str, re.Match] | None:
     return next(((s, m) for form in _YEARLESS if (m := form.search(s))), None)
 
 
-def _month(m: re.Match) -> int:
-    return MONTHS[m["am"].rstrip(".")] if m.groupdict().get("am") else MONTHS[m["bm"].rstrip(".")]
-
-
-def finished(field: str, texts: list[str], year: int, named: list[bool]) -> list[str]:
-    """The texts one list gives a date field, those that lack only the year as ``YYYY-MM-DD`` in the heading's ``year``; every other text as
-    it came. A weekday in the text must be that day's. Without a weekday the year is not taken where it may be another one: for a deadline
-    (a grant for 2027 closes in 2026), where the heading is the record's own name (``named``), and in a list that has a day of
-    another year or runs over New Year."""
-    found = [_yearless(t) for t in texts]
-    months = [_month(f[1]) for f in found if f]
-    over = any(a >= 10 and b <= 3 or a <= 3 and b >= 10 for a, b in zip(months, months[1:], strict=False)) or any(
-        int(y) != year for t in texts for y in _ANY_YEAR.findall(t))
-    careful = over or bool(set(field.casefold().split("_")) & _CLOSES)
-    out = []
-    for text, f, own in zip(texts, found, named, strict=True):
-        got = None
-        if f:
-            s, m = f
-            has = m.groupdict()
-            if (has.get("aw") or has.get("bw") or not careful and not own) and not (
-                    has.get("am") and has.get("bm") and MONTHS[has["am"].rstrip(".")] > MONTHS[has["bm"].rstrip(".")]):
-                got = day(field, f"{s[:m.end()]} {year}{s[m.end():]}")[0]
-        out.append(got or text)
-    return out
+def finished(field: str, text: str, year: int) -> str:
+    """A date field's text that lacks only the year as ``YYYY-MM-DD`` in the heading's ``year``, when it has a weekday and that is the day's
+    in this year; every other text as it came. Without a weekday nothing says that the year is right: scholarships for 2027 open in October
+    2026, and a New Year concert of 2027 may be on 31 December. In the year before or after, the day is on another weekday."""
+    if (found := _yearless(text)) is None:
+        return text
+    s, m = found
+    has = m.groupdict()
+    back = has.get("am") and has.get("bm") and MONTHS[has["am"].rstrip(".")] > MONTHS[has["bm"].rstrip(".")]
+    if back or not (has.get("aw") or has.get("bw") or set(_words(s)) & WEEKDAYS.keys()):
+        return text
+    return day(field, f"{s[:m.end()]} {year}{s[m.end():]}")[0] or text

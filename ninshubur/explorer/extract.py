@@ -917,15 +917,13 @@ def _dates(how) -> list[str]:
 
 
 def _with_the_years(doc: Doc, recs: list[dict], how) -> None:
-    """A day without its year in a date field gets the one year of the page's heading ("Concerts 2027"), where ``days.finished`` finds it safe."""
-    heading = _heading(doc) if recs else ""
-    if (year := year_of(heading)) is None:
+    """A day without its year in a date field gets the one year of the page's heading ("Concerts 2027"), when its weekday agrees."""
+    if not recs or (year := year_of(_heading(doc))) is None:
         return
     for name in _dates(how):
-        of = [r for r in recs if isinstance(r.get(name), str)]
-        own = [any(isinstance(v, str) and v.casefold() == heading.casefold() for v in r.values()) for r in of]
-        for r, v in zip(of, finished(name, [r[name] for r in of], year, own), strict=True):
-            r[name] = v
+        for r in recs:
+            if isinstance(r.get(name), str):
+                r[name] = finished(name, r[name], year)
 
 
 def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
