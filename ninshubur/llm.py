@@ -608,8 +608,9 @@ class LLMClient:
             data = resp.json()
             got = sorted(data["data"], key=lambda d: int(d["index"]))
             vecs = [[float(x) for x in d["embedding"]] for d in got]
-            tin = int((data.get("usage") or {}).get("prompt_tokens") or 0)
-        except (ValueError, KeyError, TypeError) as e:
+            usage = data.get("usage")
+            tin = (_count(usage.get("prompt_tokens")) if isinstance(usage, dict) else None) or 0
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as e:
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response")
             raise LLMError("bad_response", f"not an OpenAI embeddings reply ({type(e).__name__})") from e
         if len(vecs) != n or [int(d["index"]) for d in got] != list(range(n)):

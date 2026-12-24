@@ -713,3 +713,11 @@ def test_nothing_is_sent_while_the_local_server_has_not_said_what_it_is(home, an
     with pytest.raises(Refused):
         run(client.embed(["invented person data"]))
     assert server.requests == []
+
+
+@pytest.mark.parametrize("usage", ["n/a", [1], {"prompt_tokens": 1e400}, {"prompt_tokens": "1000.0"}])
+def test_an_odd_token_count_does_not_lose_an_embedding_reply(home, usage):
+    write_cfg(home)
+    body = json.dumps({"usage": usage, "data": [{"index": 0, "embedding": [1.0, 0.0]}]})
+    client, _, _ = make(home, Server(httpx.Response(200, content=body, headers={"Content-Type": "application/json"})))
+    assert run(client.embed(["one"])) == [[1.0, 0.0]]
