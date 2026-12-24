@@ -9,8 +9,9 @@ same on any page (``where`` and ``place``) count as one. Nothing is guessed: a l
 A label counts only where it surely speaks of the thing: on a page about one thing, what follows a heading such as "Delivery" or "You may
 also like", or a link to another page, is not read. An empty cell is better than another thing's value.
 
-Nobody's details are read: no label for a person (seller, owner, contact), no value with an e-mail address, a phone number or a street, and
-no row or block that shows one. It runs inside the parser sandbox, on the parsed page. The walks and the matching of labels to fields share
+A person's details are left out where a known pattern finds them: labels for a person (seller, owner, contact), values with an e-mail address,
+a phone number or a street, and whole rows or blocks that show an e-mail address or a phone number. The words are mostly English, so some get
+through. It runs inside the parser sandbox, on the parsed page. The walks and the matching of labels to fields share
 one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
@@ -52,18 +53,33 @@ _REACH = re.compile(r"e?mail\w*|e?mejl|epost|courriel|correo|(tele)?phone\w*|t[e
 # No field is filled from a label that names a person or an address: an order's person fields are off, and main takes nothing of a Person.
 _PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlord", "landlady", "agent", "person", "member", "author", "creator",
                        "artist", "performer", "host", "organiser", "organizer", "employee", "advertiser",
-                       "instructor", "teacher", "tutor", "speaker", "founder", "guardian", "address", "street", "postcode", "zip"})
+                       "instructor", "teacher", "tutor", "speaker", "founder", "guardian", "dealer", "manager", "proprietor",
+                       "address", "street", "postcode", "zip",
+                       "verkäufer", "verkäuferin", "verkaeufer", "händler", "besitzer", "eigentümer", "ansprechpartner", "vendeur", "vendeuse",
+                       "propriétaire", "vendedor", "vendedora", "propietario", "venditore", "proprietario", "verkoper", "eigenaar", "säljare",
+                       "sælger", "selger", "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец",
+                       "продавац", "власник"})
 _SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written) by\b", re.I)
 _DIALLED =re.compile(r"(?<![\w.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)")   # a national number in two groups, which ``redact`` leaves: 0777 123456
 _NUMERIC_DATE = re.compile(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4}")
-_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b")
-_WAYS = "street|st|road|rd|lane|ln|avenue|ave|boulevard|blvd|terrace|crescent|mews"
-_WAYS_TOO = re.compile(r"\b\d{1,5}[a-z]?,? (?:[A-Z][\w'’.-]{0,30} ){1,3}(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)\b")
-_STREET = re.compile(rf"\b\d{{1,5}}[a-z]?,? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:{_WAYS})\b|\b(?:street|road|lane|avenue|boulevard) \d{{1,5}}\b"
-                     r"|\b[^\W\d_][\w'’-]{1,30} (?:street|road|lane|avenue|boulevard)\b"
-                     r"|\w{2,30}(?:straße|strasse|str\.|gasse|weg|platz|gatan|gata|vägen|gade|vej|straat|laan) ?\d{1,5}\b"
-                     r"|\b(?:rue|calle|via|ulica|ul\.|avenida|rua|viale|piazza|plaza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,5}\b"
-                     r"|\b\d{1,5},? (?:bis |ter )?(?:rue|avenue|boulevard|allée) ", re.I)
+_EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
+_ISBN = re.compile(r"isbn|issn|ean|gtin|barcode", re.I)   # its digits stand in groups as a phone number's do
+# A street is told by a house number beside a street word, in any field. The words are the common ones of a few languages, so some get through.
+_NOT_A_ROAD = r"(?!(?:off|on|for|by|the|per|and|miles?|km|days?|weeks?|months?|hours?|years?)\b)"
+_STREET = re.compile(
+    rf"\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:street|road|lane|avenue|boulevard|terrace|crescent|mews)\b"
+    rf"|\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:st|rd|ln|ave|blvd)\b\.?(?:,|$)"
+    rf"|\b{_NOT_A_ROAD}[^\W\d_][\w'’-]{{1,30}} (?:street|road|lane|avenue|boulevard) \d{{1,4}}\b"
+    r"|\w{2,30}(?:straße|strasse|str\.|gasse|weg|platz|gatan|gata|vägen|gade|vej|straat|laan) ?\d{1,4}\b"
+    r"|\b(?:rue|calle|ulica|ul\.|avenida|rua|viale|piazza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,4}\b"
+    r"|\b\d{1,4},? (?:bis |ter )?(?:rue|avenue|boulevard|allée) \w", re.I)
+_STREET_TOO = re.compile(r"\b\d{1,4}[a-z]?,? (?!Wheel|[KMGT]B |Hard |Disk |Flash |USB |Belt )(?:[A-Z][\w'’.-]{0,30} ){1,3}"
+                         r"(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)\b")
+# In a field for a place a number beside a name is taken for a house number, unless the name is of a hall, a zone and the like.
+_PLACES = frozenset({"place", "area", "region", "pickup", "collection", "site", "base", "based"})
+_HOUSE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b|\bc/o\b|\b(?:[Ff]lat|[Aa]partment|[Aa]pt\.?) \d|^\d{1,4}[a-z]?,? [^\W\d_a-z][\w'’-]*(?: |$)"
+                    r"|\b(?!(?:Hall|Zone|District|Pier|Room|Building|Level|Region|Stand|Booth|Gate|Platform|Terminal|Studio)\b)"
+                    r"[^\W\d_][\w'’.-]{1,30} \d{1,4}[a-z]?(?:,|$)")
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "summary", "legend", "caption"})
 _FACTS = frozenset({"detail", "specification", "spec", "fact", "information", "info", "about", "overview", "feature", "characteristic", "summary",
                     "description", "glance"})
@@ -74,6 +90,7 @@ _SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "c
                        "option", "item", "product", "from", "this", "information", "detail", "about"})
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
+_LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
 _STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
@@ -134,12 +151,21 @@ def _reaches(labels: tuple[str, ...]) -> bool:
     return any(_REACH.fullmatch(w) for w in labels)
 
 
-def reaches_a_person(value: str) -> bool:
-    """Whether a value holds an e-mail address, a handle, a phone number or a street, by the store's own patterns (``redact``) and those a
-    person's address needs. Such a value is never cut: what is left of it would not be what the page says."""
-    if redact(value).counts.keys() & {"email", "handle", "phone"} or _POSTCODE.search(value) or _STREET.search(value) or _WAYS_TOO.search(value):
+def reaches_a_person(value: str, label: str = "") -> bool:
+    """Whether a value holds an e-mail address, a handle or a phone number, by the store's own patterns (``redact``) and two more. An ISBN,
+    named so by its label or the value, is none."""
+    if redact(value).counts.keys() & {"email", "handle"} or _EMAIL_AT.search(value):
         return True
-    return any(not _NUMERIC_DATE.search(m[0]) and 9 <= sum(c.isdigit() for c in m[0]) <= 15 for m in _DIALLED.finditer(value))
+    if _ISBN.search(label) or _ISBN.search(value):
+        return False
+    return "phone" in redact(value).counts or any(
+        not _NUMERIC_DATE.search(m[0]) and 9 <= sum(c.isdigit() for c in m[0]) <= 15 for m in _DIALLED.finditer(value))
+
+
+def _gives_a_street(value: str, label: str) -> bool:
+    """Whether a value has a street with a house number; for a place, also a post code or a number beside a name. The value is then left out
+    whole: a cut one would not be what the page says."""
+    return bool(_STREET.search(value) or _STREET_TOO.search(value) or _PLACES & set(words(label.replace("_", " "))) and _HOUSE.search(value))
 
 
 def matches(field: str, label: str) -> bool:
@@ -158,7 +184,7 @@ def matches(field: str, label: str) -> bool:
         return False
     if "or" in parts:
         return True
-    if not set(f) - set(said) <= _VAGUE:
+    if not set(f) - set(said) <= (_VAGUE | {"length"} if "_of_" in field.casefold() else _VAGUE):   # "Stay" is length_of_stay
         return False
     mains = [words(part.replace("_", " ")) for part in field.casefold().split("_of_")]
     return any(m and m[-1] in said for m in mains)
@@ -329,7 +355,7 @@ def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
             text = text_of(n, budget)
             if ":" not in text and not _of_facts(text, thing):
                 break
-        elif n.tag in _LINES and not n.children and _section(text_of(n, budget)):
+        elif n.tag in _LINES and not n.children and ((text := text_of(n, budget)) and (_section(text) or _LEADS.match(text))):
             break
         if n.parent is not None and id(n.parent) in linked:
             linked.add(id(n))
@@ -340,7 +366,8 @@ def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
 
 def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str]) -> dict[str, str]:
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
-    (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person is left out."""
+    (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
+    left out."""
     pairs = [(label, v) for label, v, _ in _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)]
     times: dict[str, int] = {}
     for label, _ in pairs:
@@ -349,7 +376,7 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str]) -> d
     rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget)
     if budget[0] <= 0:
         return {}
-    rec = {n: v for n, v in rec.items() if not reaches_a_person(v)}
+    rec = {n: v for n, v in rec.items() if not reaches_a_person(v, n) and not _gives_a_street(v, n)}
     _dated([rec], dated)
     return rec
 
@@ -390,8 +417,10 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int]) -> list[
             continue   # which column a cell belongs to is not sure
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
-        if name and not any(reaches_a_person(text_of(c, budget)) for c in cells):
-            out.append((name, _href(list(_walk(cell, budget)), link), {f: v for f, i in at.items() if (v := text_of(cells[i], budget))}))
+        texts = [text_of(c, budget) for c in cells]
+        if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
+            rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], f)}
+            out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return out
 
 
@@ -417,7 +446,8 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget)
         if (name and not _section(name) and _enough(rec, names) and not _of_people([label for label, _ in pairs])
-                and not any(reaches_a_person(v) for v in (name, *(v for _, v in pairs)))):
+                and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
+            rec = {f: v for f, v in rec.items() if not _gives_a_street(v, f)}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
     return out if len(out) >= 2 else []

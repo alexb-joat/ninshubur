@@ -78,6 +78,7 @@ BESIDE = FIELDS | {"condition": {"type": "str"}, "place": {"type": "str"}, "leng
     "<p><strong>Delivery</strong></p><p>Cost: £12</p><p>Duration: 3 days</p>", "<p>Delivery</p><p>Cost: £12</p>",
     "<h3>Reviews</h3><p>Condition: arrived scratched</p><p>Location: Bristol</p>",
     '<div class="product-reviews"><p>Condition: arrived scratched</p></div>',
+    "<div>Customers also bought</div><div><p>Raft</p><p>Price: £3</p></div>", "<div>You might be interested in</div><div><p>Price: £3</p></div>",
     "<h2>Our shop</h2><p>Closes: 5 pm</p>",
     "<h2>Cookies</h2><table><tr><th>Name</th><td>_ga</td></tr><tr><th>Duration</th><td>2 years</td></tr><tr><th>Place</th><td>Third party</td></tr></table>",
     "<h2>Reviews</h2><h3>Details</h3><p>Condition: Broken</p>",                          # facts of the other part
@@ -101,9 +102,10 @@ PEOPLE = {"name": {"type": "str"}, "url": {"type": "url"}, "seller": {"type": "s
 @pytest.mark.parametrize("line", [
     "Posted by: Jane Roe",
     "Seller: Jane Roe", "Owner: Jane Roe", "Seller: jane.roe@mail.example", "Seller: Jane Roe, 0777 123456", "Owner: Jane Roe, 14 Mill Lane",
-    "Place: Ring Jane on 0777 123456", "Location: 14 Mill Lane, York YO1 7AA", "Location: Mill Lane, York", "Place: 3 Oak Close", "Place: York YO1 7AA",
+    "Place: Ring Jane on 0777 123456", "Location: 14 Mill Lane, York YO1 7AA", "Place: 3 Oak Close", "Place: York YO1 7AA",
     "Place: Hauptstraße 5, Bonn", "Place: 12 rue du Port", "Price: email jane.roe@mail.example for price", "Price: ring +44 20 7946 0000",
-    "Place: jane at mail dot example",
+    "Place: jane at mail dot example", "Place: Knez Mihailova 12, Beograd", "Place: Gran Via 22, Madrid", "Place: 14 Mill Gate",
+    "Place: c/o Jane Roe, Elm House", "Place: Flat 2, Elm House", "Condition: jane(at)mail.example", "Condition: see 14 Mill Lane",
 ])
 def test_nothing_about_a_person_is_taken_from_a_label(line):
     assert read(f"{OWN}<h1>Skiff</h1><p>{line}</p>", fields=PEOPLE) == [{"name": "Skiff", "url": BASE}]
@@ -116,9 +118,39 @@ def test_a_field_whose_path_meets_a_person_stays_empty(offer):
 
 
 @pytest.mark.parametrize("value", ["York", "Larch, 3.5 m", "£1,250", "2027-01-15", "15/01/2027 - 20/01/2027", "1200 x 800 x 650 mm", "0.75 m", "St Ives",
-                                   "2 weeks"])
+                                   "2 weeks", "4 Wheel Drive", "1 TB Drive", "good, some off road use", "3 miles off road", "off road tyres",
+                                   "Silk Road Museum", "M8 4PX", "sent via courier 3 days", "2 rooms, St Ives", "Abbey Road"])
 def test_an_ordinary_value_is_not_taken_for_a_person_s(value):
-    assert not shown.reaches_a_person(value)
+    fields = FIELDS | {"note": {"type": "str"}}
+    assert read(f"{OWN}<h1>Skiff</h1><p>Note: {value}</p>", fields=fields)[0].get("note") == value
+
+
+@pytest.mark.parametrize("value", ["York", "Silk Road Museum", "Hall 4, Leeds", "75011 Paris", "St Ives", "Prague, near Zone 2"])
+def test_an_ordinary_place_is_not_taken_for_a_street(value):
+    assert read(f"{OWN}<h1>Skiff</h1><p>Place: {value}</p>", fields=PEOPLE)[0].get("place") == value
+
+
+def test_an_isbn_is_not_taken_for_a_phone_number():
+    fields = {**FIELDS, "isbn": {"type": "str"}}
+    assert read(f"{OWN}<h1>Skiff</h1><p>ISBN: 0 306 40615 2</p>", fields=fields)[0]["isbn"] == "0 306 40615 2"
+    table = "<table><tr><th>Title</th><th>ISBN</th><th>Hull</th></tr><tr><td>Boats</td><td>0 306 40615 2</td><td>x</td></tr></table>"
+    assert read(table, fields={n: fields[n] for n in ("name", "url", "isbn", "hull")})[0]["isbn"] == "0 306 40615 2"
+
+
+def test_a_street_empties_its_own_cell_and_an_everyday_word_empties_none():
+    fields = {n: {"type": "str"} for n in ("name", "url", "drive", "condition", "place")}
+    head = "<tr><th>Name</th><th>Drive</th><th>Condition</th><th>Place</th></tr>"
+    rows = (("Van A", "4 Wheel Drive", "good", "York"), ("Bike A", "chain", "off road tyres", "Hull"), ("Van C", "front", "good", "14 Mill Lane, York"))
+    got = read(f"<table>{head}{''.join('<tr>' + ''.join(f'<td>{c}</td>' for c in row) + '</tr>' for row in rows)}</table>", fields=fields)
+    assert [(r["name"], r["drive"], r["condition"], r.get("place")) for r in got] == [*rows[:2], ("Van C", "front", "good", None)]
+    cards = "".join(f"<div><h3>{n}</h3><p>Drive: {d}</p><p>Condition: {c}</p><p>Place: {p}</p></div>" for n, d, c, p in rows)
+    assert [(r["name"], r["drive"], r["condition"], r.get("place")) for r in read(cards, fields=fields)] == [*rows[:2], ("Van C", "front", "good", None)]
+
+
+@pytest.mark.parametrize("word", ["Verkäufer", "Händler", "Vendeur", "Vendedor", "Prodavac", "Verkoper", "Sprzedawca", "Продавец", "Dealer", "Manager"])
+def test_a_label_for_a_seller_fills_no_field_of_that_name(word):
+    page = f"{OWN}<h1>Skiff</h1><p>{word}: Jane Roe</p>"
+    assert read(page, fields=FIELDS | {word.casefold(): {"type": "str"}}) == [{"name": "Skiff", "url": BASE}]
 
 
 @pytest.mark.parametrize("column", ["Telefon", "Cell", "Contact", "Téléphone", "Kontakt", "E-Mail", "Teléfono", "WhatsApp", "Телефон"])
@@ -127,7 +159,7 @@ def test_a_table_of_people_is_not_read(column):
     assert read(f"<table>{head}<tr><td>Jane Roe</td><td>York</td><td>member</td><td>£4</td><td>x</td></tr></table>", fields=PEOPLE) == []
 
 
-@pytest.mark.parametrize(("place", "other"), [("York", "0777 123456"), ("York", "jane@mail.example"), ("14 Mill Lane, York", "")])
+@pytest.mark.parametrize(("place", "other"), [("York", "0777 123456"), ("York", "jane@mail.example")])
 def test_a_row_or_a_block_that_shows_how_to_reach_someone_is_not_read(place, other):
     fields = {n: PEOPLE[n] for n in ("name", "url", "place", "condition")}
     head = "<tr><th>Name</th><th>Location</th><th>Condition</th><th>Nr</th></tr>"
@@ -190,6 +222,7 @@ def test_an_order_with_recipes_on_or_without_a_name_reads_no_labels():
     ("application_deadline", "Closing date", True), ("place", "Where", True), ("number_of_rooms", "Rooms", True), ("licence", "License", True),
     ("styles", "Style", True), ("price", "Current price", True),
     ("application_deadline", "Application", False), ("start_date", "Date", False), ("price", "Shipping price", False), ("place", "Place of birth", False),
+    ("length_of_stay", "Stay", True), ("length_of_stay", "Length", False), ("country_of_origin", "Country", False), ("place_of_birth", "Place", False),
     ("birth_place", "Location", False), ("delivery_cost", "Cost", False), ("rental_price", "Price", False), ("size", "Size guide", False),
     ("house_price", "House", False), ("hull", "", False), ("date_of_birth", "Date", False),
 ])

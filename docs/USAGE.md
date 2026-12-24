@@ -884,9 +884,12 @@ from", and what the structured data gives always comes first. The label may leav
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
-- Nothing about a person: no field or label for a seller, an owner, an author or a contact, no value with an email address, a phone number or
-  a street, and no table or block that shows one. Where the structured data has a person for a field, the field stays empty. A name in a column
-  called `Name` is read as the name of a thing, so a plain list of people without contact details can still give rows.
+- Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
+  `Author` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`
+  stays empty too); and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
+  field, the field stays empty. A plain list of people under a column called `Name` can still give rows.
+- Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
+  part of the page, so its values can be taken.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` only when another date in the same list shows
   which number is the day (`14/01/2027`).
 
