@@ -876,7 +876,7 @@ from", and what the structured data gives always comes first. The label may leav
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 
-A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), beside another pair in one table row, in bold before its value,
+A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), beside another pair in one table row, in bold before its value or before a value in bold,
 in a box of its own beside the value's box, or before a dash (`Weight – 12 kg`). Where no colon marks the label, it counts only when it is one
 of the order's fields. A line in which it isn't clear where one value ends gives nothing.
 

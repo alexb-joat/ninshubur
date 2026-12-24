@@ -469,3 +469,22 @@ def test_a_unit_that_two_fields_share_tells_neither():
 def test_each_block_of_a_list_has_its_own_number():
     page = "".join(f"<div><h3>{n}</h3><p>{k} Sitze</p><p>Preis: {k} €</p></div>" for n, k in (("Bora", 1), ("Jugo", 2)))
     assert [r.get("sitze") for r in read(page, **order("name url sitze preis"))] == [None, "2"]   # "1 Sitze" is no way to write one
+
+
+# -- a label, then a value that is marked up ------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("facts, want", [
+    ("<p>Preis <strong>4 €</strong></p>", {"preis": "4 €"}),
+    ("<p>Preis <strong>4 €</strong>.</p>", {"preis": "4 €"}),
+    ("<p>Stoff <b>Nylon</b><br>Preis <b>4 €</b></p>", {"stoff": "Nylon", "preis": "4 €"}),
+    ("<ul><li>Stoff <em>Nylon</em></li><li>Preis <em>4 €</em></li></ul>", {"stoff": "Nylon", "preis": "4 €"}),
+    ("<p>Preis <b>Liste</b></p>", {}),                                        # one alone needs a number
+    ("<p>Preis <b>4 €</b> für Kinder</p>", {}),                               # the sentence goes on
+    ("<p>Der alte Preis <b>4 €</b></p>", {}), ("<p>Preis <b>4 €</b> <b>5 €</b></p>", {}),
+    ("<p>Preis <b>4 €</b></p><p>Preis <b>5 €</b></p>", None),   # two things may stand there
+    ("<p>Preis <s>4 €</s></p>", {}),
+    ("<p>Stoff <b>0777 123456</b></p>", None),
+])
+def test_a_label_before_a_marked_value_is_read(facts, want):
+    got = read(f"<h1>Bora</h1><p>Spannweite: 2 m</p><p>Gewicht: 1 kg</p>{facts}", **order("name url stoff spannweite preis gewicht"))
+    got = [{n: v for n, v in r.items() if n in ("stoff", "preis")} for r in got]
+    assert got == ([] if want is None else [want])

@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A label before a value in bold is read without a colon (`Entry <strong>12 €</strong>`), when nothing follows in the line. One such line alone needs a number in its value, so `Price <b>list</b>` gives nothing.
+
 - A number without a label fills a field when it stands alone beside the field's own word (`36 seats` for `seats`) or beside the unit in the field's name (`940 m` for `height_m`), once per thing. Not in running text or a table, not when another text just before it may say what it is, and not when two fields share the unit.
 
 - The colon of a clock time marks no label any more: `Start 10:30` is not read as a label "Start 10" with the value "30", and a bold `Start` before `10:30` is read.

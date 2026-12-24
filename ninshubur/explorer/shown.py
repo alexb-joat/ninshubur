@@ -523,6 +523,26 @@ def _shaped(nodes: list[Node], read: set[int], names: list[str], budget: list[in
                  for x in _started(c, budget)]
         if len(lines) >= 2 and fits(label for label, _, _ in lines) >= min(2, len(names)):
             out += lines
+        marked = [x for c in kids if c.tag in _LINES and not any(k.tag in _BLOCKS for k in c.children) for x in _marked(c, budget)]
+        marked = [x for x in marked if fits([x[0]])]
+        out += [x for x in marked if len(marked) >= 2 or any(c.isdigit() for c in x[1])]
+    return out
+
+
+def _marked(c: Node, budget: list[int]) -> list[tuple[str, str, Node]]:
+    """The lines of a block that are a text and then one marked-up value, with nothing after it (``Entry <strong>12 €</strong>``)."""
+    out, line = [], []
+    for x in [*in_page_order(c), None]:
+        if x is not None and (isinstance(x, str) or x.tag != "br"):
+            line.append(x)
+            continue
+        if line and isinstance(line[-1], str) and not line[-1].strip(" .\n"):
+            line.pop()
+        if len(line) == 2 and isinstance(line[0], str) and not isinstance(line[1], str) and line[1].tag in ("b", "strong", "em"):
+            label, value = _WS.sub(" ", line[0]).strip(), text_of(line[1], budget)
+            if label and ":" not in label and value and len(value) <= MAX_NAME and not _FILLER.fullmatch(value):
+                out.append((label, value, c))
+        line = []
     return out
 
 
