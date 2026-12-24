@@ -551,7 +551,7 @@ def test_an_estimated_cost_is_recorded_as_one(home):
     p, rep, conn = run_once(home, Server(no_usage()), [subject()])
     assert rep.answered == 1 and rep.usd == rep.usd_estimated == pytest.approx(p.usd)
     for table in ("llm_runs", "qualifications"):
-        row = one(conn, f"SELECT * FROM {table}")
+        row = one(conn, f"SELECT * FROM {table}")  # noqa: S608 — table names come from the test's own literals
         assert (row["usd"], row["usd_estimated"], row["input_tokens"]) == (pytest.approx(p.usd), pytest.approx(p.usd), 0)
     _, rep, conn = run_once(home, Server(reply()), [subject()], again=True)
     assert rep.usd > 0 and rep.usd_estimated == 0
