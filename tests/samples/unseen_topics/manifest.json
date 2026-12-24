@@ -1,0 +1,541 @@
+{
+ "note": "Invented pages on reserved .example hosts for four topics, written before the code that reads them was opened (24 Dec 2026).",
+ "hosts": {
+  "hive.merrow.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/podcast/why-colonies-starve-in-march/": {
+     "file": "podcast_why-colonies-starve-in-march.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/the-queens-first-year/": {
+     "file": "podcast_the-queens-first-year.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/varroa-without-panic/": {
+     "file": "podcast_varroa-without-panic.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/smokers-veils-and-what-to-buy-first/": {
+     "file": "podcast_smokers-veils-and-what-to-buy-first.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/trailer-season-four/": {
+     "file": "podcast_trailer-season-four.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/heather-honey/": {
+     "file": "podcast_heather-honey.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/swarms-in-the-chimney/": {
+     "file": "podcast_swarms-in-the-chimney.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/a-hive-on-the-roof/": {
+     "file": "podcast_a-hive-on-the-roof.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/reading-the-entrance/": {
+     "file": "podcast_reading-the-entrance.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/wax-moth/": {
+     "file": "podcast_wax-moth.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/the-christmas-quiz/": {
+     "file": "podcast_the-christmas-quiz.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/feeding-syrup-or-fondant/": {
+     "file": "podcast_feeding-syrup-or-fondant.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/moving-hives-three-feet/": {
+     "file": "podcast_moving-hives-three-feet.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/podcast/drones-and-what-they-do/": {
+     "file": "podcast_drones-and-what-they-do.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/episodes/": {
+     "file": "episodes.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/episodes/page/2/": {
+     "file": "episodes_page_2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/about/": {
+     "file": "about.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/contact/": {
+     "file": "contact.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/privacy-policy/": {
+     "file": "privacy-policy.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "shows.tessaly.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/frames-and-smoke": {
+     "file": "frames-and-smoke.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke?page=2": {
+     "file": "frames-and-smoke_page-2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/curd-talk": {
+     "file": "curd-talk.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/88031": {
+     "file": "frames-and-smoke_episodes_88031.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/87710": {
+     "file": "frames-and-smoke_episodes_87710.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/87455": {
+     "file": "frames-and-smoke_episodes_87455.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/87102": {
+     "file": "frames-and-smoke_episodes_87102.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/86840": {
+     "file": "frames-and-smoke_episodes_86840.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/86511": {
+     "file": "frames-and-smoke_episodes_86511.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/86203": {
+     "file": "frames-and-smoke_episodes_86203.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/85977": {
+     "file": "frames-and-smoke_episodes_85977.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/frames-and-smoke/episodes/85640": {
+     "file": "frames-and-smoke_episodes_85640.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/curd-talk/episodes/88102": {
+     "file": "curd-talk_episodes_88102.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/curd-talk/episodes/87801": {
+     "file": "curd-talk_episodes_87801.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "vans.cobden.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/used-vans": {
+     "file": "used-vans.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans?page=2": {
+     "file": "used-vans_page-2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40211/tamber-cargo-l2": {
+     "file": "used-vans_40211_tamber-cargo-l2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40198/tamber-cargo-l3-high": {
+     "file": "used-vans_40198_tamber-cargo-l3-high.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40187/orrick-porter-e": {
+     "file": "used-vans_40187_orrick-porter-e.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40175/belling-dray-panel": {
+     "file": "used-vans_40175_belling-dray-panel.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40160/tamber-cargo-crew": {
+     "file": "used-vans_40160_tamber-cargo-crew.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40152/orrick-porter-lwb": {
+     "file": "used-vans_40152_orrick-porter-lwb.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40149/finch-hatchback": {
+     "file": "used-vans_40149_finch-hatchback.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40133/belling-dray-tipper": {
+     "file": "used-vans_40133_belling-dray-tipper.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40120/orrick-porter-fridge": {
+     "file": "used-vans_40120_orrick-porter-fridge.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40101/tamber-mini-cargo": {
+     "file": "used-vans_40101_tamber-mini-cargo.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40088/corran-shuttle": {
+     "file": "used-vans_40088_corran-shuttle.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/used-vans/40071/belling-dray-lwb": {
+     "file": "used-vans_40071_belling-dray-lwb.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/finance": {
+     "file": "finance.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/contact-us": {
+     "file": "contact-us.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "motors.hexley.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/stock/corran-carrier.html": {
+     "file": "corran-carrier.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/corran-carrier-sport.html": {
+     "file": "corran-carrier-sport.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/orrick-porter-swb.html": {
+     "file": "orrick-porter-swb.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/tamber-cargo-camper.html": {
+     "file": "tamber-cargo-camper.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/belling-dray-minibus.html": {
+     "file": "belling-dray-minibus.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/finch-parcel.html": {
+     "file": "finch-parcel.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/orrick-porter-luton.html": {
+     "file": "orrick-porter-luton.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/stock/corran-courier-electric.html": {
+     "file": "corran-courier-electric.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/warranty.html": {
+     "file": "warranty.html.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "lets.ashgrove.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/property/mill-lane-2-bed/": {
+     "file": "property_mill-lane-2-bed.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/harbour-row-studio/": {
+     "file": "property_harbour-row-studio.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/station-road-top-floor/": {
+     "file": "property_station-road-top-floor.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/old-bakery/": {
+     "file": "property_old-bakery.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/garage-quay-street/": {
+     "file": "property_garage-quay-street.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/kiln-court-7/": {
+     "file": "property_kiln-court-7.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/kiln-court-12/": {
+     "file": "property_kiln-court-12.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/weavers-house/": {
+     "file": "property_weavers-house.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/church-view/": {
+     "file": "property_church-view.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/dyers-yard/": {
+     "file": "property_dyers-yard.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/property/lock-keepers-flat/": {
+     "file": "property_lock-keepers-flat.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/to-let/": {
+     "file": "to-let.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/landlords/": {
+     "file": "landlords.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/tenant-fees/": {
+     "file": "tenant-fees.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "rooms.varley.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/flats": {
+     "file": "flats.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/flats?p=2": {
+     "file": "flats_p-2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/how-it-works": {
+     "file": "how-it-works.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3301": {
+     "file": "listing_r-3301.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3298": {
+     "file": "listing_r-3298.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3290": {
+     "file": "listing_r-3290.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3287": {
+     "file": "listing_r-3287.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3281": {
+     "file": "listing_r-3281.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3275": {
+     "file": "listing_r-3275.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3270": {
+     "file": "listing_r-3270.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3266": {
+     "file": "listing_r-3266.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3259": {
+     "file": "listing_r-3259.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/listing/r-3251": {
+     "file": "listing_r-3251.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "play.osmund.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/game/tilekeeper": {
+     "file": "game_tilekeeper.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/lanterns-out": {
+     "file": "game_lanterns-out.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/knot-garden": {
+     "file": "game_knot-garden.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/rook-and-river": {
+     "file": "game_rook-and-river.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/star-brawl": {
+     "file": "game_star-brawl.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/the-ninth-drawer": {
+     "file": "game_the-ninth-drawer.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/sumlight": {
+     "file": "game_sumlight.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/foldaway": {
+     "file": "game_foldaway.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/mirror-post": {
+     "file": "game_mirror-post.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/undertow-words": {
+     "file": "game_undertow-words.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/seven-bridges": {
+     "file": "game_seven-bridges.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/game/night-shift-racer": {
+     "file": "game_night-shift-racer.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/t/puzzle": {
+     "file": "t_puzzle.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/t/new": {
+     "file": "t_new.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/": {
+     "file": "index.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/terms": {
+     "file": "terms.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  },
+  "arcade.brindle.example": {
+   "default": {
+    "status": 404,
+    "body": "not found"
+   },
+   "paths": {
+    "/puzzle": {
+     "file": "puzzle.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/puzzle?page=2": {
+     "file": "puzzle_page-2.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/delivery": {
+     "file": "delivery.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/hollow-clock": {
+     "file": "g_hollow-clock.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/marble-parade": {
+     "file": "g_marble-parade.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/cipher-street": {
+     "file": "g_cipher-street.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/hollow-clock-soundtrack": {
+     "file": "g_hollow-clock-soundtrack.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/pipes-of-june": {
+     "file": "g_pipes-of-june.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/one-box-left": {
+     "file": "g_one-box-left.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/grid-and-gull": {
+     "file": "g_grid-and-gull.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/tally": {
+     "file": "g_tally.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/the-wrong-door": {
+     "file": "g_the-wrong-door.html",
+     "type": "text/html; charset=utf-8"
+    },
+    "/g/slow-lock": {
+     "file": "g_slow-lock.html",
+     "type": "text/html; charset=utf-8"
+    }
+   }
+  }
+ }
+}

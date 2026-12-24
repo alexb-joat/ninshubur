@@ -1,0 +1,1222 @@
+{
+ "note": "What a person would copy from each page, written with the pages and before the first count. asked false: the record is not what the question asks for. A length is written as the page's data gives it, or as the player shows it where the data has none.",
+ "topics": {
+  "podcasts": [
+   {
+    "name": "Why colonies starve in March",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/why-colonies-starve-in-march/",
+     "published": "2026-09-28",
+     "length": "PT0H43M12S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/412/why-colonies-starve-in-march.mp3"
+    }
+   },
+   {
+    "name": "The queen’s first year",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/the-queens-first-year/",
+     "published": "2026-09-21",
+     "length": "PT0H38M05S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/405/the-queens-first-year.mp3"
+    }
+   },
+   {
+    "name": "Varroa without panic",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/varroa-without-panic/",
+     "published": "2026-09-14",
+     "length": "PT1H02M40S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/398/varroa-without-panic.mp3"
+    }
+   },
+   {
+    "name": "Smokers, veils & what to buy first",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/smokers-veils-and-what-to-buy-first/",
+     "published": "2026-09-07",
+     "length": "PT0H29M51S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/391/smokers-veils-and-what-to-buy-first.mp3"
+    }
+   },
+   {
+    "name": "Trailer: season four",
+    "asked": false,
+    "why": "not about keeping bees",
+    "values": {
+     "url": "https://hive.merrow.example/podcast/trailer-season-four/",
+     "published": "2026-09-01",
+     "length": "PT0H01M30S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/384/trailer-season-four.mp3"
+    }
+   },
+   {
+    "name": "Heather honey",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/heather-honey/",
+     "published": "2026-08-24",
+     "length": "PT0H35M17S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/377/heather-honey.mp3"
+    }
+   },
+   {
+    "name": "Swarms in the chimney",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/swarms-in-the-chimney/",
+     "published": "2026-08-17",
+     "length": "PT0H41M00S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/370/swarms-in-the-chimney.mp3"
+    }
+   },
+   {
+    "name": "A hive on the roof",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/a-hive-on-the-roof/",
+     "published": "2026-08-10",
+     "length": "PT0H33M48S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/363/a-hive-on-the-roof.mp3"
+    }
+   },
+   {
+    "name": "Reading the entrance",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/reading-the-entrance/",
+     "published": "2026-08-03",
+     "length": "PT0H27M19S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/356/reading-the-entrance.mp3"
+    }
+   },
+   {
+    "name": "Wax moth",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/wax-moth/",
+     "published": "2026-07-27",
+     "length": "31:44",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/349/wax-moth.mp3"
+    }
+   },
+   {
+    "name": "The Christmas quiz",
+    "asked": false,
+    "why": "not about keeping bees",
+    "values": {
+     "url": "https://hive.merrow.example/podcast/the-christmas-quiz/",
+     "published": "2025-12-22",
+     "length": "PT0H52M10S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/342/the-christmas-quiz.mp3"
+    }
+   },
+   {
+    "name": "Feeding: syrup or fondant?",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/feeding-syrup-or-fondant/",
+     "published": "2025-12-01",
+     "length": null,
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/335/feeding-syrup-or-fondant.mp3"
+    }
+   },
+   {
+    "name": "Moving hives “three feet or three miles”",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/moving-hives-three-feet/",
+     "published": "2025-11-24",
+     "length": "PT0H36M22S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/328/moving-hives-three-feet.mp3"
+    }
+   },
+   {
+    "name": "Drones, and what they do",
+    "asked": true,
+    "values": {
+     "url": "https://hive.merrow.example/podcast/drones-and-what-they-do/",
+     "published": "2025-11-17",
+     "length": "PT0H30M55S",
+     "show": "The Merrow Hive",
+     "audio": "https://hive.merrow.example/podcast-download/321/drones-and-what-they-do.mp3"
+    }
+   },
+   {
+    "name": "Splitting a strong hive",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/88031",
+     "published": "2026-10-05",
+     "length": "PT41M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/88031.mp3"
+    }
+   },
+   {
+    "name": "Is your hive too damp?",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/87710",
+     "published": "2026-09-19",
+     "length": "PT37M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/87710.mp3"
+    }
+   },
+   {
+    "name": "Honey & the law",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/87455",
+     "published": "2026-09-05",
+     "length": "PT28M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/87455.mp3"
+    }
+   },
+   {
+    "name": "Skeps",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/87102",
+     "published": "2026-08-22",
+     "length": "PT33M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/87102.mp3"
+    }
+   },
+   {
+    "name": "Two queens, one box",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/86840",
+     "published": "2026-08-08",
+     "length": "PT45M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/86840.mp3"
+    }
+   },
+   {
+    "name": "We went to a cider fair",
+    "asked": false,
+    "why": "not about keeping bees",
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/86511",
+     "published": "2026-07-25",
+     "length": "PT19M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/86511.mp3"
+    }
+   },
+   {
+    "name": "Bees in July",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/86203",
+     "published": "2026-07-11",
+     "length": "PT36M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/86203.mp3"
+    }
+   },
+   {
+    "name": "Robbing season",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/85977",
+     "published": "2026-06-27",
+     "length": null,
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/85977.mp3"
+    }
+   },
+   {
+    "name": "Your first inspection",
+    "asked": true,
+    "values": {
+     "url": "https://shows.tessaly.example/frames-and-smoke/episodes/85640",
+     "published": "2026-06-13",
+     "length": "PT50M",
+     "show": "Frames and Smoke",
+     "audio": "https://cdn.tessaly.example/a/85640.mp3"
+    }
+   },
+   {
+    "name": "Rinds",
+    "asked": false,
+    "why": "not about keeping bees",
+    "values": {
+     "url": "https://shows.tessaly.example/curd-talk/episodes/88102",
+     "published": "2026-10-07",
+     "length": "PT31M",
+     "show": "Curd Talk",
+     "audio": "https://cdn.tessaly.example/a/88102.mp3"
+    }
+   },
+   {
+    "name": "Whey",
+    "asked": false,
+    "why": "not about keeping bees",
+    "values": {
+     "url": "https://shows.tessaly.example/curd-talk/episodes/87801",
+     "published": "2026-09-23",
+     "length": "PT24M",
+     "show": "Curd Talk",
+     "audio": "https://cdn.tessaly.example/a/87801.mp3"
+    }
+   }
+  ],
+  "vans": [
+   {
+    "name": "Tamber Cargo L2 2.0 TDi",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40211/tamber-cargo-l2",
+     "make": "Tamber",
+     "year": 2019,
+     "price": "14995 GBP",
+     "miles": 48210,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Tamber Cargo L3 High Roof",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40198/tamber-cargo-l3-high",
+     "make": "Tamber",
+     "year": 2021,
+     "price": "21495 GBP",
+     "miles": 31877,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Orrick Porter-E 50kWh",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40187/orrick-porter-e",
+     "make": "Orrick",
+     "year": 2022,
+     "price": "18750 GBP",
+     "miles": 12004,
+     "fuel": "Electric",
+     "gearbox": "Automatic"
+    }
+   },
+   {
+    "name": "Belling Dray Panel Van",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40175/belling-dray-panel",
+     "make": "Belling",
+     "year": 2016,
+     "price": "7995 GBP",
+     "miles": 91450,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Tamber Cargo Crew",
+    "asked": false,
+    "why": "sold",
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40160/tamber-cargo-crew",
+     "make": "Tamber",
+     "year": 2020,
+     "price": "17250 GBP",
+     "miles": 40310,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Orrick Porter LWB",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40152/orrick-porter-lwb",
+     "make": "Orrick",
+     "year": 2018,
+     "price": "11495 GBP",
+     "miles": 66020,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Finch 1.2 Hatchback",
+    "asked": false,
+    "why": "a car, not a van",
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40149/finch-hatchback",
+     "make": "Finch",
+     "year": 2017,
+     "price": "5495 GBP",
+     "miles": 52800,
+     "fuel": "Petrol",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Belling Dray Tipper",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40133/belling-dray-tipper",
+     "make": "Belling",
+     "year": 2015,
+     "price": "9250 GBP",
+     "miles": 78112,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Orrick Porter Fridge Van",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40120/orrick-porter-fridge",
+     "make": "Orrick",
+     "year": 2019,
+     "price": null,
+     "miles": 58900,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Tamber Mini Cargo",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40101/tamber-mini-cargo",
+     "make": "Tamber",
+     "year": 2020,
+     "price": "10995 GBP",
+     "miles": null,
+     "fuel": "Petrol",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Corran Shuttle Van",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40088/corran-shuttle",
+     "make": "Corran",
+     "year": 2014,
+     "price": "4750 GBP",
+     "miles": 118300,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Belling Dray LWB",
+    "asked": true,
+    "values": {
+     "url": "https://vans.cobden.example/used-vans/40071/belling-dray-lwb",
+     "make": "Belling",
+     "year": 2018,
+     "price": "12495 GBP",
+     "miles": 59077,
+     "fuel": "Diesel",
+     "gearbox": "Automatic"
+    }
+   },
+   {
+    "name": "Corran Carrier 1.6",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/corran-carrier.html",
+     "make": "Corran",
+     "year": 2017,
+     "price": "8750 GBP",
+     "miles": 61000,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Corran Carrier Sport",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/corran-carrier-sport.html",
+     "make": "Corran",
+     "year": 2020,
+     "price": "15200 GBP",
+     "miles": 33500,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Orrick Porter SWB",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/orrick-porter-swb.html",
+     "make": "Orrick",
+     "year": 2016,
+     "price": "7400 GBP",
+     "miles": 84200,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Tamber Cargo (part converted)",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/tamber-cargo-camper.html",
+     "make": "Tamber",
+     "year": 2013,
+     "price": "6995 GBP",
+     "miles": 120900,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Belling Dray 12-seat Minibus",
+    "asked": false,
+    "why": "a minibus, not a van",
+    "values": {
+     "url": "https://motors.hexley.example/stock/belling-dray-minibus.html",
+     "make": "Belling",
+     "year": 2015,
+     "price": "9900 GBP",
+     "miles": 70100,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Finch Parcel Van",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/finch-parcel.html",
+     "make": "Finch",
+     "year": 2021,
+     "price": "13650 GBP",
+     "miles": 22750,
+     "fuel": "Petrol",
+     "gearbox": "Automatic"
+    }
+   },
+   {
+    "name": "Orrick Porter Luton",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/orrick-porter-luton.html",
+     "make": "Orrick",
+     "year": 2019,
+     "price": "16000 GBP",
+     "miles": 45000,
+     "fuel": "Diesel",
+     "gearbox": "Manual"
+    }
+   },
+   {
+    "name": "Corran Courier Electric",
+    "asked": true,
+    "values": {
+     "url": "https://motors.hexley.example/stock/corran-courier-electric.html",
+     "make": "Corran",
+     "year": 2023,
+     "price": "19300 GBP",
+     "miles": 8115,
+     "fuel": "Electric",
+     "gearbox": "Automatic"
+    }
+   }
+  ],
+  "flats": [
+   {
+    "name": "Two-bed flat, Mill Lane",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/mill-lane-2-bed/",
+     "town": "Ashgrove",
+     "rooms": 2,
+     "size_m2": 58.0,
+     "rent": "950 GBP",
+     "posted": "2026-10-01",
+     "free_from": "2026-11-01"
+    }
+   },
+   {
+    "name": "Studio, Harbour Row",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/harbour-row-studio/",
+     "town": "Ashgrove",
+     "rooms": 1,
+     "size_m2": 27.0,
+     "rent": "625 GBP",
+     "posted": "2026-09-28",
+     "free_from": "2026-10-15"
+    }
+   },
+   {
+    "name": "Top-floor flat, Station Road",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/station-road-top-floor/",
+     "town": "Pellham",
+     "rooms": 3,
+     "size_m2": 84.0,
+     "rent": "1250 GBP",
+     "posted": "2026-09-22",
+     "free_from": "2026-10-20"
+    }
+   },
+   {
+    "name": "The Old Bakery",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/old-bakery/",
+     "town": "Pellham",
+     "rooms": 2,
+     "size_m2": 66.5,
+     "rent": "1100 GBP",
+     "posted": "2026-09-19",
+     "free_from": null
+    }
+   },
+   {
+    "name": "Lock-up garage, Quay Street",
+    "asked": false,
+    "why": "a garage",
+    "values": {
+     "url": "https://lets.ashgrove.example/property/garage-quay-street/",
+     "town": "Ashgrove",
+     "rooms": null,
+     "size_m2": 15.0,
+     "rent": "90 GBP",
+     "posted": "2026-09-18",
+     "free_from": "2026-10-01"
+    }
+   },
+   {
+    "name": "7 Kiln Court",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/kiln-court-7/",
+     "town": "Ashgrove",
+     "rooms": 1,
+     "size_m2": 44.0,
+     "rent": "780 GBP",
+     "posted": "2026-09-15",
+     "free_from": "2026-11-15"
+    }
+   },
+   {
+    "name": "12 Kiln Court",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/kiln-court-12/",
+     "town": "Ashgrove",
+     "rooms": 2,
+     "size_m2": 61.0,
+     "rent": "895 GBP",
+     "posted": "2026-09-15",
+     "free_from": "2026-12-01"
+    }
+   },
+   {
+    "name": "Weavers' House, first floor",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/weavers-house/",
+     "town": "Tolmin",
+     "rooms": 2,
+     "size_m2": null,
+     "rent": "860 GBP",
+     "posted": "2026-09-10",
+     "free_from": "2026-10-10"
+    }
+   },
+   {
+    "name": "Church View",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/church-view/",
+     "town": "Tolmin",
+     "rooms": 4,
+     "size_m2": 102.0,
+     "rent": "1475 GBP",
+     "posted": "2026-09-04",
+     "free_from": "2026-10-31"
+    }
+   },
+   {
+    "name": "Dyers Yard, ground floor",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/dyers-yard/",
+     "town": "Pellham",
+     "rooms": 1,
+     "size_m2": 39.0,
+     "rent": "715 GBP",
+     "posted": "2026-08-30",
+     "free_from": "2026-10-12"
+    }
+   },
+   {
+    "name": "Lock-keeper's flat",
+    "asked": true,
+    "values": {
+     "url": "https://lets.ashgrove.example/property/lock-keepers-flat/",
+     "town": "Pellham",
+     "rooms": 2,
+     "size_m2": 55.0,
+     "rent": "840 GBP",
+     "posted": "2026-08-27",
+     "free_from": "2026-11-20"
+    }
+   },
+   {
+    "name": "Bright flat near the market",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3301",
+     "town": "Varley",
+     "rooms": 2,
+     "size_m2": 55.0,
+     "rent": "700 EUR",
+     "posted": "2026-10-03",
+     "free_from": "2026-11-01"
+    }
+   },
+   {
+    "name": "Attic with a view",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3298",
+     "town": "Varley",
+     "rooms": 1,
+     "size_m2": 31.0,
+     "rent": "540 EUR",
+     "posted": "2026-10-02",
+     "free_from": "2026-10-15"
+    }
+   },
+   {
+    "name": "Family flat, Linden Street",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3290",
+     "town": "Varley",
+     "rooms": 4,
+     "size_m2": 96.0,
+     "rent": "1180 EUR",
+     "posted": "2026-09-29",
+     "free_from": null
+    }
+   },
+   {
+    "name": "Flat above the bookshop",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3287",
+     "town": "Osterby",
+     "rooms": 2,
+     "size_m2": 49.0,
+     "rent": "655.5 EUR",
+     "posted": "2026-09-27",
+     "free_from": "2026-12-01"
+    }
+   },
+   {
+    "name": "House for sale, Canal Side",
+    "asked": false,
+    "why": "a house for sale",
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3281",
+     "town": "Osterby",
+     "rooms": 5,
+     "size_m2": 140.0,
+     "rent": "289000 EUR",
+     "posted": "2026-09-25",
+     "free_from": null
+    }
+   },
+   {
+    "name": "Garden flat",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3275",
+     "town": "Osterby",
+     "rooms": 3,
+     "size_m2": 78.0,
+     "rent": "890 EUR",
+     "posted": "2026-09-20",
+     "free_from": "2027-01-01"
+    }
+   },
+   {
+    "name": "Corner flat, Tanner Square",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3270",
+     "town": "Varley",
+     "rooms": 3,
+     "size_m2": 81.0,
+     "rent": "925 EUR",
+     "posted": "2026-09-17",
+     "free_from": "2026-10-20"
+    }
+   },
+   {
+    "name": "Small flat by the ferry",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3266",
+     "town": "Osterby",
+     "rooms": 1,
+     "size_m2": 36.0,
+     "rent": null,
+     "posted": "2026-09-12",
+     "free_from": "2026-11-10"
+    }
+   },
+   {
+    "name": "Quiet flat, Hill Path",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3259",
+     "town": "Varley",
+     "rooms": 2,
+     "size_m2": 60.0,
+     "rent": "760 EUR",
+     "posted": "2026-09-08",
+     "free_from": "2026-10-31"
+    }
+   },
+   {
+    "name": "Loft in the old mill",
+    "asked": true,
+    "values": {
+     "url": "https://rooms.varley.example/listing/r-3251",
+     "town": "Varley",
+     "rooms": 2,
+     "size_m2": 88.0,
+     "rent": "1050 EUR",
+     "posted": "2026-09-01",
+     "free_from": "2026-11-05"
+    }
+   }
+  ],
+  "games": [
+   {
+    "name": "Tilekeeper",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/tilekeeper",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "0 USD",
+     "rating": 4.7,
+     "released": "2026-08-14",
+     "plays_on": [
+      "Web browser",
+      "Windows"
+     ],
+     "maker": "Osmund Works"
+    }
+   },
+   {
+    "name": "Lanterns Out",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/lanterns-out",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "4.99 USD",
+     "rating": 4.4,
+     "released": "2026-07-02",
+     "plays_on": [
+      "Windows",
+      "Linux"
+     ],
+     "maker": "Paper Moth"
+    }
+   },
+   {
+    "name": "Knot Garden",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/knot-garden",
+     "genre": [
+      "Puzzle",
+      "Relaxing"
+     ],
+     "price": "0 USD",
+     "rating": 4.1,
+     "released": "2026-06-18",
+     "plays_on": [
+      "Web browser"
+     ],
+     "maker": "Paper Moth"
+    }
+   },
+   {
+    "name": "Rook & River",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/rook-and-river",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "2.50 USD",
+     "rating": 3.9,
+     "released": "2026-06-04",
+     "plays_on": [
+      "Windows",
+      "macOS"
+     ],
+     "maker": "Tin Lantern"
+    }
+   },
+   {
+    "name": "Star Brawl",
+    "asked": false,
+    "why": "an action game",
+    "values": {
+     "url": "https://play.osmund.example/game/star-brawl",
+     "genre": [
+      "Action"
+     ],
+     "price": "0 USD",
+     "rating": 4.0,
+     "released": "2026-05-30",
+     "plays_on": [
+      "Web browser"
+     ],
+     "maker": "Osmund Works"
+    }
+   },
+   {
+    "name": "The Ninth Drawer",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/the-ninth-drawer",
+     "genre": [
+      "Puzzle",
+      "Mystery"
+     ],
+     "price": "7.99 USD",
+     "rating": 4.8,
+     "released": "2026-05-11",
+     "plays_on": [
+      "Windows",
+      "macOS",
+      "Linux"
+     ],
+     "maker": "Tin Lantern"
+    }
+   },
+   {
+    "name": "Sumlight",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/sumlight",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "0 USD",
+     "rating": null,
+     "released": "2026-10-08",
+     "plays_on": [
+      "Web browser"
+     ],
+     "maker": "Osmund Works"
+    }
+   },
+   {
+    "name": "Foldaway",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/foldaway",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "1.99 USD",
+     "rating": 4.2,
+     "released": "2026-04-22",
+     "plays_on": [
+      "Android",
+      "iOS"
+     ],
+     "maker": "Quill and Cog"
+    }
+   },
+   {
+    "name": "Mirror Post",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/mirror-post",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "0 USD",
+     "rating": 3.6,
+     "released": "2026-04-03",
+     "plays_on": [
+      "Web browser"
+     ],
+     "maker": "Quill and Cog"
+    }
+   },
+   {
+    "name": "Undertow: Words",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/undertow-words",
+     "genre": [
+      "Word"
+     ],
+     "price": "0 USD",
+     "rating": 4.3,
+     "released": "2026-03-19",
+     "plays_on": [
+      "Web browser"
+     ],
+     "maker": "Osmund Works"
+    }
+   },
+   {
+    "name": "Seven Bridges",
+    "asked": true,
+    "values": {
+     "url": "https://play.osmund.example/game/seven-bridges",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "3 USD",
+     "rating": 4.5,
+     "released": "2026-02-27",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Paper Moth"
+    }
+   },
+   {
+    "name": "Night Shift Racer",
+    "asked": false,
+    "why": "a racing game",
+    "values": {
+     "url": "https://play.osmund.example/game/night-shift-racer",
+     "genre": [
+      "Racing"
+     ],
+     "price": "5.99 USD",
+     "rating": 3.8,
+     "released": "2026-02-10",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Tin Lantern"
+    }
+   },
+   {
+    "name": "Hollow Clock",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/hollow-clock",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "6.49 EUR",
+     "rating": 4.6,
+     "released": "2026-09-10",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Greyfinch Games"
+    }
+   },
+   {
+    "name": "Marble Parade",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/marble-parade",
+     "genre": [
+      "Puzzle",
+      "Family"
+     ],
+     "price": "3.99 EUR",
+     "rating": 4.0,
+     "released": "2026-08-28",
+     "plays_on": [
+      "Windows",
+      "macOS"
+     ],
+     "maker": "Greyfinch Games"
+    }
+   },
+   {
+    "name": "Cipher Street",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/cipher-street",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "8 EUR",
+     "rating": 4.9,
+     "released": "2026-08-01",
+     "plays_on": [
+      "Windows",
+      "Linux"
+     ],
+     "maker": "Low Orchard"
+    }
+   },
+   {
+    "name": "Hollow Clock Soundtrack",
+    "asked": false,
+    "why": "a soundtrack",
+    "values": {
+     "url": "https://arcade.brindle.example/g/hollow-clock-soundtrack",
+     "genre": [
+      "Music"
+     ],
+     "price": "2.99 EUR",
+     "rating": null,
+     "released": "2026-09-10",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Greyfinch Games"
+    }
+   },
+   {
+    "name": "Pipes of June",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/pipes-of-june",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "0 EUR",
+     "rating": 3.7,
+     "released": "2026-06-20",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Low Orchard"
+    }
+   },
+   {
+    "name": "One Box Left",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/one-box-left",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "4.49 EUR",
+     "rating": 4.2,
+     "released": "2026-06-02",
+     "plays_on": [
+      "macOS"
+     ],
+     "maker": "Three Sheds"
+    }
+   },
+   {
+    "name": "Grid & Gull",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/grid-and-gull",
+     "genre": [
+      "Puzzle",
+      "Family"
+     ],
+     "price": "5 EUR",
+     "rating": 3.5,
+     "released": "2026-05-15",
+     "plays_on": [
+      "Windows",
+      "macOS"
+     ],
+     "maker": "Three Sheds"
+    }
+   },
+   {
+    "name": "Tally",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/tally",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "1.49 EUR",
+     "rating": 4.4,
+     "released": "2026-04-30",
+     "plays_on": [
+      "Windows",
+      "Linux"
+     ],
+     "maker": "Low Orchard"
+    }
+   },
+   {
+    "name": "The Wrong Door",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/the-wrong-door",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "9.99 EUR",
+     "rating": 4.1,
+     "released": "2026-04-09",
+     "plays_on": [
+      "Windows"
+     ],
+     "maker": "Greyfinch Games"
+    }
+   },
+   {
+    "name": "Slow Lock",
+    "asked": true,
+    "values": {
+     "url": "https://arcade.brindle.example/g/slow-lock",
+     "genre": [
+      "Puzzle"
+     ],
+     "price": "2 EUR",
+     "rating": null,
+     "released": "2026-03-26",
+     "plays_on": [
+      "Linux"
+     ],
+     "maker": "Three Sheds"
+    }
+   }
+  ]
+ }
+}
