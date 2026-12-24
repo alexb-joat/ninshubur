@@ -305,3 +305,104 @@ def test_extract_with_a_how_block_adds_mapped_and_keeps_every_other_key():
     assert with_how.pop("mapped_notes") == []
     assert with_how == plain
     assert extract(b'{"a": 1}', BASE, "application/json", DATASET)["mapped"] == []
+
+
+# -- what real pages do: pointers, line breaks, addresses, image objects, fillers ----------------------------------------------
+THING = {"structured": {"types": ["Dataset"], "map": {"name": "name", "url": "url", "by": "publisher.name", "photo": "image", "notes": "description"}}}
+
+
+def thing(**more) -> dict:
+    return {"@type": "Dataset", "name": "Tide tables", "url": "/tides", **more}
+
+
+def test_a_pointer_to_a_node_told_elsewhere_on_the_page_is_followed():
+    office = {"@type": "Organization", "@id": "https://shelf.example/#office", "name": "Harbour Office"}
+    want = {"name": "Tide tables", "url": "https://shelf.example/tides", "by": "Harbour Office"}
+    to = {"@id": office["@id"]}
+    assert mapped(ld_doc({"@graph": [thing(publisher=to), office]}), BASE, THING) == [want]
+    assert mapped(ld_doc({"@graph": [office, thing(publisher=[to])]}), BASE, THING) == [want]
+    two = parse_html("".join(f"<script type='application/ld+json'>{json.dumps(b)}</script>" for b in (thing(publisher=to), office)))
+    assert mapped(two, BASE, THING) == [want]                                    # the node in another block of the page
+    image = {"@type": "ImageObject", "@id": "#photo", "contentUrl": "/tides.jpg"}
+    assert mapped(ld_doc([thing(image={"@id": "#photo"}), image]), BASE, THING)[0]["photo"] == "https://shelf.example/tides.jpg"
+
+
+def test_a_pointer_that_leads_nowhere_to_itself_or_to_a_person_gives_no_value():
+    bare = {"name": "Tide tables", "url": "https://shelf.example/tides"}
+    to = {"@id": "#ann"}
+    for others in ([], [{"@id": "#ann"}], [{"@id": "#ann", "publisher": to}], [{"@type": "Person", "@id": "#ann", "name": "Ann Example"}],
+                   [{"@id": "#ann", "name": "Ann Example"}, {"@type": "Person", "@id": "#ann"}],
+                   [{"@type": "Book", "author": {"@type": "Person", "@id": "#ann"}}, {"@id": "#ann", "name": "Ann Example"}]):
+        assert mapped(ld_doc({"@graph": [thing(publisher=to), *others]}), BASE, THING) == [bare], others
+
+
+def test_many_pointers_cost_no_more_than_the_page():
+    n = 2000
+    blob = {"@graph": [{"@id": f"#{i}", "publisher": {"@id": f"#{(i + 1) % n}"}, "name": f"n{i}"} for i in range(n)]
+            + [thing(name=f"t{i}", publisher={"@id": f"#{i}"}) for i in range(60)]}
+    began = time.perf_counter()
+    recs = mapped(ld_doc(blob), BASE, THING)
+    assert len(recs) == 50 and recs[7]["by"] == "n7" and time.perf_counter() - began < 5
+
+
+def test_a_json_ld_block_with_a_line_break_inside_a_text_is_read():
+    raw = json.dumps(thing(description="Read twice a day.%By hand.")).replace("%", "\r\n\t")
+    assert mapped(parse_html(f"<script type='application/ld+json'>{raw}</script>"), BASE, THING)[0]["notes"] == "Read twice a day. By hand."
+
+
+@pytest.mark.parametrize("said", ["https://shelf.example/tides", {"@type": "WebPage", "@id": "https://shelf.example/tides"},
+                                  {"@type": "WebPage", "url": "/tides"}])
+def test_an_object_without_a_url_has_the_page_it_says_it_is_the_main_thing_of(said):
+    obj = {"@type": "Dataset", "name": "Tide tables", "mainEntityOfPage": said}
+    assert mapped(ld_doc(obj), BASE, THING) == [{"name": "Tide tables", "url": "https://shelf.example/tides"}]
+    assert mapped(ld_doc({**obj, "url": "/own"}), BASE, THING)[0]["url"] == "https://shelf.example/own"
+
+
+def test_two_objects_that_name_one_page_as_theirs_get_no_url_from_it():
+    objs = [{"@type": "Dataset", "name": n, "mainEntityOfPage": "https://shelf.example/listing"} for n in ("Tides", "Winds")]
+    assert mapped(ld_doc(objs), BASE, THING) == [{"name": "Tides"}, {"name": "Winds"}]
+    assert mapped(ld_doc({**objs[0], "mainEntityOfPage": True}), BASE, THING) == [{"name": "Tides"}]
+
+
+def test_an_object_without_a_url_that_the_page_is_headed_with_has_the_pages_address():
+    item = '<main itemscope itemtype="https://schema.org/Dataset"><h1 itemprop="name">Tide &amp; wind <em>tables</em></h1></main>'
+    assert mapped(parse_html(item), BASE, THING) == [{"name": "Tide & wind tables", "url": BASE}]
+    ld = "<script type='application/ld+json'>" + json.dumps({"@type": "Dataset", "name": "Tide &amp; wind tables"}) + "</script>"
+    assert mapped(parse_html(ld + "<h1> Tide &amp; Wind Tables</h1>"), BASE, THING)[0]["url"] == BASE
+    for page in ("<h1>All tables</h1>", "", "<h1>Tide &amp; wind tables</h1><h1>More</h1>", "<h1 hidden>Tide &amp; wind tables</h1>"):
+        assert "url" not in mapped(parse_html(ld + page, keep_attrs=ex.KEEP), BASE, THING)[0], page      # a list with one thing on it is not that thing's page
+
+
+def test_a_url_that_is_no_link_is_not_replaced_by_the_pages_address():
+    ld = json.dumps(thing(url="javascript:go()", mainEntityOfPage=BASE))
+    page = parse_html(f"<script type='application/ld+json'>{ld}</script><h1>Tide tables</h1>")
+    assert mapped(page, BASE, THING) == [{"name": "Tide tables"}]
+
+
+def test_a_url_field_read_from_another_path_is_not_filled_with_the_pages_address():
+    how = {"structured": {"types": ["Dataset"], "map": {"name": "name", "file": "distribution.url"}}}
+    ld = json.dumps({"@type": "Dataset", "name": "Tides", "mainEntityOfPage": BASE})
+    page = parse_html(f"<script type='application/ld+json'>{ld}</script><h1>Tides</h1>")
+    assert mapped(page, BASE, how) == [{"name": "Tides"}]
+
+
+def test_an_image_given_as_an_object_is_its_address_and_never_its_name():
+    def photo(v):
+        return mapped(ld_doc(thing(image=v)), BASE, THING)[0].get("photo")
+    assert photo({"@type": "ImageObject", "url": "/a.jpg", "name": "The quay"}) == "https://shelf.example/a.jpg"
+    assert photo({"@type": "ImageObject", "contentUrl": "/a.jpg", "url": "/about-a"}) == "https://shelf.example/a.jpg"
+    assert photo({"@type": "ImageObject", "name": "The quay"}) is None
+    assert photo([{"@type": "ImageObject", "url": "/a.jpg"}, "/b.jpg"]) == ["https://shelf.example/a.jpg", "https://shelf.example/b.jpg"]
+    assert photo({"@type": "Person", "url": "/ann"}) is None
+
+
+@pytest.mark.parametrize("filler", ["-", "–", "—", "--", "N/A", "n/a", "null", "undefined", " - "])
+def test_a_filler_a_template_writes_for_nothing_is_no_value(filler):
+    assert "notes" not in mapped(ld_doc(thing(description=filler)), BASE, THING)[0]
+    page = f'<div itemscope itemtype="https://schema.org/Dataset"><b itemprop="name">Tides</b><p itemprop="description">{filler}</p></div>'
+    assert mapped(parse_html(page), BASE, THING) == [{"name": "Tides"}]
+
+
+@pytest.mark.parametrize("text", ["None", "Na", "0", "!!!", "-5", "N/A in winter", "?"])
+def test_a_short_text_that_may_say_something_is_kept(text):
+    assert mapped(ld_doc(thing(description=text)), BASE, THING)[0]["notes"] == text

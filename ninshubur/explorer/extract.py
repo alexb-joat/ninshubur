@@ -36,6 +36,7 @@ import math
 import re
 import sys
 from collections.abc import Callable
+from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, parse_html
@@ -198,8 +199,10 @@ def _walk(obj, budget: int = 20_000, *, ordered: bool = False):
 
 
 def _load(raw: str):
+    """A JSON text, or None. A line break or a tab inside a string, which a template leaves there when a person typed the text into a
+    form, does not cost the page its data (``strict=False``)."""
     try:
-        return json.loads(raw)
+        return json.loads(raw, strict=False)
     except (ValueError, RecursionError):
         return None
 
@@ -302,6 +305,7 @@ MAPPED_CAPS = {"value": 500, "items": 20, "fields": 40, "name": 40, "path": 8, "
 MD_VISITS = 50_000      # nodes all microdata items together may visit (one page, not one item)
 LD_DEPTH = 32           # JSON nesting a JSON-LD block may have before it is not read (detectors.load_json's number)
 _URL_PROPS = frozenset({"url", "@id", "contentUrl", "sameAs", "image", "logo", "thumbnailUrl", "embedUrl"})
+_FILLER = re.compile(r"[-–—]+|n/a|null|undefined", re.I)   # what a template writes when it has no value: the page gives none
 _JSON_MARKS = re.compile(r'["\[\]{}]')
 
 
@@ -392,25 +396,63 @@ def _with_currency(value, currency: str):
     return both if len(both) <= MAPPED_CAPS["value"] else value
 
 
-def _scalar(v, cap: int = MAPPED_CAPS["value"]) -> str:
+def _nodes_by_id(blobs: list, budget: int = 20_000) -> dict[str, dict]:
+    """The page's JSON-LD nodes by their ``@id``, for the pointers to them (``{"@id": "#org"}``). A node told in several places has the
+    properties of all, the first of each. A Person is not in it, nor is anything with the id of one, and nothing inside one is looked at."""
+    out: dict[str, dict] = {}
+    people: set[str] = set()
+    for blob in blobs:
+        stack, seen = [blob], 0
+        while stack and seen < budget:
+            cur = stack.pop()
+            seen += 1
+            if isinstance(cur, list):
+                stack.extend(reversed(cur))
+            elif isinstance(cur, dict):
+                i = cur.get("@id")
+                if _is_person(cur):
+                    if isinstance(i, str):
+                        people.add(i)
+                    continue
+                if isinstance(i, str) and cur.keys() - {"@id", "@type"}:
+                    out[i] = {**cur, **out[i]} if i in out else cur
+                stack.extend(v for v in reversed(cur.values()) if isinstance(v, (dict, list)))
+    return {i: node for i, node in out.items() if i not in people}
+
+
+def _told(v, find: Callable[[str], dict | None] | None):
+    """A value with each pointer in it (an object with an ``@id`` and nothing else but a type) as the node it points to, where the page
+    tells it: one step, as the node's own pointers are followed when the path goes on through them."""
+    if isinstance(v, list):
+        return [_told(x, find) for x in v[: MAPPED_CAPS["scan"]] if not isinstance(x, list)]
+    if find is None or not isinstance(v, dict) or not isinstance(v.get("@id"), str) or v.keys() - {"@id", "@type"} or _is_person(v):
+        return v
+    return find(v["@id"]) or v
+
+
+def _scalar(v, cap: int = MAPPED_CAPS["value"], keys: tuple[str, ...] = ("name",)) -> str:
     """A number, a boolean or text as a string of at most ``cap`` characters (a JSON ``true`` is ``"true"``, so an order's
-    ``bool`` field can read it strictly); a value object (``@value``) or an object with a name as that value; else empty."""
+    ``bool`` field can read it strictly); a value object (``@value``) as that value, or an object by the first of ``keys`` it has;
+    else empty, as is a filler a template writes for no value (``_FILLER``)."""
     if isinstance(v, dict) and not _is_person(v):
-        v = v["@value"] if "@value" in v else v.get("name")
+        v = v["@value"] if "@value" in v else next((v[k] for k in keys if v.get(k)), None)
     if isinstance(v, bool):
         return "true" if v else "false"
     if isinstance(v, (int, float)):
         return _clip(repr(v), cap) if math.isfinite(v) else ""
-    return _clip(v, cap)
+    text = _clip(v, cap)
+    return "" if _FILLER.fullmatch(text) else text
 
 
 def _value(cur, last: str, base: str):
     """The end of a path as a string, or a list of strings, or None. A property that names a URL is resolved against the
-    page and kept only as an http(s) link of the length a link may have."""
+    page and kept only as an http(s) link of the length a link may have; an object there (an ``ImageObject``) is its file's address,
+    else its ``url``, never its name."""
     is_url = last in _URL_PROPS
+    keys = ("contentUrl", "url") if is_url else ("name",)
     cap = MAX_URL + 1 if is_url else MAPPED_CAPS["value"]  # a link is kept whole or not at all, never cut
     items = cur[: MAPPED_CAPS["items"] * 2] if isinstance(cur, list) else None
-    texts = [t for t in (_scalar(x, cap) for x in items) if t] if items is not None else [_scalar(cur, cap)]
+    texts = [t for t in (_scalar(x, cap, keys) for x in items) if t] if items is not None else [_scalar(cur, cap, keys)]
     if is_url:
         texts = [u for u in (_link(base, t) for t in texts if t) if u and len(u) <= MAX_URL]
     texts = [t for t in texts if t][: MAPPED_CAPS["items"]]
@@ -419,15 +461,16 @@ def _value(cur, last: str, base: str):
     return texts if items is not None else texts[0]
 
 
-def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[str] = frozenset()) -> dict:
+def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[str] = frozenset(),
+          find: Callable[[str], dict | None] | None = None) -> dict:
     """The mapped fields of one object. A ``money`` field's value has the currency beside it, named by the nearest object on its path
-    that names one."""
+    that names one. ``find`` answers the node of an ``@id``, so a path goes on through a pointer to it."""
     out = {}
     for key, segs in fields.items():
         cur, currency = obj, ""
         for seg in segs:
             holder = _holder(cur, seg)
-            cur = holder.get(seg) if holder is not None else None
+            cur = _told(holder.get(seg), find) if holder is not None else None
             if cur is None:
                 break
             if key in money:
@@ -517,32 +560,80 @@ def _microdata_objects(doc: Doc, wanted: frozenset[str]):
         yield _md_object(n, budget)
 
 
+def _page_of(obj: dict, base: str, heading: str) -> str:
+    """The address of the page an object without a ``url`` is the main thing of, or "": the page it names itself (schema.org's
+    ``mainEntityOfPage``), else this page when its one heading is the object's name. Under any other heading the page may be a list
+    with one thing on it, so nothing is said, and nothing takes the place of a ``url`` the object gives that is no link."""
+    if obj.get("url"):
+        return ""
+    v = obj.get("mainEntityOfPage")
+    if isinstance(v, dict) and not _is_person(v):
+        v = v.get("@id") or v.get("url")
+    if isinstance(v, str) and v.strip():
+        said = _link(base, v)
+        return said if said and len(said) <= MAX_URL else ""
+    name = _scalar(obj.get("name"))
+    return _link(base, base) or "" if name and unescape(name).casefold() == heading else ""
+
+
+def _heading(doc: Doc) -> str:
+    """The text of the page's one visible ``h1``, small letters; "" when it has none or several."""
+    found = [n for n in doc.find_all("h1") if not _hidden(n)][:2]
+    return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]).casefold() if len(found) == 1 else ""
+
+
 def mapped(doc: Doc, base: str, how) -> list[dict]:
     """The records an order's ``how.structured`` block reads from a page: for each JSON-LD object of a listed type, then
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
     cut to ``MAPPED_CAPS``, or lists of strings). At most ``MAX_RECORDS``; none when the block asks for nothing or the page
-    has no such object. Person objects are skipped wherever they are, and their properties are never read."""
+    has no such object. Person objects are skipped wherever they are, and their properties are never read. A pointer to a node told
+    elsewhere on the page is followed (``_nodes_by_id``), and an object that gives no ``url`` has the address of its own page where the
+    page says which that is (``_page_of``)."""
     spec = _spec(how)
     if spec is None:
         return []
     wanted, fields, money = spec
-    out: list[dict] = []
+    addresses = [name for name, segs in fields.items() if segs == ("url",)]
+    blobs = [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
+    nodes: dict[str, dict] | None = None
+    heading: str | None = None
+    out: list[tuple[dict, str, str]] = []   # each record, and for one without its ``url`` the page it is the main thing of, and its name
+
+    def find(ref: str) -> dict | None:
+        nonlocal nodes
+        if nodes is None:   # once a page, and only for a page with such a pointer
+            nodes = _nodes_by_id(blobs)
+        return nodes.get(ref)
 
     def take(obj) -> bool:
-        rec = _read(obj, fields, base, money)
-        if rec and rec not in out:
-            out.append(rec)
+        nonlocal heading
+        rec, page = _read(obj, fields, base, money, find), ""
+        if rec and any(n not in rec for n in addresses):
+            if heading is None:
+                heading = _heading(doc)
+            page = _page_of(obj, base, heading)
+        entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
+        if rec and entry not in out:
+            out.append(entry)
         return len(out) >= MAX_RECORDS
 
-    for raw in doc.ld_blocks:
-        blob = None if _too_deep(raw) else _load(raw)
-        for obj in _walk(blob, ordered=True) if blob is not None else ():
-            if not _is_person(obj) and _types(obj) & wanted and take(obj):
-                return out
-    for obj in _microdata_objects(doc, wanted):
-        if take(obj):
-            break
-    return out
+    def all_taken() -> None:
+        for blob in blobs:
+            for obj in _walk(blob, ordered=True):
+                if not _is_person(obj) and _types(obj) & wanted and take(obj):
+                    return
+        for obj in _microdata_objects(doc, wanted):
+            if take(obj):
+                return
+
+    all_taken()
+    named: dict[str, set[str]] = {}
+    for _, page, name in out:
+        named.setdefault(page, set()).add(name)
+    for rec, page, _ in out:
+        if page and len(named[page]) == 1:   # two things can't both be the main thing of one page: neither gets its address
+            rec.update({n: page for n in addresses if n not in rec})
+    return [rec for rec, _, _ in out]
 
 
 # What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
