@@ -294,9 +294,10 @@ class Answer:
 _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, linear on long blank runs
 
 
-def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> Answer | str:
+def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str) -> Answer | str:
     """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
-    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name.
+    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name. ``hide`` takes the API key out
+    of the reason, the only free text that is kept.
 
     The reply must be the object and nothing else, apart from a code fence and a leading ``<think>`` block. Words around
     it make it ``unclear_reply``: a model that declines a page's instruction and quotes it sends the same object as one
@@ -316,6 +317,8 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> A
         return "not_json"
     if isinstance(data.get("label"), str):
         data["label"] = data["label"].strip().lower()
+    if isinstance(data.get("reason"), str):
+        data["reason"] = hide(data["reason"])  # before anything can cut it in the middle of a key
     p = project(data, get_schema(RANK_SCHEMA_ID if rank else SCHEMA_ID), now)
     if not p.rows:
         return "bad_shape"
@@ -331,7 +334,7 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> A
     if row.get("_severity"):
         reason, note = None, "reason_dropped:" + ",".join(row.get("_taint") or ())
     elif reason:
-        reason = redact(reason).text
+        reason = redact(hide(reason)).text  # again: cleaning can join a key that invisible characters had split
     return Answer(label=row["label"], cited=tuple(dict.fromkeys(cited)), reason=reason or None, note=note,
                   fit=row.get("fit") if rank else None)
 
@@ -447,7 +450,7 @@ async def _ask_twice(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_
             return out
         out["attempts"] = attempt
         out["latency_ms"] += reply.latency_ms
-        parsed = parse_reply(reply.text, now(), rank=q.rank)
+        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t))
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
         if problem is None and isinstance(parsed, Answer):  # problem is None only for an Answer: a str reply is its own problem
             out.update(status="ok", label=parsed.label, fit=parsed.fit, cited=parsed.cited, reason=parsed.reason,
@@ -519,7 +522,14 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
     rep = RunReport(run_id=int(cur.lastrowid), unchanged=p.unchanged)
     status = "stopped:interrupted"  # what stands if nothing below gets to say otherwise: Ctrl-C ends the await, not the loop
     step = max(1, p.slot.concurrency)
-    spend = Spend(cap=None if p.slot.local else max_usd)
+
+    def save() -> None:
+        """A killed run gets no other chance to write its sums. What is out now counts at its estimate, as in the ledger."""
+        conn.execute("UPDATE llm_runs SET answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?, usd_estimated=? WHERE id=?",
+                     (rep.answered, rep.failed, spend.tokens_in, spend.tokens_out, spend.usd + max(0.0, spend.held),
+                      spend.usd_estimated + max(0.0, spend.held), rep.run_id))
+
+    spend = Spend(cap=None if p.slot.local else max_usd, on_out=save)
 
     async def ask(s: Subject) -> None:
         """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
@@ -536,10 +546,7 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
             rep.failed += 1
             rep.errors[r["error"] or "failed"] += 1
         rep.results.append(r)
-        # A killed run gets no other chance to write its sums. What is out now counts at its estimate, as in the ledger.
-        conn.execute("UPDATE llm_runs SET answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?, usd_estimated=? WHERE id=?",
-                     (rep.answered, rep.failed, spend.tokens_in, spend.tokens_out, spend.usd + max(0.0, spend.held),
-                      spend.usd_estimated + max(0.0, spend.held), rep.run_id))
+        save()
         if on_result:
             on_result(r)
 
