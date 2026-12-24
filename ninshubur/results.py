@@ -699,7 +699,8 @@ def cmd_order_results(args, app) -> int:
     elif args.csv:
         sys.stdout.write(order_csv(table))
     else:
-        print("\n".join(order_lines(table)))
+        from . import orderfill
+        print("\n".join([*order_lines(table), *orderfill.lines(orderfill.fill(app.home, order, table["rows"]))]))
     return 0
 
 
