@@ -77,6 +77,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur export` with an `-o` that can't be written, such as a folder, says so in one line that names the path and ends with exit code 2. It ended in a traceback.
 - `ninshubur export suggestions` writes the CSV its help promises. Without `--format` it wrote the Markdown digest; `--format md` still does.
 - `ninshubur export items --profile NAME` is refused with the reason. The file was named after the profile but held everything gathered, for every client.
+- A mistyped `--status` of `ninshubur export` is refused, with the ones there are. It wrote a file with no rows and reported success.
 
 ## 0.3.2 - 2026-12-19
 

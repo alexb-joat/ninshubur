@@ -135,3 +135,14 @@ def test_items_for_one_profile_are_refused_because_they_are_everybodys(cli, home
     code, out = cli("items", "--profile", "agency-eu")
     assert code == 2 and len(out.splitlines()) == 1 and "--profile" in out and "written" not in out
     assert not (home / "feeds").exists() or not list((home / "feeds").iterdir())
+
+
+@pytest.mark.parametrize("status, bad", [("acepted", "acepted"), ("new,helt", "helt"), ("", "none"), (" , ", "none")])
+def test_a_status_that_does_not_exist_is_refused_with_the_ones_that_do(cli, home, status, bad):
+    code, out = cli("suggestions", "--status", status)
+    assert code == 2 and bad in out and "new, accepted, held, done, dismissed, expired" in out and "written" not in out
+    assert not (home / "feeds").exists() or not list((home / "feeds").iterdir())
+
+
+def test_every_status_there_is_can_be_asked_for(cli):
+    assert cli("suggestions", "--status", "new, accepted,held,done,dismissed,expired")[0] == 0

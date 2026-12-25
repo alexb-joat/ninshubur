@@ -31,7 +31,7 @@ from .config import ConfigError, SourceConfig, load_config
 from .db import connect, connect_readonly, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
-from .export import calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
+from .export import STATUS_ORDER, calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
@@ -1472,6 +1472,10 @@ def _export(args, app: App) -> int:
     statuses = tuple(x.strip() for x in args.status.split(",") if x.strip())
     if args.profile and args.profile not in app.profiles:
         print(f"unknown profile {args.profile!r}; known: {', '.join(app.profiles) or 'none'}", file=sys.stderr)
+        return 2
+    unknown = [x for x in statuses if x not in STATUS_ORDER]
+    if args.what in ("digest", "suggestions") and (unknown or not statuses):
+        print(f"--status: {', '.join(map(repr, unknown)) or 'none given'}; known: {', '.join(STATUS_ORDER)}", file=sys.stderr)
         return 2
     if args.what == "items" and args.profile:
         print("export items holds everything gathered, for no one profile: leave --profile out, or use `export suggestions --profile`", file=sys.stderr)
