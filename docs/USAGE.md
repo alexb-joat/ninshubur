@@ -592,6 +592,14 @@ error), or the server refuses it (401, 403; the key named in `llm.local.api_key_
 sent. These checks don't catch every router: one on this machine that is not Trioditis and lists its models, or has
 no list, is taken as local.
 
+The model is checked too. Ollama answers for its cloud models on `127.0.0.1` and sends the text to its own servers, so
+a name it reads as a cloud model (a tag `cloud`, or one ending `-cloud`) is refused, and so is a model for which
+Ollama's `/api/show` names a remote host or model (a cloud model copied to another name). A server that answers that
+question with 404, 405 or 501 has no such page and is taken as before; any other unclear answer sends nothing. A server
+that passes text on without saying so is taken as local: LM Studio with LM Link (a request to `localhost` can be served
+by another of your devices), a gateway or proxy on this machine, or a port forwarded to another computer. To switch
+Ollama's cloud models off altogether, set `OLLAMA_NO_CLOUD=1`.
+
 **When the server fails.** A refused request (a wrong key or model, no credit) stops the run at once, and so do five
 companies in a row that get no reply at all. The next run asks those that got no reply after all the others.
 
