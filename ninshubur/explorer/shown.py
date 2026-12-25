@@ -769,16 +769,17 @@ def _tells_of_a_person(label: str) -> bool:
 def one_thing(doc: Doc, names: list[str], needs: list[str], budget: list[int], dated: list[str],
               named: Named = NONE, asked: list[str] | None = None) -> tuple[str, dict[str, str]] | None:
     """The one thing a page without structured data and without a list is about: its heading and the facts with labels under it (``beside``).
-    None unless the page has one ``h1``, or none and one ``h2``, whose text is surely a thing's (``_surely_a_thing``); no label of a person, no
-    author's line and no long story anywhere on it; no label of the order with two values; and all of ``needs`` with at least two fields.
-    Loose lines and plain tables count on both sides, as facts and as what speaks against them. ``asked``: as for ``beside``."""
+    None unless the page has one ``h1``, or none and one ``h2``, whose text is surely a thing's (``_surely_a_thing``) and begins with no
+    lead-in for a person; no label of a person, no author's line and no long story anywhere on it; no label of the order with two values;
+    and all of ``needs`` with at least two fields. Loose lines and plain tables count on both sides, as facts and as what speaks
+    against them. ``asked``: as for ``beside``."""
     nodes = list(_walk(doc.root, budget, loose=True))
     level = "h1" if any(not _hides(n) for n in doc.find_all("h1")) else "h2"
     heads = [n for n in nodes if n.tag == level]
     if len(heads) != 1 or level == "h1" and len(doc.find_all("h1")) != 1 or any(n.tag in _STRUCK for n in _walk(heads[0], budget)):
         return None
     name = text_of(heads[0], budget)
-    if not _surely_a_thing(name):
+    if not _surely_a_thing(name) or _FOR_A_PERSON.match(name):
         return None
     long = 0
     for n in nodes:
