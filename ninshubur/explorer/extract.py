@@ -63,7 +63,7 @@ from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
 VERSION = 1
-KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
+KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value", "id"}
 MAX_LINKS = 200
 MAX_URL = 2048
 MAX_RECORDS = 50
@@ -776,6 +776,135 @@ def _ld_blobs(doc: Doc) -> list:
     return [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
 
 
+# -- what the data says against what the page shows ----------------------------------------------------------------------------------
+# A page's structured data can be older than its text, or hold a placeholder. A price is left empty only in the two shapes below, where the
+# page speaks against it; whatever they don't match keeps it. Only the page's own thing is judged, by the lines between its name (the
+# ``h1``) and the next heading.
+MAX_DOUBT_VISITS = 50_000   # elements: a larger page raises no doubt
+MAX_DOUBT_TEXT = 200_000   # characters of its visible text, the same
+MAX_OWN_LINES = 500   # and the lines under its name
+_PRICE_PATH = re.compile(r"(?:(?:offers|priceSpecification) )*(?:price|lowPrice|highPrice|minPrice|maxPrice)")
+_LIST_PRICES = frozenset({"highPrice", "maxPrice"})   # meant to be the old one
+_UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
+_APART = frozenset({"nav", "aside", "header", "footer", "button", "select"})
+_APART_NAMES = re.compile(r"relat|recommend|similar|sell|cart|basket", re.I)
+_IN_A_LIST = frozenset({"li", "dl", "table", "a"})   # a price in one may be of a size, a service or another thing
+_INLINE = frozenset("a abbr b bdi cite code data del em font i ins label mark meter q s small span strike strong sub sup time u var".split())
+_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
+_A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|rsd|huf|ron|jpy|cny|aud|cad|nzd|kr|ft)\b|zł|kč|руб|дин")
+_PRICE_LINE_WORDS = frozenset("""was now price only just from instead of rrp uvp statt jetzt nur ab old new sale offer our reg regular
+    previously save ancien nouveau prix au lieu de antes ahora precio prima ora было стало цена сейчас teraz cena""".split())
+_ON_REQUEST = re.compile(r"price\s?:?\s(?:is\s)?(?:up)?on (?:request|application)|p\.?o\.?a\.?|(?:ask|call|contact us) for (?:the )?price"
+                         r"|preis\s?:?\sauf anfrage|prix\s?:?\ssur demande|precio\s?:?\sa consultar|prezzo\s?:?\ssu richiesta"
+                         r"|prijs\s?:?\sop aanvraag|pris\s?:?\spå (?:förfrågan|forespørsel)|cena\s?:?\sna (?:zapytanie|upit|dotaz)"
+                         r"|цена\s?:?\s(?:по запросу|на упит)")
+_FREE_EXTRA = re.compile(r"\bfree (?:pick-?\s?up|deliver\w+|shipping|postage|returns?|parking|wi-?fi)\b")
+_SAYS_FREE = re.compile(r"(?<![0-9])(?<![0-9][.,])0(?:[.,]0+)?(?![.,]?[0-9])|free|no charge|gratis|gratuit|libre|libero|kostenlos|kostenfrei|frei"
+                        r"|\bfri\s(?:entr|adgang)|vapaa|ilmai|bezpłat|darmo|wolny|zdarma|zadarmo|ingyen|besplat|slobod|бесплат|безплат|безкошт"
+                        r"|свободн|вільн|слобод"
+                        r"|pay what|nothing to pay|no entry fee|complimentary|vrije|liberă|ücretsiz|無料")
+
+
+@dataclass(frozen=True, slots=True)
+class _Line:
+    said: str   # casefolded, without what is struck through
+    struck: str
+    listed: bool
+
+
+def _own_lines(doc: Doc) -> tuple[str, list[_Line]] | None:
+    """One walk over what a reader sees: all of its unstruck text but the footer's, casefolded, and the lines of the thing's own part. None
+    for a page over one of the caps above."""
+    text: list[str] = []
+    lines: list[_Line] = []
+    said: list[str] = []
+    gone: list[str] = []
+    in_list = False
+    part, left, room = 0, MAX_DOUBT_VISITS, MAX_DOUBT_TEXT   # part: 0 before the thing's name, 1 under it, 2 from the next heading on
+    # a text or an element (None ends a line), and whether it is struck, stands apart, or is in a list
+    stack: list[tuple[Node | str | None, bool, bool, bool]] = [(doc.root, False, False, False)]
+    while stack:
+        n, struck, apart, listed = stack.pop()
+        if isinstance(n, str):
+            room -= len(n)
+            if not struck:
+                text.append(n)
+            if part == 1 and not apart and not n.isspace():
+                (gone if struck else said).append(n)
+                in_list = in_list or listed
+            continue
+        if (n is None or n.tag not in _INLINE) and (said or gone):   # a block begins or ends, or a line breaks
+            lines.append(_Line(*(" ".join(" ".join(t).casefold().split()) for t in (said, gone)), in_list))
+            said, gone, in_list = [], [], False
+        if n is None:
+            continue
+        left -= 1
+        if min(left, room) < 0 or len(lines) > MAX_OWN_LINES:
+            return None
+        a = n.attrs
+        if n.tag in _UNSEEN or n.tag == "footer" or a and ("hidden" in a or a.get("aria-hidden", "").strip().lower() == "true"
+                                                           or _HIDING_STYLE.search(a.get("style", ""))):
+            continue
+        if n.tag not in _INLINE:
+            stack.append((None, False, False, False))
+        if n.tag in ("h1", "h2", "h3", "h4", "h5", "h6") and (part or n.tag == "h1"):
+            part += 1
+            apart = True
+        struck = struck or n.tag in ("s", "del", "strike")
+        apart = apart or n.tag in _APART or bool(a and _APART_NAMES.search(f"{a.get('class', '')} {a.get('id', '')}"))
+        listed = listed or n.tag in _IN_A_LIST
+        stack.extend((c, struck, apart, listed) for c in reversed(in_page_order(n) if n.texts else n.children))
+    return (" ".join(" ".join(text).casefold().split()), lines) if room >= 0 else None
+
+
+def _readings(amount: str) -> set[float]:
+    """The numbers an amount may stand for: ``1.890`` is 1890 or 1.89, ``1,890.00`` is 1890 only."""
+    s = re.sub(r"[^0-9.,]", "", amount)[:30]
+    head, mark, tail = s.rpartition(max(".,", key=s.rfind))
+    whole = float(re.sub(r"[.,]", "", s))
+    if not mark or mark in head:
+        return {whole}
+    point = float(f"{re.sub(r'[.,]', '', head)}.{tail}")
+    return {point, whole} if len(tail) == 3 and head.isdigit() else {point}
+
+
+def _one_price(said: str) -> tuple[set[float], set[str]] | None:
+    """The readings and the currency signs of a text that is one price, with no words but those of a price line."""
+    said = re.sub(r"[-–−]\s?[0-9]{1,2}\s?%", " ", said)
+    amounts = _AMOUNT.findall(said)
+    if len(amounts) != 1 or set(re.findall(r"[^\W\d_]+", _A_CURRENCY.sub(" ", said))) - _PRICE_LINE_WORDS:
+        return None
+    return _readings(amounts[0]), set(_A_CURRENCY.findall(said))
+
+
+def _old_price(lines: list[_Line]) -> set[float]:
+    """The readings of the first price under the thing's name when that is struck through beside a lower one; else none."""
+    line = next((x for x in lines if _AMOUNT.search(x.struck) or _A_CURRENCY.search(x.said) and _AMOUNT.search(x.said)), None)
+    if line is None or line.listed or not (old := _one_price(line.struck)) or not (new := _one_price(line.said)):
+        return set()
+    return old[0] if new[1] and old[1] <= new[1] and max(old[0]) > max(new[0]) else set()
+
+
+def _is_a_placeholder(text: str, lines: list[_Line]) -> bool:
+    """Whether a price of 0 stands for one on request: a line under the thing's name says so, and no known word for free nor a 0 is in the text
+    but for delivery and the like."""
+    return any(not x.listed and not x.struck and _ON_REQUEST.fullmatch(x.said) for x in lines) and not _SAYS_FREE.search(_FREE_EXTRA.sub(" ", text))
+
+
+def _doubted(doc: Doc, fields: dict[str, tuple[str, ...]], rec: dict) -> list[str]:
+    """The price fields of a page's own thing whose value from the data the page speaks against. Nothing is put in their place."""
+    prices = {n: _readings(found[0]) for n, segs in fields.items() if _PRICE_PATH.fullmatch(" ".join(segs)) and isinstance(v := rec.get(n), str)
+              and len(v) <= 64 and len(found := _AMOUNT.findall(v)) == 1}
+    if not prices or (page := _own_lines(doc)) is None:
+        return []
+    text, lines = page
+    zero = [n for n, price in prices.items() if price == {0}]
+    old = _old_price(lines)
+    struck = [n for n, price in prices.items() if price & old and fields[n][-1] not in _LIST_PRICES]
+    shown = {x for m in _AMOUNT.finditer(text) for x in _readings(m.group())} if struck else set()   # once, whatever the number of fields
+    return (zero if zero and _is_a_placeholder(text, lines) else []) + [n for n in struck if not prices[n] & shown]
+
+
 def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict]:
     """The records an order's ``how.structured`` block reads from a page: for each JSON-LD object of a listed type, then
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
@@ -857,18 +986,26 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
             for rec, _ in told:
                 rec.update({n: page for n in addresses if n not in rec})
     recs = [rec for rec, _, _ in out]
+    doubted_fields: list[str] = []
     if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
-        if labelled and _is_the_pages(rec, called, addresses, heading, base):
+        own = _is_the_pages(rec, called, addresses, heading, base)
+        if own:
+            doubted_fields = _doubted(doc, fields, rec)
+        if labelled and own:
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
+            for n in doubted_fields:
+                rec.pop(n, None)
             return recs
     if recs and called and how.get("recipes") != "on":
         _filled_from_rows(doc, base, how, fields, recs, people)
+    for n in doubted_fields:   # last, so that nothing above fills them
+        recs[0].pop(n, None)
     return recs
 
 
