@@ -366,3 +366,19 @@ def test_limited_runs_get_past_the_records_that_fail(home, tmp_path):
     build(f2, records, out, limit=2)
     assert [bool(p["sha256"]) for p in B.read_pairs(out / "pairs.jsonl")] == [False, False, True, True]
     assert [c[1] for c in seen.calls + again.calls if c[1].startswith("/abs/")] == [f"/abs/{i}" for i in ids]
+
+
+def test_a_new_address_for_the_same_record_is_fetched(home, tmp_path):
+    def rec(v, value):
+        return [A.Record("arxiv", "2001.00001", f"https://arxiv.org/abs/2001.00001{v}", "t", {"journal_ref": value}),
+                A.Record("arxiv", "2001.00002", f"https://arxiv.org/abs/2001.00002{v}", "t", {"journal_ref": value})]
+    routes = routes_ok({("arxiv.org", f"/abs/2001.0000{n}{v}"): {"body": f"<title>{v}</title>", **HTML}
+                        for n in (1, 2) for v in ("v1", "v2")})
+    f, out, _ = app_and_fetcher(home, tmp_path, routes)
+    build(f, rec("v1", "Old 1"), out)
+    f2, _, _ = app_and_fetcher(home, tmp_path, routes)
+    build(f2, rec("v2", "New 2"), out, limit=1)
+    first, second = B.read_pairs(out / "pairs.jsonl")
+    assert (first["url"][-2:], first["api"]["journal_ref"]) == ("v2", "New 2")
+    # not reached yet: the old page stays beside the values it was fetched with, never beside the new ones
+    assert (second["url"][-2:], second["api"]["journal_ref"]) == ("v1", "Old 1")

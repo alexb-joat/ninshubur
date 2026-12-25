@@ -22,7 +22,7 @@ or sent until it ends, and a second ``gold build`` into that folder refuses at o
 the forgotten list, saved and its pair line written in one section under the gold lock (``pages.locked``), the lock
 ``forget`` holds while it lists and deletes pages; each write of ``pairs.jsonl`` keeps every line outside the run's sample.
 
-Resumable: a record whose page is already on disk (its pair line has a hash and the file exists) is not fetched again.
+Resumable: a record whose page is already on disk (its pair line has its address and a hash, and the file exists) is not fetched again.
 A record that failed or was refused is tried again on the next run. A record whose page was removed by ``forget`` (or
 withheld because it shows a forgotten name) is never asked for again; one removed by the retention sweep is asked for again
 only when a person runs ``gold build`` again.
@@ -261,7 +261,7 @@ def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int |
         if only and r.source not in only:
             continue
         row = have.get((r.source, r.id))
-        if _loaded(out, row):
+        if _loaded(out, row) and row.get("url") == r.url:     # another address for the same id is another page
             done += 1
             continue
         if row and row.get("removed") == "forget":     # forgotten: never asked for again (a person deletes the line to allow it)
@@ -317,6 +317,8 @@ def _build(fetcher: Fetcher, records: list[A.Record], out: Path, *, app, only, l
         results[r.key] = old if old else _pair(r, error="not fetched yet")
         if r.key in named:
             pages.mark_removed(results[r.key], "forget")
+        elif old and old.get("sha256") and old.get("url") != r.url:
+            pass    # the sample has a new address: the old page keeps its own values until the new one is fetched
         elif results[r.key].get("removed") != "forget":
             results[r.key]["api"] = api_values(r)    # the sample is the truth for API values, even on a re-run
         elif results[r.key].get("url") is not None:

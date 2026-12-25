@@ -279,6 +279,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The README says the feed reader takes RSS 2.0 or Atom; RSS 1.0 is refused, as before.
 - A gold value that holds a U+2028, U+2029 or U+0085 character no longer breaks `gold build` or keeps `forget` from cleaning the pairs file.
 - `gold build --limit N` run again reaches the records it has not asked for yet; before, N failing records were asked every time.
+- `gold build` with a sample that gives a new address for a record already on disk fetches that page; before, the old page was scored against the new values.
 
 ## 0.3.2 - 2026-12-19
 
