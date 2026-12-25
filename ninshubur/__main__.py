@@ -367,10 +367,12 @@ async def _no_pause(_seconds: float) -> None:
 def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
     real host names, and a replay needs no network. ``pace``: keep the per-host pause and book the shared clock, as the
-    demo does so its Crawler screen shows the pause; otherwise a replay neither waits nor books."""
+    demo does so its Crawler screen shows the pause; otherwise a replay neither waits nor books, and leaves the live
+    crawl's dates, page marks and stored items as they were."""
     app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve,
                           **({} if pace else {"sleep": _no_pause}))
     if not pace:
+        app.scheduler.replayed, app.scheduler.ingestor.replaying = {}, True
         app.fetcher.gate.shared = None  # no request leaves this fetcher, so it takes no turn on the real hosts' clock
     app.fetcher.offline = True  # no connection can leave this fetcher, so the admission gate lets its runs through
     app.scheduler.fetcher = app.fetcher
@@ -468,10 +470,11 @@ def cmd_run(args, app: App) -> int:
         return 2
     if not reports:
         print(_why_nothing_ran(app, forced=args.force))
+    when = lambda r: "next: not moved by a replay" if args.replay else f"next {app.local(r.next_due_at)}"  # noqa: E731
     for r in reports:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
-              f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
+              f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | {when(r)}"
               + "".join(f" | {text}" for text in (r.note, failure_text(r)) if text))
     for r in reports:
         for line in _listing(app, r.source):
@@ -612,7 +615,7 @@ def _why_no_suggestions(args, app: App) -> str:
     if waiting := [n for n, c in app.cfg.sources.items() if c.enabled and admission.current(app.conn, c) is None]:
         return (f"no suggestions yet; not admitted, so not fetched: {', '.join(waiting)}. Run `ninshubur sources test --all`, "
                 "then `ninshubur run`")
-    if one(app.conn, "SELECT 1 FROM sources WHERE last_run_at IS NOT NULL LIMIT 1") is None:
+    if one(app.conn, "SELECT 1 FROM sources WHERE last_run_at IS NOT NULL UNION ALL SELECT 1 FROM fetches LIMIT 1") is None:
         return "no suggestions yet; run `ninshubur run` first"
     return "no suggestions: nothing fetched so far matches a profile; `ninshubur profiles check` says what each profile can feed"
 
@@ -1744,10 +1747,11 @@ def build_parser() -> argparse.ArgumentParser:
     dm.set_defaults(fn=cmd_demo, bare=True, own_home=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
-    r.add_argument("--daemon", action="store_true")
+    how = r.add_mutually_exclusive_group()
+    how.add_argument("--daemon", action="store_true")
     r.add_argument("--force", action="store_true", help="ignore schedules")
     r.add_argument("--source", help="only this source")
-    r.add_argument("--replay", metavar="DIR", help="serve samples from DIR instead of the network")
+    how.add_argument("--replay", metavar="DIR", help="serve samples from DIR instead of the network")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("sources", help="trust registry")
     ss = s.add_subparsers(dest="scmd", required=True)

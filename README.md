@@ -47,25 +47,25 @@ pipx run ninshubur demo   # Ctrl+C stops it and removes the folder
 ```console
 $ ninshubur status
 sources: ok 5
-  confs-2026           confs_tech   T1 rep 0.79 ok                   next 2026-12-24 13:31 review 2027-02-09
-  event-sites          event_sites  T2 rep 0.53 ok                   next 2026-12-24 12:10 review 2027-01-12
-  hn-freelancer        hn           T2 rep 0.52 ok                   next 2026-12-23 16:15 review 2027-01-10
-  provider-docs-anthropic provider_docs T0 rep 0.90 ok                   next 2026-12-25 14:10 review 2027-01-12
-  provider-docs-openai provider_docs T0 rep 0.90 ok                   next 2026-12-25 15:18 review 2027-01-12
+  confs-2026           confs_tech   T1 rep 0.75 ok                   next -                review 2027-02-09
+  event-sites          event_sites  T2 rep 0.50 ok                   next -                review 2027-01-12
+  hn-freelancer        hn           T2 rep 0.50 ok                   next -                review 2027-01-10
+  provider-docs-anthropic provider_docs T0 rep 0.90 ok                   next -                review 2027-01-12
+  provider-docs-openai provider_docs T0 rep 0.90 ok                   next -                review 2027-01-12
 not admitted (no current admission record, not fetched): confs-2026, event-sites, hn-freelancer, provider-docs-anthropic, provider-docs-openai; run `ninshubur sources test --all`
 items held 0, tainted 0; quarantine rows (7 d) 0; new candidates 9
-suggestions: new 3
-retention: last sweep 2026-12-23 14:11 (nothing to remove); forgotten list: 0 person, 0 company mark(s)
+suggestions: new 6
+retention: last sweep 2026-12-25 06:24 (nothing to remove); forgotten list: 0 person, 0 company mark(s)
 
 $ ninshubur suggest --top 1
 #1 [conference_prospecting] Follow up PyCon Portugal (Lisbon, held 2026-11-12): 7 paying companies, 11 speakers  (T2 unverified)
-    value 75 USD  cost 23 USD  roi 2.3  confidence 0.50  profile agency-internal
-    due - (best: 2026-12-23 to 2027-01-13)  expires 2027-02-06
+    value 151 USD  cost 23 USD  roi 5.6  confidence 0.50  profile agency-internal
+    due - (best: 2026-12-25 to 2027-01-15)  expires 2027-02-08
     - PyCon Portugal was held 2026-11-12 in Lisbon; 7 companies paid for presence, 11 speakers listed
-    - profile match: 0 target companies, 1 speakers with target titles; geo/topic factor 0.50
+    - profile match: 0 target companies, 1 speakers with target titles; geo/topic factor 1.00
 ```
 
-<sub>Captured 2026-12-23 from the replay of `tests/samples` (`ninshubur run --replay tests/samples` in a temporary home), not from live data. Rebuild it with `python scripts/readme_sample.py --update`.</sub>
+<sub>Captured 2026-12-25 from the replay of `tests/samples` (`ninshubur run --replay tests/samples` in a temporary home), not from live data. Rebuild it with `python scripts/readme_sample.py --update`.</sub>
 <!-- /gen -->
 
 ## Three rules
@@ -205,7 +205,7 @@ What it does not do yet, each with the place that shows it (a test, a doc or a l
 - **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an Atom feed or an RSS feed (not the older RDF kind), which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:31)
 - **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
 - **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:88)
-- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:1195)
+- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:1312)
 
 ## Layout
 

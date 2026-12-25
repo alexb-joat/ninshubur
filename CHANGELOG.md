@@ -85,7 +85,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - `stop`, `resume`, `health`, `uptime`, `score`, `serve`, `order` and `recipe` use the data folder that a `.env` in the current folder names, as `run` does. Before, with `NINSHUBUR_HOME` in a `.env`, `ninshubur stop` said "stopped" and stopped another folder. If you set it that way, look in `~/.ninshubur` for orders and recipes that were saved there. These commands take only `NINSHUBUR_HOME`, `NINSHUBUR_CONFIG` and `NINSHUBUR_PROFILES` from the file, never a key.
 - `demo` leaves a `.env` in the current folder alone.
-- `--replay DIR` with a DIR that is not a folder is refused; before, `run` counted every source as failed, ended with exit code 0 and put off their next live run.
+- `run --replay DIR` no longer puts off the next live run of a source, and leaves its health, its progress and every stored row as they were. Before, a replay in a folder in use could close real jobs, events and incidents that the samples don't list, and overwrite one they do. The sample rows it adds stay, as before. It can't be combined with `--daemon` any more.
+- `--replay DIR` with a DIR that is not a folder is refused; before, `run` counted every source as failed and ended with exit code 0.
 - In a `.env`, `export NAME=value` sets `NAME`, and a comment after a value (`NAME=value # my note`) is no longer part of the value. Before, a key written that way did not work. A value that itself holds a space and `#` goes in quotes.
 - `order edit`, `order resume` and `order undo` name the sites of a running order that aren't queued yet and the `order apply` line that queues them; before, a site added with `order edit` was never read and nothing said so.
 - A source you rename reads each of its pages once under the new name, so it no longer stays empty until the page changes; what the old name stored stays under it. A rename made before this update is not noticed.

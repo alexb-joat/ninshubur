@@ -15,7 +15,7 @@ import httpx
 import pytest
 
 from ninshubur import score
-from ninshubur.__main__ import build_parser, main
+from ninshubur.__main__ import build_parser, main, use_replay
 from ninshubur.config import DEFAULTS, load_config
 from ninshubur.schedule import BROKEN_AFTER
 from tests.conftest import NOW, SAMPLES, Seen, make_transport, needs_linux, public_resolver, trust, write_config, write_profiles
@@ -264,6 +264,11 @@ def test_the_run_line_names_an_address_that_gave_no_answer(cli, home, served):
 def test_an_address_that_failed_until_the_source_stopped_names_the_command_that_starts_it(cli, home, served, monkeypatch):
     write_config(home, sources={"x7": feed_source()})
     served[0][("blog.example.com", "/feed.xml")] = {"status": 404, "body": ""}
+
+    def live(app, *answers):  # answers of the live site: unlike a replay's, they count
+        use_replay(app, *answers)
+        app.scheduler.replayed, app.scheduler.ingestor.replaying = None, False
+    monkeypatch.setattr("ninshubur.__main__.use_replay", live)
     lines = []
     for n in range(BROKEN_AFTER):  # each run after the address's own wait has ended
         monkeypatch.setattr("ninshubur.__main__.time.time", lambda n=n: NOW + n * 8 * 86400)
