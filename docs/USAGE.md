@@ -70,8 +70,11 @@ A source with no current record is not fetched by the daemon, `run`, `lookup` or
 Two cases work differently. A replay (`run --replay DIR`, `lookup --replay DIR`) needs no record: it reads saved
 responses from DIR and opens no connection, so the README's offline lines work in a fresh data folder. A replay
 also stores no record, so the next live run still waits for `sources test`. `run --replay DIR` adds the rows of the
-samples to the data folder and leaves the rest as it was: a source's dates, health and progress, and every row that is
-already stored, so no real job is closed or changed. Its sample rows stay, so try samples in a folder of their own
+samples to the data folder and leaves what was there as it was: a source's dates, health and progress, and every stored
+job, event, incident, company and person, so no real job is closed or changed. Counts still grow (a company's events,
+mentions of candidate hosts and boards, the byte ledger). The source's dates and health are put back when the replay ends
+or is stopped with Ctrl-C; a replay that is killed (`kill`, a closed terminal) leaves what it wrote.
+Its sample rows stay, so try samples in a folder of their own
 (`export NINSHUBUR_HOME=$(mktemp -d)`). An `event_sites` source names no
 host of its own (it reads the homepages of events other sources stored), so `sources test` for it fetches the one
 event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
