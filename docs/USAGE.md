@@ -343,7 +343,8 @@ first rule that applies decides it:
 1. a domain the item itself carries: a company written as a domain (`Nordash.io`) or followed by
    one in brackets (`Chronoleaf (chronoleaf.pe)`);
 2. a domain from `config.yaml` (`params.companies.<board>.domain` of a greenhouse source, `params.boards[].domain` of a workday one,
-   `params.company.domain` of a phenom or eightfold one; Atlassian's is known) or from a
+   `params.company.domain` of a phenom or eightfold one; Atlassian's is known; stored suggestions move from the
+   name to the domain once, and not again if you change or remove it) or from a
    profile's `target_companies`, matched by board slug or by the exact name;
 3. your aliases file, `~/.ninshubur/company_aliases.yaml`;
 4. the name itself, compared after lowercasing, dropping punctuation, a trailing bracket such as

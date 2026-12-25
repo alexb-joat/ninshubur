@@ -531,3 +531,27 @@ def test_what_was_decided_on_a_company_follows_it_to_the_domain_its_source_names
     assert [r["entity_keys"] for r in rows(conn, "SELECT entity_keys FROM suggestions")] == [j(["company:acme-robotics"])]   # a dry run
     assert build() == [(j(["company:acme.example"]), status)]
     assert build() == [(j(["company:acme.example"]), status)]
+
+
+@pytest.mark.parametrize("by_name, by_domain, left", [
+    ("new", "new", "new"), ("dismissed", "new", "dismissed"), ("new", "dismissed", "dismissed"), ("accepted", "new", "accepted")])
+def test_a_company_stored_as_two_ends_with_one_row_and_a_decision_wins(home, policy, by_name, by_domain, left):
+    from ninshubur.analyze.suggest import Suggester
+    write_config(home, careers(False))
+    write_profiles(home, PROFILES)
+    conn = connect(home)
+    add_item(conn, "wd", "Acme Robotics", board="acme.wd3.myworkdayjobs.com/jobs", title="Head of Growth")
+    add_item(conn, "hn", "Acme Robotics (acme.example)", title="Head of Growth")
+
+    def build() -> list[tuple]:
+        Suggester(conn, policy, load_config(home, policy=policy), load_profiles(home), now=lambda: NOW, home=home).build_all()
+        return [(r["entity_keys"], r["status"]) for r in rows(conn, "SELECT * FROM suggestions WHERE kind='hiring_signal_outreach'")]
+
+    assert len(build()) == 2
+    for key, status in (("company:acme-robotics", by_name), ("company:acme.example", by_domain)):
+        conn.execute("UPDATE suggestions SET status=?, updated_at=? WHERE entity_keys=?", (status, NOW, j([key])))
+    write_config(home, careers(True))
+    for _ in range(3):
+        got = build()
+        assert {k for k, _ in got} == {j(["company:acme.example"])}
+        assert sorted(s for _, s in got) == sorted([left, "expired"])
