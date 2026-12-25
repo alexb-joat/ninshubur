@@ -163,3 +163,34 @@ def test_a_price_label_without_a_colon_says_it_too(body):
 @pytest.mark.parametrize("body", ["<p>Delivery 0 €</p>", "<p>Free lamp</p>", "<p>Get yours, 0 €</p>", "<p><s>Price 0 €</s></p><p>Ask us</p>"])
 def test_a_line_that_is_no_price_label_says_nothing(body):
     assert price_of(body, "0") is None
+
+
+# -- the ways a page's own line says there is nothing to pay --------------------------------------------------------------------------
+@pytest.mark.parametrize("line", [
+    "Free", "Free entry", "Free admission", "Free event", "Admission free", "Free of charge.", "£0.00", "0 €", "Gratis toegang", "Fri entré",
+    "Ingresso libero", "Ingresso: libero", "Entrada libre", "Der Eintritt ist frei", "Вход свободный", "Вход: свободный", "Бесплатно",
+    "Vstup: zdarma", "Belépés: ingyenes", "Ulaz: besplatan", "Admission: free entry for all",
+])
+@pytest.mark.parametrize("shape", ["<p>{}</p>", '<div><span class="price">{}</span></div>', "<h3>Price</h3><p>{}</p>"])
+def test_a_line_that_says_nothing_to_pay_keeps_the_0(line, shape):
+    assert price_of(shape.format(line), "0") == "0 GBP"
+
+
+@pytest.mark.parametrize("body", [
+    "<p>£0 - ask us</p>",
+    "<p>Price: £0 – ask us</p>",
+    "<p>Price: 0 (on request)</p>",
+    "<p>Free pick-up</p>",
+    "<p>Free delivery</p>",
+    "<p>0</p>",
+    "<h3>Delivery</h3><p>Free</p>",
+    "<dl><dt>Parking</dt><dd>Free</dd></dl>",
+    "<table><tr><td>Wifi</td><td>Free</td></tr></table>",
+    "<p><b>Returns:</b><br>Free</p>",
+    '<header><a href="/cart">£0.00</a></header>',
+    '<div class="cart"><span>£0.00</span></div>',
+    '<p><a href="/free">Free</a></p>',
+    "<p>Get it <b>free</b></p>",
+])
+def test_free_said_of_something_else_keeps_no_0(body):
+    assert price_of(body, "0") is None

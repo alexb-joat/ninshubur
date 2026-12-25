@@ -49,7 +49,6 @@ from .parts import Named, role, shared
 from .shown import (
     MAX_NAMED,
     VISITS,
-    _pairs,
     a_home,
     beside,
     for_a_person,
@@ -58,11 +57,7 @@ from .shown import (
     one_thing,
     refused,
     speaks_of,
-    text_of,
     words,
-)
-from .shown import (
-    _walk as _seen,
 )
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
@@ -784,10 +779,15 @@ def _ld_blobs(doc: Doc) -> list:
 # -- what the data says against what the page shows ----------------------------------------------------------------------------------
 # A page's structured data can be older than its text, or hold a placeholder. A value from the data that the visible text speaks against
 # is left empty. Nothing is put in its place.
+MAX_VALUE_SAID = 120   # characters of a line that may say a price
+_SAID = re.compile(r"[^\W\d_]+")
 _PRICE_PROPS = frozenset({"price", "lowPrice", "highPrice", "minPrice", "maxPrice"})
 _TAKEN_BACK = frozenset({"s", "del", "strike"})
 _UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
-_APART = frozenset({"nav", "aside", "footer"})   # another thing's struck price stands here
+_APART = frozenset({"nav", "aside", "footer", "button", "select"})   # another thing's price stands here
+_SIDE_CLASSES = frozenset("related recommended recommendations similar upsell upsells cookie cookies consent review reviews newsletter delivery "
+                          "shipping cart basket minicart".split())
+_INLINE = frozenset("a abbr b bdi cite code data del em font i ins label mark meter q s small span strike strong sub sup time u var".split())
 _AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?"
                      r"|[0-9]+(?:[.,][0-9]+)?")
 _PLAIN_AMOUNT = re.compile(r"[0-9]+(?:[.,][0-9]+)?")
@@ -814,33 +814,68 @@ def _amounts(text: str) -> set[Decimal]:
     return {n for form in (_AMOUNT, _PLAIN_AMOUNT) for m in form.finditer(text) for n in _readings(m.group())}
 
 
-def _text_and_struck(doc: Doc) -> tuple[str, list[str]]:
-    """The page's visible text that is not struck through, and the text of each struck element outside menus, side boxes and footers."""
+def _hides_itself(n: Node) -> bool:
+    a = n.attrs
+    return "hidden" in a or "aria-hidden" in a and a["aria-hidden"].strip().lower() == "true" or "style" in a and bool(_HIDING_STYLE.search(a["style"]))
+
+
+def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[str]]:
+    """One walk over what a reader sees: the text that is not struck through; its lines, each with the tag of its block, without links alone,
+    carts, menus and side boxes; and the text of each struck element outside those."""
     plain: list[str] = []
+    lines: list[tuple[str, str]] = []
+    line: list[str] = []
     struck: list[list[str]] = []
-    stack: list[tuple[Node | str, list[str] | None, bool]] = [(doc.root, None, False)]
+    tag, unlinked = "", False
+    stack: list[tuple[Node | str | None, list[str] | None, bool, str, bool]] = [(doc.root, None, False, "", False)]
     left = VISITS
     while stack and left > 0:
-        n, into, apart = stack.pop()
+        n, into, apart, block, linked = stack.pop()
         if isinstance(n, str):
-            (plain if into is None else into).append(n)
+            if into is not None:
+                into.append(n)
+                continue
+            plain.append(n)
+            if not apart and not n.isspace():
+                line.append(n)
+                tag, unlinked = block, unlinked or not linked
+            continue
+        if n is None or n.tag not in _INLINE:   # a block begins or ends, or a line breaks
+            if line and unlinked:
+                lines.append((" ".join(" ".join(line).split()), tag))
+            line, unlinked = [], False
+        if n is None:
             continue
         left -= 1
-        if n.tag in _UNSEEN or _hidden(n):
+        if n.tag in _UNSEEN or n.attrs and _hides_itself(n):   # its ancestors were looked at on the way here
             continue
-        apart = apart or n.tag in _APART
+        apart = apart or n.tag in _APART or bool(n.attrs and (cls := n.attrs.get("class")) and _SIDE_CLASSES & set(_SAID.findall(cls.casefold())))
+        linked = linked or n.tag == "a"
+        if into is None and not n.children and n.tag not in _INLINE and n.tag not in _TAKEN_BACK:   # most of a dense page: a block of text alone
+            if line and unlinked:
+                lines.append((" ".join(" ".join(line).split()), tag))
+            line, unlinked = [], False
+            plain.extend(n.texts)
+            if not apart and not linked and n.texts and (own := " ".join(" ".join(n.texts).split())):
+                lines.append((own, n.tag))
+            continue
         if into is None and n.tag in _TAKEN_BACK:
             into = []
             if not apart:
                 struck.append(into)
-        stack.extend((c, into, apart) for c in reversed(in_page_order(n)))
-    return " ".join(" ".join(plain).split()), [t for t in (" ".join(" ".join(parts).split()) for parts in struck) if t]
+        if n.tag not in _INLINE:
+            block = n.tag
+            stack.append((None, None, False, "", False))
+        stack.extend((c, into, apart, block, linked) for c in reversed(in_page_order(n) if n.texts else n.children))
+    if line and unlinked:
+        lines.append((" ".join(" ".join(line).split()), tag))
+    return " ".join(" ".join(plain).split()), lines, [t for t in (" ".join(" ".join(parts).split()) for parts in struck) if t]
 
 
 def _struck_prices(struck: list[str]) -> set[Decimal]:
     """The amounts struck as prices: the struck text names a currency, or is the amount and nothing else."""
     out: set[Decimal] = set()
-    for text in struck:
+    for text in set(struck):
         if _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text)):
             out |= _amounts(text)
     return out
@@ -854,39 +889,71 @@ def _price_amount(value) -> set[Decimal]:
 
 _PRICE_WORDS = frozenset(w for p in ("price", "cost", "fee", "admission", "entry", "entrance", "ticket", "tickets", "preis", "eintritt", "kosten",
                                      "prix", "tarif", "entrée", "precio", "entrada", "prezzo", "ingresso", "prijs", "toegang", "cena", "wstęp",
-                                     "цена", "стоимость", "вход") for w in words(p))
-_FREE = (r"(?:free(?:\s+(?:of\s+charge|entry|admission|entrance))?|gratis|gratuite?|gratuit[oa]|kostenlos|kostenfrei|frei|libre|za\s?darmo|bezpłatn[yae]"
-         r"|darmow[ayoe]|бесплатно|besplatno|ingyenes|zdarma)")
-_ZERO = r"(?:[$€£¥₹]|eur|gbp|usd|chf|pln)?\s?0(?:[.,](?:00?|-|–))?\s?(?:[$€£¥₹]|eur|gbp|usd|chf|pln|zł|kč|kr|rsd|din)?"
-_SAYS_NOTHING_TO_PAY = re.compile(rf"(?:{_FREE}|{_ZERO})\s*(?:$|[.!,;(]|[-–—]\s)")
+                                     "цена", "стоимость", "вход", "vstup", "belépés", "ulaz", "inträde", "entré") for w in words(p))
+# The whole of what a page's line says when there is nothing to pay: a closed list, so "Free pick-up" or "£0 - ask us" is not on it.
+_NOTHING_TO_PAY = (
+    "free", "free of charge", "free entry", "free entrance", "free admission", "free event", "entry free", "entry is free", "admission free",
+    "admission is free", "no charge", "gratis", "kostenlos", "kostenfrei", "frei", "eintritt frei", "eintritt ist frei", "der eintritt ist frei",
+    "freier eintritt", "gratis toegang", "toegang gratis", "gratuit", "gratuite", "entrée gratuite", "entrée libre", "libre", "gratuito", "gratuita",
+    "entrada libre", "entrada gratis", "entrada gratuita", "libero", "ingresso libero", "ingresso gratuito", "fri entré", "za darmo", "wstęp wolny",
+    "wstęp bezpłatny", "bezpłatny", "bezpłatne", "bezpłatnie", "darmowy", "darmowe", "бесплатно", "свободный", "бесплатный", "вход свободный",
+    "вход бесплатный", "свободный вход", "бесплатный вход", "besplatno", "besplatan", "ulaz slobodan", "ulaz besplatan", "slobodan ulaz",
+    "besplatan ulaz", "zdarma", "vstup zdarma", "ingyenes", "ingyen", "belépés ingyenes", "a belépés ingyenes")
+_FREE = rf"(?:{'|'.join(sorted(map(re.escape, _NOTHING_TO_PAY), key=len, reverse=True))})"
+_SIGN = r"(?:[$€£¥₹]|eur|gbp|usd|chf|pln|zł|kč|kr|rsd|din)"
+_ZERO = rf"(?:{_SIGN}\s?)?0(?:[.,](?:00?|-|–))?(?:\s?{_SIGN})?"
+_HARMLESS = (r"(?:\s*[,;(–—-]\s*(?:booking (?:is )?(?:needed|required|essential|recommended)|no booking (?:needed|required)|all (?:are )?welcome)\)?"
+             r"|\s+(?:for all|for everyone|to all))?\s*[.!]?")
+_SAYS_NOTHING_TO_PAY = re.compile(rf"(?:{_FREE}|{_ZERO}){_HARMLESS}")
+_ALONE = re.compile(rf"(?:{_FREE}|{_SIGN}\s?0(?:[.,](?:00?|-|–))?|0(?:[.,](?:00?|-|–))?\s?{_SIGN}){_HARMLESS}")   # a bare "0" says nothing
+_LABEL_AND_NOTHING_TO_PAY = re.compile(rf"(?P<label>[^0-9:$€£¥₹]{{1,40}}?)\s+(?:{_FREE}|{_ZERO}){_HARMLESS}")
+# Every line on the list has one of these in it: the quick look that spares the others on a large page.
+_MAY_SAY_NOTHING = re.compile("0|free|gratis|kosten|frei|gratu|libre|libero|entré|darmo|bezpłat|свободн|бесплат|besplat|slobod|zdarma|ingye|charge")
+# A bare "Free" under one of these words is about that.
+_OF_SOMETHING_ELSE = frozenset("""delivery shipping postage returns parking pickup collection wifi wi fi cancellation booking membership setup deposit
+    breakfast refreshments versand lieferung livraison envío spedizione доставка dostawa bezorging verzending""".split())
 
 
-_LABEL_AND_NOTHING_TO_PAY = re.compile(rf"(?P<label>[^0-9:$€£¥₹]{{1,40}}?):?\s+(?:{_FREE}|{_ZERO})[.!]?")
+def _nothing_to_pay(lines: list[tuple[str, str]]) -> tuple[set[str], bool]:
+    """Looks at the page's lines once: the labels that say there is nothing to pay (``Admission: free``, ``Price 0 €``, a label in the cell or
+    line before), and whether a line that is nothing else says so (``Free entry``, ``£0.00``). The word "free" elsewhere says nothing."""
+    labels: set[str] = set()
+    alone = False
+    before, cell_before = "", ""
+    for text, tag in lines:
+        line, previous, of_cell = text.casefold(), before, cell_before
+        before, cell_before = line, tag
+        if len(line) > MAX_VALUE_SAID or not _MAY_SAY_NOTHING.search(line):
+            continue
+        label, colon, value = line.partition(":")
+        if colon and value.strip():
+            if _SAYS_NOTHING_TO_PAY.fullmatch(value.strip()):
+                labels.add(label.strip())
+            continue
+        if both := _LABEL_AND_NOTHING_TO_PAY.fullmatch(line):
+            labels.add(both["label"])
+        if not _SAYS_NOTHING_TO_PAY.fullmatch(line):
+            continue
+        short = previous.rstrip(" :?")
+        labels.add(short)
+        labelled = previous.endswith(":") or of_cell in ("dt", "th") or (tag == "td" and of_cell == "td")   # then its label decides
+        if not labelled and _ALONE.fullmatch(line) and not (len(short) <= 40 and _OF_SOMETHING_ELSE & set(_SAID.findall(short))):
+            alone = True
+    return {label for label in labels if 0 < len(label) <= 40}, alone
 
 
-def _says_free(doc: Doc, field: str, asked: list[str], named: Named) -> bool:
-    """Whether a label for this price, or for admission, says there is nothing to pay: ``Admission: free``, ``Price | £0`` in a row of two
-    cells, a line ``Price 0 €``. The word "free" anywhere else on the page says nothing about the price."""
+def _says_free(said_free: tuple[set[str], bool], field: str, named: Named) -> bool:
+    """Whether one of those lines speaks of this price: its label is one for the price or for admission, or, for a price or admission, the
+    line stands alone."""
+    labels, alone = said_free
     own = set(words(field.replace("_", " ")))
-
-    def ours(label: str) -> bool:
+    if alone and own <= _PRICE_WORDS:   # a bare "Free" is no word about a delivery fee or a deposit
+        return True
+    for label in labels:
         said = set(words(label))
-        return words(label) in named.get(field, ()) or bool(said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
-                                                            and own - _PRICE_WORDS <= said)   # "Admission" is not the delivery fee
-
-    nodes = list(_seen(doc.root, [VISITS], loose=True))
-    budget = [VISITS]
-    for label, value, _ in _pairs(nodes, budget, asked, named):
-        if ours(label) and _SAYS_NOTHING_TO_PAY.match(value.casefold()):
+        if words(label) in named.get(field, ()) or (said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
+                                                    and own - _PRICE_WORDS <= said):   # "Admission" is not the delivery fee
             return True
-    for n in nodes:
-        if n.tag == "tr" and len(cells := [c for c in n.children if c.tag in ("td", "th")]) == 2:
-            if ours(text_of(cells[0], budget).rstrip(" :")) and _SAYS_NOTHING_TO_PAY.match(text_of(cells[1], budget).casefold()):
-                return True
-        elif not any(c.tag in ("div", "p", "ul", "ol", "li", "table", "tr") for c in n.children):
-            line = _LABEL_AND_NOTHING_TO_PAY.fullmatch(text_of(n, budget).casefold())
-            if line and ours(line["label"]):
-                return True
     return False
 
 
@@ -916,20 +983,27 @@ def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: f
                 del rec[n]
     if not any(n in had for had in from_data for n in prices):
         return
-    text, struck = _text_and_struck(doc)
+    text, lines, struck = _read_the_page(doc)
     if not text and not struck:
         return
-    gone = _struck_prices(struck) - _amounts(text)
+    told = {a for rec, had in zip(recs, from_data, strict=True) for n in prices if n in had and n in rec
+            for v in (rec[n] if isinstance(rec[n], list) else [rec[n]]) for a in _price_amount(v)}
+    gone = _struck_prices(struck) & told
+    if gone:
+        gone -= _amounts(text)
     named = _named(how)
     free: dict[str, bool] = {}
+    said_free: tuple[set[str], bool] | None = None
     def doubt(field: str, value) -> bool:
+        nonlocal said_free
         amount = _price_amount(value)
         if amount & gone:
             return True
         if amount != {0}:
             return False
         if field not in free:
-            free[field] = _says_free(doc, field, sorted({*fields, *_labelled(how, fields)}), named)
+            said_free = said_free or _nothing_to_pay(lines)
+            free[field] = _says_free(said_free, field, named)
         return not free[field]
 
     for rec, had in zip(recs, from_data, strict=True):
