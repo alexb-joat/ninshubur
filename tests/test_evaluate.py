@@ -333,3 +333,13 @@ def test_a_model_that_never_answered_stays_local_and_is_nobodys_yardstick(home, 
     assert [r.local for r in raters] == [True, True, False]
     got = E.evaluate(s, raters, reps=200, now=NOW)["raters"]
     assert got[0]["verdict"] == {"against": None, "result": "no remote rater to compare with"}
+
+
+def test_cli_output_name_with_a_dot_keeps_both_reports(cli, home, sheet):  # noqa: F811
+    """``-o qwen-2.5`` wrote ``qwen-2.md``, and ``-o qwen-2.6`` then replaced it."""
+    rater = copy_with(home, sheet, TRUTH)
+    for name in ("qwen-2.5", "qwen-2.6", "plain.md"):
+        code, out = cli("evaluate", "--sheet", str(sheet), "--rater", f"{rater}=second", "--reps", "200", "-o", str(home / "out" / name))
+        assert code == 0, out
+    assert sorted(p.name for p in (home / "out").iterdir()) == ["plain.json", "plain.md", "qwen-2.5.json", "qwen-2.5.md",
+                                                                "qwen-2.6.json", "qwen-2.6.md"]

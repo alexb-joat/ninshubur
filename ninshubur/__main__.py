@@ -1572,8 +1572,12 @@ def cmd_evaluate(args, app: App) -> int:
     md = ev.render_markdown(rep)
     print(ev.to_json(rep) if args.json else md, end="")
     if not args.no_save:
-        md_path, json_path = (Path(args.output).with_suffix(".md"), Path(args.output).with_suffix(".json")) if args.output \
-            else ev.report_paths(app.home, rep)
+        if args.output:  # only its own endings go: in "qwen-2.5" the ".5" is part of the name
+            out = Path(args.output)
+            stem = out.with_suffix("") if out.suffix.lower() in (".md", ".json") else out
+            md_path, json_path = (stem.with_name(stem.name + end) for end in (".md", ".json"))
+        else:
+            md_path, json_path = ev.report_paths(app.home, rep)
         write_private(md_path, md)
         write_private(json_path, ev.to_json(rep))
         print(f"report written: {md_path} and {json_path.name} (readable by you only)", file=sys.stderr)
