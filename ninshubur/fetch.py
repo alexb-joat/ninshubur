@@ -38,6 +38,7 @@ from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
 from .pace import SharedPace, pace_path
+from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
@@ -847,10 +848,11 @@ class Fetcher:
 
         max_bytes = min(plan.max_bytes, self.hard_cap)
         state = None if self.look else self.conn.execute(
-            "SELECT etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
+            "SELECT url, etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
         headers = dict(plan.headers)
         conditional = False
-        if state and plan.method == "GET" and not unconditional:
+        # A key can come to stand for another address (event_sites keys a page by its link's rank): that one has no validators.
+        if state and plan.method == "GET" and not unconditional and state["url"] in ("", plan.log_url or plan.url):
             if state["etag"]:
                 headers["If-None-Match"] = state["etag"]
                 conditional = True
@@ -955,8 +957,8 @@ class Fetcher:
             if resp.status_code == 200:
                 try:
                     body.decode("utf-8")
-                except UnicodeDecodeError:
-                    utf8_ok = False
+                except UnicodeDecodeError:  # a feed that says it is Latin-1 is read by its XML parser as that
+                    utf8_ok = spec.name == "feed" and declares_latin1(body)
                 transport = detectors.check_transport(
                     request_host=host, final_host=host_of(str(resp.url)) or host, content_type=ct,
                     expected_content_type=expected, size=len(body), max_bytes=max_bytes,
@@ -1193,7 +1195,13 @@ class Fetcher:
                 return "", resp.status_code
             if finding is not None:
                 return "", None
-            text = raw.decode("utf-8", errors="replace")
+            # UTF-16 and UTF-32 read as UTF-8 would hold no rule at all, and no rules means everything may be asked. By the
+            # byte order mark; without one, the NUL bytes are dropped, which leaves the plain letters of the rules.
+            codec = ("utf-32" if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
+                     else "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8")
+            if codec != "utf-8" and b"\0" not in raw:  # a mark set before plain letters: the letters are the rules
+                codec = "utf-8"
+            text = raw.decode(codec, errors="replace").replace("\0", "").lstrip("\ufffd")
             if len(raw) >= ROBOTS_CAP:
                 cut = max(text.rfind("\n"), text.rfind("\r"))  # a file may end its lines with CR alone
                 if cut < 0:  # 500 KiB with no line break: no full rule to read, and "" would mean "no rules"

@@ -270,6 +270,11 @@ class Ingestor:
         rep.health_after = self._reevaluate_health(src.name, integrity=True)
         return rep
 
+    def flag_address(self, src: SourceConfig, fetched: Fetched) -> None:
+        """One address's answer is kept out and listed by `sources review`; the source's health and reputation stay."""
+        self._quarantine(src.name, fetched.plan.log_url or fetched.plan.url, detectors.codes(fetched.findings), "high", None,
+                         "address_flagged")
+
     def ingest(self, src: SourceConfig, spec: AdapterSpec, parsed: ParseResult, fetched: Fetched) -> IngestReport:
         name = src.name
         rep = IngestReport(source=name)

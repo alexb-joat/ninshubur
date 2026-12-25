@@ -11,7 +11,8 @@ The contract with anyone who frames the page (Lunete shows it inside its own fra
 * it binds 127.0.0.1 only; the default port is 8790 (``--port`` or the config key ``serve.port``);
 * ``GET /`` is the page, ``GET /api/state`` its JSON, ``GET /healthz`` is ``{"ok": true, "name": "ninshubur", "version": ...,
   "state": "ok"|"degraded"|"stopped", "since": <epoch s or null>, "why": [{"code", "text", "since"}, ...]}`` (``ok`` stays true
-  while this page answers; ``why`` is empty when ``state`` is ``ok``, holds at most 5 rows and carries no page text and no URL;
+  while this page answers; ``why`` is empty when ``state`` is ``ok``, holds at most 5 rows and carries no page text and no URL (but ``address_gone`` names
+  one address as host and path, and ``feed_unread`` a feed's host and a short mark;
   see ``health.py``); other GET paths come from ``GET_ROUTES``, which other modules fill (they can add a path, never replace one of these);
 * the ``Content-Security-Policy`` header is ``default-src 'self'`` with no inline script, and ``frame-ancestors 'self'`` plus the
   origins in the config key ``serve.frame_ancestors`` (default ``http://127.0.0.1:8788 http://localhost:8788``);

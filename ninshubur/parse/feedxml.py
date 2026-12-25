@@ -26,7 +26,8 @@ from .htmltree import DROP, VOID
 
 MAX_ELEMENTS = 50_000  # "<" characters in the body, an upper bound on elements, comments and CDATA sections
 MAX_DEPTH = 24         # real feeds nest 4 to 8 deep (rss > channel > item > ...)
-ALLOWED_ENCODINGS = frozenset({"utf-8", "utf8", "us-ascii", "ascii", "iso-8859-1", "latin-1", "latin1"})
+LATIN1 = frozenset({"iso-8859-1", "latin-1", "latin1"})
+ALLOWED_ENCODINGS = LATIN1 | {"utf-8", "utf8", "us-ascii", "ascii"}
 
 _DECL = re.compile(rb"^\s*<\?xml\s[^>]*?encoding\s*=\s*[\"']([A-Za-z0-9._-]{1,40})[\"']", re.IGNORECASE)
 _DOCTYPE = re.compile(rb"<!\s*(DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -64,6 +65,12 @@ def _declaration_before_root(body: bytes) -> int | None:
             break
     d = _DOCTYPE.search(body, i)
     return d.start() if d else None
+
+
+def declares_latin1(body: bytes) -> bool:
+    """Whether the body's XML declaration names Latin-1, in which any byte is a character."""
+    m = _DECL.match(body)
+    return bool(m) and m.group(1).decode("ascii").lower() in LATIN1
 
 
 def refuse_before_parsing(body: bytes, max_bytes: int) -> Finding | None:

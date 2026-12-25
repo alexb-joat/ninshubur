@@ -109,6 +109,47 @@ def failed_text(name: str, state: dict) -> str | None:
     return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
+# What is wrong with one feed's answer and says nothing against the others: its encoding or its size. Every other integrity
+# finding (another content type, a redirect off the site, a bomb, a bad certificate) still quarantines the whole source.
+ONE_FEED_CODES = frozenset({"invalid_utf8", "body_too_large"})
+UNREAD_FEEDS = "unread_feeds"  # state: {address: {"code", "since"}} of the feeds left out for one of those
+
+
+def shown_feed(address: str) -> str:
+    """A feed's address as a message names it: host and path only, since a private feed keeps its key in the query."""
+    return str(address).split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0][:200]
+
+
+def unread_feeds_text(name: str, state: dict, *, full: bool = False) -> str | None:
+    """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None. A feed is named by its host
+    and a short mark of its address, because ``/healthz`` shows the sentence and a private feed keeps its key in the path or
+    the query; ``full`` (the terminal) adds the path."""
+    found = state.get(UNREAD_FEEDS)
+    if not isinstance(found, dict) or not found:
+        return None
+    named = []
+    for address, rec in sorted(found.items())[:MAX_GONE_LISTED]:
+        why = "over the size limit" if rec.get("code") == "body_too_large" else "not UTF-8 and not declared as Latin-1"
+        since = time.gmtime(rec["since"])
+        mark = hashlib.sha256(str(address).encode()).hexdigest()[:8]
+        named.append(f"{shown_feed(address) if full else host_of(str(address))} [{mark}] ({why}, {rec.get('code')}, since "
+                     f"{since.tm_mday} {time.strftime('%b', since)})")
+    more = f"; and {len(found) - MAX_GONE_LISTED} more" if len(found) > MAX_GONE_LISTED else ""
+    return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
+
+
+def read_marks(value: str | None) -> dict | None:
+    """``fetch_state.read_by`` as {source: reader}: a source reads an unchanged answer once, whoever else read it. None
+    for what an older version wrote (the reader alone) and for an answer nobody has read."""
+    if not value or not value.startswith("{"):
+        return None
+    try:
+        marks = json.loads(value)
+    except ValueError:
+        return None
+    return marks if isinstance(marks, dict) else None
+
+
 def failure_text(report: RunReport) -> str:
     """What the line of ``run`` says of the requests that failed: the first one's cause, how many more there were, and the
     next step. Empty when none did."""
@@ -155,6 +196,7 @@ class RunReport:
     good: int = 0  # answers that were read, or that said nothing changed
     last_bad: str = ""  # the code of the last answer that was not: ``http_500``, ``refused:robots``, a finding's code
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
+    own_flagged: int = 0  # of ``errors``: feeds left out for their own encoding or size (``ONE_FEED_CODES``)
     failed: list[tuple[str, str]] = field(default_factory=list)  # (what, cause) of each request behind ``errors``: see failure_text
 
     @property
@@ -562,6 +604,14 @@ class Scheduler:
             return code
         return f"{code}+{hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()[:8]}"
 
+    def _mark_read(self, plan: FetchPlan, name: str, adapter: Adapter, src: SourceConfig) -> None:
+        row = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
+        if row is None:
+            return
+        marks = read_marks(row["read_by"]) or {}
+        marks[name] = self._reader(adapter, src)
+        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (json.dumps(marks, sort_keys=True), plan.key))
+
     def adapter(self, name: str) -> Adapter:
         if name not in self.adapters:
             self.adapters[name] = get_adapter(name)
@@ -808,6 +858,9 @@ class Scheduler:
             return report
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted, report.next_due_at = why, True, float(row["next_due_at"])
@@ -867,6 +920,10 @@ class Scheduler:
             note_floor(state, report.refused_status or addrs.standing_status(), fail, now)
             self.ingestor.set_health(name, "broken", floor_text(state))
         addrs.finish()
+        if UNREAD_FEEDS in state:  # a feed that left the config is not reported any more
+            state[UNREAD_FEEDS] = {a: r for a, r in state[UNREAD_FEEDS].items() if a in addrs.planned}
+            if not state[UNREAD_FEEDS]:
+                del state[UNREAD_FEEDS]
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         addrs.flush()
         cur = self.ingestor.source(name)
@@ -920,7 +977,8 @@ class Scheduler:
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
                 seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
-                unread = seen is not None and seen["read_by"] != self._reader(adapter, src)
+                marks = read_marks(seen["read_by"]) if seen is not None else None
+                unread = seen is not None and (marks.get(name) if marks is not None else seen["read_by"]) != self._reader(adapter, src)
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts, unconditional=unread)  # a 304 would bring nothing to read
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
@@ -936,6 +994,18 @@ class Scheduler:
                 shown = (plan.log_url or plan.url)[:200]
                 if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
                     addrs.answer(plan, f.status)
+                address = Addresses.key(plan)
+                if spec.name == "feed" and f.findings and {x.code for x in f.findings} <= ONE_FEED_CODES:
+                    code = f.findings[0].code
+                    report.errors += 1
+                    report.own_flagged += 1
+                    report.failed.append(("flagged", f"{shown_feed(address)} not read ({code}), only that feed"))
+                    known = state.get(UNREAD_FEEDS, {}).get(address)
+                    if not dry_run and (not known or known.get("code") != code):  # one line, not one a run
+                        self.ingestor.flag_address(src, f)
+                        state.setdefault(UNREAD_FEEDS, {})[address] = {"code": code, "since": now}
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
+                    continue
                 if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
@@ -969,7 +1039,11 @@ class Scheduler:
                                           f"no answer from {shown} ({f.error or 'no status'})"))
                     self._bad(adapter, state, plan, report, codes=(f.error or "no_status",), now=now)
                     continue
+                if f.status in (200, 304):
+                    state.get(UNREAD_FEEDS, {}).pop(address, None)
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
+                    if seen is not None and marks is None and not unread and not dry_run:  # an older version's mark
+                        self._mark_read(plan, name, adapter, src)
                     report.unchanged += 1
                     report.good += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
@@ -1006,7 +1080,7 @@ class Scheduler:
                         ing = self.ingestor.ingest(src, spec, parsed, f)
                         report.ingests.append(ing)
                         codes_after = tuple(ing.codes)
-                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self._reader(adapter, src), plan.key))
+                        self._mark_read(plan, name, adapter, src)
                 except sqlite3.Error:  # the database, not this answer: the tick reports it
                     raise
                 except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on
@@ -1039,6 +1113,9 @@ class Scheduler:
         state = uj(row["state"])
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report, []
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted = why, True
@@ -1101,7 +1178,7 @@ class Scheduler:
         now = self.now()
         errors = report.errors
         if report.changed + report.unchanged:  # another address answered well: an address's own refusal (G43) is not the source's
-            errors -= report.own_refusals      # failure; every other failure still is, whatever else answered
+            errors -= report.own_refusals + report.own_flagged  # failure, nor is a feed left out for its encoding or size
         if report.changed > 0 and errors == 0:
             interval, fail = base, 0
         elif errors > 0 or report.refused == report.fetched and report.fetched > 0:

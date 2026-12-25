@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Seventeen rules, each a short code, one plain sentence and a start time:
+Eighteen rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
@@ -35,6 +35,8 @@ Seventeen rules, each a short code, one plain sentence and a start time:
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
                     five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
 ``source_failed``   the last run of an enabled source raised, most often on a wrong setting: ``degraded``.
+``feed_unread``     a feed of an enabled source is left out because it is over the size limit, or is neither UTF-8 nor declared
+                    Latin-1; the source's other feeds are read: ``degraded`` until it answers well or leaves the config.
 ``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
 ``lock_expired``    a lock file is older than its lease (``lockfile.STALE_S``): ``degraded``.
 
@@ -154,6 +156,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
                      _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
+                     _feed_unread,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
@@ -713,6 +716,32 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
     (since, name, line), *rest = sorted(hits)
     more = f" ({len(rest)} more sources have addresses gone: {_names([n for _, n, _ in rest])})" if rest else ""
     return Reason("address_gone", f"Source {name}: {_plain(line)}{more}", float(since), "degraded")
+
+
+def _feed_unread(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """A feed left out for its own encoding or size (``schedule.UNREAD_FEEDS``), while the rest of its source is read."""
+    from .schedule import UNREAD_FEEDS, unread_feeds_text  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("SELECT name, state FROM sources WHERE enabled=1 ORDER BY name").fetchall()
+    finally:
+        conn.close()
+    hits = []
+    for r in found:
+        try:
+            state = json.loads(r["state"] or "{}")
+            text = unread_feeds_text(_name(r["name"]), state)
+            if text:
+                hits.append((min(float(v["since"]) for v in state[UNREAD_FEEDS].values()), _plain(text, 600), _name(r["name"])))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    if not hits:
+        return None
+    (since, text, name), *rest = sorted(hits)
+    more = f" {len(rest)} more sources do too: {_names([n for _, _, n in rest])}." if rest else ""
+    return Reason("feed_unread", f"{text}{more} `ninshubur sources review {name}` lists them.", since, "degraded")
 
 
 def _source_failed(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
