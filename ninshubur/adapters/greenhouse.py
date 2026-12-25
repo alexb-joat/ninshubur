@@ -8,7 +8,7 @@ import re
 
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, job_board, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, job_board, refused_boards, register, run_projection
 
 BOARD_RE = re.compile(r"^[a-z0-9_-]{1,64}$")
 
@@ -21,6 +21,9 @@ class Greenhouse:
         base_interval_s=6 * 3600, max_interval_s=48 * 3600, default_tier=0, legal_basis="public_business_info",
         questions=("Which target companies are hiring for roles that imply they need our service, and since when?",),
     )
+
+    def plan_problems(self, src: SourceConfig) -> list[str]:
+        return refused_boards(src.params, BOARD_RE)
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         plans = []

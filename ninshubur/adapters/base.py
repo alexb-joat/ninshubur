@@ -9,6 +9,7 @@ import functools
 import hashlib
 import importlib
 import pkgutil
+import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -144,6 +145,12 @@ def board_names(params: dict) -> list[str]:
     """``boards`` (a list, or one name) or ``board``, as text; a bare name is one board, not a list of its letters."""
     raw = params.get("boards") or params.get("board") or []
     return [str(b) for b in (raw if isinstance(raw, list | tuple) else [raw])]
+
+
+def refused_boards(params: dict, pattern: re.Pattern) -> list[str]:
+    """One line for each board name the adapter will not ask for, so a mistyped one is not skipped in silence."""
+    return [f"board {b[:80]!r} is not read: it is not a board name as the site writes it in its address"
+            for b in board_names(params) if not pattern.match(b)]
 
 
 def joined_places(first: str | None, more: list[str] | None) -> str | None:

@@ -20,7 +20,7 @@ import re
 from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
-from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, job_board, joined_places, register, run_projection
+from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, board_names, job_board, joined_places, refused_boards, register, run_projection
 
 BOARD_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 JOBS_HOST = "jobs.lever.co"
@@ -39,6 +39,9 @@ class Lever:
         base_interval_s=6 * 3600, max_interval_s=48 * 3600, default_tier=0, legal_basis="public_business_info",
         questions=("Which target companies are hiring for roles that imply they need our service, and since when?",),
     )
+
+    def plan_problems(self, src: SourceConfig) -> list[str]:
+        return refused_boards(src.params, BOARD_RE)
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         return [FetchPlan(url=f"https://api.lever.co/v0/postings/{board}?mode=json&skip={skip}&limit={PAGE}",
