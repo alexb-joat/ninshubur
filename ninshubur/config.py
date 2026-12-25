@@ -269,6 +269,7 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     _validate_api(cfg)
     _validate_load(cfg)
     _validate_minutes(cfg)
+    _validate_values(cfg)
     for name, s in (data.get("sources") or {}).items():
         cfg.sources[name] = _source(name, s, policy, cfg.warnings)
     return cfg
@@ -358,6 +359,27 @@ def _validate_minutes(cfg: Config) -> None:
                           "example `daily_human_minutes: 45`")
     if not isinstance(raw, int | float):
         budgets["daily_human_minutes"] = int(minutes) if minutes.is_integer() else minutes
+
+
+def _validate_values(cfg: Config) -> None:
+    """The money and minutes config.yaml sets: a word or ``.nan`` passed ``check`` and ended ``run`` in a crash, and a
+    negative number raised the return of everything. A number written as text becomes one; no upper limit is added."""
+    from .settings import LEARNABLE, MISSING, lookup
+    for s in LEARNABLE:
+        if s.kind != "usd" and s.path[:2] != ("costs", "minutes"):
+            continue
+        raw = lookup(cfg.data, s.path)
+        if raw is MISSING or raw is None:
+            continue
+        n = None if isinstance(raw, bool) else amount(raw)
+        if n is None:
+            raise ConfigError(f"{s.key} in config.yaml must be a number, 0 or more, got {raw!r}; write for example "
+                              f"`{s.path[-1]}: {s.default}`")
+        if isinstance(raw, str):
+            node = cfg.data
+            for part in s.path[:-1]:
+                node = node[part]
+            node[s.path[-1]] = n
 
 
 def _validate_load(cfg: Config) -> None:
