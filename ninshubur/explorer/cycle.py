@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 
 from .. import stopcodes
 from . import store, traps, yields
-from .extract import sent_how
+from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
 from .handoff import record_id
@@ -63,6 +63,7 @@ class Line:
     stopped: str | None = None
     taint_codes: tuple[str, ...] = ()   # the detectors the page tripped, those of its worst severity first
     error_step: str = ""                # the step an unexpected exception came from (code is cycle_error:<Type>)
+    left_out: int = 0                   # records the page lists past ``MAX_RECORDS``: not read
 
 
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
@@ -419,7 +420,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         ids = [record_id({**r, "site": site}) for r in page.records]
         past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
-    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new)
+    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
+                     retry_after=out.retry_after)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
                       "recipe": recipe.id, "version": recipe.version})
@@ -445,6 +447,10 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     # unless the ladder found a graver reason of its own
     _mark(fr, row, _candidate_status(step.after, line.stopped, by_frontier=bool(stop) and not step.own),
           line.stopped or step.reason or code)
+    if page is not None and page.left_out:
+        line.left_out = page.left_out
+        fr.log.write({"event": "records_left_out", "url": url[:300], "site": site, "order": row.get("order_id"),
+                      "kept": MAX_RECORDS, "left_out": page.left_out})
     if page is not None and not line.stopped:
         at.step = "follow"
         _follow(fr, page, row, line, lim)

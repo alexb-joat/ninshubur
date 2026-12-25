@@ -57,6 +57,10 @@ def _sent(f) -> int:
     return 0 if f.error == STOPPED or (f.error or "").startswith("refused:") else 1
 
 
+# Refusals that hold back a request which was never about this board or term: it keeps its turn.
+NOT_ASKED = ("refused:byte_budget", "refused:circuit_open")
+
+
 def _note_stop(report: ReachReport) -> None:
     note = "all fetching is stopped (`ninshubur resume` starts it again); nothing more was asked"
     if note not in report.notes:
@@ -90,6 +94,10 @@ async def run_boards(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
     if conn is not None:
         done = {r["url"] for r in conn.execute("SELECT url FROM explorer_candidates WHERE kind='board' AND status!='candidate'")}
     todo = [t for t in found if boards.api_url(t.platform, t.token) not in done]
+    if conn is not None:  # never tried first, then longest ago: a board that never answers takes its turn like the others
+        tried = {r["url"]: r["status_at"] or 0.0 for r in
+                 conn.execute("SELECT url, status_at FROM explorer_candidates WHERE kind='board' AND status='candidate'")}
+        todo.sort(key=lambda t: tried.get(boards.api_url(t.platform, t.token), 0.0))
     queue = todo[:max(0, ctx.max_probes)]
     if len(todo) > len(queue):
         report.notes.append(f"boards: {len(todo) - len(queue)} more token(s) wait for the next run (--max-probes)")
@@ -115,6 +123,8 @@ async def run_boards(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
             status, why = boards.judge(t.platform, f, ctx.now())
             cid = conn.execute("SELECT id FROM explorer_candidates WHERE url=?", (url,)).fetchone()["id"]
             if status is None:
+                if f.error not in NOT_ASKED:
+                    store.set_status(conn, cid, "candidate", why, ctx.now())  # when it was last tried
                 report.notes.append(f"boards: {t.platform}/{t.token} left for the next run ({why})")
                 continue
             store.set_status(conn, cid, status, why, ctx.now())
@@ -151,6 +161,8 @@ async def run_search(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
                 _merge(report, api, Added())
                 continue
             if not f.ok:
+                if f.error not in NOT_ASKED:  # its turn is taken: the next run asks the terms that waited longer
+                    search.note_asked(conn, q.plan, ctx.now())
                 why = f.error or ",".join(x.code for x in f.findings) or f"HTTP {f.status}"
                 report.notes.append(f"{api}: {q.plan.url} gave no answer to use ({why}); see explorer/logs/fetch.jsonl")
                 continue

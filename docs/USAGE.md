@@ -706,8 +706,8 @@ ninshubur explore candidates                 # counts by kind and status, then t
 | Adapter | Where candidates come from | Requests |
 |---|---|---|
 | `logged` | hosts the main crawler logged as candidates | none |
-| `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, as search terms; one declared URL field per answer (story URL, repository homepage, post link card) | up to `--max-queries` (4) per API, least recently asked first |
-| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10) |
+| `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, as search terms; one declared URL field per answer (story URL, repository homepage, post link card) | up to `--max-queries` (4) per API, least recently asked first (a failed request counts as asked) |
+| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10), never tried first, then tried longest ago |
 
 A board with open jobs is marked `trial` and the run prints the YAML lines to add to `config.yaml` by hand.
 Every request goes through the same fetcher as the main crawler (robots.txt, public addresses only, caps),
@@ -740,6 +740,9 @@ What it refuses, and logs to `explorer/logs/explorer.jsonl`:
   of each other (generated mazes; a page that yields is not counted), a random path that answers 200 (soft-404), a
   parked or for-sale page, or 30 pages in a row with no new record (a page has one when it carries an event or a job with a
   date or a link).
+
+One page gives at most 50 records from its structured data. When it lists more, the first 50 are kept, and the run's
+line and the explorer's log (`records_left_out`) say how many were left out.
 
 A redirect to another site is never followed; its target is offered to the frontier like any other link. The caps
 live in the shipped `policy.yaml` under `explorer:`; your `~/.ninshubur/policy.yaml` can tighten them, never loosen.
@@ -795,7 +798,9 @@ memory, crash, bad output) stops it. A link that turns out to be a PDF, an image
 never read, and it counts as a page that yielded nothing. (A certificate that fails while `robots.txt` is being read
 shows as `robots_unreachable` instead: nothing is fetched from the site, and the probe and no-yield rules stop it.) A
 site that doesn't answer the probe (it's down, its robots.txt says no, or it answers 429 or 503) is asked again once a
-day and stopped after three tries (`probe_tries`), so it can't hold up the queue.
+day and stopped after three tries (`probe_tries`), so it can't hold up the queue. A page that answers 429 or 5xx stays
+queued: it counts as one of that day's pages, is asked again on a later day (UTC), not before the site's `Retry-After`,
+and is marked failed with that status after three tries.
 
 **Offline.** A laptop's timer fires the moment it wakes, often before the network is back. When a request gets no
 answer, `explore run` first asks whether this machine is online (a fixed host of an enabled source resolves and has a

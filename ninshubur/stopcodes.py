@@ -213,7 +213,8 @@ def requeue_site(fr, site: str, code: str, resumes: int, now: float) -> int:
     with fr.conn:
         fr.conn.execute("UPDATE explorer_sites SET status='open', status_reason=NULL, status_at=NULL, probe_misses=0, resumes=?, "
                         "day=NULL, pages_day=0 WHERE site=?", (resumes, site))
-        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=NULL WHERE site=? AND status='dropped' AND outcome LIKE ?",
+        n = fr.conn.execute("UPDATE explorer_frontier SET status='queued', outcome=CASE WHEN instr(outcome, ' | busy ') > 0 "  # its busy tries count on
+                            "THEN substr(outcome, instr(outcome, ' | busy ') + 3) END WHERE site=? AND status='dropped' AND outcome LIKE ?",
                             (site, f"site stopped: {code}%")).rowcount
         if fr.conn.execute("SELECT 1 FROM sqlite_master WHERE name='explorer_candidates'").fetchone():
             fr.conn.execute("UPDATE explorer_candidates SET status='candidate', status_reason=?, status_at=? WHERE status='rejected' "

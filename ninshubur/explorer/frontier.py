@@ -18,6 +18,7 @@ connect-time refusals) count toward the tripwire (``tripwire.py``).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections.abc import Callable, Collection
@@ -63,6 +64,10 @@ FRONTIER_COLUMNS = {"order_id": "TEXT"}
 SSRF_CODES = frozenset({"url_ip_literal", "url_port", "url_numeric_host", "url_userinfo", "url_single_label",
                         "url_scheme", "private_address", "address_refused"})
 RECENT_WINDOW = 10
+# A queued URL whose server was busy (429 or 5xx) says so in ``outcome``: ``busy http_429 try 1 after <epoch>``.
+NOT_WAITING = ("(f.outcome IS NULL OR f.outcome NOT LIKE 'busy %' "
+               "OR CAST(substr(f.outcome, instr(f.outcome, ' after ') + 7) AS INTEGER) <= ?)")
+_TRY = re.compile(r"busy \S+ try (\d+) ")
 
 
 @dataclass(frozen=True)
@@ -287,10 +292,10 @@ class Frontier:
                      ROW_NUMBER() OVER (PARTITION BY f.site ORDER BY f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
                 LEFT JOIN good g ON g.site = f.site
-              WHERE f.status='queued' AND s.status='open' {left_out}
+              WHERE f.status='queued' AND s.status='open' AND {NOT_WAITING} {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
             WHERE k = 1 ORDER BY turn, good_pages DESC, added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
-                    (RECENT_WINDOW, *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
+                    (RECENT_WINDOW, self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
 
     def queued_orders(self) -> set[str]:
         """The ids of the orders that have URLs queued."""
@@ -302,8 +307,13 @@ class Frontier:
         r = one(self.conn, "SELECT depth FROM explorer_frontier WHERE url=?", (url,))
         return int(r["depth"]) if r else 0
 
+    def read_for(self, url: str) -> dict:
+        """The order and the candidate ``url`` is read for, as ``offer`` takes them (empty for a URL the frontier doesn't hold)."""
+        return one(self.conn, "SELECT order_id, candidate_id FROM explorer_frontier WHERE url=?", (url,)) or {}
+
     def record(self, url: str, *, status: int | None, body: bytes = b"", outcome: str = "",
-               useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None) -> str | None:
+               useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None,
+               retry_after: float = 0.0) -> str | None:
         """Note what a fetch of ``url`` brought back. Returns the reason the site was stopped, if it was.
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
@@ -315,7 +325,7 @@ class Frontier:
         The near-duplicate window holds only pages that yielded nothing: a useful page leaves it as it was. The rule
         is for sites that spend pages on near-identical pages with nothing in them (a generated maze, a tarpit); a
         page that yields is already bounded by ``pages_per_shape``, ``max_hops`` and ``pages_per_site_day``."""
-        f = one(self.conn, "SELECT site FROM explorer_frontier WHERE url=?", (url,))
+        f = one(self.conn, "SELECT site, outcome FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
         site, now = f["site"], self.now()
@@ -335,9 +345,15 @@ class Frontier:
         since = 0 if (useful if new is None else new) else s["since_useful"] + 1
         if not stop and since >= self.limits.no_yield_pages:
             stop = f"no_yield: nothing new in {since} pages"
+        state, said = "fetched" if status == 200 else "failed", (outcome or str(status))[:120]
+        if status is not None and (status == 429 or 500 <= status < 600):  # busy: asked again on a later day, not dropped
+            seen = _TRY.match(f["outcome"] or "")
+            tries = int(seen[1]) + 1 if seen else 1
+            if tries < self.limits.probe_tries:
+                wait = min(retry_after, 3e8)  # a header can name any number; this is years
+                state, said = "queued", f"busy http_{status} try {tries} after {int(max(now - now % 86400 + 86400, now + wait))}"
         with self.conn:
-            self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?",
-                              ("fetched" if status == 200 else "failed", now, (outcome or str(status))[:120], url))
+            self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?", (state, now, said, url))
             self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
                                    pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?,
                                    useful_total=useful_total+?, since_useful=?, recent=?, parked=COALESCE(?, parked),
@@ -396,6 +412,8 @@ class Frontier:
             self.conn.execute("INSERT OR IGNORE INTO explorer_sites(site, first_seen) VALUES (?,?)", (site, self.now()))
             self.conn.execute("UPDATE explorer_sites SET status='stopped', status_reason=?, status_at=? WHERE site=?",
                               (reason[:200], self.now(), site))
-            self.conn.execute("UPDATE explorer_frontier SET status='dropped', outcome=? WHERE site=? AND status='queued'",
-                              (f"site stopped: {reason}"[:120], site))
+            self.conn.execute("""UPDATE explorer_frontier SET status='dropped',
+                                   outcome=CASE WHEN outcome LIKE 'busy %' THEN ? || ' | ' || outcome ELSE ? END
+                                 WHERE site=? AND status='queued'""",
+                              (f"site stopped: {reason}"[:70], f"site stopped: {reason}"[:120], site))
         self.log.write({"event": "site_stopped", "site": site, "reason": reason[:200]})

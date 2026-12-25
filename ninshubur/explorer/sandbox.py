@@ -342,6 +342,10 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False, recipe: b
         want |= {"mapped", "mapped_notes"}
     if mapped and recipe:
         want |= {"recipe"}
+    if isinstance(o, dict) and "left_out" in o:  # only a page that lists more records than one page may give
+        if type(o["left_out"]) is not int or not 0 < o["left_out"] <= 10_000_000:
+            raise SandboxError("parser_output_invalid", "left_out is not a count")
+        want |= {"left_out"}
     if not isinstance(o, dict) or set(o) != want or o["v"] != 1:
         raise SandboxError("parser_output_invalid", "unexpected keys or version")
     for k, cap in TEXT_CAPS.items():
@@ -398,6 +402,7 @@ class Page:
     notes: list[str] = field(default_factory=list)
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
     recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
+    left_out: int = 0  # records the page lists past the most one page may give (not read)
 
 
 def record_url(url: str) -> str:
@@ -486,5 +491,6 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
                 limited=o["limited"],
                 useful=useful, texts_scanned=len(texts), mapped=mapped,
+                left_out=o.get("left_out", 0),
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
                 recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)

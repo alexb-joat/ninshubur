@@ -87,6 +87,12 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A `robots.txt` saved in UTF-16 or UTF-32 is obeyed; before, it was read as having no rules.
 - A page is no longer asked "not modified since" with the date of another page that stood in its place (event sites), so it is read instead of counted unchanged.
 - A feed in Latin-1 that says so is read. A feed over 1 MB, in UTF-16 or with other bytes that are not UTF-8 is left out alone and named by `run`, `sources review` and `health` (`feed_unread`, by host and a short mark only); before, its whole source was quarantined, and a source already quarantined stays so until `ninshubur sources review NAME --clear`.
+- A search term with accented letters is asked with the plain ones on GitHub and Mastodon (`Zürich` as `zurich`); before, the letters were cut out.
+- A search term whose request fails no longer goes first on every run and keeps the others from being asked.
+- A job board that never answers its probe no longer takes a `--max-probes` place on every run; boards never tried go first, then those tried longest ago.
+- A page whose structured data lists more than 50 records still gives 50, and the run's line and the explorer's log now say how many were left out.
+- A page of an order that redirects to another host is now read for that order; before, it was read as a plain page and the order got nothing. Targets already queued stay plain.
+- The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed.
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.
