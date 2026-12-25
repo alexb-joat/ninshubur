@@ -149,3 +149,17 @@ def test_a_date_the_page_does_not_speak_against_stays(body):
 def test_of_two_things_a_label_speaks_against_neither():
     recs = read("<p>Starts: 7 May 2027</p>", lamp(startDate="2026-05-08"), {"name": "Tin lamp", "startDate": "2026-05-08"})
     assert [r.get("starts") for r in recs] == ["2026-05-08", "2026-05-08"]
+
+
+@pytest.mark.parametrize("body", [
+    "<table><tr><td>Town</td><td>Lipa</td></tr><tr><td>Size</td><td>450 m²</td></tr><tr><td>Price</td><td>0 €</td></tr></table>",
+    '<div class="card"><h3>Brass lamp</h3><div class="price">Price 0 €</div></div>',
+    "<p><span>Admission</span> <span>free</span></p>",
+])
+def test_a_price_label_without_a_colon_says_it_too(body):
+    assert price_of(body, "0") is not None
+
+
+@pytest.mark.parametrize("body", ["<p>Delivery 0 €</p>", "<p>Free lamp</p>", "<p>Get yours, 0 €</p>", "<p><s>Price 0 €</s></p><p>Ask us</p>"])
+def test_a_line_that_is_no_price_label_says_nothing(body):
+    assert price_of(body, "0") is None

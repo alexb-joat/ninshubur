@@ -58,6 +58,7 @@ from .shown import (
     one_thing,
     refused,
     speaks_of,
+    text_of,
     words,
 )
 from .shown import (
@@ -860,17 +861,32 @@ _ZERO = r"(?:[$€£¥₹]|eur|gbp|usd|chf|pln)?\s?0(?:[.,](?:00?|-|–))?\s?(?:
 _SAYS_NOTHING_TO_PAY = re.compile(rf"(?:{_FREE}|{_ZERO})\s*(?:$|[.!,;(]|[-–—]\s)")
 
 
-def _says_free(doc: Doc, field: str, named: Named) -> bool:
-    """Whether a label for this price, or for admission, says there is nothing to pay: ``Admission: free``, ``Price: £0``. The word "free"
-    anywhere else on the page says nothing about the price."""
+_LABEL_AND_NOTHING_TO_PAY = re.compile(rf"(?P<label>[^0-9:$€£¥₹]{{1,40}}?):?\s+(?:{_FREE}|{_ZERO})[.!]?")
+
+
+def _says_free(doc: Doc, field: str, asked: list[str], named: Named) -> bool:
+    """Whether a label for this price, or for admission, says there is nothing to pay: ``Admission: free``, ``Price | £0`` in a row of two
+    cells, a line ``Price 0 €``. The word "free" anywhere else on the page says nothing about the price."""
     own = set(words(field.replace("_", " ")))
-    pairs = _pairs(list(_seen(doc.root, [VISITS], loose=True)), [VISITS], [field], named)
-    for label, value, _ in pairs:
+
+    def ours(label: str) -> bool:
         said = set(words(label))
-        ours = words(label) in named.get(field, ()) or (said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
-                                                         and own - _PRICE_WORDS <= said)   # "Admission" is not the delivery fee
-        if ours and _SAYS_NOTHING_TO_PAY.match(value.casefold()):
+        return words(label) in named.get(field, ()) or bool(said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
+                                                            and own - _PRICE_WORDS <= said)   # "Admission" is not the delivery fee
+
+    nodes = list(_seen(doc.root, [VISITS], loose=True))
+    budget = [VISITS]
+    for label, value, _ in _pairs(nodes, budget, asked, named):
+        if ours(label) and _SAYS_NOTHING_TO_PAY.match(value.casefold()):
             return True
+    for n in nodes:
+        if n.tag == "tr" and len(cells := [c for c in n.children if c.tag in ("td", "th")]) == 2:
+            if ours(text_of(cells[0], budget).rstrip(" :")) and _SAYS_NOTHING_TO_PAY.match(text_of(cells[1], budget).casefold()):
+                return True
+        elif not any(c.tag in ("div", "p", "ul", "ol", "li", "table", "tr") for c in n.children):
+            line = _LABEL_AND_NOTHING_TO_PAY.fullmatch(text_of(n, budget).casefold())
+            if line and ours(line["label"]):
+                return True
     return False
 
 
@@ -886,17 +902,17 @@ def _another_year(value: str, said: str) -> bool:
     return bool(years and told) and not any(min(years) <= y <= max(years) for y in told)
 
 
-def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
-                     from_data: list[set[str]], labelled: dict[str, str]) -> None:
+def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
+                     from_data: list[set[str]], own: bool) -> None:
     """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
     a price the page shows only struck through, and a price of 0 no label of the page's own says,
     and, on a page about one thing, a date of another year than the one its label shows
-    (``labelled``, by field). A page with no visible text raises no doubt."""
+    (``own``). A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
-    if labelled:   # one record, the page's own
+    if own and (dates := [n for n in _dates(how) if n in from_data[0] and isinstance(recs[0].get(n), str)]):
         [rec] = recs
-        for n, said in labelled.items():
-            if n in from_data[0] and isinstance(rec.get(n), str) and _another_year(rec[n], said):
+        for n, said in beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)})).items():
+            if _another_year(rec[n], said):
                 del rec[n]
     if not any(n in had for had in from_data for n in prices):
         return
@@ -913,7 +929,7 @@ def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]
         if amount != {0}:
             return False
         if field not in free:
-            free[field] = _says_free(doc, field, named)
+            free[field] = _says_free(doc, field, sorted({*fields, *_labelled(how, fields)}), named)
         return not free[field]
 
     for rec, had in zip(recs, from_data, strict=True):
@@ -1005,22 +1021,22 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
                 rec.update({n: page for n in addresses if n not in rec})
     recs = [rec for rec, _, _ in out]
     from_data = [set(rec) for rec in recs]   # what the page's text fills below is not doubted
+    own = False   # one record, and the page's own: only then does a label on the page speak of it
     if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
-        dates = [n for n in _dates(how) if isinstance(rec.get(n), str)]
-        if (labelled or dates) and _is_the_pages(rec, called, addresses, heading, base):
+        own = _is_the_pages(rec, called, addresses, heading, base)
+        if labelled and own:
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
-            shows = beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people)) if dates else {}
-            _without_doubted(doc, base, how, fields, money, recs, from_data, shows)
+            _without_doubted(doc, how, fields, money, recs, from_data, own)
             return recs
     if recs and called and how.get("recipes") != "on":
         _filled_from_rows(doc, base, how, fields, recs, people)
-    _without_doubted(doc, base, how, fields, money, recs, from_data, {})
+    _without_doubted(doc, how, fields, money, recs, from_data, own)
     return recs
 
 
