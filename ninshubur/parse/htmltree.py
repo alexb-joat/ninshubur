@@ -11,7 +11,7 @@ when a cap trips, parsing stops and ``Doc.limited`` is set so the caller can fla
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
@@ -43,6 +43,7 @@ class Node:
     children: list[Node] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     text_at: list[int] = field(default_factory=list)  # for each text, how many children came before it on the page
+    text_len: int = 0  # characters in ``texts``, counted by the parser as it adds them
 
     @property
     def classes(self) -> tuple[str, ...]:
@@ -55,10 +56,12 @@ class Node:
     def own_text(self) -> str:
         return _WS.sub(" ", " ".join(self.texts)).strip()
 
-    def text(self, max_len: int = 500) -> str:
+    def text(self, max_len: int = 500, below: Callable[[Node], Iterable[Node]] | None = None) -> str:
+        """``below`` names the children to read instead of all of them; leaving out only those without any text in or under
+        them gives the same result."""
         parts: list[str] = []
         total = 0
-        for n in iter_nodes(self):
+        for n in iter_nodes(self, below):
             for t in n.texts:
                 if not t.strip():
                     continue
@@ -114,12 +117,12 @@ def in_page_order(node: Node) -> list[Node | str]:
     return out
 
 
-def iter_nodes(root: Node) -> Iterator[Node]:
+def iter_nodes(root: Node, below: Callable[[Node], Iterable[Node]] | None = None) -> Iterator[Node]:
     stack = [root]
     while stack:
         n = stack.pop()
         yield n
-        stack.extend(reversed(n.children))
+        stack.extend(reversed(n.children if below is None else below(n)))
 
 
 @dataclass
@@ -136,7 +139,14 @@ class Doc:
         return self.root.find_all(tag, pred)
 
     def links(self) -> list[tuple[str, str, Node]]:
-        return [(n.attrs["href"], n.text(200), n) for n in self.root.find_all("a") if n.attrs.get("href")]
+        # Links can stand inside one another, and each reads what is under it: elements with no text are looked for once.
+        texty: dict[int, list[Node]] = {}  # id of each node with text in or under it -> its children of that kind
+        for n in reversed(list(iter_nodes(self.root))):
+            kids = [c for c in n.children if id(c) in texty]
+            if n.texts or kids:
+                texty[id(n)] = kids
+        return [(n.attrs["href"], n.text(200, lambda x: texty.get(id(x), ())), n)
+                for n in self.root.find_all("a") if n.attrs.get("href")]
 
     def text(self, max_len: int = 20000) -> str:
         return self.root.text(max_len)
@@ -251,8 +261,9 @@ class _Parser(HTMLParser):
         if self.drop_depth or not data or not data.strip():
             return
         node = self.stack[-1]
-        if sum(len(t) for t in node.texts) < MAX_TEXT:
+        if node.text_len < MAX_TEXT:
             node.texts.append(data[:MAX_TEXT])
+            node.text_len += len(node.texts[-1])
             node.text_at.append(len(node.children))
 
     def handle_comment(self, data):

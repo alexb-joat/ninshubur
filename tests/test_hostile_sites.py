@@ -12,6 +12,7 @@ import pytest
 from ninshubur import detectors
 from ninshubur.export import _cell
 from ninshubur.fetch import FetchPlan
+from ninshubur.parse.htmltree import parse_html
 
 from test_fetch import HOST, SPEC, SRC, make, run
 
@@ -104,3 +105,20 @@ def test_the_shell_command_check_reads_a_long_run_of_blanks_quickly(head):
     start = time.perf_counter()
     detectors._SHELL.search(text)
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize("piece", ["x<br>", "x<!---->", "x</i>"])
+def test_very_many_pieces_of_text_are_parsed_quickly(piece):
+    page = piece * (400_000 // len(piece))
+    start = time.perf_counter()
+    doc = parse_html(page)
+    assert time.perf_counter() - start < 4.0
+    assert len(doc.text()) > 0
+
+
+def test_nested_links_over_many_empty_elements_are_listed_quickly():
+    doc = parse_html("<a href=/a>" * 190 + "<b></b>" * 60_000 + "<i>tail</i>")
+    start = time.perf_counter()
+    links = doc.links()
+    assert time.perf_counter() - start < 1.5
+    assert len(links) == 190 and {(href, text) for href, text, _ in links} == {("/a", "tail")}
