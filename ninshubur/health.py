@@ -268,26 +268,40 @@ def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) 
         clock = control.awake_clock(now)
         if clock is None or not clock[0] or not beat["boot_id"] or clock[0] == beat["boot_id"]:
             return None
+    if beat["awake_s"] is None:  # an older version's: it may have been ended with Ctrl-C, which left no mark then
+        return None
     silent = _awake_since(beat, now, excused)
     if silent <= max(STOPPED_AWAKE_S, 3 * (beat["tick_s"] or 0.0)):
         return None
-    from .live import _answers, socket_path, supported
-    there = supported() and _answers(socket_path(home))
+    there = _daemon_there(home, beat, now)
     span = f"{silent / 3600:.0f} hours" if silent >= 2 * 3600 else f"{silent / 60:.0f} minutes"
     text = (f"The daemon hangs: its process is there, but gave no sign for {span} with this computer awake; end it, and " if there else
+            f"The daemon has stopped or hangs: it gave no sign for {span} with this computer awake; " if there is None else
             f"The daemon has stopped: it gave no sign for {span} with this computer awake; ")
+    last = beat["tried"] or beat["at"]
     # a last sign dated later than now was written under a wrong clock
     return Reason("daemon_stopped", f"{text}`{_start_command(home)}` starts it again. If you do without it, `ninshubur health --no-daemon` ends "
-                                    "this message.", beat["at"] if beat["at"] <= now else now - silent, "degraded")
+                                    "this message.", last if last <= now else now - silent, "degraded")
+
+
+def _daemon_there(home: Path, beat: dict, now: float) -> bool | None:
+    """Whether a daemon's process still exists: one answers on the socket (the first of two owns it), or the last one that gave a sign is
+    there. None where the system doesn't tell."""
+    from .live import _answers, socket_path, supported
+    if supported() and _answers(socket_path(home)):
+        return True
+    clock = control.awake_clock(now)
+    if beat["pid"] is None or clock and clock[0] and beat["boot_id"] and clock[0] != beat["boot_id"]:
+        return False  # process numbers begin anew with each start of the machine
+    return control.daemon_process(beat["pid"])
 
 
 def _awake_since(beat: dict, now: float, excused: list[tuple[float, float]]) -> float:
     """The seconds the machine was awake since the daemon's last sign, or at least that many. The heartbeats alone can't tell
     a suspend the daemon has not reported yet, so the machine's own count is asked (``control.awake_clock``)."""
     clock = control.awake_clock(now)
-    if clock is None or beat["awake_s"] is None:  # another time than now, or a daemon of an older version
-        silent = heartbeat.awake_s(excused, beat["at"], now)
-        return silent if clock is None else min(silent, clock[1])
+    if clock is None:  # asked about another time than now
+        return heartbeat.awake_s(excused, beat["at"], now)
     boot, awake = clock
     same = beat["boot_id"] == boot if boot and beat["boot_id"] else awake >= beat["awake_s"]
     return awake - beat["awake_s"] if same else awake

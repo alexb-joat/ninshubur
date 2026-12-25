@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -47,6 +48,11 @@ class Machine:
 @pytest.fixture
 def pc(monkeypatch):
     return Machine(monkeypatch)
+
+
+def ended_by_signal(home):
+    """What SIGTERM leaves: the signal's own handler wrote to the file the daemon had opened for it."""
+    control.stop_mark(home, os.getpid()).write_text("Current thread\n", encoding="utf-8")
 
 
 def said(home, now):
@@ -144,14 +150,16 @@ def test_ending_one_daemon_leaves_the_word_of_another(home, pc):
     assert control.read_heartbeat(home)["ended"] is None
 
 
-def test_a_heartbeat_of_an_older_version_is_judged_by_the_beats(home, monkeypatch):
-    monkeypatch.setattr(control, "awake_clock", lambda now: None)
-    control.write_heartbeat(home, 30.0, now=NOW)
-    assert "awake_s" not in json.loads(control.heartbeat_path(home).read_text(encoding="utf-8"))
-    assert said(home, NOW + 1200) == []
-    assert len(said(home, NOW + H)) == 1
-    monkeypatch.setattr(control, "awake_clock", lambda now: ("boot-2", 300.0))  # started five minutes ago
-    assert said(home, NOW + H) == []
+def test_a_heartbeat_of_an_older_version_says_nothing_until_the_daemon_starts_again(home, pc):
+    """It may have been ended with Ctrl-C, which left no mark then."""
+    path = control.heartbeat_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"at": NOW - 40 * 24 * H, "tick_s": 30.0, "pid": 1}), encoding="utf-8")
+    pc.runs(48 * H)
+    assert said(home, pc.now) == []
+    control.daemon_starts(home, now=pc.now)  # the update's first start, which fails
+    pc.runs(H)
+    assert len(said(home, pc.now)) == 1
 
 
 def test_a_full_disk_and_a_stop_file_keep_it_quiet(home, pc, monkeypatch):
@@ -220,7 +228,7 @@ def test_the_real_clock_and_the_real_daemon_leave_what_the_rule_reads(home):
 # -- stopped on purpose ------------------------------------------------------------------------------------------------
 def test_a_stop_on_purpose_is_quiet_until_the_computer_starts_again(home, pc):
     pc.tick(home)
-    control.end_heartbeat(home, "signal")
+    ended_by_signal(home)
     pc.runs(48 * H)
     assert said(home, pc.now) == []
     pc.restarts(off=H)
@@ -228,6 +236,7 @@ def test_a_stop_on_purpose_is_quiet_until_the_computer_starts_again(home, pc):
     assert said(home, pc.now) == []  # the service may still be on its way
     pc.runs(60)
     assert [r.since for r in said(home, pc.now)] == [NOW]
+    control.daemon_starts(home)
     pc.tick(home)  # and back
     assert said(home, pc.now) == []
 
@@ -235,7 +244,7 @@ def test_a_stop_on_purpose_is_quiet_until_the_computer_starts_again(home, pc):
 def test_a_stop_on_purpose_stays_quiet_where_two_starts_look_the_same(home, pc):
     pc.boot = ""
     pc.tick(home)
-    control.end_heartbeat(home, "signal")
+    ended_by_signal(home)
     pc.now, pc.awake = pc.now + 48 * H, 2 * H
     assert said(home, pc.now) == []
 
@@ -243,7 +252,8 @@ def test_a_stop_on_purpose_stays_quiet_where_two_starts_look_the_same(home, pc):
 def test_a_new_daemon_takes_the_mark_away(home, pc):
     """`systemctl restart`, or the unit's own Restart=: the old daemon was stopped by a signal, the new one beats, then dies."""
     pc.tick(home)
-    control.end_heartbeat(home, "signal")
+    ended_by_signal(home)
+    control.daemon_starts(home)
     pc.tick(home)
     assert control.read_heartbeat(home)["ended"] is None
     pc.runs(H)
@@ -290,3 +300,115 @@ def test_the_real_daemon_leaves_the_mark_of_its_signal(home, name, mark):
         proc.wait()
     assert code == (0 if name == "SIGINT" else -sig)  # systemd sees the same end as before
     assert control.read_heartbeat(home)["ended"] == mark
+
+
+# -- a start that fails, a stop that is quick, two daemons, the demo ---------------------------------------------------
+@pytest.mark.parametrize("ended", ["person", "signal"])
+def test_a_start_takes_the_mark_away_before_the_config_is_read(home, pc, ended, capsys):
+    """`systemctl restart` after a config edit that doesn't load: SIGTERM marked the old daemon, and the new one never beats."""
+    pc.tick(home)
+    if ended == "signal":
+        ended_by_signal(home)
+    else:
+        control.end_heartbeat(home)
+    pc.runs(48 * H)
+    (home / "config.yaml").write_text("sources: [", encoding="utf-8")
+    monotonic_now = pc.now
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(control.time, "time", lambda: monotonic_now)
+        assert main(["run", "--daemon"]) == 3
+    assert "refusing to run" in capsys.readouterr().err
+    assert said(home, pc.now) == []  # the 30 minutes count from the start
+    pc.runs(H)
+    with pytest.MonkeyPatch.context() as m:  # systemd tries again and again; that is no sign of life
+        m.setattr(control.time, "time", lambda: pc.now)
+        assert main(["run", "--daemon"]) == 3
+    assert [r.since for r in said(home, pc.now)] == [monotonic_now]
+
+
+def test_a_single_command_leaves_the_mark(home, pc):
+    pc.tick(home)
+    ended_by_signal(home)
+    (home / "config.yaml").write_text("sources: [", encoding="utf-8")
+    assert main(["run"]) == 3
+    assert control.read_heartbeat(home)["ended"] == "signal"
+
+
+def daemon(home):
+    proc = subprocess.Popen([sys.executable, "-m", "ninshubur", "run", "--daemon"], env={**os.environ, "NINSHUBUR_HOME": str(home)},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end = time.time() + 30
+    while (control.read_heartbeat(home) or {}).get("pid") != proc.pid and time.time() < end:
+        time.sleep(0.02)
+    return proc
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without telling it")
+def test_sigterm_does_not_wait_for_a_locked_database(home):
+    from tests.conftest import write_config
+    write_config(home, {})
+    connect(home).close()
+    code = ("import sqlite3, sys; from pathlib import Path; from ninshubur import control; h = Path(sys.argv[1])\n"
+            "with control.mark_stop_signals(h):\n"
+            "    control.write_heartbeat(h, 30)\n"
+            "    c = sqlite3.connect(h / 'ninshubur.db', timeout=25)\n"
+            "    print('waits', flush=True)\n"
+            "    c.execute('BEGIN IMMEDIATE')")
+    lock = sqlite3.connect(home / "ninshubur.db", isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    with subprocess.Popen([sys.executable, "-c", code, str(home)], stdout=subprocess.PIPE, text=True) as proc:
+        try:
+            assert proc.stdout.readline() == "waits\n"
+            time.sleep(0.5)
+            began = time.monotonic()
+            proc.send_signal(signal.SIGTERM)
+            assert proc.wait(timeout=30) == -signal.SIGTERM
+            assert time.monotonic() - began < 5
+        finally:
+            proc.kill()
+            lock.close()
+    beat = control.read_heartbeat(home)
+    assert (beat["pid"], beat["ended"]) == (proc.pid, "signal")
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux names a process's command")
+def test_a_frozen_daemon_is_not_called_stopped_when_another_owned_the_socket(home):
+    from tests.conftest import write_config
+    write_config(home, {})
+    first = daemon(home)
+    second = daemon(home)
+    try:
+        first.kill()
+        first.wait()
+        second.send_signal(signal.SIGSTOP)
+        path = control.heartbeat_path(home)
+        beat = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**beat, "at": beat["at"] - H, "awake_s": beat["awake_s"] - H}), encoding="utf-8")
+        assert "hangs" in said(home, time.time())[0].text
+    finally:
+        second.kill()
+        second.wait()
+        first.wait()
+    assert "has stopped" in said(home, time.time())[0].text
+
+
+def test_where_a_process_cannot_be_named_the_sentence_leaves_it_open(home, pc, monkeypatch):
+    pc.tick(home)
+    pc.runs(H)
+    monkeypatch.setattr(health, "_daemon_there", lambda home, beat, now: None)
+    assert "has stopped or hangs" in said(home, pc.now)[0].text
+
+
+def test_the_demos_daemon_is_not_missed(home, pc):
+    from tests.conftest import Env, write_config
+    write_config(home, {})
+    env = Env(home, {})
+    env.scheduler.now, env.scheduler.ended = (lambda: pc.now), "person"  # as ``demo.Daemon`` sets it
+
+    async def one_tick():
+        stop = asyncio.Event()
+        asyncio.get_running_loop().call_later(0.2, stop.set)
+        await env.scheduler._daemon(stop=stop, tick_s=30.0)
+    asyncio.run(asyncio.wait_for(one_tick(), 20))
+    pc.runs(48 * H)
+    assert control.read_heartbeat(home)["pid"] == os.getpid() and said(home, pc.now) == []

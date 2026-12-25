@@ -7,9 +7,7 @@ import argparse
 import asyncio
 import dataclasses
 import json
-import os
 import random
-import signal
 import sqlite3
 import sys
 import time
@@ -67,8 +65,10 @@ REPO_FILES = "https://github.com/alexb-joat/ninshubur/blob/main"  # the example 
 class App:
     """Everything a command needs, built once. Fails closed on policy, config or schema errors."""
 
-    def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False):
+    def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False, starts_daemon: bool = False):
         load_dotenv()
+        if starts_daemon:  # first, so that a start one of the next lines refuses is not taken for a stop on purpose
+            control.daemon_starts(data_home())
         self.home = ensure_home(data_home())
         self.policy = Policy.load(self.home)
         self.cfg = load_config(self.home, policy=self.policy, quiet_overlay=quiet_overlay)
@@ -392,17 +392,6 @@ def prepare_daemon(app: App) -> None:
     app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
 
 
-def _mark_stop_signals(home: Path) -> dict:
-    """SIGTERM (``systemctl stop``) and SIGHUP (a closed terminal) still end the daemon at once and with the same status, and first
-    mark its heartbeat as ended on purpose. An ignored signal (``nohup``) stays ignored. Returns the handlers that were there."""
-    def end(sig, _frame):
-        control.end_heartbeat(home, "signal")
-        signal.signal(sig, signal.SIG_DFL)
-        os.kill(os.getpid(), sig)
-    found = [s for name in ("SIGTERM", "SIGHUP") if (s := getattr(signal, name, None)) is not None and signal.getsignal(s) == signal.SIG_DFL]
-    return {s: signal.signal(s, end) for s in found}
-
-
 def cmd_run(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
@@ -412,14 +401,11 @@ def cmd_run(args, app: App) -> int:
     if args.daemon:
         prepare_daemon(app)
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
-        before = _mark_stop_signals(app.home)
         try:
-            asyncio.run(app.scheduler.daemon())
+            with control.mark_stop_signals(app.home):
+                asyncio.run(app.scheduler.daemon())
         except KeyboardInterrupt:
             control.end_heartbeat(app.home)
-        finally:
-            for sig, handler in before.items():
-                signal.signal(sig, handler)
         return 0
     try:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
@@ -1797,7 +1783,8 @@ def _main(argv: list[str] | None) -> int:
     if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken
         return int(args.fn(args, None) or 0)
     try:
-        app = App(verbose=args.verbose, quiet_overlay=getattr(args, "quiet_overlay", False))
+        app = App(verbose=args.verbose, quiet_overlay=getattr(args, "quiet_overlay", False),
+                  starts_daemon=getattr(args, "daemon", False) is True)
         if getattr(args, "main_db", True) and getattr(args, "what", None) != "run-report":  # opened up front, so a schema error refuses before any work
             _ = app.conn
     except (PolicyError, ConfigError, ProfileError, SchemaError) as e:

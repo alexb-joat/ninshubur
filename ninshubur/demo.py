@@ -357,6 +357,7 @@ class Daemon:
             app = App(quiet_overlay=True)
             use_replay(app, *slow_replay(self.work / "fixtures-look"), pace=True)
             prepare_daemon(app)
+            app.scheduler.ended = "person"  # a kept demo folder has no daemon to miss
             app.scheduler.watch_clock = False  # invented data: a demo folder kept for a week need not wait
 
             async def main() -> None:

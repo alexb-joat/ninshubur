@@ -518,6 +518,7 @@ class Scheduler:
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
         self.machine = clockwatch.machine
+        self.ended: str | None = None  # "person": nobody misses this daemon when it is gone (the demo's)
         self.watch_clock = True  # the demo's daemon turns it off: its data is invented
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
@@ -1215,7 +1216,7 @@ class Scheduler:
                                why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
                                boot=heartbeat.boot_time(self.now()))
                 if moved:
-                    control.write_heartbeat(self.home, tick, now=self.now())  # a long crawl is a daemon that is there; a hung one is not
+                    control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # a long crawl is a daemon that is there; a hung one is not
                     sdnotify.notify("WATCHDOG=1")
         finally:
             if not crawl.done():
@@ -1240,7 +1241,7 @@ class Scheduler:
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
             steps = heartbeat.StepClock()  # the beat names the tick's slowest step, so a long gap between beats has a cause
-            control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
+            control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # the page tells "running" from "not running" by this
             try:
                 self.look_at_clock(tick)
                 self.reload_sources()

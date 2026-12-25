@@ -13,7 +13,7 @@ usage="usage: $0 [--remove]   (no argument installs and starts the daemon)"
 case "${1:-}" in
   --remove)
     launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
-    rm -f "$PLIST" "$HOME_DIR/logs/daemon.json"  # without its last sign `ninshubur health` does not miss the daemon
+    rm -f "$PLIST" "$HOME_DIR/logs/daemon.json" "$HOME_DIR"/logs/daemon.*.stop  # without its last sign `ninshubur health` does not miss the daemon
     echo "removed $PLIST"
     exit 0 ;;
   -h | --help) echo "$usage"; exit 0 ;;
