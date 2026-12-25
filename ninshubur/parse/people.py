@@ -131,8 +131,9 @@ def _ld_orgs(data, out: list[dict]) -> None:
                     out.append({"name": name, "domain": domain, "role": role, "layer": "jsonld"})
 
 
-# A card's label over the name ("Keynote Speaker") is shaped like a name
-_LABEL = re.compile(r"\b(?:keynote|speakers?|sessions?|workshop|moderator|panell?ist|featured)\b", re.I)
+# A card's label over the name ("Keynote Speaker") is shaped like a name; a label is made of these words only
+_LABEL = re.compile(r"(?:(?:keynote|featured|invited|guest|opening|closing|plenary|workshop|panel|speakers?|sessions?|talk|"
+                    r"moderator|panell?ist)\b\W*){2,}", re.I)
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5"})
 HEADING_CHARS = 80  # how much of a heading is read for the word that names a section
 
@@ -144,8 +145,9 @@ def _role_in(text: str) -> str | None:
 
 def _section_roles(root: Node) -> dict[int, str | None]:
     """For every node, keyed by ``id``: the role implied by the nearest class, anchor name or first heading at or above
-    it, if one names a sponsor-like section. A ``nav`` or ``footer`` takes none from above: its links are not the page's sponsors. Two passes over the page, whatever its nesting: reading a heading again for
-    every card group and every ancestor took minutes on a small nested page."""
+    it, if one names a sponsor-like section. A ``nav`` or ``footer`` takes none from above: its links are not the page's
+    sponsors. Two passes over the page, whatever its nesting: reading a heading again for every card group and every ancestor
+    took minutes on a small nested page."""
     nodes = list(iter_nodes(root))  # a node, then its descendants in page order
     start: dict[int, str] = {}      # the first HEADING_CHARS characters of a node's text
     heading: dict[int, str | None] = {}  # what the first heading in a node's subtree names; no key where there is none
@@ -200,7 +202,7 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
             lines = card.lines(max_lines=6)
             if not lines:
                 continue
-            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln) and not _LABEL.search(ln)), None)
+            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln) and not _LABEL.fullmatch(ln)), None)
             if name_i is None:
                 continue
             handle = None
