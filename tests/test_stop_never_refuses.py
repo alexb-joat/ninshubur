@@ -114,3 +114,33 @@ def test_stop_says_when_the_named_folder_cannot_be_written(places, capsys):
     assert main(["stop"]) == 3
     out = capsys.readouterr()
     assert "stopped:" not in out.out and "NOT stopped" in out.err and str(here / "afile") in out.err
+
+
+def test_stop_and_resume_name_the_folder_they_acted_on(places, tmp_path, capsys):
+    here, default = places
+    (here / ".env").write_text(f"NINSHUBUR_HOME={tmp_path / 'mine'}\n", encoding="utf-8")
+    (here / ".env").chmod(0o600)
+    for words in (["stop"], ["stop"], ["resume", "--dry-run"], ["resume"], ["resume"]):
+        assert main(words) == 0
+        out = capsys.readouterr().out
+        assert f"data folder: {tmp_path / 'mine'}\n" in out, words
+        assert "was not touched" not in out  # there is no default folder here
+
+
+def test_stop_says_that_the_default_folder_was_not_touched(places, tmp_path, monkeypatch, capsys):
+    _, default = places
+    default.mkdir()
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path / "mine"))
+    assert main(["stop"]) == 0
+    lines = [x for x in capsys.readouterr().out.splitlines() if "was not touched" in x]
+    assert len(lines) == 1 and str(default) in lines[0] and "NINSHUBUR_HOME=" in lines[0] and "ninshubur stop" in lines[0]
+    assert not (default / "STOP").exists()
+
+
+def test_stop_in_the_default_folder_says_nothing_of_another(places, monkeypatch, capsys):
+    _, default = places
+    default.mkdir()
+    monkeypatch.setenv("NINSHUBUR_HOME", str(default) + os.sep)
+    assert main(["stop"]) == 0
+    out = capsys.readouterr().out
+    assert f"data folder: {default}\n" in out and "was not touched" not in out

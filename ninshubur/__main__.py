@@ -38,7 +38,7 @@ from .export import export as export_files
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
 from .fetch import Fetcher, RobotsCache, reviewed_prefix
-from .home import data_home, ensure_home
+from .home import data_home, default_home, ensure_home
 from .ingest import Ingestor
 from .labelsheet import LabelSheetError
 from .labelsheet import meta_path as label_meta_path
@@ -140,6 +140,15 @@ def refused_while_stopped(app: App) -> int | None:
     return 2
 
 
+def _other_default(home: Path) -> Path | None:
+    """The default data folder when it exists and is not ``home``: a service installed without the variable uses it."""
+    try:
+        other = default_home()
+        return other if other.is_dir() and other.resolve() != home.resolve() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def cmd_stop(args, app) -> int:
     """Stop all fetching: the daemon, ``run``, ``lookup`` and the explorer refuse every request until ``resume``."""
     unread = getattr(args, "env_unread", None)
@@ -157,6 +166,10 @@ def cmd_stop(args, app) -> int:
             print(control.stopped_line(home) + " (already stopped; the first note is kept)")
         else:
             print(f"stopped: {note['reason']}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
+        print(f"data folder: {home}")
+        if other := _other_default(home):
+            print(f"The default folder {other} was not touched, and a service may use it; to stop that one too: "
+                  f"{_with_folder('~/.ninshubur', 'stop')}")
         print("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
     except (OSError, RuntimeError, ValueError) as e:  # RuntimeError: a ~name that is no user
         print(f"NOT stopped: the STOP file could not be written in {home}: {getattr(e, 'strerror', None) or e}. Make that folder "
@@ -305,16 +318,16 @@ def cmd_demo(args, app) -> int:
 
 
 def cmd_resume(args, app) -> int:
-    home = data_home()
+    home = data_home().absolute()
     note = control.read_stop(home)
     if note is None:
         print("fetching isn't stopped; nothing to do")
-        return 0
-    if args.dry_run:
+    elif args.dry_run:
         print(control.stopped_line(home).replace("starts it again", "would start it again"))
-        return 0
-    control.resume(home, now=time.time())
-    print(f"resumed; fetching was stopped by {note['by']}: {note['reason']}")
+    else:
+        control.resume(home, now=time.time())
+        print(f"resumed; fetching was stopped by {note['by']}: {note['reason']}")
+    print(f"data folder: {home}")
     return 0
 
 

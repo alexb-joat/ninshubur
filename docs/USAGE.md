@@ -32,6 +32,10 @@ your shell already sets wins. A `NINSHUBUR_HOME` in it names the data folder for
 service: export it before you run an installer, which otherwise sets `~/.ninshubur` for the service. `export NAME=value`
 works too, and a space and `#` start a comment; put a value that holds them in quotes.
 
+`stop` and `resume` end with the data folder they acted on. When that is not `~/.ninshubur` and `~/.ninshubur` exists
+too, `stop` says that it was not touched: a service installed without the variable uses it, so stop it with
+`NINSHUBUR_HOME=~/.ninshubur ninshubur stop`.
+
 A `.env` that can't be read may name another data folder than the one your shell does. Then, if your shell sets no
 `NINSHUBUR_HOME`, `ninshubur stop` still stops the default folder, says that the file could not be read and ends with exit
 code 3; `health`, `uptime`, `score` and the `list` and `show` commands warn and read the default folder; `resume` and
