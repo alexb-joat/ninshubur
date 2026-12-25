@@ -1060,13 +1060,21 @@ as it is two places; under `From` the page says that it is one.
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
   field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
   organisation or a business. A list with a known label for a birth gives no rows.
-- A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them: when more than half of the names are two to
-  four words with a capital each (`Anna Kowalski`, `Jan de Vries`, `Hill, Jane`, `Dr. A. Reed`). Nothing on the page tells such names from a thing's, so a
-  list of things written that way (`Tenor Bell`, `Bench Plane`) is lost too, also with prices. Names with a number, a small-letter word of their own or a
-  word such as `Ltd`, `Plumbing`, `Fund` or `Festival` don't count as people's, nor do those with the word their column is headed with
-  (`Solo Box` under `Box`); nor do names in a column headed `Title` or `Item`. The list still fills empty fields of
-  records the page's structured data has. What can get through: a list where people are half of the names or fewer, first names alone (`Anna`), names
-  in small letters, longer ones, and a list where every such name ends in a place's word (`Jane Hill`, `Mary Church`).
+- A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them. That is so when more than half of the names
+  look like a person's, or exactly half do and one of them has a common given name. Vacant posts and lines between rows don't count.
+  - A name looks like a person's when it has two to four words with a capital each (`Bo Kern`, `Hill, Jane`, `A.Reed`), or a common given name and
+    a surname, also in small letters or longer. Titles, degrees, years, numbers and a role or a trade beside the name (`Tom Reed, plumber`) change nothing.
+  - Lists of things written the same way (`Tenor Bell`, `Bench Plane`) are lost too, also with prices.
+  - A name in Chinese, Japanese, Korean, Arabic, Hindi, Greek or any other script but Latin and Cyrillic can't be judged and counts as a person's.
+    So a list whose names stand in such a script gives no rows, a list of things included.
+  - Names with a number or a small-letter word of their own don't count as people's, nor do those with a word such as `Ltd`, `Plumbing`, `Fund` or
+    `Campsite`, with the word their column is headed with (`Solo Box` under `Box`), or with a job's code (`Senior Welder (m/f/d)`).
+  - In a column headed `Title` or `Item`, only names with a common given name count.
+  - The list still fills empty fields of records the page's structured data has. Other lists on the same page are still read.
+  - What still gets through, with the people's own names: a list where people are fewer than half, or exactly half and none has a common given
+    name; sole traders with a trade's word (`Tom Reed Plumbing`), as the words come from a fixed list; and first names alone (`Anna`). When the
+    given names are not on the short list of common ones, also a list where every name begins or ends with a place's word (`Lane Smith`,
+    `Zorka Hill`), and names in small letters, of more than four words, or under `Title` or `Item`.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
