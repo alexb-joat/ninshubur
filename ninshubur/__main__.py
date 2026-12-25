@@ -32,8 +32,8 @@ from .config import ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, db_path, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
+from .export import STATUS_ORDER, calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
-from .export import parse_since, prospects_for_event, weekly_digests
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
 from .fetch import Fetcher, RobotsCache, reviewed_prefix
@@ -125,7 +125,7 @@ class App:
         return datetime.fromtimestamp(ts, self.tz).strftime("%Y-%m-%d %H:%M")
 
     def day(self, ts: float | None) -> str:
-        return "-" if not ts else datetime.fromtimestamp(ts, self.tz).strftime("%Y-%m-%d")
+        return stored_day(ts, self.tz)
 
 
 # --- commands --------------------------------------------------------------------------------
@@ -410,8 +410,11 @@ def prepare_daemon(app: App) -> None:
             HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
         for sink in app.sinks:
             sink.write_all()
-        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
+        kept: list[Path] = []
+        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz, kept=kept):
             print(f"weekly digest written: {path}")
+        for path in kept:
+            print(f"  the changed file that was there is kept as {path}")
     app.scheduler.after_tick = after_tick
     if app.cfg.get("relevance", "embeddings", "enabled", default=False):
         app.scheduler.before_suggest = lambda: embed_new_items(app)
@@ -491,8 +494,8 @@ def _print_suggestion(app: App, s: dict, full: bool = False) -> None:
           f"  profile {s.get('profile') or '-'}")
     win = ""
     if s.get("best_window_start"):
-        win = f" (best: {app.day(s['best_window_start'])} to {app.day(s['best_window_end'])}, {app.tz.key})"
-    print(f"    due {app.day(s.get('deadline'))}{win}  expires {app.day(s['expires_at'])}")
+        win = f" (best: {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})"
+    print(f"    due {calendar_day(s.get('deadline'))}{win}  expires {calendar_day(s['expires_at'])}")
     for r in s["reasons"][: None if full else 2]:
         print(f"    - {r}")
     if full:
@@ -1562,15 +1565,35 @@ def cmd_evaluate(args, app: App) -> int:
 
 
 def cmd_export(args, app: App) -> int:
-    if args.what == "run-report":  # main_db is off for it (see _main): it reads the database read-only
+    try:
+        return _export(args, app)
+    except OSError as e:   # the file can't be made there: a folder, no permission, a full disk
+        print(f"export {args.what}: cannot write {args.output or app.home / 'feeds'}: {e.strerror or e}", file=sys.stderr)
+        return 2
+
+
+def _export(args, app: App) -> int:
+    if args.what == "run-report":
+        args.format = args.format or "md"
+        # main_db is off for it (see _main): it reads the database read-only
         return run_report(args, app.home, app.now())
     if args.what == "provider-facts":
-        path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None)
+        kept: list[Path] = []
+        path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None, kept=kept)
         print(f"written {path}")
+        for old in kept:
+            print(f"  the changed file that was there is kept as {old}")
         return 0
     statuses = tuple(x.strip() for x in args.status.split(",") if x.strip())
     if args.profile and args.profile not in app.profiles:
         print(f"unknown profile {args.profile!r}; known: {', '.join(app.profiles) or 'none'}", file=sys.stderr)
+        return 2
+    unknown = [x for x in statuses if x not in STATUS_ORDER]
+    if args.what in ("digest", "suggestions") and (unknown or not statuses):
+        print(f"--status: {', '.join(map(repr, unknown)) or 'none given'}; known: {', '.join(STATUS_ORDER)}", file=sys.stderr)
+        return 2
+    if args.what == "items" and args.profile:
+        print("export items holds everything gathered, for no one profile: leave --profile out, or use `export suggestions --profile`", file=sys.stderr)
         return 2
     if args.what == "label-sheet":
         if not args.profile:
@@ -1598,15 +1621,20 @@ def cmd_export(args, app: App) -> int:
         print(f"  question: {q.question}")
         print(f"  fill the label column with one of: {', '.join(q.labels)}; note is free text; leave the other columns as they are")
         return 0
+    kept = []
     try:
-        fmt = "csv" if args.what in ("items", "prospects") and args.format == "md" else args.format
+        fmt = args.format or ("md" if args.what == "digest" else "csv")
+        if args.what in ("items", "prospects") and fmt == "md":
+            fmt = "csv"
         path = export_files(app.conn, app.suggester, app.home, what=args.what, fmt=fmt, profile=args.profile,
                             statuses=statuses, since=parse_since(args.since, app.now()), now=app.now(), tz=app.tz,
-                            out=Path(args.output) if args.output else None, event=args.event)
+                            out=Path(args.output) if args.output else None, event=args.event, kept=kept)
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
     print(f"written {path}")
+    for old in kept:
+        print(f"  the changed file that was there is kept as {old}")
     if args.format == "html":
         print("open it in a browser and use Print to PDF for a PDF copy")
     return 0
@@ -1833,7 +1861,8 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--exclude", action="append", default=[], metavar="SHEET",
                     help="label-sheet: leave out every subject already on this earlier sheet (repeatable)")
     ex.add_argument("--event", help="prospects: one event (item id or uid)")
-    ex.add_argument("--format", choices=["md", "html", "csv", "json"], default="md", help="json: run-report only")
+    ex.add_argument("--format", choices=["md", "html", "csv", "json"],
+                    help="default: md for the digest and run-report, csv for the rest; json: run-report only")
     ex.add_argument("--profile")
     ex.add_argument("--status", default="new,accepted,held", help="comma list; default new,accepted,held")
     ex.add_argument("--since", metavar="7d", help="only suggestions/items updated in the last N d/w/h")

@@ -25,7 +25,7 @@ from .detectors import SEVERITIES
 from .explorer.store import DB_NAME as EXPLORER_DB
 from .explorer.store import STATUSES as LADDER_STATES
 from .items import ITEM_KINDS
-from .logs import write_private
+from .logs import write_keeping_notes, write_private
 
 # Detector codes, with the severity ``detectors.py`` gives each (and ``ingest.py``'s schema_drift). tests/test_run_report.py
 # fails when a Finding(...) in detectors.py is missing here.
@@ -561,7 +561,13 @@ def run(args, home: Path, now: float) -> int:
     finally:
         conn.close()
     text = to_json(rep) if args.format == "json" else render_markdown(rep)
-    path = Path(args.output) if args.output else default_path(home, now, args.format)
-    write_private(path, text)
+    kept: list[Path] = []
+    if args.output:
+        path = Path(args.output)
+        write_private(path, text)
+    else:
+        path = write_keeping_notes(home, default_path(home, now, args.format).name, text, kept)
     print(f"written {path}")
+    for old in kept:
+        print(f"  the changed file that was there is kept as {old}")
     return 0

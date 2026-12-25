@@ -60,7 +60,7 @@ retention: last sweep 2026-12-23 14:11 (nothing to remove); forgotten list: 0 pe
 $ ninshubur suggest --top 1
 #1 [conference_prospecting] Follow up PyCon Portugal (Lisbon, held 2026-11-12): 7 paying companies, 11 speakers  (T2 unverified)
     value 75 USD  cost 23 USD  roi 2.3  confidence 0.50  profile agency-internal
-    due - (best: 2026-12-23 to 2027-01-13, Europe/Lisbon)  expires 2027-02-06
+    due - (best: 2026-12-23 to 2027-01-13)  expires 2027-02-06
     - PyCon Portugal was held 2026-11-12 in Lisbon; 7 companies paid for presence, 11 speakers listed
     - profile match: 0 target companies, 1 speakers with target titles; geo/topic factor 0.50
 ```

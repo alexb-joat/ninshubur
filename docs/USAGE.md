@@ -73,7 +73,7 @@ hours). `run --force` fetches anyway, and `run --source NAME` runs one source on
 ```
 #19 [hiring_signal_outreach] Sundream Studio is hiring: growth, partnerships  (T3 unverified)
     value 34 USD  cost 15 USD  roi 1.3  confidence 0.26  profile agency-saas-eu
-    due 2026-11-01 (best: 2026-10-04 to 2026-10-23, Europe/Belgrade)  expires 2026-11-01
+    due 2026-11-01 (best: 2026-10-04 to 2026-10-23)  expires 2026-11-01
     - hiring for growth, partnerships: roles that imply an outbound need
     - value = 250 base x 1.00 weight x 0.50 relevance x 0.26 confidence x ...
 ```
@@ -87,7 +87,9 @@ hours). `run --force` fetches anyway, and `run --source NAME` runs one source on
   the queue is sorted by. The formula line shows every factor, so you can see which setting to
   change when a number looks wrong.
 - **due / best window**: when it stops being worth doing, and the window in which doing it
-  pays most. Dates are in your configured time zone.
+  pays most. These days are the ones in the calendar, the same in every time zone: a day the source gives
+  is that day, and a time counts for its UTC day: a deadline of 10 February at 00:00 in Berlin shows as 9 February. The items CSV
+  gives a deadline the same day; an event that starts at a time of day is there on the day it is in your `timezone`.
 
 `ninshubur show 19` prints the steps, every reason, and the evidence: the URL, the source, the
 tier, when it was fetched and the exact fields that were extracted. Always open the evidence
@@ -144,6 +146,11 @@ kind sorted by value, a "Held" section, the sources table and the candidate host
 for us: it shows formulas, tiers and held reasons. Do not forward it to a client as is.
 
 The daemon writes one Markdown digest per profile automatically when the ISO week changes.
+
+You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
+`<name>-kept-1` and says so. That holds for every export, `run-report` and `provider-facts` too. A file you name with `-o` is replaced.
+`~/.ninshubur/exports.json` holds a fingerprint of each file as it was written; without it the next export keeps one copy too many.
+When that list can't be saved, an export over a file that may hold notes stops with one line and leaves the file; `-o` still works.
 
 ## 6. Onboarding a client
 
@@ -927,7 +934,14 @@ several people filled can be joined in one file, with or without the second head
 and two answers that differ are refused with both named. Two different draws are scored each in its own file. A sheet that is there
 already is never written over. Neither command fetches anything or changes the order's records.
 
-## 6k. Orders: prices, and when an order stops
+## 6k. Orders: dates, prices, and when an order stops
+
+**Dates.** A `date` field holds the day the page wrote. A `datetime` field shows the page's own time with its zone, in the table, the CSV,
+the JSON and the sheet: `2027-06-10 00:30 +02:00`, or `2027-06-10 19:30 UTC`. The zone is known when the page
+gives an offset (`+02:00`) or one of the short names `UTC`, `GMT`, `AST`, `ADT`, `EST`, `EDT`, `CST`, `CDT`, `MST`, `MDT`, `PST` and `PDT`. With no
+zone, or another name such as `CET` or `BST`, the page's time is shown without a zone, and the crawler counts it as UTC. A time of
+exactly midnight shows as the day alone. A row read by version 0.3.2 or earlier shows the time in UTC until its page is read again,
+also when the page named no zone.
 
 **Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
 stay together from the page to the file:
@@ -970,7 +984,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 
 | Setting | What it changes | Default |
 |---|---|---|
-| `timezone` | all displayed dates | Europe/Lisbon |
+| `timezone` | displayed times and the day they fall on | Europe/Lisbon |
 | `costs.minutes.<kind>` | human minutes charged per kind | prospecting 20 (+3 per matched prospect), cfp 120, hiring 15, request 10 |
 | `budgets.hourly_rate_usd` | what a minute of your time is worth | 60 |
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |
@@ -1106,7 +1120,7 @@ the same for a company and also removes its stored postings, signals and qualify
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
-  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them. It counts crawled texts that
+  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled texts that
   mention a person and people who name a forgotten company as their employer; those stay.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
   under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are

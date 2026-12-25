@@ -203,7 +203,7 @@ def test_the_docs_name_every_tab_of_the_page():
 
 
 def test_the_guides_numbers_are_the_codes():
-    assert f"| `timezone` | all displayed dates | {DEFAULTS['timezone']} |" in USAGE
+    assert f"| `timezone` | displayed times and the day they fall on | {DEFAULTS['timezone']} |" in USAGE
     assert f"times {score.PAGES_PER_RUN} (the pages a timer run may read" in USAGE
 
 

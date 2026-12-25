@@ -469,6 +469,25 @@ _MONTHS = {m.lower(): i for i, m in enumerate(
      "November", "December"], 1)}
 
 
+def _iso_or_mail(s: str) -> datetime | None:
+    """ISO 8601 or RFC 2822 text as a datetime, without a zone when the text names none."""
+    try:
+        return datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except (ValueError, OverflowError):
+        pass
+    try:
+        return parsedate_to_datetime(s)
+    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
+        return None
+
+
+def written_zone(value: Any) -> int | None:
+    """The offset from UTC, in seconds, that a text ``parse_when`` reads names (0 for ``Z``), or None when it names none."""
+    d = _iso_or_mail(value.strip()) if isinstance(value, str) and len(value) <= 64 else None
+    offset = d.utcoffset() if d is not None else None
+    return None if offset is None else int(offset.total_seconds())
+
+
 def parse_when(value: Any) -> float | None:
     """Strict: ISO 8601, RFC 2822, ``Month D, YYYY``. Returns a UTC epoch or None. Never guesses."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -484,17 +503,12 @@ def parse_when(value: Any) -> float | None:
     s = value.strip()
     if not s or len(s) > 64:
         return None
-    try:
-        d = datetime.fromisoformat(s.replace("Z", "+00:00"))
-        return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except ValueError:
-        pass
-    try:
-        d = parsedate_to_datetime(s)
-        if d is not None:
+    d = _iso_or_mail(s)
+    if d is not None:
+        try:
             return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
-        pass
+        except (ValueError, OverflowError):
+            pass
     m = _MONTH_D_Y.match(s)
     if m:
         name = m.group("m").lower()
@@ -603,7 +617,8 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
             return None, False
         return clean, True
     if t in ("date", "datetime"):
-        ts = parse_when(value)
+        # an order's ``date`` is the day the page wrote: a time and its offset after it don't move it to the UTC day
+        ts = parse_when((written_day(value) if any_date and t == "date" else None) or value)
         if ts is None or not (any_date or plausible(ts, now)):
             return None, False
         return ts, True
