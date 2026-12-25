@@ -133,10 +133,10 @@ _WRITTEN = _names("""
     gal: gal gallon gallons
     sec: s sec secs second seconds sekunde sekunden seconde secondes segundos secondi сек
     min: min mins minute minutes minuten minuto minutos minuti minuter minutter minut minuta мин минут минуты
-    h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer godzin godziny sati ч час часа часов
+    h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer tim godzin godziny godz sati ч час часа часов
     day: day days tag tage tagen jour jours día días dia dias giorno giorni dag dagen dagar dage dni dana дней дня
-    week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger tygodni nedelja недель недели
-    month: month months monat monate monaten mois mes meses mese mesi maand maanden månader måneder miesiąc miesiące miesięcy meseci месяц месяца месяцев
+    week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger uker tygodni tyg nedelja недель недели нед
+    month: month months mth mths mo mos monat monate monaten mois mes meses mese mesi maand maanden mnd månader mån måneder mdr miesiąc miesiące miesięcy mies meseci месяц месяца месяцев мес
     year: year years yr yrs jahr jahre jahren an ans année années año años jaar jaren år lat lata godina лет год года
     kmh: km/h kmh kph км/ч
     mph: mph
@@ -175,7 +175,7 @@ _ASKED = {**{n: u for n, u in _WRITTEN.items() if n.isascii() and n.isalnum() an
     "in", "min", "an", "go", "gr", "ton", "tons", "gal", "kn", "kt", "pk", "cv", "ora", "ore", "lat", "tum", "mes", "std", "sec", "kilo", "metro", "meter",
     "foot", "pied", "second",
     "minute", "hour", "stunde", "heure", "hora", "day", "tag", "jour", "dia", "dag", "week", "woche", "semaine", "semana", "month", "monat",
-    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "uur", "dni", "pound", "mile", "inch", "acre", "yard", "volt", "watt"}},
+    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "tim", "mth", "mo", "mos", "mies", "uur", "dni", "pound", "mile", "inch", "acre", "yard", "volt", "watt"}},
     "inch": "in", "mois": "month"}
 _LAST_ONLY = {"m": "m", "g": "g", "l": "l", "h": "h", "t": "t", "min": "min", "sec": "sec", "w": "w", "v": "v"}   # width_m, but not m_type or min_age
 _MEASURED = {word: frozenset(kinds.split()) for kinds, line in {
@@ -195,9 +195,15 @@ _HORSES = {"metric horsepower": "horsepower"}
 _CONTRADICTS = ""   # what ``asked`` gives for a name that asks for a unit this module does not convert to (kg_per_m2)
 
 
+def _unit_of_label(label: str) -> str | None:
+    """The unit a label ends with when its other words only say that something is measured or counted. "Weeks off" and "Two weeks" have none."""
+    *others, last = _words(label) or [""]
+    return _ASKED.get(last) if all(w == "in" or w == "of" or w in _MEASURED or w in _NO_NOUN for w in others) else None
+
+
 def asked(field: str, labels: tuple[str, ...] = ()) -> str | None:
     """The unit a field is to be in: the one its name says (``width_cm``), else the one the order's own labels for it say in brackets
-    (``Width (cm)``). None when neither does; "" when the name asks for a unit made of two (``price_per_kg``) or names two."""
+    (``Width (cm)``) or as all they ask (``Weeks``, ``Length in weeks``). None when neither does; "" when the name asks for a unit made of two (``price_per_kg``) or names two."""
     name = field.casefold().replace("sq_ft", "ft2").replace("sq_m", "m2").replace("km_h", "kmh")
     parts = name.split("_")
     if {"per", "pro", "par", "por"} & set(parts):
@@ -211,7 +217,7 @@ def asked(field: str, labels: tuple[str, ...] = ()) -> str | None:
         found.add(parts[-1])
     if not found:
         said = [m[1].strip() for label in labels if (m := re.search(r"[(\[]([^)\]]*)[)\]]\s*$", label))]
-        found = {u for s in said if (u := _WRITTEN.get(s) or _WRITTEN.get(s.casefold()))}
+        found = {u for s in said if (u := _WRITTEN.get(s) or _WRITTEN.get(s.casefold()))} or set(filter(None, map(_unit_of_label, labels)))
     return None if not found else found.pop() if len(found) == 1 else _CONTRADICTS
 
 
@@ -348,6 +354,21 @@ def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
         if all(any(_same(w, n) for w in said) for n in name):
             out |= {w for w in said if any(_same(w, n) for n in name)}
     return out
+
+
+# "10 k" is ten kilometres where a name or a label asks for a distance and nothing else. A mileage or a range may be told in thousands, and
+# so may a longer way ("distance driven", "120 k").
+_A_DISTANCE = frozenset("distance distances distanz distancia distanza afstand avstånd avstand dystans udaljenost дистанция расстояние удаљеност".split())
+_IN_K = re.compile(r"([1-9][0-9]?|100)\s?k", re.I)
+
+
+def _in_km(field: str, text: str, labels: tuple[str, ...]) -> str:
+    """The text with ``km`` for its short ``k``, where that can be nothing else."""
+    if not (m := _IN_K.fullmatch(text)) or asked(field, labels) not in (None, "km", "m"):
+        return text
+    names = [set(name) - _NO_NOUN - {"km", "m"} for name in (field.casefold().split("_"), *map(_words, labels))]
+    says = [name for name in names if name & _A_DISTANCE]
+    return f"{m[1]} km" if says and all(name <= _A_DISTANCE for name in says) else text
 
 
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
@@ -543,7 +564,7 @@ def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | flo
 def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
     word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
-    s = " ".join(text.split()).replace("−", "-")
+    s = _in_km(field, " ".join(text.split()).replace("−", "-"), labels)
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
         return None, ""

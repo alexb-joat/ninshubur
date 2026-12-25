@@ -1095,6 +1095,9 @@ as it is two places; under `From` the page says that it is one.
   `6 berths, freshly painted`. Two remarks are known: `net` after a weight, when the field's name does not ask for another one (`gross` needs
   that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`).
   If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
+  Short words for a unit are read as the unit: `9 wks`, `6 mths`, `3 hrs`, `45 mins`, `3 tim`. The unit has to be in the field's name (`duration_weeks`)
+  or in a label that asks nothing else (`Weeks`, `Length in weeks`), so `9 wks` for `duration` stays empty. `10 k` is ten kilometres only where the name or a label asks
+  for a distance and nothing more, up to `100 k`; `45 k` for `mileage` stays empty.
   General words for people and places count too where the name or a label asks for nothing else: `12 people` for `participants`, `12 places` for
   `max_participants`, `12 riders` or `12 people` for `group_size`, `40 seats` for `capacity`. `12 people` stays empty for `cabins`, `guest_rooms` and
   `female_riders`.

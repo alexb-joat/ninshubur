@@ -78,7 +78,7 @@ _WARRANTY = frozenset("""warranty warranties guarantee guarantees garantía gara
 _BESIDE_WARRANTY = frozenset("""has have with is there a an the and any of for under on by s cover covered coverage comes given offered provided
     included includes include parts labour labor manufacturer manufacturers dealer dealers seller sellers shop store maker makers length duration
     period term months years mit hat avec con med met z ze sa с са und et y e en i og och и""".split())
-_SPANS_OF_TIME = """months month mths mth years year yrs yr weeks week days day monate monaten monat jahre jahren jahr wochen tage tagen
+_SPANS_OF_TIME = """months month mths mth mos mo years year yrs yr weeks week wks wk days day monate monaten monat jahre jahren jahr wochen tage tagen
     mois ans an semaines jours meses mes años año días mesi mese anni anno giorni maanden maand jaar weken dagen månader månad måneder måned år
     veckor dagar dager dage miesięcy miesiące miesiąc lata lat rok dni meseci meseca mesec godina godine godinu dana месяцев месяца месяц лет года
     год дней дня месеци месеца месец година године дана""".split()

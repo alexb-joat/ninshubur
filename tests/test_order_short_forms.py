@@ -76,3 +76,46 @@ def test_an_order_can_name_the_letters_itself():
 
 def test_a_tick_fills_no_field_of_another_type():
     assert read("parking", "int", "✓") is None and read("fee", "money", "✓") is None
+
+
+# -- units in their short forms --------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name, label, text, n", [
+    ("duration_weeks", "", "9 wks", 9), ("age_years", "", "2 yrs", 2), ("duration_hours", "", "3 hrs", 3),
+    ("duration_minutes", "", "45 mins", 45),   # read before
+    ("duration_months", "", "6 mths", 6), ("duration_months", "", "6 mth", 6), ("duration_months", "", "6 mos.", 6), ("duration_months", "", "6 mo", 6),
+    ("duration_months", "", "6 mnd", 6), ("duration_months", "", "6 mdr.", 6), ("duration_months", "", "6 mån", 6), ("duration_months", "", "6 mies.", 6),
+    ("duration_months", "", "6 мес.", 6), ("duration_weeks", "", "9 uker", 9), ("duration_weeks", "", "9 tyg.", 9), ("duration_weeks", "", "9 нед.", 9),
+    ("duration_hours", "", "3 tim", 3), ("duration_hours", "", "3 godz.", 3),
+    ("course_length", "Weeks", "9 wks", 9), ("course_length", "Length in weeks", "9 wks", 9), ("course_length", "Number of weeks", "9 wks", 9),
+    ("course_length", "Weeks", "14 days", 2),
+    ("distance_km", "", "10 k", 10), ("distance_km", "", "10K", 10), ("distance", "", "5k", 5), ("route", "Distance (km)", "10 k", 10),
+    ("distanz_km", "", "10 k", 10), ("distance_m", "", "10 k", 10000)])
+def test_a_short_word_for_a_unit_is_read(name, label, text, n):
+    assert read(name, "int", text, *filter(None, [label])) == n
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("duration", "", "9 wks"), ("sessions", "", "9 wks"), ("sessions", "Sessions", "9 mths"), ("duration_weeks", "", "9 mos"), ("duration_months", "", "9 wks"),
+    ("duration_weeks", "", "9 w"), ("duration_months", "", "9 m"), ("age_years", "", "2 y"), ("duration_weeks", "", "9-10 wks"),
+    ("duration_weeks", "", "9 wks per year"),
+    ("duration_weeks", "", "about 9 wks"), ("course_length", "Weeks", "9 sessions"), ("course_length", "Weeks off", "9 wks"),
+    ("course_length", "Two weeks", "9 wks"),
+    ("mileage", "", "45 k"), ("mileage", "Mileage", "45k"), ("range_km", "", "45 k"), ("length_km", "", "10 k"), ("visitors", "", "10 k"),
+    ("price", "", "10 k"),
+    ("distance_driven", "", "45 k"), ("distance_km", "Distance driven", "45 k"), ("distance", "", "120 k"), ("distance_miles", "", "10 k"),
+    ("distance", "Distance (miles)", "10 k"), ("distance_km", "", "10 kr"), ("distance_km", "", "10 k steps"), ("distance_km", "", "5 k / 10 k"),
+    ("distance_km", "", "10 k run"), ("route", "Route", "10 k")])
+def test_a_short_word_that_may_mean_something_else_stays_empty(name, label, text):
+    assert read(name, "int", text, *filter(None, [label])) is None
+
+
+@pytest.mark.parametrize("text, said", [
+    ("8 wks", True), ("6 mos", True), ("6 mths", True), ("0 wks", None), ("up to 8 wks", None), ("8 wks left", None)])
+def test_a_warranty_in_short_weeks_is_a_yes(text, said):
+    assert read("warranty", "bool", text) is said
+
+
+def test_a_price_per_short_month_fits_only_a_field_for_a_month():
+    assert read("price_per_month", "money", "£30 per mth") == {"amount": "30", "currency": "£"}
+    assert read("price_per_hour", "money", "200 SEK/tim") == {"amount": "200", "currency": "SEK"}
+    assert read("price", "money", "£30 per mth") is None and read("price_per_week", "money", "£30 per mth") is None

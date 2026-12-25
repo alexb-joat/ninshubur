@@ -8,6 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A number field reads more short words for a unit: `6 mths`, `6 mos`, `3 tim`, `9 tyg.`, and `10 k` as ten kilometres where the field asks for a distance. A label that is only a unit (`Weeks`, `Length in weeks`) now says the unit of its field, as `Length (weeks)` did. A warranty of `8 wks` is a yes.
 - A yes/no field reads `✓`, `✔` and `•` as yes and `✗`, `✘` and `×` as no when the sign is the whole cell or stands before the same answer in words (`✓ Yes`). A single letter (`Y`, `N`, `x`) and a dash stay empty; an order can name the letters a site uses.
 - A number field reads a count with a general word for people or places where its name or label asks for that: `12 people` for `participants`, `12 places` for `max_participants`, `12 riders` for `group_size` or under the label `Max riders`, `40 seats` for `capacity`. `12 boats` or `12 people` for `cabins` stays empty.
 - A field for a warranty or guarantee reads a length such as `6 months` as yes and `No - sold as seen` as no, `Yes, £1 a charge` is a yes where the field asks for nothing free or included, a `money` field reads `€46,000` on a page in English that shows no decimal comma, and a `date` field reads `Good Friday 2027` or `Whit Monday 2027`, because pages say these plainly and the cells stayed empty.
