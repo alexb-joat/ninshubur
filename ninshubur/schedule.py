@@ -120,8 +120,10 @@ def shown_feed(address: str) -> str:
     return str(address).split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0][:200]
 
 
-def unread_feeds_text(name: str, state: dict) -> str | None:
-    """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None."""
+def unread_feeds_text(name: str, state: dict, *, full: bool = False) -> str | None:
+    """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None. A feed is named by its host
+    and a short mark of its address, because ``/healthz`` shows the sentence and a private feed keeps its key in the path or
+    the query; ``full`` (the terminal) adds the path."""
     found = state.get(UNREAD_FEEDS)
     if not isinstance(found, dict) or not found:
         return None
@@ -129,7 +131,8 @@ def unread_feeds_text(name: str, state: dict) -> str | None:
     for address, rec in sorted(found.items())[:MAX_GONE_LISTED]:
         why = "over the size limit" if rec.get("code") == "body_too_large" else "not UTF-8 and not declared as Latin-1"
         since = time.gmtime(rec["since"])
-        named.append(f"{shown_feed(address)} ({why}, {rec.get('code')}, since "
+        mark = hashlib.sha256(str(address).encode()).hexdigest()[:8]
+        named.append(f"{shown_feed(address) if full else host_of(str(address))} [{mark}] ({why}, {rec.get('code')}, since "
                      f"{since.tm_mday} {time.strftime('%b', since)})")
     more = f"; and {len(found) - MAX_GONE_LISTED} more" if len(found) > MAX_GONE_LISTED else ""
     return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
@@ -1003,8 +1006,7 @@ class Scheduler:
                         state.setdefault(UNREAD_FEEDS, {})[address] = {"code": code, "since": now}
                     self._bad(adapter, state, plan, report, codes=codes, now=now)
                     continue
-                if any(x.severity == "integrity" and not (spec.name == "feed" and x.code in ONE_FEED_CODES)
-                       for x in f.findings):
+                if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
                         report.failed.append(("event", f"an answer that failed a safety check ({', '.join(codes)}) from {shown}"))

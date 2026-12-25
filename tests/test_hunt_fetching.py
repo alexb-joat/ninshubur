@@ -4,6 +4,8 @@
 UTF-16 is read, and a source under a new name reads its page once."""
 from __future__ import annotations
 
+import json
+import re
 from dataclasses import replace
 
 import httpx
@@ -11,6 +13,7 @@ import pytest
 
 from ninshubur.db import rows
 from ninshubur.health import check as health
+from ninshubur.schedule import unread_feeds_text
 from tests.conftest import Env, trust, write_config
 
 GOOD = "https://blog.example/good.xml"
@@ -65,7 +68,7 @@ def test_one_unreadable_feed_is_flagged_alone_and_the_others_are_read(home, body
     assert row["health"] == "ok" and row["reputation"] >= 0.5 and row["fail_count"] == 0
     assert [r["detector_codes"] for r in rows(env.conn, "SELECT detector_codes FROM quarantine")] == [code]
     said = [r.text for r in health(home, now=env.clock.now()).why if r.code == "feed_unread"]
-    assert len(said) == 1 and "blog.example/bad.xml" in said[0] and "news" in said[0]
+    assert len(said) == 1 and "blog.example [" in said[0] and "bad.xml" not in said[0] and "news" in said[0]
 
 
 def test_a_flagged_feed_that_is_well_again_or_gone_from_the_config_is_no_longer_reported(home):
@@ -182,4 +185,32 @@ def test_a_feed_left_out_is_named_without_the_key_in_its_query(home):
     env = news(home, [BAD + "?key=sesame"], {("blog.example", "/bad.xml"): served(rss(1, codec="latin-1"))})
     [report] = env.run_once()
     said = " ".join(r.text for r in health(home, now=env.clock.now()).why)
-    assert "blog.example/bad.xml" in said and "sesame" not in said + report.failed[0][1]
+    assert "blog.example" in said and "sesame" not in said + report.failed[0][1]
+
+
+def test_health_names_a_left_out_feed_by_host_and_a_mark_and_review_by_its_path(home):
+    feeds = ["https://blog.example/private/sesame/one.xml", "https://blog.example/private/sesame/two.xml"]
+    env = news(home, feeds, {("blog.example", "*"): served(rss(1, codec="latin-1"))})
+    env.run_once()
+    [said] = [r.text for r in health(home, now=env.clock.now()).why if r.code == "feed_unread"]
+    assert "sesame" not in said and ".xml" not in said
+    marks = re.findall(r"blog\.example \[([0-9a-f]{8})\]", said)
+    assert len(set(marks)) == 2
+    full = unread_feeds_text("news", json.loads(env.source("news")["state"]), full=True)
+    assert "blog.example/private/sesame/one.xml" in full and all(m in full for m in marks)
+
+
+@pytest.mark.parametrize("magic", [b"\x89PNG\r\n\x1a\n\x00\xff", b"\x7fELF\x02\x01\x01\x00\xff", b"\x1f\x8b\x08\x00\xff\xfe"],
+                         ids=["png", "program", "gzip"])
+def test_a_program_or_an_image_served_as_a_feed_holds_the_source_at_once(home, magic):
+    env = news(home, [BAD, GOOD], {("blog.example", "/bad.xml"): served(magic), ("blog.example", "/good.xml"): served(rss(2))})
+    env.run_once()
+    assert env.source("news")["health"] == "quarantined" and stored(env) == []
+
+
+@pytest.mark.parametrize("mark", [b"\xfe\xff\n", b"\xff\xfe\n", b"\xfe\xff", b"\xff\xfe"])
+def test_a_stray_byte_order_mark_before_plain_rules_does_not_turn_them_off(home, mark):
+    env = news(home, [GOOD], {("blog.example", "/robots.txt"): {"body": mark + b"User-agent: *\nDisallow: /\n"},
+                              ("blog.example", "/good.xml"): served(rss(2))})
+    env.run_once()
+    assert stored(env) == [] and [c[1] for c in env.seen.calls] == ["/robots.txt"]

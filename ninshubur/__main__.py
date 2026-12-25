@@ -1176,7 +1176,7 @@ def cmd_sources_review(args, app: App) -> int:
         print(f"  {app.local(q['ts'])}  {q['severity']:<9} {q['action']:<18} {q['detector_codes']}  "
               f"url#{q['url_hash'] or '-'} excerpt#{q['excerpt_hash'] or '-'}")
     state = uj(row["state"])
-    if text := unread_feeds_text(args.name, state):
+    if text := unread_feeds_text(args.name, state, full=True):
         print(f"  {text}")
     flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) > 0}
     if flagged:
