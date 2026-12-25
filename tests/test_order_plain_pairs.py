@@ -82,15 +82,13 @@ def test_a_plain_table_that_may_be_a_list_or_about_a_person_gives_nothing(facts)
 # -- lines straight in the body --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("facts", [
     "Hull: larch<br>Built: 1999",
-    "A boat for two people.<br>Hull: larch<br>Built: 1999<p>Come and see.</p>",
-    "Skiff<br>Hull: larch<br><br>Built: 1999",
+    "Hull: larch<br><br>Built: 1999<p>Come and see.</p>",
     "<b>Hull:</b> larch<br><b>Built:</b> <i>1999</i><hr>",
     "<span>Hull:</span> larch<br><span>Built: 1999</span>",
     "<div>Hull: larch<p>A boat for two.</p>Built: 1999</div>",
     "<section>Hull: larch<br>Built: 1999</section>",
     "<img src=x>Hull: larch<h2>Details</h2>Built: 1999",
-    "Hull: larch<br>Built: 1999<br>Seen it? <a href='/punt'>Punt</a>",
-    "<b>£40</b><p>Hull: larch</p><p>Built: 1999</p>",                              # a bold line ends loose lines only
+    "<b>£40</b><p>Hull: larch</p><p>Built: 1999</p>",                              # another line stops loose lines only
 ])
 def test_lines_straight_in_the_body_are_read(facts):
     assert page(facts) == [{**OWN, "hull": "larch", "built": "1999"}]
@@ -146,15 +144,26 @@ HEADS = ["Treble bell:", "<b>Treble bell</b>:", "<u>Treble bell:</u>", "<i>Trebl
          "Ähnliche Artikel:", "Produits similaires :", "Related products::", "Sold last year", "Ещё колокола", "Our other bell."]
 
 
-@pytest.mark.parametrize("head", HEADS)
-def test_the_first_line_that_is_no_label_and_value_ends_the_loose_lines(head):
-    assert page(f"Hull: larch<br>{head}<br>Price: 900 €<br>Built: 1999<br>") == [{**OWN, "hull": "larch"}]
+OTHER = [*HEADS, "See also: Treble bell", "Next lot: Treble bell", "Related: Treble bell", "Siehe auch: Treble bell", "Voir aussi : Treble bell",
+         "Следующий: Treble bell", "Our other bell is here.", "Skiff", "---", "***", "90 x 80 cm", "- oiled", "A fine old boat.", "£40",
+         "Condition:", "Seen it? <a href='/punt'>Punt</a>"]
 
 
-@pytest.mark.parametrize("head", HEADS)
-def test_such_a_line_before_the_first_label_ends_them_too(head):
-    assert page(f"{head}<br>Price: 900 €<br>Built: 1999<br>") == [OWN]
+@pytest.mark.parametrize("line", OTHER)
+@pytest.mark.parametrize("facts", ["Hull: larch<br>{0}<br>Price: 900 €<br>", "{0}<br>Price: 900 €<br>Hull: larch<br>",
+                                   "Price: 900 €<br>Hull: larch<br>{0}<br>", "Hull: larch<br><br>{0}<br><br>Price: 900 €<br>",
+                                   "Hull: larch<hr>{0}<br>Price: 900 €<br>"])
+def test_one_line_that_is_no_label_and_value_leaves_every_loose_line_unread(facts, line):
+    assert page(facts.format(line)) == [OWN]
 
 
-def test_a_sentence_after_the_labels_ends_them_and_the_blocks_are_still_read():
-    assert page("Hull: larch<br>A boat for two people.<br>Built: 1999<br><p>Price: 900 €</p>") == [{**OWN, "hull": "larch", "price": "900 €"}]
+def test_the_blocks_are_read_whatever_the_loose_lines_are():
+    assert page("Hull: larch<br>A fine old boat.<br><p>Price: 900 €</p>") == [{**OWN, "price": "900 €"}]
+
+
+@pytest.mark.parametrize("person", ["Phone: 060 1234567", "Contact: Ana Novak", "Owner: Ana Novak", "Seller: Ana Novak"])
+@pytest.mark.parametrize("lines", ["Town: Lipa<br>Collect soon<br>{0}<br>", "Town: Lipa<br>{0}<br>", "{0}<br>Town: Lipa<br>",
+                                   "Town: Lipa<br>Collect soon<br><h4>Details</h4>{0}<br>"])
+def test_a_line_about_a_person_stops_a_block_s_record_wherever_it_stands(lines, person):
+    facts = "<p>Hull: larch</p>" + lines.format(person)
+    assert read("".join(f"<div><h2>{n}</h2>{facts}</div>" for n in ("Oak bench", "Pine stool"))) == []

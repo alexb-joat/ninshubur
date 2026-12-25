@@ -612,40 +612,35 @@ def _is_fact(line: str) -> bool:
                 and not value.startswith("//") and not re.search(r"\w:(\s|$)", value))
 
 
-def _is_a_sentence(line: str) -> bool:
-    return len(_WORD.findall(line)) >= 4 and line.rstrip(" \"'»”)").endswith((".", "!", "?", "…"))
+# A label that points to something else than the thing, in the languages of the label words: its value is another's.
+_ELSEWHERE = re.compile(
+    r"\W*(?:see|also|next|previous|related|similar|more|other|you (?:may|might)|recommended|siehe|auch|[äa]hnlich\w*|weitere\w*|n[äa]chste\w*|vorherige\w*|"
+    r"voir|similaires?|suivante?s?|pr[ée]c[ée]dente?s?|autres?|v[ée]ase|ver tambi[ée]n|siguientes?|anterior(?:es)?|similares|relacionad\w*|otr[oa]s?|"
+    r"vedi|successiv\w*|precedent\w*|simili|correlat\w*|altr[ie]|zie|volgende|vorige|vergelijkbaar|gerelateerd\w*|andere|meer|zobacz|nast[ęe]pn\w*|"
+    r"poprzedni\w*|podobne|inne|wi[ęe]cej|vidi|pogledaj\w*|sl(?:j)?ede[ćc]\w*|prethodn\w*|sli[čc]n\w*|povezano|jo[šs]|см|смотри\w*|следующ\w*|"
+    r"предыдущ\w*|похож\w*|другие|ещ[её])(?![^\W\d_])", re.I)
 
 
-def _loose_of_the_thing(nodes: list[Node], thing: set[str], budget: list[int]) -> list[Node]:
-    """The nodes without the loose lines that may speak of something else: one with a link to another page, and all after a line that is bold
-    as a whole or names another part of the page, or that tells of a person; also a place straight before such a person. Once a loose line has
-    given a label and its value, the first one that is no such pair ends them; before that, one that is no sentence, no heading for facts and
-    not the name of the ``thing``. No block shows where loose lines end, so they are read more strictly than others, and what stops them stops
-    nothing else."""
+def _loose_of_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
+    """The nodes with the loose lines that can be read: all of them when each is a label and its value (``_is_fact``) and none points elsewhere,
+    else none, as nothing says where another thing's lines begin. A line that tells of a person is kept whatever else stands there, so that a
+    block with it is not read; after one, no further line is read, nor a place straight before it. One with a link to another page is not read."""
+    said = {id(n): " ".join(_lines(n, budget)) for n in nodes if n.tag == _LOOSE}
+    whole = all(not t or _is_fact(t) and not _ELSEWHERE.match(t) and not _LEADS.match(t) for t in said.values())
     out: list[Node] = []
     over, last = False, None   # the place in ``out`` of the loose line straight before
-    begun = False   # a loose line has given a label and its value
     for n in nodes:
         if n.tag != _LOOSE:
             last = None if n.tag in _BLOCKS else last
             out.append(n)
-        elif not over:
-            text = " ".join(_lines(n, budget))
-            bold = len(n.children) == 1 and n.children[0].tag in ("b", "strong") and not n.texts
-            head = text[:-1].rstrip() if text.endswith(":") else text   # "Related products:" heads a part too; "Metal: bronze" doesn't
-            if ":" not in head and (bold and not _of_facts(head, thing) or _section(head)) or _LEADS.match(text):
-                over = True
-            elif _of_someone(text):
-                over = True
-                if last is not None and _PLACES & set(words(" ".join(_lines(out[last], budget)).partition(":")[0])):
-                    del out[last]
-                out.append(n)   # it is kept, as a block with it is not read
-            elif text and not _is_fact(text) and (begun or not (_is_a_sentence(text) or _of_facts(text, thing) or thing and set(words(text)) == thing)):
-                over = True
-            elif not any(_leaves(c) for c in _within(n, budget)):
-                last = len(out)
-                out.append(n)
-            begun = begun or _is_fact(text)
+        elif _of_someone(said[id(n)]):
+            if not over and last is not None and _PLACES & set(words(" ".join(_lines(out[last], budget)).partition(":")[0])):
+                del out[last]
+            over, last = True, None
+            out.append(n)
+        elif whole and not over and not any(_leaves(c) for c in _within(n, budget)):
+            last = len(out)
+            out.append(n)
     return out
 
 
@@ -684,7 +679,7 @@ def _about_the_thing(nodes: list[Node], budget: list[int], level: str = "h1") ->
             linked.add(id(n))
         if id(n) not in linked:
             out.append(n)
-    return _loose_of_the_thing(out, thing, budget)
+    return _loose_of_the_thing(out, budget)
 
 
 def _clear(rec: dict[str, str], named: Named) -> dict[str, str]:
@@ -741,8 +736,9 @@ _FOR_A_PERSON = re.compile(
     r"\W*(?:remembering|in (?:loving )?memory|in remembrance|rest in peace|r\.?i\.?p|widow(?:er)?|the late|mrs?|ms|miss|dr|prof|tribute to|farewell|"
     r"condolences|happy birthday|congratulations|meet|obituary|in gedenken|zum gedenken|in erinnerung|nachruf|witwer?|herr|frau|en m[ée]moire|"
     r"[àa] la m[ée]moire|hommage|veuve?|monsieur|madame|en memoria|viud[ao]|se[ñn]ora?|in memoria(?:m)?|in ricordo|vedov[ao]|signora?|"
-    r"ter nagedachtenis|weduwe|meneer|mevrouw|pami[ęe]ci|[śs]\.\s?p|[śs]w\. pami[ęe]ci|wdow(?:a|iec)|pani|u spomen|u s(?:je)?[ćc]anj[ae]|"
-    r"s(?:je)?[ćc]anje na|udov(?:ica|ac)|gospodin|gospo[đd]a|памяти|в память|вдова|вдовец|господин|госпожа|пам['’]яті|на згадку|вдівець)(?![^\W\d_])", re.I)
+    r"ter nagedachtenis|weduwe|meneer|mevrouw|pami[ęe]ci|[śs]\.\s?p|[śs]w\. pami[ęe]ci|wdow(?:a|iec)|pani|u spomen|u s(?:e|je)[ćc]anj[aeu]|"
+    r"s(?:e|je)[ćc]anj[ea] na|poslj?ednji pozdrav|у спомен|у с(?:е|је)ћањ[аеу]|с(?:е|је)ћањ[ае] на|пос(?:ле|ље)дњи поздрав|udov(?:ica|ac)|"
+    r"gospodin|gospo[đd]a|памяти|в память|вдова|вдовец|господин|госпожа|пам['’]яті|на згадку|вдівець)(?![^\W\d_])", re.I)
 
 
 def _surely_a_title(name: str) -> bool:
@@ -951,12 +947,14 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             card = card.parent
         if card is h or budget[0] <= 0 or len(out) >= MAX_ROWS:
             continue
-        inner = _loose_of_the_thing(list(_walk(card, budget, loose=True)), set(words(text_of(h, budget))), budget)
+        every = list(_walk(card, budget, loose=True))
+        someone = any(_of_someone(" ".join(_lines(n, budget))) for n in every if n.tag == _LOOSE)   # wherever in the block it stands
+        inner = _loose_of_the_thing(every, budget)
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
-        if (name and not _section(name) and not (titled and not _surely_a_title(name)) and _enough(rec, names, dated)
+        if (name and not someone and not _section(name) and not (titled and not _surely_a_title(name)) and _enough(rec, names, dated)
                 and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
