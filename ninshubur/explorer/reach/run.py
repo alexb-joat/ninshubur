@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ...config import Config
+from ...fetch import STOPPED
 from ...policy import Policy
 from ...profiles import Profile
 from .. import store
@@ -53,7 +54,13 @@ class Ctx:
 
 def _sent(f) -> int:
     """1 when the request went out (whatever came back), 0 when the fetcher refused it before connecting."""
-    return 0 if (f.error or "").startswith("refused:") else 1
+    return 0 if f.error == STOPPED or (f.error or "").startswith("refused:") else 1
+
+
+def _note_stop(report: ReachReport) -> None:
+    note = "all fetching is stopped (`ninshubur resume` starts it again); nothing more was asked"
+    if note not in report.notes:
+        report.notes.append(note)
 
 
 def _merge(report: ReachReport, kind: str, a: Added) -> None:
@@ -102,6 +109,9 @@ async def run_boards(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
             spec = boards.SPECS[t.platform]
             f = await fetcher.fetch(boards.probe_plan(t), boards.probe_source(ctx.cfg, t.platform), spec)
             report.requests += _sent(f)
+            if f.error == STOPPED:
+                _note_stop(report)
+                break
             status, why = boards.judge(t.platform, f, ctx.now())
             cid = conn.execute("SELECT id FROM explorer_candidates WHERE url=?", (url,)).fetchone()["id"]
             if status is None:
@@ -134,6 +144,9 @@ async def run_search(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
         for q in queries:
             f = await fetcher.fetch(q.plan, src, spec)
             report.requests += _sent(f)
+            if f.error == STOPPED:
+                _note_stop(report)
+                break
             if f.status == 304:
                 _merge(report, api, Added())
                 continue

@@ -263,6 +263,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur recipe undo` of a change that a later one of the same recipe has replaced names that later change to undo first, instead of blaming an edit by hand.
 - `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used.
 - The Google careers example in `config.example.yaml` loads when uncommented and filled in; it lacked `review_every_days`, so every command refused to run.
+- `ninshubur explore reach` while everything is stopped counts no request and says once that fetching is stopped; it reported requests that never went out.
 
 ## 0.3.2 - 2026-12-19
 
