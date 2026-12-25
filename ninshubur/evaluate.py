@@ -315,6 +315,10 @@ def verdicts(truth: list[str], raters: list[Rater], scores: list[dict], *, reps:
                         "margin": MARGIN, "max_failed": MAX_FAILED, "result": "non-inferior" if ok else "not shown non-inferior"}
 
 
+def _column(rater: Rater) -> str:
+    return rater.name + (f" [{rater.prompt_hash}]" if rater.prompt_hash else "")
+
+
 def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, seed: int = S.SEED, now: float | None = None,
              prices: dict | None = None) -> dict:
     """The report. ``prices``, from ``load_prices``, adds each rater's list-price cost and the file it came from."""
@@ -322,6 +326,14 @@ def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, see
     if blank:
         raise LabelSheetError(f"{sheet.path.name}: {len(blank)} row(s) have no label yet ({', '.join(map(str, blank[:10]))}"
                               f"{' ...' if len(blank) > 10 else ''}); label every row before evaluating")
+    taken: set[str] = set()
+    for x in raters:  # a rater's name is its column in the report's rows, beside these three
+        if x.name in ("row", "subject", "truth"):
+            raise LabelSheetError(f'a rater can\'t be called "{x.name}": the report uses that name itself; name it with --rater FILE=NAME')
+        key = _column(x)
+        if key in taken:
+            raise LabelSheetError(f'two raters are called "{x.name}"; give each its own name with --rater FILE=NAME')
+        taken.add(key)
     truth = [r.label for r in sheet.rows]
     commonest, top = Counter(truth).most_common(1)[0]
     scores = [score(truth, r, sheet.labels, sheet.positive, reps=reps, seed=seed) for r in raters]
@@ -341,8 +353,7 @@ def evaluate(sheet: FilledSheet, raters: list[Rater], *, reps: int = S.REPS, see
                    "top_fraction": TOP_FRACTION},
         "baseline": {"label": commonest, "agree": top, "agreement": top / len(truth), "agreement_ci": S.wilson(top, len(truth))},
         "raters": scores,
-        "rows": [{"row": r.row, "subject": r.subject.name, "truth": r.label, **{x.name + (f" [{x.prompt_hash}]" if x.prompt_hash else ""):
-                  x.labels[i] for x in raters}} for i, r in enumerate(sheet.rows)],
+        "rows": [{"row": r.row, "subject": r.subject.name, "truth": r.label, **{_column(x): x.labels[i] for x in raters}} for i, r in enumerate(sheet.rows)],
     }
     if prices is not None:
         rep["prices"] = {"file": prices["file"], "sha256": prices["sha256"], "generatedAt": prices["generatedAt"],

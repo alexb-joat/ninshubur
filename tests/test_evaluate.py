@@ -343,3 +343,14 @@ def test_cli_output_name_with_a_dot_keeps_both_reports(cli, home, sheet):  # noq
         assert code == 0, out
     assert sorted(p.name for p in (home / "out").iterdir()) == ["plain.json", "plain.md", "qwen-2.5.json", "qwen-2.5.md",
                                                                 "qwen-2.6.json", "qwen-2.6.md"]
+
+
+@pytest.mark.parametrize(("names", "said"), [(("same", "same"), 'two raters are called "same"'), (("truth",), 'a rater can\'t be called "truth"'),
+                                             (("row",), 'a rater can\'t be called "row"'), (("subject",), 'a rater can\'t be called "subject"')])
+def test_cli_refuses_rater_names_that_would_overwrite_a_column(cli, home, sheet, names, said):  # noqa: F811
+    """Two raters of one name were one column, and one called "truth" replaced the person's labels."""
+    args = []
+    for i, name in enumerate(names):
+        args += ["--rater", f"{copy_with(home, sheet, RATER, name=f'r{i}.csv')}={name}"]
+    code, out = cli("evaluate", "--sheet", str(sheet), "--reps", "200", "--no-save", *args)
+    assert code == 2 and out.startswith("cannot evaluate: ") and said in out and out.count("\n") == 1, out
