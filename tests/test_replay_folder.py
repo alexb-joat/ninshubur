@@ -110,3 +110,13 @@ def test_a_replay_in_a_new_folder_leaves_every_source_due(cli, home):
     assert table(home, "SELECT next_due_at, last_run_at, fail_count, state FROM sources") == [(0, None, 0, "{}")]
     assert "acme-jobs" in cli("run", "--replay", str(SAMPLES))[1]  # still due
     assert table(home, "SELECT count(*) FROM items") == [(3,)]
+
+
+def test_a_replay_renews_no_stored_company(cli, crawled):
+    """A sample row that links to a stored company or person counts, and leaves its date and retention period alone."""
+    stored = "SELECT id, key, name, fetched_at, retention_until, source FROM entities ORDER BY id"
+    before = table(crawled, stored)
+    links = table(crawled, "SELECT count(*) FROM item_entities")
+    assert before and "stored 2" in cli("run", "--force", "--replay", str(SAMPLES))[1]
+    assert table(crawled, "SELECT count(*) FROM item_entities") > links  # a sample row did link to one
+    assert table(crawled, stored)[:len(before)] == before

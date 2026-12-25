@@ -74,7 +74,7 @@ class Ingestor:
         self.cfg = cfg
         self.now = now
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
-        self.replaying = False  # `run --replay`: saved answers add rows, and never change, close or renew one that is stored
+        self.replaying = False  # `run --replay`: saved answers add rows; a stored item, company or person is never changed, closed or renewed
         self.known_time: float | None = None  # the daemon's: the time ages are judged by (``clockwatch``)
         self.forgotten = Forgotten(conn)  # names `ninshubur forget` erased: never stored again
         self.rep = {k: float(v) for k, v in policy.get("reputation", default={}).items()}
@@ -534,6 +534,8 @@ class Ingestor:
     def _upsert_entity(self, e, src: SourceConfig, fetched_at: float) -> int | None:
         if self.forgotten.has(e.type, name=e.name, domain=e.domain, key=e.key if e.type == "company" else None):
             return None
+        if self.replaying and (had := one(self.conn, "SELECT id FROM entities WHERE key=?", (e.key,))) is not None:
+            return int(had["id"])  # a new sample row may link to it; its dates and retention period stay
         if e.type == "person":
             fields, _ = self.policy.allow_store({"name": e.name, "title": e.title, "office_city": e.city, "country": e.country,
                                                  "company_domain": e.domain, "company": e.company, "handle": e.handle},

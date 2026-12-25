@@ -11,7 +11,12 @@ SUBDIRS = ("logs", "feeds")
 
 def data_home() -> Path:
     raw = os.environ.get("NINSHUBUR_HOME")
-    return Path(raw).expanduser() if raw else Path.home() / ".ninshubur"
+    return Path(raw).expanduser() if raw else default_home()
+
+
+def default_home() -> Path:
+    """The data folder of a shell, a ``.env`` and a service that name none."""
+    return Path.home() / ".ninshubur"
 
 
 def ensure_home(home: Path | None = None) -> Path:

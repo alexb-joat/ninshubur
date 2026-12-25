@@ -32,6 +32,15 @@ your shell already sets wins. A `NINSHUBUR_HOME` in it names the data folder for
 service: export it before you run an installer, which otherwise sets `~/.ninshubur` for the service. `export NAME=value`
 works too, and a space and `#` start a comment; put a value that holds them in quotes.
 
+`stop` and `resume` end with the data folder they acted on. When that is not `~/.ninshubur` and `~/.ninshubur` exists
+too, `stop` says that it was not touched: a service installed without the variable uses it, so stop it with
+`NINSHUBUR_HOME=~/.ninshubur ninshubur stop`.
+
+A `.env` that can't be read may name another data folder than the one your shell does. Then, if your shell sets no
+`NINSHUBUR_HOME`, `ninshubur stop` still stops the default folder, says that the file could not be read and ends with exit
+code 3; `health`, `uptime`, `score --no-store`, `score --losses` and the `list` and `show` commands warn and read the default folder; `resume` and
+whatever else would change or start something is refused.
+
 Python 3.11 or newer is required. On Windows the time zone package is installed automatically.
 
 ## 2. First run
@@ -61,8 +70,11 @@ A source with no current record is not fetched by the daemon, `run`, `lookup` or
 Two cases work differently. A replay (`run --replay DIR`, `lookup --replay DIR`) needs no record: it reads saved
 responses from DIR and opens no connection, so the README's offline lines work in a fresh data folder. A replay
 also stores no record, so the next live run still waits for `sources test`. `run --replay DIR` adds the rows of the
-samples to the data folder and leaves the rest as it was: a source's dates, health and progress, and every row that is
-already stored, so no real job is closed or changed. Its sample rows stay, so try samples in a folder of their own
+samples to the data folder and leaves what was there as it was: a source's dates, health and progress, and every stored
+job, event, incident, company and person, so no real job is closed or changed. Counts still grow (a company's events,
+mentions of candidate hosts and boards, the byte ledger). The source's dates and health are put back when the replay ends
+or is stopped with Ctrl-C; a replay that is killed (`kill`, a closed terminal) leaves what it wrote.
+Its sample rows stay, so try samples in a folder of their own
 (`export NINSHUBUR_HOME=$(mktemp -d)`). An `event_sites` source names no
 host of its own (it reads the homepages of events other sources stored), so `sources test` for it fetches the one
 event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
