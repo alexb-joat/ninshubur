@@ -89,9 +89,9 @@ SMALL = {k: v for k, v in FIELDS.items() if k != "spot"}
 
 
 def test_the_column_that_holds_the_names_can_be_named():
-    table = f"<table><tr><th>Description</th><th>Hull</th><th>Money</th></tr>{ROWS}</table>"
+    table = f"<table><tr><th>Vessel</th><th>Hull</th><th>Money</th></tr>{ROWS}</table>"
     assert read(table, {"charge": ["Money"]}, fields=SMALL) == []
-    assert read(table, {"charge": ["Money"], "name": ["Description"]}, fields=SMALL) == [
+    assert read(table, {"charge": ["Money"], "name": ["Vessel"]}, fields=SMALL) == [
         {"name": "Skiff", "url": "https://boats.example/skiff", "hull": "larch", "charge": "£40"},
         {"name": "Punt", "url": "https://boats.example/punt", "hull": "oak", "charge": "£50"}]
 

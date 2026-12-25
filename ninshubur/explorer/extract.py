@@ -44,7 +44,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
 from .days import finished, year_of
-from .shown import MAX_NAMED, VISITS, beside, is_a_town, refused, speaks_of, thing, words
+from .shown import MAX_NAMED, VISITS, beside, for_a_person, is_a_town, refused, speaks_of, words
 from .shown import rows as shown_rows
 
 VERSION = 1
@@ -665,9 +665,9 @@ def _microdata_objects(doc: Doc, wanted: frozenset[str]):
         yield _md_object(n, budget)
 
 
-def _page_of(obj: dict, base: str, named: bool) -> str:
+def _page_of(obj: dict, base: str, heading: str) -> str:
     """The address of the page an object without a ``url`` is the main thing of, or "": the page it names itself (schema.org's
-    ``mainEntityOfPage``), else this page when its one heading is the object's name (``named``). Under any other heading the page may be a list
+    ``mainEntityOfPage``), else this page when its one heading is the object's name. Under any other heading the page may be a list
     with one thing on it, so nothing is said, and nothing takes the place of a ``url`` the object gives that is no link."""
     if obj.get("url"):
         return ""
@@ -677,7 +677,7 @@ def _page_of(obj: dict, base: str, named: bool) -> str:
     if isinstance(v, str) and v.strip():
         said = _link(base, v)
         return said if said and len(said) <= MAX_URL else ""
-    return _link(base, base) or "" if named else ""
+    return _link(base, base) or "" if _is_named(obj, heading) else ""
 
 
 _ENDING = re.compile(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
@@ -703,25 +703,14 @@ def _name_fields(fields: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...
     return {n: segs for n, segs in fields.items() if n in ("name", "title") and segs[-1] not in _URL_PROPS}
 
 
-def _own_name(obj: dict, rec: dict, called: dict[str, tuple[str, ...]]) -> str:
-    """What an object is called: its ``name``, else what the order reads as its name."""
-    name = _scalar(obj.get("name"))
-    return unescape(name or next((rec[n] for n in called if isinstance(rec.get(n), str)), ""))
-
-
-def _is_named(name: str, heading: str) -> bool:
-    return bool(name) and bool(heading) and _without_ending(name, heading).casefold() == heading.casefold()
-
-
-def _title(doc: Doc) -> str:
-    """The title of a page without an ``h1``, which then says what the page is about; else ""."""
-    titles = doc.find_all("title")
-    return _clip(titles[0].own_text(), 300) if len(titles) == 1 and not doc.find_all("h1") else ""
+def _is_named(obj: dict, heading: str) -> bool:
+    name = unescape(_scalar(obj.get("name")))
+    return bool(name) and _without_ending(name, heading).casefold() == heading.casefold()
 
 
 def _one_thing(told: list[tuple[dict, str]]) -> bool:
     """Whether records, each with its name, tell of one thing: there is one, or all have the same name and no field two of them have
-    differs. Without a name nothing says two are one, so they are two."""
+    differs. Without a name nothing says two are one (an article has a ``headline``, a job posting a ``title``), so they are two."""
     if len(told) == 1:
         return True
     seen: dict = {}
@@ -753,14 +742,13 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
     called = _name_fields(fields)
+    towns = [n for n in _labelled(how, fields) if n in _TOWN_FIELDS and n not in fields]
     blobs = _ld_blobs(doc)
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
     heading: str | None = None
-    title = ""
     people: set[str] = set()   # the fields whose path meets a Person: left empty, so the page's text does not fill them either
     out: list[tuple[dict, str, str]] = []   # each record, and for one without its ``url`` the page it is the main thing of, and its name
-    homeless: list[tuple[dict, str]] = []   # the records that say nothing of an address, with their names
 
     def find(ref: str) -> dict | None:
         nonlocal nodes
@@ -777,19 +765,20 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         return _whole(obj, seg, wholes)
 
     def take(obj) -> bool:
-        nonlocal heading, title
-        rec, page, name = _read(obj, fields, base, money, find, whole), "", ""
+        nonlocal heading
+        rec, page = _read(obj, fields, base, money, find, whole), ""
         if rec and any(n not in rec for n in addresses):
             if heading is None:
-                heading, title = _heading(doc), _title(doc)
-            name = _own_name(obj, rec, called)
-            page = _page_of(obj, base, _is_named(name, heading) or bool(name) and _is_named(title, name))
+                heading = _heading(doc)
+            page = _page_of(obj, base, heading)
+        if rec and towns and (town := _own_town(obj, find)):
+            rec.update({n: town for n in towns if n not in rec})
+        for n in [n for n, segs in fields.items() if n in rec and _may_name_a_person(obj, n, segs, find)]:
+            del rec[n]
         people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
-        entry = (rec, page, name if page else "")
+        entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
         if rec and entry not in out:
             out.append(entry)
-            if not page and any(n not in rec for n in addresses) and not obj.get("url") and not obj.get("mainEntityOfPage"):
-                homeless.append((rec, _own_name(obj, rec, called)))
         return len(out) >= MAX_RECORDS
 
     def all_taken() -> None:
@@ -817,47 +806,35 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
-            rec.update(_with_room(rec, beside(doc, labelled, [VISITS], _dates(how), _named(how))))
+            told = beside(doc, labelled, [VISITS], _dates(how), _named(how))
+            rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
             return recs
     if recs and called and how.get("recipes") != "on":
-        recs += _joined(doc, base, how, fields, recs, people)
-    if len({name.casefold() for _, name in homeless if name}) == len(homeless) >= 2 and not claims:   # a list whose things have no page of their own
-        for rec, _ in homeless:
-            rec.update({n: page for n in addresses if n not in rec and (page := _link(base, base))})
+        _filled_from_rows(doc, base, how, fields, recs, people)
     return recs
 
 
-def _joined(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], recs: list[dict], people: set[str]) -> list[dict]:
-    """Fills what a page's structured records leave empty from its rows and blocks (``shown.rows``): the row with the same name, when both
-    have that name once and their addresses don't differ. Gives the rows beside them when the records have nothing but a name and a link, each
-    row one that has no word of its name and no address in common with a record; so a bare record doesn't hide what the page shows."""
+def _filled_from_rows(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], recs: list[dict], people: set[str]) -> None:
+    """Fills the fields a page's structured records leave empty from its rows and blocks (``shown.rows``): from the row with the same name, when
+    both have that name once and their addresses don't differ. Adds no record, name or address."""
     called, addresses = _name_fields(fields), [n for n, segs in fields.items() if segs == ("url",)]
     names = [n for n in _labelled(how, fields) if n not in people]
     if not names or all(n in rec for rec in recs for n in names):
-        return []
-    bare = not any(n in rec for rec in recs for n in names)
+        return
     said = [next((unescape(rec[n]) for n in called if isinstance(rec.get(n), str)), "") for rec in recs]
-    rows, left = _shown(doc, base, how, fields, names), []
+    rows = _shown(doc, base, how, called, names)
     for name, url, more in rows:
-        same = [i for i, x in enumerate(said) if x and (_is_named(x, name) or _is_named(name, x))]
-        own = {n: url for n in addresses if url}
-        if len(same) == 1 and sum(_is_named(said[same[0]], x) or _is_named(x, said[same[0]]) for x, _, _ in rows) == 1:
+        same = [i for i, x in enumerate(said) if x and _same_name(x, name)]
+        if len(same) == 1 and sum(_same_name(said[same[0]], x) for x, _, _ in rows) == 1:
             rec = recs[same[0]]
-            if all(_same_page(rec.get(n, u), u) for n, u in own.items()):
-                rec.update(_with_room(rec, {n: v for n, v in {**own, **more}.items() if n not in rec}))
-        elif not same:
-            left.append((name, url, more))
-    if not bare:
-        return []
-    known, heard = {rec[n] for rec in recs for n in addresses if n in rec}, {w for x in said for w in words(x)}
-    page = _link(base, base)
-    return [{**dict.fromkeys(called, name), **{n: url or page for n in addresses if url or page}, **more} for name, url, more in left
-            if url not in known and not heard & set(words(name)) and (url or page not in known)]
+            if not url or all(rec.get(n, url).partition("#")[0].rstrip("/") == url.partition("#")[0].rstrip("/") for n in addresses):
+                rec.update(_with_room(rec, {n: v for n, v in more.items() if n not in rec and not for_a_person(n)}))
 
 
-def _same_page(a: str, b: str) -> bool:
-    return a.partition("#")[0].rstrip("/") == b.partition("#")[0].rstrip("/")
+def _same_name(a: str, b: str) -> bool:
+    """The same but for spaces and capitals. "Oak desk - large" is not "Oak desk": the ending may tell two sizes apart."""
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
 
 
 # -- the town of the business a page is of -----------------------------------------------------------------------------------
@@ -936,6 +913,20 @@ def _town_name(address: dict) -> str:
     return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
 
 
+_ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
+
+
+def _own_town(obj: dict, find: Callable[[str], dict | None]) -> str:
+    """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, or when a place has none."""
+    places = [p for key in ("location", "jobLocation") for p in (obj.get(key) if isinstance(obj.get(key), list) else [obj.get(key)]) if p]
+    towns = []
+    for p in places[:20]:
+        p = _told(p, find)
+        a = _told(p.get("address"), find) if isinstance(p, dict) and not _is_person(p) else None
+        towns.append(_town_name(a) if isinstance(a, dict) else "")
+    return towns[0] if towns and len(places) <= 20 and len({t.casefold() for t in towns}) == 1 else ""
+
+
 def _md_doubt(doc: Doc, town: str) -> bool:
     """Whether the page's microdata names who offers a thing, where one is, or another town."""
     for n in doc.find_all(pred=lambda x: "itemprop" in x.attrs):
@@ -965,6 +956,20 @@ def _person_at(obj: dict, segs: tuple[str, ...], find: Callable[[str], dict | No
         if any(_is_person(x) for x in cur):
             return True
     return False
+
+
+def _may_name_a_person(obj: dict, field: str, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
+    """Whether a field for a person (by its own name or a property on its path) gets a text that no organisation on the path vouches for."""
+    if segs[-1] in _URL_PROPS or not (for_a_person(field) or any(map(for_a_person, segs))):
+        return False
+    cur = [obj]
+    for seg in segs:
+        told = [_told(x.get(seg), find) for x in cur]
+        named = [x for v in told for x in (v if isinstance(v, list) else [v]) if x and not _is_person(x)][: MAPPED_CAPS["scan"]]
+        if named and isinstance(named[0], dict) and _ORGANISED.search(" ".join(_types(named[0]))):
+            return False   # the value is the first one's that is no Person
+        cur = [x for x in named if isinstance(x, dict)]
+    return True
 
 
 def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
@@ -1019,61 +1024,29 @@ def _is_the_pages(rec: dict, called: Iterable[str], addresses: list[str], headin
         rec.get(n, here) == here for n in addresses)
 
 
-_NO_THING = frozenset({"ContactPage", "AboutPage", "FAQPage", "ProfilePage", "CollectionPage", "SearchResultsPage", "CheckoutPage", "ItemList"})
-
-
-def _may_be_a_thing(doc: Doc) -> bool:
-    """Whether the page's own data leaves it open that the page is about one thing: it doesn't say that it is a contact page, a list or a
-    person's page, and its heading is not the name of a person it has."""
-    stack: list = _ld_blobs(doc)
-    heading, budget = _heading(doc).casefold(), 20_000
-    while stack and budget > 0:
-        budget -= 1
-        cur = stack.pop()
-        if isinstance(cur, list):
-            stack.extend(cur)
-        elif isinstance(cur, dict):
-            if _types(cur) & _NO_THING or _is_person(cur) and _names(_scalar({"@value": cur.get("name")}), heading):
-                return False
-            stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
-    for n in doc.find_all(pred=lambda x: bool({"itemscope", "itemprop"} & x.attrs.keys())):
-        if {_bare(t) for t in _md_tokens(n)} & _NO_THING:
-            return False
-        if "name" in n.attrs.get("itemprop", "").split() and _names(_md_value(n, [100]), heading):
-            holder = next((a for a in n.ancestors() if "itemscope" in a.attrs), None)
-            if holder is not None and "Person" in {_bare(t) for t in _md_tokens(holder)}:
-                return False
-    return budget > 0
-
-
-def _names(person: str, heading: str) -> bool:
-    person = unescape(person).casefold()
-    return bool(person) and (person in heading or heading in person)
-
-
-def _shown(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], names: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
-    """What the page shows with labels: its rows and blocks, else the one thing it is about; each with its name, its own link and its values."""
+def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+    """The rows and blocks a page shows with labels, each with its name, its own link and its values."""
     named = _named(how)
-    heads = frozenset(label for n in _name_fields(fields) for label in named.get(n, ()))
-    found = shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
-    if not found and _may_be_a_thing(doc) and (one := thing(doc, names, [VISITS], _dates(how), named)):
-        found = [(one[0], _link(base, base), one[1])]
-    return found
+    heads = frozenset(label for n in called for label in named.get(n, ()))
+    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
 
 
 def shown_records(doc: Doc, base: str, how) -> list[dict]:
-    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``), or
-    the one thing the page is about (``shown.thing``). A row's link is its name's, else the page's own address."""
+    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
+    link is its name's, else the page's own address."""
     spec = _spec(how)
     if spec is None:
         return []
     fields = spec[1]
-    called, names, page = _name_fields(fields), _labelled(how, fields), _link(base, base)
+    called = [n for n, segs in fields.items() if segs == ("name",)]
+    names = _labelled(how, fields)
     if not called or not names:
         return []
+    page = _link(base, base)
+    named = _named(how)
+    heads = frozenset(label for n in called for label in named.get(n, ()))
     out: list[dict] = []
-    found = _shown(doc, base, how, fields, names)
-    for name, url, rec in found:
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads):
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}

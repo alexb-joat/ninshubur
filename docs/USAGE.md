@@ -868,17 +868,13 @@ other names, such as a seller's, are.
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
 page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
-page's one heading (without one, its title) is the record's name. When different records name one page as their own, none of them gets it. Two or more things on a list that say nothing of an address, each with its own name, get the list's address. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
+page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
 **Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
 list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
 from", and what the structured data gives always comes first. The label may leave out a vague word: `Deadline` fits
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
-
-A label can also stand in one line with others (`Weight: 12 kg; Tone: A`), beside another pair in one table row, in bold before its value,
-in a box of its own beside the value's box, or before a dash (`Weight – 12 kg`). Where no colon marks the label, it counts only when it is one
-of the order's fields. A line in which it isn't clear where one value ends gives nothing.
 
 When a site uses another word, name its label in the order file:
 
@@ -902,28 +898,22 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
-  When no column is called so, the name is the first column before the order's fields whose cells are all different and mostly letters, or the
-  one with the links to the things' pages; columns such as `No.`, `Type`, `Photo` or `Maker` are passed over. A column called `Size`, `Service` or
-  `Player` there means that the table is not a list of things, and when two columns could be the name, the table gives nothing. If it picks a
-  wrong column, name the right one in `labels`. The headings may be plain cells when two of them fit the name or a field.
-  When no name on the list is a link, a row or a block gets the one link beside its name, if each has its own on the same site and it isn't
-  one to write, to book or to a seller. Without any it gets the page's address, so the same thing on two list pages is two rows.
-- A page without structured data and without such a list gives one record when it is about one thing: its one main heading is the name, the
-  page's address the link. It needs at least two of the order's fields, and a third of them, beside labels under that heading. Nothing comes
-  from a heading such as `Contact`, `Our bells` or `Price list`, from a page where a label has two values, or from one that looks like a
-  person's (a name for a heading, and a phone number or an occupation under it). A page of a shop or a museum with the same labels can give a row.
-- A page with structured data for several things fills what they leave empty from the table row or the block with the same name, when that name
-  is there once on both sides and the addresses don't differ. When the structured records have only a name and a link, rows that share no word
-  of their names and no address with them give records too.
-- The name is what the order reads from `name`, or else from `headline`, `title` or `legalName`, or a field called `name` or `title`.
+  A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
+- A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
+  and capitals: `Oak desk - large` is not `Oak desk`), when that name
+  is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
+- For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
 - Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
   `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
-  field, the field stays empty. A plain list of people under a column called `Name` can still give rows.
+  field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
+  organisation or a business. A plain list of people under a column called `Name` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
+- An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
+  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one.
 - A field called `town`, `city`, `place` or `location` that is still empty takes the town from the page's own business data (the
   `addressLocality` of a shop, a shelter, a hostel or another business with a door, in JSON-LD); never its street. It does so only when the
   page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
