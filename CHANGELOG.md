@@ -260,6 +260,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur order results ID --csv` writes the file as UTF-8 also when the output is redirected under another character set, as on Windows. It stopped with a `UnicodeEncodeError` and left an empty file.
 - Renaming a field on the Orders tab no longer deletes another field's "Read from" or label while the typed name passes through that field's name, and two fields of one name cannot be saved.
 - `ninshubur order edit` refuses a value whose text after a `#` would be dropped as a comment, and says to quote it; it stored `Grants` for `title=Grants # 2027 round`.
+- `ninshubur recipe undo` of a change that a later one of the same recipe has replaced names that later change to undo first, instead of blaming an edit by hand.
 
 ## 0.3.2 - 2026-12-19
 

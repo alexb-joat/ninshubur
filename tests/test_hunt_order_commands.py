@@ -114,3 +114,15 @@ const buttons = els.preview.kids.at(-1).kids.filter((e) => e.tag === 'button');
 console.log(JSON.stringify([texts(els.preview), buttons.slice(1).map((b) => b.props.disabled), reads()]));""")
     assert "two fields are called date" in got[0] and got[1] == [True, True]
     assert got[2] == ["", "startDate", "location.name"]  # each row still shows its own
+
+
+# -- recipe undo ---------------------------------------------------------------------------------------------------------------------
+def test_undoing_a_change_that_is_not_the_last_names_the_later_one(setup, run):  # noqa: F811
+    home, f = setup
+    assert run("import", str(f), *PAGE, "--yes")[0] == 0
+    bump(f, 2)
+    assert run("import", str(f), *PAGE, "--yes")[0] == 0
+    before = files(home)
+    code, out, _ = run("undo", "1", "--yes")
+    assert code == 2 and "#1 is no longer the last one" in out and "#2" in out and "by hand" not in out
+    assert files(home) == before

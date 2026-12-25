@@ -627,6 +627,11 @@ def undo(change: int | None = None, *, home=None, now: float, write: bool = True
                 return out
             out.path, out.before = p, _sha(raw)
             if out.before != (target.get("after") or ""):
+                newer = next((r for r in reversed(pending) if r["id"] > target["id"] and r.get("recipe") == target.get("recipe")), None)
+                if newer and out.before == (newer.get("after") or ""):  # not by hand: a later change that can be undone first
+                    out.refusals.append(f"change #{target['id']} is no longer the last one of {p.name} (#{newer['id']} is); undo "
+                                        f"#{newer['id']} first")
+                    return out
                 out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put back")
                 return out
             keep: bytes | None = None
