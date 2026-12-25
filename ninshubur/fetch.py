@@ -848,10 +848,11 @@ class Fetcher:
 
         max_bytes = min(plan.max_bytes, self.hard_cap)
         state = None if self.look else self.conn.execute(
-            "SELECT etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
+            "SELECT url, etag, last_modified, content_hash FROM fetch_state WHERE key=?", (plan.key,)).fetchone()
         headers = dict(plan.headers)
         conditional = False
-        if state and plan.method == "GET" and not unconditional:
+        # A key can come to stand for another address (event_sites keys a page by its link's rank): that one has no validators.
+        if state and plan.method == "GET" and not unconditional and state["url"] in ("", plan.log_url or plan.url):
             if state["etag"]:
                 headers["If-None-Match"] = state["etag"]
                 conditional = True

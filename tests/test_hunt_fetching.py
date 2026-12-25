@@ -98,3 +98,25 @@ def test_a_source_quarantined_before_stays_so_and_the_run_says_how_to_release_it
     [report] = env.run_once(only="news")
     assert env.source("news")["health"] == "quarantined" and stored(env) == []
     assert "`ninshubur sources review news --clear`" in report.note
+
+
+def test_validators_are_sent_only_to_the_address_that_gave_them(home):
+    since = "Mon, 21 Dec 2026 10:00:00 GMT"
+    asked: list[tuple[str, str | None]] = []
+
+    def answer(request):
+        asked.append((request.url.path, request.headers.get("if-modified-since")))
+        return httpx.Response(200, content=rss(len(asked)), headers={"Content-Type": "application/rss+xml", "Last-Modified": since})
+
+    env = news(home, [GOOD], {("blog.example", "/good.xml"): answer, ("blog.example", "/other.xml"): answer})
+    env.run_once()
+    env.clock.advance(86400)
+    env.run_once(force=True)
+    # the same key now stands for another address (event_sites keys a page by its link's rank)
+    env.conn.execute("UPDATE fetch_state SET url='https://blog.example/other.xml'")
+    env.clock.advance(86400)
+    env.run_once(force=True)
+    env.conn.execute("UPDATE fetch_state SET url=''")  # a row that records no address keeps working
+    env.clock.advance(86400)
+    env.run_once(force=True)
+    assert [s for _, s in asked] == [None, since, None, since]
