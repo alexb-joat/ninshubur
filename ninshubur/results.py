@@ -603,18 +603,25 @@ def _found(ts: Any) -> str | None:
     return datetime.fromtimestamp(float(ts), UTC).strftime("%Y-%m-%d %H:%M") if isinstance(ts, (int, float)) and ts > 0 else None
 
 
-def _moment(value: Any) -> Any:
-    """A stored ``date`` or ``datetime`` field (seconds since 1970, UTC) as text: the day, with the UTC time when it is not midnight.
+def _moment(value: Any, zone: Any = 0) -> Any:
+    """A stored ``date`` or ``datetime`` field (seconds since 1970, UTC) as text: the day, with the time and its zone when it is not
+    midnight. ``zone`` is the offset in seconds the page wrote the time in, and the text is the page's own time (``2027-06-10 00:30
+    +02:00``); None, the page names no zone, and none is shown; anything else, such as a row stored before zones were kept, is UTC.
     Anything that is not such a number is given back as it is. Counted from 1970 by hand, as ``fromtimestamp`` takes no earlier time
     on Windows."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return value
     try:
-        at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=value)
+        offset = zone if type(zone) is int and abs(zone) < 86400 else 0
+        at = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=value + offset)
     except (OverflowError, ValueError):
         return value
     day = at.date().isoformat()
-    return day if (at.hour, at.minute, at.second) == (0, 0, 0) else f"{day} {at.hour:02}:{at.minute:02}"
+    if (at.hour, at.minute, at.second) == (0, 0, 0):
+        return day
+    ahead = abs(offset) // 60
+    name = "" if zone is None else f" {'-' if offset < 0 else '+'}{ahead // 60:02}:{ahead % 60:02}" if offset else " UTC"
+    return f"{day} {at.hour:02}:{at.minute:02}{name}"
 
 
 def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
@@ -626,6 +633,11 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
                              ORDER BY first_seen_at DESC, id DESC""", (order.id,))
     names = list(order.fields)
     dated = {n for n, s in order.fields.items() if s.get("type") in ("date", "datetime")}
+    req = [n for n, s in order.fields.items() if s.get("required")] or names
+
+    def key(values: dict) -> str:  # the same record seen again is the same required values, as stored (the hand-off's own idea of one record)
+        return repr([values.get(n) for n in req])
+
     mine, left_out = [], 0
     for it in found:
         if it["tainted"]:
@@ -633,19 +645,17 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
             continue
         a = uj(it["attrs"]) if isinstance(it["attrs"], str) else (it["attrs"] or {})
         values = a.get("fields") if isinstance(a, dict) and isinstance(a.get("fields"), dict) else {}
-        mine.append((it, a, {n: _moment(values.get(n)) if n in dated else values.get(n) for n in names}))
-
-    def key(fields: dict) -> str:  # the same record seen again is the same required values (the hand-off's own idea of one record)
-        req = [n for n, s in order.fields.items() if s.get("required")] or names
-        return repr([fields.get(n) for n in req])
+        zones = a.get("zones") if isinstance(a, dict) and isinstance(a.get("zones"), dict) else {}
+        fields = {n: _moment(values.get(n), zones.get(n, 0)) if n in dated else values.get(n) for n in names}
+        mine.append((it, a, fields, key(values)))
 
     sites: dict[str, set[str]] = {}
-    for _, a, fields in mine:
-        sites.setdefault(key(fields), set()).add(str(a.get("site") or ""))
+    for _, a, _, same in mine:
+        sites.setdefault(same, set()).add(str(a.get("site") or ""))
     letters = {c["source"]: c["grade"]["value"] for c in scorecards(conn, now)["sources"]}
     out = []
-    for it, a, fields in mine:
-        g = company_grade(["explorer"], len(sites[key(fields)]), letters)
+    for it, a, fields, same in mine:
+        g = company_grade(["explorer"], len(sites[same]), letters)
         out.append({"id": int(it["id"]), "fields": fields, "source": str(a.get("site") or ""), "stage": str(a.get("stage") or ""),
                     "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"])})
     return {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}

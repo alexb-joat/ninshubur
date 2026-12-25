@@ -879,7 +879,11 @@ Twenty rows give a wide interval; `--rows 50` narrows it. A page may have change
 table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
 anything or changes the order's records.
 
-## 6k. Orders: prices, and when an order stops
+## 6k. Orders: dates, prices, and when an order stops
+
+**Dates.** A `date` field holds the day the page wrote. A `datetime` field shows the page's own time with its zone, in the table, the CSV,
+the JSON and the sheet: `2027-06-10 00:30 +02:00`, or `2027-06-10 19:30 UTC`. When the page names no zone, none is shown. A row read by
+version 0.3.2 or earlier shows the time in UTC until its page is read again, also when the page named no zone.
 
 **Prices.** Give a field the type `money` and map it to the amount, for example `price: offers.price`. The amount and its currency
 stay together from the page to the file:

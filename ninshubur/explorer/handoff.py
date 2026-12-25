@@ -47,7 +47,7 @@ from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
-from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str
+from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str, written_zone
 from .caps import OPTIONAL_KEYS, RECORD_CAPS
 from .traps import canonical
 
@@ -358,10 +358,12 @@ def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, 
     title = next((str(row[n]) for n, s in order.fields.items() if s["type"] == "str" and row.get(n)), "") or order.title
     url = next((str(row[n]) for n, s in order.fields.items() if s["type"] == "url" and row.get(n)), "") or r["page"]
     values = {n: row[n] for n in order.fields if n in row}
+    # a time is stored as the moment it is; the zone the page wrote it in goes beside it (None: the page names none), for the table
+    zones = {n: written_zone(r["fields"].get(n)) for n in values if order.fields[n]["type"] == "datetime"}
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind="discovery", title=title[:CAPS["name"]], url=url, text="",
                 published_at=None, tier=3,
                 attrs={"found_by": "explorer", "order": order.id, "fields": values, "site": r["site"], "page": r["page"],
-                       "stage": r["stage"]},
+                       "stage": r["stage"], **({"zones": zones} if zones else {})},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
@@ -383,11 +385,14 @@ def _keep_from_other_pages(conn: sqlite3.Connection, item: Item, order: order_fi
         return
     old = json.loads(held["attrs"] or "{}")
     values, page, had = item.attrs["fields"], item.attrs["page"], old.get("read_on") or {}
+    zones = old.get("zones") if isinstance(old.get("zones"), dict) else {}
     read_on = {}
     for n, v in (old.get("fields") or {}).items():
         source = had.get(n, old.get("page"))
         if n not in values and source != page and n in order.fields and _still_fits(v, order.fields[n]):
             values[n], read_on[n] = v, source
+            if n in zones:
+                item.attrs.setdefault("zones", {})[n] = zones[n]
     if read_on:
         item.attrs["read_on"] = read_on
 

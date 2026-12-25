@@ -60,7 +60,7 @@ def test_the_table_has_the_fields_as_columns_then_source_stage_grade_and_found(c
 
 
 @pytest.mark.parametrize("stored, shown", [("1874-06-01", "1874-06-01"), ("2027-01-15", "2027-01-15"), ("1970-01-01", "1970-01-01"),
-                                           ("2027-01-15T19:30:00+01:00", "2027-01-15 18:30"), ("0874-06-01", "0874-06-01"), (None, None)])
+                                           ("2027-01-15T19:30:00+01:00", "2027-01-15 18:30 UTC"), ("0874-06-01", "0874-06-01"), (None, None)])
 def test_a_date_is_shown_as_a_date_and_never_as_seconds(conn, stored, shown):
     # the store holds a date as seconds since 1970: the table showed -3016396800.0 for 1874-06-01
     o = orders.parse(ORDER.replace("publisher: {type: str}", "made: {type: date}").replace("publisher: publisher.name", "made: dateCreated"))
