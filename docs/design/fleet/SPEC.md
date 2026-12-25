@@ -125,7 +125,7 @@ Columns are added with a guarded `ALTER TABLE` in `_connect` (`pace.py:54`); a p
 
 ## 6. Budget in one write
 
-Today the check reads the ledger (`fetch.py:555` via `bytes_today`, `fetch.py:503`; table `budget_ledger`, `db.py:101`; looks are added from the fetch log) and the spend is written after the response (`ledger_add`, `fetch.py:902`, `db.py:266`). Two crawlers can both pass the check, then both spend. With D2 option A the reservation is one statement (the sum and the insert run under one write lock):
+Today the check reads the ledger (`fetch.py:555` via `bytes_today`, `fetch.py:503`; table `budget_ledger`, `db.py:102`; looks are added from the fetch log) and the spend is written after the response (`ledger_add`, `fetch.py:902`, `db.py:266`). Two crawlers can both pass the check, then both spend. With D2 option A the reservation is one statement (the sum and the insert run under one write lock):
 
 ```sql
 INSERT INTO budget_ledger (ts, kind, amount, ref)

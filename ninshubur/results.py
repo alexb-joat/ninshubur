@@ -95,10 +95,10 @@ def describe(name: str, items: list[dict], held: int = 0) -> str:
 
 def decisions_by_company(conn: sqlite3.Connection, profile: str) -> dict[str, str]:
     """Company key -> 'accepted' or 'dismissed': your latest decision on any of the profile's suggestions naming the company
-    (``done`` counts as accepted). Reads only."""
+    (``done`` counts as accepted). The latest is the one stored last, whatever the clock said. Reads only."""
     out: dict[str, str] = {}
     for r in db_rows(conn, """SELECT s.entity_keys AS keys, f.status AS status FROM feedback f JOIN suggestions s ON s.id = f.suggestion_id
-                              WHERE s.profile=? ORDER BY f.at, f.id""", (profile,)):
+                              WHERE s.profile=? ORDER BY f.id""", (profile,)):
         decision = "accepted" if r["status"] in ("accepted", "done") else "dismissed" if r["status"] == "dismissed" else None
         for key in uj(r["keys"], []):
             if isinstance(key, str) and key.startswith("company:"):

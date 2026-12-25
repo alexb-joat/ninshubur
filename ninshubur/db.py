@@ -7,7 +7,8 @@ import json
 import os
 import sqlite3
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -276,6 +277,23 @@ def ledger_add(conn: sqlite3.Connection, kind: str, amount: float, ref: str | No
 def ledger_sum(conn: sqlite3.Connection, kind: str, since: float) -> float:
     row = conn.execute("SELECT COALESCE(SUM(amount), 0) AS s FROM budget_ledger WHERE kind=? AND ts>=?", (kind, since)).fetchone()
     return float(row["s"]) if row else 0.0
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """All the writes inside, or none. The write lock is taken first, so what is read inside is still true when it is
+    written. Inside a caller's transaction it joins that one."""
+    if conn.in_transaction:
+        yield
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.execute("COMMIT")
+    except BaseException:
+        if conn.in_transaction:  # SQLite ends some failed transactions itself (a full disk)
+            conn.execute("ROLLBACK")
+        raise
 
 
 def rows(conn: sqlite3.Connection, sql: str, params: Iterable[Any] = ()) -> list[dict]:

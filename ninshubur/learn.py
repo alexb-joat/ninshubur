@@ -15,7 +15,7 @@ Two families of key are proposed, and no other:
   decisions made since ``settings`` last changed that key count, so the same decisions never push it twice. The evidence
   check comes first: a value is proposed only when the 95% Wilson interval of the yes share leaves out one half, so a
   lean that chance alone could explain moves nothing (5 votes need 5 to 0, 10 need 9 to 1, 20 need 15 to 5).
-- ``costs.minutes.<kind>``: the median of the minutes you logged on ``done`` for that kind.
+- ``costs.minutes.<kind>``: the median of the minutes you logged on ``done`` for that kind, once per suggestion.
 
 Either way the proposal stays inside the key's bounds and at most ``STEP`` (25%) from the current effective value, so one
 odd week cannot swing it, and a key with fewer than ``MIN_DECISIONS`` decisions gets "not enough decisions yet" instead of
@@ -83,9 +83,10 @@ def candidates() -> list[Setting]:
 
 # --- reading -------------------------------------------------------------------------------------
 def decisions_from(conn: sqlite3.Connection) -> list[Decision]:
-    """Every recorded decision, oldest first. A decision whose suggestion is gone (forgotten) has no kind and is left out."""
+    """Every recorded decision, in the order they were stored, so a clock that was set back can't bring an older one
+    in front. A decision whose suggestion is gone (forgotten) has no kind and is left out."""
     q = ("SELECT f.suggestion_id, s.kind, f.at, f.status, f.outcome, f.minutes_spent FROM feedback f "
-         "JOIN suggestions s ON s.id = f.suggestion_id ORDER BY f.at, f.id")
+         "JOIN suggestions s ON s.id = f.suggestion_id ORDER BY f.id")
     return [Decision(int(r[0]), str(r[1]), float(r[2]), str(r[3]), r[4], r[5]) for r in conn.execute(q)]
 
 
@@ -180,11 +181,13 @@ def propose_one(setting: Setting, layers: Layers, decisions: list[Decision], sta
     if family == "value":
         if setting.key in starts:
             at, p.since = starts[setting.key]
-            mine = [d for d in mine if d.at > at]
+            mine = [d for d in _latest(mine).values() if d.at > at]  # the latest first: an older one must not stand in for it
         c = p.counts = vote_counts(mine)
         n = c["decided"]
     else:
-        logged = [d.minutes for d in mine if d.status == "done" and isinstance(d.minutes, int) and d.minutes >= 0]
+        # Once per suggestion that is done now: a corrected `done` replaces the minutes, one without --minutes keeps them.
+        given = {d.suggestion_id: d.minutes for d in mine if d.status == "done" and isinstance(d.minutes, int) and d.minutes >= 0}
+        logged = [given[sid] for sid, d in _latest(mine).items() if d.status == "done" and sid in given]
         p.counts = {"done_with_minutes": len(logged)}
         n = len(logged)
     since = f" since {p.since}" if p.since else ""

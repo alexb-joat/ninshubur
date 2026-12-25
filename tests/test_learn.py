@@ -346,3 +346,44 @@ def test_decisions_on_a_kind_no_setting_covers_are_named_not_silently_dropped(de
     assert "0 proposals: a key needs 5 decisions (accept, dismiss, done) before a number is proposed." in out
     code, out, err = cli("settings", "propose", "--json")
     assert json.loads(out)["uncovered"] == {"conference_trip": 2}
+
+
+# --- corrections --------------------------------------------------------------------------------------
+def test_with_the_clock_set_back_the_decision_made_last_still_counts(desk):
+    sids = [desk.suggestion("service_request_lead") for _ in range(6)]
+    for sid in sids:
+        desk.fb.accept(sid)
+    desk.t -= 3600                                  # the clock goes back an hour, then the person changes their mind
+    for sid in sids:
+        desk.fb.dismiss(sid)
+    p = desk.report()["base_value_usd.service_request_lead"]
+    assert (p.counts["accepted"], p.counts["dismissed"]) == (0, 6) and p.proposed < p.current
+
+
+def test_a_decision_taken_back_before_the_last_change_of_the_setting_by_a_wrong_clock_does_not_count_as_a_yes(desk):
+    sid = desk.suggestion("service_request_lead")
+    desk.fb.accept(sid)
+    at = desk.t - 1800                              # the setting was changed half an hour before the accept
+    desk.t -= 3600
+    desk.fb.dismiss(sid)
+    key = "base_value_usd.service_request_lead"
+    layers = S.read_layers(desk.home)
+    p = learn.propose_one(S.REGISTRY[key], layers, learn.decisions_from(desk.conn), {key: (at, "apply #1")})
+    assert p.counts["accepted"] == 0
+
+
+def test_a_corrected_done_counts_its_minutes_once(desk):
+    sids = [desk.suggestion("cfp_submit") for _ in range(5)]
+    for sid in sids[:3]:
+        for minutes in (100, 10):                   # 100 by mistake, then accepted again and corrected
+            desk.fb.accept(sid)
+            desk.fb.done(sid, "won", minutes)
+    p = desk.report()["costs.minutes.cfp_submit"]
+    assert p.status == "too_few" and p.counts == {"done_with_minutes": 3}
+    for sid in sids[3:]:
+        desk.fb.done(sid, "won", 10)
+    desk.fb.accept(sids[0])
+    assert desk.report()["costs.minutes.cfp_submit"].counts == {"done_with_minutes": 4}   # open again: not done now
+    desk.fb.done(sids[0], "lost")                   # only the outcome is corrected: its minutes stay
+    p = desk.report()["costs.minutes.cfp_submit"]
+    assert p.counts == {"done_with_minutes": 5, "median": 10}
