@@ -15,6 +15,7 @@ so these rules can only bring ``broken`` sooner, never later.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import hashlib
 import json
@@ -37,6 +38,7 @@ from .db import j, ledger_estimated, ledger_sum, one, rows, uj
 from .fetch import STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
+from .pageview import VIEWS
 from .policy import Policy, host_of
 
 BROKEN_STATUSES = {401, 403, 404, 410}  # 401 and 403: the site said no; five in a row make that ADDRESS gone (see Addresses)
@@ -48,6 +50,14 @@ FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
 FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
+
+
+def _queue(followups: list[FetchPlan], seen_keys: set[str], nxt: list[FetchPlan]) -> None:
+    """Add to the next round the follow-ups not yet asked in this one."""
+    for fp in followups:
+        if fp.key not in seen_keys:
+            seen_keys.add(fp.key)
+            nxt.append(fp)
 
 
 def raised_at(e: BaseException) -> str:
@@ -890,6 +900,10 @@ class Scheduler:
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
                     report.unchanged += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
+                    # The same page still links to the same subpages, and those may have changed: ask them all the same.
+                    if f.status == 200 and spec.name in VIEWS and round_no < MAX_FOLLOWUP_ROUNDS:
+                        with contextlib.suppress(Exception):  # nothing is stored from this: it was read before
+                            _queue(adapter.parse(src, f, now).followups, seen_keys, nxt)
                     continue
                 if f.status != 200:
                     report.errors += 1
@@ -932,10 +946,7 @@ class Scheduler:
                     continue
                 self._note(adapter, state, plan, ok=True, codes=codes_after, now=now)
                 if round_no < MAX_FOLLOWUP_ROUNDS:
-                    for fp in parsed.followups:
-                        if fp.key not in seen_keys:
-                            seen_keys.add(fp.key)
-                            nxt.append(fp)
+                    _queue(parsed.followups, seen_keys, nxt)
             if integrity or not nxt:
                 break
             queue = nxt
