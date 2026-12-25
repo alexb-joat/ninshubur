@@ -1246,3 +1246,14 @@ def test_a_target_company_is_not_found_inside_another_word():
     assert p.company_by_name("Research Council") is None and p.company_by_name("Archway") is None
     assert p.company_by_name("Arc") and p.company_by_name("ARC Inc") and p.company_by_name("Quill Labs Europe")
     assert p.company_by_name("Quill") and p.company_by_name("Aquill Labs") is None
+
+
+def test_a_conference_is_not_held_on_the_morning_of_its_last_day(home):
+    env, sug = build_env(home)
+    p = list(sug.profiles.values())[0]
+    last = dt.datetime(2026, 11, 12, tzinfo=dt.UTC).timestamp()  # PyCon PT runs 10 to 12 Nov; dates are midnight UTC
+    env.clock.advance(last + DAY / 2 - env.clock.now())
+    assert not any("PyCon" in s.title for s in Suggester(env.conn, env.policy, env.cfg, sug.profiles, now=env.clock.now).build_conference_prospecting(p))
+    env.clock.advance(DAY / 2)
+    held = Suggester(env.conn, env.policy, env.cfg, sug.profiles, now=env.clock.now).build_conference_prospecting(p)
+    assert any(s.title.startswith("Follow up") and "PyCon" in s.title for s in held)

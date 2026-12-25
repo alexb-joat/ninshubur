@@ -304,7 +304,7 @@ class Suggester:
                 phase = "upcoming"
                 w = timing.Window(max(now, start - 28 * DAY), max(now, start - 7 * DAY), min(start, max(now + DAY, start - 7 * DAY)))
                 expires = end + DAY
-            elif end < now and now - end <= 180 * DAY:
+            elif end + (DAY if end % DAY == 0 else 0) <= now and now - end <= 180 * DAY:  # a day alone lasts to its end
                 phase = "held"
                 w = timing.Window(now, now + 21 * DAY, None)
                 expires = now + 45 * DAY
