@@ -249,6 +249,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A `profiles.yaml` entry of the wrong shape, such as `target_companies: [Acme]`, a threshold or weight written in words or `geos: [Lisbon]`, is refused in one line that names the profile and the key. It ended in a Python error.
 - A company on an event page counts as one of your `target_companies` only when the two names are the same, or one begins with the other in whole words ("Acme" and "Acme Europe"). A target "Arc" matched "Research Council" and raised the value of that event.
 - A conference is no longer "held" from the morning of its last day: the suggestion to follow up comes once that day is over (midnight UTC), and no longer asks what the event delivered while people are still there.
+- `ninshubur score --losses` and the Performance tab no longer say that URLs "return when the site reopens" for a site whose probes were refused, for one by its robots.txt. That site never reopens, so its URLs now count in the cost.
 
 ## 0.3.2 - 2026-12-19
 

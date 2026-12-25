@@ -273,16 +273,19 @@ def _waiting(fr: _Db, now: float) -> dict:
 
 def _held(fr: _Db, since: float) -> dict[str, dict]:
     """URLs dropped because their site was stopped in the window (a stop drops the site's queue), by the code of the stop
-    reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". ``returns`` marks an environment stop,
-    whose URLs go back to the queue when the site reopens (``stopcodes._reopen``): delayed, not lost."""
+    reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". An environment stop
+    may give them back to the queue (``stopcodes._reopen``): delayed, not lost. ``back`` counts those:
+    a site whose probes got no answer reopens only when the last one met a transport fault (``stopcodes.resume_sites``)."""
     out: dict[str, dict] = {}
     for reason, urls, sites in _all(fr, "SELECT s.status_reason, COUNT(f.url), COUNT(DISTINCT s.site) FROM explorer_sites s "
                                         "LEFT JOIN explorer_frontier f ON f.site=s.site AND f.status='dropped' "
                                         "WHERE s.status != 'open' AND COALESCE(s.status_at, 0) >= ? GROUP BY s.status_reason", (since,)):
         code = stopcodes.code_of(reason) or "unknown"
-        d = out.setdefault(code, {"urls": 0, "sites": 0, "returns": _class_of(code)[0] == stopcodes.ENVIRONMENT})
+        d = out.setdefault(code, {"urls": 0, "sites": 0, "back": 0})
         d["urls"] += urls
         d["sites"] += sites
+        if _class_of(code)[0] == stopcodes.ENVIRONMENT and (code != "probe_no_answer" or stopcodes.cause_of(reason) in stopcodes.ENV_CAUSES):
+            d["back"] += urls
     return out
 
 
@@ -577,7 +580,7 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
         return causes.setdefault((stream, cause), {
             "cause": cause, "stream": stream, "class": klass, "where": where, "requests_lost": 0, "requests": 0,
             "share": None, "lo": None, "hi": None, "cycles_lost": 0, "cycles_lost_before_a_request": 0, "cycles": 0,
-            "urls_held": 0, "sites_held": 0, "urls_return": False, "cost": 0})
+            "urls_held": 0, "sites_held": 0, "urls_back": 0, "urls_return": False, "cost": 0})
 
     for x in s["losses"]:
         e = entry(x["stream"], x["cause"])
@@ -593,12 +596,13 @@ def losses(home: Path, now: float, days: int, s: dict | None = None) -> dict:
     if silent > 0:  # a stretch with no beat (not a stop code): no run, so no request either
         entry("explorer", "no_heartbeat").update(cycles_lost=silent, cycles_lost_before_a_request=silent, cycles=cycles_n)
     for code, h in s["held"].items():
-        entry("explorer", code).update(urls_held=h["urls"], sites_held=h["sites"], urls_return=h.get("returns", False))
+        entry("explorer", code).update(urls_held=h["urls"], sites_held=h["sites"], urls_back=h["back"],
+                                       urls_return=h["urls"] > 0 and h["back"] == h["urls"])
     out = []
     for e in causes.values():
         # a run whose requests failed is already in requests_lost; URLs an environment stop gives back are delayed, not lost
         e["cost"] = (e["requests_lost"] + e["cycles_lost_before_a_request"] * PAGES_PER_RUN
-                     + (0 if e["urls_return"] else e["urls_held"]))
+                     + e["urls_held"] - e["urls_back"])
         if e["cycles_lost"] and e["cycles"]:
             e["cycle_share"] = _interval(e["cycles_lost"], e["cycles"])
         if e["cost"] > 0 or e["cycles_lost"] or e["urls_held"]:  # a cause that cost nothing new still shows, last
@@ -706,7 +710,10 @@ def run_text(e: dict) -> str:
 
 def held_text(e: dict) -> str:
     out = f"{_plural(e['urls_held'], 'URL')} dropped on {_plural(e['sites_held'], 'site')}"
-    return out + (" (they return when the site reopens; not in the cost)" if e.get("urls_return") else "")
+    if e.get("urls_return"):
+        return out + " (they return when the site reopens; not in the cost)"
+    back = e.get("urls_back", 0)
+    return out + (f" ({back:,} of them return when their site reopens; those are not in the cost)" if back else "")
 
 
 def loss_lines(rep: dict) -> list[str]:

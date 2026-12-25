@@ -535,3 +535,17 @@ def test_a_score_history_in_another_encoding_is_not_replaced(home, capsys, monke
     assert path.read_bytes() == data
     assert code == 1 and f"today's row was not stored: cannot use {path}: " in err and "Save the file again as UTF-8" in err
     assert err.count("\n") == 1
+
+
+def test_urls_of_a_site_that_refused_its_probes_are_not_said_to_return(tmp_path):
+    """``probe_no_answer`` is an environment code, but ``resume_sites`` reopens a site only when its last probe met a transport fault."""
+    _stop_site(tmp_path, "wall.example", "probe_no_answer: 3 probes without an answer (last: robots_disallow)", 40, at(1))
+    rep = score.losses(tmp_path, NOW, 12)
+    by = {e["cause"]: e for e in rep["causes"]}["probe_no_answer"]
+    assert (by["urls_held"], by["cost"], by["urls_return"]) == (40, 40, False)
+    assert "they return" not in "\n".join(score.loss_lines(rep))
+    _stop_site(tmp_path, "slow.example", "probe_no_answer: 3 probes without an answer (last: ConnectTimeout)", 5, at(1))
+    rep = score.losses(tmp_path, NOW, 12)
+    by = {e["cause"]: e for e in rep["causes"]}["probe_no_answer"]
+    assert (by["urls_held"], by["sites_held"], by["urls_back"], by["cost"], by["urls_return"]) == (45, 2, 5, 40, False)
+    assert "45 URLs dropped on 2 sites (5 of them return when their site reopens; those are not in the cost)" in "\n".join(score.loss_lines(rep))
