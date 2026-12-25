@@ -85,6 +85,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - `stop`, `resume`, `health`, `uptime`, `score`, `serve`, `order` and `recipe` use the data folder that a `.env` in the current folder names, as `run` does. Before, with `NINSHUBUR_HOME` in a `.env`, `ninshubur stop` said "stopped" and stopped another folder. If you set it that way, look in `~/.ninshubur` for orders and recipes that were saved there. These commands take only `NINSHUBUR_HOME`, `NINSHUBUR_CONFIG` and `NINSHUBUR_PROFILES` from the file, never a key.
 - `demo` leaves a `.env` in the current folder alone.
+- In a `.env`, `export NAME=value` sets `NAME`, and a comment after a value (`NAME=value # my note`) is no longer part of the value. Before, a key written that way did not work. A value that itself holds a space and `#` goes in quotes.
 - `order edit`, `order resume` and `order undo` name the sites of a running order that aren't queued yet and the `order apply` line that queues them; before, a site added with `order edit` was never read and nothing said so.
 - A source you rename reads each of its pages once under the new name, so it no longer stays empty until the page changes; what the old name stored stays under it. A rename made before this update is not noticed.
 - A `robots.txt` saved in UTF-16 or UTF-32 is obeyed; before, it was read as having no rules.

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import re
 import stat
 import sys
 from pathlib import Path
@@ -17,6 +18,17 @@ FOLDER_VARS = frozenset({"NINSHUBUR_HOME", "NINSHUBUR_CONFIG", "NINSHUBUR_PROFIL
 def env(name: str, default: str | None = None) -> str | None:
     v = os.environ.get(name)
     return v if v not in (None, "") else default
+
+
+_EXPORT = re.compile(r"^export\s+(?=[^\s=])")
+_QUOTED = re.compile(r"""\s*(["'])(.*?)\1\s*(?:\s#.*)?$""")
+
+
+def _value(raw: str) -> str:
+    """What stands after the ``=``: the text inside its quotes, or the text before a `` #`` comment."""
+    if m := _QUOTED.match(raw):
+        return m[2]
+    return re.split(r"\s#", raw, maxsplit=1)[0].strip().strip('"').strip("'")
 
 
 def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -> int:
@@ -41,8 +53,7 @@ def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        key, value = _EXPORT.sub("", key, count=1).strip(), _value(value)
         if key and key not in os.environ and (only is None or key in only):
             os.environ[key] = value
             n += 1
