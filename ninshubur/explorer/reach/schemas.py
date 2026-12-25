@@ -21,7 +21,7 @@ REACH_SCHEMAS: dict[str, dict] = {
         },
     },
     # Mastodon hashtag timeline (docs.joinmastodon.org/methods/timelines/): a top-level list of statuses. Only the
-    # link-preview card's URL is read, never the post's HTML.
+    # link-preview card's URL and two account flags are read, never the post's HTML.
     "mastodon_statuses.v1": {
         "max_items": 100,
         "required": ["id"],
@@ -29,6 +29,9 @@ REACH_SCHEMAS: dict[str, dict] = {
             "id": {"type": "str", "max": 24, "pattern": r"^\d{1,24}$"},
             "created_at": {"type": "datetime"},
             "card_url": {"type": "url", "path": "card.url"},
+            # The account's own two answers, read to decide whether its link is followed and stored nowhere.
+            "noindex": {"type": "bool", "path": "account.noindex"},
+            "discoverable": {"type": "bool", "path": "account.discoverable"},
         },
     },
 }

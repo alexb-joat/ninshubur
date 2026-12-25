@@ -154,6 +154,8 @@ def parse(api: str, q: Query, fetched: Fetched, now: float) -> tuple[list[Candid
                 continue
             url, reason = row.get("homepage"), f"homepage of GitHub repository {row['full_name']} (topic {q.term!r})"
         else:
+            if row.get("noindex") or row.get("discoverable") is not True:  # the account asks not to be found this way
+                continue
             url, reason = row.get("card_url"), f"link card in a Mastodon post tagged {q.term!r}"
         if not url or host_of(url) in OWN_HOSTS[api]:
             continue
