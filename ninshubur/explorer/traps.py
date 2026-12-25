@@ -149,12 +149,15 @@ def simhash(body: bytes) -> int:
     built from one template does too."""
     words = visible_words(body)[:SIMHASH_WORDS]
     shingles = [" ".join(words[i:i + 3]) for i in range(max(1, len(words) - 2))] if words else [""]
-    acc = [0] * 64
-    for s in shingles:
-        h = int.from_bytes(hashlib.blake2b(s.encode(), digest_size=8).digest(), "big")
-        for bit in range(64):
-            acc[bit] += 1 if h >> bit & 1 else -1
-    return sum(1 << bit for bit in range(64) if acc[bit] > 0)
+    digests = b"".join([hashlib.blake2b(s.encode(), digest_size=8).digest() for s in shingles])
+    ones = int.from_bytes(b"\x01" * len(shingles), "big")
+    out = 0
+    for byte in range(8):  # one byte of every digest at a time, as one long number: a bit's votes are counted in one step
+        column = int.from_bytes(digests[byte::8], "big")
+        for bit in range(8):
+            if 2 * (column & (ones << bit)).bit_count() > len(shingles):  # set in more than half of the shingles
+                out |= 1 << (56 - 8 * byte + bit)
+    return out
 
 
 def hamming(a: int, b: int) -> int:

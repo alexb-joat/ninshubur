@@ -165,8 +165,12 @@ def _script_of(ch: str) -> str | None:
 
 
 def mixed_script_tokens(text: str) -> list[str]:
+    if text.isascii():  # every ASCII letter is Latin: nothing to mix
+        return []
     out: list[str] = []
     for tok in _WORD.findall(text):
+        if tok.isascii():
+            continue
         scripts = {s for s in map(_script_of, tok) if s}
         if len(scripts) > 1:
             out.append(tok)
@@ -210,16 +214,38 @@ def is_lookalike(host: str, allowlisted: Iterable[str], max_distance: int = 2) -
     return None
 
 
+REPEATS = 31  # a piece of 4 to 40 characters this many times in a row is a repetition
+
+
+def _repeats(text: str) -> bool:
+    """Whether some piece of 4 to 40 characters stands ``REPEATS`` times in a row (what ``(.{4,40}?)\\1{30,}`` finds).
+
+    A piece of ``n`` characters repeated is a stretch in which each character equals the one ``n`` further on, ``30 * n``
+    characters long at least, so it covers one of the places ``0, 30n, 60n ...``. Only those are looked at, and from one that
+    fits the stretch is measured both ways: about 1,600 looks for 20,000 characters, where the pattern tried 37 lengths at
+    every character."""
+    size = len(text)
+    for n in range(4, 41):
+        need = (REPEATS - 1) * n
+        for at in range(0, size - n, need):
+            if text[at] != text[at + n]:
+                continue
+            start, end = at, at + 1  # the stretch around ``at``, never past the next place to look at on either side
+            while end < size - n and end - at < need and text[end] == text[end + n]:
+                end += 1
+            while start > 0 and end - start < need and text[start - 1] == text[start - 1 + n]:
+                start -= 1
+            if end - start >= need:
+                return True
+    return False
+
+
 def repetition_anomaly(text: str) -> bool:
     if len(text) < 200:
         return False
     if len(set(text)) < 8:
         return True
-    run = re.search(r"(.)\1{99,}", text)
-    if run:
-        return True
-    chunk = re.search(r"(.{4,40}?)\1{30,}", text, re.DOTALL)
-    return chunk is not None
+    return re.search(r"(.)\1{99,}", text) is not None or _repeats(text)
 
 
 def describe(code: str, text: str) -> str:
