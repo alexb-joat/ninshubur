@@ -92,7 +92,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A job board that never answers its probe no longer takes a `--max-probes` place on every run; boards never tried go first, then those tried longest ago.
 - A page whose structured data lists more than 50 records still gives 50, and the run's line and the explorer's log now say how many were left out.
 - A page of an order that redirects to another host is now read for that order; before, it was read as a plain page and the order got nothing. Targets already queued stay plain.
-- The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed.
+- The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed. An order's page counts such pages under the answer they got (`http 429`) and says that they are asked again.
 - A word, `.nan` or a negative number where `config.yaml` wants an amount or minutes, or a `.nan` weight in a profile, is now refused when the file is read, with the key and an example; before, `check` said `ok` and `run` could crash. A number written as text still loads.
 - A `config.yaml` or `settings.yaml` that is a link stays one: `sources disable`, `sources add` and `settings apply` write through it instead of replacing it with a plain file.
 - A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word.

@@ -434,6 +434,17 @@ def next_run(home: Path, now: float) -> dict | None:
     return {"at": max(at, now) if now <= at + TIMER_WAIT_S else after(now), "last": last, "period_s": heartbeat.EXPLORER_PERIOD_S}
 
 
+_BUSY = re.compile(r"busy (http_\d+) try \d+ after \d+")
+
+
+def _said(outcome: str | None) -> tuple[str, bool]:
+    """A frontier row's outcome as the page names it, and whether the page waits to be asked again: the note a busy answer leaves
+    (``explorer/frontier.py``) holds the try and the second, which would make every busy page a cause of its own."""
+    said = str(outcome or "unknown").partition(" | busy ")[0]
+    busy = _BUSY.fullmatch(said)
+    return (busy[1], True) if busy else (said, False)
+
+
 def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_DAYS) -> dict:
     """The causes the explorer's pages for this order did not give records, by the frontier row's outcome: each with its pages, its
     share of the pages read in the window and (from ``score.MIN_N`` pages) its 95% Wilson interval."""
@@ -446,12 +457,14 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
         if conn is not None:
             conn.close()
     n = sum(k for _, k in rows_)
-    causes = []
-    for outcome, k in sorted(rows_, key=lambda r: (-r[1], str(r[0]))):
-        if outcome == "ok":
+    causes, pages = [], {}
+    for outcome, k in rows_:
+        code = _said(outcome)[0]
+        pages[code] = pages.get(code, 0) + k
+    for code, k in sorted(pages.items(), key=lambda r: (-r[1], r[0])):
+        if code == "ok":
             continue
         iv = score._interval(k, n)
-        code = str(outcome or "unknown")
         causes.append({"cause": clean(code, 60), "pages": k, "share": iv["share"], "lo": iv["lo"], "hi": iv["hi"],
                        "class": score._class_of(code)[0]})
     return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
@@ -511,7 +524,10 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
             if n:
                 step, result = "handed off", f"{n} record" + ("" if n == 1 else "s")
         else:
-            step, result, loss, at = "fetched", "", clean(str(outcome or status or "unknown"), 60), fetched
+            code, waits = _said(outcome or status)
+            step, result, loss, at = "fetched", "", clean(code, 60), fetched
+            if waits and status == "queued":
+                step, result, loss = "queued", f"busy ({code.replace('_', ' ')}), asked again on a later day", None
         why_at, why = whys.get(url[:300], (0.0, []))
         # a line from before this read (less a second, as the log rounds its times) is about an earlier one, which this read replaced
         out.append({"at": at, "host": clean(host, 80), "step": step, "result": result, "loss": loss,

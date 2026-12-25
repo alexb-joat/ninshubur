@@ -195,6 +195,26 @@ def test_web_order_losses_under_twenty_pages_have_no_interval(page, home):
     assert cause["pages"] == 3 and cause["share"] == 1.0 and cause["lo"] is None and cause["hi"] is None
 
 
+def test_web_order_names_a_busy_page_by_its_answer_and_says_it_is_asked_again(page, home):
+    """Each busy page was a cause of its own, with the second it may be asked again in its name, and the trace called it fetched."""
+    put(home)
+    host = "learn.alder.example"
+    busy = [(f"https://{host}/b{i}", host, "queued", NOW - 100, NOW - 50 + i, f"busy http_{code} try {i + 1} after {int(NOW) + 86400 + i}", "courses-ml")
+            for i, code in enumerate((429, 429, 503))]
+    seed_frontier(home, [*busy, (f"https://{host}/f", host, "failed", NOW - 100, NOW - 60, "http_429", "courses-ml"),
+                         (f"https://{host}/n", host, "failed", NOW - 100, NOW - 70, "http_404", "courses-ml"),
+                         (f"https://{host}/s", host, "dropped", NOW - 100, NOW - 80, "site stopped: no_yield | busy http_429 try 1 after 1800000000",
+                          "courses-ml")])
+    s, got = get(page, "/api/order?id=courses-ml")
+    assert s == 200 and got["losses"]["pages"] == 6
+    assert {c["cause"]: (c["pages"], c["class"]) for c in got["losses"]["causes"]} == {
+        "http_429": (3, "environment"), "http_503": (1, "environment"), "http_404": (1, "none"), "site stopped: no_yield": (1, "none")}
+    steps = [(x["step"], x["result"], x["loss"]) for x in got["trace"]["steps"]]
+    assert steps == [("queued", "busy (http 503), asked again on a later day", None)] + [
+        ("queued", "busy (http 429), asked again on a later day", None)] * 2 + [("fetched", "", "http_429"), ("fetched", "", "http_404"),
+        ("fetched", "", "site stopped: no_yield")]
+
+
 def test_web_order_unknown_id_is_a_plain_404(page):
     s, got = get(page, "/api/order?id=nope-nothing")
     assert s == 404 and "nope-nothing" in got["error"] or "cannot be opened" in got["error"]
