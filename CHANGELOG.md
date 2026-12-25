@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `ninshubur qualify` shows the right answer again after you go back to an earlier question, or a company's evidence returns to what it was; before, the other question's answer stayed on screen until `--again`. The stored answer is shown again at the next run and the model is not asked.
+
 - Saving an order on the page keeps every value of an `enum` field as the file holds it; before, a value with a comma in it was cut in two and spaces at its ends were lost. The values box shows such a value in double quotes, and reads double quotes around a value as that, not as part of it.
 
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
