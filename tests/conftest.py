@@ -2,7 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import pickle
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -10,6 +13,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+import yaml
 
 
 def _linux_only_reason() -> str:
@@ -37,9 +41,35 @@ def pytest_collection_modifyitems(items):
                 item.add_marker(pytest.mark.skip(reason=why))
 
 
+def remember_yaml(load, keep: int = 500):
+    """``yaml.load`` that parses each text once. The shipped policy, the config and the order files of a test are read
+    anew by every command it runs, the same text thousands of times in a whole run. Only a finished parse is kept, by its
+    exact text and loader, and every caller gets a copy of its own; a text that is refused is parsed and refused each time."""
+    kept: dict = {}
+
+    def remembering(stream, Loader):  # noqa: N803 - yaml.load's own parameter name
+        key = (stream, Loader)
+        if not isinstance(stream, str):
+            return load(stream, Loader)
+        if key in kept:
+            return pickle.loads(kept[key])  # noqa: S301 - bytes made below, in this process
+        value = load(stream, Loader)
+        with contextlib.suppress(Exception):  # too deep to copy: parsed again next time
+            kept[key] = pickle.dumps(value)
+            if len(kept) > keep:
+                del kept[next(iter(kept))]  # the oldest
+        return value
+    return remembering
+
+
 def pytest_configure(config) -> None:
-    """macOS caps a Unix socket path at 104 bytes, and pytest's own temp folder there (/private/var/folders/...) leaves
+    """What every test runs under: each YAML text parsed once (``remember_yaml``), argparse's own English on any machine (it
+    otherwise looks for a translation on disk for every option it adds), and on macOS a short temp folder.
+
+    macOS caps a Unix socket path at 104 bytes, and pytest's own temp folder there (/private/var/folders/...) leaves
     no room for <home>/run/live.sock. A short folder under /tmp keeps the live-socket tests' paths under the cap."""
+    yaml.load = remember_yaml(yaml.load)  # yaml.safe_load calls it too
+    os.environ["LANGUAGE"] = "C"
     if sys.platform == "darwin" and not config.option.basetemp:
         config.option.basetemp = tempfile.mkdtemp(prefix="nh", dir="/tmp")  # noqa: S108 - a fresh private folder
 
@@ -54,6 +84,24 @@ def _no_network_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """`explore run` waits up to two minutes for the network when the machine is offline at its start. A test run must
     neither ask the real network nor sleep, so the default is no wait; tests/test_explorer_network_wait.py turns it on."""
     monkeypatch.setattr("ninshubur.explorer.cli.NETWORK_WAIT_S", 0.0)
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The seconds the fetch gate asked to wait between two requests to one host, noted instead of slept, for a test that
+    drives a whole command. That the gate really waits is tested in tests/test_fetch.py and tests/test_pace.py."""
+    from ninshubur.fetch import HostGate
+    asked: list[float] = []
+    real = HostGate.__init__
+
+    async def note(seconds: float) -> None:
+        asked.append(seconds)
+
+    def init(self, *args, **kw) -> None:
+        real(self, *args, **kw)
+        self.sleep = note
+    monkeypatch.setattr(HostGate, "__init__", init)
+    return asked
 
 
 @pytest.fixture
@@ -182,6 +230,14 @@ def admit_sources(conn, cfg, how: str = "test fixture") -> None:
     for src in cfg.sources.values():
         if admission.current(conn, src) is None:
             admission.write(conn, src, [], how=how, now=NOW)
+
+
+def every_beat(home: Path, who: str) -> list[dict]:
+    """All of ``who``'s heartbeats, of every day that has a file. ``heartbeat.read`` tries each day between two times, so
+    asking it for 1970 to 2096 opened 92,000 files that are not there."""
+    from ninshubur import heartbeat
+    days = sorted(datetime.strptime(p.stem, "%Y-%m-%d").replace(tzinfo=UTC).timestamp() for p in heartbeat.beat_dir(home, who).glob("*.jsonl"))
+    return [b for b in heartbeat.read(home, days[0], days[-1] + 86399.999) if b["who"] == who] if days else []
 
 
 def write_config(home: Path, sources: dict | None = None, extra: dict | None = None, admit: bool = True) -> Path:

@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import pytest
 
-from ninshubur import heartbeat
 from ninshubur.__main__ import main
 from ninshubur.explorer import cli as explorer_cli
 from ninshubur.explorer import cycle
 from ninshubur.logs import read_jsonl
-from tests.conftest import NOW, write_config, write_profiles
+from tests.conftest import NOW, every_beat, write_config, write_profiles
 
 
 class Clock:
@@ -125,7 +124,7 @@ def test_a_run_that_starts_offline_waits_and_then_reads(cli, home, monkeypatch):
     assert clock.slept == [10.0, 10.0] and ran == [1020.0]  # the cycle ran once, after the wait
     assert "no network at the start; it came back after 20 s" in out
     assert [(e["event"], e.get("waited_s")) for e in events(home)] == [("online", 20)]
-    (b,) = [b for b in heartbeat.read(home, 0, 4_000_000_000) if b["who"] == "explorer"]
+    (b,) = every_beat(home, "explorer")
     assert b["worked"] is True and b["online"] is None
 
 
@@ -135,7 +134,7 @@ def test_a_run_still_offline_after_the_wait_ends_as_before(cli, home, monkeypatc
     code, out = cli("explore", "run")
     assert code == 0 and len(ran) == 1 and sum(clock.slept) == 120.0
     assert "came back" not in out
-    (b,) = [b for b in heartbeat.read(home, 0, 4_000_000_000) if b["who"] == "explorer"]
+    (b,) = every_beat(home, "explorer")
     assert (b["worked"], b["online"], b["why"]) == (False, False, "offline")
 
 

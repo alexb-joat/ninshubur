@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,11 +29,16 @@ def rows() -> list[dict]:
     return out
 
 
+@lru_cache
+def _tree(path: Path) -> ast.Module:
+    """The page names many tests of one file: each file is parsed once."""
+    return ast.parse(path.read_text(encoding="utf-8"))
+
+
 def _defined(path: Path, qualname: str) -> bool:
     """Whether ``qualname`` (``name`` or ``Class.method``) is defined at the top of ``path`` (a def, class or
     assignment), or as a method of that class."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    scope: list[ast.stmt] = tree.body
+    scope: list[ast.stmt] = _tree(path).body
     *outer, last = qualname.split(".")
     for name in outer:
         cls = next((n for n in scope if isinstance(n, ast.ClassDef) and n.name == name), None)

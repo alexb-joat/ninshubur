@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,20 @@ def test_hidden_unicode_in_a_title_taints_and_clean_pages_are_useful():
 
 
 # -- the sandbox itself --------------------------------------------------------------------------------------------
+class _Listener(socket.socket):
+    """``self_test``'s own listener, which waits up to 5 s for one more caller after both probes have ended; here 50 ms.
+    A wait that runs out is started again until the probes have ended, so a probe that calls is answered all the same."""
+
+    def settimeout(self, seconds):
+        super().settimeout(min(seconds, 0.05))
+
+
+@pytest.fixture
+def quick_listener(monkeypatch):
+    real = socket.create_server
+    monkeypatch.setattr(socket, "create_server", lambda *a, **k: _Listener(fileno=real(*a, **k).detach()))
+
+
 def test_without_bwrap_nothing_is_parsed():
     sb = Sandbox(bwrap="")
     assert "install bubblewrap" in sb.unavailable()
@@ -166,7 +181,7 @@ def test_sandboxed_parse_matches_the_in_process_one():
 
 
 @needs_bwrap
-def test_the_sandbox_cannot_read_home_or_reach_the_network_and_the_control_can(home):
+def test_the_sandbox_cannot_read_home_or_reach_the_network_and_the_control_can(home, quick_listener):
     secret = home / "secret.txt"
     secret.write_text("key")
     r = Sandbox().self_test([home, secret, Path.home() / ".ssh"])
@@ -280,7 +295,7 @@ def uv_home(monkeypatch):
 
 
 @needs_bwrap
-def test_home_interpreter_prefix_alone_is_fenced(uv_home):
+def test_home_interpreter_prefix_alone_is_fenced(uv_home, quick_listener):
     home, prefix = uv_home
     r = _ExtraBinds().self_test([home, home / ".ssh", home / "secret.txt"])
     assert r["control_ok"], r
@@ -291,7 +306,7 @@ def test_home_interpreter_prefix_alone_is_fenced(uv_home):
 
 
 @needs_bwrap
-def test_home_interpreter_with_one_more_file_visible_is_not_fenced(uv_home):
+def test_home_interpreter_with_one_more_file_visible_is_not_fenced(uv_home, quick_listener):
     home, _ = uv_home
     secret = str(home / "secret.txt")
     r = _ExtraBinds(extra=(secret,)).self_test([home, home / ".ssh", Path(secret)])
@@ -300,7 +315,7 @@ def test_home_interpreter_with_one_more_file_visible_is_not_fenced(uv_home):
 
 
 @needs_bwrap
-def test_home_interpreter_explore_check_row_says_interpreter_only(uv_home, home, monkeypatch, capsys):
+def test_home_interpreter_explore_check_row_says_interpreter_only(uv_home, home, quick_listener, monkeypatch, capsys):
     """`explore check` through the real sandbox, with HOME set to the fake home and the fake uv prefix bound."""
     from ninshubur.__main__ import main
     from tests.conftest import write_config, write_profiles

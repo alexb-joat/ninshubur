@@ -118,7 +118,7 @@ def test_resuming_a_quarantined_source_keeps_the_quarantine(cli, home):
     assert "event-sites" in out and "quarantined" in out and "(paused)" not in out
 
 
-def test_sources_test_refuses_bad_source(cli, home, monkeypatch):
+def test_sources_test_refuses_bad_source(cli, home, monkeypatch, pauses):
     """A source whose trust block fails hard criteria is refused before any fetch."""
     import yaml
     cfg = yaml.safe_load((home / "config.yaml").read_text())

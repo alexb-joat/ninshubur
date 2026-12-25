@@ -184,7 +184,7 @@ def _seed(home, *boards):
     return {r["board"]: r["id"] for r in rows(env.conn, "SELECT id, board FROM board_candidates")}
 
 
-def test_list_watch_unwatch(cli, home):
+def test_list_watch_unwatch(cli, home, pauses):
     ids = _seed(home, ("greenhouse", "newco"), ("lever", "leverco"), ("greenhouse", "acme"))
     code, out = cli("sources", "boards", "--json")
     listed = {b["board"]: b for b in json.loads(out)}

@@ -10,6 +10,7 @@ import stat
 import pytest
 
 from ninshubur import heartbeat
+from tests.conftest import every_beat
 
 T0 = 1_800_000_000.0  # a fixed epoch second; every test passes its clock in
 
@@ -195,7 +196,7 @@ def _tick(env) -> None:
 
 
 def _beats(home):
-    return heartbeat.read(home, 0, 4_000_000_000)
+    return sorted(every_beat(home, "daemon") + every_beat(home, "explorer"), key=lambda b: b["at"])
 
 
 def _daemon_env(home):
