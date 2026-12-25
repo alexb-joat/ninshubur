@@ -263,11 +263,33 @@ def _qualify(name: str, q: Any) -> Qualify | None:
                    must=_rules(q.get("must"), "must", name), must_not=_rules(q.get("must_not"), "must_not", name))
 
 
+def _mapping(v: Any, what: str, name: str) -> dict:
+    if v is not None and not isinstance(v, dict):
+        raise ProfileError(f"profile {name}: {what} must be a mapping, such as {what}: {{key: value}}")
+    return v or {}
+
+
+def _numbers(v: Any, what: str, name: str) -> dict[str, float]:
+    out = {}
+    for k, x in _mapping(v, what, name).items():
+        try:
+            out[str(k)] = float(x)
+        except (TypeError, ValueError):
+            raise ProfileError(f"profile {name}: {what}.{k} must be a number, got {x!r}") from None
+    return out
+
+
+def _entries(v: Any, what: str, key: str, name: str) -> list[dict]:
+    if v is not None and not (isinstance(v, list) and all(isinstance(e, dict) for e in v)):
+        raise ProfileError(f"profile {name}: {what} must be a list of {{{key}: ...}} entries")
+    return [dict(e) for e in v or []]
+
+
 def _profile(name: str, p: dict) -> Profile:
     if not isinstance(p, dict):
         raise ProfileError(f"profile {name}: must be a mapping")
-    geos = p.get("geos") or {}
-    thresholds = {"relevance": 0.55, "tier_b": 0.70} | {k: float(v) for k, v in (p.get("thresholds") or {}).items()}
+    geos, tiers = _mapping(p.get("geos"), "geos", name), _mapping(p.get("tiers"), "tiers", name)
+    thresholds = {"relevance": 0.55, "tier_b": 0.70} | _numbers(p.get("thresholds"), "thresholds", name)
     for k, v in thresholds.items():
         if not 0.0 <= v <= 1.0:
             raise ProfileError(f"profile {name}: threshold {k} out of [0,1]")
@@ -277,9 +299,9 @@ def _profile(name: str, p: dict) -> Profile:
         pains=_terms(p.get("pains"), "pains", name), keywords=_terms(p.get("keywords"), "keywords", name),
         negative_keywords=_terms(p.get("negative_keywords"), "negative_keywords", name),
         example_texts=[str(t) for t in (p.get("example_texts") or [])], thresholds=thresholds,
-        tiers={"b": bool((p.get("tiers") or {}).get("b", False)), "c": bool((p.get("tiers") or {}).get("c", False))},
-        home_base=p.get("home_base"), home_country=p.get("home_country"), target_companies=[dict(c) for c in (p.get("target_companies") or [])],
-        tools_in_use=[dict(t) for t in (p.get("tools_in_use") or [])],
-        weights={str(k): float(v) for k, v in (p.get("weights") or {}).items()}, topics=_terms(p.get("topics"), "topics", name),
+        tiers={"b": bool(tiers.get("b", False)), "c": bool(tiers.get("c", False))},
+        home_base=p.get("home_base"), home_country=p.get("home_country"), target_companies=_entries(p.get("target_companies"), "target_companies", "name", name),
+        tools_in_use=_entries(p.get("tools_in_use"), "tools_in_use", "provider", name),
+        weights=_numbers(p.get("weights"), "weights", name), topics=_terms(p.get("topics"), "topics", name),
         qualify=_qualify(name, p.get("qualify")), unknown_keys=tuple(sorted(str(k) for k in p if k not in PROFILE_KEYS)),
     )

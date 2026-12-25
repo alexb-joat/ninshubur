@@ -246,6 +246,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - On Windows the local page answers a write it refuses, such as one with an old token, every time. It closed the connection before it had read the request, and Windows then sometimes dropped the answer.
 - A command that finds a database damaged closes it. The file stayed open while the program ran, and Windows doesn't move or delete a file that is open.
 - `ninshubur health`, `/healthz` and the page's banner no longer say "ok" while `policy.yaml` is refused: the new reason `policy_unreadable` says what is wrong with it, and the exit code is 1.
+- A `profiles.yaml` entry of the wrong shape, such as `target_companies: [Acme]`, a threshold or weight written in words or `geos: [Lisbon]`, is refused in one line that names the profile and the key. It ended in a Python error.
 
 ## 0.3.2 - 2026-12-19
 

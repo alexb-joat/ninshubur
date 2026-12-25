@@ -569,3 +569,19 @@ def test_health_does_not_say_ok_while_policy_yaml_is_refused(cli, home):
     assert cli("check")[0] == 3
     code, out = cli("health")
     assert code == 1 and "policy_unreadable: policy.yaml " in out and str(home / "policy.yaml") in out and "Traceback" not in out
+
+
+SHAPES = {"a company as a bare name": ("target_companies: [Acme]", "target_companies must be a list of {name: ...} entries"),
+          "a tool as a bare name": ("tools_in_use: [claude]", "tools_in_use must be a list of {provider: ...} entries"),
+          "a threshold in words": ("thresholds: {relevance: high}", "thresholds.relevance must be a number"),
+          "a weight in words": ("weights: {cfp_submit: high}", "weights.cfp_submit must be a number"),
+          "thresholds as a list": ("thresholds: [0.5]", "thresholds must be a mapping"),
+          "places as a list": ("geos: [Lisbon]", "geos must be a mapping"),
+          "tiers as a word": ("tiers: b", "tiers must be a mapping")}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_profile_entry_of_the_wrong_shape_is_named_in_one_line(cli, home, shape):
+    line, said = SHAPES[shape]
+    (home / "profiles.yaml").write_text(f"profiles:\n  me:\n    {line}\n", encoding="utf-8")
+    refused(cli("profiles", "check"), "profile me: ", said)
