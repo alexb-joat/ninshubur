@@ -819,6 +819,90 @@ def test_an_accepted_call_follows_its_deadline_up_to_the_day_it_was_accepted_for
         assert seen == [time.strftime("%Y-%m-%d", time.gmtime(NOW + 45 * DAY)), day]
 
 
+def set_start(conn, item_id, days):
+    conn.execute("DELETE FROM item_dates WHERE item_id=? AND kind='event_start'", (item_id,))
+    set_dates(conn, item_id, {"event_start": NOW + days * DAY})
+
+
+def of_day(ts):
+    return time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
+@pytest.mark.parametrize("days", [25, 39, 41, 70])
+def test_an_accepted_conference_that_moves_either_way_is_told_once(home, days):
+    env, sug = company_env(home, ONE)
+    item = add_conference(env.conn, days=40)
+    sug.build_all()
+    decide(env)
+    accepted, = of_kind(env.conn, "conference_prospecting")
+    set_start(env.conn, item, days)
+    build_for_weeks(env, sug, 2)
+    old, new = of_kind(env.conn, "conference_prospecting")
+    assert (old["status"], new["status"]) == ("accepted", "new") and of_day(NOW + days * DAY) in new["title"]
+    assert old["deadline"] <= NOW + days * DAY and old["best_window_end"] <= NOW + days * DAY
+    assert (old["title"], old["evidence"]) == (accepted["title"], accepted["evidence"])  # what was decided on stays readable
+    assert days < 33 or old["deadline"] == accepted["deadline"]  # it still lies before the conference
+    decide(env, sid=new["id"])
+    for back in (days, 40, days):  # both days have been decided on
+        set_start(env.conn, item, back)
+        sug.build_all()
+        assert states(env.conn, "conference_prospecting") == [("client-a", "accepted")] * 2
+
+
+def test_an_accepted_conference_with_new_words_or_an_hour_on_the_same_day_stays_quiet(home):
+    env, sug = company_env(home, ONE)
+    item = add_conference(env.conn, days=40)
+    sug.build_all()
+    decide(env)
+    accepted = sug.get(1)
+    set_start(env.conn, item, 40 + 1 / 24)
+    env.conn.execute("UPDATE items SET title='Data Meetup, now bigger' WHERE id=?", (item,))
+    build_for_weeks(env, sug, 2)
+    assert sug.get(1) == accepted and states(env.conn, "conference_prospecting") == [("client-a", "accepted")]
+
+
+@pytest.mark.parametrize("decision", ["dismiss", "done"])
+def test_a_conference_you_dismissed_or_did_stays_so_when_it_moves_earlier(home, decision):
+    env, sug = company_env(home, ONE)
+    item = add_conference(env.conn, days=40)
+    sug.build_all()
+    if decision == "done":
+        decide(env)
+        Feedback(env.conn, [], now=env.clock.now).done(1, "none")
+    else:
+        decide(env, decision)
+    decided = sug.get(1)
+    set_start(env.conn, item, 25)
+    build_for_weeks(env, sug, 2)
+    assert sug.get(1) == decided and len(states(env.conn, "conference_prospecting")) == 1
+
+
+def test_no_accepted_deadline_lies_after_a_start_that_moved_before_it(home):
+    """Also when nothing is built for the new day: the conference is over, or its pages are gone."""
+    env, sug = company_env(home, ONE)
+    item = add_conference(env.conn, days=40)
+    call = add_cfp(env.conn, days=30)
+    set_start(env.conn, call, 50)
+    sug.build_all()
+    for r in rows(env.conn, "SELECT id FROM suggestions"):
+        decide(env, sid=r["id"])
+    env.clock.advance(5 * DAY)
+    set_start(env.conn, item, 3)
+    set_start(env.conn, call, 20)  # the list still gives the call its old last day
+    for _ in range(2):
+        sug.build_all()
+        got = {r["kind"]: r["deadline"] for r in rows(env.conn, "SELECT kind, deadline FROM suggestions WHERE status='accepted'")}
+        assert got == {"conference_prospecting": NOW + 3 * DAY, "cfp_submit": NOW + 20 * DAY}
+
+
+def test_a_conference_that_starts_within_a_day_has_no_deadline_after_its_start(home):
+    env, sug = company_env(home, ONE)
+    add_conference(env.conn, days=0.25)
+    sug.build_all()
+    row, = of_kind(env.conn, "conference_prospecting")
+    assert row["deadline"] == NOW + 0.25 * DAY
+
+
 def held_calls(sug):
     return [(s["id"], s["deadline"]) for s in sug.list(status=("held",), kind="cfp_submit")]
 
