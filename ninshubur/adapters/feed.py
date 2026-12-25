@@ -150,7 +150,7 @@ class Feed:
         whole = whole_ids(rows)
         cap = int(schema["fields"]["id"]["max"])
         # The id an earlier version stored for one that is written another way now: it cut the text and left out ``<...>``
-        was = {sanitize_str(w["id"], cap): sanitize_str(r["id"], cap) for r, w in zip(rows, whole) if w is not r}
+        was = {sanitize_str(w["id"], cap): sanitize_str(r["id"], cap) for r, w in zip(rows, whole, strict=True) if w is not r}
         proj = project(whole, schema, now, allowlisted_hosts=(feed_host,))
         # A title of markup or invisible characters only comes out empty: nothing to show. One with a high finding goes on,
         # so that it is recorded and dropped like every hostile entry.
@@ -181,7 +181,8 @@ class Feed:
             item = Item(
                 uid=uid, source=src.name, kind="news", title=row["title"], url=row["link"],
                 text=row.get("summary", ""), published_at=at, dates=[DateRef("posted", at)] if at else [],
-                attrs={"feed_host": feed_host, "updated_at": row.get("updated")} | ({"entry": plain} if own or old is not None else {}), legal_basis=src.legal_basis,
+                attrs={"feed_host": feed_host, "updated_at": row.get("updated")} | ({"entry": plain} if own or old is not None else {}),
+                legal_basis=src.legal_basis,
                 was=None if old is None else item_uid(src.name, old),
             )
             apply_taint(item, row)
