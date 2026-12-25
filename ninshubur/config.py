@@ -335,6 +335,8 @@ def _validate_load(cfg: Config) -> None:
             tick = cfg.data["scheduler"]["tick_s"] = float(tick)
         except ValueError:
             pass
+    elif tick is None:  # a blank `tick_s:` is the default
+        tick = cfg.data["scheduler"]["tick_s"] = DEFAULTS["scheduler"]["tick_s"]
     tick = _number(tick)
     if tick is None or not TICK_MIN_S <= tick < float("inf"):
         raise ConfigError(f"scheduler.tick_s in config.yaml must be a number of seconds, {TICK_MIN_S} or more, got "

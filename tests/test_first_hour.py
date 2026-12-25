@@ -281,7 +281,7 @@ def test_the_run_line_counts_the_failures_it_does_not_name(cli, home, served):
     assert "errors 2" in line and " | HTTP 404 from https://blog.example.com/feed.xml and 1 more; " in line
 
 
-@pytest.mark.parametrize("value", [0, -5, "fast", None, True, "0", "nan", "", 0.001, float("nan"), float("inf"), [30]])
+@pytest.mark.parametrize("value", [0, -5, "fast", True, "0", "nan", "", 0.001, float("nan"), float("inf"), [30]])
 def test_a_tick_that_is_no_length_of_time_is_refused_in_one_line(cli, home, value):
     write_config(home, extra={"scheduler": {"tick_s": value}})
     for command in (("check",), ("run", "--daemon")):
@@ -296,6 +296,12 @@ def test_a_tick_of_a_second_or_more_is_taken(cli, home, value):
     write_config(home, extra={"scheduler": {"tick_s": value}})
     assert cli("check")[0] == 0
     assert load_config(home).get("scheduler", "tick_s") == float(value)
+
+
+def test_a_blank_tick_is_the_default(cli, home):
+    (home / "config.yaml").write_text("scheduler:\n  tick_s:\n", encoding="utf-8")
+    assert cli("check")[0] == 0 and cli("status", "--json")[0] == 0
+    assert load_config(home).get("scheduler", "tick_s") == DEFAULTS["scheduler"]["tick_s"]
 
 
 # --- files and folders that can't be used ------------------------------------------------------------------------------
@@ -439,6 +445,46 @@ def test_a_data_folder_that_cannot_be_made_or_written_is_named(cli, home, tmp_pa
 def test_a_file_that_is_no_database_is_named(cli, home):
     (home / "ninshubur.db").write_text("not a database at all, sorry", encoding="utf-8")
     refused(cli("status"), str(home / "ninshubur.db"), "file is not a database", "move the file away")
+
+
+EXPLORE = ("status", "queue", "frontier", "yield", "candidates", "sites", "step --dry-run", "run --dry-run", "reopen a.example", "reach --dry-run")
+
+
+def damage(path: Path) -> None:
+    for f in path.parent.glob(path.name + "-*"):
+        f.unlink()
+    path.write_bytes(b"not a database, sorry " * 300)
+
+
+@pytest.mark.parametrize("command", EXPLORE)
+def test_a_damaged_explorer_database_is_named_and_the_healthy_one_is_not(ran, home, command):
+    from ninshubur.explorer import store
+    store.connect(home).close()
+    damage(home / "explorer" / "explorer.db")
+    got = ran("explore", *command.split())
+    refused(got, f"cannot read the database {home / 'explorer' / 'explorer.db'}: file is not a database", "move the file away")
+    assert "ninshubur.db" not in got[1]
+    assert ran("status")[0] == 0
+
+
+def test_with_both_databases_damaged_each_is_named(ran, home):
+    from ninshubur.explorer import store
+    store.connect(home).close()
+    damage(home / "explorer" / "explorer.db")
+    damage(home / "ninshubur.db")
+    code, out = ran("explore", "status")  # it does not open ninshubur.db up front
+    assert code == 3 and "Traceback" not in out and out.count("\n") == 2
+    assert all(f"cannot read the database {p}: " in out for p in (home / "ninshubur.db", home / "explorer" / "explorer.db"))
+
+
+def test_damage_no_database_shows_keeps_its_traceback(ran, home, monkeypatch):
+    def fails(*a):
+        e = sqlite3.DatabaseError("database disk image is malformed")
+        e.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        raise e
+    monkeypatch.setattr("ninshubur.__main__.status_summary", fails)
+    with pytest.raises(sqlite3.DatabaseError):
+        ran("status")
 
 
 @pytest.mark.parametrize("code, step", [("SQLITE_FULL", "check that the disk has room"), ("SQLITE_BUSY", "try again when it has finished")])

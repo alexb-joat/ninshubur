@@ -478,3 +478,21 @@ def test_a_score_history_that_cannot_be_opened_is_not_replaced_by_one_row(home, 
     out = capsys.readouterr()
     assert path.read_text(encoding="utf-8") == '{"day": "2026-01-01"}\n'
     assert code == 1 and f"today's row was not stored: cannot use {path}: Permission denied" in out.err and "Traceback" not in out.err
+
+
+ROWS = '{"day": "2026-01-01"}\n{"day": "2026-01-02"}\n'
+
+
+@pytest.mark.parametrize("data", [ROWS.encode("utf-16"), ROWS.encode("utf-16-le"), ROWS.encode("utf-8-sig"), b"no rows at all\n",
+                                  ROWS.encode() + b'{"day": "2026-01-03", "note": "Andr\xe9"}\n'],
+                         ids=["UTF-16", "UTF-16 without a mark", "UTF-8 with a mark", "no rows", "one line in cp1252"])
+def test_a_score_history_in_another_encoding_is_not_replaced(home, capsys, monkeypatch, data):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    path = score.store_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    code = main(["score"])
+    err = capsys.readouterr().err
+    assert path.read_bytes() == data
+    assert code == 1 and f"today's row was not stored: cannot use {path}: " in err and "Save the file again as UTF-8" in err
+    assert err.count("\n") == 1

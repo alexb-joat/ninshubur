@@ -190,6 +190,9 @@ def cmd_score(args, app) -> int:
             print(f"today's row was not stored: cannot use {e.filename or score.store_path(home)}: {e.strerror or type(e).__name__}; "
                   "make the file and its folder readable and writable for you", file=sys.stderr)
             code = 1
+        except score.HistoryUnreadable as e:
+            print(f"today's row was not stored: cannot use {score.store_path(home)}: {e}", file=sys.stderr)
+            code = 1
     s = score.summary(home, now, args.days)
     if args.json:
         print(json.dumps(s))
@@ -1779,8 +1782,8 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def cannot_open(e: OSError | sqlite3.Error, home: Path) -> str | None:
-    """What to say, and what to do, when the data folder or its database can't be opened. None for an error that is not the
+def cannot_open(e: OSError | sqlite3.Error, home: Path, db: Path | None = None) -> str | None:
+    """What to say, and what to do, when the data folder or a database (``db``, else ninshubur.db) can't be opened. None for an error that is not the
     computer's or the file's (a bug of ours), which keeps its traceback."""
     if isinstance(e, OSError):
         at, folder = Path(e.filename or home).absolute(), home.absolute()
@@ -1789,7 +1792,7 @@ def cannot_open(e: OSError | sqlite3.Error, home: Path) -> str | None:
         step = ("free some space on its disk" if e.errno in (errno.ENOSPC, errno.EDQUOT)
                 else "make it a folder you can write to, or set NINSHUBUR_HOME to a folder you can write to")
         return f"cannot use {e.filename or home}: {e.strerror or type(e).__name__}. The data folder is {home}; {step}"
-    db = db_path(home)
+    db = db or db_path(home)
     match (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF:  # the low byte is the kind, the rest a detail of it
         case sqlite3.SQLITE_NOTADB | sqlite3.SQLITE_CORRUPT:
             return (f"cannot read the database {db}: {e}. Put a good copy back, or move the file away and the next command "
@@ -1801,6 +1804,36 @@ def cannot_open(e: OSError | sqlite3.Error, home: Path) -> str | None:
         case sqlite3.SQLITE_FULL | sqlite3.SQLITE_IOERR:
             return f"cannot write to the database {db}: {e}; check that the disk has room"
     return None
+
+
+def damaged_databases(home: Path) -> list[tuple[Path, sqlite3.DatabaseError]]:
+    """Each of the two databases that can't be read, with SQLite's own reason, found by reading both: an error does not say
+    which file it comes from, and advice to move a file away must never name a healthy one."""
+    from .explorer.store import DB_NAME as EXPLORER_DB
+    out = []
+    for path in (db_path(home), home / "explorer" / EXPLORER_DB):
+        try:
+            conn = connect_readonly(path=path)
+        except (FileNotFoundError, sqlite3.OperationalError):
+            continue
+        except sqlite3.DatabaseError as e:
+            out.append((path, e))
+            continue
+        try:
+            if (found := conn.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
+                e = sqlite3.DatabaseError(" ".join(str(found).split()))
+                e.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+                out.append((path, e))
+        except sqlite3.DatabaseError as e:
+            if _is_damage(e):
+                out.append((path, e))
+        finally:
+            conn.close()
+    return out
+
+
+def _is_damage(e: sqlite3.Error) -> bool:
+    return (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1826,10 +1859,11 @@ def _main(argv: list[str] | None) -> int:
         return 3
     try:
         return int(args.fn(args, app) or 0)
-    except sqlite3.DatabaseError as e:  # damage that opening the database did not meet; any other error keeps its traceback
-        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+    except sqlite3.DatabaseError as e:  # damage met after ninshubur.db was opened, there or in the explorer's database
+        if not _is_damage(e) or not (damaged := damaged_databases(app.home)):
             raise
-        print(f"refusing to run: {cannot_open(e, app.home)}", file=sys.stderr)
+        for path, why in damaged:
+            print(f"refusing to run: {cannot_open(why, app.home, path)}", file=sys.stderr)
         return 3
     finally:
         if "fetcher" in app.__dict__:

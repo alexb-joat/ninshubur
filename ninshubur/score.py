@@ -51,6 +51,7 @@ from . import heartbeat, stopcodes, uptime
 from .db import connect_readonly
 from .explorer.handoff import KEEP_DAYS as RECORD_KEEP_DAYS
 from .explorer.store import DB_NAME as EXPLORER_DB
+from .home import not_utf8
 from .logs import read_jsonl
 from .stats import wilson
 
@@ -448,15 +449,34 @@ def _write_whole(path: Path, text: str) -> None:
         raise
 
 
+class HistoryUnreadable(Exception):
+    """The stored rows are in another encoding; the message says what is wrong and the way out."""
+
+
+def _check_history(path: Path) -> None:
+    """``stored`` skips what it cannot read, and a write keeps only what it read. So a file that is not plain UTF-8, or in
+    which no line is a row, is refused before the write; a line that was cut off is still skipped."""
+    if not path.exists():
+        return
+    data = path.read_bytes()
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise HistoryUnreadable(not_utf8(e)) from None
+    if text.startswith("\ufeff"):
+        raise HistoryUnreadable("it starts with a byte order mark. Save the file again as UTF-8 without one")
+    if text.strip() and not read_jsonl(path):
+        raise HistoryUnreadable("no line of it can be read. Save the file again as UTF-8, or move it away")
+
+
 def store_today(home: Path, now: float) -> dict:
-    """Write (or replace) today's row: one row a day, whatever the number of runs. Raises OSError when the stored rows are
-    there and cannot be opened: writing then would replace them all with this one."""
+    """Write (or replace) today's row: one row a day, whatever the number of runs. Raises OSError or HistoryUnreadable when
+    the stored rows are there and cannot be read: writing then would replace them with this one."""
     row = daily_row(home, day_of(now), now, current=True)
     row["at"] = now
     path = store_path(home)
     with _locked(path):
-        if path.exists():
-            path.open("rb").close()  # ``stored`` reads a file it cannot open as an empty one
+        _check_history(path)
         rows = stored(home)
         rows[row["day"]] = row
         keep = [rows[d] for d in sorted(rows)][-KEEP_ROWS:]
