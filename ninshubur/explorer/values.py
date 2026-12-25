@@ -380,7 +380,7 @@ def _decimals(mark: str, shown: str, *beside: str) -> bool:
     """Whether a text has a number with ``mark`` before one or two decimals; with ``beside``, one that has such a unit after it."""
     n = rf"[0-9]+{re.escape(mark)}[0-9]{{1,2}}"
     if beside:
-        before = rf"|[€£$]\s?{n}(?![0-9.,][0-9])" if _A_SUM in beside else ""
+        before = rf"|[€£$]\s?{n}(?![0-9]|[.,][0-9])" if _A_SUM in beside else ""
         return bool(re.search(rf"(?<![\w.,]){n}(?:{'|'.join(beside)}){before}", shown, re.I))
     return bool(re.search(rf"(?<![0-9.,/:-]){n}(?![0-9]|[.,/:-][0-9])|(?<![0-9.,])0{re.escape(mark)}[0-9]", shown))
 

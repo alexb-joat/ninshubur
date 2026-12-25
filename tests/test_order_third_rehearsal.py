@@ -179,7 +179,7 @@ def count(m, topic: str, tmp_path, days: int = 14) -> dict:
 
 
 @needs_bwrap
-@pytest.mark.parametrize(("topic", "found", "good"), [("telescopes", 28, 7), ("residencies", 24, 6), ("fonts", 11, 0), ("dogs", 21, 0)])
+@pytest.mark.parametrize(("topic", "found", "good"), [("telescopes", 28, 8), ("residencies", 24, 6), ("fonts", 11, 0), ("dogs", 21, 0)])
 def test_this_many_rows_of_the_sheet_are_right(machine, request, tmp_path, topic, found, good):
     request.addfinalizer(lambda: unregister_order(ORDERS[topic]["id"]))
     out = count(machine, topic, tmp_path)

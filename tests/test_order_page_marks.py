@@ -38,7 +38,7 @@ def test_a_language_with_a_decimal_comma_needs_a_number_of_the_page(lang):
 
 @pytest.mark.parametrize("lang,around,want", [
     ("de", "", None), ("fr", "", None), ("pl", "", None), ("", "12,5 km", None), ("", "Bilet 4,50 zł", None), ("en", "12,5 km", None),
-    ("en-ZA", "", None), ("en", "", 3418), ("en-GB", "12.5 km", 3418), ("", "", 3418), ("ja", "", 3418)])
+    ("en-ZA", "", None), ("en", "£4,50", None), ("en", "£19,300", 3418), ("en", "", 3418), ("en-GB", "12.5 km", 3418), ("", "", 3418), ("ja", "", 3418)])
 def test_a_comma_in_a_whole_number_field_where_decimals_have_one(lang, around, want):
     assert read("3,418 m", lang, around, kind="int") == want
     assert read("3,418", lang, around, kind="int") == want                  # also without its unit

@@ -184,8 +184,6 @@ def _number(order: Order, name: str, kind: str, text) -> tuple[int | float | Non
     person, or a street with its number, is none."""
     if not isinstance(text, str) or reaches_a_person(text) or _gives_a_street(text, ""):
         return None, ""
-    if kind == "int" and values.doubted(text) != text and not says_its_numbers(order.how, order.fields):
-        text = values.doubted(text)   # nobody looked at the page's own way to write numbers
     return values.number(kind, name, text, _labels(order, name))
 
 
@@ -283,6 +281,8 @@ def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
         if kind is not None and kind != "list_str" and isinstance(raw, list):
             value = _NOT_TYPED
         elif kind in ("int", "float", "bool"):
+            if kind == "int" and isinstance(raw, str) and values.doubted(raw) != raw and not says_its_numbers(order.how, order.fields):
+                raw = values.doubted(raw)   # nobody looked at the page's own way to write numbers
             value = _typed(kind, raw)
             if value is _NOT_TYPED and isinstance(raw, str):
                 read, why = _answer(order, name, raw) if kind == "bool" else _number(order, name, kind, raw)

@@ -1188,7 +1188,8 @@ stay together from the page to the file:
   `1,049.90` are left out. A `float` field takes no comma, because `1,649` is 1.649 on some pages. For the same reason Try on a page suggests
   text (`str`) for a number with a comma; choose `int` when you know it is a whole number. Known risk: in an `int` field a page's `1,649`
   that means 1.649 is read 1,000 times too high, when neither the page's language nor its other numbers show that it writes decimals
-  with a comma; when they do, the field stays empty.
+  with a comma; when they do, the field stays empty. It stays empty too with `recipes: on` or in an order too large to tell the page
+  reader its number fields.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.
