@@ -407,3 +407,23 @@ def test_a_config_named_in_the_environment_that_is_not_there_is_refused(cli, hom
                 "correct the path, or unset NINSHUBUR_CONFIG")
     monkeypatch.setenv("NINSHUBUR_CONFIG", "")
     assert cli("check")[0] == 0
+
+
+# --- nothing to run ----------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("args", [("run",), ("run", "--force")])
+def test_a_run_with_every_source_paused_says_so(cli, home, args):
+    write_config(home, sources={"x7": feed_source(enabled=False), "x8": feed_source(enabled=False)})
+    code, out = cli(*args)
+    assert code == 0 and "every source is paused; `ninshubur sources enable NAME` resumes one" in out and "nothing due" not in out
+
+
+def test_a_forced_run_with_nothing_to_ask_does_not_advise_force(cli, home, served):
+    from ninshubur.db import connect
+    write_config(home, sources={"x7": feed_source()})
+    assert cli("run", "--replay", "x")[0] == 0
+    conn = connect(home)
+    conn.execute("UPDATE sources SET health='quarantined' WHERE name='x7'")
+    conn.close()
+    code, out = cli("run", "--force")
+    assert code == 0 and "--force" not in out and "no source can run now; `ninshubur status` says why for each" in out
+    assert "quarantined" in cli("status")[1]

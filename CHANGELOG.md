@@ -73,6 +73,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur health`, `/healthz` and the page no longer say "ok" when the database can't be read: the new reason `database_unreadable` names it, and the exit code is 1.
 - `ninshubur sources add` refuses a `--schema` the adapter does not write and a `--review-every-days` below 1, before it asks the site. It wrote the first into config.yaml, where `ninshubur check` then rejected it, and turned 0 days into the default without a word.
 - A `NINSHUBUR_CONFIG` that names a file that isn't there is refused, with the path. Every command used another config.yaml or the defaults instead, and `ninshubur sources add` wrote to that other file.
+- `ninshubur run` says when every source is paused and which command resumes one, and no longer advises `--force` to someone who used it.
 
 ## 0.3.2 - 2026-12-19
 

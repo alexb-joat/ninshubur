@@ -407,7 +407,7 @@ def cmd_run(args, app: App) -> int:
               file=sys.stderr)
         return 2
     if not reports:
-        print("nothing due (use --force to run anyway)" if app.cfg.sources else _no_sources(app))
+        print(_why_nothing_ran(app, forced=args.force))
     for r in reports:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
@@ -499,6 +499,17 @@ def _one_or_more(text: str) -> int:
 def _no_sources(app: App) -> str:
     return (f"no sources configured: list them under `sources:` in {app.home / 'config.yaml'} (examples: {REPO_FILES}/config.example.yaml) "
             "or add one with `ninshubur sources add`")
+
+
+def _why_nothing_ran(app: App, *, forced: bool) -> str:
+    """One line for a ``run`` that asked no source: the reason that holds, and the next step."""
+    if not app.cfg.sources:
+        return _no_sources(app)
+    if not any(src.enabled for src in app.cfg.sources.values()):
+        return "nothing to run: every source is paused; `ninshubur sources enable NAME` resumes one"
+    if forced:
+        return "nothing to run: no source can run now; `ninshubur status` says why for each"
+    return "nothing due (use --force to run anyway)"
 
 
 def _why_no_suggestions(args, app: App) -> str:
