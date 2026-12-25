@@ -70,7 +70,10 @@ def fingerprint(kind: str, profile: str | None, entity_keys: list[str], generati
 
 
 def _covered(date: str | None, decided: dict) -> bool:
-    """Whether a decision still holds for the event as it is dated now: always, unless the date moved to a later day."""
+    """Whether a decision still holds for the event as it is dated now: always, unless the date moved to a later day. A
+    conference a person accepted and still has to act on is news on an earlier day too."""
+    if date and decided["date"] and decided.get("kind") == "conference_prospecting" and decided.get("status") == "accepted":
+        return date == decided["date"]
     return not (date and decided["date"] and date > decided["date"])
 
 
@@ -291,7 +294,7 @@ class Suggester:
             attrs = uj(it["attrs"])
             if now <= start <= now + 90 * DAY:
                 phase = "upcoming"
-                w = timing.Window(max(now, start - 28 * DAY), max(now, start - 7 * DAY), max(now + DAY, start - 7 * DAY))
+                w = timing.Window(max(now, start - 28 * DAY), max(now, start - 7 * DAY), min(start, max(now + DAY, start - 7 * DAY)))
                 expires = end + DAY
             elif end < now and now - end <= 180 * DAY:
                 phase = "held"
@@ -538,6 +541,7 @@ class Suggester:
                 built.extend(getattr(self, name)(profile))
         self._new_company_rows = {}
         self._upsert(built)
+        self._cap_accepted()
         self.last_regroup = self.regroup(built)
         self.expire()
         return built
@@ -619,7 +623,8 @@ class Suggester:
         """One suggestion per event and profile: give each built one the fingerprint of the stored row it continues, and
         return those rows that are expired but were never decided (they come back as themselves).
 
-        A decision holds until the event's date moves to a later day; then a new suggestion starts, once. An undecided row
+        A decision holds until the event's date moves to a later day, or an accepted conference to any other day; then a new
+        suggestion starts, once. An undecided row
         follows the event, whatever its date does. Matching reads the event and the profile from the row, not its
         fingerprint, so rows of earlier versions (one per week, fingerprints without the profile) are continued as they are.
         The live copies those versions left are expired here, never deleted, also for events nothing was built for today."""
@@ -700,6 +705,20 @@ class Suggester:
         s.best_window = (row["best_window_start"] or s.best_window[0], s.best_window[1])
         s.evidence = first + s.evidence
         return True
+
+    def _cap_accepted(self) -> None:
+        """No accepted suggestion keeps a deadline after the start of its event: when the event moved to an earlier day, also
+        one nothing is built for, the deadline and the window end on the new start day at the latest. Only the dates, parsed
+        numbers, never text. The start has to be earlier than the one decided on, so a start left over from last year
+        doesn't pull in the deadline of a new call."""
+        for r in rows(self.conn, """SELECT s.id, MAX(d.at) AS start, json_extract(s.evidence, '$[0].values.startDate') AS decided
+                                    FROM suggestions s JOIN item_dates d ON d.item_id=json_extract(s.item_ids, '$[0]') AND d.kind='event_start'
+                                    WHERE s.status='accepted' AND s.kind IN ('conference_prospecting','cfp_submit')
+                                    GROUP BY s.id HAVING s.deadline>MAX(d.at)"""):
+            if r["decided"] and _d(r["start"]) < r["decided"]:
+                self.conn.execute("UPDATE suggestions SET deadline=?, best_window_start=MIN(best_window_start, ?), "
+                                  "best_window_end=MIN(best_window_end, ?), updated_at=? WHERE id=? AND status='accepted'",
+                                  (r["start"], r["start"], r["start"], self.now(), r["id"]))
 
     def _upsert(self, built: list[Suggestion]) -> None:
         """Store what was built. Another build or a person can write between a read and a write here: an insert gives way to
