@@ -351,3 +351,18 @@ def test_the_disagreements_file_and_the_sheet_are_readable_by_the_user_only(home
     for p in files:
         assert oct(p.stat().st_mode & 0o777) == oct(0o600), p.name
 
+
+
+# ---------------------------------------------------------------------------------- repeated and changed samples
+
+def test_limited_runs_get_past_the_records_that_fail(home, tmp_path):
+    ids = [f"2001.0000{n}" for n in (1, 2, 3, 4)]
+    records = [A.Record("arxiv", i, f"https://arxiv.org/abs/{i}", "t", {"primary_category": "cs.LG"}) for i in ids]
+    routes = routes_ok({("arxiv.org", f"/abs/{i}"): {"status": 404} for i in ids[:2]})
+    routes.update({("arxiv.org", f"/abs/{i}"): {"body": f"<title>{i}</title>", **HTML} for i in ids[2:]})
+    f, out, seen = app_and_fetcher(home, tmp_path, routes)
+    build(f, records, out, limit=2)
+    f2, _, again = app_and_fetcher(home, tmp_path, routes)
+    build(f2, records, out, limit=2)
+    assert [bool(p["sha256"]) for p in B.read_pairs(out / "pairs.jsonl")] == [False, False, True, True]
+    assert [c[1] for c in seen.calls + again.calls if c[1].startswith("/abs/")] == [f"/abs/{i}" for i in ids]

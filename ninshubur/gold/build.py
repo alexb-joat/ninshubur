@@ -266,10 +266,15 @@ def plan(records: list[A.Record], out: Path, only: set[str] | None, limit: int |
             continue
         if row and row.get("removed") == "forget":     # forgotten: never asked for again (a person deletes the line to allow it)
             continue
-        todo.setdefault(r.source, [])
-        if limit is None or len(todo[r.source]) < limit:
-            todo[r.source].append(r)
-    return todo, done
+        todo.setdefault(r.source, []).append(r)
+
+    def failed_at(r: A.Record) -> str:
+        """"" for a record not asked for yet, else when its page last failed: with ``--limit`` the others go first."""
+        row = have.get((r.source, r.id)) or {}
+        unasked = str(row.get("error") or "not fetched").startswith(("not fetched", "skipped", "stopped"))
+        return "" if unasked else str(row.get("fetched_at") or "-")
+
+    return {source: sorted(rs, key=failed_at)[:limit] for source, rs in todo.items()}, done
 
 
 def _line_key(d: dict) -> tuple:
