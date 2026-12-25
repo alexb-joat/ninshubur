@@ -274,6 +274,7 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
     if not types or not all(isinstance(t, str) and TYPE_NAME.match(t) for t in types):
         raise OrderError("how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
     mapping = _map(s.get("map", {}) if s.get("map") is not None else {}, "how.structured.map")
+    from .explorer.shown import of_birth
     out_map: dict[str, str] = {}
     for fname, path in mapping.items():
         if fname not in declared:
@@ -282,6 +283,9 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
         if not parts or len(parts) > MAX_PATH_PARTS or not all(PATH_PART.match(p) for p in parts):
             raise OrderError(f"how.structured.map.{fname}: {path!r} must be a dotted name of 1 to {MAX_PATH_PARTS} parts "
                              "such as offers.price")
+        if of_birth(fname) or any(map(of_birth, parts)):
+            raise OrderError(f"how.structured.map.{fname}: {fname if of_birth(fname) else path!r} is for a birth, and an order never reads when or where "
+                             "someone was born; leave it out")
         out_map[fname] = path
     labels = _labels(s.get("labels"), declared, out_map)
     parts = _parts(s.get("parts"), declared, labels, out_map)
@@ -293,10 +297,10 @@ def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], path
     two fields: only when it is sure who gets what."""
     from .explorer.extract import _name_fields
     from .explorer.parts import TEXTS, WORDS, fit, role, shared
-    from .explorer.shown import whole
+    from .explorer.shown import words
     where = "how.structured.parts"
     out: dict[str, str] = {}
-    two = shared({n: dict.fromkeys(whole(x) for x in xs) for n, xs in labels.items()})
+    two = shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()})
     for fname, part in _map({} if v is None else v, where).items():
         if fname not in declared:
             raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
@@ -309,7 +313,7 @@ def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], path
         out[fname] = part
     called = _name_fields({n: tuple(p.split(".")) for n, p in paths.items()})
     for said, names in two.items():
-        label = next(x for x in labels[names[-1]] if whole(x) == said)
+        label = next(x for x in labels[names[-1]] if words(x) == said)
         both = f"how.structured.labels: {label!r} is named for {'both ' if len(names) == 2 else ''}{' and '.join(names)}"
         if len(names) > 2:
             raise OrderError(f"{both}; a label can fill two fields at most")
@@ -333,12 +337,15 @@ def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[st
     """``how.structured.labels``: for a field, the labels a site itself writes beside its value (``fee: [Money]``). Each is matched whole,
     small and capital letters alike (``shown.words``); none may be for a person or a way to reach one (``shown.refused``)."""
     from .explorer.extract import _URL_PROPS
-    from .explorer.shown import MAX_NAMED, about_a_person, refused, whole
+    from .explorer.shown import MAX_NAMED, about_a_person, of_birth, refused, words
     where, none_of_these = "how.structured.labels", "an address or a way to reach someone, and an order reads none of these"
+    no_birth = "and an order never reads when or where someone was born"
     out: dict[str, list[str]] = {}
     for fname, labels in _map({} if v is None else v, where).items():
         if fname not in declared:
             raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if of_birth(fname):
+            raise OrderError(f"{where}: the field {fname!r} is for a birth, {no_birth}")
         if about_a_person(fname.replace("_", " ")):
             raise OrderError(f"{where}: the field {fname!r} is for a person, {none_of_these}")
         if declared[fname]["type"] == "url" or paths.get(fname, "").split(".")[-1] in _URL_PROPS:
@@ -350,9 +357,11 @@ def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[st
             if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX or not label.strip().isprintable():
                 raise OrderError(f"{where}.{fname}: {label!r} must be text of 1 to {LABEL_MAX} characters on one line; put quotes around it")
             label = label.strip()
+            if of_birth(label):
+                raise OrderError(f"{where}.{fname}: {label!r} tells a birth, {no_birth}; leave it out")
             if refused(label):
                 raise OrderError(f"{where}.{fname}: {label!r} names a person, {none_of_these}; leave it out")
-            if not whole(label):
+            if not words(label):
                 raise OrderError(f"{where}.{fname}: {label!r} has no word that tells it from another label")
             out[fname].append(label)
     return out
@@ -361,12 +370,12 @@ def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[st
 def who_gets_what(order: Order) -> list[str]:
     """For each label two fields share, a line for ``order preview``: ``Starts: doors takes the time, hall the rest``."""
     from .explorer.parts import SAID, role, shared
-    from .explorer.shown import whole
+    from .explorer.shown import words
     s = order.how.get("structured") or {}
     labels, told, out = s.get("labels", {}), s.get("parts", {}), []
-    for said, (one, two) in shared({n: dict.fromkeys(whole(x) for x in xs) for n, xs in labels.items()}).items():
+    for said, (one, two) in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()}).items():
         a, b = (SAID[role(order.fields[n]["type"], told.get(n))] for n in (one, two))
-        out.append(f"{next(x for x in labels[one] if whole(x) == said)}: {one} takes {a}, {two} {b}")
+        out.append(f"{next(x for x in labels[one] if words(x) == said)}: {one} takes {a}, {two} {b}")
     return out
 
 

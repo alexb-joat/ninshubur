@@ -203,16 +203,11 @@ def test_another_field_keeps_a_value_with_a_dash():
 @pytest.mark.parametrize(("label", "facts", "want"), [
     ("At", "<p>At: North Hall</p>", {"hall": "North Hall"}), ("At", "<dl><dt>AT</dt><dd>North Hall</dd></dl>", {"hall": "North Hall"}),
     ("At", "<p>At the gate: North Hall</p>", {}), ("At", "<p>In: North Hall</p>", {}), ("At", "<p>At: 12 Elm Street</p>", {}),
-    ("At", "<p>At: Mill House 12</p>", {"hall": "Mill House 12"}), ("To", "<p>To: Mill House 12</p>", {}), ("To", "<p>To: Brook</p>", {"hall": "Brook"}),
+    ("At", "<p>At: Mill House 12</p>", {"hall": "Mill House 12"}),
     ("At", "<p>At: North Hall</p><p>By: Ferry</p><p>In: May</p>", {"hall": "North Hall"}),
 ])
 def test_a_label_of_one_filler_word_is_matched_whole(label, facts, want):
     assert one(facts, {"labels": {"hall": [label]}}) == want
-
-
-def test_a_filler_label_counts_only_when_the_order_names_it():
-    assert one("<p>To: Brook</p>", {}) == {}
-    assert one("<p>To: Brook</p>", {"labels": {"to": ["To"]}}) == {"to": "Brook"}
 
 
 # -- the order's file ------------------------------------------------------------------------------------------------------------

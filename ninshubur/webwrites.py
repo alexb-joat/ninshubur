@@ -288,13 +288,13 @@ def _without_lone_parts(data: dict) -> dict:
     """The form's order without the ``parts`` of a field that shares no label any more, because the field beside it was removed on the page.
     Whether two labels are the same is decided here, as the loader does, and not in the page's script. The rest is the loader's to refuse."""
     from .explorer.parts import shared
-    from .explorer.shown import whole
+    from .explorer.shown import words
     how = data.get("how")
     block = how.get("structured") if isinstance(how, dict) else None
     parts, labels = (block.get("parts"), block.get("labels")) if isinstance(block, dict) else (None, None)
     if not isinstance(parts, dict) or not isinstance(labels, dict):
         return data
-    said = {n: dict.fromkeys(whole(x) for x in ([xs] if isinstance(xs, str) else xs) if isinstance(x, str))
+    said = {n: dict.fromkeys(words(x) for x in ([xs] if isinstance(xs, str) else xs) if isinstance(x, str))
             for n, xs in labels.items() if isinstance(xs, str | list)}
     both = {n for names in shared(said).values() for n in names}
     kept = {n: p for n, p in parts.items() if n in both or n not in labels}

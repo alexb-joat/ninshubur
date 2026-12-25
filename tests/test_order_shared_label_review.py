@@ -62,8 +62,8 @@ def test_a_name_is_never_cut_out_of_a_shared_value(label):
 
 
 def test_a_shared_label_said_of_people_is_refused_with_the_reason():
-    assert refusal({"labels": {"doors": ["Led by"], "hall": ["Led by"]}, "parts": {"doors": "time"}}) == (
-        "how.structured.labels: 'Led by' is named for both doors and hall; what stands there is mostly a person's name, and none is cut out of a value")
+    assert refusal({"labels": {"doors": ["With"], "hall": ["With"]}, "parts": {"doors": "time"}}) == (
+        "how.structured.labels: 'With' is named for both doors and hall; what stands there is mostly a person's name, and none is cut out of a value")
 
 
 # -- 3: the two sides of a dash ----------------------------------------------------------------------------------------------------
@@ -117,7 +117,7 @@ def test_two_words_that_are_no_places_are_no_way(value):
 # -- 5: the page's form ------------------------------------------------------------------------------------------------------------
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 @pytest.mark.parametrize(("one_way", "other_way"), [
-    ("Starts", "start:"), ("Starts", "STARTS"), ("When & where", "When and where"), ("Price", "Cost"), ("To", "to:")])
+    ("Starts", "start:"), ("Starts", "STARTS"), ("When & where", "When and where"), ("Opens at", "opens at:")])
 def test_the_form_keeps_the_parts_for_every_spelling_the_parser_takes(one_way, other_way):
     o = order({"labels": {"doors": [one_way], "hall": [other_way], "from": ["Path"], "to": ["Path"]}, "parts": {"doors": "time", **PATH["parts"]}})
     js = (Path(orders.__file__).parent / "static" / "orders.js").read_text(encoding="utf-8")

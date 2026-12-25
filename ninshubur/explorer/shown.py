@@ -23,7 +23,7 @@ from functools import lru_cache
 
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
-from .parts import Named, both_ends, cut
+from .parts import Named, _may_be_a_person, both_ends, cut
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
@@ -43,7 +43,6 @@ _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "t
                      "h1", "h2", "h3", "h4", "h5", "h6", "form", "main", "header"})
 _LINES = frozenset({"li", "p", "div", "span", "dd", "td"})   # where a "Label: value" line may stand
 _STOP = frozenset({"a", "an", "the", "of", "or", "and", "in", "for", "to", "on", "by", "is"})
-_ALONE = frozenset({"to", "in", "on"})   # the ones of these an order may name as a whole label
 _GENERAL = frozenset({"date", "number", "type", "time", "total", "name"})   # alone, such a label does not say which one it means
 _VAGUE = _GENERAL | {"application", "item", "asking", "current"}   # a label may leave these words of a field's name out, and no others
 _EXTRA = frozenset({"asking", "current", "date"})                           # "asking price" is the price, "closing date" the deadline
@@ -79,6 +78,22 @@ _PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "act
                            "staff", "recruiter", "recruiting", "recruitment", "coach", "interviewer", "supervisor", "mentor", "lecturer", "leader", "writer",
                            "narrator", "reviewer", "hirer", "headhunter", "ansprechpartnerin", "autor", "autorin", "trainerin", "auteur", "autora",
                            "reclutador", "reclutadora", "recruteur", "recruteuse", "контакт", "автор", "тренер"})
+# Words for a birth, in a label, a field's name or a property of structured data. A few are taken only as they stand in such a label ("Nato il").
+_BIRTH = re.compile(r"(?<![^\W_])(?:born|birth(?!ing|stone)\w*|dob|d\. ?o\. ?b|geboren\w*|geburts?(?:tag|datum|ort|jahr|name)?|geb(?=\.? am|\.?$)|geboorte\w*|"
+                    r"verjaardag|née?|naissance|nacid[oa]|nació|nacimiento|cumpleaños|nat[oa](?= il| a |$)|nascita|compleanno|nascid[oa]|nascimento|"
+                    r"urodz(?:on|en|in)\w*|ur(?=\.)|ro[đd]en(?:a|dan)?|ro[đd]enj[ae]|rodjen\w*|рођен\w*|рођењ\w*|роди(?:лся|лась)|рожден\w*|народи(?:вся|лася)|"
+                    r"народжен\w*|född|födelse\w*|född\w*|født|fødsels?\w*)(?![^\W_])", re.I)
+# Who leads, runs, opens or signs a thing: mostly a private person's name. "Guide price" and "Signed copies" are something else.
+_DONE_BY = re.compile(
+    r"\b(?:led|run|opened|signed|hosted|guided|taught|presented|organi[sz]ed|chaired) by\b|\b(?:geleitet|geführt|eröffnet|signiert|moderiert) von\b"
+    r"|\b(?:dirigé|animé|guidé|encadré|ouvert|présenté|signé)e?s? par\b|\b(?:dirigid|guiad|impartid|inaugurad|presentad|firmad)[oa]s? por\b"
+    r"|\b(?:condott|guidat|tenut|apert|inaugurat|presentat|firmat|dirett)[oaie] da\b|\b(?:geleid|geopend|gesigneerd|gepresenteerd) door\b"
+    r"|\b(?:prowadzon|otwart|podpisan)\w* przez\b|\b(?:ledd|ledet|öppnad|åbnet|åpnet|signerad|signert|signeret) (?:av|af)\b"
+    r"|^(?:(?:tour|your|our|walk|course) )?(?:guides?|guía|guida|gids|przewodnik|vodič|водич|гид|signed|signiert|signé|firmado|firmato|"
+    r"leitung|leiding|dirección)$"
+    r"|\b(?:(?:kurs|tour|wander|reise)leit(?:ung|er|erin)|dozent(?:in)?|referent(?:in)?|docente?s?|insegnante|relatore|relatrice|animat(?:eur|rice)|"
+    r"format(?:eur|rice)|intervenante?|conférenci(?:er|ère)|ponente|cursusleid(?:er|ing)|begeleid(?:er|ing)|kurs(?:us)?leder|kursledare|underviser|"
+    r"prowadząc[ya]|prowadzi|wykładowca|predavač|voditelj|предавач|водитељ|преподаватель|ведущ(?:ий|ая)|экскурсовод|лектор)\b", re.I)
 # How a number is dialled. Days, sizes and book numbers are taken out of the value first (``_undialled``).
 _DAY = r"(?:[0-3]?\d([./-])[0-3]?\d\{0}(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d([./-])[01]?\d\{1}[0-3]?\d)"
 _DAYS = re.compile(rf"(?<!\d)(?<!\d[./-]){_DAY.format(1, 2)}(?:\s?[-–/]\s?{_DAY.format(3, 4)})?(?!\d)(?![./-]\d)")
@@ -127,7 +142,11 @@ _SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "c
 _LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizenship", "education", "qualification", "pronoun", "hobby", "hobbie",
                    "experience", "position", "beruf", "geboren", "ausbildung", "profesión", "nacido", "nacida", "métier", "né", "née", "zanimanje",
                    "rođen", "rođena", "профессия", "родился", "родилась"})
-_PEOPLE = frozenset({"player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
+# Beside names that may all be people's, a label like these, or one of ``_LIFE`` or ``_PEOPLE``, tells a list of people (``_all_people``).
+_A_LIFE = frozenset({"age", "alter", "âge", "edad", "età", "leeftijd", "wiek", "возраст", "vorname", "nachname", "familienname", "prénom", "apellido",
+                     "cognome", "voornaam", "achternaam", "imię", "nazwisko", "prezime", "имя", "фамилия", "отчество", "презиме"})
+_PEOPLE = frozenset({"kapitän", "capitaine", "capitán", "capitano", "kapitein", "kapitan", "kapetan", "капитан",
+                     "player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
                      "patient", "client", "customer", "colleague", "doctor", "nurse", "driver", "pilot", "champion", "runner", "rider", "athlete", "judge",
                      "chair", "chairman", "secretary", "treasurer", "president", "spieler", "spielerin", "mitglied", "lehrer", "lehrerin", "schüler",
                      "trainerin", "wer", "jugador", "alumno", "profesor", "profesora", "miembro", "joueur", "élève", "professeur", "membre", "igrač",
@@ -203,15 +222,13 @@ def words(label: str) -> tuple[str, ...]:
     return tuple(out)
 
 
-def whole(label: str) -> tuple[str, ...]:
-    """``words``, or the one filler word for a place or a day a label consists of (``To``, ``In``): only an order can name such a label, and it is
-    matched whole. ``By`` is none of them: what stands there is mostly a person's name."""
-    alone = tuple(_WORD.findall(label.casefold()))
-    return words(label) or (alone if len(alone) == 1 and alone[0] in _ALONE else ())
-
-
 # These lists are compared with ``words``, so each is kept as it writes them.
 _LIFE, _PEOPLE = (frozenset(said for w in told for said in words(w)) for told in (_LIFE, _PEOPLE))
+
+
+def of_birth(label: str) -> bool:
+    """Whether a label, a field's name or a property is for a birth: its day or its place."""
+    return bool(_BIRTH.search(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", label).replace("_", " ").strip()))
 
 
 def _reaches(labels: tuple[str, ...]) -> bool:
@@ -219,21 +236,22 @@ def _reaches(labels: tuple[str, ...]) -> bool:
 
 
 def about_a_person(label: str) -> bool:
-    """Whether a label, or a field's name, is for a person, an address or a way to reach someone."""
+    """Whether a label, or a field's name, is for a person, a birth, an address or a way to reach someone."""
     said = words(label)
-    return bool(_SOLD_BY.search(label) or _PERSONAL & set(said) or _reaches(said))
+    return bool(of_birth(label) or _SOLD_BY.search(label) or _PERSONAL & set(said) or _reaches(said))
 
 
 def refused(label: str) -> bool:
     """Whether an order may not name this label for a field (``about_a_person`` and a few words more)."""
     said = set(words(label))
-    return about_a_person(label) or bool(said & _PERSONAL_TOO or "name" in said and said & _NAME_PARTS)
+    return about_a_person(label) or bool(_DONE_BY.search(label) or said & _PERSONAL_TOO or "name" in said and said & _NAME_PARTS)
 
 
 def for_a_person(field: str) -> bool:
-    """Whether a field, or a property of structured data, holds a person by its name: ``recruiter``, ``author``, ``contactPoint``."""
-    said = set(words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", field).replace("_", " ")))
-    return bool(said & (_PERSONAL - _WHERE | _PERSONAL_TOO | {"contact"}))
+    """Whether a field, or a property of structured data, holds a person, or a birth, by its name: ``recruiter``, ``author``, ``contactPoint``."""
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", field).replace("_", " ")
+    said = set(words(name))
+    return bool(of_birth(name) or _DONE_BY.search(name) or said & (_PERSONAL - _WHERE | _PERSONAL_TOO | {"contact"}))
 
 
 def said_of_people(label: str) -> bool:
@@ -300,7 +318,7 @@ def matches(field: str, label: str, named: Named = NONE) -> bool:
     f, said = words(field.replace("_", " ")), words(label)
     if about_a_person(label) or about_a_person(field.replace("_", " ")):
         return False
-    if whole(label) in named.get(field, ()):
+    if words(label) in named.get(field, ()):
         return True
     if not f or not said:
         return False
@@ -317,22 +335,22 @@ def matches(field: str, label: str, named: Named = NONE) -> bool:
 
 
 def _said_in_full(field: str, label: str, named: Named = NONE) -> bool:
-    return matches(field, label, named) and (whole(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
+    return matches(field, label, named) and (words(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
 
 
 def _as_a_place(field: str, named: Named) -> str:
     """A field's name with the labels named for it, so a value read under "Location" has the checks for a place in a field of any name."""
     said = [w for label in sorted(named.get(field, ())) for w in label]
-    return " ".join((field, *said, *(["place"] if {"in", "to"} & set(said) else [])))
+    return " ".join((field, *said))
 
 
 def _own(field: str, label: str, value: str, named: Named) -> str:
     """What a value under a label gives one field: all of it, its part of a value two fields share (``parts``), or nothing: when it gives both
     ends of a way to one, and, of a shared one, when the whole tells how to reach a person or gives a street, or the label is said of people."""
-    part = named.parts.get((field, whole(label)))
+    part = named.parts.get((field, words(label)))
     if part is None:
         return "" if both_ends(field, label, value) else value
-    place = _as_a_place(field, named) + (" place" if whole(label)[0] in ("at", "on") else "")
+    place = _as_a_place(field, named) + (" place" if words(label)[0] == "at" else "")
     if not value or said_of_people(label) or reaches_a_person(value, place) or _gives_a_street(value, place):
         return ""
     return cut(value, field, *part)
@@ -447,7 +465,13 @@ def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int], na
 
 
 def _of_people(labels: list[str]) -> bool:
-    return any(_reaches(tuple(_WORD.findall(label.casefold()))) for label in labels)
+    return any(of_birth(label) or _reaches(tuple(_WORD.findall(label.casefold()))) for label in labels)
+
+
+def _all_people(names: list[str], labels: set[str]) -> bool:
+    """Whether a list is one of people: each name may be a person's and a label beside them is one people have (``Occupation``, ``Age``,
+    ``Captain``). Without such a label nothing tells "Anna Kowalski" from a thing's name in capitals."""
+    return bool(names) and all(map(_may_be_a_person, names)) and any((_A_LIFE | _LIFE | _PEOPLE) & set(words(label)) for label in labels)
 
 
 def _heads(n: Node) -> bool:
@@ -530,9 +554,9 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
 def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], dated: list[str], named: Named) -> dict[str, str]:
     times: dict[str, int] = {}
     for label, _ in pairs:
-        key = " ".join(whole(label))
+        key = " ".join(words(label))
         times[key] = times.get(key, 0) + 1
-    rec = _taken([(label, v) for label, v in pairs if times[" ".join(whole(label))] <= 2], names, budget, named)
+    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget, named)
     if budget[0] <= 0:
         return {}
     rec = _clear(rec, named)
@@ -557,6 +581,27 @@ def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE
     return {n for n in names if any(matches(n, label, named) for label in said)}
 
 
+_HOMELY = r"(?:home|house|flat|apartment|place|cottage|garden|studio|kitchen|living room)"
+_HOUSEHOLD = re.compile(
+    rf"(?:chez|bei|c/o|u|у|hos|casa di|casa de)\s.+|.*[^\W\d_]['’]s?\s+{_HOMELY}|(?:at\s+)?(?:(?:a|the|my|our)\s+)?private\s+(?:{_HOMELY}|address|residence)"
+    r"|(?:the\s+)?(?:family|familie|famille|familia|famiglia|rodzina|porodica|obitelj|породица|семья)\s+[^\W\d_][\w'’-]*"
+    r"|(?:the\s+)?[^\W\d_][\w'’-]*\s+(?:family|household)|privat(?:haus|wohnung|adresse)", re.I)
+_ROAD = re.compile(r"\s(?:street|road|lane|avenue|boulevard|terrace|crescent|mews|drive|close|way|walk|grove|court|alley|st|rd|ln|ave|blvd)\.?$"
+                   r"|\w{2,}(?:straße|strasse|gasse|gatan|vägen|gade|straat)$|\w{2,}str\.$"
+                   r"|^(?:rue|calle|ulica|ul\.|avenida|rua|via|viale|улица|ул\.|allée|chemin|camino)\s", re.I)
+
+
+def a_home(name: str) -> bool:
+    """Whether a place, or who is behind a thing, is named after a private person or a household: ``At Ana Novak's home``, ``Family Novak``."""
+    name = re.sub(r"^(?:at|home of|house of)\s+", "", _WS.sub(" ", name).strip(), flags=re.I)
+    return bool(_HOUSEHOLD.fullmatch(name)) or _may_be_a_person(name)
+
+
+def may_be_private(town: str) -> bool:
+    """Whether what stands for a town may be a person's name, a home or a street. "Los Angeles" may be a name too, and stays empty."""
+    return a_home(town) or bool(_ROAD.search(town))
+
+
 def is_a_town(value: str) -> bool:
     """Whether a value can stand as a town's name: short, without a number, a street or a way to reach a person."""
     return 0 < len(value) <= MAX_TOWN and not (any(c.isdigit() for c in value) or reaches_a_person(value) or _gives_a_street(value, "place"))
@@ -576,7 +621,7 @@ def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
 def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     """The columns that hold the things' names: ``Name``, ``Item`` or ``Title``, and one the order names (``heads``). With a named one, none
     when another column holds a part of a person's name, as beside "First name" a column "Family" is of people."""
-    said = [whole(label) for label in labels]
+    said = [words(label) for label in labels]
     if any(w in heads for w in said) and any(set(w) & _PERSONAL_TOO or "name" in w and set(w) & _NAME_PARTS for w in said):
         return []
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
@@ -613,7 +658,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
-    return out
+    return [] if _all_people([name for name, _, _ in out], set(labels)) else out
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
@@ -626,7 +671,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
     for h in heads:
         for a in h.ancestors():
             holds[id(a)] = holds.get(id(a), 0) + 1
-    out = []
+    out, said = [], set()
     for h in heads:
         card = h
         while card.parent is not None and holds[id(card.parent)] == 1:
@@ -643,7 +688,8 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
-    return out if len(out) >= 2 else []
+            said.update(label for label, _ in pairs)
+    return out if len(out) >= 2 and not _all_people([name for name, _, _ in out], said) else []
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],

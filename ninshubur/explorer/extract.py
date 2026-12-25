@@ -45,7 +45,7 @@ from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, p
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
-from .shown import MAX_NAMED, VISITS, beside, for_a_person, is_a_town, refused, speaks_of, whole
+from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, refused, speaks_of, words
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, groups_with, ungrouped
 
@@ -365,7 +365,7 @@ def sent_size(how: dict, fields: dict[str, dict]) -> int:
 def _with_names(how: dict, fields: dict[str, dict]) -> dict:
     s = how["structured"]
     said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
-    two = shared({n: {whole(x) for x in labels} for n, labels in s.get("labels", {}).items()})
+    two = shared({n: {words(x) for x in labels} for n, labels in s.get("labels", {}).items()})
     said["parts"] = {n: role(fields.get(n, {}).get("type", ""), s.get("parts", {}).get(n)) for names in two.values() for n in names}
     return {**how, "structured": {**s, **_money(s, fields), **{k: v for k, v in said.items() if v}}}
 
@@ -923,15 +923,43 @@ def _town_name(address: dict) -> str:
 _ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
 
 
+_BEHIND = (*_WHOSE, "hiringOrganization", "employer", "organizer", "organiser", "performer", "performers")   # who may have a thing at home
+
+
+def _from_a_home(obj: dict, find: Callable[[str], dict | None]) -> bool:
+    """Whether a private person or a household may be behind a thing or an offer of it: a Person, a text or a name like one, or a pointer to
+    something the page doesn't tell (``_nodes_by_id`` leaves people out)."""
+    offers = obj.get("offers")
+    for of in (obj, *(o for o in (offers if isinstance(offers, list) else [offers])[: MAPPED_CAPS["scan"]] if isinstance(o, dict))):
+        for key in _BEHIND:
+            for who in (of[key] if isinstance(of.get(key), list) else [of.get(key)])[: MAPPED_CAPS["scan"]]:
+                who = _told(who, find)
+                if isinstance(who, str) and a_home(who):
+                    return True
+                if isinstance(who, dict) and (_is_person(who) or not who.keys() - {"@id", "@type"} or _named_as_a_home(who, whole=False)):
+                    return True
+    return False
+
+
+def _named_as_a_home(thing: dict, whole: bool = True) -> bool:
+    """Whether a place's name is a person's or a home's; for an organisation (not ``whole``) only a household's, as "Fen Walks" has the
+    capitals of a person's name too."""
+    name = thing.get("name")
+    return any(isinstance(n, str) and a_home(n if whole else n.lower()) for n in (name if isinstance(name, list) else [name]))
+
+
 def _own_town(obj: dict, find: Callable[[str], dict | None]) -> str:
-    """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, or when a place has none."""
+    """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, when a place has none, or when
+    it may be a private person's home, a person's name or a street."""
+    if _from_a_home(obj, find):
+        return ""
     places = [p for key in ("location", "jobLocation") for p in (obj.get(key) if isinstance(obj.get(key), list) else [obj.get(key)]) if p]
     towns = []
     for p in places[:20]:
         p = _told(p, find)
-        a = _told(p.get("address"), find) if isinstance(p, dict) and not _is_person(p) else None
+        a = _told(p.get("address"), find) if isinstance(p, dict) and not _is_person(p) and not _named_as_a_home(p) else None
         towns.append(_town_name(a) if isinstance(a, dict) else "")
-    return towns[0] if towns and len(places) <= 20 and len({t.casefold() for t in towns}) == 1 else ""
+    return towns[0] if towns and not may_be_private(towns[0]) and len(places) <= 20 and len({t.casefold() for t in towns}) == 1 else ""
 
 
 def _md_doubt(doc: Doc, town: str) -> bool:
@@ -1042,7 +1070,7 @@ def _named(how) -> Named:
     """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
     here too."""
     told, roles = how["structured"].get("labels"), how["structured"].get("parts")
-    return Named({n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := whole(x)) and not refused(x))
+    return Named({n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := words(x)) and not refused(x))
                   for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {},
                  roles if isinstance(roles, dict) else None)
 
