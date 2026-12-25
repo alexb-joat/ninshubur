@@ -120,3 +120,11 @@ def test_validators_are_sent_only_to_the_address_that_gave_them(home):
     env.clock.advance(86400)
     env.run_once(force=True)
     assert [s for _, s in asked] == [None, since, None, since]
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be", "utf-32"])
+def test_a_robots_txt_in_utf_16_or_32_is_not_read_as_no_rules(home, codec):
+    env = news(home, [GOOD], {("blog.example", "/robots.txt"): {"body": "User-agent: *\nDisallow: /\n".encode(codec)},
+                              ("blog.example", "/good.xml"): served(rss(2))})
+    env.run_once()
+    assert stored(env) == [] and [c[1] for c in env.seen.calls] == ["/robots.txt"]

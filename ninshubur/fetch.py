@@ -1195,7 +1195,11 @@ class Fetcher:
                 return "", resp.status_code
             if finding is not None:
                 return "", None
-            text = raw.decode("utf-8", errors="replace")
+            # UTF-16 and UTF-32 read as UTF-8 would hold no rule at all, and no rules means everything may be asked. By the
+            # byte order mark; without one, the NUL bytes are dropped, which leaves the plain letters of the rules.
+            codec = ("utf-32" if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff"))
+                     else "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8")
+            text = raw.decode(codec, errors="replace").replace("\0", "")
             if len(raw) >= ROBOTS_CAP:
                 cut = max(text.rfind("\n"), text.rfind("\r"))  # a file may end its lines with CR alone
                 if cut < 0:  # 500 KiB with no line break: no full rule to read, and "" would mean "no rules"
