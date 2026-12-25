@@ -793,8 +793,9 @@ class Suggester:
         # a company whose named jobs have left their board, or aged out beside one that has, is not hiring for them any more;
         # a new job brings it back
         gone = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE gone_at IS NOT NULL")}
-        old = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE COALESCE(published_at, first_seen_at)<?",
-                                          (aged - OPEN_DAYS["hiring_signal_outreach"] * DAY,))}
+        old = {int(r["id"]) for r in rows(self.conn, """SELECT id FROM items WHERE COALESCE(published_at, first_seen_at)<? AND id IN (
+                   SELECT k.value FROM suggestions s JOIN json_each(s.item_ids) k
+                   WHERE s.kind='hiring_signal_outreach' AND s.status IN ('new','held'))""", (aged - OPEN_DAYS["hiring_signal_outreach"] * DAY,))}
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):
             ids = {int(i) for i in uj(s["item_ids"], [])}
             if ids & gone and ids - gone <= old:  # closed, or still there and too old to count: no job qualifies
