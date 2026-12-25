@@ -67,11 +67,12 @@ class Rig:
         self.writer = Writer(home, JsonlLog(home / "explorer" / "log.jsonl"), now=self.env.clock.now)
         self.env.fr.offer(URL, order_id="fees")
 
-    def read(self, *, ingest: bool = True) -> None:
-        """One read of the page, a day after the last."""
+    def read(self, url: str = URL, *, ingest: bool = True) -> None:
+        """One read of a page, a day after the last."""
         self.env.clock.t += 86400
+        self.env.fr.offer(url, order_id="fees")
         with self.env.fr.conn:
-            self.env.fr.conn.execute("UPDATE explorer_frontier SET status='queued' WHERE url=?", (URL,))
+            self.env.fr.conn.execute("UPDATE explorer_frontier SET status='queued' WHERE url=?", (url,))
         how = OrderRead(self.order.how, frozenset())
         run = Running(by_id={"fees": self.order})
         from ninshubur.explorer.cycle import run_cycle
@@ -150,6 +151,25 @@ def test_a_read_that_main_has_not_taken_in_yet_says_nothing(rig):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read(ingest=False)
     assert rig.report() == "order fees: no change"
+
+
+def test_two_rows_of_one_page_under_one_name_are_never_told_as_a_change(home, policy):
+    r = Rig(home, policy, {"/fees": copy({**FIRST, "size": "20 EUR"}, FIRST)})
+    for _ in range(3):
+        r.read()
+        assert r.report() == "order fees: no change"
+    r.pages["/fees"] = copy({**FIRST, "size": "20 EUR"}, {**FIRST, "size": "45 EUR"})
+    r.read()
+    out = r.report()
+    assert "was " not in out and "price: not compared" in out and "Fishing permit" in out
+    r.conn.close()
+
+
+def test_another_page_that_words_it_otherwise_is_not_told_as_a_change(rig):
+    rig.pages["/other"] = copy({**FIRST, "size": "40 EUR with tax"})
+    rig.read("https://shelf.example/other")
+    out = rig.report()
+    assert "was " not in out and "not compared" in out and "https://shelf.example/other" in out
 
 
 def test_forgetting_a_record_removes_its_old_values_too(rig):

@@ -24,6 +24,7 @@ from .orders import Order, record_lines
 from .results import _moment
 
 HIDDEN = "(left out: a detector flags this text)"
+ONE_RUN_S = 600.0  # values stored this close together come from one run, so their order says nothing about time
 # frontier outcomes of a read that went through (``not_modified`` is what a re-read of an unchanged page would say)
 READ_FINE = ("ok", "not_modified")
 
@@ -55,6 +56,53 @@ def _text(v: Any, kind: str) -> str | None:
     return HIDDEN if detectors.scan_text(s) else " ".join(s.split())
 
 
+def _states(history: list[dict], attrs: dict) -> list[tuple[float | None, dict]]:
+    """The record's ``fields``, ``page`` and ``read_on`` as they were: first before any change, then after each time it was
+    stored. ``history`` is its ``item_changes`` rows of those three, in the order they were written."""
+    stores: list[list[dict]] = []
+    for h in history:  # one store writes its rows together, by field name
+        if not stores or h["at"] != stores[-1][-1]["at"] or h["field"] <= stores[-1][-1]["field"]:
+            stores.append([])
+        stores[-1].append(h)
+    state = {k: attrs.get(k) for k in ("fields", "page", "read_on")}
+    for store_rows in reversed(stores):
+        state = {**state, **{h["field"]: uj(h["old"]) for h in store_rows}}
+    out = [(None, state)]
+    for store_rows in stores:
+        state = {**state, **{h["field"]: uj(h["new"]) for h in store_rows}}
+        out.append((store_rows[0]["at"], state))
+    return out
+
+
+def _runs(states: list[tuple[float | None, dict]], name: str, kind: str, first: float) -> list[tuple[float, list]]:
+    """The values a field took, grouped by run: ``(time, [(value, the page that gave it), ...])``. A store that left the
+    value alone adds nothing."""
+    out: list[tuple[float, list]] = []
+    before: Any = None
+    for at, state in states:
+        value = (state.get("fields") or {}).get(name)
+        source = (state.get("read_on") or {}).get(name) or state.get("page")
+        if at is None:
+            out.append((first, [(value, source)]))
+        elif not _same(before, value, kind):
+            if at - out[-1][0] > ONE_RUN_S:
+                out.append((at, []))
+            out[-1][1].append((value, source))
+        before = value
+    return out
+
+
+def _latest(runs: list[tuple[float, list]], kind: str) -> tuple | None:
+    """``(at, first_seen, was, now, pages)`` of the last run whose values differ from the run before; ``was`` and ``now`` are
+    lists of ``(value, page)``. None when the field never changed."""
+    def covers(a: list, b: list) -> bool:
+        return all(any(_same(v, w, kind) for w, _ in b) for v, _ in a)
+    for (first, was), (at, now) in reversed(list(zip(runs, runs[1:], strict=False))):
+        if not (covers(was, now) and covers(now, was)):
+            return at, first, was, now
+    return None
+
+
 def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
     """The explorer's row of each of ``urls``, from a read-only open; none when the explorer never ran here."""
     try:
@@ -71,14 +119,14 @@ def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
 
 
 def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | None = None) -> dict:
-    """``{"order", "changes", "gone", "unread", "left_out"}``. ``changes`` has one entry per field that changed (its latest
-    change, at or after ``since``), ``gone`` the records the last read of their page no longer had, ``unread`` the pages whose
+    """``{"order", "changes", "unsure", "gone", "unread", "left_out"}``. ``changes`` has one entry per field that changed (its
+    latest change, at or after ``since``), ``unsure`` the differences that may be no change in time, ``gone`` the records the last read of their page no longer had, ``unread`` the pages whose
     last read told nothing. Records a detector flagged are only counted."""
     found = rows(conn, """SELECT id, uid, title, attrs, first_seen_at, fetched_at, tainted FROM items
                           WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?
                           ORDER BY first_seen_at, id""", (order.id,))
     items = [(it, uj(it["attrs"])) for it in found if not it["tainted"]]
-    out: dict = {"order": order.id, "changes": [], "gone": [], "unread": [], "left_out": len(found) - len(items)}
+    out: dict = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": len(found) - len(items)}
     pages = _pages(home, (a.get("page") for _, a in items))
     waiting = {item_uid("explorer", r["id"]): r["found_at"] for r in record_lines(home, order.id)
                if isinstance(r.get("id"), str) and isinstance(r.get("found_at"), (int, float))}
@@ -88,18 +136,27 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
     unread: dict[str, dict] = {}
     for it, a in items:
         page, seen = a.get("page"), it["fetched_at"] or 0
-        history = rows(conn, "SELECT at, old, new FROM item_changes WHERE item_id=? AND field='fields' ORDER BY at, id", (it["id"],))
+        history = rows(conn, """SELECT at, field, old, new FROM item_changes WHERE item_id=?
+                                AND field IN ('fields', 'page', 'read_on') ORDER BY id""", (it["id"],))
+        states = _states(history, a)
         for name, spec in order.fields.items():
-            last, before = None, it["first_seen_at"]
-            for h in history:
-                was, now = (uj(h["old"]) or {}).get(name), (uj(h["new"]) or {}).get(name)
-                if not _same(was, now, spec["type"]):
-                    last, before = (h["at"], before, was, now), h["at"]
+            kind = spec["type"]
+            last = _latest(_runs(states, name, kind, it["first_seen_at"]), kind)
             if last is None or since is not None and last[0] < since:
                 continue
             at, first, was, now = last
-            out["changes"].append({"title": it["title"], "field": name, "was": _text(was, spec["type"]), "now": _text(now, spec["type"]),
-                                   "link": (a.get("read_on") or {}).get(name) or page, "first_seen": _day(first), "changed_on": _day(at)})
+            links = sorted({str(source) for _, source in was + now})
+            several = [v for v, _ in was], [v for v, _ in now]
+            if any(not _same(side[0], v, kind) for side in several for v in side):
+                why = "records with these required fields gave more than one value"
+            elif len(links) > 1:
+                why = "two pages say different things"
+            else:
+                out["changes"].append({"title": it["title"], "field": name, "was": _text(was[-1][0], kind),
+                                       "now": _text(now[-1][0], kind), "link": links[0], "first_seen": _day(first),
+                                       "changed_on": _day(at)})
+                continue
+            out["unsure"].append({"title": it["title"], "field": name, "why": why, "links": links})
         f = pages.get(page)
         if not f or not f["fetched_at"] or f["fetched_at"] <= seen:
             continue  # the page was not read since it last gave this record
@@ -127,6 +184,8 @@ def lines(report: dict) -> list[str]:
         else:
             told = f"was {c['was'] or 'not given'}, now {c['now']} (first seen {c['first_seen']}, changed on {c['changed_on']})"
         out += [f"{c['title']}  {c['link']}", f"  {c['field']}: {told}"]
+    for u in report["unsure"]:
+        out += [f"{u['title']}  {' '.join(u['links'])}", f"  {u['field']}: not compared, {u['why']}"]
     for g in report["gone"]:
         out += [f"{g['title']}  {g['link']}",
                 f"  not found any more: the page was read on {g['read_on']} without it (last seen {g['last_seen']})"]
@@ -151,7 +210,7 @@ def cmd_order_changes(args, app) -> int:
         print(f"order changes: {e}", file=sys.stderr)
         return 2
     since = None if args.since is None else app.now() - args.since * 86400
-    empty = {"order": order.id, "changes": [], "gone": [], "unread": [], "left_out": 0}
+    empty = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": 0}
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):

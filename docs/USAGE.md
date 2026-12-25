@@ -1398,6 +1398,32 @@ the words may hold rows that have left the table; `order score` says so.
 field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so a word that stands in none of them is refused. A field takes 20 words of at most
 60 characters, each with two letters or digits or more (or one letter with its sign, like `C#`) and no comma. Anything else is refused with the reason.
 
+## 6m. Orders: what changed
+
+`ninshubur order changes ID` prints what changed in the order's records, from the values Ninshubur already keeps:
+
+```
+Fishing permit  https://shelf.example/fees
+  price: was 40 EUR, now 45 EUR (first seen 2026-10-13, changed on 2026-10-14)
+could not read https://shelf.example/fees on 2026-10-15: http_503 (nothing is known to have changed)
+```
+
+- Only the order's own fields are compared: a sidebar, a counter or the page's date is no change, unless you declared it as a field.
+  The same items of a list in another order are no change either.
+- **not found any more**: the page was read again and the record came without the value, or the page gave other records of the order
+  but not this one.
+- **could not read**: the page was refused or failed, or it answered without one record of the order. A bot check, an error page and a
+  redesign look the same there, so none of them is told as a removal. A read that got no answer at all (offline, a time-out) is not listed.
+- **not compared**: records with the same required fields gave more than one value, or two pages say different things. That is
+  no change in time, so it is not told as one.
+- The dates are the UTC days of Ninshubur's reads, not dates the page states. `--since 7` shows the changes seen in the last 7 days,
+  `--json` gives the same as one document. Nothing is sent: run it when you want to know.
+- **The explorer reads no page a second time yet** (`much.look_again` is not used), so a value changes only when the same record turns
+  up again, on another page.
+- A record is told apart by its required fields. Require the name, not the value you watch: a new value of a required field makes a
+  new row, and the old one stays.
+- Old values are kept as long as their record. `forget` removes them with what it removes; it does not reach an order's rows, old or new.
+
 ## 7. Tuning before real work starts
 
 All numbers live in `~/.ninshubur/config.yaml`. After an edit: `ninshubur check`, then
