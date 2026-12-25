@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A page whose structured data lists more than 50 records still gives 50, and the run's line and the explorer's log now say how many were left out.
 - A page of an order that redirects to another host is now read for that order; before, it was read as a plain page and the order got nothing. Targets already queued stay plain.
 - The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed.
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.

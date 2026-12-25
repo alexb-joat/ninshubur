@@ -236,8 +236,10 @@ def _places_by_id(blobs: list) -> dict[str, dict]:
     return out
 
 
-def records(blobs: list, base: str) -> list[dict]:
+def records(blobs: list, base: str, left: list[int] | None = None) -> list[dict]:
+    """``left``, when given, gets the number of further records the page lists past ``MAX_RECORDS``."""
     out: list[dict] = []
+    over: set[str] = set()
     by_id: dict[str, dict] | None = None
 
     def find(ref: str) -> dict | None:
@@ -250,9 +252,14 @@ def records(blobs: list, base: str) -> list[dict]:
         for obj in _walk(blob):
             r = _record(obj, base, find)
             if r and r not in out:
-                out.append(r)
-                if len(out) >= MAX_RECORDS:
+                if len(out) < MAX_RECORDS:
+                    out.append(r)
+                elif left is None:
                     return out
+                else:
+                    over.add(repr(r))
+    if left is not None:
+        left.append(len(over))
     return out
 
 
@@ -740,14 +747,15 @@ def _ld_blobs(doc: Doc) -> list:
     return [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
 
 
-def mapped(doc: Doc, base: str, how) -> list[dict]:
+def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict]:
     """The records an order's ``how.structured`` block reads from a page: for each JSON-LD object of a listed type, then
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
     cut to ``MAPPED_CAPS``, or lists of strings). At most ``MAX_RECORDS``; none when the block asks for nothing or the page
     has no such object. Person objects are skipped wherever they are, and their properties are never read. A pointer to a node told
     elsewhere on the page is followed (``_nodes_by_id``), an object that gives no ``url`` has the address of its own page where the
     page says which that is (``_page_of``), a JSON-LD object told as a part of another is part of it (``_whole``), and an offer's price may
-    be in its ``priceSpecification`` (``_price_told``)."""
+    be in its ``priceSpecification`` (``_price_told``).
+    ``left``, when given, gets the number of further records the page lists past ``MAX_RECORDS``."""
     spec = _spec(how)
     if spec is None:
         return []
@@ -776,6 +784,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             wholes = _wholes(blobs)
         return _whole(obj, seg, wholes)
 
+    over: set[str] = set()
+
     def take(obj) -> bool:
         nonlocal heading
         rec, page = _read(obj, fields, base, money, find, whole), ""
@@ -787,11 +797,15 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             rec.update({n: town for n in towns if n not in rec})
         for n in [n for n, segs in fields.items() if n in rec and _may_name_a_person(obj, n, segs, find)]:
             del rec[n]
-        people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
+        if len(out) < MAX_RECORDS:
+            people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
         entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
         if rec and entry not in out:
-            out.append(entry)
-        return len(out) >= MAX_RECORDS
+            if len(out) < MAX_RECORDS:
+                out.append(entry)
+            else:
+                over.add(repr(entry))
+        return left is None and len(out) >= MAX_RECORDS
 
     def all_taken() -> None:
         for blob in blobs:
@@ -803,6 +817,8 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
                 return
 
     all_taken()
+    if left is not None:
+        left.append(len(over))
     claims: dict[str, list[tuple[dict, str]]] = {}
     for rec, page, name in out:
         if page:
@@ -1692,14 +1708,14 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         title=_clip(titles[0].own_text(), 300) if titles else "",
         description=_clip(_meta(doc, "description", "og:description"), 500),
         lang=_clip(html[0].attrs.get("lang", ""), 20) if html else "",
-        records=records(blobs, url),
+        records=records(blobs, url, left := []),
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
     events = [r for r in out["records"] if r["type"] == "event"]
     if len(events) == 1 and "published" not in events[0] and (page_date := page_published(doc, blobs)):
         events[0]["published"] = page_date
     if how is not None:
-        recs, info, notes = mapped(doc, url, how), None, []
+        recs, info, notes = mapped(doc, url, how, left := []), None, []  # the order's count, not the events'
         if isinstance(how, dict) and "recipe" in how:
             recs, info, notes = _by_recipe(doc, url, how, recs)
         if not recs and not (info and info["used"]):
@@ -1713,6 +1729,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         if info is not None:
             info["records"] = len(out["mapped"]) if info["used"] else 0
             out["recipe"] = info
+    if left and left[0]:
+        out["left_out"] = left[0]
     return out
 
 

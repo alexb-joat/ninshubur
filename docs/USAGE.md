@@ -736,6 +736,9 @@ What it refuses, and logs to `explorer/logs/explorer.jsonl`:
   parked or for-sale page, or 30 pages in a row with no new record (a page has one when it carries an event or a job with a
   date or a link).
 
+One page gives at most 50 records from its structured data. When it lists more, the first 50 are kept, and the run's
+line and the explorer's log (`records_left_out`) say how many were left out.
+
 A redirect to another site is never followed; its target is offered to the frontier like any other link. The caps
 live in the shipped `policy.yaml` under `explorer:`; your `~/.ninshubur/policy.yaml` can tighten them, never loosen.
 

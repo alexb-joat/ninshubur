@@ -267,8 +267,11 @@ def run_line(x) -> str:
     stop = (f"; site stopped: {x.stopped}" if x.stopped else
             f"; failed in {x.error_step}, a bug in the explorer: taken off the queue" if x.error_step else
             f"; taint: {', '.join(x.taint_codes)}" if x.taint_codes else "")
+    from .extract import MAX_RECORDS
+
+    more = f"; {x.left_out:,} more records left out (at most {MAX_RECORDS} a page)" if x.left_out else ""
     return (f"{x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
-            f"  records {x.records}  {x.url[:80]}{stop}")
+            f"  records {x.records}  {x.url[:80]}{stop}{more}")
 
 
 def _sandbox(app):
