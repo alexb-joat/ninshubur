@@ -32,7 +32,7 @@ def test_each_fixture_page_exists_and_parses(name):
 def test_the_fixture_topics_are_ones_the_code_never_names():
     """So a pass on these pages is not a pass by keyword."""
     pkg = Path(ex.__file__).parents[1]
-    hits = [str(p.relative_to(pkg)) for p in pkg.rglob("*.py") if re.search(r"\b(Dataset|Car|DataDownload|Brand)\b", p.read_text())]
+    hits = [str(p.relative_to(pkg)) for p in pkg.rglob("*.py") if re.search(r"\b(Dataset|Car|DataDownload|Brand)\b", p.read_text(encoding="utf-8"))]
     assert hits == []
 
 

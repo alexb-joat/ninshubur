@@ -110,7 +110,7 @@ def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[st
 
 def test_record_caps_extract_imports_only_the_stdlib_the_html_parser_the_caps_table_and_the_labels():
     for name in ("explorer.extract", "explorer.shown", "explorer.days", "explorer.parts", "explorer.values", "money", "redact"):  # all run inside the sandbox
-        source = (REPO / f"ninshubur/{name.replace('.', '/')}.py").read_text()
+        source = (REPO / f"ninshubur/{name.replace('.', '/')}.py").read_text(encoding="utf-8")
         assert foreign_imports(source, f"ninshubur.{name}".rpartition(".")[0]) == [], name
     assert foreign_imports("from .handoff import CAPS\n") == ["ninshubur.explorer.handoff"]  # what the check is for
     assert foreign_imports("from .. import schemas\nimport yaml\n") == ["ninshubur", "yaml"]
