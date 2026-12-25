@@ -164,3 +164,19 @@ def test_a_lever_probe_that_hits_its_limit_says_there_may_be_more():
 
     assert judged(boards.LEVER_PROBE_LIMIT) == ("trial", "100+ open jobs")
     assert judged(99) == ("trial", "99 open jobs")
+
+
+def test_a_board_that_never_answers_does_not_keep_the_others_from_their_probe(home):
+    import httpx
+    _main(home, items=[(f"https://job-boards.greenhouse.io/co{i}/jobs/{j}", "", 0) for i in range(3) for j in range(3 - i)])
+    asked: list[str] = []
+
+    def down(req):
+        asked.append(req.url.path.split("/")[3])
+        return httpx.Response(502, text="bad gateway")
+    c = ctx(home, routes={("boards-api.greenhouse.io", "/robots.txt"): NO_ROBOTS, ("boards-api.greenhouse.io", "*"): down})
+    c.max_probes = 2
+    for _ in range(2):
+        reach(c, only="boards")
+        c.now.__self__.t += 86400
+    assert asked == ["co0", "co1", "co2", "co0"]

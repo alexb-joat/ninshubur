@@ -702,7 +702,7 @@ ninshubur explore candidates                 # counts by kind and status, then t
 |---|---|---|
 | `logged` | hosts the main crawler logged as candidates | none |
 | `hn`, `github`, `mastodon` | profile `topics`, then `keywords`, as search terms; one declared URL field per answer (story URL, repository homepage, post link card) | up to `--max-queries` (4) per API, least recently asked first |
-| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10) |
+| `boards` | Greenhouse, Ashby and Lever tokens in links the main database holds (the extractor `sources boards` uses), minus the ones already configured | one per token, up to `--max-probes` (10), never tried first, then tried longest ago |
 
 A board with open jobs is marked `trial` and the run prints the YAML lines to add to `config.yaml` by hand.
 Every request goes through the same fetcher as the main crawler (robots.txt, public addresses only, caps),
