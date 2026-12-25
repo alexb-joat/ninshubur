@@ -235,9 +235,10 @@ class Frontier:
         """The ``n`` links of a page of ``site`` to offer. Links the frontier would queue come before those it would refuse or
         already knows, so a menu seen before takes no place; then the site's own before other sites'; and of its own, those with
         the shape of a page that brought a new record there. In page order within each. Links past the hop limit are left out."""
-        good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_frontier f
-                                                       JOIN explorer_records r ON r.page = f.url AND r.over=0
-                                                       WHERE f.site=?""", (site,))}
+        # A record's site is its page's: asked of both, or every record of every site is read once for each page.
+        good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_records r
+                                                       JOIN explorer_frontier f ON f.url = r.page AND f.site = r.site
+                                                       WHERE r.site=? AND r.over=0""", (site,))}
 
         def rank(link: str) -> int:
             o = self.offer(link, depth=depth, found_from=found_from, dry_run=True)

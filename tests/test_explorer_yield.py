@@ -279,3 +279,22 @@ def test_past_events_do_not_move_a_site_its_links_or_its_hop_limit_forward(home,
         e.clock.t += 1
         assert e.fr.offer(u).queued
     assert [r["site"] for r in e.fr.next_batch(10)] == ["new.example", "conf.example"]  # read before, and brought nothing new
+
+
+@pytest.mark.parametrize("before", [False, True])  # True: a table made before it had an index on the site
+def test_choosing_links_reads_the_records_of_the_page_s_own_site_only(home, policy, before):
+    f = Frontier(connect(home), policy, home, now=Clock(NOW))
+    for u in ("https://conf.example/talks/1", "https://reef.example/menu/1"):
+        read(f, u, useful=True)
+        yields.remember(f.conn, u.split("/")[2], u, [u], NOW)
+    if before:
+        f.conn.execute("DROP INDEX explorer_records_site")
+        f = Frontier(f.conn, policy, home, now=Clock(NOW))
+    asked: list[str] = []
+    f.conn.set_trace_callback(asked.append)
+    links = [f"https://conf.example/{x}" for x in ("menu/2", "talks/2")]
+    assert f.choose_links(links, "conf.example", depth=1, n=2) == links[::-1]  # the other site's /menu/ page says nothing here
+    f.conn.set_trace_callback(None)
+    [sql] = [s for s in asked if "DISTINCT f.shape" in s]
+    plan = [r["detail"] for r in f.conn.execute(f"EXPLAIN QUERY PLAN {sql}")]
+    assert not [step for step in plan if step.startswith("SCAN")], plan
