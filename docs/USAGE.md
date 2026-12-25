@@ -1006,6 +1006,12 @@ as it is two places; under `From` the page says that it is one.
 - A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
   own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
   A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
+- A page about one single thing without structured data gives a record too, for an order that requires at least one field besides the name and
+  the address (`required: true`). The page must have one main heading, show every required field and at least two fields under their
+  labels, and have no list for the order. It gives nothing when the heading may be a person's name, a sentence or a part of a site, or when
+  the page has a label for a person, an author's line, two long paragraphs or two values for one field. Many good pages are left out by this:
+  `Tenor bell` is read, but `Tenor Bell`, `Angelus` and `Tenor bell from Lipa` are not. A person's name with a small letter in the second word
+  (`Anna kowalski`) can't be told from a thing and gets through.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
   and capitals: `Oak desk - large` is not `Oak desk`), when that name
   is there once on both sides and the addresses don't differ. It adds no records, names or addresses.

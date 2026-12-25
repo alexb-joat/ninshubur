@@ -23,7 +23,7 @@ from functools import lru_cache
 
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
-from .parts import Named, _may_be_a_person, both_ends, cut
+from .parts import _PLACE, _SMALL, Named, _may_be_a_person, both_ends, cut
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
@@ -144,6 +144,7 @@ _LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizensh
                    "rođen", "rođena", "профессия", "родился", "родилась"})
 # Beside names that may all be people's, a label like these, or one of ``_LIFE`` or ``_PEOPLE``, tells a list of people (``_all_people``).
 _A_LIFE = frozenset({"age", "alter", "âge", "edad", "età", "leeftijd", "wiek", "возраст", "vorname", "nachname", "familienname", "prénom", "apellido",
+                     "died", "funeral", "obituary", "spouse", "married", "joined", "user", "username",
                      "cognome", "voornaam", "achternaam", "imię", "nazwisko", "prezime", "имя", "фамилия", "отчество", "презиме"})
 _PEOPLE = frozenset({"kapitän", "capitaine", "capitán", "capitano", "kapitein", "kapitan", "kapetan", "капитан",
                      "player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
@@ -158,7 +159,9 @@ _LEADS_PEOPLE = frozenset({"name", "dj", "moderator", "facilitator", "team", "me
 _PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
                     "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
                     "preise", "tarif", "precio", "prezzi", "nou", "propo", "equipo", "équipe", "agb", "datenschutz", "aktuell", "aktuelle", "news",
-                    "get", "touch", "booking", "book", "where", "place", "map", "direction", "login", "account", "search", "result", "error"})
+                    "get", "touch", "booking", "book", "where", "place", "nama", "нама", "радно",
+                    "map", "direction", "profile", "profil", "perfil", "profilo", "basket", "cart",
+                    "memory", "remembering", "her", "his", "login", "account", "search", "result", "error"})
 _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overview", "unsere", "unser", "alle", "übersicht", "nos", "tou", "toute", "liste",
                    "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
@@ -502,10 +505,11 @@ def _leaves(n: Node) -> bool:
     return bool(href) and not _STAYS.match(href)
 
 
-def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
-    """The nodes that surely speak of the thing a page is about: those after its ``h1``, up to the first heading that is not one for facts,
+def _about_the_thing(nodes: list[Node], budget: list[int], level: str = "h1") -> list[Node]:
+    """The nodes that surely speak of the thing a page is about: those after its ``h1`` (or its one heading of another level), up to the first
+    heading that is not one for facts,
     the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
-    start = next((i for i, n in enumerate(nodes) if n.tag == "h1"), None)
+    start = next((i for i, n in enumerate(nodes) if n.tag == level), None)
     if start is None:
         return []
     h1 = nodes[start]
@@ -563,6 +567,77 @@ def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], d
     rec = _clear(rec, named)
     _dated([rec], dated)
     return rec
+
+
+_AFTER_A_NAME = re.compile(r"['’]s?(?:\s|$)|[?!,;:|@]|\s[–—-]\s|\b(?:not|nicht) (?:found|gefunden)\b|\b404\b|[^\W\d_]\.", re.I)
+_A_HANDLE = re.compile(r"[^\W\d_]{4,}[\d_]+")          # tomreed81
+_BY_SOMEONE = re.compile(r"[Bb]y [^\W\d_a-z]")
+_WRITTEN_BY = frozenset({"byline", "author", "vcard", "card", "profile"})   # words of a class: "h-card" and "vcard" mark a person's card
+_LONG = 200            # characters of a paragraph: with two such ones a page is an article or a story, and its facts may be of something else
+
+
+def _surely_a_thing(name: str) -> bool:
+    """Whether a page's heading can't well be a person's name, a sentence or a part of a site. A thing's name in small letters after the first
+    word passes ("Tenor bell", "Oak desk 120"). A capital further on may start a person's name, so it passes only in a place's word ("Village
+    Hall") or a short code. A first name with a word in small letters ("Anna sails") can't be told from a thing, so it passes too."""
+    said, plain = name.split(), {*words(name), *_WORD.findall(name.casefold())}
+    if not 2 <= len(said) <= 10 or len(name) > MAX_TOWN or not said[0][0].isupper() or _AFTER_A_NAME.search(name) or any(map(_A_HANDLE.fullmatch, said)):
+        return False
+    if plain & (_SECTIONS | _PARTS | _MANY) or _tells_of_a_person(name) or a_home(name) or reaches_a_person(name) or _gives_a_street(name, ""):
+        return False
+    if not any(w[0].islower() and w not in _SMALL for w in said) and not all(w.casefold() in _PLACE for w in said):
+        return False
+    return all(not w[0].isupper() or w.casefold() in _PLACE or len(w) <= 3 and w.isupper() for w in said[1:])
+
+
+def _tells_of_a_person(label: str) -> bool:
+    """Whether a label on a page says that a person is behind it or on it. "Name" alone doesn't, and an address is a thing's too."""
+    said = set(words(label))
+    return bool(said) and said != {"name"} and not said <= _WHERE and (said_of_people(label) or bool(said & _A_LIFE))
+
+
+def one_thing(doc: Doc, names: list[str], needs: list[str], budget: list[int], dated: list[str],
+              named: Named = NONE) -> tuple[str, dict[str, str]] | None:
+    """The one thing a page without structured data and without a list is about: its heading and the facts with labels under it (``beside``).
+    None unless the page has one ``h1``, or none and one ``h2``, whose text is surely a thing's (``_surely_a_thing``); no label of a person, no
+    author's line and no long story anywhere on it; no label of the order with two values; and all of ``needs`` with at least two fields."""
+    nodes = list(_walk(doc.root, budget))
+    level = "h1" if any(not _hides(n) for n in doc.find_all("h1")) else "h2"
+    heads = [n for n in nodes if n.tag == level]
+    if len(heads) != 1 or level == "h1" and len(doc.find_all("h1")) != 1 or any(n.tag in _STRUCK for n in _walk(heads[0], budget)):
+        return None
+    name = text_of(heads[0], budget)
+    if not _surely_a_thing(name):
+        return None
+    long = 0
+    for n in nodes:
+        if _WRITTEN_BY & set(_WORD.findall(n.attrs.get("class", "").casefold().replace("h-card", "vcard").replace("_", " "))) - {"card"}:
+            return None
+        if n.children and n.tag not in _LINES | {"th", "dt"} and not _heads(n):
+            continue
+        if "author" in n.attrs.get("rel", "").casefold().split():
+            return None
+        for line in _lines(n, budget):
+            if n.tag == "p":
+                long += len(line) > _LONG
+            if len(line) > MAX_LABEL + MAX_TOWN:
+                continue
+            if _SOLD_BY.search(line) or _BY_SOMEONE.match(line) or _ASK.search(line) or not n.children and n is not heads[0] and _tells_of_a_person(line):
+                return None
+    pairs = _pairs(nodes, budget)
+    if long >= 2 or any(_tells_of_a_person(label) or words(label) == ("name",) and v.casefold() != name.casefold() for label, v, _ in pairs):
+        return None
+    said: dict[str, set[str]] = {}
+    for label, v, _ in pairs:
+        said.setdefault(label, set()).add(v)
+    budget[0] -= len(said) * len(names)
+    if budget[0] <= 0 or any(len(set().union(*(v for label, v in said.items() if matches(n, label, named)))) > 1 for n in names):
+        return None
+    facts = _pairs(_about_the_thing(nodes, budget, level), budget)
+    rests = {n for (n, _), (part, _) in named.parts.items() if part == "rest"}   # what a cut leaves may be a bare first name
+    rec = {n: v for n, v in _beside([(label, v) for label, v, _ in facts], names, budget, dated, named).items()
+           if n not in rests and not for_a_person(n) and not _may_be_a_person(v)}   # "Cast Iron" looks like a name too, and stays empty
+    return (name, rec) if budget[0] > 0 and len(rec) >= 2 and all(n in rec for n in needs) else None
 
 
 def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE) -> set[str]:
