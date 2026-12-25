@@ -1170,7 +1170,7 @@ stay together from the page to the file:
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
-  and a quarter in one country, one and a quarter in another), a range or `from £5` (but see below), a price with other words, two currencies, a minus
+  and a quarter in one country, one and a quarter in another; the page may settle `1.250 €`, see below), a range or `from £5` (but see below), a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.
