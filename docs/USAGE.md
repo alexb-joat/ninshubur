@@ -387,6 +387,8 @@ number of open postings and the first titles; nothing from it is stored. On `y` 
 `~/.ninshubur/boards.yaml` and one line into `logs/boards.jsonl`. `config.yaml` is not rewritten: the boards in
 `boards.yaml` join the source's `params.boards` when the config loads, `sources list` and `check` say how many,
 and the daemon picks the file up at its next tick. Without a terminal, `--watch` needs `--yes`. A STOP refuses it.
+When part of `boards.yaml` can't be read (another character set, broken YAML, an entry that is no board name),
+`--watch` and `--unwatch` refuse, name the line's fault and leave the file as it is.
 
 Only `boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com` and `jobs.lever.co` links count. EU
 Greenhouse boards (`job-boards.eu.greenhouse.io`) are left out, since the adapter's API host may not serve them,

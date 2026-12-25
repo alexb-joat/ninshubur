@@ -449,11 +449,14 @@ def _write_whole(path: Path, text: str) -> None:
 
 
 def store_today(home: Path, now: float) -> dict:
-    """Write (or replace) today's row: one row a day, whatever the number of runs."""
+    """Write (or replace) today's row: one row a day, whatever the number of runs. Raises OSError when the stored rows are
+    there and cannot be opened: writing then would replace them all with this one."""
     row = daily_row(home, day_of(now), now, current=True)
     row["at"] = now
     path = store_path(home)
     with _locked(path):
+        if path.exists():
+            path.open("rb").close()  # ``stored`` reads a file it cannot open as an empty one
         rows = stored(home)
         rows[row["day"]] = row
         keep = [rows[d] for d in sorted(rows)][-KEEP_ROWS:]

@@ -182,14 +182,20 @@ def cmd_score(args, app) -> int:
         rep = score.losses(home, now, args.days)
         print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
         return 0
+    code = 0
     if not args.no_store:
-        score.store_today(home, now)
+        try:
+            score.store_today(home, now)
+        except OSError as e:
+            print(f"today's row was not stored: cannot use {e.filename or score.store_path(home)}: {e.strerror or type(e).__name__}; "
+                  "make the file and its folder readable and writable for you", file=sys.stderr)
+            code = 1
     s = score.summary(home, now, args.days)
     if args.json:
         print(json.dumps(s))
     else:
         print("\n".join(score.lines(s) + [""] + score.table(s)))
-    return 0
+    return code
 
 
 def cmd_bench(args, app) -> int:

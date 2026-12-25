@@ -74,6 +74,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur sources add` refuses a `--schema` the adapter does not write and a `--review-every-days` below 1, before it asks the site. It wrote the first into config.yaml, where `ninshubur check` then rejected it, and turned 0 days into the default without a word.
 - A `NINSHUBUR_CONFIG` that names a file that isn't there is refused, with the path. Every command used another config.yaml or the defaults instead, and `ninshubur sources add` wrote to that other file.
 - `ninshubur run` says when every source is paused and which command resumes one, and no longer advises `--force` to someone who used it.
+- `ninshubur sources boards --watch` and `--unwatch` no longer write over a `boards.yaml` they can't read whole: with another character set, broken YAML or an entry that is no board name, every board in the unread part was lost. They now refuse in one line, before the board is fetched, and leave the file as it is. `ninshubur score` does the same with a history it can't open: it prints the score, says that today's row was not stored, and exits with 1.
 
 ## 0.3.2 - 2026-12-19
 

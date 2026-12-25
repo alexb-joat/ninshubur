@@ -462,3 +462,19 @@ def test_the_tab_script_is_served_and_draws_text_only():
 def test_the_tab_script_file_is_served(page):
     status, head, body = page.get("/static/score.js")
     assert status == 200 and head["content-type"].startswith("text/javascript") and b"pg-performance" in body
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file rights that bind this user")
+def test_a_score_history_that_cannot_be_opened_is_not_replaced_by_one_row(home, capsys, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    path = score.store_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"day": "2026-01-01"}\n', encoding="utf-8")
+    path.chmod(0)
+    try:
+        code = main(["score"])
+    finally:
+        path.chmod(0o600)
+    out = capsys.readouterr()
+    assert path.read_text(encoding="utf-8") == '{"day": "2026-01-01"}\n'
+    assert code == 1 and f"today's row was not stored: cannot use {path}: Permission denied" in out.err and "Traceback" not in out.err

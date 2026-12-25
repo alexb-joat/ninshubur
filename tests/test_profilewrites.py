@@ -272,3 +272,18 @@ def test_profilewrites_a_block_that_reads_the_same_is_nothing_to_change(home, pf
     assert pfile.read_bytes() == TEXT.encode("utf-8")  # byte for byte, comments and all
     edited = pw.preview("demo", {**block, "question": block["question"] + " Now?"}, home=home)
     assert not edited.nothing and edited.code == 2 and "+      question:" in edited.diff
+
+
+@pytest.mark.parametrize("damage", [TEXT.replace("Demo", "André").encode("cp1252"), TEXT.encode("utf-16"), b"profiles: [1, 2\n", b"- a\n"],
+                         ids=["cp1252", "UTF-16", "broken YAML", "a list"])
+def test_a_profiles_file_that_cannot_be_read_is_never_written_over(home, pfile, damage):
+    assert pw.apply("demo", NEW, home=home, now=NOW).code == 0  # so that there is something to undo
+    pfile.write_bytes(damage)
+    before = _snapshot(home)
+    for write in (lambda: pw.apply("demo", NEW, home=home, now=NOW + 1), lambda: pw.undo(home=home, now=NOW + 2)):
+        try:
+            out = write()
+        except pw.ProfileError:
+            continue
+        assert out.error or out.refusals, out
+    assert {k: v for k, v in _snapshot(home).items() if not k.endswith(".lock")} == {k: v for k, v in before.items() if not k.endswith(".lock")}

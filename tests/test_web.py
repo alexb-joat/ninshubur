@@ -694,3 +694,16 @@ def test_a_long_line_under_an_end_stop_is_moved_back_inside_the_map():
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "svg.querySelectorAll('text.s').forEach(keepInside)" in app
     assert "if (!b.width) return;" in app  # a map drawn while hidden measures 0 wide: leave it where it is
+
+
+# --- a file the page cannot read is never written over -------------------------------------------------------------------
+@pytest.mark.parametrize("damage", [b"# Andr\xe9\n", b"a: [1, 2\n", b"- a\n"], ids=["cp1252", "broken YAML", "a list"])
+@pytest.mark.parametrize("name", ["config.yaml", "settings.yaml", "profiles.yaml", "boards.yaml"])
+def test_no_write_of_the_page_replaces_a_file_it_cannot_read(page, data, name, damage):
+    (data / name).write_bytes(damage)
+    for path, body in (("/api/source", {"name": "hn", "action": "pause"}),
+                       ("/api/settings", {"changes": {"base_value_usd.cfp_submit": 900}}), ("/api/settings/undo", {})):
+        status, _, raw = page.post(path, {**body, "confirm": True})
+        assert status < 600 and b"Traceback" not in raw
+        assert (data / name).read_bytes() == damage, (path, raw[:300])
+        assert status != 200 or (path, name) not in {("/api/source", "config.yaml"), ("/api/settings", "settings.yaml")}
