@@ -164,3 +164,40 @@ def test_a_number_field_stays_empty_when_the_cells_leave_a_doubt(rows):
 
 def test_a_text_field_with_two_such_columns_stays_empty():
     assert count("Name | Site | Sites | Metal", "Tenor bell | North dock | 4 | iron", kind="str") == [None]
+
+
+# -- a heading that may be a person's name ---------------------------------------------------------------------------------------
+PEOPLE = ["Anna de Vries", "Tom van Dam", "Anna van der Berg", "Juan de la Cruz", "Omar al-Farsi", "Anna De Wood", "Anna Hill", "Anna van Hall",
+          "In memory of Anna Kowalski", "Remembering Anna Kowalski", "widow Anna Kowalski", "Anna Kowalski potter", "Happy birthday Anna",
+          "Anna Kowalski, 84", "Kowalski, 84", "Anna Kowalski (1950-2026)", "Kowalski (private)", "Anna Kowalski, potter", "Kowalski, potter",
+          "Kowalski - retired teacher", "anna kowalski", "jan de vries", "Kowalski", "Anna", "A. Kowalski", "J.R. Kowalski", "Dr Kowalski",
+          "Mr Jan Kowalski", "Kowalski Anna", "Anna Kowalski Ltd", "Family Kowalski", "Željka Đorđević", "Анна Ковальская", "Анна де Фриз",
+          "María José García", "Jürgen von Müller"]
+
+
+@pytest.mark.parametrize("name", PEOPLE)
+def test_a_heading_that_may_be_a_person_s_name_makes_no_row(name):
+    for body in (cards(name, "Tenor bell"), cards(name, name + " "), table("Name | Metal | Weight", f"{name} | bronze | 9 kg", f"{name} | iron | 8 kg")):
+        assert [r["name"] for r in read(body)] in ([], ["Tenor bell"])
+        assert [r["name"] for r in read(body, "Article", "headline")] in ([], ["Tenor bell"])
+
+
+@pytest.mark.parametrize("title", ["Senior welder", "Boat builder", "Staff nurse", "Delivery driver", "Shop assistant", "Team leader",
+                                   "Senior welder (m/f/d)", "Welder for night shifts", "Teacher of English", "Senior QA engineer", "Oak desk 120",
+                                   "Society of bell founders", "Village Hall", "Старший сварщик", "Soudeur de nuit"])
+def test_a_title_that_is_surely_no_name_is_read(title):
+    if title == "Teacher of English":   # a capital further on may start a name
+        assert read(cards(title, "Tenor bell")) == []
+    else:
+        assert [r["name"] for r in read(cards(title, "Tenor bell"))] == [title, "Tenor bell"]
+
+
+@pytest.mark.parametrize("name", PEOPLE + ["Kowalski & Sons", "Abc Bell Works of Lipa"])
+def test_a_plain_text_that_may_be_a_person_s_name_fills_no_field(name):
+    if name not in ("Kowalski", "Anna"):   # one word: a maker such as "Abc" looks the same
+        assert told("maker", name) is None
+
+
+@pytest.mark.parametrize("text", ["Abc", "Kowalski", "Bells of the coast", "Society of bell founders", "Quay bell works"])
+def test_a_plain_text_that_is_surely_no_person_s_name_fills_the_field(text):
+    assert told("maker", text) == text

@@ -49,6 +49,7 @@ from .shown import (
     MAX_NAMED,
     VISITS,
     _gives_a_street,
+    _surely_a_title,
     a_home,
     beside,
     for_a_person,
@@ -612,7 +613,9 @@ def _said_plainly(v, prop: str) -> str | None:
         [v] = v
     if not isinstance(v, str) or not (text := _WS.sub(" ", unescape(v)).strip()) or _AN_ADDRESS.fullmatch(text):
         return None
-    if reaches_a_person(text) or _gives_a_street(text, "place") or a_home(text) and prop not in _NO_PERSON and not _ORGANISED.search(prop):
+    if reaches_a_person(text) or _gives_a_street(text, "place"):
+        return None
+    if prop not in _NO_PERSON and not _ORGANISED.search(prop) and (a_home(text) or len(text.split()) > 1 and not _surely_a_title(text)):
         return None
     return v
 

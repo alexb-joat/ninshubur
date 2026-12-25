@@ -957,7 +957,7 @@ differently, so try a second page of another site before you apply the order. Wh
 other names, such as a seller's, are.
 
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
-page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed), and so does a plain text there (`"funder": "Quay Trust"`), unless it may be a person's name, an address or a street; the list shows such a path as `funder.@id`, so write
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed), and so does a plain text there (`"funder": "Quay relief fund"`), unless it may be a person's name, an address or a street (two words or more with a capital after the first, such as `Quay Trust`, count as a name, except for a brand or an organisation; one word is kept, whoever it names); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
@@ -967,7 +967,9 @@ from", and what the structured data gives always comes first. The label may leav
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 Tables and blocks are also read when the order takes the name from `title`, `headline`, `legalName` or `itemOffered.name`. A row whose name may be
-a person's is then left out, unless its column is called `Title` or `Item` or has a label you named, so a few things with a name in capitals are missing.
+a person's is then left out, unless its column is called `Title` or `Item` or has a label you named. A name is kept only when it starts with a
+capital, has a second word in small letters and no capital further on but a place's word or a short code (`Senior welder`, `Village Hall`). So
+one-word titles (`Welder`), titles with a comma or a dash and most titles in Title Case or German are missing. `Anna the potter` can get through.
 When two columns fit a number field (`Site` and `Sites` for `sites`), the one whose cells are all numbers is read; when that leaves a doubt, the
 field stays empty.
 

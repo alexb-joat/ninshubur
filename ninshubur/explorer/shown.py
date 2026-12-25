@@ -715,6 +715,18 @@ def _surely_a_thing(name: str) -> bool:
     return all(not w[0].isupper() or w.casefold() in _PLACE or len(w) <= 3 and w.isupper() for w in said[1:])
 
 
+def _surely_a_title(name: str) -> bool:
+    """Whether a name in a list, of a thing that has a title and no name, can't well be a person's: ``Senior welder``, ``Village Hall``. It starts
+    with a capital, has a second word in small letters (or place words only) and no capital further on but a place's word or a short code, and
+    no comma, dash, colon or initial. So one word is never enough, and a first name before a word in small letters ("Anna sails") passes."""
+    said, rest = name.split(), re.sub(r"\([^()]*\)", " ", name).split()
+    if not said or not said[0][0].isupper() or _AFTER_A_NAME.search(name) or a_home(name):
+        return False
+    if any(any(map(str.isupper, w)) and not (w.casefold() in _PLACE or len(w) <= 3 and w.isupper()) for w in said[1:]):
+        return False
+    return len(rest) >= 2 and (any(w[0].islower() and w not in _SMALL for w in rest[1:]) or all(w.casefold() in _PLACE for w in rest))
+
+
 def _tells_of_a_person(label: str) -> bool:
     """Whether a label on a page says that a person is behind it or on it. "Name" alone doesn't, and an address is a thing's too."""
     said = set(words(label))
@@ -878,7 +890,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
-        if name and not (doubt and _may_be_a_person(name)) and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
+        if name and not (doubt and not _surely_a_title(name)) and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return [] if _all_people([name for name, _, _ in out], set(labels)) else out
@@ -906,7 +918,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
-        if (name and not _section(name) and not (titled and _may_be_a_person(name)) and _enough(rec, names, dated)
+        if (name and not _section(name) and not (titled and not _surely_a_title(name)) and _enough(rec, names, dated)
                 and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
