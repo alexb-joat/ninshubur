@@ -6,7 +6,6 @@ is sent anywhere. Audience is internal, so formulas, held reasons and tiers stay
 from __future__ import annotations
 
 import csv
-import hashlib
 import html
 import io
 import re
@@ -17,8 +16,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
-from .db import j, rows, uj
-from .logs import write_private
+from .db import rows, uj
+from .logs import write_keeping_notes, write_private
 from .schedule import health_label, status_summary
 
 KIND_LABELS = {
@@ -162,7 +161,7 @@ def gather(conn: sqlite3.Connection, suggester: Suggester, *, profile: str | Non
 
 
 def calendar_day(ts: float | None) -> str:
-    """A day of a suggestion (deadline, window, expiry): the UTC day, as the calendar (``sinks/ics.py``) and the suggestion's own text
+    """A deadline, or another day of a suggestion (window, expiry): the UTC day, as the calendar (``sinks/ics.py``) and the suggestion's own text
     name it, so all of them say the same in every time zone."""
     return "-" if not ts else datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
 
@@ -359,7 +358,9 @@ def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneI
     w = _writer(buf, ITEM_COLUMNS)
     for r in rows(conn, sql, params):
         a = uj(r["attrs"])
-        dates = "; ".join(f"{p.split('=')[0]} {stored_day(float(p.split('=')[1]), tz)}" for p in (r["dates"] or "").split(",") if "=" in p)
+        dated = [p.split("=") for p in (r["dates"] or "").split(",") if "=" in p]
+        # a deadline is the day the suggestion and the calendar give; an event with a time is on the day it is in the user's zone
+        dates = "; ".join(f"{k} {calendar_day(float(at)) if k.endswith('_deadline') else stored_day(float(at), tz)}" for k, at in dated)
         w.writerow([_cell(v) for v in (
             r["source"], r["kind"], r["title"], r["url"] or "", stored_day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
             a.get("company", ""), dates, r["tainted"], r["held"], stored_day(r["gone_at"], tz))])
@@ -371,36 +372,6 @@ def default_name(what: str, fmt: str, profile: str | None, now: float) -> str:
     week = time.strftime("%G-W%V", time.gmtime(now))
     tag = f"-{profile}" if profile else ""
     return f"{what}-{week}{tag}.{fmt}"
-
-
-def _print_of(path: Path) -> str:
-    """A fingerprint of the file as it stands, "" when it can't be read."""
-    try:
-        return hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return ""
-
-
-def _write_keeping_notes(conn: sqlite3.Connection, path: Path, text: str) -> Path | None:
-    """Write an export under its usual name. A file there that is not as an export left it holds someone's notes: it is renamed to
-    ``<name>-kept-N`` first, and that path is given back. ``meta`` remembers the fingerprint of each file written."""
-    row = conn.execute("SELECT value FROM meta WHERE key='exports_written'").fetchone()
-    known = uj(row[0], {}) if row else {}
-    kept = None
-    if path.is_file() and _print_of(path) != known.get(path.name):
-        n = 1
-        while (kept := path.with_name(f"{path.stem}-kept-{n}{path.suffix}")).exists():
-            n += 1
-        path.rename(kept)
-    try:
-        write_private(path, text)
-    except BaseException:
-        if kept:
-            kept.rename(path)
-        raise
-    known = {name: v for name, v in known.items() if (path.parent / name).exists()} | {path.name: _print_of(path)}
-    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('exports_written', ?)", (j(known),))
-    return kept
 
 
 def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: str, fmt: str, profile: str | None,
@@ -429,11 +400,7 @@ def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: 
     if out:
         write_private(out, text)
         return out
-    path = home / "feeds" / default_name(what, fmt, profile, now)
-    aside = _write_keeping_notes(conn, path, text)
-    if aside and kept is not None:
-        kept.append(aside)
-    return path
+    return write_keeping_notes(home, default_name(what, fmt, profile, now), text, kept)
 
 
 def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, profiles: list[str], now: float, tz: ZoneInfo,

@@ -158,7 +158,8 @@ def feeds(home) -> dict[str, str]:
     return {p.name: p.read_text(encoding="utf-8") for p in sorted((home / "feeds").iterdir())}
 
 
-@pytest.mark.parametrize("args", [("digest",), ("digest", "--format", "html"), ("suggestions",), ("items",)])
+@pytest.mark.parametrize("args", [("digest",), ("digest", "--format", "html"), ("suggestions",), ("items",), ("prospects",),
+                                  ("run-report",), ("run-report", "--format", "json"), ("provider-facts",)])
 def test_an_export_someone_wrote_notes_into_is_kept_beside_the_new_one(cli, home, args):
     assert cli(*args)[0] == 0
     [(name, first)] = feeds(home).items()
@@ -172,18 +173,17 @@ def test_an_export_someone_wrote_notes_into_is_kept_beside_the_new_one(cli, home
         assert f"MY NOTE {n}" in now[f"{stem}-kept-{n}.{ext}"] and now[name] == first and len(now) == n + 1
 
 
-def test_an_export_nobody_touched_is_replaced_without_a_copy(cli, home):
+@pytest.mark.parametrize("what", ["digest", "items", "run-report", "provider-facts"])
+def test_an_export_nobody_touched_is_replaced_without_a_copy(cli, home, what):
     for _ in range(3):
-        code, out = cli("digest")
+        code, out = cli(what)
         assert code == 0 and "kept" not in out
     assert len(feeds(home)) == 1
 
 
 def test_a_digest_of_an_earlier_version_is_kept_once_because_nobody_can_tell_whether_it_was_changed(cli, home):
     cli("digest")
-    conn = connect(home)
-    conn.execute("DELETE FROM meta WHERE key='exports_written'")
-    conn.close()
+    (home / "exports.json").unlink()
     [name] = feeds(home)
     (home / "feeds" / name).write_text("# an older digest\n", encoding="utf-8")
     assert "-kept-1.md" in cli("digest")[1] and "kept" not in cli("digest")[1]
@@ -211,7 +211,7 @@ def test_your_notes_stay_under_their_name_when_the_new_file_cannot_be_written(cl
 
     def full(*_a, **_k):
         raise OSError(28, "No space left on device")
-    monkeypatch.setattr("ninshubur.export.write_private", full)
+    monkeypatch.setattr("ninshubur.logs.write_private", full)
     code, out = cli("digest")
     assert code == 2 and "No space left" in out and feeds(home) == {name: "MY NOTE"}
 
@@ -222,3 +222,10 @@ def test_a_file_you_name_yourself_is_replaced_as_before(cli, home, tmp_path):
     code, out = cli("digest", "-o", str(mine))
     assert code == 0 and "kept" not in out and mine.read_text(encoding="utf-8").startswith("# Ninshubur digest")
     assert [p.name for p in tmp_path.glob("mine*")] == ["mine.md"]
+
+
+@pytest.mark.parametrize("damaged", ["", "[1]", "{\"digest", "null"])
+def test_a_damaged_list_of_written_exports_costs_a_copy_and_nothing_else(cli, home, damaged):
+    cli("digest")
+    (home / "exports.json").write_text(damaged, encoding="utf-8")
+    assert "-kept-1.md" in cli("digest")[1] and "kept" not in cli("digest")[1]

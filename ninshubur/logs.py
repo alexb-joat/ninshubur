@@ -3,6 +3,8 @@
 """Append-only JSONL logs (0600) and atomic private file writes."""
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import tempfile
@@ -74,3 +76,43 @@ def write_private(path: Path, text: str, *, newline: str | None = None) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def _print_of(path: Path) -> str:
+    """A fingerprint of the file as it stands, "" when it can't be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def write_keeping_notes(home: Path, name: str, text: str, kept: list[Path] | None = None) -> Path:
+    """Write an export to ``<home>/feeds/<name>`` and give its path. A file there that is not as an export left it holds someone's
+    notes: it is renamed to ``<name>-kept-N`` first, and that path is added to ``kept``. ``<home>/exports.json`` remembers the
+    fingerprint of each file written; a file and not the database, which ``export run-report`` opens to read only."""
+    path, store = Path(home) / "feeds" / name, Path(home) / "exports.json"
+
+    def known() -> dict:
+        try:
+            d = json.loads(store.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return d if isinstance(d, dict) else {}
+    aside = None
+    if path.is_file() and _print_of(path) != known().get(name):
+        n = 1
+        while (aside := path.with_name(f"{path.stem}-kept-{n}{path.suffix}")).exists():
+            n += 1
+        path.rename(aside)
+    try:
+        write_private(path, text)
+    except BaseException:
+        if aside:
+            aside.rename(path)
+        raise
+    prints = {k: v for k, v in known().items() if (path.parent / k).exists()} | {name: _print_of(path)}
+    with contextlib.suppress(OSError):   # the export is written; without its fingerprint the next one only keeps a copy too many
+        write_private(store, json.dumps(prints, indent=1, sort_keys=True) + "\n")
+    if aside and kept is not None:
+        kept.append(aside)
+    return path

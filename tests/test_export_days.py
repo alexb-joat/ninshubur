@@ -98,3 +98,15 @@ def test_an_event_with_a_time_of_day_is_shown_on_the_day_it_is_in_your_zone(desk
 def test_a_review_date_is_the_day_that_was_set():
     due = parse_when("2027-01-01") + 90 * 86400
     assert {stored_day(due, ZoneInfo(z)) for z in ZONES} == {"2027-04-01"} and stored_day(None, ZoneInfo("UTC")) == "-"
+
+
+@pytest.mark.parametrize("closes, day", [("2027-02-03T23:30:00-05:00", "2027-02-04"), ("2027-02-03T23:59:00Z", "2027-02-03"),
+                                         ("2027-02-10T00:00:00+01:00", "2027-02-09")])
+@pytest.mark.parametrize("zone", ["America/New_York", "Europe/Berlin", "Pacific/Auckland"])
+def test_a_deadline_with_a_time_of_day_is_one_day_in_every_file(desk, home, tmp_path, zone, closes, day):
+    call = desk(zone, closes=parse_when(closes))
+    call("accept", "1")
+    call("export", "items", "-o", str(tmp_path / "i.csv"))
+    call("export", "suggestions", "-o", str(tmp_path / "s.csv"))
+    assert f"cfp_deadline {day}" in table(tmp_path / "i.csv")[0]["dates"]
+    assert table(tmp_path / "s.csv")[0]["deadline"] == ics_days(home)[0] == day and f"due {day}" in call("show", "1")

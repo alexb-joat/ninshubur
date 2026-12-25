@@ -1469,8 +1469,11 @@ def _export(args, app: App) -> int:
         # main_db is off for it (see _main): it reads the database read-only
         return run_report(args, app.home, app.now())
     if args.what == "provider-facts":
-        path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None)
+        kept: list[Path] = []
+        path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None, kept=kept)
         print(f"written {path}")
+        for old in kept:
+            print(f"  the changed file that was there is kept as {old}")
         return 0
     statuses = tuple(x.strip() for x in args.status.split(",") if x.strip())
     if args.profile and args.profile not in app.profiles:
@@ -1507,7 +1510,7 @@ def _export(args, app: App) -> int:
         print(f"  question: {q.question}")
         print(f"  fill the label column with one of: {', '.join(q.labels)}; note is free text; leave the other columns as they are")
         return 0
-    kept: list[Path] = []
+    kept = []
     try:
         fmt = args.format or ("md" if args.what == "digest" else "csv")
         if args.what in ("items", "prospects") and fmt == "md":
