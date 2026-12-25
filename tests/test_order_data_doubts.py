@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""A value from a page's structured data that its visible text speaks against is left empty (``extract``): invented pages with a struck old
-price, a placeholder price of 0 and a date left from another year. A doubt only ever empties a cell, never fills one."""
+"""A value from a page's structured data is left empty only where the visible text surely speaks against it (``extract``): invented pages with a
+struck old price, a placeholder price of 0 and a date left from another year. A doubt only ever empties a cell, never fills one, and a page that
+leaves room for the data's value keeps it."""
 from __future__ import annotations
 
 import json
@@ -40,9 +41,11 @@ def price_of(body: str, price, **more) -> str | None:
     ("<p>Jetzt 1.490 € <s>statt 1.890 €</s></p>", "1890.00"),
     ("<p><s>£1,890.00</s> £1,490.00</p>", 1890),
     ("<p><s>1 890,00 zł</s> 1 490,00 zł</p>", "1890"),
-    ("<div><p><s><span>£</span><span>11</span></s></p><p>Now only £9</p></div>", "11.00"),
-    ("<p>Was <s>£13.50</s></p><p>Now £11</p>", "13.50"),
+    ("<p><s><span>£</span><span>11</span></s> now only £9</p>", "11.00"),
     ("<main><p>Ancien prix <del>20,00 €</del>, nouveau 15,00 €</p></main>", "20.00"),
+    ("<p><s>£13.50</s> £11 -20%</p>", "13.50"),
+    ("<p><s>£13.50</s> £11</p><h2>You may also like</h2><p>Tin £8</p>", "13.50"),        # another heading ends the thing's own part
+    ("<p><s>£13.50</s> £11</p><h2>Weitere ähnliche Artikel</h2><p>Tin £8</p>", "13.50"),
 ])
 def test_a_struck_price_is_left_empty(body, price):
     assert price_of(body, price) is None
@@ -50,16 +53,58 @@ def test_a_struck_price_is_left_empty(body, price):
 
 @pytest.mark.parametrize("body, price", [
     ('<p>£11.00 <s>£13.50</s></p>', "11.00"),                        # the data tells the new price
-    ('<p><s>£13.50</s> Now £13.50 with a free shade</p>', "13.50"),    # also shown unstruck
+    ('<p><s>£13.50</s> £11</p><h2>Sizes</h2><p>Large £13.50</p>', "13.50"),   # also shown unstruck
     ('<p>£13.50</p>', "13.50"),
     ('<div id="app"></div><script>draw("<s>13.50</s>")</script>', "13.50"),   # nothing visible
-    ('<p hidden><s>£13.50</s></p><p>Lamp</p>', "13.50"),
-    ('<p>Call</p><aside><p>Other lamp <s>£13.50</s> £9</p></aside>', "13.50"),
+    ('<p hidden><s>£13.50</s> £11</p><p>Lamp</p>', "13.50"),
     ('<p><s>Closed on day 13 of each month</s></p>', "13"),            # no price is struck
-    ('<p><s>£113.50</s></p>', "13.50"),
+    ('<p><s>£113.50</s> £99</p>', "13.50"),
+    ("<p><s>1 290 kr</s> 990 kr</p>", "290"),                          # a part of an amount is no amount
+    ("<p><s>£1,890.50</s> £1,490</p>", "890.50"),
+    ("<p><s>₹1,25,000</s> ₹99,000</p>", "1.25"),
 ])
 def test_a_price_that_is_not_only_struck_stays(body, price):
     assert price_of(body, price) is not None
+
+
+@pytest.mark.parametrize("body", [
+    "<p><s>£13.50</s></p>",
+    "<p><s>£13.50</s> Sold out</p>",
+    "<p><s>£13.50</s> £11 Rupture de stock</p>",
+    "<p><s>£13.50</s></p><p>Price on request</p>",
+    "<p><s>£13.50</s> £14</p>",                                        # no old price is below the new one
+    "<p><s>£13.50</s> 11 €</p>",
+    "<p><s>S £13.50</s> L £11</p>",
+    "<p>Delivery <s>£13.50</s> £5</p>",
+    "<dl><dt>Delivery</dt><dd><s>£13.50</s> £5</dd></dl>",
+    "<ul><li><s>£13.50</s></li><li>£11</li></ul>",
+    "<table><tr><td>Tin lamp</td><td><s>£13.50</s> £9</td></tr></table>",
+    "<p>Tin lamp <s>£13.50</s> £9</p>",
+    '<p><a href="/8"><s>£13.50</s> £9</a></p>',
+    '<ul><li><a href="/8">Tin lamp</a> <s>£13.50</s> £9</li></ul>',
+    "<h2>Vous aimerez aussi</h2><p><s>£13.50</s> £9</p>",
+    "<h2>Das könnte Ihnen auch gefallen</h2><p>Tin <s>£13.50</s> £9</p>",
+    "<h2>Complete the look</h2><p><s>£13.50</s> £9</p>",
+    "<div><h3>Tin lamp</h3><p><s>£13.50</s> £9</p></div>",
+    '<div id="related"><p>Tin lamp</p><p><s>£13.50</s> £9</p></div>',
+    '<div class="cross-sell"><p><s>£13.50</s> £9</p></div>',
+    '<div class="relatedProducts"><p><s>£13.50</s> £9</p></div>',
+    "<aside><p><s>£13.50</s> £9</p></aside>",
+    "<p>Delivery £5</p><p><s>£13.50</s> £9</p>",                       # not the first price under the thing's name
+])
+def test_a_price_struck_for_another_reason_or_of_another_thing_stays(body):
+    assert price_of(body, "13.50") == "13.50 GBP"
+
+
+@pytest.mark.parametrize("body", [
+    '<p><s>£13.50</s> £11 <a href="/finance">Pay in 3</a></p>',
+    "<p>Was <s>£13.50</s></p><p>Now £11</p>",
+    "<table><tr><td>Old price<td><s>£13.50</s><tr><td>New price<td>£11</table>",
+    "<p><s>£13.50</s> £11 - 5 colours, red sold out</p>",
+    "<h2>Buy</h2><p><s>£13.50</s> £11</p>",
+])
+def test_an_old_price_told_less_plainly_is_not_doubted(body):   # limits, named in the manual: as before there were doubts
+    assert price_of(body, "13.50") == "13.50 GBP"
 
 
 def test_the_first_of_several_offers_is_the_struck_old_one():
@@ -68,49 +113,62 @@ def test_the_first_of_several_offers_is_the_struck_old_one():
     assert "price" not in rec   # emptied, not filled with the other offer
 
 
-def test_of_two_things_only_the_struck_one_loses_its_price():
-    recs = read("<p>Brass lamp <s>£13.50</s> £11</p><p>Tin lamp £8</p>", lamp("13.50"), {"name": "Tin lamp", "offers": {"price": "8"}})
-    assert [r.get("price") for r in recs] == [None, "8"]
-
-
 def test_an_emptied_price_is_not_filled_from_the_page():
-    assert price_of("<p><s>£13.50</s></p><ul><li>Price: £11.00</li></ul>", "13.50") is None
+    assert price_of("<p><s>£13.50</s> £11</p><ul><li>Price: £11.00</li></ul>", "13.50") is None
+
+
+def test_a_list_of_things_is_not_doubted():
+    body = '<div><h3>Brass lamp</h3><p><s>£8</s> £6</p></div><div><h3>Tin lamp</h3><p>Price on request</p></div>'
+    recs = read(body, lamp("8", startDate="2026-05-08"), {"name": "Tin lamp", "offers": {"price": "0"}})
+    assert [r.get("price") for r in recs] == ["8 GBP", "0"]
 
 
 # -- a price of 0 ---------------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("body", [
-    "<p>Price on request</p><p>Free pick-up</p>",
-    "<p>Admission to the yard is free</p>",
-    "<ul><li>Delivery: free</li><li>Delivery cost: £0</li></ul>",
-    "<ul><li>Price: free shipping</li></ul>",
-    "<ul><li>Admission: free for members</li></ul>",
-    "<ul><li>Deposit: £0</li></ul>",
-    "<p>Price: £12</p>",
-    "<aside><p>Price: free</p></aside><p>A lamp</p>",
+    "<p>Price on request</p>",
+    "<p>Price: on request</p><p>Free pick-up</p>",
+    "<div class='topbar'>Free delivery over £75</div><p>POA</p>",
+    "<p>Preis auf Anfrage</p>",
+    "<p>Prix sur demande</p>",
+    "<p>Цена по запросу</p>",
+    "<p>Price on request</p><h2>You may also like</h2><p>Tin £8</p>",
 ])
 @pytest.mark.parametrize("zero", ["0", 0, "0.00"])
-def test_a_price_of_0_needs_the_pages_own_word(body, zero):
+def test_a_price_of_0_is_left_empty_where_the_page_gives_its_price_on_request(body, zero):
     assert price_of(body, zero) is None
 
 
-@pytest.mark.parametrize("body", [
-    "<ul><li>Admission: free</li></ul>",
-    "<p>Price: £0</p>",
-    "<p><strong>Entry fee:</strong> Free of charge.</p>",
-    "<dl><dt>Price</dt><dd>0,00 €</dd></dl>",
-    "<table><tr><th>Tickets</th><td>Free, booking needed</td></tr></table>",
-    "<p>Eintritt: kostenlos</p>",
-    "<p>Prix : gratuit</p>",
-    "<p>Цена: бесплатно</p>",
-    '<div id="app"></div><script>draw()</script>',   # nothing visible
+@pytest.mark.parametrize("said", [
+    "Admission: free", "Price: £0", "Entry fee: Free of charge.", "Tickets: Free, booking needed", "Eintritt: kostenlos", "Prix : gratuit",
+    "Free", "Free entry", "£0.00", "0 €", "Gratis toegang", "Fri entré", "Ingresso libero", "Entrada libre", "Вход свободный", "Vstup: zdarma",
+    "Belépés: ingyenes", "Ulaz: besplatan", "Tickets: £0–£10", "Tickets: £0 – £10", "£0 - £10", "Price: from £0", "Registration: free",
+    "Free, drop in", "Free entry, donations welcome", "Eintritt frei, Spenden erbeten", "Entrée libre sur réservation", "Tickets are free",
+    "Gratis entré", "Fri adgang", "Vapaa pääsy", "Acceso libre", "Вхід вільний", "Улаз слободан", "Admission to the yard is free",
+    "Admission: free for members",
 ])
-def test_a_price_of_0_stays_where_the_page_says_so(body):
-    [rec] = read(body, lamp("0"))
-    assert rec.get("price") == "0 GBP"
+@pytest.mark.parametrize("shape", ["<p>{}</p>", "<p>{}</p><p>Price on request</p>", "<p>Price on request</p><h2>Visit</h2><p>{}</p>",
+                                   "<table><tr><th>What</th><th>Price</th></tr><tr><td>Entry</td><td>{}</td></tr></table>"])
+def test_a_price_of_0_stays_where_the_page_says_0_or_free_in_any_form(said, shape):
+    assert price_of(shape.format(said), "0") == "0 GBP"
+
+
+@pytest.mark.parametrize("body", [
+    "",
+    "<p>A talk about lamps.</p>",                                      # the page says nothing of a price
+    '<div id="app"></div><script>draw()</script>',
+    "<h2>Private hire</h2><p>Price on request</p>",                    # of something else
+    "<dl><dt>Private hire</dt><dd>Price on request</dd></dl>",
+    "<p>For groups: price on request</p>",
+    "<p>Viewing on request</p>",
+    "<p>Price: £12</p>",
+    "<p>Free pick-up</p>",
+])
+def test_a_price_of_0_stays_where_nothing_speaks_against_it(body):
+    assert price_of(body, "0") == "0 GBP"
 
 
 def test_a_price_that_is_not_0_needs_no_word():
-    assert price_of("<p>A lamp</p>", "0.50") == "0.50 GBP"
+    assert price_of("<p>Price on request</p>", "0.50") == "0.50 GBP"
 
 
 # -- a date of another year -----------------------------------------------------------------------------------------------------------
@@ -121,27 +179,70 @@ def day_of(body: str, starts: str = "2026-05-08") -> str | None:
 
 @pytest.mark.parametrize("body", [
     "<ul><li>Starts: 7 May 2027</li></ul>",
-    "<dl><dt>Starts</dt><dd>7–9 May 2027</dd></dl>",
+    "<dl><dt>Starts</dt><dd>7 May 2027</dd></dl>",
     "<table><tr><th>Starts</th><td>07.05.2027</td></tr></table>",
     "<p>Starts: 2027-05-07</p>",
     "<p>Starts: 7. Mai 2027</p>",
+    "<p><b>Starts</b> May 7th, 2027</p>",
+    "<p>Starts: 7 de mayo de 2027</p>",
+    "<p>Starts: 7 мая 2027 г.</p>",
+    "<p>Starts: 7 May 2027, 19:00</p>",
+    "<p>Starts: 7 May 2027</p><footer>© 2026 Lamps</footer>",
 ])
 def test_a_date_of_another_year_than_the_pages_label_is_left_empty(body):
     assert day_of(body) is None
 
 
+@pytest.mark.parametrize("said", [
+    "8 May 2026", "9 May 2026", "7 May", "07.05.27", "2027", "Season 2027", "May 2027", "Spring 2027",
+    "2025–2027", "2025/27", "2027–28", "7–9 May 2027", "May 7–9, 2027", "May 2025 – June 2027", "31 December 2025 to 1 January 2027",
+    "7 May 2027 to 9 May 2027", "until 7 May 2027", "from 7 May 2027",
+    "8 May, updated 3 December 2025", "8 May - last updated 03.12.2025", "8 May, booking opens 1 December 2025", "8 May, moved from 9 May 2025",
+    "8 May, last held May 2025", "8 May [updated 3 December 2025]", "8 May (updated 3 December 2025)", "updated 3 December 2025",
+    "8 May, 2000 till late", "8 May 2000-2200", "8 May, 1930 doors", "8 May, 2000 hrs", "Fri 8 May 1930h", "8 May, 2000 Uhr",
+    "8 May, 19:00, Room 2012", "8 May (yearly since 1987)", "7 May 2027, last held May 2025", "35 May 2027",
+    "8 May 2000", "8 May 1930", "8 May 2030", "8 May 2569",            # clock times, and the year of another calendar
+])
+def test_a_label_that_holds_more_or_less_than_one_whole_date_says_nothing(said):
+    assert day_of(f"<p>Starts: {said}</p>") == "2026-05-08"
+
+
+@pytest.mark.parametrize("starts, said", [
+    ("2026-11-28", "28 November – 6 January 2027"), ("2026-12-20", "20 Dec to 3 Jan 2027"), ("2026-12-20", "20.12. – 03.01.2027"),
+    ("2026-12-20", "20. Dezember bis 3. Januar 2027"), ("2026-12-20", "20 December 2026 to 3 January 2027"),
+    ("2027-01-08", "Winter 2026/27"), ("2027-01-08", "Winter 2026-27"), ("2027-01-08", "Hiver 2026/2027"),
+])
+def test_a_span_over_new_year_says_nothing(starts, said):
+    assert day_of(f"<p>Starts: {said}</p>", starts) == starts
+
+
+@pytest.mark.parametrize("starts", ["2026-12-31T23:00:00Z", "2026-12-31 23:30:00Z", "2026-12-31"])
+@pytest.mark.parametrize("said", ["01.01.2027", "1/1/2027", "2027/1/1", "2027-01-01", "1er janvier 2027", "1 January 2027, 00:30", "1. Januar 2027"])
+def test_the_neighbouring_day_at_new_year_is_no_disagreement(starts, said):
+    assert day_of(f"<p>Starts: {said}</p>", starts)[:10] == "2026-12-31"
+
+
+@pytest.mark.parametrize("said", ["31 December 2026", "31.12.2026", "12/31/2026", "31 декабря 2026"])
+def test_nor_is_the_day_before(said):
+    assert day_of(f"<p>Starts: {said}</p>", "2027-01-01T01:00:00Z") is not None
+
+
+@pytest.mark.parametrize("starts, said", [
+    ("2026-12-31T23:30:00Z", "3 January 2027"), ("2026-12-31T23:30:00Z", "1 January 2028"), ("2027-01-01T01:00:00Z", "31 December 2025"),
+])
+def test_another_day_of_another_year_is_one(starts, said):
+    assert day_of(f"<p>Starts: {said}</p>", starts) is None
+
+
 @pytest.mark.parametrize("body", [
-    "<p>Starts: 8 May 2026</p>",
-    "<p>Starts: 9 May 2026</p>",                      # another day of the same year is not judged
-    "<p>Starts: 7 May</p>",                           # no year
-    "<p>Starts: 07.05.27</p>",
-    "<p>Starts: 2025–2027</p>",                       # a span that holds the data's year
-    "<p>Starts: 2025/27</p>",
-    "<p>Starts: 2027–28</p>",                         # no day or month to belong to
-    "<p>Starts: 7 May 2027</p><p>Starts: 8 May 2026</p>",   # two values: the label says neither
-    "<p>Opened in 2027</p>",                          # no label
-    "<p>Built: 2027</p>",                             # another field's label
-    '<div id="app"></div><script>draw("Starts: 2027")</script>',
+    "<p>Starts: 7 May 2027</p><p>Starts: 8 May 2026</p>",
+    "<dl><dt>Starts</dt><dd>7 May 2027</dd><dd>8 May 2026</dd></dl>",
+    "<p>Starts: 7 May 2027</p><h2>Dates</h2><p>8 May 2026</p>",        # the page names the data's year too
+    "<p>Opened: 7 May 2027</p>",                                       # another field's label
+    "<p>7 May 2027</p>",
+    "<h2>The next one</h2><p>Starts: 7 May 2027</p>",
+    "<aside><p>Starts: 7 May 2027</p></aside>",
+    '<div id="app"></div><script>draw("Starts: 7 May 2027")</script>',
 ])
 def test_a_date_the_page_does_not_speak_against_stays(body):
     assert day_of(body) == "2026-05-08"
@@ -152,114 +253,8 @@ def test_of_two_things_a_label_speaks_against_neither():
     assert [r.get("starts") for r in recs] == ["2026-05-08", "2026-05-08"]
 
 
-@pytest.mark.parametrize("body", [
-    "<table><tr><td>Town</td><td>Lipa</td></tr><tr><td>Size</td><td>450 m²</td></tr><tr><td>Price</td><td>0 €</td></tr></table>",
-    '<div class="card"><h3>Brass lamp</h3><div class="price">Price 0 €</div></div>',
-    "<p><span>Admission</span> <span>free</span></p>",
-])
-def test_a_price_label_without_a_colon_says_it_too(body):
-    assert price_of(body, "0") is not None
-
-
-@pytest.mark.parametrize("body", ["<p>Delivery 0 €</p>", "<p>Free lamp</p>", "<p>Get yours, 0 €</p>", "<p><s>Price 0 €</s></p><p>Ask us</p>"])
-def test_a_line_that_is_no_price_label_says_nothing(body):
-    assert price_of(body, "0") is None
-
-
-# -- the ways a page's own line says there is nothing to pay --------------------------------------------------------------------------
-@pytest.mark.parametrize("line", [
-    "Free", "Free entry", "Free admission", "Free event", "Admission free", "Free of charge.", "£0.00", "0 €", "Gratis toegang", "Fri entré",
-    "Ingresso libero", "Ingresso: libero", "Entrada libre", "Der Eintritt ist frei", "Вход свободный", "Вход: свободный", "Бесплатно",
-    "Vstup: zdarma", "Belépés: ingyenes", "Ulaz: besplatan", "Admission: free entry for all",
-])
-@pytest.mark.parametrize("shape", ["<p>{}</p>", '<div><span class="price">{}</span></div>', "<h3>Price</h3><p>{}</p>"])
-def test_a_line_that_says_nothing_to_pay_keeps_the_0(line, shape):
-    assert price_of(shape.format(line), "0") == "0 GBP"
-
-
-@pytest.mark.parametrize("body", [
-    "<p>£0 - ask us</p>",
-    "<p>Price: £0 – ask us</p>",
-    "<p>Price: 0 (on request)</p>",
-    "<p>Free pick-up</p>",
-    "<p>Free delivery</p>",
-    "<p>0</p>",
-    "<h3>Delivery</h3><p>Free</p>",
-    "<dl><dt>Parking</dt><dd>Free</dd></dl>",
-    "<table><tr><td>Wifi</td><td>Free</td></tr></table>",
-    "<p><b>Returns:</b><br>Free</p>",
-    '<header><a href="/cart">£0.00</a></header>',
-    '<div class="cart"><span>£0.00</span></div>',
-    '<p><a href="/free">Free</a></p>',
-    "<p>Get it <b>free</b></p>",
-])
-def test_free_said_of_something_else_keeps_no_0(body):
-    assert price_of(body, "0") is None
-
-
-@pytest.mark.parametrize("said", [
-    "8 May 2027", "May 2027", "May 8, 2027", "May 7–9, 2027", "7 de mayo de 2027", "Spring 2027", "2027 May 7", "7 мая 2027 г.",
-    "7 May 2027 (last held in 2025)", "Friday, 7th May 2027, 19:00",
-])
-def test_a_year_of_a_day_or_month_counts(said):
-    assert day_of(f"<p>Starts: {said}</p>") is None
-
-
-@pytest.mark.parametrize("said", [
-    "8 May, 2000 hrs", "Fri 8 May 1930h", "8 May, 2000 Uhr", "8 May, 19:00, Room 2012", "8 May (yearly since 1987)",
-    "8 May, 40th edition, first held 1987", "8 May (updated 3 December 2025)", "8 May (moved from 2025)", "2027", "Season 2027",
-    "May 2025 – June 2027", "31 December 2025 to 1 January 2027",
-])
-def test_another_number_is_no_year_of_the_event(said):
-    assert day_of(f"<p>Starts: {said}</p>") == "2026-05-08"
-
-
-@pytest.mark.parametrize("starts, said", [
-    ("2026-12-31T23:30:00Z", "1 January 2027, 00:30"),
-    ("2027-01-01T01:00:00Z", "31 December 2026, 20:00"),
-    ("2026-12-31T23:30:00+00:00", "1 January 2027"),
-    ("2026-12-31T23:30:00Z", "1. Januar 2027"),
-    ("2027-01-01T01:00:00Z", "31 декабря 2026"),
-])
-def test_the_neighbouring_day_at_new_year_is_no_disagreement(starts, said):
-    assert day_of(f"<p>Starts: {said}</p>", starts) == starts
-
-
-@pytest.mark.parametrize("starts, said", [
-    ("2026-12-31T23:30:00Z", "3 January 2027"), ("2026-12-31T23:30:00Z", "1 January 2028"), ("2026-12-31", "1 January 2027"),
-    ("2027-01-01T01:00:00Z", "31 December 2025"), ("2026-06-30T23:30:00Z", "1 July 2027"),
-])
-def test_another_day_or_year_is_still_one(starts, said):
-    assert day_of(f"<p>Starts: {said}</p>", starts) is None
-
-
-@pytest.mark.parametrize("body, price", [
-    ("<p><s>£1,890.00</s> £1,490</p><p>Admission: free</p>", "0"),
-    ("<p><s>1 290 kr</s> 990 kr</p>", "290"),
-    ("<p><s>£1,890.50</s> £1,490</p>", "890.50"),
-    ("<p><s>₹1,25,000</s> ₹99,000</p>", "1.25"),
-])
-def test_a_part_of_a_struck_amount_is_no_struck_amount(body, price):
-    assert price_of(body, price) is not None
-
-
-@pytest.mark.parametrize("body", [
-    "<p><s>£11.00</s> Sold out</p>",
-    "<p><s>£11.00</s> Sold out, was £12</p>",
-    "<p><s>£11.00</s></p><p>Price on request</p>",
-    "<ul><li><s>S £11</s></li><li>L £14</li></ul>",
-    "<ul><li><s>£11</s></li><li>£14</li></ul>",
-    "<section><h2>You may also like</h2><p>Tin lamp <s>£11.00</s> £9</p></section>",
-    '<div class="related"><p>Tin lamp <s>£11.00</s> £9</p></div>',
-    '<ul><li><a href="/8">Tin lamp</a> <s>£11.00</s> £9</li></ul>',
-    "<p><s>£11.00</s> 14 €</p>",
-    "<div><p><s>£11.00</s> Small size</p></div><p>Tin lamp £9</p>",
-])
-def test_a_price_struck_for_another_reason_or_of_another_thing_stays(body):
-    assert price_of(body, "11.00") == "11.00 GBP"
-
-
-def test_in_a_list_a_struck_price_says_nothing_of_the_others():
-    body = '<div><h3>Brass lamp</h3><p><s>£8</s> £6</p></div><div><h3>Tin lamp</h3><p>Ask us</p></div>'
-    recs = read(body, lamp("8"), {"name": "Tin lamp", "offers": {"price": "8"}})
-    assert [r.get("price") for r in recs] == [None, "8"]
+# -- the work ------------------------------------------------------------------------------------------------------------------------------
+def test_a_page_of_too_many_elements_raises_no_doubt(monkeypatch):
+    assert price_of("<p><s>£13.50</s> £11</p>" + "<h2>a</h2>" * 50, "13.50") is None
+    monkeypatch.setattr(extract, "MAX_DOUBT_VISITS", 20)
+    assert price_of("<p><s>£13.50</s> £11</p>" + "<h2>a</h2>" * 50, "13.50") == "13.50 GBP"

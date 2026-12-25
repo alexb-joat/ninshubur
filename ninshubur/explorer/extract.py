@@ -38,7 +38,7 @@ import sys
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from decimal import Decimal
+from datetime import date
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -63,7 +63,7 @@ from .shown import rows as shown_rows
 from .values import MONTHS, comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
 VERSION = 1
-KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
+KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value", "id"}
 MAX_LINKS = 200
 MAX_URL = 2048
 MAX_RECORDS = 50
@@ -777,374 +777,160 @@ def _ld_blobs(doc: Doc) -> list:
 
 
 # -- what the data says against what the page shows ----------------------------------------------------------------------------------
-# A page's structured data can be older than its text, or hold a placeholder. A value from the data that the visible text speaks against
-# is left empty. Nothing is put in its place.
-MAX_STRUCK = 50   # struck prices of the data's amounts looked at on one page
-MAX_VALUE_SAID = 120   # characters of a line that may say a price
-_SAID = re.compile(r"[^\W\d_]+")
-_PRICE_PROPS = frozenset({"price", "lowPrice", "highPrice", "minPrice", "maxPrice"})
-_TAKEN_BACK = frozenset({"s", "del", "strike"})
+# A page's structured data can be older than its text, or hold a placeholder. A value is left empty only in the three shapes below, where the
+# page surely speaks against it; whatever they don't match keeps it. Only the page's own thing is judged, by the lines between its name (the
+# ``h1``) and the next heading.
+MAX_DOUBT_VISITS = 50_000   # elements: a larger page raises no doubt
+MAX_DOUBT_TEXT = 200_000   # characters of its visible text, the same
+MAX_OWN_LINES = 500   # and the lines under its name
+_PRICE_PATH = re.compile(r"(?:(?:offers|priceSpecification) )*(?:price|lowPrice|highPrice|minPrice|maxPrice)")
 _UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
-_APART = frozenset({"nav", "aside", "footer", "button", "select"})   # another thing's price stands here
-_SIDE_CLASSES = frozenset("related recommended recommendations similar upsell upsells cookie cookies consent review reviews newsletter delivery "
-                          "shipping cart basket minicart".split())
+_APART = frozenset({"nav", "aside", "header", "footer", "button", "select"})
+_APART_NAMES = re.compile(r"relat|recommend|similar|sell|cart|basket", re.I)
+_IN_A_LIST = frozenset({"li", "dl", "table", "a"})   # a price in one may be of a size, a service or another thing
 _INLINE = frozenset("a abbr b bdi cite code data del em font i ins label mark meter q s small span strike strong sub sup time u var".split())
-_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?"
-                     r"|[0-9]+(?:[.,][0-9]+)?")
-_PLAIN_AMOUNT = re.compile(r"[0-9]+(?:[.,][0-9]+)?")
-_A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:EUR|USD|GBP|CHF|PLN|SEK|NOK|DKK|CZK|RSD|HUF|RON|JPY|CNY|AUD|CAD|NZD)\b|zł|Kč|\bkr\b|\bFt\b|руб|дин")
+_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
+_A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|rsd|huf|ron|jpy|cny|aud|cad|nzd|kr|ft)\b|zł|kč|руб|дин")
+_PRICE_LINE_WORDS = frozenset("""was now price only just from instead of rrp uvp statt jetzt nur ab old new sale offer our reg regular
+    previously save ancien nouveau prix au lieu de antes ahora precio prima ora было стало цена сейчас teraz cena""".split())
+_ON_REQUEST = re.compile(r"price\s?:?\s(?:is\s)?(?:up)?on (?:request|application)|p\.?o\.?a\.?|(?:ask|call|contact us) for (?:the )?price"
+                         r"|preis\s?:?\sauf anfrage|prix\s?:?\ssur demande|precio\s?:?\sa consultar|prezzo\s?:?\ssu richiesta"
+                         r"|prijs\s?:?\sop aanvraag|pris\s?:?\spå (?:förfrågan|forespørsel)|cena\s?:?\sna (?:zapytanie|upit|dotaz)"
+                         r"|цена\s?:?\s(?:по запросу|на упит)")
+_FREE_EXTRA = re.compile(r"\bfree (?:pick-?\s?up|deliver\w+|shipping|postage|returns?|parking|wi-?fi)\b")
+_SAYS_FREE = re.compile(r"(?<![0-9])(?<![0-9][.,])0(?:[.,]0+)?(?![.,]?[0-9])|free|no charge|gratis|gratuit|libre|libero|kostenlos|kostenfrei|frei"
+                        r"|\bfri\s(?:entr|adgang)|vapaa|ilmai|bezpłat|darmo|wolny|zdarma|zadarmo|ingyen|besplat|slobod|бесплат|безплат|безкошт"
+                        r"|свободн|вільн|слобод")
+_ONE_DATE = (rf"(?:(?P<d>[0-9]{{1,2}})(?:st|nd|rd|th|er|\.)?\s(?:de\s)?(?P<m>{'|'.join(MONTHS)})\.?,?\s(?:de\s)?(?P<y>[0-9]{{4}})(?:\sг\.?)?"
+             rf"|(?P<m2>{'|'.join(MONTHS)})\.?\s(?P<d2>[0-9]{{1,2}})(?:st|nd|rd|th)?,?\s(?P<y2>[0-9]{{4}})"
+             r"|(?P<y3>[0-9]{4})[-./](?P<m3>[0-9]{1,2})[-./](?P<d3>[0-9]{1,2})|(?P<d4>[0-9]{1,2})[-./](?P<m4>[0-9]{1,2})[-./](?P<y4>[0-9]{4}))")
+_LABELLED_DATE = re.compile(rf"(?:(?P<label>[^0-9:]{{1,40}}?)(?:\s?:\s?|\s))?{_ONE_DATE}(?:,?\s[0-9]{{1,2}}:[0-9]{{2}})?")
 
 
-def _readings(amount: str) -> set[Decimal]:
-    """The numbers an amount may stand for: ``1.890`` is 1890 or 1.89, ``1,890.00`` is 1890 only."""
-    s = re.sub(r"[^0-9.,]", "", amount)
-    marks = [c for c in s if c in ".,"]
-    if not marks:
-        return {Decimal(s)}
-    if len(set(marks)) == 2:   # the last mark is the decimal one
-        cut = max(s.rfind("."), s.rfind(","))
-        return {Decimal(re.sub(r"[.,]", "", s[:cut]) + "." + s[cut + 1:])}
-    whole, tail = re.sub(r"[.,]", "", s), len(s) - s.rfind(marks[0]) - 1
-    if len(marks) > 1:
-        return {Decimal(whole)}
-    point = Decimal(s.replace(",", "."))
-    return {point, Decimal(whole)} if tail == 3 else {point}
+@dataclass(frozen=True, slots=True)
+class _Line:
+    said: str   # casefolded, without what is struck through
+    struck: str
+    listed: bool
 
 
-def _amounts(text: str) -> set[Decimal]:
-    return {n for form in (_AMOUNT, _PLAIN_AMOUNT) for m in form.finditer(text) for n in _readings(m.group())}
-
-
-def _hides_itself(n: Node) -> bool:
-    a = n.attrs
-    return "hidden" in a or "aria-hidden" in a and a["aria-hidden"].strip().lower() == "true" or "style" in a and bool(_HIDING_STYLE.search(a["style"]))
-
-
-def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[tuple[Node, str]]]:
-    """One walk over what a reader sees: the text that is not struck through; its lines, each with the tag of its block, without links alone,
-    carts, menus and side boxes; and each struck element outside those, with its text."""
-    plain: list[str] = []
-    lines: list[tuple[str, str]] = []
-    line: list[str] = []
-    struck: list[tuple[Node, list[str]]] = []
-    tag, unlinked = "", False
-    stack: list[tuple[Node | str | None, list[str] | None, bool, str, bool]] = [(doc.root, None, False, "", False)]
-    left = VISITS
-    while stack and left > 0:
-        n, into, apart, block, linked = stack.pop()
+def _own_lines(doc: Doc) -> tuple[str, list[_Line]] | None:
+    """One walk over what a reader sees: all of its unstruck text but the footer's, casefolded, and the lines of the thing's own part. None
+    for a page over one of the caps above."""
+    text: list[str] = []
+    lines: list[_Line] = []
+    said: list[str] = []
+    gone: list[str] = []
+    in_list = False
+    part, left, room = 0, MAX_DOUBT_VISITS, MAX_DOUBT_TEXT   # part: 0 before the thing's name, 1 under it, 2 from the next heading on
+    # a text or an element (None ends a line), and whether it is struck, stands apart, or is in a list
+    stack: list[tuple[Node | str | None, bool, bool, bool]] = [(doc.root, False, False, False)]
+    while stack:
+        n, struck, apart, listed = stack.pop()
         if isinstance(n, str):
-            if into is not None:
-                into.append(n)
-                continue
-            plain.append(n)
-            if not apart and not n.isspace():
-                line.append(n)
-                tag, unlinked = block, unlinked or not linked
+            room -= len(n)
+            if not struck:
+                text.append(n)
+            if part == 1 and not apart and not n.isspace():
+                (gone if struck else said).append(n)
+                in_list = in_list or listed
             continue
-        if n is None or n.tag not in _INLINE:   # a block begins or ends, or a line breaks
-            if line and unlinked:
-                lines.append((" ".join(" ".join(line).split()), tag))
-            line, unlinked = [], False
+        if (n is None or n.tag not in _INLINE) and (said or gone):   # a block begins or ends, or a line breaks
+            lines.append(_Line(*(" ".join(" ".join(t).casefold().split()) for t in (said, gone)), in_list))
+            said, gone, in_list = [], [], False
         if n is None:
             continue
         left -= 1
-        if n.tag in _UNSEEN or n.attrs and _hides_itself(n):   # its ancestors were looked at on the way here
+        if min(left, room) < 0 or len(lines) > MAX_OWN_LINES:
+            return None
+        a = n.attrs
+        if n.tag in _UNSEEN or n.tag == "footer" or a and ("hidden" in a or a.get("aria-hidden", "").strip().lower() == "true"
+                                                           or _HIDING_STYLE.search(a.get("style", ""))):
             continue
-        apart = apart or n.tag in _APART or bool(n.attrs and (cls := n.attrs.get("class")) and _SIDE_CLASSES & set(_SAID.findall(cls.casefold())))
-        linked = linked or n.tag == "a"
-        if into is None and not n.children and n.tag not in _INLINE and n.tag not in _TAKEN_BACK:   # most of a dense page: a block of text alone
-            if line and unlinked:
-                lines.append((" ".join(" ".join(line).split()), tag))
-            line, unlinked = [], False
-            plain.extend(n.texts)
-            if not apart and not linked and n.texts and (own := " ".join(" ".join(n.texts).split())):
-                lines.append((own, n.tag))
-            continue
-        if into is None and n.tag in _TAKEN_BACK:
-            into = []
-            if not apart:
-                struck.append((n, into))
         if n.tag not in _INLINE:
-            block = n.tag
-            stack.append((None, None, False, "", False))
-        stack.extend((c, into, apart, block, linked) for c in reversed(in_page_order(n) if n.texts else n.children))
-    if line and unlinked:
-        lines.append((" ".join(" ".join(line).split()), tag))
-    return " ".join(" ".join(plain).split()), lines, [(n, t) for n, t in ((n, " ".join(" ".join(parts).split())) for n, parts in struck) if t]
+            stack.append((None, False, False, False))
+        if n.tag in ("h1", "h2", "h3", "h4", "h5", "h6") and (part or n.tag == "h1"):
+            part += 1
+            apart = True
+        struck = struck or n.tag in ("s", "del", "strike")
+        apart = apart or n.tag in _APART or bool(a and _APART_NAMES.search(f"{a.get('class', '')} {a.get('id', '')}"))
+        listed = listed or n.tag in _IN_A_LIST
+        stack.extend((c, struck, apart, listed) for c in reversed(in_page_order(n) if n.texts else n.children))
+    return (" ".join(" ".join(text).casefold().split()), lines) if room >= 0 else None
 
 
-def _whole_amounts(text: str) -> set[Decimal]:
-    """The readings of the amounts in a text, none taken out of a longer one: "1,890.00" holds no 0, "1 290" no 290."""
-    return {n for m in _AMOUNT.finditer(text) if not (re.search(r"[0-9][.,]$", text[max(m.start() - 2, 0):m.start()])
-                                                      or re.match(r"[.,][0-9]", text[m.end():m.end() + 2])) for n in _readings(m.group())}
+def _readings(amount: str) -> set[float]:
+    """The numbers an amount may stand for: ``1.890`` is 1890 or 1.89, ``1,890.00`` is 1890 only."""
+    s = re.sub(r"[^0-9.,]", "", amount)[:30]
+    head, mark, tail = s.rpartition(max(".,", key=s.rfind))
+    whole = float(re.sub(r"[.,]", "", s))
+    if not mark or mark in head:
+        return {whole}
+    point = float(f"{re.sub(r'[.,]', '', head)}.{tail}")
+    return {point, whole} if len(tail) == 3 and head.isdigit() else {point}
 
 
-def _struck_as_prices(struck: list[tuple[Node, str]], told: set[Decimal]) -> list[tuple[Node, str, set[Decimal]]]:
-    """The struck elements that strike one of the data's amounts as a price: the text names a currency, or is the amount and nothing else."""
-    out, found = [], {}
-    for node, text in struck:
-        if text not in found:
-            priced = _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text))
-            found[text] = _whole_amounts(text) & told if priced else set()
-        if found[text]:
-            out.append((node, text, found[text]))
-    return out
+def _one_price(said: str) -> tuple[set[float], set[str]] | None:
+    """The readings and the currency signs of a text that is one price, with no words but those of a price line."""
+    said = re.sub(r"[-–−]\s?[0-9]{1,2}\s?%", " ", said)
+    amounts = _AMOUNT.findall(said)
+    if len(amounts) != 1 or set(re.findall(r"[^\W\d_]+", _A_CURRENCY.sub(" ", said))) - _PRICE_LINE_WORDS:
+        return None
+    return _readings(amounts[0]), set(_A_CURRENCY.findall(said))
 
 
-# -- whose price a struck amount is -------------------------------------------------------------------------------------------------
-_WORD_OF_A_PRICE_LINE = frozenset("""was now price only just from instead of rrp uvp statt jetzt nur ab old new sale offer our reg regular
-    previously save ancien nouveau prix au lieu de antes ahora precio prima ora было стало цена сейчас teraz cena""".split())
-_SOLD_OUT = re.compile(r"sold ?out|unavailable|out of stock|ausverkauft|épuisé|agotado|esaurito|распродано|нет в наличии|wyprzedane|uitverkocht")
-_OTHER_THINGS = re.compile(r"(?:also|might|may) like|you may|recently viewed|related|similar|bought together|customers|more (?:from|like)|other "
-                           r"|ähnliche|auch interessant|похожие")
-_ENDS_A_THING = frozenset({"li", "tr", "article", "section", "body", "ul", "ol", "table"})
-_PRICED = re.compile(rf"({_A_CURRENCY.pattern})\s?(?:{_AMOUNT.pattern})|(?:{_AMOUNT.pattern})\s?(?:,[-–]\s?)?({_A_CURRENCY.pattern})")
-_ONE_CURRENCY = {"€": "eur", "£": "gbp", "$": "usd", "zł": "pln", "kč": "czk"}
-_LINE_TEXT = 300   # characters: more is no price line
+def _is_the_old_price(price: set[float], text: str, lines: list[_Line]) -> bool:
+    """Whether the first price under the thing's name is this one struck through beside a lower one, and the page shows it nowhere else."""
+    line = next((x for x in lines if _AMOUNT.search(x.struck) or _A_CURRENCY.search(x.said) and _AMOUNT.search(x.said)), None)
+    if line is None or line.listed or not (old := _one_price(line.struck)) or not (new := _one_price(line.said)):
+        return False
+    return bool(price & old[0] and new[1] and old[1] <= new[1] and max(old[0]) > max(new[0])) and not any(
+        price & _readings(m.group()) for m in _AMOUNT.finditer(text))
 
 
-def _currencies(found) -> set[str]:
-    return {_ONE_CURRENCY.get(c.casefold(), c.casefold()) for c in found}
+def _is_a_placeholder(text: str, lines: list[_Line]) -> bool:
+    """Whether the thing's price is on request, and the page says 0 or free of nothing but delivery and the like."""
+    return any(not x.listed and not x.struck and _ON_REQUEST.fullmatch(x.said) for x in lines) and not _SAYS_FREE.search(_FREE_EXTRA.sub(" ", text))
 
 
-def _unstruck(nodes: list) -> str | None:
-    """The visible text of these nodes without what is struck; None when it is longer than a price line."""
-    parts, total, stack = [], 0, list(reversed(nodes))
-    while stack:
-        n = stack.pop()
-        if isinstance(n, str):
-            parts.append(n)
-            total += len(n.strip())
-        elif n.tag not in _UNSEEN and n.tag not in _TAKEN_BACK and not _hides_itself(n):
-            total += 1   # so that a page of empty elements ends the walk too
-            stack.extend(reversed(in_page_order(n)))
-        if total > _LINE_TEXT:
-            return None
-    return " ".join(" ".join(parts).split())
-
-
-def _price_line(node: Node, text: str, seen: dict) -> Node | None:
-    """The element in which another price in the same currency stands beside this struck one, unstruck: in the same line, or in the block
-    next to it. None for a price struck alone, sold out, or with other words beside it."""
-    wanted = _currencies(m.group() for m in _A_CURRENCY.finditer(text))
-    cur = node
-    for _ in range(4):
-        parent = cur.parent
-        if parent is None:
-            return None
-        if id(parent) not in seen:   # once an element: a page may strike a great number of prices in one
-            line = all(c.tag in _INLINE or c.tag == "br" for c in parent.children)
-            order = [] if line else in_page_order(parent)
-            seen[id(parent)] = line, order, {id(x): i for i, x in enumerate(order)}
-        line, order, at = seen[id(parent)]
-        if line:
-            around = _unstruck([parent])
-        else:
-            i = at[id(cur)]
-            around = _unstruck(order[max(i - 1, 0):i] + order[i + 1:i + 2])
-        if around is None or _SOLD_OUT.search(f"{text} {around}".casefold()):
-            return None
-        other = _currencies(m[1] or m[2] for m in _PRICED.finditer(around))
-        if other and (not wanted or other & wanted):
-            return parent
-        if parent.tag in _ENDS_A_THING or set(_SAID.findall(around.casefold())) - _WORD_OF_A_PRICE_LINE:
-            return None
-        cur = parent
-    return None
-
-
-def _whose(line: Node, names: list[str]) -> list[int]:
-    """Which of the records a price line speaks of. Of one record: not under a heading of other things, nor in a list's item that links
-    elsewhere. Of several: the one whose name alone stands in the nearest element with a name."""
-    for a in (line, *line.ancestors()):
-        for c in a.children:
-            if c.tag in ("h1", "h2", "h3", "h4", "h5", "h6") and _OTHER_THINGS.search((_unstruck([c]) or "").casefold()):
-                return []
-    if len(names) == 1:
-        item = next((a for a in (line, *line.ancestors()) if a.tag == "li"), line)
-        return [] if any(n.tag == "a" and n.attrs.get("href", "#")[:1] != "#" for n in iter_nodes(item)) else [0]
-    for a in (line, *line.ancestors()):
-        around = _unstruck([a])
-        if around is None:
-            break
-        found = [i for i, name in enumerate(names) if name and name in around.casefold()]
-        if found:
-            return found if len({names[i] for i in found}) == 1 else []
-    return []
-
-
-def _struck_for(struck: list[tuple[Node, str]], told: set[Decimal], text: str, names: list[str]) -> list[set[Decimal]]:
-    """For each record, the amounts of the data that the page shows struck through in its price line and nowhere unstruck."""
-    out: list[set[Decimal]] = [set() for _ in names]
-    found = _struck_as_prices(struck, told)
-    if not found:
-        return out
-    shown, seen = _amounts(text), {}
-    for node, said, amounts in [f for f in found if f[2] - shown][:MAX_STRUCK]:
-        if (line := _price_line(node, said, seen)) is not None:
-            for i in _whose(line, names):
-                out[i] |= amounts - shown
-    return out
-
-
-def _price_amount(value) -> set[Decimal]:
-    """The readings of the one amount in a price from the data; none when it holds no amount or several."""
-    found = _AMOUNT.findall(value) if isinstance(value, str) else []
-    return _readings(found[0]) if len(found) == 1 else set()
-
-
-_PRICE_WORDS = frozenset(w for p in ("price", "cost", "fee", "admission", "entry", "entrance", "ticket", "tickets", "preis", "eintritt", "kosten",
-                                     "prix", "tarif", "entrée", "precio", "entrada", "prezzo", "ingresso", "prijs", "toegang", "cena", "wstęp",
-                                     "цена", "стоимость", "вход", "vstup", "belépés", "ulaz", "inträde", "entré") for w in words(p))
-# The whole of what a page's line says when there is nothing to pay: a closed list, so "Free pick-up" or "£0 - ask us" is not on it.
-_NOTHING_TO_PAY = (
-    "free", "free of charge", "free entry", "free entrance", "free admission", "free event", "entry free", "entry is free", "admission free",
-    "admission is free", "no charge", "gratis", "kostenlos", "kostenfrei", "frei", "eintritt frei", "eintritt ist frei", "der eintritt ist frei",
-    "freier eintritt", "gratis toegang", "toegang gratis", "gratuit", "gratuite", "entrée gratuite", "entrée libre", "libre", "gratuito", "gratuita",
-    "entrada libre", "entrada gratis", "entrada gratuita", "libero", "ingresso libero", "ingresso gratuito", "fri entré", "za darmo", "wstęp wolny",
-    "wstęp bezpłatny", "bezpłatny", "bezpłatne", "bezpłatnie", "darmowy", "darmowe", "бесплатно", "свободный", "бесплатный", "вход свободный",
-    "вход бесплатный", "свободный вход", "бесплатный вход", "besplatno", "besplatan", "ulaz slobodan", "ulaz besplatan", "slobodan ulaz",
-    "besplatan ulaz", "zdarma", "vstup zdarma", "ingyenes", "ingyen", "belépés ingyenes", "a belépés ingyenes")
-_FREE = rf"(?:{'|'.join(sorted(map(re.escape, _NOTHING_TO_PAY), key=len, reverse=True))})"
-_SIGN = r"(?:[$€£¥₹]|eur|gbp|usd|chf|pln|zł|kč|kr|rsd|din)"
-_ZERO = rf"(?:{_SIGN}\s?)?0(?:[.,](?:00?|-|–))?(?:\s?{_SIGN})?"
-_HARMLESS = (r"(?:\s*[,;(–—-]\s*(?:booking (?:is )?(?:needed|required|essential|recommended)|no booking (?:needed|required)|all (?:are )?welcome)\)?"
-             r"|\s+(?:for all|for everyone|to all))?\s*[.!]?")
-_SAYS_NOTHING_TO_PAY = re.compile(rf"(?:{_FREE}|{_ZERO}){_HARMLESS}")
-_ALONE = re.compile(rf"(?:{_FREE}|{_SIGN}\s?0(?:[.,](?:00?|-|–))?|0(?:[.,](?:00?|-|–))?\s?{_SIGN}){_HARMLESS}")   # a bare "0" says nothing
-_LABEL_AND_NOTHING_TO_PAY = re.compile(rf"(?P<label>[^0-9:$€£¥₹]{{1,40}}?)\s+(?:{_FREE}|{_ZERO}){_HARMLESS}")
-# Every line on the list has one of these in it: the quick look that spares the others on a large page.
-_MAY_SAY_NOTHING = re.compile("0|free|gratis|kosten|frei|gratu|libre|libero|entré|darmo|bezpłat|свободн|бесплат|besplat|slobod|zdarma|ingye|charge")
-# A bare "Free" under one of these words is about that.
-_OF_SOMETHING_ELSE = frozenset("""delivery shipping postage returns parking pickup collection wifi wi fi cancellation booking membership setup deposit
-    breakfast refreshments versand lieferung livraison envío spedizione доставка dostawa bezorging verzending""".split())
-
-
-def _nothing_to_pay(lines: list[tuple[str, str]]) -> tuple[set[str], bool]:
-    """Looks at the page's lines once: the labels that say there is nothing to pay (``Admission: free``, ``Price 0 €``, a label in the cell or
-    line before), and whether a line that is nothing else says so (``Free entry``, ``£0.00``). The word "free" elsewhere says nothing."""
-    labels: set[str] = set()
-    alone = False
-    before, cell_before = "", ""
-    for text, tag in lines:
-        line, previous, of_cell = text.casefold(), before, cell_before
-        before, cell_before = line, tag
-        if len(line) > MAX_VALUE_SAID or not _MAY_SAY_NOTHING.search(line):
+def _is_of_another_year(day: str, field: str, named: Named, text: str, lines: list[_Line]) -> bool:
+    """Whether the field's own label has one whole date and nothing else, one or two years off and not the neighbouring day, and the page
+    does not name the data's year. A year further off may be a clock time (``8 May 2000``) or another calendar's."""
+    if day[:4] in text:
+        return False
+    labels = {words(field.replace("_", " ")), *named.get(field, ())}
+    for before, line in zip(["", *(x.said for x in lines)], lines, strict=False):
+        m = None if line.struck else _LABELLED_DATE.fullmatch(line.said)
+        if not m or words((m["label"] or before).rstrip(" :")) not in labels:
             continue
-        label, colon, value = line.partition(":")
-        if colon and value.strip():
-            if _SAYS_NOTHING_TO_PAY.fullmatch(value.strip()):
-                labels.add(label.strip())
+        y, a, b = next((m[f"y{i}"], m[f"m{i}"], m[f"d{i}"]) for i in ("", "2", "3", "4") if m[f"y{i}"])
+        if abs(int(y) - int(day[:4])) > 2:
             continue
-        if both := _LABEL_AND_NOTHING_TO_PAY.fullmatch(line):
-            labels.add(both["label"])
-        if not _SAYS_NOTHING_TO_PAY.fullmatch(line):
-            continue
-        short = previous.rstrip(" :?")
-        labels.add(short)
-        labelled = previous.endswith(":") or of_cell in ("dt", "th") or (tag == "td" and of_cell == "td")   # then its label decides
-        if not labelled and _ALONE.fullmatch(line) and not (len(short) <= 40 and _OF_SOMETHING_ELSE & set(_SAID.findall(short))):
-            alone = True
-    return {label for label in labels if 0 < len(label) <= 40}, alone
-
-
-def _says_free(said_free: tuple[set[str], bool], field: str, named: Named) -> bool:
-    """Whether one of those lines speaks of this price: its label is one for the price or for admission, or, for a price or admission, the
-    line stands alone."""
-    labels, alone = said_free
-    own = set(words(field.replace("_", " ")))
-    if alone and own <= _PRICE_WORDS:   # a bare "Free" is no word about a delivery fee or a deposit
-        return True
-    for label in labels:
-        said = set(words(label))
-        if words(label) in named.get(field, ()) or (said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
-                                                    and own - _PRICE_WORDS <= said):   # "Admission" is not the delivery fee
+        month = MONTHS.get(a) or int(a)
+        read = {_day(int(y), month, int(b)), _day(int(y), int(b), month) if m["y4"] else None} - {None}   # 5/1/2027: in January or in May
+        if read and all(abs((d - date.fromisoformat(day)).days) > 1 for d in read):
             return True
     return False
 
 
-_A_YEAR_SAID = re.compile(r"(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])")
-_SEASONS = ("spring summer autumn fall winter frühling sommer herbst printemps été automne hiver primavera verano otoño invierno "
-            "весна весной лето летом осень осенью зима зимой").split()
-_MONTH_NAMES = "|".join(sorted(map(re.escape, [*MONTHS, *_SEASONS]), key=len, reverse=True))
-_A_MONTH = rf"(?:(?<![^\W\d_])(?:{_MONTH_NAMES})(?![^\W\d_])\.?)"
-_A_DAY = r"[0-9]{1,2}(?:st|nd|rd|th|er|\.)?(?:\s?[-–—]\s?[0-9]{1,2}(?:st|nd|rd|th|\.)?)?(?![0-9:])"
-# A year that belongs to a day or a month: "8 May 2027", "May 8, 2027", "2027 May 8", "2027-05-08", "08.05.2027". Not "8 May, 2000 hrs".
-_YEAR_OF_A_DATE = re.compile(
-    rf"{_A_MONTH}(?:\s+{_A_DAY})?\s*,?\s*(?:(?:de|del|of)\s+)?((?:19|20)[0-9]{{2}})(?![0-9])(?!\s?(?:h|hrs?|hours|uhr|uur|ч)\b)"
-    rf"|(?<![0-9])((?:19|20)[0-9]{{2}})(?:\s+{_A_MONTH}|[-./][0-9]{{1,2}}[-./][0-9]{{1,2}}(?![0-9]))"
-    rf"|(?<![0-9])[0-9]{{1,2}}[-./][0-9]{{1,2}}[-./]((?:19|20)[0-9]{{2}})(?![0-9])")
-_IN_BRACKETS = re.compile(r"\([^()]*\)")   # "(updated 3 December 2025)" is not the day of the thing
+def _day(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
 
 
-def _years_of_dates(said: str) -> list[int]:
-    return [int(next(filter(None, m.groups()))) for m in _YEAR_OF_A_DATE.finditer(_IN_BRACKETS.sub(" ", said.casefold()))]
-
-
-# A time told in UTC just before or after New Year, and the day on the other side of it.
-_AT_NEW_YEAR = re.compile(r"([0-9]{4})-(12-31|01-01)T[0-9:.]+(?:Z|\+00:?00)")
-
-
-def _across_new_year(value: str, said: str) -> bool:
-    if not (m := _AT_NEW_YEAR.fullmatch(value)):
-        return False
-    of, day, year = (1, "1", int(m[1]) + 1) if m[2] == "12-31" else (12, "31", int(m[1]) - 1)
-    month = f"(?:{'|'.join(map(re.escape, (name for name, n in MONTHS.items() if n == of)))})"
-    text = said.casefold()
-    return year in _years_of_dates(said) and bool(
-        re.search(rf"(?<![0-9]){day}(?![0-9])\.?\s*{month}|{month}\s+{day}(?![0-9])|{year}-{'01-01' if day == '1' else '12-31'}", text))
-
-
-def _another_year(value: str, said: str) -> bool:
-    """Whether the page's value names days or months with their year, and none of the data's years is among them or between them."""
-    years = _years_of_dates(said)
-    told = [int(y) for y in _A_YEAR_SAID.findall(value)]
-    return bool(years and told) and not any(min(years) <= y <= max(years) for y in told)
-
-
-def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
-                     from_data: list[set[str]], own: bool) -> None:
-    """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
-    a price the page shows only struck through beside another price, and a price of 0 no label of the page's own says,
-    and, on a page about one thing, a date of another year than the one its label shows
-    (``own``). A page with no visible text raises no doubt."""
-    prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
-    dates = [n for n in _dates(how) if own and n in from_data[0] and isinstance(recs[0].get(n), str)]
-    if not dates and not any(n in had for had in from_data for n in prices):
-        return
-    text, lines, struck = _read_the_page(doc)
-    if not text and not struck:
-        return
-    if dates and any(_another_year(recs[0][n], year) for year in {f"May {y}" for y in _years_of_dates(text)} for n in dates):
-        [rec] = recs   # the page names another year somewhere: does the label of the field say it
-        for n, said in beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)})).items():
-            if _another_year(rec[n], said) and not _across_new_year(rec[n], said):
-                del rec[n]
-    told = {a for rec, had in zip(recs, from_data, strict=True) for n in prices if n in had and n in rec
-            for v in (rec[n] if isinstance(rec[n], list) else [rec[n]]) for a in _price_amount(v)}
-    called = _name_fields(fields)
-    names = [next((" ".join(unescape(rec[n]).casefold().split()) for n in called if isinstance(rec.get(n), str)), "") for rec in recs]
-    gone = _struck_for(struck, told, text, names)
-    named = _named(how)
-    free: dict[str, bool] = {}
-    said_free: tuple[set[str], bool] | None = None
-    def doubt(i: int, field: str, value) -> bool:
-        nonlocal said_free
-        amount = _price_amount(value)
-        if amount & gone[i]:
-            return True
-        if amount != {0}:
-            return False
-        if field not in free:
-            said_free = said_free or _nothing_to_pay(lines)
-            free[field] = _says_free(said_free, field, named)
-        return not free[field]
-
-    for i, (rec, had) in enumerate(zip(recs, from_data, strict=True)):
-        for n in [n for n in prices if n in had and n in rec]:
-            values = rec[n] if isinstance(rec[n], list) else [rec[n]]
-            if all(doubt(i, n, v) for v in values):
-                del rec[n]
+def _doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], rec: dict) -> list[str]:
+    """The fields of a page's own thing whose value from the data the page surely speaks against. Nothing is put in their place."""
+    told = {n: v for n, v in rec.items() if isinstance(v, str) and len(v) <= 64}
+    prices = {n: _readings(found[0]) for n, segs in fields.items() if n in told and _PRICE_PATH.fullmatch(" ".join(segs))
+              and len(found := _AMOUNT.findall(told[n])) == 1}
+    days = {n: m[0] for n in _dates(how) if n in told and (m := re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])", told[n]))
+            and _day(*map(int, m[0].split("-")))}
+    if not (prices or days) or (page := _own_lines(doc)) is None:
+        return []
+    return [n for n, price in prices.items() if (_is_a_placeholder(*page) if price == {0} else _is_the_old_price(price, *page))] + [
+        n for n, day in days.items() if _is_of_another_year(day, n, _named(how), *page)]
 
 
 def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict]:
@@ -1228,23 +1014,26 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
             for rec, _ in told:
                 rec.update({n: page for n in addresses if n not in rec})
     recs = [rec for rec, _, _ in out]
-    from_data = [set(rec) for rec in recs]   # what the page's text fills below is not doubted
-    own = False   # one record, and the page's own: only then does a label on the page speak of it
+    doubted_fields: list[str] = []
     if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         own = _is_the_pages(rec, called, addresses, heading, base)
+        if own:
+            doubted_fields = _doubted(doc, how, fields, rec)
         if labelled and own:
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
-            _without_doubted(doc, how, fields, money, recs, from_data, own)
+            for n in doubted_fields:
+                rec.pop(n, None)
             return recs
     if recs and called and how.get("recipes") != "on":
         _filled_from_rows(doc, base, how, fields, recs, people)
-    _without_doubted(doc, how, fields, money, recs, from_data, own)
+    for n in doubted_fields:   # last, so that nothing above fills them
+        recs[0].pop(n, None)
     return recs
 
 
