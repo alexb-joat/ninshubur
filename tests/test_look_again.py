@@ -16,7 +16,7 @@ from ninshubur import orders
 from ninshubur.config import load_config
 from ninshubur.db import connect
 from ninshubur.explorer import store
-from ninshubur.explorer.cycle import order_batch, run_cycle
+from ninshubur.explorer.cycle import run_cycle
 from ninshubur.explorer.handoff import Inbox, Writer, check_line
 from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.sandbox import SandboxError

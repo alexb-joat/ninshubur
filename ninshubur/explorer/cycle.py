@@ -405,7 +405,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     mark = spec.mark if spec is not None else None
     if again:
         fr.forget_read_as(url)
-    out = await gate.fetch(url, record=False, unless_changed=again and mark is not None and row.get("read_as") == mark)
+    same = again and mark is not None and row.get("read_as") == mark  # asked with the last read's validators: 304 is an answer
+    out = await gate.fetch(url, record=False, **({"unless_changed": True} if same else {}))
     at.status, at.bytes = out.status, out.bytes
     if out.code == "stopped":
         return f"the STOP file exists ({gate.stop_path})"
