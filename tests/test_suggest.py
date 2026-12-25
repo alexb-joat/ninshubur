@@ -1246,6 +1246,9 @@ def test_a_target_company_is_not_found_inside_another_word():
     assert p.company_by_name("Research Council") is None and p.company_by_name("Archway") is None
     assert p.company_by_name("Arc") and p.company_by_name("ARC Inc") and p.company_by_name("Quill Labs Europe")
     assert p.company_by_name("Quill") and p.company_by_name("Aquill Labs") is None
+    assert p.company_by_name("Arc.io") and p.company_by_name("The Arc") and p.company_by_name("Google Arc")
+    p = Profile(name="p", target_companies=[{"name": "サンプル"}, {"name": "Acme.io"}])  # no spaces between words there
+    assert p.company_by_name("株式会社サンプル") and p.company_by_name("Acme") and p.company_by_name("") is None
 
 
 def test_a_conference_is_not_held_on_the_morning_of_its_last_day(home):

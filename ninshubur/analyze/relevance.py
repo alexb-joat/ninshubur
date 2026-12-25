@@ -82,6 +82,11 @@ def _term_re(term: str, joined: str = _NO_SPACES) -> re.Pattern:
     return re.compile(before + re.escape(term) + after)
 
 
+def holds_term(text: str, term: str) -> bool:
+    """Whether ``text`` holds ``term`` as whole words, in upper or lower case."""
+    return _term_re(term).search(_fold(text)) is not None
+
+
 def _short(word: str, alone: bool) -> bool:
     """Whether a word of a title is an abbreviation, which other words hold by chance: at most three letters, not written as
     a word ("Dev", "Rep"). In small letters nobody can tell, so there only a title that is nothing else counts as one."""

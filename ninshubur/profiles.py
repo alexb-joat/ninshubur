@@ -95,14 +95,13 @@ class Profile:
         return None
 
     def company_by_name(self, name: str | None) -> dict | None:
-        """The target company of this name, or whose name it begins with (or the other way round), in whole words:
-        "Acme" is "Acme Europe", and "Arc" is not "Research Council"."""
-        from .companies import normalise_name  # lazy: companies reads profiles
-        n = normalise_name(name or "").split()
+        """The target company of this name, or whose name holds it (or the other way round) as whole words:
+        "Acme" is "Acme Europe" and "Acme.io", and "Arc" is not "Research Council"."""
+        from .analyze.relevance import holds_term  # lazy: relevance reads profiles
+        n = (name or "").strip()
         for c in self.target_companies:
-            cn = normalise_name(str(c.get("name") or "")).split()
-            short = min(len(n), len(cn))
-            if short and n[:short] == cn[:short]:
+            cn = str(c.get("name") or "").strip()
+            if n and cn and (holds_term(n, cn) or holds_term(cn, n)):
                 return c
         return None
 
@@ -266,7 +265,7 @@ def _qualify(name: str, q: Any) -> Qualify | None:
 
 
 def _mapping(v: Any, what: str, name: str) -> dict:
-    if v is not None and not isinstance(v, dict):
+    if v and not isinstance(v, dict):  # an empty value of any shape is empty, as it always was
         raise ProfileError(f"profile {name}: {what} must be a mapping, such as {what}: {{key: value}}")
     return v or {}
 
@@ -282,7 +281,7 @@ def _numbers(v: Any, what: str, name: str) -> dict[str, float]:
 
 
 def _entries(v: Any, what: str, key: str, name: str) -> list[dict]:
-    if v is not None and not (isinstance(v, list) and all(isinstance(e, dict) for e in v)):
+    if v and not (isinstance(v, list) and all(isinstance(e, dict) for e in v)):
         raise ProfileError(f"profile {name}: {what} must be a list of {{{key}: ...}} entries")
     return [dict(e) for e in v or []]
 
