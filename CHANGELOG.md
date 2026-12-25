@@ -266,7 +266,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Renaming a field on the Orders tab no longer deletes another field's "Read from" or label while the typed name passes through that field's name, and two fields of one name cannot be saved.
 - `ninshubur order edit` refuses a value whose text after a `#` would be dropped as a comment, and says to quote it; it stored `Grants` for `title=Grants # 2027 round`.
 - `ninshubur recipe undo` of a change that a later one of the same recipe has replaced names that later change to undo first, instead of blaming an edit by hand.
-- `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used.
+- `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used. The refusal names the command that brings it back once that one is retired.
 - The Google careers example in `config.example.yaml` loads when uncommented and filled in; it lacked `review_every_days`, so every command refused to run.
 - `ninshubur explore reach` while everything is stopped counts no request and says once that fetching is stopped; it reported requests that never went out.
 

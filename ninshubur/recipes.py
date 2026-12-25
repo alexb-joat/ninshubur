@@ -654,7 +654,7 @@ def undo(change: int | None = None, *, home=None, now: float, write: bool = True
                 back = None  # it did not load before either, so it takes no other recipe's place
             for other in _same_slot(home, back) if back else ():
                 out.refusals.append(f"{other} already reads {back.order} on {back.site}, shape {back.shape}; retire it first, "
-                                    "then undo")
+                                    f"then `ninshubur recipe undo {target['id']}`")
             if out.refusals:
                 return out
             out.after = target.get("before") or ""

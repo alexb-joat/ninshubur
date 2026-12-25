@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from ninshubur import orders
+from ninshubur import orders, recipes
 from ninshubur.__main__ import main
 from ninshubur.db import connect
 from tests.test_order_results import ORDER, put
@@ -141,3 +141,17 @@ def test_undo_does_not_put_back_a_second_recipe_for_one_order_site_and_shape(set
     code, out, _ = run("undo", "2", *yes)
     assert code == 2 and "harlow-second already reads" in out
     assert files(home) == before
+
+
+def test_following_the_advice_after_that_refusal_brings_the_first_recipe_back(setup, run, tmp_path):  # noqa: F811
+    home, f = setup
+    assert run("import", str(f), *PAGE, "--yes")[0] == 0
+    assert run("retire", "harlow-open-calls", "--yes")[0] == 0
+    g = tmp_path / "second.yaml"
+    g.write_text(f.read_text().replace("harlow-open-calls", "harlow-second"))
+    assert run("import", str(g), *PAGE, "--yes")[0] == 0
+    code, out, _ = run("undo", "2", "--yes")
+    assert code == 2 and "`ninshubur recipe undo 2`" in out
+    assert run("retire", "harlow-second", "--yes")[0] == 0  # what the line says, then the command it names
+    assert run("undo", "2", "--yes")[0] == 0
+    assert recipes.current(home, "grant-calls", "harlow.example", "/").id == "harlow-open-calls"
