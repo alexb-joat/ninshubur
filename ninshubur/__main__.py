@@ -40,7 +40,7 @@ from .export import export as export_files
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
 from .fetch import Fetcher, RobotsCache, reviewed_prefix
-from .home import data_home, default_home, ensure_home
+from .home import data_home, default_home, ensure_home, private_files
 from .ingest import Ingestor
 from .labelsheet import LabelSheetError
 from .labelsheet import meta_path as label_meta_path
@@ -2047,7 +2047,7 @@ def _is_damage(e: sqlite3.Error) -> bool:
 
 def main(argv: list[str] | None = None, *, dotenv: bool = True) -> int:
     """``dotenv=False``: leave the current folder's ``.env`` alone (the demo runs its commands in a folder of its own)."""
-    with guarded_output():
+    with private_files(), guarded_output():
         return _main(argv, dotenv)
 
 

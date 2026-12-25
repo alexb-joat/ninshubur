@@ -210,6 +210,8 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
     if not existed:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
         os.close(fd)
+    else:
+        _private(path)  # before SQLite opens it: -wal and -shm are made with this file's mode
     conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
