@@ -128,7 +128,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
           settings: str = "", untested: frozenset[str] = frozenset(),
           policy_refused: bool = False, config_refused: bool = False, profiles_missing: bool = False) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
-    ``unusable``, ``settings``, ``untested``, ``profiles_missing`` and the two ``_refused`` come from the config and policy files, so ``read`` passes them in."""
+    ``unusable``, ``settings``, ``untested``, ``profiles_missing`` and the two ``_refused`` come from the config and policy files, so ``read``
+    passes them in."""
     home = Path(home)
     rows: list[Reason] = []
     stop = _stop_rule(home, now)
