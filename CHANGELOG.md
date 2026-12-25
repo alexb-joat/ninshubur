@@ -252,6 +252,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur score --losses` and the Performance tab no longer say that URLs "return when the site reopens" for a site whose probes were refused, for one by its robots.txt. That site never reopens, so its URLs now count in the cost.
 - `ninshubur evaluate -o qwen-2.5` writes `qwen-2.5.md` and `qwen-2.5.json`. It wrote `qwen-2.md`, so the report for `qwen-2.6` replaced it.
 - `ninshubur evaluate` refuses two raters with one name, and a rater called `row`, `subject` or `truth`. Two were shown as one column, so one rater's misses were lost, and `truth` replaced your own labels in the report.
+- In `ninshubur evaluate`, the cost per company is left empty, with the count, when only some answered rows have token counts; the cost of 2 rows was divided by every answer. The `--json` report is valid JSON again: a number that cannot be computed is `null`, not `NaN`.
 
 ## 0.3.2 - 2026-12-19
 
