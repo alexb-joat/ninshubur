@@ -679,6 +679,7 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
     for r in [*rows_, *gone]:
         r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}
         r["source"], r["stage"] = clean(r["source"], 80), clean(r["stage"], 40)
+        r.pop("read_on", None)   # addresses as crawled, for the files and the check sheet: the page does not show them
     out = {**table, "rows": rows_, "total": total}
     if words:
         out["left_out_by_words"] = {**words, "rows": gone, "total": len(words["rows"])}

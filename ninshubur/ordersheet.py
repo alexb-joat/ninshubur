@@ -49,7 +49,7 @@ def rows_of(conn: sqlite3.Connection, order, now: float) -> list[dict]:
     out = []
     for r in order_table(conn, order, now)["rows"]:
         a = pages.get(r["id"], {})
-        other = a.get("read_on") if isinstance(a.get("read_on"), dict) else {}
+        other = r.get("read_on", {})
         out.append({**r, "look": " | ".join([str(a.get("page") or ""), *(f"{n}: {p}" for n, p in other.items() if n in order.fields)])})
     return out
 
