@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-from ninshubur import ordercli, orders, ordersites
+from ninshubur import ordercli, orders, ordersites, stopcodes
 from ninshubur.__main__ import main
 from ninshubur.db import connect
 from ninshubur.explorer import frontier, store, tripwire
@@ -156,7 +156,7 @@ def test_records_on_their_way_to_the_table_are_not_called_missing(home, show):
     out = home / "explorer" / "out"
     out.mkdir(parents=True)
     (out / "2026-10-12.jsonl").write_text(json.dumps({"v": 2, "id": "a", "order": "kilns", "site": "shop.example", "page": urls[0], "found_at": NOW}) + "\n")
-    assert "1 record was handed over and is not in the table yet" in show()
+    assert "1 record was handed over, the last on 2026-10-12, and is not in the table" in show()
 
 
 def test_flagged_rows_are_named(home, show):
@@ -219,3 +219,120 @@ def test_show_writes_nothing_and_an_unknown_order_is_refused(home, show, capsys)
     (home / "explorer" / store.DB_NAME).write_bytes(b"not a database" * 100)
     text = show()
     assert "could not be read" in text and "not queued" not in text
+
+
+# -- what the review found ---------------------------------------------------------------------------------------------------
+def write_order(home, name: str = "kilns", state: str = "running") -> None:
+    text = ORDER.replace("id: kilns", f"id: {name}").replace("state: running", f"state: {state}")
+    (home / "orders" / f"{name}.yaml").write_text(text)
+
+
+def test_a_listing_that_gave_rows_is_no_page_without_a_record(home, show):
+    log(home, [refused(u) for u in pages(home, "shop.example", 6)])
+    conn = connect(home)
+    put_row(conn, "kilns", {"name": "Ember", "price": 1.0}, site="shop.example")
+    conn.close()
+    assert "shop.example: 6 pages read, 1 row; 6 records had no usable price" in show()
+    s = site_of(show("--json"), "shop.example")
+    assert (s["pages_without_record"], s["records_refused"]) == (0, 6)
+
+
+@pytest.mark.parametrize("status, said", [("fetched", "was read for the order ovens"), ("queued", "is queued for the order ovens")])
+def test_a_page_another_order_has_is_its_own_case(home, show, status, said):
+    pages(home, "kiln.example", 1, status=status)
+    conn = store.connect(home)
+    with conn:
+        conn.execute("UPDATE explorer_frontier SET url='https://kiln.example/', order_id='ovens'")
+    conn.close()
+    text, s = show(), site_of(show("--json"), "kiln.example")
+    line = next(x for x in text.splitlines() if "kiln.example:" in x)
+    assert said in line and "a page counts for one order only" in line and "not queued" not in line
+    assert (s["verdict"], s["next"]) == ("taken", "")
+
+
+@pytest.mark.parametrize("reason, back", [("probe_no_answer: 3 probes (last: http_403)", False),
+                                          ("probe_no_answer: 3 probes (last: ConnectTimeout)", True)])
+def test_a_stopped_site_comes_back_by_itself_only_when_the_explorer_does_that(home, show, reason, back):
+    pages(home, "shop.example", 6, stopped=reason)
+    conn = store.connect(home)
+    with conn:
+        conn.execute("UPDATE explorer_sites SET status_at=?", (NOW,))
+    conn.close()
+    text = show()
+    assert ("tries it again by itself" in text, "leave the site out" in text) == (back, not back)
+    conn = store.connect(home)
+    with conn:
+        conn.execute("UPDATE explorer_sites SET resumes=99")
+    conn.close()
+    assert "tries it again by itself" not in show() or stopcodes.TABLE["probe_no_answer"].cap is None
+
+
+def test_the_edit_covers_every_missing_field(home, show):
+    log(home, [refused(u, "no usable name or price, which the order requires") for u in pages(home, "shop.example", 6)])
+    edit = next(shlex.split(c) for c in re.findall(r"`(ninshubur order edit [^`]+)`", show()))
+    assert main(edit[1:]) == 0 and orders.load(home, "kilns").required == []
+
+
+def test_a_busy_site_does_not_look_untouched(home, show):
+    pages(home, "shop.example", 6, status="queued")
+    conn = store.connect(home)
+    fr = frontier.Frontier(conn, ordercli._policy(home), home, now=lambda: NOW)
+    urls = [r[0] for r in conn.execute("SELECT url FROM explorer_frontier").fetchall()]
+    for u in urls:
+        fr.record(u, status=503, outcome="http_503")
+    assert "shop.example: 6 pages queued, none read yet; the site was busy (HTTP 503) for 6 of them, which are asked again on a later day" in show()
+    assert site_of(show("--json"), "shop.example")["pages_busy"] == 6
+    conn.close()
+
+
+def test_a_site_too_busy_to_the_end_is_not_called_one_to_drop(home, show):
+    pages(home, "shop.example", 5, status="queued")
+    conn, t = store.connect(home), [NOW]
+    fr = frontier.Frontier(conn, ordercli._policy(home), home, now=lambda: t[0])
+    for _ in range(fr.limits.probe_tries):
+        for (u,) in conn.execute("SELECT url FROM explorer_frontier").fetchall():
+            fr.record(u, status=429, outcome="http_429")
+        t[0] += 2 * 86400
+    assert {tuple(r) for r in conn.execute("SELECT status, outcome FROM explorer_frontier")} == {("failed", "http_429")}
+    conn.close()
+    text = show()
+    assert "5 pages could not be read (HTTP 429)" in text and "leave the site out" not in text
+
+
+def test_next_steps_fit_the_orders_state(home, show, capsys):
+    log(home, [refused(u) for u in pages(home, "shop.example", 6)])
+
+    def said(state: str) -> str:
+        write_order(home, state=state)
+        capsys.readouterr()
+        assert main(["order", "show", "kilns"]) == 0
+        return capsys.readouterr().out
+    assert "Next" not in said("stopped")
+    for state, words in (("paused", "queues it and starts the order again"), ("done", "queues it and starts the order again"),
+                         ("draft", "queues it and starts the order,")):
+        assert f"`ninshubur order apply kilns --yes` {words}" in said(state)
+
+
+def test_a_site_the_order_does_not_name_says_so(home, show):
+    log(home, [refused(u) for u in pages(home, "clay.example", 6)])
+    text = show()
+    assert "clay.example (not named by the order): 6 pages read" in text and "order try" not in text
+    assert site_of(show("--json"), "clay.example")["named"] is False
+
+
+def test_records_handed_over_long_ago_do_not_hide_the_reasons(home, show):
+    urls = pages(home, "shop.example", 6)
+    log(home, [refused(u) for u in urls])
+    out = home / "explorer" / "out"
+    out.mkdir(parents=True)
+    (out / "2026-09-29.jsonl").write_text(json.dumps({"v": 2, "id": "a", "order": "kilns", "site": "shop.example", "page": urls[0],
+                                                      "found_at": NOW - 13 * 86400}) + "\n")
+    text = show()
+    assert "1 record was handed over, the last on 2026-09-29, and is not in the table; 6 records had no usable price" in text and "yet" not in text
+
+
+def test_a_page_dropped_from_the_queue_is_not_offered_again(home, show):
+    pages(home, "shop.example", 2, status="dropped")
+    text = show()
+    assert "shop.example: 0 pages read, 0 rows; 2 pages were dropped from the queue" in text
+    assert site_of(show("--json"), "shop.example")["next"] == ""

@@ -14,12 +14,14 @@ import re
 import shlex
 import sqlite3
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 from . import forecast, orderfill, orders, stopcodes
 from .db import connect_readonly
-from .explorer import store
+from .explorer import store, traps
+from .explorer.frontier import to_https
 from .orders import Order
 from .webstate import _said, clean, clean_addr
 
@@ -39,22 +41,48 @@ def _n(n: int, word: str) -> str:
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def _frontier(home: Path, order_id: str) -> tuple[list[tuple], dict[str, tuple], bool]:
-    """(the order's pages: url, site, status, outcome, when read), site -> (status, its reason), and whether the database could be read. One
-    that is not there yet is an empty one."""
+def _start_urls(order: Order) -> dict[str, list[str]]:
+    """Site -> the addresses ``order apply`` would offer the explorer's queue for it, in the queue's own form."""
+    out: dict[str, list[str]] = {}
+    for s in order.where["sites"]:
+        for site in forecast.sites_of(SimpleNamespace(where={"sites": [s]})):
+            out.setdefault(site, []).append(traps.canonical(to_https(s if "://" in s else f"https://{s}/")))
+    return out
+
+
+def _frontier(home: Path, order: Order) -> tuple[list[tuple], dict[str, dict], dict[str, tuple], bool]:
+    """(the order's pages: url, site, status, outcome, when read), site -> its row, the start pages the queue holds for something else
+    (url -> status and that order), and whether the database could be read. One that is not there yet is an empty one."""
     path = home / "explorer" / store.DB_NAME
     if not path.exists():
-        return [], {}, True
+        return [], {}, {}, True
     try:
         with contextlib.closing(connect_readonly(path=path)) as conn:
             pages = [tuple(r) for r in conn.execute(
-                "SELECT url, site, status, outcome, fetched_at FROM explorer_frontier WHERE order_id=? ORDER BY fetched_at DESC, url", (order_id,))]
-            sites = {r[0]: (r[1], r[2]) for r in conn.execute(
-                "SELECT site, status, status_reason FROM explorer_sites WHERE site IN (SELECT site FROM explorer_frontier WHERE order_id=?)",
-                (order_id,))}
+                "SELECT url, site, status, outcome, fetched_at FROM explorer_frontier WHERE order_id=? ORDER BY fetched_at DESC, url", (order.id,))]
+            starts = _start_urls(order)
+            sites = {}
+            for site in {*starts, *(p[1] for p in pages)}:
+                for r in conn.execute("SELECT * FROM explorer_sites WHERE site=?", (site,)):
+                    sites[site] = dict(r)
+            taken = {}
+            for url in {u for urls in starts.values() for u in urls}:
+                for r in conn.execute("SELECT status, order_id FROM explorer_frontier WHERE url=? AND order_id IS NOT ?", (url, order.id)):
+                    taken[url] = tuple(r)
     except (OSError, sqlite3.Error):
-        return [], {}, False
-    return pages, sites, True
+        return [], {}, {}, False
+    return pages, sites, taken, True
+
+
+def _comes_back(site: dict) -> bool:
+    """Whether the explorer reopens a stopped site by itself: the same questions as ``stopcodes.resume_sites`` asks."""
+    reason = site.get("status_reason") or ""
+    row = stopcodes.classify(reason)
+    if row.cls != stopcodes.ENVIRONMENT or not row.backoff_s or site.get("status_at") is None:
+        return False
+    if row.code == "probe_no_answer" and stopcodes.cause_of(reason) not in stopcodes.ENV_CAUSES:
+        return False
+    return row.cap is None or int(site.get("resumes") or 0) < row.cap
 
 
 def _stored(home: Path, order: Order) -> dict[str, dict[str, int]] | None:
@@ -116,8 +144,8 @@ def _reasons(order: Order, read: list[tuple], failed: list[tuple], events: dict[
     return sorted(out, key=lambda r: (-r["pages"], -r.get("records", 0), r["why"]))
 
 
-def _edit(order: Order, assign: str) -> str:
-    return f"`ninshubur order edit {order.id} {shlex.quote(assign)}{' --yes' if order.state == 'running' else ''}`"
+def _edit(order: Order, *assign: str) -> str:
+    return f"`ninshubur order edit {order.id} {' '.join(map(shlex.quote, assign))}{' --yes' if order.state == 'running' else ''}`"
 
 
 def _try(order: Order, url: str) -> str:
@@ -137,32 +165,70 @@ def _drop(order: Order, site: str) -> str:
 
 
 def _next(order: Order, site: str, r: dict, pages: list[str]) -> str:
-    if r["code"] == "not_read":     # a 4xx to every page is the site's answer; a timeout or a 5xx may pass
-        return "" if pages or "(HTTP 4" not in r["why"] else _drop(order, site)
+    if r["code"] == "not_read":     # a 4xx to every page is the site's answer; a timeout, a 5xx or a 429 ("later") may pass
+        return "" if pages or "(HTTP 4" not in r["why"] or "(HTTP 429" in r["why"] else _drop(order, site)
     # a page whose address can be printed is as good an example as the newest one
     url = next((u for u in [r["_url"], *pages] if "URL`" not in _try(order, u)), r["_url"])
     look = f"see what the order reads there: {_try(order, url)}"
     if fields := r.get("_fields"):
-        return f"{look}, or do without the value on pages read from then on: {_edit(order, f'fields.{fields[0]}.required=false')}"
+        edit = _edit(order, *(f"fields.{f}.required=false" for f in fields))     # a record that lacks two is refused until both are optional
+        return f"{look}, or do without {'the value' if len(fields) == 1 else 'these values'} on pages read from then on: {edit}"
     return look
 
 
-def _site(order: Order, site: str, rows: list[tuple], state: tuple | None, events: dict, stored: dict | None, handed: int) -> dict:
+def _taken(starts: list[str], taken: dict[str, tuple]) -> str:
+    """What to say of a site none of whose start pages this order can get, as each is in the queue for something else; "" otherwise. The
+    queue holds a page once, for the order that came first, and offering it again changes nothing."""
+    if not starts or not all(u in taken for u in starts):
+        return ""
+    status, other = taken[starts[0]]
+    how = {"fetched": "was read", "queued": "is queued"}.get(status, "is known to the explorer")
+    return f"its start page {how} for {f'the order {clean(other, 60)}' if other else 'no order'}, and a page counts for one order only"
+
+
+def _handed(lines: list[dict]) -> dict[str, tuple[int, float]]:
+    """Site -> how many different records were handed over from it, and when the last one was."""
+    ids: dict[str, set[str]] = defaultdict(set)
+    last: dict[str, float] = defaultdict(float)
+    for r in lines:
+        site, at = r.get("site"), r.get("found_at")
+        if isinstance(site, str) and r.get("id") and type(at) in (int, float) and 0 <= at < orderfill.MAX_AT:
+            ids[site].add(str(r["id"]))
+            last[site] = max(last[site], at)
+    return {s: (len(ids[s]), last[s]) for s in ids}
+
+
+def _site(order: Order, site: str, rows: list[tuple], state: dict, events: dict, stored: dict | None, handed: tuple[int, float],
+          taken: str) -> dict:
     read = [r for r in rows if r[4] is not None and r[2] == "fetched"]
     failed = [r for r in rows if r[4] is not None and r[2] == "failed"]
-    queued = sum(r[2] == "queued" for r in rows)
+    queued = [r for r in rows if r[2] == "queued"]
+    busy = Counter(said for r in queued for said, waits in [_said(r[3])] if waits)
     have = None if stored is None else stored.get(site, {"rows": 0, "by_words": 0, "flagged": 0})
     reasons = _reasons(order, read, failed, events)
-    without = {r[0] for r in read if _said(r[3])[0] != "ok"} | {
-        r[0] for r in read if (e := events.get(r[0][:300])) and e["refused"] and not e["at"] < r[4] - 1}
-    out = {"site": clean_addr(site), "pages_read": len(read), "pages_failed": len(failed), "pages_queued": queued,
-           "rows": have and have["rows"], "pages_without_record": len(without), "verdict": "no_rows",
+    without = {r[0] for r in read if _said(r[3])[0] != "ok"}
+    if have is not None and not any(have.values()) and not handed[0]:
+        # the log says what a page had refused, not what it gave: only where the site gave nothing at all is a refused page one without a record
+        without |= {r[0] for r in read if (e := events.get(r[0][:300])) and e["refused"] and not e["at"] < r[4] - 1}
+    named = site in _start_urls(order)
+    ours = named or bool(order.where["search"])     # a search finds sites the order doesn't name
+    out = {"site": clean_addr(site), "named": named, "pages_read": len(read), "pages_failed": len(failed), "pages_queued": len(queued),
+           "pages_busy": sum(busy.values()), "rows": have and have["rows"], "pages_without_record": len(without),
+           "records_refused": sum(r.get("records", 0) for r in reasons), "verdict": "no_rows",
            "reasons": [{k: v for k, v in r.items() if k[0] != "_"} for r in reasons], "next": ""}
-    if state and state[0] != "open":
-        row = stopcodes.TABLE.get(stopcodes.code_of(state[1]))
-        out["stopped"] = clean(row.why.rstrip(".") if row else state[1] or state[0], 200)
-        again = row is not None and row.cls == stopcodes.ENVIRONMENT
-        out["next"] = "the explorer tries it again by itself" if again else _drop(order, site)
+    if not ours:
+        out["label"] = "not named by the order"
+    if busy:
+        code, n = busy.most_common(1)[0][0], sum(busy.values())
+        out["busy"] = (f"the site was busy ({_failed(code)}) for {n} of them, which {'is' if n == 1 else 'are'} asked again on a later day"
+                       + ("" if order.state == "running" else " once the order runs"))
+    # a stopped order waits for a person: nothing named here would start it, and `order try` refuses it
+    acts = ours and order.state != "stopped"
+    if state.get("status", "open") != "open":
+        row = stopcodes.TABLE.get(stopcodes.code_of(state.get("status_reason")))
+        out["stopped"] = clean(row.why.rstrip(".") if row else state.get("status_reason") or state["status"], 200)
+        if acts:
+            out["next"] = "the explorer tries it again by itself" if rows and _comes_back(state) else _drop(order, site)
     if have is None:
         return {**out, "verdict": "unknown"}
     if have["rows"]:
@@ -173,20 +239,26 @@ def _site(order: Order, site: str, rows: list[tuple], state: tuple | None, event
     if have["flagged"]:
         return {**out, "verdict": "flagged", "said": f"{_n(have['flagged'], 'record')} {'is' if have['flagged'] == 1 else 'are'} held back "
                                                      f"because a detector flagged {'it' if have['flagged'] == 1 else 'them'}"}
-    if handed:
-        return {**out, "verdict": "on_the_way", "said": f"{_n(handed, 'record')} {'was' if handed == 1 else 'were'} handed over and "
-                                                        f"{'is' if handed == 1 else 'are'} not in the table yet"}
+    if n := handed[0]:      # with the day and no "yet": a line stays 14 days, also when its record was not taken in
+        day = datetime.fromtimestamp(handed[1]).astimezone().strftime("%Y-%m-%d")
+        return {**out, "verdict": "handed_over", "said": f"{_n(n, 'record')} {'was' if n == 1 else 'were'} handed over, the last on {day}, "
+                                                         f"and {'is' if n == 1 else 'are'} not in the table"}
     if "stopped" in out:
         return {**out, "verdict": "stopped"}
     if not read and not failed:
         if queued:
-            again = f"`ninshubur order resume {order.id}`, as the order is {order.state}" if order.state in ("paused", "done") else ""
-            return {**out, "verdict": "waiting", "next": again}
-        again = "" if order.state == "stopped" else f"`ninshubur order apply {order.id} --yes` queues it, or says why it can't"
-        return {**out, "verdict": "not_queued", "next": again}
+            again = f"`ninshubur order resume {order.id}`, as the order is {order.state}" if ours and order.state in ("paused", "done") else ""
+            return {**out, "verdict": "busy" if busy else "waiting", "next": again}
+        if rows:    # apply offers a page the queue has known once, and is told so
+            return {**out, "verdict": "dropped", "said": f"{_n(len(rows), 'page')} {'was' if len(rows) == 1 else 'were'} dropped from the queue"}
+        if taken:
+            return {**out, "verdict": "taken", "said": taken}
+        starts = {"paused": " and starts the order again", "done": " and starts the order again", "draft": " and starts the order"}
+        again = f"`ninshubur order apply {order.id} --yes` queues it{starts.get(order.state, '')}, or says why it can't"
+        return {**out, "verdict": "not_queued", "next": again if acts else ""}
     if len(read) + len(failed) < MIN_PAGES:
         return {**out, "verdict": "too_early"}
-    if reasons:
+    if reasons and acts:
         out["next"] = _next(order, site, reasons[0], [r[0] for r in read])
     return out
 
@@ -194,38 +266,44 @@ def _site(order: Order, site: str, rows: list[tuple], state: tuple | None, event
 def sites(home: Path, order: Order) -> dict:
     """``{"sites", "log", "queue_read"}``: one entry per site the order names or has pages on; ``log`` is how much of the explorer's log the
     reasons come from (``orderfill.read_events``)."""
-    pages, states, could = _frontier(home, order.id)
+    pages, states, taken, could = _frontier(home, order)
     if not could:
         return {"sites": [], "log": "", "queue_read": False}
     events, log = orderfill.read_events(home, order.id)
-    stored = _stored(home, order)
-    handed: Counter[str] = Counter()
-    for site in {str(r["id"]): r["site"] for r in orders.record_lines(home, order.id) if r.get("id") and isinstance(r.get("site"), str)}.values():
-        handed[site] += 1
-    by: dict[str, list[tuple]] = {s: [] for s in forecast.sites_of(order)}
+    stored, handed, starts = _stored(home, order), _handed(orders.record_lines(home, order.id)), _start_urls(order)
+    by: dict[str, list[tuple]] = {s: [] for s in starts}
     for p in pages:
         by.setdefault(p[1], []).append(p)
-    return {"sites": [_site(order, s, rows, states.get(s), events, stored, handed[s]) for s, rows in by.items()], "log": log, "queue_read": True}
+    return {"sites": [_site(order, s, rows, states.get(s, {}), events, stored, handed.get(s, (0, 0.0)), _taken(starts.get(s, []), taken))
+                      for s, rows in by.items()], "log": log, "queue_read": True}
 
 
 def _line(s: dict) -> str:
     rows = "its rows could not be counted" if s["rows"] is None else _n(s["rows"], "row")
-    head, stop = f"  {s['site']}: ", f"; the explorer stopped this site: {s['stopped']}" if "stopped" in s else ""
-    if s["verdict"] == "waiting":
-        return f"{head}{_n(s['pages_queued'], 'page')} queued, none read yet"
+    label = f" ({s['label']})" if "label" in s else ""
+    head, stop = f"  {s['site']}{label}: ", f"; the explorer stopped this site: {s['stopped']}" if "stopped" in s else ""
+    busy = f"; {s['busy']}" if "busy" in s else ""
+    if s["verdict"] in ("waiting", "busy"):
+        return f"{head}{_n(s['pages_queued'], 'page')} queued, none read yet{busy}"
+    if s["verdict"] == "taken":
+        return f"{head}{s['said']}"
     if s["verdict"] == "not_queued":
         return f"{head}not queued, so no page of it has been read"
     if s["verdict"] == "too_early":
         n, failed = s["pages_read"], s["pages_failed"]
-        return f"{head}{_n(n, 'page')} read so far" + (f" and {failed} that could not be" if failed else "") + ", too early to say"
+        return f"{head}{_n(n, 'page')} read so far" + (f" and {failed} that could not be" if failed else "") + ", too early to say" \
+            + (f"; {s['pages_queued']} queued, {s['busy']}" if busy else "")
     facts = f"{head}{_n(s['pages_read'], 'page')} read, {rows}"
     if n := s["pages_without_record"]:
         facts += f", {_n(n, 'page')} with no record"
-    if "said" in s:
-        return f"{facts}; {s['said']}{stop}"
-    if s["reasons"]:
-        return f"{facts}; {s['reasons'][0]['why']}{stop}"
-    return facts + stop + ("; nothing in the explorer's log says why" if s["verdict"] == "no_rows" else "")
+    said = [s["said"]] if "said" in s else []
+    if s["reasons"] and s["verdict"] not in ("left_out_by_words", "flagged"):
+        said.append(s["reasons"][0]["why"])
+    elif s["verdict"] == "no_rows":
+        said.append("nothing in the explorer's log says why")
+    if busy:
+        said.append(f"{s['pages_queued']} queued, {s['busy']}")
+    return "; ".join([facts, *said]) + stop
 
 
 def lines(got: dict) -> list[str]:

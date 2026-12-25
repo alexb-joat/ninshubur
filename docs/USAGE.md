@@ -1125,9 +1125,11 @@ shop.example: 14 pages read, 0 rows, 12 pages with no record; 12 records had no 
 kiln.example: 2 pages read so far, too early to say
 ```
 
-A site without rows is judged from its fifth page on. The line also tells you when a site was never queued, waits for its first page, was
-stopped by the explorer or answered with an error, and when its records are on their way to the table, held back by a detector or left out
-by the order's own words. The reasons for refused records come from the last 8 MB of the explorer's log, and `show` says when the log is
+A site without rows is judged from its fifth page on. "Pages with no record" are pages that gave nothing at all; records refused on a page
+that gave others are counted as records. The line also tells you when a site was never queued, waits for its first page, is busy, answered
+with an error or was stopped by the explorer, and when its records were handed over but are not in the table, are held back by a detector or
+are left out by the order's own words. The explorer keeps a page for the order that queued it first: a site whose start page another order
+has says so, and gives this order nothing. Where no command would help, no next step is named. The reasons for refused records come from the last 8 MB of the explorer's log, and `show` says when the log is
 longer than that. `--json` has the same facts, with every reason and not only the commonest.
 
 ## 6j. Asking whether an order's rows are right
