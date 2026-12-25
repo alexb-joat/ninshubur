@@ -869,7 +869,7 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         if labelled and _is_the_pages(rec, called, addresses, heading, base):
-            told = beside(doc, labelled, [VISITS], _dates(how), _named(how))
+            told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
             return recs
@@ -1206,7 +1206,7 @@ def _the_one_thing(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]],
     needs = how["structured"].get("needs")
     if not isinstance(needs, list) or not needs or how.get("recipes") == "on" or not _only_a_frame(doc):
         return []
-    found = one_thing(doc, names, needs, [VISITS], _dates(how), _named(how))
+    found = one_thing(doc, names, needs, [VISITS], _dates(how), _named(how), sorted(n for n in {*fields, *names} if not for_a_person(n)))
     if found is None:
         return []
     page = _link(base, base)

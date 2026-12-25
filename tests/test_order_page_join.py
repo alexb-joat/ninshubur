@@ -31,3 +31,28 @@ def test_a_page_about_one_thing_gives_its_price_in_whole_euros():
     body = f"<h1>Tenor bell</h1>{FACTS}<p>Price: 7.350 €</p><h2>Also</h2><p>Bell rope 12,50 €</p>"
     assert read(body, price={"type": "money"}) == [{**WANT, "price": "7350 €"}]
     assert read(body.replace("12,50 €", "on request"), price={"type": "money"}) == [{**WANT, "price": "7.350 €"}]
+
+
+LOOSE = "Metal: bronze<br>Weight: 412 kg<br>"
+TABLE = "<table><tr><td>Metal</td><td>bronze</td></tr><tr><td>Weight</td><td>412 kg</td></tr></table>"
+
+
+@pytest.mark.parametrize("facts", [LOOSE, f"<div>{LOOSE}<p>Seen from the yard.</p></div>", TABLE, f"<b>Metal:</b> bronze<br><b>Weight:</b> 412 kg{'<p>Hung in the tower.</p>'}"])
+def test_a_page_about_one_thing_reads_loose_lines_and_plain_tables(facts):
+    assert read(f"<h1>Tenor bell</h1>{facts}") == [WANT]
+
+
+@pytest.mark.parametrize("line", [
+    "Owner: Anna Kowalski<br>", "Keeper: Tom Reed<br>", "<b>Seller:</b> Anna Kowalski<br>", "by Anna Kowalski<br>", "Ask Anna for a visit<br>",
+    "Phone: +44 1632 960123<br>", "Name: Anna Kowalski<br>", "Born: 1950<br>", "Metal: iron<br>",
+    "<table><tr><td>Metal</td><td>iron</td></tr><tr><td>Weight</td><td>90 kg</td></tr></table>",
+    "<table><tr><td>Owner</td><td>Anna Kowalski</td></tr><tr><td>Metal</td><td>bronze</td></tr></table>",
+])
+@pytest.mark.parametrize("facts", [FACTS, LOOSE])
+def test_a_loose_line_about_a_person_or_with_a_second_value_stops_the_record(facts, line):
+    assert read(f"<h1>Tenor bell</h1>{facts}<p>Hung in the tower.</p>{line}") == []
+
+
+@pytest.mark.parametrize("facts", [FACTS, LOOSE])
+def test_the_same_page_with_a_harmless_loose_line_gives_its_record(facts):
+    assert read(f"<h1>Tenor bell</h1>{facts}<p>Hung in the tower.</p>Seen from the yard.<br>") == [WANT]
