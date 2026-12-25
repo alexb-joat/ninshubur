@@ -207,6 +207,14 @@ def test_things_keep_their_rows_at_half_with_a_job_s_code_and_as_camp_sites(name
     assert len(read("Name | Town | Trade", listed(names), shape)) == names.count(";") + 1
 
 
+@pytest.mark.parametrize("shape", [table, blocks])
+def test_a_word_for_a_programme_makes_a_name_a_thing_s_and_a_person_beside_it_stays_one(shape):
+    things = "Heron Print Fellowship; Slate Yard Residency; Winter Weaving Retreat; Alder Glass Studios"
+    people = "Anna Kowalski (Fellowship); Tom Reed, Residency; Bo Kern – Scholarship"
+    assert len(read("Name | Town | Trade", listed(things), shape)) == 4
+    assert read("Name | Town | Trade", listed(people), shape) == []
+
+
 def test_a_list_of_things_in_a_script_the_rule_can_t_judge_is_lost():
     assert read("Name | Town | Price", "青铜钟 | Lipa | £40; 橡木桌 | Fen | £90", table) == []
 

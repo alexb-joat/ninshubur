@@ -23,12 +23,14 @@ _IN_NAMES = _TITLES | frozenset("""de del della di da do dos das du la le las lo
 _SHORT = re.compile(r"[^\W\d_]{1,7}\.")
 _IN_T = re.compile(r"\b(?:in|op) (?=['’]t\s)", re.I)   # "Fenna in 't Hout"
 _DEGREES = frozenset("phd msc bsc ma ba mba md bs ms llb llm jr snr esq ii iii iv".split())   # after a name
-# A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's, a fund's or a camp site's. Surnames ("Grant",
+# A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's, a fund's, a camp site's or a programme's. Surnames ("Grant",
 # "Bell") can't be here; the two that may be one are in _SURNAMES_TOO.
 _NOBODY = frozenset("""ltd limited llc llp inc plc gmbh mbh ag ohg bv srl sarl sas doo ооо fc afc fk sv tsv bank trust fund foundation stiftung fondation
     fondazione fundación fundacja council association society verein festival grants
     camping campings campsite campsites campground caravan caravans motorhome bunkhouse hostel camperplaats kampeerhof kampeerterrein
     natuurkampeerterrein campingplatz
+    residency residencies fellowship fellowships scholarship scholarships bursary bursaries retreat retreats studios workshop workshops
+    residenz stipendium résidence résidences residencia residencias residenza rezydencja stypendium rezidencija stipendija резиденция стипендия
     service services sons daughter daughters bros brothers plumbing heating roofing joinery carpentry electrical electrics tiling plastering decorating
     landscaping gardening builders removals cleaning catering consulting usługi usluge услуги""".split())
 _SURNAMES_TOO = frozenset({"bank", "trust"})
