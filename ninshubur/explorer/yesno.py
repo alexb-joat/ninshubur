@@ -8,7 +8,9 @@ name or labels say it asks: is it required, allowed, included. A plain thing (``
 read only as available, not available or none. A word counts only as the whole cell, the cell after the
 field's own words ("Booking required"), or before a mark and one of a few remarks that leave it as it is. A field that asks the opposite
 (``fee_free``, ``no_dogs``, ``closed``) is given none of the built-in words of meaning. Nothing is read from a sentence, and no
-negation is turned round: each "not ..." is listed. The languages are those of ``values``."""
+negation is turned round: each "not ..." is listed. The languages are those of ``values``.
+
+Two shapes are read as they stand: the length of a warranty (or "No - sold as seen"), and a yes with its price ("Yes, £1 a charge")."""
 from __future__ import annotations
 
 import re
@@ -66,6 +68,36 @@ _COSTS_END = ("gebühr", "gebühren", "kosten", "geld", "preis", "preise", "beit
               "pris")
 _LIMITS = frozenset("""restriction restrictions limitation limitations einschränkung einschränkungen beschränkungen restricciones
     restrizioni beperkingen begränsningar begrænsninger begrensninger ograniczenia ograničenja ограничения ограничење""".split())
+
+# -- a warranty or guarantee: its length is a yes, "sold as seen" after a no is a no -------------------------------------------------
+_WARRANTY = frozenset("""warranty warranties guarantee guarantees garantía garantia garanzia garantie garanties garanti gwarancja rękojmia garancija
+    гарантия гаранција gewährleistung herstellergarantie händlergarantie werksgarantie fabrieksgarantie""".split())
+# Every other word of the name and the labels has to be one of these: "lifetime", "out of", "paid", "extension", "expired" or a word nobody
+# thought of may turn the answer round, so the length then says nothing.
+_BESIDE_WARRANTY = frozenset("""has have with is there a an the and any of for under on by s cover covered coverage comes given offered provided
+    included includes include parts labour labor manufacturer manufacturers dealer dealers seller sellers shop store maker makers length duration
+    period term months years mit hat avec con med met z ze sa с са und et y e en i og och и""".split())
+_SPANS_OF_TIME = """months month mths mth years year yrs yr weeks week days day monate monaten monat jahre jahren jahr wochen tage tagen
+    mois ans an semaines jours meses mes años año días mesi mese anni anno giorni maanden maand jaar weken dagen månader månad måneder måned år
+    veckor dagar dager dage miesięcy miesiące miesiąc lata lat rok dni meseci meseca mesec godina godine godinu dana месяцев месяца месяц лет года
+    год дней дня месеци месеца месец година године дана""".split()
+_LENGTH = re.compile(rf"[1-9]\d{{0,2}}(?: ?-)? ?(?:{'|'.join(_SPANS_OF_TIME)})['’]?"
+                     r"(?: (?:parts (?:&|and) labou?r|manufacturer['’]?s?|dealer))?(?: (?:warranty|guarantee|garantie))?")
+_AS_SEEN = re.compile(
+    rf"(?:{'|'.join(values._NO)}|none|keine|aucune|ninguna|nessuna|geen|ingen|brak) ?[,:(–—-] ?"
+    "(?:sold as seen|sold as is|bought as seen|gekauft wie gesehen|verkauft wie gesehen|vendu en l['’]état|vendu tel quel|vendido tal cual|"
+    "visto e piaciuto|verkocht in de huidige staat|säljes i befintligt skick|selges som den er|stan jak widać|viđeno kupljeno|продается как есть|"
+    r"продаётся как есть)\)?")
+
+# -- "Yes, £1 a charge": a yes with what it costs, unless the field asks whether it costs nothing --------------------------------------
+_SUM = r"(?:[€£$] ?\d{1,4}(?:[.,]\d{1,2})?|\d{1,4}(?:[.,]\d{1,2})? ?(?:€|£|\$|eur|euros?|zł|kr|chf))"
+_PRICED = re.compile(rf"([^\W\d_]+) ?[,:–—-] ?{_SUM} (?:a|an|per|pro|je|par|por|al|za|po|за) ([^\W\d_]+)")
+_NO_THING = frozenset("extra only less more off discount fine penalty".split())
+_NO_PRICE = ("free", "zero", "gratis", "gratuit", "kostenlos", "kostenfrei", "umsonst", "complimentary", "includ", "inclus", "inklus",
+             "bezpłat", "darmow", "besplat", "бесплат", "offert", "omaggio", "uračunat", "uracunat", "waive")
+# "In the price" asks the same; a fee or a charge does not ("parking fee: yes, £1 a day").
+_IN_THE_PRICE = frozenset("""price prices preis preise prix precio precios prezzo prezzi prijs pris priset prisen cena cenie ceni cenu cijena cijeni
+    cijenu цена цене цену цени""".split())
 
 # -- remarks --------------------------------------------------------------------------------------------------------------------------
 _PLACES = ("spaces|space|places|place|bays|bay|spots|spot|rooms|room|seats|seat|beds|bed|berths|berth|plätze|platz|stellplätze|parkplätze|"
@@ -207,14 +239,39 @@ def _meaning(name: str, labels: tuple[str, ...], cell: str) -> tuple[bool | None
     return None, ""
 
 
+def _field_words(name: str, labels: tuple[str, ...]) -> list[str]:
+    return [w for text in (name.replace("_", " "), *labels) for w in values._WORD.findall(plain(text))]
+
+
+def _warranty(said: list[str], cell: str) -> bool | None:
+    """What a warranty's or guarantee's cell says by its length or by "sold as seen", or None."""
+    if not any(w in _WARRANTY for w in said) or not all(w in _WARRANTY or w in _BESIDE_WARRANTY for w in said):
+        return None
+    return True if _LENGTH.fullmatch(cell) else False if _AS_SEEN.fullmatch(cell) else None
+
+
+def _priced(said: list[str], cell: str) -> bool | None:
+    """True for a yes, a price and what it is for, unless the field asks for something free or included."""
+    m = _PRICED.fullmatch(cell)
+    if not m or m[1] not in values._YES or m[2] in _NO_THING:
+        return None
+    asks_free = any(_opposite(w) or w in _ASKS["included"] or w in _IN_THE_PRICE or w.startswith(_NO_PRICE) for w in said)
+    return None if asks_free else True
+
+
 def read(name: str, labels: tuple[str, ...], text: str, yes: list[str] = (), no: list[str] = ()) -> tuple[bool | None, str]:
     """True or False for what a cell says of the yes/no field ``name`` and "", or None and why."""
     cell = plain(text)
     if (yes or no) and (theirs := _own(cell, yes, no)) is not None:
         return theirs
+    said = _field_words(name, labels)
+    if len(cell) <= values.LONGEST and (got := _warranty(said, cell)) is not None:
+        return got, ""
     got, why = values.answer(text)
     if got is None:
         got = _leading(cell)
+    if got is None and len(cell) <= values.LONGEST:
+        got = _priced(said, cell)
     if got is None and len(cell) <= values.LONGEST:
         got, more = _meaning(name, labels, cell)
         why = why or more
