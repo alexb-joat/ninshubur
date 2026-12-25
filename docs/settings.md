@@ -99,7 +99,8 @@ The method is kept simple enough to check by hand:
   `unclear` and a line such as "4 of 5 votes yes (80%), 95% interval 38%–96%: not enough evidence to move it"; one that
   passes shows its interval too. Minutes have no such check: a median is a measurement, not a vote.
 - **Minutes** follow the median of the minutes logged with `done --minutes` for that kind (all of them: the median is
-  where the number should be, not a nudge).
+  where the number should be, not a nudge). Each suggestion counts once. To correct its minutes, `accept` it again and
+  give `done` the right total; `done` without `--minutes` keeps the minutes given before.
 - Every proposal is a whole number (halves round up), inside the key's bounds and at most 25% from the current value in
   one round; the output says when a limit held it back. A key with fewer than 5 decisions (for minutes, 5 `done` with
   minutes logged) gets "not enough decisions yet (n of 5)" and no number. A value of 0 cannot take a 25% step: the output

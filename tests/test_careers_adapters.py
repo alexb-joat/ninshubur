@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter, source_hosts
+from ninshubur.adapters.base import Fetched, FetchPlan, all_adapters, get_adapter, source_hosts
 from ninshubur.config import SourceConfig, load_config
 from ninshubur.db import connect
 from ninshubur.fetch import Fetcher
@@ -545,3 +545,37 @@ def test_a_total_that_is_missing_equal_or_not_a_count_adds_no_note(adapter, make
     for t in (total, page):
         res = a.parse(make_src(), fetched(plan, _with_total(sample, t)), NOW)
         assert not any("not read" in n for n in res.notes), (t, res.notes)
+
+
+JOB_BOARDS = {  # every job board whose schema requires a title: (the source, its sample)
+    "ashby": (lambda: src_for("ashby", "ashby_jobs.v1", {"boards": ["acme"]}), "ashby/jobs.json"),
+    "atlassian": (at_src, "atlassian/listings.json"),
+    "eightfold": (ef_src, "eightfold/search.json"),
+    "google_careers": (gg_src, "google_careers/results.html"),
+    "greenhouse": (lambda: src_for("greenhouse", "greenhouse_jobs.v1", {"boards": ["acme"]}), "greenhouse/jobs.json"),
+    "lever": (lambda: src_for("lever", "lever_postings.v1", {"boards": ["acme"]}), "lever/postings.json"),
+    "phenom": (ph_src, "phenom/jobs.json"),
+    "workday": (wd_src, "workday/jobs.json"),
+}
+
+
+def test_the_list_of_job_boards_is_every_hiring_adapter():
+    assert set(JOB_BOARDS) == {n for n in all_adapters() if get_adapter(n).spec.kind == "hiring"}
+
+
+@pytest.mark.parametrize("title", ["", " ", "<br>"])
+@pytest.mark.parametrize("adapter", sorted(JOB_BOARDS))
+def test_a_job_with_an_empty_title_stays_a_job_and_its_board_stays_whole(adapter, title):
+    """Dropped, it would leave the board with a missing row, and no job that vanished from that board would be marked gone."""
+    make_src, sample = JOB_BOARDS[adapter]
+    a, body = get_adapter(adapter), load_sample(sample)
+    plan = a.plan(make_src(), {}, NOW)[0]
+    if adapter == "lever":  # its sample holds a broken posting, which alone keeps the board from being whole
+        good = {i.attrs["job_id"] for i in a.parse(make_src(), html_fetched(plan, body), NOW).items}
+        body = json.dumps([p for p in json.loads(body) if p.get("id") in good]).encode()
+    before = a.parse(make_src(), html_fetched(plan, body), NOW)
+    quoted = next(q for q in (json.dumps(i.title).encode() for i in before.items) if q in body)
+    after = a.parse(make_src(), html_fetched(plan, body.replace(quoted, json.dumps(title).encode(), 1)), NOW)
+    assert [i.uid for i in after.items] == [i.uid for i in before.items] and "" in [i.title for i in after.items]
+    assert after.whole_board == before.whole_board and after.projection.dropped_rows == before.projection.dropped_rows
+    assert after.whole_board == ("acme" if adapter in ("ashby", "greenhouse", "lever") else None)

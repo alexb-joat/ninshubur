@@ -77,7 +77,7 @@ def test_preview_prints_the_exact_writes_and_writes_nothing(home, run):
     assert code == 0
     assert "writes: 1 file, 1 schema, 2 URLs queued on 2 sites" in out
     assert "url: https://learn.alder.example/  queued" in out and "url: https://courses.birchwood.example/  queued" in out
-    assert "schema: order.courses-ml.v1" in out and "pages a day: 40 (limited by quota)" in out
+    assert "schema: order.courses-ml.v1" in out and "pages a day: 10 at first, up to 40 once its sites are admitted (limited by sites)" in out
     assert "records a day: no history (0 pages read for this order; the first 20 pages measure it)" in out
     assert "what an order cannot do:" in out and "admits nothing" in out
     assert tree(home) == before and not (home / "explorer").exists() and not (home / "logs" / "orders.jsonl").exists()

@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import math
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -117,14 +118,9 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
             continue
         st = rep.streams[who] = Stream(who)
         for i, b in enumerate(mine):
-            if b.get("awake") is False or b.get("online") is False:
-                st.excused += 1
-            elif not b.get("due"):
-                st.idle += 1
-            elif b.get("worked"):
-                st.worked += 1
-            else:
-                st.lost += 1
+            kind = kind_of(b)
+            setattr(st, kind, getattr(st, kind) + 1)
+            if kind == "lost":
                 rep.why_lost[b.get("why") or "unknown"] = rep.why_lost.get(b.get("why") or "unknown", 0) + 1
             after = mine[i + 1] if i + 1 < len(mine) else None
             nxt = after["at"] if after else now
@@ -139,6 +135,30 @@ def compute(beats: list[dict], now: float, days: float, fetch_at: list[float] | 
                 st.lost += gone - got
                 rep.why_lost["no_beat"] = rep.why_lost.get("no_beat", 0) + gone - got
     return rep
+
+
+def kind_of(beat: dict) -> str:
+    """Which count of a ``Stream`` a beat belongs to: ``excused``, ``idle``, ``worked`` or ``lost``."""
+    if beat.get("awake") is False or beat.get("online") is False:
+        return "excused"
+    if not beat.get("due"):
+        return "idle"
+    return "worked" if beat.get("worked") else "lost"
+
+
+def lost_within(excused: list[tuple[float, float]], beat: dict, after: dict | None, now: float, a: float, b: float) -> int:
+    """Of the lost cycles between ``beat`` and the next one (``after``; None: up to ``now``), how many fell due in [a, b).
+    The k-th missing cycle was due after k periods of awake time, so the parts of a stretch cut at midnights add up to
+    what ``compute`` counts for the whole of it. A pause has none."""
+    at, end = float(beat["at"]), float(after["at"]) if after else now
+    period = float(beat["period_s"]) or 1.0
+    if end <= a or at >= b or end - at < 1.5 * period or is_pause(at, after):
+        return 0
+    gone = _missing(excused, at, end, period)
+
+    def due_before(t: float) -> int:
+        return gone if t >= end else min(gone, max(0, math.ceil(heartbeat.awake_s(excused, at, t) / period) - 1))
+    return due_before(b) - due_before(a)
 
 
 def is_pause(at: float, after: dict | None) -> bool:

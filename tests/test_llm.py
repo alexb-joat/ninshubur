@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import sqlite3
 from pathlib import Path
 
 import httpx
@@ -14,8 +15,8 @@ import pytest
 import yaml
 
 from ninshubur.config import ConfigError, load_config
-from ninshubur.db import connect, ledger_add, ledger_sum
-from ninshubur.llm import BudgetSpent, LLMClient, LLMError, Refused, slot_from_config
+from ninshubur.db import connect, db_path, ledger_add, ledger_sum
+from ninshubur.llm import BudgetSpent, Estimate, LLMClient, LLMError, Refused, Spend, slot_from_config
 from ninshubur.policy import Policy
 from tests.conftest import NOW
 
@@ -120,6 +121,18 @@ def test_a_local_slot_that_answers_as_trioditis_is_refused(home):
     assert e.value.code == "local_is_router" and server.requests == []
 
 
+@pytest.mark.parametrize("models", [{"data": None}, {"data": 7}, {"data": [None]}, [], None])
+def test_a_model_list_in_an_odd_shape_does_not_end_the_run(home, models):
+    write_cfg(home)
+
+    class Odd(Server):
+        async def __call__(self, request):
+            return httpx.Response(200, json=models) if request.url.path.endswith("/models") else await super().__call__(request)
+
+    client, _, _ = make(home, Odd(ok(model=None)))
+    assert run(call(client, slot="local")).text == '{"qualified": true}'
+
+
 def test_config_refuses_a_local_address_equal_to_the_router(home):
     write_cfg(home, local={"base_url": ROUTER})
     with pytest.raises(ConfigError, match="router"):
@@ -140,6 +153,38 @@ def test_auto_and_unpriced_models_are_refused(home):
     with pytest.raises(LLMError) as e:
         slot_from_config(cfg, "router", "sonnet")
     assert e.value.code == "no_price"
+
+
+@pytest.mark.parametrize("llm, key", [
+    ({"caps": {"daily_usd": float("nan")}}, "daily_usd"), ({"caps": {"daily_usd": float("inf")}}, "daily_usd"),
+    ({"caps": {"daily_usd": -1}}, "daily_usd"), ({"caps": {"daily_usd": "lots"}}, "daily_usd"),
+    ({"caps": {"daily_tokens": float("nan")}}, "daily_tokens"), ({"caps": {"daily_tokens": None}}, "daily_tokens"),
+    ({"router": {"models": {"haiku": {"price_usd_per_mtok": {"input": float("nan"), "output": 5}}}}}, "price_usd_per_mtok"),
+    ({"router": {"models": {"haiku": {"price_usd_per_mtok": {"input": 1, "output": float("inf")}}}}}, "price_usd_per_mtok"),
+])
+def test_config_refuses_a_cap_or_a_price_that_is_no_plain_number(home, llm, key):
+    """Nothing is larger than NaN, so a cap of NaN is no cap at all."""
+    write_cfg(home, **llm)
+    with pytest.raises(ConfigError, match=key):
+        load_config(home, policy=Policy.load(home))
+
+
+@pytest.mark.parametrize("params, tokens", [({"max_tokens": 4000}, 4000), ({"max_completion_tokens": 4000}, 4000), ({"max_tokens": 50}, 50)])
+def test_the_reply_length_a_model_is_given_in_params_counts_in_the_estimate(home, params, tokens):
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": params}}})
+    client, conn, _ = make(home, Server(answer()))
+    run(call(client, max_tokens=300 if tokens > 300 else 50))
+    assert booked(conn) == [(pytest.approx(estimate(tokens)), 1)]
+
+
+@pytest.mark.parametrize("value", [None, 0, -5, "many", float("nan"), True])
+def test_a_reply_length_that_sets_no_limit_is_refused_for_a_paid_model(home, value):
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": {"max_tokens": value}}}})
+    server = Server(ok())
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError, match="max_tokens") as e:
+        run(call(client))
+    assert e.value.fatal and server.requests == []
 
 
 # -- budget -----------------------------------------------------------------------------------------
@@ -215,12 +260,283 @@ def test_client_errors_and_redirects_stop_at_once(home, status):
     assert e.value.fatal and len(server.requests) == 1
 
 
-def test_a_different_model_from_the_router_is_rejected_and_not_billed(home):
+def test_a_different_model_from_the_router_is_rejected_but_its_cost_counts(home):
+    """This test used to want $0 in the ledger. Rejecting the answer is right; the router's provider bills it all the
+    same, and with $0 booked a run could buy one wrong answer per company and never meet its cap. The other model has no
+    price here, so the cost is at least the estimate, and marked as one."""
     write_cfg(home)
     client, conn, _ = make(home, Server(ok(model="sonnet")))
     with pytest.raises(LLMError) as e:
         run(call(client))
-    assert e.value.code == "model_mismatch" and ledger_sum(conn, "llm_usd", 0) == 0
+    assert e.value.code == "model_mismatch" and booked(conn) == [(pytest.approx(estimate()), 1)]
+
+
+def test_a_different_model_with_a_price_of_its_own_costs_that_price(home):
+    write_cfg(home, router={"models": {"haiku": HAIKU, "sonnet": {"price_usd_per_mtok": {"input": 3.0, "output": 15.0}}}})
+    client, conn, _ = make(home, Server(ok(model="sonnet", tin=1000, tout=200)))
+    with pytest.raises(LLMError):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(0.003 + 0.003), 0)]
+
+
+# -- what a call may have cost counts ---------------------------------------------------------------
+def booked(conn, kind: str = "llm_usd") -> list[tuple[float, int]]:
+    """The ledger rows of one kind: the amount, and whether it is marked as an estimate (0 where the mark does not exist)."""
+    return [(r["amount"], dict(r).get("estimated", 0)) for r in conn.execute("SELECT * FROM budget_ledger WHERE kind=? ORDER BY id", (kind,))]
+
+
+def estimate(max_tokens: int = 2000) -> float:
+    return len(PROMPT) / 4 * 1.0 / 1e6 + max_tokens * 5.0 / 1e6
+
+
+def answer(usage="absent", **over) -> httpx.Response:
+    data = {"model": "upstream-id", "choices": [{"message": {"content": "{}"}}], **over}
+    if usage != "absent":
+        data["usage"] = usage
+    return httpx.Response(200, content=json.dumps(data).encode())
+
+
+@pytest.mark.parametrize("usage", [
+    "absent", None, {}, [], "n/a", {"prompt_tokens": 0, "completion_tokens": 0}, {"prompt_tokens": -1000, "completion_tokens": -200},
+    {"prompt_tokens": "n/a", "completion_tokens": "n/a"}, {"prompt_tokens": float("nan"), "completion_tokens": float("inf")},
+    {"prompt_tokens": [1], "completion_tokens": True}, {"prompt_tokens": 10**400, "completion_tokens": 10**30},
+])
+def test_an_answer_without_usable_token_counts_is_booked_at_the_estimate_and_marked(home, usage):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer(usage)))
+    reply = run(call(client))
+    assert booked(conn) == [(pytest.approx(estimate()), 1)]
+    assert booked(conn, "llm_tokens") == [(len(PROMPT) // 4 + 2000, 1)]
+    assert reply.usd == reply.usd_estimated == pytest.approx(estimate()) and (reply.input_tokens, reply.output_tokens) == (0, 0)
+    rec = json.loads((home / "logs" / "llm.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert rec["usd_estimated"] == pytest.approx(estimate(), abs=1e-6)
+
+
+def test_real_token_counts_are_booked_as_a_fact_and_a_missing_one_is_filled_in(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": "1000", "completion_tokens": 200.0})))
+    assert run(call(client)).usd_estimated == 0
+    assert booked(conn) == [(pytest.approx(0.002), 0)] and booked(conn, "llm_tokens") == [(1200, 0)]
+    conn.execute("DELETE FROM budget_ledger")
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000})))
+    assert run(call(client)).input_tokens == 1000
+    assert booked(conn) == [(pytest.approx(0.001 + 0.01), 1)]
+
+
+def test_an_empty_answer_may_report_no_output_tokens(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000, "completion_tokens": 0}, choices=[{"message": {"content": ""}}])))
+    run(call(client))
+    assert booked(conn) == [(pytest.approx(0.001), 0)]
+
+
+def test_an_answer_that_is_thrown_away_is_booked_with_its_own_counts(home):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer({"prompt_tokens": 1000, "completion_tokens": 200}, choices=[])))
+    with pytest.raises(LLMError, match="bad_response"):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(0.002), 0)]
+
+
+@pytest.mark.parametrize("failure, tries_that_count", [
+    (httpx.ReadTimeout("late"), 4), (httpx.RemoteProtocolError("cut off"), 4), (httpx.Response(504), 4),
+    (httpx.ConnectError("refused"), 0), (httpx.ConnectTimeout("nobody"), 0), (httpx.Response(503), 0), (httpx.Response(429), 0),
+    (httpx.Response(401), 0),
+])
+def test_each_try_that_may_have_cost_money_counts_and_no_other(home, failure, tries_that_count):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(failure))
+    with pytest.raises(LLMError):
+        run(call(client))
+    assert booked(conn) == [(pytest.approx(estimate()), 1)] * tries_that_count
+
+
+def test_retries_stop_at_the_daily_cap(home):
+    write_cfg(home, caps={"daily_usd": 0.025})
+    server = Server(httpx.ReadTimeout("late"))
+    client, conn, _ = make(home, server)
+    with pytest.raises(LLMError) as e:  # named after the server's fault, which is why the money went
+        run(call(client))
+    assert e.value.code == "timeout" and e.value.fatal and "no room" in e.value.message
+    assert len(server.requests) == 2 and ledger_sum(conn, "llm_usd", 0) <= 0.025
+
+
+@pytest.mark.parametrize("caps", [{"daily_usd": 0.0025}, {"daily_tokens": 1300}])
+def test_calls_side_by_side_share_the_daily_caps(home, caps):
+    """One call may cost $0.0020 or 1,200 tokens, and does: there is room for one, also when four ask at the same moment."""
+    write_cfg(home, caps=caps, router={"concurrency": 4})
+
+    async def slow(request):
+        await asyncio.sleep(0.02)
+        return ok(tin=1000, tout=200)
+
+    server = Server(slow)
+    client, conn, _ = make(home, server)
+
+    async def four():
+        try:
+            return await asyncio.gather(*(client.chat("router", [{"role": "user", "content": "x" * 4000}], model="haiku", max_tokens=200)
+                                          for _ in range(4)), return_exceptions=True)
+        finally:
+            await client.aclose()
+
+    got = run(four())
+    assert len(server.requests) == 1 and sorted(type(r).__name__ for r in got) == ["BudgetSpent"] * 3 + ["Reply"]
+
+
+async def slow_and_cheap(request):
+    await asyncio.sleep(0.01)
+    return ok(tin=100, tout=20)
+
+
+@pytest.mark.parametrize("caps, run_cap", [({"daily_usd": 0.025}, None), ({"daily_tokens": 3000}, None), ({}, 0.025)])
+def test_a_call_waits_for_the_room_its_siblings_give_back(home, caps, run_cap):
+    """Each call sets $0.0100 or 2,000 tokens aside and really costs a fraction. Two fit side by side, or one: the others
+    wait for them. Being refused for a sibling's estimate ended runs at one per cent of the day's budget."""
+    write_cfg(home, caps=caps, router={"concurrency": 4})
+    client, conn, _ = make(home, Server(slow_and_cheap))
+    spend = Spend(cap=run_cap)
+
+    async def eight():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                client.chat("router", [{"role": "user", "content": "x"}], model="haiku", spend=spend) for _ in range(8))), 5)
+        finally:
+            await client.aclose()
+
+    assert len(run(eight())) == 8 and spend.usd == pytest.approx(8 * 0.0002)
+
+
+def test_a_waiting_call_is_refused_when_no_room_comes_back(home):
+    """Nobody waits for ever: the first call's answer never says what it cost, so its estimate stays."""
+    write_cfg(home, caps={"daily_usd": 0.015})
+    client, conn, _ = make(home, Server(answer()))
+
+    async def two():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                client.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(2)), return_exceptions=True), 5)
+        finally:
+            await client.aclose()
+
+    first, second = run(two())
+    assert first.usd_estimated and isinstance(second, BudgetSpent)
+    assert "of that is an estimate" in second.message and "24 hours" in second.message
+
+
+def test_two_programs_with_calls_side_by_side_never_pass_one_daily_cap(home):
+    write_cfg(home, caps={"daily_usd": 0.025}, router={"concurrency": 4})
+    worst = []
+
+    async def watched(request):
+        worst.append(ledger_sum(conn, "llm_usd", 0))
+        await asyncio.sleep(0.01)
+        return ok(tin=1000, tout=1000)
+
+    (a, conn, _), (b, _, _) = make(home, Server(watched)), make(home, Server(watched))
+
+    async def both():
+        try:
+            return await asyncio.wait_for(asyncio.gather(*(
+                c.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(6) for c in (a, b)),
+                return_exceptions=True), 5)
+        finally:
+            await a.aclose()
+            await b.aclose()
+
+    got = run(both())
+    assert {type(r).__name__ for r in got} == {"Reply", "BudgetSpent"}
+    assert max(worst) <= 0.025 and ledger_sum(conn, "llm_usd", 0) <= 0.025
+
+
+@pytest.mark.parametrize("text, tokens", [("abcd" * 100, 100), ("я" * 400, 200), ("公" * 400, 300)])
+def test_the_estimate_counts_bytes_so_text_that_is_not_latin_is_not_booked_far_too_low(home, text, tokens):
+    write_cfg(home)
+    client, conn, _ = make(home, Server(answer()))
+
+    async def go():
+        try:
+            await client.chat("router", [{"role": "user", "content": text}], model="haiku", max_tokens=10)
+        finally:
+            await client.aclose()
+
+    run(go())
+    assert booked(conn, "llm_tokens") == [(tokens + 10, 1)] and booked(conn) == [(pytest.approx(tokens / 1e6 + 10 * 5 / 1e6), 1)]
+
+
+def test_an_empty_max_tokens_beside_a_real_limit_is_accepted(home):
+    """The way to keep our own number out of a request to a model that takes only max_completion_tokens."""
+    write_cfg(home, router={"models": {"haiku": {**HAIKU, "params": {"max_tokens": None, "max_completion_tokens": 4000}}}})
+    server = Server(answer())
+    client, conn, _ = make(home, server)
+    run(call(client, max_tokens=300))
+    assert booked(conn) == [(pytest.approx(estimate(4000)), 1)] and json.loads(server.requests[0].content)["max_tokens"] is None
+
+
+@pytest.mark.parametrize("failure, cause", [(httpx.Response(502), "http_502"), (httpx.ReadTimeout("late"), "timeout")])
+def test_a_retry_the_cap_has_no_room_for_names_the_failure_before_it(home, failure, cause):
+    write_cfg(home, caps={"daily_usd": 0.015})
+    client, _, _ = make(home, Server(failure))
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert e.value.code == cause and e.value.fatal and "no room" in e.value.message
+    rec = json.loads((home / "logs" / "llm.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+    assert (rec["error"], rec["stopped_by"], rec["attempts"]) == (cause, "budget_spent", 1)
+
+
+def test_a_reply_that_cannot_be_unpacked_is_a_bad_response_and_counts(home):
+    write_cfg(home)
+
+    def broken(request):
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(b"not gzip"))
+
+    client, conn, _ = make(home, Server(broken))
+    with pytest.raises(LLMError, match="bad_response") as e:
+        run(call(client))
+    assert not e.value.fatal and booked(conn) == [(pytest.approx(estimate()), 1)]
+
+
+def test_two_programs_share_the_daily_caps(home):
+    """The check and the booking are one step in the database, so no other program can spend the same room in between."""
+    write_cfg(home, caps={"daily_usd": 0.0025})
+    a, conn, _ = make(home, Server(ok()))
+    b, _, _ = make(home, Server(ok()))
+    est = Estimate(0.002, 1000, 200)
+    inside = {}
+
+    def other_program() -> float:
+        if not inside:
+            inside["conn"] = sqlite3.connect(db_path(home), timeout=0.05, isolation_level=None)
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                inside["conn"].execute("INSERT INTO budget_ledger(ts, kind, amount) VALUES (?, 'llm_usd', 0.002)", (NOW,))
+            inside["conn"].close()
+        return NOW
+
+    a.now = other_program
+    a._hold(slot_from_config(a.cfg, "router", "haiku"), est, Spend(), None)
+    assert inside
+    with pytest.raises(BudgetSpent):
+        b._hold(slot_from_config(b.cfg, "router", "haiku"), est, Spend(), None)
+    assert not conn.in_transaction and not b.conn.in_transaction
+
+
+def test_a_cancelled_call_stays_in_the_ledger_as_an_estimate_for_a_day(home):
+    write_cfg(home)
+
+    async def hang(request):
+        await asyncio.sleep(60)
+
+    client, conn, clock = make(home, Server(hang))
+
+    async def go():
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(call(client), 0.05)
+
+    run(go())
+    assert booked(conn) == [(pytest.approx(estimate()), 1)]
+    assert client.spent_today()[0] == pytest.approx(estimate())
+    clock.t += 86401
+    assert client.spent_today()[0] == 0
 
 
 # -- request shape, log and concurrency -----------------------------------------------------------
@@ -311,3 +627,137 @@ def test_embed_rejects_a_reply_with_the_wrong_number_of_vectors(home):
     with pytest.raises(LLMError) as e:
         run(client.embed(["one", "two"]))
     assert e.value.code == "bad_response"
+
+
+def test_the_time_of_an_answer_leaves_out_the_wait_for_other_calls(home):
+    """The cap has room for one call at a time, and each takes half a second. The median of these times is shown per model."""
+    write_cfg(home, caps={"daily_usd": 0.015}, router={"concurrency": 4})
+    clock = Clock()
+
+    async def half_a_second(request):
+        await asyncio.sleep(0)
+        clock.t += 0.5
+        return ok(tin=100, tout=20)
+
+    client, _, _ = make(home, Server(half_a_second), clock)
+
+    async def four():
+        try:
+            return await asyncio.gather(*(client.chat("router", [{"role": "user", "content": "x"}], model="haiku") for _ in range(4)))
+        finally:
+            await client.aclose()
+
+    assert [r.latency_ms for r in run(four())] == pytest.approx([500] * 4, abs=2)
+
+
+KEY = "sk-invented-0123456789"
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+@pytest.mark.parametrize("before", ["", "x" * 180])  # the cut at 200 characters must not leave half a key either
+def test_a_server_that_repeats_the_key_does_not_get_it_shown(home, status, before):
+    write_cfg(home)
+    server = Server(httpx.Response(status, json={"error": {"message": f"{before}bad key {KEY}\x1b[31m\nnext"}}))
+    client, _, _ = make(home, server, env={"NINSHUBUR_ROUTER_KEY": KEY})
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert server.requests[0].headers["Authorization"] == f"Bearer {KEY}"
+    assert "sk-inv" not in e.value.message and e.value.message.isprintable()
+    assert before or "bad key [key]" in e.value.message
+    assert KEY not in (home / "logs" / "llm.jsonl").read_text()
+
+
+@pytest.mark.parametrize("where", ["header", "body"])
+def test_a_key_as_the_model_name_reaches_neither_the_log_nor_the_reply(home, where):
+    write_cfg(home)
+    body = {"model": KEY if where == "body" else "haiku", "usage": {"prompt_tokens": 100, "completion_tokens": 20},
+            "choices": [{"message": {"content": "fine"}}]}
+    server = Server(httpx.Response(200, json=body, headers={"X-Trioditis-Model": KEY} if where == "header" else {}))
+    client, _, _ = make(home, server, env={"NINSHUBUR_ROUTER_KEY": KEY})
+    try:
+        seen = repr(run(call(client)))
+    except LLMError as e:
+        seen = e.message
+    assert KEY not in seen + (home / "logs" / "llm.jsonl").read_text() and "[key]" in seen
+
+
+@pytest.mark.parametrize("local", ["http://localhost:8787/v1", "http://[::1]:8787/v1", "http://LOCALHOST:8787/v1/"])
+def test_the_router_under_another_name_of_this_machine_is_not_local(home, local):
+    write_cfg(home, local={"base_url": local})
+    with pytest.raises(ConfigError, match="router's address"):
+        load_config(home, policy=Policy.load(home))
+
+
+@pytest.mark.parametrize("answer, code", [(httpx.Response(503), "http_503"), (httpx.Response(429), "http_429"),
+                                          (httpx.ConnectError("refused"), "transport")])
+def test_nothing_is_sent_while_the_local_server_has_not_said_what_it_is(home, answer, code):
+    """A router that is still starting can't list its models yet; a moment later it would take the texts."""
+    write_cfg(home)
+
+    class Starting(Server):
+        owner: str | None = None
+
+        async def __call__(self, request):
+            if request.url.path.endswith("/models") and self.owner is None:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return await super().__call__(request)
+
+    server = Starting(embed_ok(1))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(client.embed(["invented person data"]))
+    assert e.value.code == code and server.requests == []
+    server.owner = server.models_owner = "trioditis"  # it is up now: asked again, not remembered as fine
+    with pytest.raises(Refused):
+        run(client.embed(["invented person data"]))
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("usage", ["n/a", [1], {"prompt_tokens": 1e400}, {"prompt_tokens": "1000.0"}])
+def test_an_odd_token_count_does_not_lose_an_embedding_reply(home, usage):
+    write_cfg(home)
+    body = json.dumps({"usage": usage, "data": [{"index": 0, "embedding": [1.0, 0.0]}]})
+    client, _, _ = make(home, Server(httpx.Response(200, content=body, headers={"Content-Type": "application/json"})))
+    assert run(client.embed(["one"])) == [[1.0, 0.0]]
+
+
+def test_an_account_without_credit_stops_at_once(home):
+    write_cfg(home)
+    server = Server(httpx.Response(402, json={"error": {"message": "insufficient credit"}}))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert e.value.fatal and e.value.code == "http_402" and len(server.requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_local_address_that_wants_another_key_gets_nothing(home, status):
+    """A router whose list needs a key can't be told from a local model, and its calls would be booked as free."""
+    write_cfg(home)
+
+    class Locked(Server):
+        async def __call__(self, request):
+            return httpx.Response(status) if request.url.path.endswith("/models") else await super().__call__(request)
+
+    server = Locked(ok(model=None))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client, slot="local", person_data=True))
+    assert (e.value.code, e.value.fatal, server.requests) == (f"http_{status}", True, [])
+
+
+def test_the_local_key_goes_with_the_model_list_and_501_means_there_is_none(home):
+    write_cfg(home, local={"api_key_env": "LOCAL_KEY"})
+    asked = []
+
+    class NoList(Server):
+        async def __call__(self, request):
+            if request.url.path.endswith("/models"):
+                asked.append(request.headers.get("Authorization"))
+                return httpx.Response(501)
+            return await super().__call__(request)
+
+    client, _, _ = make(home, NoList(ok(model=None)), env={"LOCAL_KEY": "sk-invented"})
+    assert run(call(client, slot="local")).text == '{"qualified": true}' and asked == ["Bearer sk-invented"]

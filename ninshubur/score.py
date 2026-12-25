@@ -19,8 +19,9 @@ Where the numbers come from, all read-only:
   said ``online: false`` within ``OFFLINE_WITHIN_S``): the cycle charged no site for them, and they are counted as ``offline_requests``;
 * **bytes** against the explorer's ``daily_bytes`` budget, **pages** against the timer's ceiling (``PAGES_PER_RUN`` a
   run, one run an hour);
-* **uptime**: ``uptime.py``, from the heartbeats; a day's uptime also counts the cycles missed between the last beat
-  before that day and its first beat (or the whole day, when it has none), so a day after a dead stretch is not 100%;
+* **uptime**: ``uptime.py``, from the heartbeats; the cycles missed between two beats are lost on the days they fell due,
+  so a day after a dead stretch is not 100%, and the days add up to their window. Time the machine was off or asleep is
+  excused on both sides of a midnight;
 * **records per 100 pages**: lines in ``explorer/out/*.jsonl`` written in the window, over pages in the window; the
   hand-off keeps ``handoff.KEEP_DAYS`` days of files, so an older day has no records count and the rate covers only the
   kept days;
@@ -45,6 +46,7 @@ import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import urlsplit
 
 from . import heartbeat, stopcodes, uptime
@@ -84,20 +86,49 @@ def window_days(now: float, days: int) -> list[str]:
 
 
 # -- readers ---------------------------------------------------------------------------------------------------------------
-def _open(path: Path) -> sqlite3.Connection | None:
-    try:
-        return connect_readonly(path=path)
-    except (FileNotFoundError, sqlite3.Error, OSError):
-        return None
+class Unreadable(Exception):
+    """A database that is there and gives no answer. Its text is the line to show: nothing was counted, nothing stored."""
 
 
-def _all(conn: sqlite3.Connection | None, sql: str, params: tuple = ()) -> list[tuple]:
-    if conn is None:
+def _unreadable(name: str, e: Exception) -> Unreadable:
+    why = (getattr(e, "strerror", None) or str(e) or type(e).__name__).splitlines()[0]
+    return Unreadable(f"{name} database could not be read ({why}); no score was made or stored")
+
+
+class _Db(NamedTuple):
+    """A database by the name a person knows it by; ``conn`` is None when there is no file yet."""
+    name: str
+    conn: sqlite3.Connection | None
+
+
+def _open(path: Path, name: str) -> _Db:
+    """Raises ``Unreadable`` for a file that is there and cannot be opened. An empty file is one of these: SQLite would
+    take it for a new database, and the day would be stored as zeros."""
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return _Db(name, None)
+    except OSError as e:
+        raise _unreadable(name, e) from e
+    try:
+        if not path.stat().st_size:
+            raise sqlite3.DatabaseError("the file is empty")
+        return _Db(name, connect_readonly(path=path))
+    except (sqlite3.Error, OSError) as e:
+        raise _unreadable(name, e) from e
+
+
+def _all(db: _Db, sql: str, params: tuple = ()) -> list[tuple]:
+    """The rows; none when there is no file or no such table yet. Raises ``Unreadable`` for any other error, because "could
+    not be read" must never look like a day with nothing in it."""
+    if db.conn is None:
         return []
     try:
-        return [tuple(r) for r in conn.execute(sql, params)]
-    except sqlite3.Error:
-        return []
+        return [tuple(r) for r in db.conn.execute(sql, params)]
+    except sqlite3.Error as e:
+        if str(e).startswith("no such table"):
+            return []
+        raise _unreadable(db.name, e) from e
 
 
 def _interval(k: int, n: int) -> dict:
@@ -180,13 +211,13 @@ def _offline_rows(page: list[tuple], offline_at: list[float]) -> set[int]:
     return {i for _ts, i in last.values()}
 
 
-def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes: bool = False,
+def _fetch_stream(db: _Db, a: float, b: float, *, probes: bool = False,
                   offline_at: list[float] | None = None) -> dict:
     """Requests in [a, b) and the lost ones by cause, with the bytes read. ``probes`` (the explorer's stream): its soft-404
     probes are not requests; they leave the counts, the bytes and the losses and come back under ``probes``. So do its
     requests made while this machine was offline (``offline_at``, ``_offline_rows``), which come back under ``offline``."""
     if probes:
-        rows = _all(conn, "SELECT url, status, bytes, error, ts FROM fetches WHERE ts>=? AND ts<?", (a, b))
+        rows = _all(db, "SELECT url, status, bytes, error, ts FROM fetches WHERE ts>=? AND ts<?", (a, b))
         asked = [(st, er) for url, st, _by, er, _ts in rows if is_probe(url)]
         page = [r for r in rows if not is_probe(r[0])]
         offline = _offline_rows(page, offline_at or [])
@@ -198,9 +229,9 @@ def _fetch_stream(conn: sqlite3.Connection | None, a: float, b: float, *, probes
                 lost[c] = lost.get(c, 0) + 1
         return {"requests": len(sent), "bytes": sum(r[2] or 0 for r in sent), "lost": lost, "probes": _probe_summary(asked),
                 "offline": len(page) - len(sent)}
-    n, nbytes = (_all(conn, "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM fetches WHERE ts>=? AND ts<?", (a, b)) or [(0, 0)])[0]
+    n, nbytes = (_all(db, "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM fetches WHERE ts>=? AND ts<?", (a, b)) or [(0, 0)])[0]
     lost = {}
-    for error, status, k in _all(conn, f"SELECT error, status, COUNT(*) FROM fetches WHERE ts>=? AND ts<? AND ({_ERRORED}) GROUP BY 1, 2", (a, b)):  # noqa: S608 — constant fragment; values go as parameters
+    for error, status, k in _all(db, f"SELECT error, status, COUNT(*) FROM fetches WHERE ts>=? AND ts<? AND ({_ERRORED}) GROUP BY 1, 2", (a, b)):  # noqa: S608 — constant fragment; values go as parameters
         c = _cause(error, status)
         lost[c] = lost.get(c, 0) + k
     return {"requests": n, "bytes": int(nbytes), "lost": lost}
@@ -223,7 +254,7 @@ def records_from(now: float) -> float:
     return day_start(now) - (RECORD_KEEP_DAYS - 1) * DAY
 
 
-def _publication_delay(main: sqlite3.Connection | None, a: float, b: float) -> dict:
+def _publication_delay(main: _Db, a: float, b: float) -> dict:
     rows = _all(main, "SELECT first_seen_at, published_at FROM items WHERE source='explorer' AND published_at IS NOT NULL "
                       "AND first_seen_at>=? AND first_seen_at<?", (a, b))
     delays = [fs - pub for fs, pub in rows if fs >= pub]
@@ -233,13 +264,13 @@ def _publication_delay(main: sqlite3.Connection | None, a: float, b: float) -> d
     return out
 
 
-def _waiting(fr: sqlite3.Connection | None, now: float) -> dict:
+def _waiting(fr: _Db, now: float) -> dict:
     n, sites, oldest = (_all(fr, "SELECT COUNT(*), COUNT(DISTINCT site), MIN(added_at) FROM explorer_frontier WHERE status='queued'")
                         or [(0, 0, None)])[0]
     return {"urls": n, "sites": sites, "oldest_age_s": None if oldest is None else max(0.0, now - oldest)}
 
 
-def _held(fr: sqlite3.Connection | None, since: float) -> dict[str, dict]:
+def _held(fr: _Db, since: float) -> dict[str, dict]:
     """URLs dropped because their site was stopped in the window (a stop drops the site's queue), by the code of the stop
     reason. Only ``dropped`` rows: a ``queued`` one is already in "URLs waiting". ``returns`` marks an environment stop,
     whose URLs go back to the queue when the site reopens (``stopcodes._reopen``): delayed, not lost."""
@@ -279,36 +310,35 @@ def _lost_cycles(lost: list[tuple[dict, float]], fetch_times: list[float] | None
     return out
 
 
-def _day_uptime(beats: list[dict], a: float, b: float) -> tuple[dict, float]:
-    """Uptime of [a, b) by stream, counting from the last beat before ``a``: the cycles missed between it and the
-    span's first beat are lost here too, and a span with no beat after a beat before it is all lost cycles. A stream
-    with no beat before ``a`` counts from its first beat in the span and says so (``since``)."""
-    inside = [x for x in beats if a <= x["at"] < b]
-    up = uptime.compute(inside, b, max((b - a) / DAY, 1e-9))
-    out = {w: {"share": s.share, "n": s.n, "worked": s.worked, "lost": s.lost, "since": None} for w, s in up.streams.items()}
+def _day_uptime(beats: list[dict], a: float, b: float, now: float | None = None,
+                away: list[tuple[float, float]] | None = None) -> tuple[dict, float]:
+    """Uptime of [a, b) by stream, and the excused hours in it. ``beats`` (oldest first) reach from before ``a`` up to
+    ``now`` (default ``b``), also past ``b``: only the beat after a night says that the machine was off or asleep in it.
+    ``away`` is ``heartbeat.excused`` of them, when the caller has it. The cycles missed between two beats are lost in the
+    span they fell due in (``uptime.lost_within``), so days add up to their window. A stream with no beat before ``a``
+    counts from its first beat in the span and says so (``since``); one with no beat and no lost cycle in it is left out."""
+    now = b if now is None else now
+    beats = [x for x in beats if x["at"] <= now]
+    away = heartbeat.excused(beats, now) if away is None else away
+    out: dict[str, dict] = {}
     for who in heartbeat.WHO:
-        before = [x for x in beats if x["who"] == who and x["at"] < a]
-        mine = [x for x in inside if x["who"] == who]
-        if not before:
-            if mine and mine[0]["at"] > a + float(mine[0].get("period_s") or 0):
-                out[who]["since"] = mine[0]["at"]
+        mine = [x for x in beats if x["who"] == who]
+        if not mine:
             continue
-        anchor = before[-1]
-        period = float(anchor.get("period_s") or 0) or 1.0
-        excused = heartbeat.excused([anchor, *inside], b)
-        if mine and uptime.is_pause(float(anchor["at"]), mine[0]):  # across midnight, and nothing was due after it
+        count = {"worked": 0, "lost": 0, "idle": 0, "excused": 0}
+        inside = [x for x in mine if a <= x["at"] < b]
+        for x in inside:
+            count[uptime.kind_of(x)] += 1
+        gaps = sum(uptime.lost_within(away, x, after, now, a, b) for x, after in zip(mine, [*mine[1:], None], strict=True))
+        if not inside and not gaps:
             continue
-        if mine:
-            gap = max(0, int(heartbeat.awake_s(excused, a, mine[0]["at"]) / period + 0.5) - 1)
-        else:
-            gap = int(heartbeat.awake_s(excused, a, b) / period + 0.5)
-        if not gap:
-            continue
-        d = out.setdefault(who, {"share": None, "n": 0, "worked": 0, "lost": 0, "since": None})
-        d["lost"] += gap
-        d["n"] += gap
-        d["share"] = d["worked"] / d["n"]
-    return out, up.excused_h
+        lost = count["lost"] + gaps
+        n = count["worked"] + lost
+        first = mine[0]
+        out[who] = {"share": count["worked"] / n if n else None, "n": n, "worked": count["worked"], "lost": lost,
+                    "since": first["at"] if first["at"] > a + float(first["period_s"]) else None}
+    start = max(a, beats[0]["at"]) if beats else b
+    return out, sum(max(0.0, min(z, b, now) - max(s, start)) for s, z in away) / 3600
 
 
 def _budget(home: Path) -> int:
@@ -324,24 +354,26 @@ def _budget(home: Path) -> int:
 PAGES_SQL = "FROM explorer_frontier WHERE status='fetched' AND fetched_at>=? AND fetched_at<?"
 
 
-def read_beats(home: Path, a: float, b: float) -> list[dict]:
-    """The beats of [a, b], with the ones before ``a`` that the heartbeat folder still keeps (a day's uptime counts
-    from the last beat before it)."""
-    return heartbeat.read(home, a - heartbeat.KEEP_DAYS * DAY, b)
+def read_beats(home: Path, a: float, now: float) -> list[dict]:
+    """The beats from ``a`` to ``now``, with the ones before ``a`` that the heartbeat folder still keeps: a day's uptime
+    needs the last beat before it and the first one after it."""
+    return heartbeat.read(home, a - heartbeat.KEEP_DAYS * DAY, now)
 
 
 def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: list[dict] | None = None,
-            point_in_time: bool = False, record_at: list[float] | None = None) -> dict:
+            point_in_time: bool = False, record_at: list[float] | None = None,
+            away: list[tuple[float, float]] | None = None) -> dict:
     """The score of the span ``a`` to ``b`` (``b`` at most ``now``). ``point_in_time`` adds what is only known as of now.
-    ``beats`` may reach back before ``a`` (``read_beats``); ``record_at`` is ``record_times(home)``, read once."""
+    ``beats`` reach back before ``a`` and on to ``now`` (``read_beats``); ``record_at`` is ``record_times(home)`` and ``away``
+    is ``heartbeat.excused`` of the beats, each worked out once. Raises ``Unreadable`` for a database it cannot read."""
     b = min(b, now + 1e-6)
     kept = records_from(now)
-    fr = _open(home / "explorer" / EXPLORER_DB)
-    main = _open(home / "ninshubur.db")
-    beats = read_beats(home, a, b + OFFLINE_WITHIN_S) if beats is None else beats
+    beats = read_beats(home, a, now) if beats is None else beats
     offline_at = _offline_times(beats)  # read past ``b``: the beat of a run that went offline comes after its request
-    beats = [x for x in beats if x["at"] < b]
+    fr = main = None
     try:
+        fr = _open(home / "explorer" / EXPLORER_DB, "the explorer's")
+        main = _open(home / "ninshubur.db", "the main")
         pages = (_all(fr, f"SELECT COUNT(*) {PAGES_SQL}", (a, b)) or [(0,)])[0][0]  # noqa: S608 — constant fragment
         worked_days = sorted({r[0] for r in _all(fr, f"SELECT DISTINCT date(fetched_at, 'unixepoch') {PAGES_SQL}", (a, b))})  # noqa: S608
         rec_a = max(a, kept)
@@ -357,12 +389,12 @@ def measure(home: Path, a: float, b: float, now: float, *, days: float, beats: l
         waiting = _waiting(fr, now) if point_in_time else None
         held = _held(fr, a) if point_in_time else {}
     finally:
-        for c in (fr, main):
-            if c is not None:
-                c.close()
+        for db in (fr, main):
+            if db is not None and db.conn is not None:
+                db.conn.close()
     record_at = record_times(home) if record_at is None else record_at
     records = sum(1 for t in record_at if rec_a <= t < b) if rec_a < b else None
-    up, excused_h = _day_uptime(beats, a, b)
+    up, excused_h = _day_uptime(beats, a, b, now, away)
     lost = _lost_beats(beats, a, b)
     span_days = (b - a) / DAY
     return {
@@ -394,9 +426,9 @@ def stored(home: Path) -> dict[str, dict]:
 
 
 def daily_row(home: Path, day: str, now: float, beats: list[dict] | None = None, *, current: bool = False,
-              record_at: list[float] | None = None) -> dict:
+              record_at: list[float] | None = None, away: list[tuple[float, float]] | None = None) -> dict:
     a = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
-    m = measure(home, a, a + DAY, now, days=1, beats=beats, point_in_time=current, record_at=record_at)
+    m = measure(home, a, a + DAY, now, days=1, beats=beats, point_in_time=current, record_at=record_at, away=away)
     return {"day": day, "partial": now < a + DAY, **{k: v for k, v in m.items() if k not in ("from", "to", "days", "span_days")}}
 
 
@@ -449,7 +481,8 @@ def _write_whole(path: Path, text: str) -> None:
 
 
 def store_today(home: Path, now: float) -> dict:
-    """Write (or replace) today's row: one row a day, whatever the number of runs."""
+    """Write (or replace) today's row: one row a day, whatever the number of runs. A database that cannot be read raises
+    before anything is written, so the row that is there stays."""
     row = daily_row(home, day_of(now), now, current=True)
     row["at"] = now
     path = store_path(home)
@@ -470,12 +503,13 @@ def summary(home: Path, now: float, days: int) -> dict:
     names = window_days(now, days)
     a = datetime.strptime(names[0], "%Y-%m-%d").replace(tzinfo=UTC).timestamp()
     beats = read_beats(home, a, now)
+    away = heartbeat.excused(beats, now)
     record_at = record_times(home)
-    whole = measure(home, a, now, now, days=days, beats=beats, point_in_time=True, record_at=record_at)
+    whole = measure(home, a, now, now, days=days, beats=beats, point_in_time=True, record_at=record_at, away=away)
     old = stored(home)
     rows = []
     for d in names:
-        r = daily_row(home, d, now, beats, current=(d == names[-1]), record_at=record_at)
+        r = daily_row(home, d, now, beats, current=(d == names[-1]), record_at=record_at, away=away)
         if r["waiting"] is None and d in old:
             r["waiting"] = old[d].get("waiting")
         rows.append(r)
@@ -669,7 +703,10 @@ def route(site, request) -> tuple[int, dict]:
     if not raw.isdigit() or int(raw) not in PAGE_DAYS:
         return 422, {"error": "days is 7, 14 or 30"}
     now = site.now() if callable(getattr(site, "now", None)) else time.time()
-    s = summary(site.home, now, int(raw))
+    try:
+        s = summary(site.home, now, int(raw))
+    except Unreadable as e:
+        return 503, {"error": str(e)}
     return 200, {"generated_at": now, "days": int(raw), "choices": list(PAGE_DAYS), "summary": s,
                  "losses": losses(site.home, now, int(raw), s)}
 

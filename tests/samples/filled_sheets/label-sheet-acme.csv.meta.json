@@ -1,0 +1,129 @@
+{
+  "profile": "acme",
+  "created_at": "2026-10-12T12:00:00Z",
+  "seed": 7,
+  "sample_asked": 6,
+  "sampled": 6,
+  "population": 100,
+  "question": "Would this organisation take on the offered work?",
+  "subject": "company",
+  "must": [],
+  "must_not": [],
+  "labels": [
+    "fit",
+    "no_fit"
+  ],
+  "positive": "fit",
+  "prompt_hash": "262dbf6f9fe572d2",
+  "max_lines": 12,
+  "columns": [
+    "row",
+    "subject_key",
+    "name",
+    "lines",
+    "evidence",
+    "links",
+    "label",
+    "note"
+  ],
+  "strata": [
+    {
+      "stratum": "board+forum/many",
+      "population": 10,
+      "sampled": 1
+    },
+    {
+      "stratum": "board/few",
+      "population": 4,
+      "sampled": 1
+    },
+    {
+      "stratum": "board/many",
+      "population": 23,
+      "sampled": 1
+    },
+    {
+      "stratum": "board/some",
+      "population": 33,
+      "sampled": 2
+    },
+    {
+      "stratum": "forum/few",
+      "population": 30,
+      "sampled": 1
+    }
+  ],
+  "excluded": [],
+  "rows": [
+    {
+      "row": 1,
+      "subject_key": "company:c112",
+      "stratum": "forum/few",
+      "evidence_hash": "c7f151d849b825b3",
+      "item_ids": [
+        1120
+      ],
+      "total": 1
+    },
+    {
+      "row": 2,
+      "subject_key": "company:c044",
+      "stratum": "board/many",
+      "evidence_hash": "b94faad591b5fc0f",
+      "item_ids": [
+        440,
+        441,
+        442
+      ],
+      "total": 44
+    },
+    {
+      "row": 3,
+      "subject_key": "company:c018",
+      "stratum": "board/some",
+      "evidence_hash": "d64e1098b9f9cf34",
+      "item_ids": [
+        180,
+        181,
+        182
+      ],
+      "total": 18
+    },
+    {
+      "row": 4,
+      "subject_key": "company:c004",
+      "stratum": "board/few",
+      "evidence_hash": "a4b2cec9d0d97d89",
+      "item_ids": [
+        40,
+        41,
+        42
+      ],
+      "total": 4
+    },
+    {
+      "row": 5,
+      "subject_key": "company:c204",
+      "stratum": "board+forum/many",
+      "evidence_hash": "f1bb15c443c2e3e1",
+      "item_ids": [
+        2040,
+        2041,
+        2042
+      ],
+      "total": 40
+    },
+    {
+      "row": 6,
+      "subject_key": "company:c037",
+      "stratum": "board/some",
+      "evidence_hash": "0e83028b41b083a1",
+      "item_ids": [
+        370,
+        371,
+        372
+      ],
+      "total": 37
+    }
+  ]
+}

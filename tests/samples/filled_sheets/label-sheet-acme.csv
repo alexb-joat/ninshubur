@@ -1,0 +1,17 @@
+row,subject_key,name,lines,evidence,links,label,note
+1,company:c112,Company 112,1,[1] Line 1 of company 112,,fit,
+2,company:c044,Company 44,3,"[1] Line 1 of company 44
+[2] Line 2 of company 44
+[3] Line 3 of company 44",,no_fit,
+3,company:c018,Company 18,3,"[1] Line 1 of company 18
+[2] Line 2 of company 18
+[3] Line 3 of company 18",,fit,
+4,company:c004,Company 4,3,"[1] Line 1 of company 4
+[2] Line 2 of company 4
+[3] Line 3 of company 4",,no_fit,
+5,company:c204,Company 204,3,"[1] Line 1 of company 204
+[2] Line 2 of company 204
+[3] Line 3 of company 204",,fit,
+6,company:c037,Company 37,3,"[1] Line 1 of company 37
+[2] Line 2 of company 37
+[3] Line 3 of company 37",,fit,

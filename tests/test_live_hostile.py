@@ -144,7 +144,7 @@ def test_live_hostile_a_look_carries_the_page_as_data_and_fetches_no_url_from_it
     assert grep_home(home, "onerror=alert(2)") == []
 
 
-def test_live_hostile_look_stream_on_stdout_is_inert(home, tmp_path, capsys):
+def test_live_hostile_look_stream_on_stdout_is_inert(home, tmp_path, capsys, pauses):
     write_config(home, GREENHOUSE)
     root = tmp_path / "replay" / "greenhouse"
     root.mkdir(parents=True)

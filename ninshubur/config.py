@@ -8,11 +8,13 @@ shape and the trust blocks; anything invalid is a ``ConfigError`` and nothing ru
 from __future__ import annotations
 
 import copy
+import math
 import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -259,6 +261,30 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     return cfg
 
 
+def amount(value: Any) -> float | None:
+    """``value`` as a plain number of 0 or more, else None. Nothing is larger than NaN, so as a cap it would be no cap."""
+    try:
+        n = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return n if math.isfinite(n) and n >= 0 else None
+
+
+def same_address(a: str, b: str) -> bool:
+    """True when two model URLs name one server: ``localhost``, ``127.0.0.1`` and ``::1`` are all this machine."""
+    def parts(url: str) -> tuple:
+        u = urlsplit(url.strip().rstrip("/"))
+        host = (u.hostname or "").lower()
+        host = "127.0.0.1" if host in ("localhost", "::1") else host
+        try:
+            port = u.port or {"http": 80, "https": 443}.get(u.scheme.lower())
+        except ValueError:
+            return (url,)
+        return u.scheme.lower(), host, port, u.path
+
+    return parts(a) == parts(b)
+
+
 def _validate_llm(cfg: Config) -> None:
     local = cfg.get("llm", "local", "base_url")
     if check_url(str(local), allow_http_local=True) is not None or host_of(str(local)) not in ("127.0.0.1", "localhost", "::1"):
@@ -270,7 +296,7 @@ def _validate_llm(cfg: Config) -> None:
     if cfg.get("llm", "router", "enabled"):
         if check_url(router, allow_http_local=True) is not None:
             raise ConfigError(f"llm.router.base_url must be https, or http on this machine, got {router!r}")
-        if router.rstrip("/") == str(local).rstrip("/"):
+        if same_address(router, str(local)):
             # Same address: the "local" slot would be the router, and person data could reach a cloud model.
             raise ConfigError("llm.local.base_url must not be the router's address (llm.router.base_url)")
         models = cfg.get("llm", "router", "models", default={}) or {}
@@ -278,7 +304,7 @@ def _validate_llm(cfg: Config) -> None:
             raise ConfigError("llm.router.models must list at least one model with price_usd_per_mtok")
         for name, m in models.items():
             price = (m or {}).get("price_usd_per_mtok") if isinstance(m, dict) else None
-            if not isinstance(price, dict) or any(float(price.get(k, -1)) < 0 for k in ("input", "output")):
+            if not isinstance(price, dict) or any(amount(price.get(k)) is None for k in ("input", "output")):
                 raise ConfigError(f"llm.router.models.{name}.price_usd_per_mtok needs input and output >= 0")
     for slot in ("local", "router"):
         c = int(cfg.get("llm", slot, "concurrency", default=1) or 0)
@@ -287,8 +313,9 @@ def _validate_llm(cfg: Config) -> None:
     if cfg.get("llm", "person_data") != "local_only":
         raise ConfigError("llm.person_data must be 'local_only'")
     for k in ("daily_usd", "daily_tokens"):
-        if float(cfg.get("llm", "caps", k, default=0)) < 0:
-            raise ConfigError(f"llm.caps.{k} must be >= 0")
+        v = cfg.get("llm", "caps", k, default=0)
+        if amount(v) is None:
+            raise ConfigError(f"llm.caps.{k} must be a plain number of 0 or more, got {v!r}")
 
 
 # Load on other people's hosts: limits config.yaml can't cross. Each was a way to switch politeness off from config alone.

@@ -166,7 +166,8 @@ def test_the_counts_are_the_hand_worked_ones(home):
     assert s["sources"] == {"sources": 3, "by_adapter": {"greenhouse": {"sources": 2, "enabled": 1, "health": {"broken": 1, "ok": 1}},
                                                          "lever": {"sources": 1, "enabled": 1, "health": {"quarantined": 1}}}}
     assert s["llm_runs"]["by_model"]["claude-haiku-5-5"] == {"runs": 2, "answered": 15, "failed": 1, "input_tokens": 1500,
-                                                             "output_tokens": 300, "usd_as_recorded": 0.75}
+                                                             "output_tokens": 300, "usd_as_recorded": 0.75, "usd_known": 0.75, "usd_estimated": 0.0,
+                                                             "runs_cost_not_known": 0, "runs_without_cost": 0}
     assert s["llm_runs"]["by_model"]["other (not a plain model name)"]["runs"] == 1 and s["llm_runs"]["runs"] == 3
     assert s["explorer"] == {"by_state": {"candidate": 2, "trial": 1, "admitted": 1, "rejected": 1}, "candidates": 5}
 
@@ -246,6 +247,49 @@ def test_a_missing_table_leaves_its_section_out_with_one_line_why(home):
     assert {x["section"] for x in rep["left_out"]} >= {"llm_runs", "companies", "explorer"}
     assert "llm_runs" not in rep["tables_read"] and "fetches" in rep["tables_read"]
     assert "Left out: " in text.split("---")[-1]
+
+
+def test_model_runs_whose_cost_is_not_known_are_counted_and_not_shown_as_free(home):
+    conn = connect(home)
+    run = "INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at, finished_at, status, answered, input_tokens, usd) VALUES "
+    conn.execute(run + "('qualify','p','router','old','h',?,?,'done',12,0,0)", (NOW, NOW))        # no counts, before estimates
+    conn.execute(run + "('qualify','p','router','old','h',?,NULL,'running',8,800,0.016)", (NOW,))  # killed
+    conn.execute(run + "('qualify','p','local','own','h',?,?,'done',12,0,0)", (NOW, NOW))         # costs nothing
+    conn.execute(run + "('qualify','p','router','dead','h',?,?,'done',12,0,0)", (NOW, NOW))
+    conn.close()
+    rep = report(home)
+    by = rep["sections"]["llm_runs"]["by_model"]
+    assert [by[m]["runs_cost_not_known"] for m in ("old", "own", "dead")] == [2, 0, 1]
+    text = RR.render_markdown(rep)
+    assert "| old | 2 | 20 | 0 | 800 | 0 | at least 0.0160 | 0.0160 | 0.0000 | 2 |" in text
+    assert "| dead | 1 | 12 | 0 | 0 | 0 | not known | 0.0000 | 0.0000 | 1 |" in text
+    assert "| own | 1 | 12 | 0 | 0 | 0 | 0.0000 | 0.0000 | 0.0000 | 0 |" in text
+
+
+def test_a_sum_that_is_partly_an_estimate_reads_about_and_at_least_is_only_said_of_what_is_known(home):
+    conn = connect(home)
+    run = ("INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at, finished_at, status, answered, input_tokens, usd, "
+           "usd_estimated) VALUES ('qualify','p','router',?,'h',?,?,?,7,?,?,?)")
+    conn.execute(run, ("killed", NOW, None, "running", 7000, 0.1142, 0.1002))  # one call was out, with $0.1002 set aside
+    conn.execute(run, ("late", NOW, NOW, "done", 7000, 0.05, 0.01))
+    conn.execute(run, ("mixed", NOW, None, "running", 7000, 0.1142, 0.1002))
+    conn.execute(run, ("mixed", NOW, NOW, "done", 0, 0, 0))                    # no figures at all: the sum may be far too low
+    conn.close()
+    rep = report(home)
+    assert rep["sections"]["llm_runs"]["by_model"]["killed"]["usd_known"] == 0.014
+    text = RR.render_markdown(rep)
+    assert "| killed | 1 | 7 | 0 | 7,000 | 0 | about 0.1142 | 0.0140 | 0.1002 | 1 |" in text
+    assert "| late | 1 | 7 | 0 | 7,000 | 0 | about 0.0500 | 0.0400 | 0.0100 | 0 |" in text
+    assert "| mixed | 2 | 14 | 0 | 7,000 | 0 | at least 0.0140 | 0.0140 | 0.1002 | 2 |" in text
+
+
+def test_model_runs_from_before_costs_could_be_estimates_are_still_reported(home):
+    conn = connect(home)
+    add_run(conn, "claude-haiku-5-5", 3, 0, 100, 10, 0.25, NOW)
+    conn.execute("ALTER TABLE llm_runs DROP COLUMN usd_estimated")
+    conn.close()
+    row = report(home)["sections"]["llm_runs"]["by_model"]["claude-haiku-5-5"]
+    assert (row["usd_as_recorded"], row["usd_estimated"]) == (0.25, 0.0)
 
 
 def test_a_column_an_older_schema_lacks_leaves_the_section_out_not_the_page(home):

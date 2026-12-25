@@ -62,7 +62,7 @@
         h('td', { class: 'n', 'data-label': 'Records' }, r.records === null ? h('span', { class: 'dim', title: 'hand-off files older than 14 days are pruned' }, 'pruned') : n0(r.records)),
         h('td', { class: 'n', 'data-label': 'Uptime' }, up && up.share !== null
           ? h('span', null, pc(up.share) + ' of ' + n0(up.n), up.since ? h('span', { class: 'dim small' }, ' from ' + P.hhmm(up.since)) : null)
-          : h('span', { class: 'dim', title: 'no heartbeat yet' }, '—')),
+          : h('span', { class: 'dim', title: 'no cycle counted: no heartbeat yet, or the machine was off or asleep' }, '—')),
         h('td', { class: 'n', 'data-label': 'URLs waiting' }, r.waiting ? n0(r.waiting.urls) : h('span', { class: 'dim', title: 'only known for a day this command ran' }, 'n/a')));
     });
     const head = ['Day', 'Pages', 'Requests lost (explorer)', 'Records', 'Uptime', 'URLs waiting'];

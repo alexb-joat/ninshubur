@@ -48,7 +48,7 @@ def test_ashby_with_the_reviewed_status_stores_jobs_and_groups_them_by_company(h
     assert len(hiring) == 1 and hiring[0].entity_keys[0] == "company:acme.example" and len(hiring[0].item_ids) == 3
 
 
-def test_sources_add_admits_ashby_only_with_the_reviewed_status(home, capsys, monkeypatch):
+def test_sources_add_admits_ashby_only_with_the_reviewed_status(home, capsys, monkeypatch, pauses):
     """The refusal names the fix; with the flag the source is admitted and the status is written to config."""
     import yaml
 

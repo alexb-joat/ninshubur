@@ -95,10 +95,10 @@ def describe(name: str, items: list[dict], held: int = 0) -> str:
 
 def decisions_by_company(conn: sqlite3.Connection, profile: str) -> dict[str, str]:
     """Company key -> 'accepted' or 'dismissed': your latest decision on any of the profile's suggestions naming the company
-    (``done`` counts as accepted). Reads only."""
+    (``done`` counts as accepted). The latest is the one stored last, whatever the clock said. Reads only."""
     out: dict[str, str] = {}
     for r in db_rows(conn, """SELECT s.entity_keys AS keys, f.status AS status FROM feedback f JOIN suggestions s ON s.id = f.suggestion_id
-                              WHERE s.profile=? ORDER BY f.at, f.id""", (profile,)):
+                              WHERE s.profile=? ORDER BY f.id""", (profile,)):
         decision = "accepted" if r["status"] in ("accepted", "done") else "dismissed" if r["status"] == "dismissed" else None
         for key in uj(r["keys"], []):
             if isinstance(key, str) and key.startswith("company:"):
@@ -234,8 +234,8 @@ def _item_sources(conn: sqlite3.Connection, ids: list[int]) -> set[str]:
 def _answers(conn: sqlite3.Connection, profile: str) -> dict[str, dict]:
     """The newest qualify answer per company for this profile, whatever the model."""
     best: dict[str, dict] = {}
-    for r in Q.latest(conn, profile):
-        if r["subject_key"] not in best or r["id"] > best[r["subject_key"]]["id"]:
+    for r in sorted(Q.latest(conn, profile), key=lambda r: r["id"]):
+        if Q.replaces(r, best.get(r["subject_key"])):
             best[r["subject_key"]] = r
     return best
 

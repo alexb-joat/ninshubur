@@ -1,0 +1,11 @@
+﻿row;look here;name;page;publisher;price;is this what you asked for? yes or no;columns with a wrong or missing value;note
+1;https://other.example/p;Set 15;https://other.example/d/15;;15.0;yes;price;
+2;https://other.example/p;Set 27;https://other.example/d/27;;27.0;yes;;
+3;https://other.example/p;Set 0;https://other.example/d/0;;;yes;;
+4;https://shelf.example/p;Set 22;https://shelf.example/d/22;;;yes;;
+5;https://shelf.example/p;Set 14;https://shelf.example/d/14;;;yes;;
+6;https://shelf.example/p;Set 7;https://shelf.example/d/7;;7.0;yes;;
+7;https://shelf.example/p;Set 17;https://shelf.example/d/17;;17.0;yes;;
+8;https://shelf.example/p;Set 23;https://shelf.example/d/23;;23.0;yes;;
+9;https://shelf.example/p;Set 5;https://shelf.example/d/5;;5.0;;;
+10;https://shelf.example/p;Set 25;https://shelf.example/d/25;;25.0;no;;seen twice

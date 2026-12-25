@@ -6,6 +6,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import shutil
+import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -244,3 +247,57 @@ def test_answers_from_another_sheet_or_a_bad_header_are_refused(tmp_path):
     p.write_text("a,b\n1,2\n")
     with pytest.raises(ValueError, match="export it again"):
         A.read_answers(p, "mine")
+
+
+in_node = pytest.mark.skipif(shutil.which("node") is None, reason="runs the page's script in Node")
+
+
+def _in_tabs(tmp_path, *mode: str) -> dict:
+    fields = {"alpha": (A.Field("status", "Status"),)}
+    some = [A.Record("alpha", f"a{i}", f"https://alpha.example/a{i}", "2026-12-07T13:00:00Z", {"status": "x"}) for i in range(3)]
+    page = tmp_path / "sheet.html"
+    page.write_text(A.render_sheet(some, fields, seed=1), encoding="utf-8")
+    script = Path(__file__).with_name("blind_check_tabs.js")
+    run = subprocess.run(["node", str(script), str(page), *mode], capture_output=True, encoding="utf-8", timeout=60)
+    assert run.returncode == 0, run.stderr[-800:]
+    return json.loads(run.stdout)
+
+
+@in_node
+@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
+def test_two_tabs_of_one_sheet_keep_each_others_answers(tmp_path, events):
+    got = _in_tabs(tmp_path, *(["events"] if events else []))
+    assert got["saved"] == ["first", "second", "third"] and got["shown"] == "first"
+    assert got["last"] == ["changed", "second", "third"]
+    assert got["exported"] == ["changed", "latest", "second"] and got["line"]
+    assert got["live"] is events and got["count"] == "3 of 3 done"
+
+
+@in_node
+@pytest.mark.parametrize("fault", ["full", "blocked"])
+def test_an_answer_the_browser_cannot_save_stays_in_the_page_and_is_exported(tmp_path, fault):
+    got = _in_tabs(tmp_path, fault)
+    assert got["shown"] == "corrected" and got["exported"] == got["again"] == ["corrected", "second"]
+    assert got["count"] == "2 of 3 done" and got["late"]
+    assert got["told"] == 1 and "export the CSV" in got["line"]
+    assert got["saved"] == ["corrected", "second"] and got["after"].startswith("Saved in this browser · last export")
+
+
+@in_node
+@pytest.mark.parametrize("events", [True, False], ids=["told of each save", "not told"])
+@pytest.mark.parametrize("fault", ["full", "blocked"])
+def test_the_answer_given_last_wins_when_one_tab_could_not_save(tmp_path, fault, events):
+    got = _in_tabs(tmp_path, fault, *(["events"] if events else []))
+    assert got["savedLast"] == ["saved"] * 3         # exported by the first tab, by the second, and in the storage
+    assert got["unsavedLast"] == ["unsaved"] * 3
+
+
+def test_answers_whose_id_is_not_in_the_sample_are_counted_and_named(tmp_path):
+    rs = [A.Record("alpha", i, f"https://e.example/{i}", "t", {"status": "open"}) for i in ("2412.01230", "2412.5")]
+    p = tmp_path / "a.csv"
+    _csv(p, sid := A.sheet_id(rs, 1), [(1, "alpha", "2412.0123", "status", "open", "", "x"), (1, "alpha", "2412.0123", "start", "", "not_shown", "x"),
+                                       (2, "alpha", "2412.5", "status", "open", "", "x"), (3, "alpha", "gone", "status", "", "", "x")])
+    s = A.score(rs, FIELDS, A.read_answers(p, sid))
+    assert s["answered_records"] == 1 and s["unknown_ids"] == ["alpha:2412.0123"]      # an empty cell is no answer
+    assert "1 id in the answers is not in the sample, so its answers are not counted: alpha:2412.0123" in A.format_score(s)
+    assert "not in the sample" not in A.format_score({**s, "unknown_ids": []})

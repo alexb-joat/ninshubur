@@ -16,6 +16,7 @@ from ninshubur.analyze import embed as E
 from ninshubur.analyze.suggest import Suggester
 from ninshubur.config import load_config
 from ninshubur.db import connect, rows
+from ninshubur.llm import LLMError
 from ninshubur.policy import Policy
 from ninshubur.profiles import Profile
 from tests.conftest import NOW, write_config
@@ -339,3 +340,55 @@ def test_group_scores_are_none_while_the_profile_has_no_anchor_vectors(home):
     conn = connect(home)
     add_item(conn, 1, "aa")
     assert E.group_scores(conn, MODEL, P(keywords=["x"]), {"g": [dict(rows(conn, "SELECT * FROM items")[0])]}, prefixes=PREFIXES) is None
+
+
+class Refusing(Fake):
+    """An embedder that refuses, with ``status``, every request holding a text with ``word`` in it."""
+
+    def __init__(self, status: int, word: str = "") -> None:
+        super().__init__()
+        self.status, self.word = status, word
+
+    async def __call__(self, texts: list[str]) -> list[list[float]]:
+        vecs = await super().__call__(texts)
+        if any(self.word in t for t in texts):
+            raise LLMError(f"http_{self.status}", "input length exceeds the context length", status=self.status,
+                           fatal=self.status < 500)
+        return vecs
+
+
+@pytest.mark.parametrize("status", [400, 413, 500])
+def test_one_refused_item_does_not_stop_the_others(home, status):
+    conn = connect(home)
+    for i in range(1, 6):
+        add_item(conn, i, f"Request {i}", text="enormous page" if i == 5 else "")
+    fake = Refusing(status, "enormous")
+    counts = fill(conn, fake, {"p": P(keywords=["automation"])}, batch=2)
+    assert [r["item_id"] for r in rows(conn, "SELECT item_id FROM embeddings ORDER BY item_id")] == [1, 2, 3, 4]
+    assert counts["skipped"] == 1 and counts["anchors"] >= 1
+    assert rows(conn, "SELECT key FROM meta WHERE key LIKE ?", (E.ANCHOR_KEY + "%",))
+
+
+def test_a_server_that_refuses_everything_still_stops_the_fill(home):
+    conn = connect(home)
+    for i in range(1, 41):
+        add_item(conn, i, f"Request {i}")
+    fake = Refusing(400)
+    with pytest.raises(LLMError, match="context length"):
+        fill(conn, fake, {})
+    assert len(fake.calls) == 2  # the batch, then one short text to tell a bad server from a bad text
+
+
+def test_refused_texts_step_aside_so_that_others_get_their_turn(home):
+    conn = connect(home)
+    for i in range(1, 13):
+        add_item(conn, i, f"Request {i}", text="enormous page" if i > 8 else "")  # the four newest are refused
+    fake = Refusing(400, "enormous")
+    for _ in range(3):
+        fill(conn, fake, {}, limit=4, batch=4)
+    assert [r["item_id"] for r in rows(conn, "SELECT item_id FROM embeddings ORDER BY item_id")] == list(range(1, 9))
+    conn.execute("UPDATE meta SET value='0' WHERE key LIKE 'embed_refused:%'")  # a day later they are tried again
+    fake.word = "no such word"
+    fill(conn, fake, {}, limit=4)
+    assert len(rows(conn, "SELECT item_id FROM embeddings")) == 12
+    assert not rows(conn, "SELECT 1 FROM meta WHERE key LIKE 'embed_refused:%'")

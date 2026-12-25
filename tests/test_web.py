@@ -53,7 +53,8 @@ class Page:
     def __init__(self, home: Path, ancestors=web.DEFAULT_FRAME_ANCESTORS):
         self.site = web.Site(home, 0, ancestors, now=lambda: NOW)
         self.port = self.site.port
-        self.thread = threading.Thread(target=self.site.serve_forever, daemon=True)
+        # serve_forever looks every half second whether it was asked to stop, and close() waits for that look; here every 10 ms
+        self.thread = threading.Thread(target=self.site.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
 
     def call(self, method: str, path: str, *, host: str | None = None, headers: dict | None = None, body: bytes | None = None):

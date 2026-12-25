@@ -1,0 +1,44 @@
+# The macOS jobs of ci.yml, on their own: GitHub often has no macOS machine free and cancels them ("The job was not
+# acquired by Runner of type hosted"), which made the whole ci run count as failed. A real macOS failure shows here.
+# Keep the steps the same as the test job's in ci.yml.
+name: ci-macos
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: the workflow can read the repo and nothing else.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        python: ["3.11", "3.13", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20  # macOS jobs take 9.5–10 min (29 Nov), so 10 cut them off
+    steps:
+      # Actions pinned to full commit SHAs (tags can be moved; SHAs can't).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        # Hash-pinned lockfiles arrive in Phase 5; until then the two runtime deps come from PyPI.
+        run: pip install -e ".[dev]"
+      - name: Tests (no network; every unexpected host answers 599)
+        # -rs lists every skipped test with its reason (the explorer is Linux only; a runner can't fence a unit).
+        run: python -m pytest -q -rs
+      - name: Smoke (replayed samples through the real pipeline and CLI)
+        run: python scripts/smoke.py
+      - name: Example config loads
+        env:
+          NINSHUBUR_CONFIG: config.example.yaml
+        run: python -m ninshubur check

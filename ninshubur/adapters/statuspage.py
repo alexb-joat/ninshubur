@@ -42,14 +42,20 @@ class Statuspage:
             p.findings.append(Finding("high", "not_json", str(e)[:80]))
             return ParseResult(projection=p)
         hosts = tuple(sorted(self.spec.hosts))
+        cap = int(get_schema("statuspage_summary.v1")["max_items"])
         inc = project(data, get_schema("statuspage_summary.v1"), now, allowlisted_hosts=hosts)
         comp = project(data, get_schema("statuspage_components.v1"), now, allowlisted_hosts=hosts)
+        # The page lists its open incidents, so one that is missing has left it, unless the list itself is in doubt: a row that
+        # could not be read, or a page without components. An empty list beside a component that is down contradicts itself.
+        down = any(r["status"] in ("partial_outage", "major_outage") for r in comp.rows)
+        calm = bool(inc.rows) or not (down or comp.dropped_rows)
+        whole = not inc.dropped_rows and not inc.findings and len(inc.rows) < cap and bool(comp.rows) and calm
         merged = inc
         merged.checked += comp.checked
         merged.violations += comp.violations
         merged.dropped_rows += comp.dropped_rows
         merged.findings.extend(f for f in comp.findings if f not in merged.findings)
-        res = ParseResult(projection=merged)
+        res = ParseResult(projection=merged, all_open_incidents=whole)
         for row in inc.rows:
             dates = []
             if row.get("created_at"):

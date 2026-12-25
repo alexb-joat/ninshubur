@@ -118,7 +118,7 @@ def test_resuming_a_quarantined_source_keeps_the_quarantine(cli, home):
     assert "event-sites" in out and "quarantined" in out and "(paused)" not in out
 
 
-def test_sources_test_refuses_bad_source(cli, home, monkeypatch):
+def test_sources_test_refuses_bad_source(cli, home, monkeypatch, pauses):
     """A source whose trust block fails hard criteria is refused before any fetch."""
     import yaml
     cfg = yaml.safe_load((home / "config.yaml").read_text())
@@ -180,3 +180,10 @@ def test_term_safe_keeps_ordinary_text():
     from ninshubur.termsafe import term_safe
     assert term_safe("Konferenz 2026\tBerlin\n\u2764 caf\u00e9") == "Konferenz 2026\tBerlin\n\u2764 caf\u00e9"
     assert term_safe("a\rb\x1b[Kc") == "a?b?[Kc"
+
+
+@pytest.mark.parametrize("minutes", ["-30", "1000000000", "10081", "ten"])
+def test_done_refuses_minutes_nobody_can_have_spent(cli, capsys, minutes):
+    with pytest.raises(SystemExit) as e:
+        cli("done", "1", "--outcome", "reply", "--minutes", minutes)
+    assert e.value.code == 2 and "0 to 10080 (a week)" in capsys.readouterr().err

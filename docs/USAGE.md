@@ -238,7 +238,8 @@ Eightfold and Phenom sites run on the company's own domain, so no pattern fits t
 `trust.hosts` exactly (lower case, no wildcard, no `https://`, no user name, no port) and a host that is not there gets no
 request. The run's note names what was refused. The items are `hiring` items with a title, a place, a link on the
 platform's own host and, where the platform gives one, the posted date; Workday gives only "3 days ago" and "30+ days ago",
-so the first becomes a day and the second is left without a date. Phenom and Atlassian descriptions are reduced to text and
+so the first becomes a day and the second is left without a date, unless an earlier read knew the day: a known day stays.
+Phenom and Atlassian descriptions are reduced to text and
 cut at 2000 characters; the others give none. A 429 from a site leaves that run without items from the request and
 the fetcher backs the host off; nothing is retried in the same run.
 
@@ -328,6 +329,9 @@ aliases file: /home/you/.ninshubur/company_aliases.yaml
 ```
 
 `CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards, and Lever boards under 100 jobs); `gone_at` in the items CSV has the day.
+An incident that has left its status page has a `gone_at` too. The page does not say how it ended, so its status is `unlisted`, not `resolved`.
+A conference has one when it is in none of the confs.tech lists any more that had it; one that got a new date there keeps its record, with the new date. That holds for a new date
+at most 183 days from the old one, with the same name and the same city or address, in place of the old date. Two records can still appear when the new date is read in another list while the old one still stands or could not be loaded.
 
 The aliases file maps a name to a company name or a domain, one line each; a value with a dot
 and no spaces is a domain. Paste only the lines you agree with:
@@ -349,6 +353,21 @@ the last 30 days (`<Name> is hiring: <n> roles (<most relevant title>)`, the fiv
 evidence, the total in the reasons). A new posting updates that suggestion instead of adding one.
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
 when you decided; then a new suggestion starts.
+
+Calls for papers, conferences, service requests and outages get one suggestion per event and profile, for as long as
+the event qualifies. What you decide sticks, and the suggestion keeps the text and the dates it had when you decided:
+later builds don't move them on, and text that turns tainted or held afterwards doesn't get in. One exception is
+a call for papers you accepted whose deadline moves. The suggestion and its calendar entry then follow, up to the day
+you accepted it for, as long as the new deadline is at least three days away, and the title, steps and link are brought
+up to date with it. While the deadline stays, a changed link or place of an accepted call isn't shown. When the source
+or the record is on hold, only an earlier deadline gets in, no text; a later one doesn't. `ninshubur suggest --held`
+then lists the call with the day the source gives now, and the text follows once the hold ends. A deadline later than the day you decided on starts a new
+suggestion. A conference you accepted that moves to another day, earlier or later, is suggested once more with the new
+dates; one you dismissed or marked done only when it moves later. The accepted suggestion keeps its text. When the event now starts before
+the deadline you accepted, for a conference or its call for papers, that deadline moves to the new start day and stays there. An undecided
+suggestion follows the new date. Where the new date makes a second record, that one gets suggestions of its own.
+A conference has two suggestions, one before it and one after it. A renamed profile starts without decisions. Databases from before this change hold a copy per week: the next `run` keeps one, sets the
+other undecided copies to `expired` and deletes none.
 
 Databases from before this change hold one hiring suggestion per posting. The next `run` expires
 the ones a company suggestion now covers (never the ones you already decided). To see the numbers
@@ -425,7 +444,7 @@ that one event and never reaches the others. Everything extracted is marked **un
 planted fake speaker can at worst produce a suggestion that says "verify before contact".
 
 ```bash
-ninshubur suggest --kind conference_prospecting          # one suggestion per crawled event
+ninshubur suggest --kind conference_prospecting          # per crawled event and profile
 ninshubur show 12                                         # ... with the prospect table
 ninshubur export prospects --format csv --event 2026-saastock   # or --profile <client>, --since 30d
 ninshubur lookup "SaaStock" --dry-run                     # crawl one event now, store nothing, print what was found
@@ -472,29 +491,62 @@ What happens for each company:
    E-mail addresses, links with `://` or `www.`, @handles and phone numbers are replaced by placeholders before the
    line leaves the database; names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
-3. **Check.** The reply must be one JSON object with an allowed label and at least one cited line
+3. **Check.** The reply must hold one JSON object with an allowed label and at least one cited line
    number, and every cited number must be a line that was shown. A reply that fails gets one
    retry; after that the company is recorded as failed with the cause (`not_json`, `bad_shape`,
-   `bad_label`, `no_citation`, `bad_citation`). A reason that trips a taint detector is dropped.
-4. **Record.** Table `llm_runs` has one row per run (model, counts, tokens, cost, how it ended),
+   `bad_label`, `no_citation`, `bad_citation`, `unclear_reply`). `unclear_reply` means the object came with
+   other words where the evidence could have supplied it (a shown line has a brace or says "label"): a model that
+   declines an instruction planted in a page and quotes it sends the same object as one that obeyed, so neither is
+   taken as the answer. A code fence and the model's thinking up to `</think>` don't count as words. A reason that trips a taint detector is dropped.
+4. **Record.** Table `llm_runs` has one row per run (model, counts, tokens, cost, how it ended:
+   `done`, `failed` when no company was answered, or `stopped:` with the reason),
    table `qualifications` one row per company and run (label, cited lines, the items behind the
    lines, reason). `logs/llm.jsonl` records each call without prompt or reply text.
 
-A company whose evidence, question and model are unchanged since its last good answer is not asked
-again; `--again` asks anyway. `--limit N` asks only the first N.
+A company whose evidence, question and model are unchanged since a good answer is not asked
+again, nor is one whose answer was `unclear_reply`; `--again` asks anyway. `--limit N` asks only the first N.
+
+**Local means local.** `llm.local.base_url` must not be the router's address, also not under another name of this
+machine (`localhost`, `127.0.0.1`, `::1`). Before the first call Ninshubur asks the local server's `/models`, and
+refuses a server that says it is Trioditis. While that list can't be had (no connection, a timeout, 429 or a server
+error), or the server refuses it (401, 403; the key named in `llm.local.api_key_env` is sent with it), nothing is
+sent. These checks don't catch every router: one on this machine that is not Trioditis and lists its models, or has
+no list, is taken as local.
+
+**When the server fails.** A refused request (a wrong key or model, no credit) stops the run at once, and so do five
+companies in a row that get no reply at all. The next run asks those that got no reply after all the others.
 
 **Cost.** The local model is the default and costs nothing. A remote slot (`--slot router` or
-`cloud`) runs only with `--max-usd`, and the run stops before a batch whose worst case could pass
-the cap; what was answered is kept and the next run asks the rest. The estimate counts four
-characters per token, so read it as a guide. The daily caps under `llm.caps` apply as well. The only
+`cloud`) runs only with `--max-usd`. Near the cap it asks fewer companies side by side, and it stops when the
+worst case of a single one could pass the cap; what was answered is kept and the next run asks the rest. The daily caps under `llm.caps` apply as well. The only
 network call is to the slot's `base_url`.
+
+Every try that may have cost money counts, also when its answer is thrown away or never comes. Where the
+server gives no usable token counts, the call timed out or the program was stopped, the real cost isn't
+known: the estimate for that try counts (its longest allowed reply included), and the run's last line,
+`ninshubur budget` and the logs say how much of a cost is an estimate. A try that was refused, or never
+reached the server, counts nothing.
+
+The estimate counts four bytes of text per token and the longest allowed reply. It can miss either way. It is usually too
+high, because most replies are far shorter than the limit; then the caps stop a run earlier than they had to. It can be
+too low where a model needs more tokens for a text than that, as may happen with Chinese, Japanese or long numbers; then
+a call without token counts may have cost more than was booked.
+
+When a server times out or fails and the cap has no room for another try, the run stops with the server's fault as the
+reason (`stopped:timeout`, `stopped:http_502`), and the sentence behind it names the cap.
+
+Calls that run at the same time share the daily caps, also from two programs. A call without room waits for the calls
+of its own program that are out, because most cost far less than was set aside for them. It does not wait for another
+program: then the run stops, and the next one asks the rest. A second `qualify` of the same
+profile, question and model is refused while the first one runs, because both would pay for every company.
 
 **Turning the router slot on.** `config.example.yaml` has an `llm.router` block with `enabled: false`. In your own
 `config.yaml`, set `enabled: true`, point `base_url` at your router, and list under `models` each model you will ask
 for, with `price_usd_per_mtok` giving its `input` and `output` price in US dollars per million tokens. Ninshubur
 ships no router prices: take them from your router's or provider's price list. The name you list is the name `--model` takes.
 `api_key_env` is the name of the environment variable that holds the key, never the key. With the router enabled and
-no priced model, or with a price below 0, `ninshubur check` refuses the config and names the key.
+no priced model, or with a price or a daily cap that is not a plain number of 0 or more, `ninshubur check`
+refuses the config and names the key.
 
 **Limits.** The answer is the model's reading of at most 12 lines; a company with hundreds of
 postings is judged on the 12 that match your terms best. The check proves the cited lines exist,
@@ -522,7 +574,10 @@ holds the web address of the page behind each line, if you need the whole postin
   does not follow the groups. The counts are in the meta file.
 - **Repeatable.** The same seed draws the same rows on any machine. If more rows are asked for
   than there are companies with evidence, all are taken and the command says so.
-- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere.
+- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere. A filled
+  sheet can be read only with its meta file, so when you rename or move the sheet, do the same with that
+  (`done.csv` needs `done.csv.meta.json`). A meta file left without its sheet stops a new draw there too, and
+  `--force` keeps it as `<sheet>.old-1.meta.json`, for `--meta`.
 - **New rows only.** `--exclude feeds/label-sheet-acme-seed7.csv` (repeatable) leaves out every company
   already on that sheet, so a second sheet tests a prompt on companies you haven't judged yet. The
   meta file names the sheets left out, with a hash of each.
@@ -544,7 +599,7 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **Same evidence.** `--from-sheet` asks on the sheet's rows exactly as drawn, not on what the crawler
   has stored since. Each row's evidence hash is rebuilt from the cells and checked against the meta
   file, so an edited evidence cell, a deleted row or an unknown label stops the command with the row
-  number. A spreadsheet's re-save (byte-order mark, an extra empty column) is fine. Keep a read-only
+  number. A spreadsheet's re-save (byte-order mark, an extra empty column, semicolons for commas) is fine. Keep a read-only
   copy of the labelled sheet and score against that copy (its meta file beside it as
   `<copy>.meta.json`, or `--meta` pointing at the original).
 - **A second prompt.** `--qualify-file p2.yaml` asks a `qualify:` block from its own file, checked
@@ -554,7 +609,9 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **What is scored.** `evaluate` reads every model and prompt that answered on this sheet's evidence
   (or `--model` / `--prompt-hash` only), plus any `--rater copy.csv[=name]`: a copy of the sheet with
   its `label` column filled by someone or something else. A row with no usable answer counts as a
-  disagreement and is also shown on its own.
+  disagreement and is also shown on its own. A later run that got no reply at all (the server was down or
+  timed out) doesn't take the place of an answer stored before it; a row that never got a reply counts as
+  not answered, not as the model's failure.
 - **The numbers.** Agreement with your labels (Wilson 95% interval); Cohen's kappa, agreement beyond
   chance (seeded bootstrap interval, `--reps`, `--seed`); precision and recall of the first label; an
   exact McNemar test of whether the model says the first label more or less often than you; and the
@@ -856,14 +913,17 @@ are empty though the page gives the value, and a note. `order sheet` prints a no
 20 of 20 rows answered; the order has 143 rows now
   what was asked for        18 of 20  90% [70–97]
   nothing wrong or missing  15 of 18  83% [61–94], of the rows that fit
-in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn
+in brackets: where the share would most likely lie (95% confidence) if you had checked every row the sheet was drawn from
 columns with errors, in the rows that fit
   price  wrong in 1 of 14; empty in 2 of 4 though the page gives it
 ```
 
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
-table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
-anything or changes the order's records.
+table says when), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
+says how many. The shares are about the rows the sheet was drawn from, not about rows the order found later. Copies of one sheet that
+several people filled can be joined in one file, with or without the second header, when their columns are the same: a line without an answer gives way to an answered one, the same answer twice counts once,
+and two answers that differ are refused with both named. Two different draws are scored each in its own file. A sheet that is there
+already is never written over. Neither command fetches anything or changes the order's records.
 
 ## 6k. Orders: prices, and when an order stops
 
@@ -1147,11 +1207,11 @@ While a STOP file exists only its row is shown, since everything else is stopped
 
 **`ninshubur score --days N`** (whole UTC days ending today, 1 to 35, default 7; heartbeats are kept 35 days) prints counts from this data folder, each with its `n`: explorer pages read (a failed fetch is not a page) and the days with at least one; bytes read against the explorer's `daily_bytes`; requests lost (a request with an error code or an HTTP status of 400 or more) for the explorer and the daemon, in total and by cause, as `k of n` with the Wilson 95% interval (the explorer's soft-404 probes, its one request per site for `/ninshubur-probe-<16 hex>`, are not requests: they are left out of these counts, of the bytes and of the losses, and have a line of their own: how many were asked, how many a site answered 404 (the answer a site with real 404s gives), how many 2xx or 3xx (the site is stopped, and the frontier counts it as `soft_404`) and the rest by cause; each daily row and `--losses --json` carry the same `probes` object; a request that failed as a run found this machine offline (no answer came back, and the run's heartbeat said offline within 60 seconds) is not a request either, because the run charged no site for it: such requests are left out of the counts and the losses and printed on an `offline` line when there are any (`offline_requests` in the JSON); the daily rows are computed from the fetch log, so days from before this change are counted the same way); URLs waiting, on how many sites, and the age of the oldest; records written to the hand-off folder per 100 pages (the hand-off keeps 14 days of files, so an older day shows `pruned` and the rate covers only the kept days); the median time from an item's publication to Ninshubur first storing it, where an item carries a publication time; and the uptime of `ninshubur uptime`. A share of fewer than 20 requests or cycles gets no interval and says so. It then prints one line per day.
 
-It also stores today's row in `score/daily.jsonl` (counts only, no URL); running it again the same day replaces that row, so there is one row a day. `--no-store` prints without writing. Past days are computed from the data again each time; only the URLs waiting, which no table can look back at, come from the row stored that day, and show `n/a` where there is none.
+It also stores today's row in `score/daily.jsonl` (counts only, no URL); running it again the same day replaces that row, so there is one row a day. `--no-store` prints without writing. Past days are computed from the data again each time; only the URLs waiting, which no table can look back at, come from the row stored that day, and show `n/a` where there is none. A database that is there but cannot be read (damaged, empty, locked for over 30 seconds, or without a column this version needs) is not a day with nothing in it: the command, also with `--losses`, prints one line saying which database could not be read and why, stores nothing, so the day's earlier row stays, and exits with 1; the Performance tab shows the same line. No database yet is still counted as zeros.
 
 **`ninshubur score --losses [--json]`** ranks the causes of loss by cost and reads only. A cause is the code a request failed with, named by the stop table (`ninshubur/stopcodes.py`; a code the table lacks is shown as it came and with class `none`; a gate's refusal keeps its own code, as `refused:<code>`), an explorer run that did not work and the code it gave, or a stretch with no heartbeat (`no_heartbeat`, not a stop code). Cost is in pages lost: requests (explorer or daemon) that brought no page, plus runs lost before any request times 20 (the pages a timer run may read; an upper bound), plus URLs dropped for good when a site was stopped for that cause. A run whose requests all failed is counted once, through its requests, and its line says so. URLs dropped by an environment stop go back to the queue when the site reopens, so they are shown but not counted in the cost. Each cause prints its class (safety or environment), where it is raised, and the parts of its cost with their n. The ranking is the same on every run of the same data. The soft-404 probes are printed under it as a note that costs no pages, and so are the requests made while this machine was offline, when there are any.
 
-A day's uptime counts from the last beat before that day: the cycles missed between it and the day's first beat are lost on that day, unless they make a pause, and a day with no beat after an earlier one is all lost cycles. A day before the first heartbeat has no uptime, and a day the heartbeats began on counts from its first beat and says so.
+The cycles missed between two heartbeats are lost on the days they fell due, unless they make a pause, so the days add up to the total above them. Time in which the machine was off, asleep or offline is excused on both sides of a midnight, by the same rules as in `ninshubur uptime`; the beat after a night is what says so, so until the daemon has beaten again the hours before it still show as lost. When the daemon died and the explorer went on, the daemon's cycles are lost for as long as the explorer's runs were at most an hour and a half apart; a longer gap between two runs counts as the machine being off. A day the machine was off from start to end has no uptime, and neither has a day before the first heartbeat. A day the heartbeats began on counts from its first beat and says so.
 
 What the score does not show: it counts this installation only, the daemon's requests are not pages (they are in the cost because each is a fetch that brought nothing), and "records" counts hand-off lines, not checked facts. The page's **Performance** tab (`#performance`) shows the same day-by-day table and the same ranking for 7, 14 or 30 days, from `GET /api/score?days=7|14|30` (the page's token and Origin checks, reads only, counts and stop codes with no URL).
 

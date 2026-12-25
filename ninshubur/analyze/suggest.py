@@ -62,16 +62,19 @@ class Suggestion:
         return (self.est_value - self.est_cost) / max(self.est_cost, 1.0)
 
 
-def fingerprint(kind: str, entity_keys: list[str], window_start: float | None) -> str:
-    bucket = int(window_start // (7 * DAY)) if window_start else 0
-    raw = f"{kind}|{'|'.join(sorted(entity_keys))}|{bucket}"
+def fingerprint(kind: str, profile: str | None, entity_keys: list[str], generation: int = 0) -> str:
+    """What a suggestion is about and for whom, no time in it. ``generation`` counts the rows that were there before: see
+    ``Suggester._company_fingerprint`` (hiring) and ``Suggester._match_stored`` (every other kind) for when a new one starts."""
+    raw = f"{kind}|profile:{profile or ''}|{'|'.join(sorted(entity_keys))}|g{generation}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
 
-def company_fingerprint(kind: str, profile: str | None, company_key: str, generation: int = 0) -> str:
-    """Per-company kinds: profile and company, no time bucket (see ``Suggester._company_fingerprint``)."""
-    raw = f"{kind}|profile:{profile or ''}|{company_key}|g{generation}"
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+def _covered(date: str | None, decided: dict) -> bool:
+    """Whether a decision still holds for the event as it is dated now: always, unless the date moved to a later day. A
+    conference a person accepted and still has to act on is news on an earlier day too."""
+    if date and decided["date"] and decided.get("kind") == "conference_prospecting" and decided.get("status") == "accepted":
+        return date == decided["date"]
+    return not (date and decided["date"] and date > decided["date"])
 
 
 def _evidence(item: dict, src: dict | None, values: dict) -> dict:
@@ -197,7 +200,7 @@ class Suggester:
         return None
 
     def _finish(self, s: Suggestion, items: list[dict], tier: int, n_sources: int | None = None) -> Suggestion:
-        s.fingerprint = fingerprint(s.kind, s.entity_keys, s.best_window[0] if s.best_window else None)
+        s.fingerprint = fingerprint(s.kind, s.profile, s.entity_keys)
         reason = self._hold_reason(items, tier, s.est_value, n_sources)
         if reason:
             s.status, s.held_reason = "held", reason
@@ -291,7 +294,7 @@ class Suggester:
             attrs = uj(it["attrs"])
             if now <= start <= now + 90 * DAY:
                 phase = "upcoming"
-                w = timing.Window(max(now, start - 28 * DAY), max(now, start - 7 * DAY), max(now + DAY, start - 7 * DAY))
+                w = timing.Window(max(now, start - 28 * DAY), max(now, start - 7 * DAY), min(start, max(now + DAY, start - 7 * DAY)))
                 expires = end + DAY
             elif end < now and now - end <= 180 * DAY:
                 phase = "held"
@@ -496,7 +499,7 @@ class Suggester:
                 decided = float(latest["decided_at"] or latest["updated_at"] or 0.0)
                 if not any(float(i["first_seen_at"]) > decided for i in items):
                     return latest["fingerprint"]
-        return company_fingerprint(s.kind, s.profile, s.entity_keys[0], gen)
+        return fingerprint(s.kind, s.profile, s.entity_keys, gen)
 
     def build_tool_outage(self, profile: Profile) -> list[Suggestion]:
         now = self.now()
@@ -538,6 +541,7 @@ class Suggester:
                 built.extend(getattr(self, name)(profile))
         self._new_company_rows = {}
         self._upsert(built)
+        self._cap_accepted()
         self.last_regroup = self.regroup(built)
         self.expire()
         return built
@@ -598,36 +602,165 @@ class Suggester:
                 "stay_live": len(rest) - by_date, "past_expiry": by_date,
                 "decided_untouched": sum(1 for r in old if r["status"] in DECIDED)}
 
+    def _event_rows(self) -> dict[tuple, list[dict]]:
+        """The stored rows of every kind but hiring, newest first, by kind, profile and what they are about. ``date`` is the day
+        that makes it another occasion when it moves later: a call's deadline, a conference's start. It is read from the first
+        evidence, which on a decided row stays the one decided on (:meth:`_follow_deadline`). ``decided``: a person decided it,
+        also when the outage it was about ended later."""
+        judged = {int(r["suggestion_id"]) for r in rows(self.conn, "SELECT DISTINCT suggestion_id FROM feedback")}
+        out: dict[tuple, list[dict]] = {}
+        for r in rows(self.conn, """SELECT id, fingerprint, kind, profile, status, entity_keys, deadline,
+                                    CASE kind WHEN 'conference_prospecting' THEN json_extract(evidence, '$[0].values.startDate')
+                                              WHEN 'cfp_submit' THEN json_extract(evidence, '$[0].values.cfpEndDate') END AS date
+                                    FROM suggestions WHERE kind!='hiring_signal_outreach' ORDER BY id DESC"""):
+            if r["date"] is None and r["kind"] == "cfp_submit" and r["deadline"]:
+                r["date"] = _d(r["deadline"])
+            r["decided"] = r["status"] in DECIDED or (r["status"] == "expired" and int(r["id"]) in judged)
+            out.setdefault((r["kind"], r["profile"], *sorted(uj(r["entity_keys"], []))), []).append(r)
+        return out
+
+    def _match_stored(self, built: list[Suggestion]) -> set[str]:
+        """One suggestion per event and profile: give each built one the fingerprint of the stored row it continues, and
+        return those rows that are expired but were never decided (they come back as themselves).
+
+        A decision holds until the event's date moves to a later day, or an accepted conference to any other day; then a new
+        suggestion starts, once. An undecided row
+        follows the event, whatever its date does. Matching reads the event and the profile from the row, not its
+        fingerprint, so rows of earlier versions (one per week, fingerprints without the profile) are continued as they are.
+        The live copies those versions left are expired here, never deleted, also for events nothing was built for today."""
+        stored = self._event_rows()
+        revive: set[str] = set()
+        keep: dict[tuple, str] = {}
+        for s in built:
+            if s.kind == "hiring_signal_outreach":
+                continue
+            key = (s.kind, s.profile, *sorted(s.entity_keys))
+            known = stored.get(key, [])
+            date = s.evidence[0]["values"].get("startDate") if s.kind == "conference_prospecting" else (
+                _d(s.deadline) if s.kind == "cfp_submit" else None)
+            decided = [r for r in known if r["decided"] and _covered(date, r)]
+            # an accepted row first: its calendar entry has to follow the event
+            row = (next((r for r in decided if r["status"] == "accepted"), None) or next(iter(decided), None)
+                   or next((r for r in known if r["status"] in LIVE), None)
+                   or next((r for r in known if r["status"] == "expired" and not r["decided"]), None))
+            if row and row["status"] == "accepted" and s.kind == "cfp_submit" and s.status == "held":
+                row = self._follow_held(s, row, known, decided)
+            s.fingerprint = row["fingerprint"] if row else fingerprint(s.kind, s.profile, s.entity_keys, len(known))
+            if row and row["status"] == "expired" and not row["decided"]:
+                revive.add(s.fingerprint)
+            keep[key] = s.fingerprint
+        copies = []
+        for key, known in stored.items():
+            live = [r for r in known if r["status"] in LIVE]
+            if key not in keep:
+                open_ = [r for r in live if not any(d["decided"] and _covered(r["date"], d) for d in known)]
+                keep[key] = open_[0]["fingerprint"] if open_ else ""
+            copies += [r["id"] for r in live if r["fingerprint"] != keep[key]]
+        if copies:  # one statement, so also thousands of them are one write
+            self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') "
+                              "AND id IN (SELECT value FROM json_each(?))", (self.now(), j(copies)))
+        return revive
+
+    def _follow_held(self, s: Suggestion, row: dict, known: list[dict], decided: list[dict]) -> dict | None:
+        """The stored row that a held call ``s`` continues when the person accepted the call (``row``), None for a new one.
+
+        An earlier deadline gets into the accepted row, or the calendar would show a day that is too late: only the date, a
+        parsed number, never text of a source on hold. A later one doesn't, so nobody loses the day they planned with. Either
+        way the held suggestion is stored beside the accepted one while its day differs, unless a person decided that too."""
+        day, shown = _d(s.deadline), _d(row["deadline"])
+        if day < shown and s.best_window:
+            old = one(self.conn, "SELECT steps, reasons FROM suggestions WHERE id=?", (row["id"],)) or {}
+            before, after = f" before {_d(row['deadline'] - DAY)}", f" before {_d(s.deadline - DAY)}"
+            steps = [x.removesuffix(before) + after if x.endswith(before) else x for x in uj(old.get("steps"), [])]
+            reasons = [s.reasons[0] if x.startswith("CFP closes ") else x for x in uj(old.get("reasons"), [])]
+            self.conn.execute("UPDATE suggestions SET deadline=?, best_window_end=?, expires_at=?, steps=?, reasons=?, updated_at=? "
+                              "WHERE id=? AND status='accepted'",
+                              (s.deadline, s.best_window[1], s.expires_at, j(steps), j(reasons), self.now(), row["id"]))
+        if day == shown == row["date"]:
+            return row
+        later = next((r for r in decided if r["status"] != "accepted" and r["id"] > row["id"]), None)
+        return (later or next((r for r in known if r["status"] in LIVE), None)
+                or next((r for r in known if r["status"] == "expired" and not r["decided"]), None))
+
+    def _follow_deadline(self, s: Suggestion) -> bool:
+        """Whether the decided row ``s`` continues has to be written again: only an accepted call for papers whose deadline is
+        now another day than its text was written for, not later than the day it was accepted for. ``s`` then keeps the start of the accepted window, and
+        the evidence decided on stays first, with today's after it. Everything else a person decided stays as it was then:
+        text that turned tainted or held since must not get into the calendar, and a window that starts "now" must not move
+        on with every build."""
+        if s.kind != "cfp_submit" or s.status == "held" or s.best_window is None:
+            return False
+        row = one(self.conn, "SELECT status, deadline, best_window_start, evidence FROM suggestions WHERE id=?", (s.id,))
+        if row is None or row["status"] != "accepted":
+            return False
+        seen = uj(row["evidence"], [])
+        # a date taken over during a hold (_follow_held) left the evidence alone: the text of that day is still to come
+        written = (seen[-1].get("values") or {}).get("cfpEndDate") if seen else None
+        if _d(row["deadline"]) == _d(s.deadline) == (written or _d(s.deadline)):
+            return False
+        first = seen[:1]
+        day = (first[0].get("values") or {}).get("cfpEndDate") if first else None
+        if not _covered(_d(s.deadline), {"date": day or _d(row["deadline"])}):
+            return False
+        s.best_window = (row["best_window_start"] or s.best_window[0], s.best_window[1])
+        s.evidence = first + s.evidence
+        return True
+
+    def _cap_accepted(self) -> None:
+        """No accepted suggestion keeps a deadline after the start of its event: when the event moved to an earlier day, also
+        one nothing is built for, the deadline and the window end on the new start day at the latest. Only the dates, parsed
+        numbers, never text. The start has to be earlier than the one decided on, so a start left over from last year
+        doesn't pull in the deadline of a new call."""
+        for r in rows(self.conn, """SELECT s.id, MAX(d.at) AS start, json_extract(s.evidence, '$[0].values.startDate') AS decided
+                                    FROM suggestions s JOIN item_dates d ON d.item_id=json_extract(s.item_ids, '$[0]') AND d.kind='event_start'
+                                    WHERE s.status='accepted' AND s.kind IN ('conference_prospecting','cfp_submit')
+                                    GROUP BY s.id HAVING s.deadline>MAX(d.at)"""):
+            if r["decided"] and _d(r["start"]) < r["decided"]:
+                self.conn.execute("UPDATE suggestions SET deadline=?, best_window_start=MIN(best_window_start, ?), "
+                                  "best_window_end=MIN(best_window_end, ?), updated_at=? WHERE id=? AND status='accepted'",
+                                  (r["start"], r["start"], r["start"], self.now(), r["id"]))
+
     def _upsert(self, built: list[Suggestion]) -> None:
+        """Store what was built. Another build or a person can write between a read and a write here: an insert gives way to
+        the row another build stored first, and an update writes only while the row has the status it was read with."""
         now = self.now()
+        revive = self._match_stored(built)
         for s in built:
             existing = one(self.conn, "SELECT id, status FROM suggestions WHERE fingerprint=?", (s.fingerprint,))
             if existing is None:
-                if s.kind == "hiring_signal_outreach":
-                    self._new_company_rows[str(s.profile)] = self._new_company_rows.get(str(s.profile), 0) + 1
                 cur = self.conn.execute(
                     """INSERT INTO suggestions(fingerprint, kind, profile, title, steps, reasons, evidence, confidence, est_value, est_cost,
                        cost_parts, deadline, best_window_start, best_window_end, expires_at, status, held_reason, created_at, updated_at,
-                       entity_keys, item_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                       entity_keys, item_ids) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                       ON CONFLICT(fingerprint) DO NOTHING""",
                     (s.fingerprint, s.kind, s.profile, s.title, j(s.steps), j(s.reasons), j(s.evidence), s.confidence, s.est_value,
                      s.est_cost, j(s.cost_parts), s.deadline, s.best_window[0] if s.best_window else None,
                      s.best_window[1] if s.best_window else None, s.expires_at, s.status, s.held_reason, now, now, j(s.entity_keys), j(s.item_ids)))
-                s.id = int(cur.lastrowid)
-            else:
+                if cur.rowcount:
+                    s.id = int(cur.lastrowid)
+                    if s.kind == "hiring_signal_outreach":
+                        self._new_company_rows[str(s.profile)] = self._new_company_rows.get(str(s.profile), 0) + 1
+                else:
+                    existing = one(self.conn, "SELECT id, status FROM suggestions WHERE fingerprint=?", (s.fingerprint,))
+            if existing is not None:
                 s.id = int(existing["id"])
                 status = existing["status"]
-                if status in LIVE:
+                if status in LIVE or (status == "expired" and s.fingerprint in revive):
                     status = s.status  # held <-> new follows the evidence; human decisions stick
                     held_reason = s.held_reason
-                else:
+                elif self._follow_deadline(s):
                     held_reason = None
-                self.conn.execute(
+                else:
+                    s.status = status
+                    continue
+                written = self.conn.execute(
                     """UPDATE suggestions SET title=?, steps=?, reasons=?, evidence=?, confidence=?, est_value=?, est_cost=?, cost_parts=?,
-                       deadline=?, best_window_start=?, best_window_end=?, expires_at=?, status=?, held_reason=?, updated_at=?, item_ids=? WHERE id=?""",
+                       deadline=?, best_window_start=?, best_window_end=?, expires_at=?, status=?, held_reason=?, updated_at=?, item_ids=?
+                       WHERE id=? AND status=?""",
                     (s.title, j(s.steps), j(s.reasons), j(s.evidence), s.confidence, s.est_value, s.est_cost, j(s.cost_parts), s.deadline,
                      s.best_window[0] if s.best_window else None, s.best_window[1] if s.best_window else None, s.expires_at, status,
-                     held_reason, now, j(s.item_ids), s.id))
-                s.status = status
+                     held_reason, now, j(s.item_ids), s.id, existing["status"])).rowcount
+                s.status = status if written else one(self.conn, "SELECT status FROM suggestions WHERE id=?", (s.id,))["status"]
 
     def expire(self) -> int:
         now = self.now()
@@ -637,14 +770,13 @@ class Suggester:
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):
             ids = {int(i) for i in uj(s["item_ids"], [])}
             if ids and ids <= gone:
-                self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=?", (now, s["id"]))
-                n += 1
+                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held')", (now, s["id"])).rowcount
         # outages resolve themselves
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage' AND status IN ('new','held','accepted')"):
             ids = uj(s["item_ids"], [])
             if ids and all(uj(i["attrs"]).get("resolved") for i in rows(self.conn, f"SELECT attrs FROM items WHERE id IN ({','.join('?' * len(ids))})", ids)):  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-                self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=?", (now, s["id"]))
-                n += 1
+                n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held','accepted')",
+                                       (now, s["id"])).rowcount
         return int(n)
 
     # -- reading ----------------------------------------------------------------------------------

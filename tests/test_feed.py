@@ -371,7 +371,44 @@ def test_a_feed_that_declares_a_doctype_is_quarantined_and_stores_nothing(home):
     assert sorted(t["title"] for t in rows(env.conn, "SELECT title FROM items")) == ["Version 2.0.3", "Version 2.1 is out"]  # the Atom feed still lands
 
 
-def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch):
+def test_an_entry_whose_long_id_hides_a_text_direction_character_is_not_stored(home):
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    entry = "<item><title>{}</title><guid>{}</guid><link>https://blog.example.com/{}</link></item>"
+    body = "<rss version='2.0'><channel>" + entry.format("Honest", "a" * 320, 1) + entry.format("Hidden", "\u202e" + "a" * 320, 2) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    env.run_once()
+    assert [r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE title IN ('Honest', 'Hidden')")] == ["Honest"]
+    q = rows(env.conn, "SELECT detector_codes, action FROM quarantine WHERE source='site-feeds'")
+    assert [(r["detector_codes"], r["action"]) for r in q] == [("hidden_unicode", "dropped_item")]
+
+
+def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_the_ids_changed(home, monkeypatch):
+    """What CHANGELOG.md tells the reader: these ids are written another way since the version that keeps them whole, and the
+    record stored under the old one stays. Every other post keeps its one record."""
+    from ninshubur.adapters import feed
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _run_config(home)
+    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;"}
+    body = "<rss version='2.0'><channel>" + "".join(
+        f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
+        for i, (t, g) in enumerate(guids.items())) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    stored = []
+    for reader, ids in (("before", lambda posts: posts), ("after", feed.whole_ids), ("later", feed.whole_ids)):
+        monkeypatch.setattr(feed, "whole_ids", ids)
+        env.scheduler.readers["feed"] = reader  # other reading code: the unchanged feed is read again
+        env.run_once()
+        env.clock.advance(2 * 86400)
+        n = {r["title"]: r["n"] for r in rows(env.conn, "SELECT title, COUNT(*) AS n FROM items GROUP BY title")}
+        stored.append({t: n[t] for t in guids})
+    once = dict.fromkeys(guids, 1)
+    assert stored == [once, {**once, "Long": 2, "Tag-shaped": 2}, {**once, "Long": 2, "Tag-shaped": 2}]
+
+
+def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch, pauses):
     """The command docs/USAGE.md shows: the probe fetches the listed feed through the one gate, then the source is written."""
     import yaml
 
@@ -419,7 +456,7 @@ def test_admission_h3_accepts_only_the_hosts_the_person_listed(policy):
     assert not h3({**probe, "source_hosts": ["releases.example.org"]}).ok
 
 
-def test_a_feed_with_an_http_link_and_an_unreadable_date_does_not_reach_the_admission_validity_bar(home, capsys, monkeypatch):
+def test_a_feed_with_an_http_link_and_an_unreadable_date_does_not_reach_the_admission_validity_bar(home, capsys, monkeypatch, pauses):
     """Entries with an http link or a date nobody can read are dropped (G48's neighbours), and they count against H4's 0.95."""
     import ninshubur.__main__ as cli_mod
     from tests.conftest import NOW, make_transport, public_resolver, write_config, write_profiles
@@ -491,7 +528,7 @@ def _sources_test(home, capsys, monkeypatch, routes: dict):
     return code, out.out, out.err, seen
 
 
-def test_sources_test_probes_every_listed_feed_because_the_record_covers_them_all(home, capsys, monkeypatch):
+def test_sources_test_probes_every_listed_feed_because_the_record_covers_them_all(home, capsys, monkeypatch, pauses):
     """Only the first feed URL used to be probed, yet the admission record then covered all of them: feeds 2 to 5 got in unprobed."""
     routes = {**_routes(_clean_rss()), ("releases.example.org", "/feed.atom"): {"status": 404, "body": "gone"}}
     code, out, err, seen = _sources_test(home, capsys, monkeypatch, routes)
@@ -502,7 +539,7 @@ def test_sources_test_probes_every_listed_feed_because_the_record_covers_them_al
     assert rows(connect(home), "SELECT source FROM admissions") == []  # nothing recorded for a source with a refused feed
 
 
-def test_sources_test_admits_a_feed_source_only_after_each_feed_passed(home, capsys, monkeypatch):
+def test_sources_test_admits_a_feed_source_only_after_each_feed_passed(home, capsys, monkeypatch, pauses):
     clean_atom = ("<feed xmlns='http://www.w3.org/2005/Atom'><title>r</title>"
                   + "".join(f"<entry><id>urn:r:{i}</id><title>Release {i}</title><link href='https://releases.example.org/r{i}'/>"
                             f"<updated>2026-11-20T10:00:00Z</updated><summary>Notes {i}.</summary></entry>" for i in range(3))
@@ -551,6 +588,24 @@ def test_an_embed_in_a_summary_does_not_swallow_the_text_after_it(html):
 def test_dropped_elements_still_drop_their_content_around_an_embed():
     text = feedxml.html_to_text("<p>Shown</p><script>hidden()</script><embed src='x'><video>no<embed src='y'>track</video><p>also shown</p>")
     assert "Shown" in text and "also shown" in text and "hidden" not in text and "track" not in text and "no" not in text.split()
+
+
+def _titled(titles) -> list[str]:
+    from ninshubur.adapters.base import Fetched, FetchPlan, get_adapter
+    body = "<rss><channel>" + "".join(f"<item><title>{t}</title><guid>{i}</guid><link>https://blog.example.com/{i}</link></item>"
+                                      for i, t in enumerate(titles)) + "</channel></rss>"
+    plan = FetchPlan(url=FEED, key="feed:x", max_bytes=1_000_000)
+    res = get_adapter("feed").parse(_src([FEED]), Fetched(plan=plan, status=200, body=body.encode()), 1_798_000_000.0)
+    assert len(res.items) == titles.count("Kept")
+    return res.notes
+
+
+def test_a_post_left_out_because_its_title_is_only_markup_leaves_a_note():
+    assert _titled(["Kept", "&lt;dialog&gt;"]) == [
+        "1 entry of blog.example.com left out: its title, link or id is missing, not readable or only markup"]
+    assert _titled(["Kept", "&lt;dialog&gt;", "", "&amp;lt;dialog&amp;gt;"]) == [
+        "3 entries of blog.example.com left out: their title, link or id is missing, not readable or only markup"]
+    assert _titled(["Kept"]) == []
 
 
 def _dated_rss(n: int, edit: str = "") -> bytes:

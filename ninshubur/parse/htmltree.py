@@ -264,7 +264,7 @@ def walk_ld(obj, want: set[str]) -> Iterator[dict]:
         seen += 1
         if isinstance(cur, dict):
             t = cur.get("@type")
-            types = {t} if isinstance(t, str) else set(t) if isinstance(t, list) else set()
+            types = {x for x in (t if isinstance(t, list) else [t]) if isinstance(x, str)}  # a page may write any value here
             if types & want:
                 yield cur
             stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))

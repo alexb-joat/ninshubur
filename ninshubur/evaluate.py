@@ -49,6 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import stats as S
+from .analyze.qualify import unheard
 from .db import rows
 from .detectors import load_json
 from .labelsheet import FilledSheet, LabelSheetError, read_sheet
@@ -90,17 +91,21 @@ def stored_pairs(conn: sqlite3.Connection, sheet: FilledSheet) -> list[tuple[str
 
 
 def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, prompt_hash: str) -> Rater:
-    """The newest answer per row from ``ninshubur qualify`` for one model and prompt, on the row's own evidence."""
+    """The newest reply per row from ``ninshubur qualify`` for one model and prompt, on the row's own evidence."""
     newest: dict[tuple[str, str], dict] = {}
+    asked: dict[tuple[str, str], set[str]] = {}  # the slots a row was asked on, answered or not
     # q.*: a database from before schema 7 has no fit column, and evaluate never migrates; r.get("fit") is None there.
     for r in rows(conn, """SELECT q.*, l.slot FROM qualifications q JOIN llm_runs l ON l.id = q.run_id
                            WHERE q.profile=? AND q.model=? AND q.prompt_hash=? ORDER BY q.id""",
                   (sheet.meta["profile"], model, prompt_hash)):
-        newest[(r["subject_key"], r["evidence_hash"])] = r
-    labels, failed, missing, runs, local = [], 0, 0, set(), True
+        asked.setdefault((r["subject_key"], r["evidence_hash"]), set()).add(r["slot"])
+        if not unheard(r):  # no reply came: an earlier answer stands, or the row is not answered
+            newest[(r["subject_key"], r["evidence_hash"])] = r
+    labels, failed, missing, runs, slots = [], 0, 0, set(), set()
     usage, latencies, times, fits = [], [], [], []
     for row in sheet.rows:
         r = newest.get((row.subject.key, row.subject.evidence_hash))
+        slots |= asked.get((row.subject.key, row.subject.evidence_hash), set())
         if r is None:
             labels.append(FAILED)
             fits.append(None)
@@ -111,7 +116,6 @@ def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, promp
         times.append(r["created_at"])
         if r["latency_ms"] is not None:
             latencies.append(r["latency_ms"])
-        local = local and r["slot"] == "local"
         if r["status"] == "ok" and r["label"] in sheet.labels:
             labels.append(r["label"])
             fits.append(r.get("fit"))
@@ -119,7 +123,7 @@ def stored_rater(conn: sqlite3.Connection, sheet: FilledSheet, model: str, promp
             labels.append(FAILED)
             fits.append(None)
             failed += 1
-    return Rater(name=model, kind="stored", local=local and bool(runs), prompt_hash=prompt_hash,
+    return Rater(name=model, kind="stored", local=slots == {"local"}, prompt_hash=prompt_hash,
                  source="run " + ", ".join(map(str, sorted(runs))) if runs else "no run", labels=labels, failed=failed,
                  missing=missing, model=model, usage=usage if runs else None, latencies=latencies,
                  answered_at=(min(times), max(times)) if times else None,
@@ -295,7 +299,8 @@ def _iso(ts: float) -> str:
 def verdicts(truth: list[str], raters: list[Rater], scores: list[dict], *, reps: int = S.REPS, seed: int = S.SEED) -> None:
     """Add a non-inferiority verdict to each local rater's score, against the best remote rater with the same prompt
     (or, when no remote rater used that prompt, the best remote rater overall). Changes ``scores`` in place."""
-    remote = [(r, s) for r, s in zip(raters, scores, strict=True) if not r.local]
+    # a rater with no answer at all is no yardstick: anything would be "as good as" it
+    remote = [(r, s) for r, s in zip(raters, scores, strict=True) if not r.local and any(x != FAILED for x in r.labels)]
     for r, s in zip(raters, scores, strict=True):
         if not r.local:
             continue

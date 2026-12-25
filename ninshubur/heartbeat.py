@@ -12,7 +12,8 @@ passes its own. Writing is best effort: a beat that cannot be written never stop
 command's output. ``slept_s`` is how long the machine was suspended since the same process's previous beat
 (``SleepMeter``); the interval ``[at - slept_s, at]`` is time that ``uptime`` and ``health`` excuse. ``boot`` is when the
 machine last started (Linux: from ``/proc/uptime``; None where that is not known): a daemon beat with a later ``boot`` than
-the one before it means the machine was off between the two, and that stretch is excused too.
+the one before it means the machine was off between the two, and that stretch is excused too, except where the explorer's
+hourly beats went on in it: there the machine was on and only the daemon was gone.
 """
 from __future__ import annotations
 
@@ -112,13 +113,36 @@ def _merge(iv: list[tuple[float, float]]) -> list[tuple[float, float]]:
 BOOT_JITTER_S = 120.0  # two boot times read at different moments differ by this much without a restart in between
 
 
+def _seen_on(beats: list[dict]) -> list[tuple[float, float]]:
+    """The stretches between two explorer runs in a row, at most a period and a half apart: the machine was on in them,
+    whatever the daemon did. Oldest first, not merged. ``beats`` are oldest first."""
+    mine = [b for b in beats if b["who"] == "explorer"]
+    return [(float(x["at"]), float(y["at"])) for x, y in zip(mine, mine[1:], strict=False)
+            if 0 < y["at"] - x["at"] <= 1.5 * float(y["period_s"])]
+
+
+def _off(a: float, boot: float, on: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """``a`` to ``boot`` without the stretches of ``on`` that ended before the boot. One that holds the boot is a restart
+    between two runs and takes nothing out."""
+    out: list[tuple[float, float]] = []
+    for s, z in on:
+        if z <= a or z > boot:
+            continue
+        out.append((a, s))   # dropped by ``_merge`` when it is empty
+        a = z
+    return [*out, (a, boot)]
+
+
 def excused(beats: list[dict], now: float) -> list[tuple[float, float]]:
     """The stretches the beats show as not the process's fault, merged and oldest first: the machine suspended
     (``slept_s``), offline or not awake (a beat that says so covers the period before it), or off (the daemon's
-    ``boot`` moved between two beats: from the earlier beat to the new boot)."""
+    ``boot`` moved between two beats: from the earlier beat to the new boot, less the time in which the explorer kept
+    running, because a daemon that died hours before the machine went off was not off)."""
     iv: list[tuple[float, float]] = []
     prev: dict | None = None
-    for b in sorted(beats, key=lambda r: r["at"]):
+    beats = sorted(beats, key=lambda r: r["at"])
+    on = _seen_on(beats)
+    for b in beats:
         at = float(b["at"])
         if (b.get("slept_s") or 0) > 0:
             iv.append((at - float(b["slept_s"]), at))
@@ -128,7 +152,7 @@ def excused(beats: list[dict], now: float) -> list[tuple[float, float]]:
             boot, before = b.get("boot"), (prev or {}).get("boot")
             if prev is not None and type(boot) in (int, float) and type(before) in (int, float) \
                     and boot - before > BOOT_JITTER_S:
-                iv.append((float(prev["at"]), min(float(boot), at)))
+                iv.extend(_off(float(prev["at"]), min(float(boot), at), on))
             prev = b
     return _merge([(a, min(z, now)) for a, z in iv])
 

@@ -33,7 +33,7 @@ from . import admission, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
-from .db import j, ledger_sum, one, rows, uj
+from .db import j, ledger_estimated, ledger_sum, one, rows, uj
 from .fetch import STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
@@ -1285,13 +1285,15 @@ def status_summary(conn: sqlite3.Connection, now: float) -> dict:
 
 def budgets(conn: sqlite3.Connection, cfg: Config, now: float) -> dict[str, dict]:
     """What the last 24 hours used of each daily budget: ``{name: {"used": n, "cap": n}}``. ``ninshubur budget``, ``status --json``
-    and the web page all read it here."""
+    and the web page all read it here. ``estimated`` is the part of a model's ``used`` whose real figure is not known."""
     day = now - 86400
     return {
         "bytes": {"used": ledger_sum(conn, "bytes", day), "cap": cfg.get("budgets", "daily_bytes")},
         "human_minutes": {"used": ledger_sum(conn, "human_minutes", day), "cap": cfg.get("budgets", "daily_human_minutes")},
-        "llm_usd": {"used": ledger_sum(conn, "llm_usd", day), "cap": cfg.get("llm", "caps", "daily_usd")},
-        "llm_tokens": {"used": ledger_sum(conn, "llm_tokens", day), "cap": cfg.get("llm", "caps", "daily_tokens")},
+        "llm_usd": {"used": ledger_sum(conn, "llm_usd", day), "cap": cfg.get("llm", "caps", "daily_usd"),
+                    "estimated": ledger_estimated(conn, "llm_usd", day)},
+        "llm_tokens": {"used": ledger_sum(conn, "llm_tokens", day), "cap": cfg.get("llm", "caps", "daily_tokens"),
+                       "estimated": ledger_estimated(conn, "llm_tokens", day)},
     }
 
 
