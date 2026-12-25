@@ -45,7 +45,7 @@ from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, p
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
-from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, refused, speaks_of, words
+from .shown import MAX_NAMED, VISITS, _gives_a_street, a_home, beside, for_a_person, is_a_town, may_be_private, reaches_a_person, refused, speaks_of, words
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, groups_with, ungrouped
 
@@ -579,6 +579,22 @@ def _value(cur, last: str, base: str):
     return texts if items is not None else texts[0]
 
 
+_NO_PERSON = frozenset({"brand", "manufacturer", "itemOffered"})   # what these hold is no person, whatever its name looks like (schema.org)
+_AN_ADDRESS = re.compile(r"\S*(?:[/#?=]|\.\w{2,})\S*")
+
+
+def _said_plainly(v, prop: str) -> str | None:
+    """The text a page gives for a property whose ``name`` the order asks: ``"maker": "Abc"`` for ``maker.name``. None for two of them, for an
+    address of a page, and where the text may be a person, a way to reach one or a street, as nothing says what kind of thing it names."""
+    if isinstance(v, list) and len(v) == 1:
+        [v] = v
+    if not isinstance(v, str) or not (text := _WS.sub(" ", unescape(v)).strip()) or _AN_ADDRESS.fullmatch(text):
+        return None
+    if reaches_a_person(text) or _gives_a_street(text, "place") or a_home(text) and prop not in _NO_PERSON and not _ORGANISED.search(prop):
+        return None
+    return v
+
+
 def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[str] = frozenset(),
           find: Callable[[str], dict | None] | None = None, whole: Callable[[dict, str], dict | None] | None = None) -> dict:
     """The mapped fields of one object. A ``money`` field's value has the currency beside it, named by the nearest object on its path
@@ -595,6 +611,8 @@ def _read(obj, fields: dict[str, tuple[str, ...]], base: str, money: frozenset[s
             if cur is None and (spec := _price_told(outer, seg, find)) is not None:
                 currency = _currency(_holder(outer, "priceSpecification") or {}) or currency if key in money else ""
                 holder, cur = spec, spec.get(seg)
+            if cur is None and seg == "name" and 0 < n == len(segs) - 1:
+                holder, cur = {}, _said_plainly(outer, segs[n - 1])
             if cur is None:
                 break
             if key in money:

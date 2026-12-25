@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Where an order's field paths and a page's own shape differ by one step (``ninshubur/explorer/extract.py``): the thing's name kept under
-another property than ``name``. The pages are invented."""
+another property than ``name``, and a plain text where the path asks for a
+name inside it. The pages are invented."""
 from __future__ import annotations
 
 import json
@@ -94,3 +95,41 @@ def test_a_page_about_one_thing_gives_its_address_whatever_property_names_it(kin
     two = own + ld(kind, **under(prop, "Tenor bell - small"))
     assert not any("url" in r for r in read(two + "<h1>Tenor bell</h1>", kind, prop))
     assert read(ld(kind, **under(prop, "Tenor bell"), url="javascript:go()") + "<h1>Tenor bell</h1>", kind, prop) == [{"name": "Tenor bell"}]
+
+
+# -- a plain text where the path goes one step further -----------------------------------------------------------------------------
+def told(prop: str, value, path: str = "", field: str = "made"):
+    """What one field gets from an object that has this value."""
+    head = ld("Product", name="Tenor bell", url=BASE, **{prop: value})
+    return read(head, "Product", "name", facts=(), more={field: path or f"{prop}.name"})[0].get(field)
+
+
+@pytest.mark.parametrize(("prop", "value", "want"), [
+    ("maker", "Abc", "Abc"), ("maker", ["Abc"], "Abc"), ("maker", {"name": "Abc"}, "Abc"), ("manufacturer", "Bell Yard", "Bell Yard"),
+    ("brand", "Oak Works", "Oak Works"), ("hiringOrganization", "Quay Metals", "Quay Metals"), ("isPartOf", "Bells of the coast", "Bells of the coast"),
+    ("location", "Village Hall", "Village Hall"),
+])
+def test_a_plain_text_is_the_name_the_path_asks_for(prop, value, want):
+    assert told(prop, value) == want
+
+
+@pytest.mark.parametrize(("prop", "value"), [
+    ("maker", "Jane Roe"), ("provider", "Jane Roe"), ("seller", "Quay"), ("author", "Quay"), ("location", "Jane Roe's home"),   # people
+    ("maker", "jane@quay.example"), ("maker", "Call 0777 123456"), ("location", "12 Mill Lane, Leeds"), ("location", "Mill Lane 12"),
+    ("maker", "https://quay.example/abc"), ("maker", "/makers/abc"), ("maker", "makers/abc.html"), ("maker", "#abc"), ("maker", "abc.example"),
+    ("maker", ["Abc", "Def"]), ("maker", ["Abc", {"@type": "Person", "name": "Jane Roe"}]), ("maker", 7), ("maker", True), ("maker", "-"), ("maker", ""),
+])
+def test_a_text_that_is_no_name_or_may_be_a_person_s_leaves_the_field_empty(prop, value):
+    assert told(prop, value) is None
+
+
+def test_only_a_name_one_step_further_is_taken_from_a_text():
+    assert told("offers", "40", "offers.price") is None
+    assert told("maker", "Abc", "maker.address.name") is None
+    assert told("location", "Leeds", "location.address") is None
+
+
+def test_the_same_in_microdata_and_never_the_address_of_a_link():
+    page = '<div itemscope itemtype="https://schema.org/Product"><b itemprop="name">Tenor bell</b>{}</div>'
+    for own, want in (('<i itemprop="maker">Abc</i>', "Abc"), ('<a itemprop="maker" href="/abc">Abc</a>', None), ('<i itemprop="maker">Jane Roe</i>', None)):
+        assert read(page.format(own), "Product", "name", facts=(), more={"made": "maker.name"})[0].get("made") == want, own
