@@ -105,9 +105,9 @@ def told(prop: str, value, path: str = "", field: str = "made"):
 
 
 @pytest.mark.parametrize(("prop", "value", "want"), [
-    ("maker", "Abc", "Abc"), ("maker", ["Abc"], "Abc"), ("maker", {"name": "Abc"}, "Abc"), ("manufacturer", "Bell Yard", "Bell Yard"),
+    ("maker", "Abc Works", "Abc Works"), ("maker", ["Abc Works"], "Abc Works"), ("maker", {"name": "Abc"}, "Abc"), ("manufacturer", "Bell Yard", "Bell Yard"),
     ("brand", "Oak Works", "Oak Works"), ("hiringOrganization", "Quay Metals", "Quay Metals"), ("isPartOf", "Bells of the coast", "Bells of the coast"),
-    ("location", "Village Hall", "Village Hall"),
+    ("location", "Village Hall", None),
 ])
 def test_a_plain_text_is_the_name_the_path_asks_for(prop, value, want):
     assert told(prop, value) == want
@@ -131,7 +131,8 @@ def test_only_a_name_one_step_further_is_taken_from_a_text():
 
 def test_the_same_in_microdata_and_never_the_address_of_a_link():
     page = '<div itemscope itemtype="https://schema.org/Product"><b itemprop="name">Tenor bell</b>{}</div>'
-    for own, want in (('<i itemprop="maker">Abc</i>', "Abc"), ('<a itemprop="maker" href="/abc">Abc</a>', None), ('<i itemprop="maker">Jane Roe</i>', None)):
+    link, person = '<a itemprop="maker" href="/abc">Abc</a>', '<i itemprop="maker">Jane Roe</i>'
+    for own, want in (('<i itemprop="maker">Abc Works</i>', "Abc Works"), (link, None), (person, None)):
         assert read(page.format(own), "Product", "name", facts=(), more={"made": "maker.name"})[0].get("made") == want, own
 
 
@@ -192,12 +193,48 @@ def test_a_title_that_is_surely_no_name_is_read(title):
         assert [r["name"] for r in read(cards(title, "Tenor bell"))] == [title, "Tenor bell"]
 
 
-@pytest.mark.parametrize("name", PEOPLE + ["Kowalski & Sons", "Abc Bell Works of Lipa"])
+@pytest.mark.parametrize("name", [n for n in PEOPLE if n != "Anna Kowalski Ltd"] + ["Kowalski & Sons"])
 def test_a_plain_text_that_may_be_a_person_s_name_fills_no_field(name):
     if name not in ("Kowalski", "Anna"):   # one word: a maker such as "Abc" looks the same
         assert told("maker", name) is None
 
 
-@pytest.mark.parametrize("text", ["Abc", "Kowalski", "Bells of the coast", "Society of bell founders", "Quay bell works"])
+@pytest.mark.parametrize("text", ["Abc Works", "Bells Ltd", "Society of Bell Founders", "Quay bell foundry", "Harbour Press", "Glockengießerei Lipa",
+                                  "Fonderie de Lipa",
+                                  "Odlewnia Lipa", "Ljevaonica Lipa", "Литейная Липа", "Lipa d.o.o.", "Kowalski & Sons Ltd."])
 def test_a_plain_text_that_is_surely_no_person_s_name_fills_the_field(text):
     assert told("maker", text) == text
+
+
+@pytest.mark.parametrize("text", ["Abc", "anna", "Jan de vries", "Мария портниха", "Kowalski", "Anna the potter", "Anna Kowalski, press officer",
+                                  "Bells of the coast", "J.R. Kowalski", "S.A. Kowalski"])
+def test_a_plain_maker_or_publisher_without_an_organisation_s_word_stays_empty(text):
+    assert told("maker", text) is None
+    assert told("publisher", text) is None
+
+
+def test_a_plain_category_is_text_and_a_plain_location_is_no_name():
+    assert told("category", "Garden Furniture") == "Garden Furniture"
+    assert told("location", "Riverside Arts Club") is None
+    assert told("jobLocation", "Lipa") is None
+
+
+@pytest.mark.parametrize("title", ["Schweißer (m/w/d)", "Erfahrener Schweißer (w/m/d)", "Senior Welder (m/f/d)", "Soudeur Confirmé (H/F)",
+                                   "Konzert im Park", "Kurs für Anfänger"])
+def test_a_work_code_or_a_german_im_or_fur_tells_a_thing(title):
+    assert [r["name"] for r in read(cards(title, "Tenor bell"))] == [title, "Tenor bell"]
+
+
+@pytest.mark.parametrize("name", ["Remembering anna kowalski", "In loving memory of anna", "in memory of anna",
+                                  "widow anna kowalski", "Widow anna", "The late jan", "Frau für alle", "Zum Gedenken an anna", "Hommage à anna",
+                                  "En memoria de ana", "In ricordo di anna", "Ter nagedachtenis aan jan", "Pamięci anny", "U spomen na anu",
+                                  "Памяти анны", "Mrs anna kowalski", "In memory of Anna (m/f/d)"])
+def test_a_lead_in_for_a_person_never_makes_a_row(name):
+    for column in ("Name", "Title"):
+        assert read(table(f"{column} | Metal | Weight", f"{name} | bronze | 9 kg", f"{name} two | iron | 8 kg")) == []
+    assert read(cards(name, "Tenor bell")) == []
+
+
+@pytest.mark.parametrize("name", ["Anna mit Hund", "Anna bei Lipa"])
+def test_a_second_word_mit_or_bei_tells_no_thing(name):
+    assert read(cards(name, "Tenor bell")) == []

@@ -957,7 +957,7 @@ differently, so try a second page of another site before you apply the order. Wh
 other names, such as a seller's, are.
 
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
-page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed), and so does a plain text there (`"funder": "Quay relief fund"`), unless it may be a person's name, an address or a street (two words or more with a capital after the first, such as `Quay Trust`, count as a name, except for a brand or an organisation; one word is kept, whoever it names); the list shows such a path as `funder.@id`, so write
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed), and so does a plain text there (`"funder": "Quay relief fund"`), when it holds a word of an organisation or a legal form (`fund`, `works`, `Ltd`; the lists are short) and is no address or street, so `Abc` alone stays empty (a `category`, `brand`, `manufacturer` or organisation property is read as written, a plain `location` never); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
@@ -967,9 +967,11 @@ from", and what the structured data gives always comes first. The label may leav
 `application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 Tables and blocks are also read when the order takes the name from `title`, `headline`, `legalName` or `itemOffered.name`. A row whose name may be
-a person's is then left out, unless its column is called `Title` or `Item` or has a label you named. A name is kept only when it starts with a
-capital, has a second word in small letters and no capital further on but a place's word or a short code (`Senior welder`, `Village Hall`). So
-one-word titles (`Welder`), titles with a comma or a dash and most titles in Title Case or German are missing. `Anna the potter` can get through.
+a person's is then left out, unless its column is called `Title` or `Item` or has a label you named. A name is kept when it starts with a
+capital, has a second word in small letters and no capital further on but a place's word or a short code (`Senior welder`, `Village Hall`), when
+it has a job's code such as `(m/w/d)`, or when its second word is `im` or `für` (`Konzert im Park`). So one-word titles (`Welder`), most other
+titles with a comma or a dash and most titles in Title Case or German are missing. A heading that begins as one about a person does
+(`Remembering`, `widow`, `Frau`) never makes a row, in any column. `Anna the potter`, `Anna für alle` or a name with a job's code can get through.
 When two columns fit a number field (`Site` and `Sites` for `sites`), the one whose cells are all numbers is read; when that leaves a doubt, the
 field stays empty.
 
@@ -1018,8 +1020,11 @@ as it is two places; under `From` the page says that it is one.
 - On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
   first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
-- `Label: value` lines that stand straight in the page, with a line break between them, are read like those in a paragraph, up to the first such line
-  that is bold as a whole, names another part of the page or tells of a person. Two labels on one line give nothing.
+- `Label: value` lines that stand straight in the page, with a line break between them, are read like those in a paragraph, up to the first line after
+  them that is not itself a label and its value. Before the first of them, a line ends the reading unless it is a sentence of four words or more,
+  a heading for facts or the thing's name. So does a line that is bold as a whole, names another part of the page or tells of a person. A heading
+  written as such a sentence before the first label, as `Label: value` or in a paragraph of its own still passes. Two labels on one line give
+  nothing.
 - A table of plain cells, without heading cells, is read as labels and values when every row has two cells and either a colon stands behind
   every label or at least two of the labels are fields of the order. It is left out when it may be a list: a label twice, a link in a label, mostly
   prices, or headings in the first row. So is one with a phone number, an email address or a label for a person's life (`Born`, `Occupation`).

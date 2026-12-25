@@ -82,7 +82,8 @@ def test_a_plain_table_that_may_be_a_list_or_about_a_person_gives_nothing(facts)
 # -- lines straight in the body --------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("facts", [
     "Hull: larch<br>Built: 1999",
-    "Hull: larch<br>A boat for two.<br>Built: 1999<p>Come and see.</p>",
+    "A boat for two people.<br>Hull: larch<br>Built: 1999<p>Come and see.</p>",
+    "Skiff<br>Hull: larch<br><br>Built: 1999",
     "<b>Hull:</b> larch<br><b>Built:</b> <i>1999</i><hr>",
     "<span>Hull:</span> larch<br><span>Built: 1999</span>",
     "<div>Hull: larch<p>A boat for two.</p>Built: 1999</div>",
@@ -139,3 +140,21 @@ def test_a_colon_after_a_bold_line_or_the_name_of_a_part_still_ends_the_loose_li
 
 def test_a_bold_label_with_its_value_on_the_same_line_is_still_read():
     assert page("<b>Hull:</b> larch<br><b>Built: 1999</b><br>") == [{**OWN, "hull": "larch", "built": "1999"}]
+
+
+HEADS = ["Treble bell:", "<b>Treble bell</b>:", "<u>Treble bell:</u>", "<i>Treble bell</i>", "<font size=5>Treble bell</font>", "More bells:",
+         "Ähnliche Artikel:", "Produits similaires :", "Related products::", "Sold last year", "Ещё колокола", "Our other bell."]
+
+
+@pytest.mark.parametrize("head", HEADS)
+def test_the_first_line_that_is_no_label_and_value_ends_the_loose_lines(head):
+    assert page(f"Hull: larch<br>{head}<br>Price: 900 €<br>Built: 1999<br>") == [{**OWN, "hull": "larch"}]
+
+
+@pytest.mark.parametrize("head", HEADS)
+def test_such_a_line_before_the_first_label_ends_them_too(head):
+    assert page(f"{head}<br>Price: 900 €<br>Built: 1999<br>") == [OWN]
+
+
+def test_a_sentence_after_the_labels_ends_them_and_the_blocks_are_still_read():
+    assert page("Hull: larch<br>A boat for two people.<br>Built: 1999<br><p>Price: 900 €</p>") == [{**OWN, "hull": "larch", "price": "900 €"}]
