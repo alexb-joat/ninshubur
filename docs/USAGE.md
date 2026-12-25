@@ -1062,19 +1062,26 @@ as it is two places; under `From` the page says that it is one.
   organisation or a business. A list with a known label for a birth gives no rows.
 - A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them. That is so when more than half of the names
   look like a person's, or exactly half do and one of them has a common given name. Vacant posts and lines between rows don't count.
-  - A name looks like a person's when it has two to four words with a capital each (`Bo Kern`, `Hill, Jane`, `A.Reed`), or a common given name and
-    a surname, also in small letters or longer. Titles, degrees, years, numbers and a role or a trade beside the name (`Tom Reed, plumber`) change nothing.
-  - Lists of things written the same way (`Tenor Bell`, `Bench Plane`) are lost too, also with prices.
-  - A name in Chinese, Japanese, Korean, Arabic, Hindi, Greek or any other script but Latin and Cyrillic can't be judged and counts as a person's.
-    So a list whose names stand in such a script gives no rows, a list of things included.
+  - A name looks like a person's when it has two to four words with a capital each, initials too (`Bo Kern`, `Hill, Jane`, `E. Kemp`), or a common
+    given name and a surname, also in small letters or longer. Known titles and degrees, titles cut short with a full stop (`Dr. med. dent.`,
+    `dott.`), years, numbers and a role or a trade beside the name (`Tom Reed, plumber`) change nothing.
+  - Lists of things written the same way (`Tenor Bell`, `Bench Plane`) are lost too, also with prices. This loss is large: in a test with 40
+    invented lists of things, many of them named like people on purpose, 33 gave no rows, against 2 before this rule; with the heads below it is 28.
+  - A name in Chinese, Japanese, Korean, Arabic, Hindi, Bengali, Thai, Greek or any other script but Latin and Cyrillic can't be judged and counts
+    as a person's. So a list whose names stand in such a script gives no rows, a list of things included, unless its column has one of the heads below.
   - Names with a number or a small-letter word of their own don't count as people's, nor do those with a word such as `Ltd`, `Plumbing`, `Fund` or
     `Campsite`, with the word their column is headed with (`Solo Box` under `Box`), or with a job's code (`Senior Welder (m/f/d)`).
-  - In a column headed `Title` or `Item`, only names with a common given name count.
+  - In a column headed `Title` or `Item`, or with a word for a boat, pub, hotel, film, course or route (`Boat`, `Boat name`, `Gasthof`, `Маршрут`; a
+    short closed list in twelve languages), only names with a common given name count.
+  - What a [recipe](#6g-recipes-pages-without-structured-data) reads passes the same test on the field for the name, also when it is one record.
+    A recipe that reads a whole page as one record (`record: []`) is stopped only by a common given name.
   - The list still fills empty fields of records the page's structured data has. Other lists on the same page are still read.
   - What still gets through, with the people's own names: a list where people are fewer than half, or exactly half and none has a common given
-    name; sole traders with a trade's word (`Tom Reed Plumbing`), as the words come from a fixed list; and first names alone (`Anna`). When the
+    name; sole traders with a trade's word (`Tom Reed Plumbing`), as the words come from a fixed list; first names alone (`Anna`), also surnames
+    alone beside a column such as `Příjmení` or `Förnamn`, as the list of such heads is short; names with a place's word in the middle
+    (`Zorka Hill Kern`); and records of a page's structured data typed `Product`, `LocalBusiness` or `ListItem` and named like people. When the
     given names are not on the short list of common ones, also a list where every name begins or ends with a place's word (`Lane Smith`,
-    `Zorka Hill`), and names in small letters, of more than four words, or under `Title` or `Item`.
+    `Zorka Hill`), names in small letters, of more than four words, or under the heads above, and a recipe's page about one person.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
