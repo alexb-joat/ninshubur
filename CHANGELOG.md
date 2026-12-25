@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A `money` field reads `7.350 €` as 7350 EUR where another euro price on the page shows that a point marks thousands (`12,50 €`, `€ 1.250.000`); the cell was empty. Without such a price, on a page in English, beside a number with a decimal point, a price per litre, kilo or kWh, or `1,649 €`, and for less than four euros on a page about fuel it stays empty, as `1.649 €` may be a litre of petrol. One risk is left, and [USAGE](docs/USAGE.md) names it.
 - `order edit`, `order resume` and `order undo` name the sites of a running order that aren't queued yet and the `order apply` line that queues them; before, a site added with `order edit` was never read and nothing said so.
 - A source you rename reads each of its pages once under the new name, so it no longer stays empty until the page changes; what the old name stored stays under it. A rename made before this update is not noticed.
 - A `robots.txt` saved in UTF-16 or UTF-32 is obeyed; before, it was read as having no rules.

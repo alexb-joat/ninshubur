@@ -47,7 +47,7 @@ from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
 from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, refused, speaks_of, words
 from .shown import rows as shown_rows
-from .values import comma_decimals, doubted, groups_with, ungrouped
+from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -385,7 +385,8 @@ def _money(s: dict, fields: dict[str, dict]) -> dict:
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
     fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
-    which are read only where the page shows their name as a label (``shown``), and of the dates and the numbers.
+    which are read only where the page shows their name as a label (``shown``), and of the dates, the numbers and
+    the prices without a path.
     These are left out when the block is large, so an order
     that fits the request line without them still does. An order that names labels is refused instead when it is too large (``orders.parse``).
     Without either, the order's own."""
@@ -394,8 +395,12 @@ def sent_how(how: dict, fields: dict[str, dict]) -> dict:
         return how
     if how.get("recipes") != "on" and sent_size(how, fields) <= SHOWN_ROOM:
         sent = _with_names(how, fields)
-        more = {**sent, "structured": {**sent["structured"], "numbers": [n for n, f in fields.items() if f.get("type") in ("int", "float")]}}
-        return more if more["structured"]["numbers"] and len(json.dumps(more)) <= SHOWN_ROOM else sent   # they are the first to be left out
+        numbers = [n for n, f in fields.items() if f.get("type") in ("int", "float")]
+        prices = [n for n, f in fields.items() if f.get("type") == "money" and n not in s["map"]]
+        for key, names in (("numbers", numbers), ("prices", prices)):   # the first to be left out, the prices before the numbers
+            more = {**sent, "structured": {**sent["structured"], key: names}}
+            sent = more if names and len(json.dumps(more)) <= SHOWN_ROOM else sent
+        return sent
     return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
 
 
@@ -1090,6 +1095,20 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
                 r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
 
 
+def _with_whole_euros(doc: Doc, recs: list[dict], how, lang: str) -> None:
+    """A ``money`` field's ``7.350 €`` without the point, where the page shows it so and its other prices say that a point marks thousands."""
+    names = [n for key in ("money", "prices") if isinstance(said := how["structured"].get(key), list) for n in said if isinstance(n, str)]
+    if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
+        return
+    shown = " ".join(doc.text(MAX_TEXT).split())
+    for name in names:
+        for r in recs:
+            if isinstance(v := r.get(name), str) and _MARKED.search(v):
+                own = re.escape(" ".join(v.split()))
+                if re.search(rf"(?<![\w.,]){own}(?!\w|[.,][0-9]|\s?/)", shown):
+                    r[name] = euros_ungrouped(lang, shown, name, v)
+
+
 def _named(how) -> Named:
     """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
     here too."""
@@ -1724,6 +1743,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
             _with_the_years(doc, recs, how)
             _with_the_figures(doc, recs, how, out["lang"])
             _without_the_marks(doc, recs, how, out["lang"])
+            _with_whole_euros(doc, recs, how, out["lang"])
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:
