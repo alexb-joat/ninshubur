@@ -124,6 +124,7 @@ class ExplorerGate:
         # Logs go to explorer/logs/, the ledger and robots cache to explorer.db: nothing here touches the main crawler's.
         self.fetcher = Fetcher(conn, policy, cfg, self.home, transport=StopTransport(inner, self.stop_path),
                                sleep=sleep, now=now, resolve=self._remember, stop_file=home / "STOP")
+        self.frontier.held_hosts = self.fetcher.gate.held_hosts  # their queued URLs take no place in a batch
         self.fetcher.daily_bytes = min(self.fetcher.daily_bytes or lim.daily_bytes, lim.daily_bytes)
         self.max_bytes = min(lim.max_body_bytes, self.fetcher.hard_cap)
         self.expected = "|".join(lim.content_types)
@@ -162,6 +163,8 @@ class ExplorerGate:
             if f.error in ("Stopped", "stopped") or self.stopped:
                 out.code = "stopped"
                 return out  # left queued: nothing was asked, the next run picks it up
+            if out.code == "retry_after":
+                return out  # left queued as well: the host said when to come back
         elif f.findings:
             out.code = ",".join(x.code for x in f.findings)
             if any(x.code == "off_host_redirect" for x in f.findings) and f.headers.get("location"):
@@ -212,7 +215,7 @@ class ExplorerGate:
             return None
         if f.status in THROTTLED:
             # "Come back later" says nothing about the random path, and the fetcher now holds the host for the
-            # Retry-After it was given (up to an hour): the page is not asked for in this run.
+            # Retry-After it was given: the page is not asked for in this run.
             self.probe_error = f"http_{f.status}"
             return None
         return self.frontier.note_soft404(psl.registrable(host), f.status, f.headers.get("location", ""))

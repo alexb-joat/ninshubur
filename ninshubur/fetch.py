@@ -355,6 +355,12 @@ class HostGate:
         if self.shared is not None:  # kept on disk, so a restart or another process waits it out too
             self.shared.hold(host, st.retry_after_until)
 
+    def held_hosts(self) -> set[str]:
+        """The hosts that are not asked at all for now: their Retry-After is longer than is waited out in place."""
+        later = self.now() + RETRY_AFTER_WAIT_MAX_S
+        here = {h for h, st in self.hosts.items() if st.retry_after_until > later}
+        return here | (self.shared.holds_past(later) if self.shared is not None else set())
+
     def held(self, host: str) -> float:
         """Seconds until ``host``'s Retry-After has passed, 0 when it asked for none."""
         until = self.state(host).retry_after_until

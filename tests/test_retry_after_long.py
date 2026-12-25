@@ -12,7 +12,7 @@ import pytest
 
 from ninshubur.adapters.base import FetchPlan
 from ninshubur.fetch import RETRY_AFTER_MAX_S, HostGate, HostHeld
-from tests.conftest import NOW
+from tests.conftest import DEFAULT_SOURCES, NOW, Env, write_config
 from tests.test_fetch import HOST, SPEC, SRC, make, run
 
 WEEK = 7 * 86400.0
@@ -81,3 +81,22 @@ def test_a_request_already_waiting_its_turn_does_not_sleep_a_week(home):
 
     asyncio.run(go())
     assert not slept
+
+
+def test_a_source_waiting_a_week_for_its_host_is_not_failed_or_backed_off_and_runs_again(home):
+    """The scheduler: a run that could ask nothing because of a Retry-After adds nothing to the source's failures."""
+    write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
+    routes = {("raw.githubusercontent.com", "/robots.txt"): {"status": 404, "body": ""},
+              ("raw.githubusercontent.com", "*"): busy(429, str(int(WEEK)))}
+    env = Env(home, routes)
+    env.run_once()
+    fails, asked = env.source("confs")["fail_count"], len(env.seen.calls)
+    for _ in range(6):
+        env.clock.advance(86400)
+        report = env.run_once(force=True)[0]
+        assert report.held_off == report.fetched > 0 and len(env.seen.calls) == asked
+    row = env.source("confs")
+    assert (row["fail_count"], row["health"]) == (fails, "ok") and row["next_due_at"] > env.clock.t
+    env.clock.advance(86400 + 60)
+    env.run_once(force=True)
+    assert len(env.seen.calls) > asked

@@ -93,6 +93,17 @@ class SharedPace:
             return 0.0
         return float(row[0]) if row else 0.0
 
+    def holds_past(self, until: float) -> set[str]:
+        """The hosts held beyond ``until``."""
+        if not self.path.exists():
+            return set()
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                return {r[0] for r in conn.execute("SELECT host FROM holds WHERE until > ?", (until,))}
+        except (sqlite3.Error, OSError) as e:
+            self._failed(e)
+            return set()
+
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
         """Book the first start for ``host`` that is no sooner than ``not_before`` and at least ``gap`` seconds after the
         last start any process booked. Returns that start (epoch seconds)."""
