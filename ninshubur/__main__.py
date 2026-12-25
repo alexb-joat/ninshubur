@@ -47,7 +47,7 @@ from .labelsheet import meta_path as label_meta_path
 from .labelsheet import read_sheet as read_label_sheet
 from .labelsheet import write as write_label_sheet
 from .live import HUB
-from .llm import LLMClient, LLMError, reply_limit, slot_from_config
+from .llm import LLMClient, LLMError, cloud_name, reply_limit, slot_from_config
 from .logs import write_private
 from .look import add_command as add_look_command
 from .ordercli import add_commands as add_order_commands
@@ -1505,6 +1505,8 @@ def cmd_qualify(args, app: App) -> int:
     print(f"profile {profile.name}: {len(subjects)} subject(s) ({q.subject}) with evidence, {shown} line(s) shown of "
           f"{sum(s.total for s in subjects)}, {sum(s.redactions for s in subjects)} contact detail(s) redacted")
     where = "this machine" if plan.slot.local else f"remote, {plan.slot.base_url}"
+    if plan.slot.local and cloud_name(plan.slot.model):
+        where = "an Ollama cloud model, which runs on another computer: the local slot will refuse it"
     print(f"model {plan.slot.model} on slot {plan.slot.name} ({where}); answers: {'/'.join(q.labels)}"
           + ("; with fit 0-100 (--rank)" if q.rank else ""))
     print(f"to ask: {len(plan.todo)}; unchanged since their last good answer: {plan.unchanged - plan.unclear}"
