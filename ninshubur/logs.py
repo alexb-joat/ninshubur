@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -60,12 +61,16 @@ def read_jsonl(path: Path, limit: int | None = None) -> list[dict]:
 
 
 def write_private(path: Path, text: str, *, newline: str | None = None) -> None:
-    """Write ``text`` to ``path`` through a temp file, mode 0600. ``newline=""`` writes the line endings as given; the default
+    """Write ``text`` to ``path`` through a temp file of its own beside it, mode 0600: two writers never share one, and a write that
+    fails leaves the file that was there and removes the temp file. ``newline=""`` writes the line endings as given; the default
     lets Windows turn each ``\\n`` into ``\\r\\n``."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
-        f.write(text)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name[:40] + ".", suffix=".tmp")   # mkstemp makes it 0600
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .adapters.provider_docs import KNOWN_PAGES, OPENAI_MODEL_PAGE, strip_snapshot
+from .logs import write_private
 
 # Which page is authoritative for which field, in priority order.
 FIELD_SOURCES: dict[str, dict[str, list[str]]] = {
@@ -174,6 +175,5 @@ def export_provider_facts(conn: sqlite3.Connection, home: Path, now: float, out:
     facts = add_handmade(build_provider_facts(rows, fetched, now), json.loads(HANDMADE.read_text(encoding="utf-8")))
     facts["generatedBy"] += ", plus facts read by hand (each source keeps the day it was read)"
     path = out or (home / "feeds" / "provider-facts.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    write_private(path, json.dumps(facts, indent=2) + "\n")
     return path

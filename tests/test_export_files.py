@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""What an export does to the files that are there: a write that fails leaves the good file, and nothing else, behind."""
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+import pytest
+
+from ninshubur.db import connect
+from ninshubur.export_facts import export_provider_facts
+from ninshubur.logs import write_private
+from tests.conftest import NOW
+
+
+@pytest.fixture
+def small_disk():
+    """No file may grow past 2,000 bytes while the test holds this open: a write fails half way, as on a full disk."""
+    resource = pytest.importorskip("resource")   # not on Windows
+    before = resource.getrlimit(resource.RLIMIT_FSIZE)
+
+    class Limit:
+        def __enter__(self):
+            resource.setrlimit(resource.RLIMIT_FSIZE, (2000, before[1]))
+
+        def __exit__(self, *_):
+            resource.setrlimit(resource.RLIMIT_FSIZE, before)
+    yield Limit()
+    resource.setrlimit(resource.RLIMIT_FSIZE, before)
+
+
+def test_a_full_disk_leaves_the_good_provider_facts_file(home, small_disk):
+    conn = connect(home)
+    path = export_provider_facts(conn, home, NOW)
+    good = path.read_bytes()
+    assert len(good) > 2000
+    with small_disk, pytest.raises(OSError):
+        export_provider_facts(conn, home, NOW + 86400)
+    conn.close()
+    assert path.read_bytes() == good and json.loads(good)["generatedBy"]
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no such file modes")
+def test_provider_facts_are_yours_alone(home, tmp_path):
+    conn = connect(home)
+    old = tmp_path / "facts.json"
+    old.write_text("{}")
+    old.chmod(0o664)
+    for path in (export_provider_facts(conn, home, NOW), export_provider_facts(conn, home, NOW, out=old)):
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    conn.close()
+
+
+def test_a_write_that_fails_leaves_no_file_beside_the_old_one(tmp_path):
+    path = tmp_path / "digest.md"
+    write_private(path, "good")
+    with pytest.raises(UnicodeEncodeError):
+        write_private(path, "half an emoji: \ud83d")
+    (tmp_path / "folder").mkdir()
+    with pytest.raises(OSError):
+        write_private(tmp_path / "folder", "text")
+    assert path.read_text(encoding="utf-8") == "good" and sorted(p.name for p in tmp_path.iterdir()) == ["digest.md", "folder"]
+
+
+def test_two_writers_of_one_file_do_not_meet_in_one_temporary_file(tmp_path, monkeypatch):
+    # the daemon rewrites the calendar while `accept` does: the first writer stops just before its file takes the name
+    path, real = tmp_path / "timings.ics", os.replace
+    seen = []
+
+    def replace(src, dst):
+        if not seen:
+            seen.append(src)
+            write_private(path, "second")
+        real(src, dst)
+    monkeypatch.setattr("ninshubur.logs.os.replace", replace)
+    write_private(path, "first")
+    assert seen and path.read_text(encoding="utf-8") == "first"
+    assert [p.name for p in tmp_path.iterdir()] == ["timings.ics"]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Windows has no such file modes")
+def test_a_private_file_is_private_also_while_it_is_written(tmp_path, monkeypatch):
+    modes, real = [], os.replace
+    monkeypatch.setattr("ninshubur.logs.os.replace", lambda src, dst: (modes.append(stat.S_IMODE(os.stat(src).st_mode)), real(src, dst)))
+    write_private(tmp_path / ("a" * 250), "text")   # a long name leaves little room for a temporary one
+    assert modes == [0o600]
+
+
+def test_line_ends_are_written_as_given(tmp_path):
+    write_private(tmp_path / "a.ics", "a\r\nb\r\n", newline="")
+    assert (tmp_path / "a.ics").read_bytes() == b"a\r\nb\r\n"
