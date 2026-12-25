@@ -132,6 +132,32 @@ def _span(m: re.Match) -> tuple[date | None, date | None]:
     return (first, last) if first and first < last else (None, None)
 
 
+# Feasts that move with Easter, by the days after Easter Sunday, in the western calendar. No Russian, Serbian or Greek names: the Orthodox
+# churches keep these on other days.
+_FEASTS = {name: int(key) for name, key in _names("""
+    -2: good_friday karfreitag vendredi_saint viernes_santo venerdì_santo goede_vrijdag långfredagen langfredag wielki_piątek
+    0: easter_sunday ostersonntag dimanche_de_pâques domingo_de_resurrección domenica_di_pasqua eerste_paasdag
+    1: easter_monday ostermontag lundi_de_pâques lunedì_di_pasqua tweede_paasdag annandag_påsk poniedziałek_wielkanocny
+    39: ascension_day christi_himmelfahrt jeudi_de_l'ascension hemelvaartsdag
+    49: whit_sunday pfingstsonntag dimanche_de_pentecôte eerste_pinksterdag
+    50: whit_monday pfingstmontag lundi_de_pentecôte tweede_pinksterdag
+""").items()}
+_FEAST = re.compile(rf"(?<!\w)({'|'.join(sorted(map(re.escape, _FEASTS), key=len, reverse=True))}),? (20[0-9]{{2}})(?![0-9])")
+
+
+def easter(year: int) -> date:
+    """Easter Sunday of a year in the Gregorian calendar (the anonymous algorithm of 1876)."""
+    a, (b, c) = year % 19, divmod(year, 100)
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    e = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    month, day_ = divmod(h + e - 7 * ((a + 11 * h + 22 * e) // 451) + 114, 31)
+    return date(year, month, day_ + 1)
+
+
+def _feast(m: re.Match) -> str:
+    return date.fromordinal(easter(int(m[2])).toordinal() + _FEASTS[m[1]]).isoformat()
+
+
 def asked(field: str, labels: tuple[str, ...] = ()) -> str:
     """Which day of a span a field's name asks for: "first", "last", or "" when it says neither or both. Where the name says neither, its
     labels may, all the same; a label that says the other end leaves none."""
@@ -152,6 +178,7 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
     s = _CLOCK.sub(" ", " ".join(unicodedata.normalize("NFC", text).casefold().replace("−", "-").split()))
     if len(text) > LONGEST or not s.strip():
         return None, ""
+    s = _FEAST.sub(_feast, s)
     which, spans, m = asked(field, labels), True, None
     for form in _SPANS:
         if m := form.search(s):

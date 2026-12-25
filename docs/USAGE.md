@@ -1099,6 +1099,11 @@ as it is two places; under `From` the page says that it is one.
   maison`, `Yes, 20 spaces`, `Yes, until 09:00`, `No, staff only`. A word that goes on is no answer (`No charge`, `No smoking`), and an
   answer with a condition stays empty (`Yes, but only on weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type
   `str` to the same place.
+- For a field about a warranty or guarantee a length is a yes (`3 months`, `12 months`, `6 months parts & labour`), and `No - sold as
+  seen` or its fixed equivalent is a no. `0 months`, `expired`, `Remaining of 3 years`, a range or `up to 12 months` are not read as a
+  length, and a name or label about its expiry, a claim, an extension, a fee or a deposit gets neither.
+- `Yes, £1 a charge` is a yes: a yes, one price and one thing it is for. It stays empty where the name or a label asks for something free,
+  included or without extra cost.
 - A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:
   `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
   `Included`, `Not included`, `Extra`. A plain thing such as `parking`, where neither the name nor a label asks a question, reads only `Available`,
@@ -1123,6 +1128,9 @@ as it is two places; under `From` the page says that it is one.
   same few remarks. An order is refused when one phrase is in both lists. From the command line:
   `ninshubur order edit ID 'fields.parking.means_no=Street only, No car park'` (an empty value takes the words away).
   The order's page has no box for them and keeps them as they are.
+- A `date` field also reads a feast that moves with Easter when its year is named: `Good Friday 2027`, `Easter Monday 2027`, `Whit
+  Monday 2027`, and a few names of these in other languages of western churches. The western date of Easter is used, so a page of an
+  Orthodox church that writes them in English gets the wrong day. Without a year the field stays empty.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` or `05.01.2027` only when
   something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
   reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
@@ -1257,6 +1265,10 @@ stay together from the page to the file:
   `1.000 €` to `3.999 €` written so stays empty on every page, as `1.649 €` may be a litre of petrol and no list of words for fuel is complete.
   A large order (many long labels) and one with `recipes: on` have this only for a price with a path under `map`. A page that prints a price
   per unit of four euros or more as `4.999 €`, beside `12,50 €` and without saying per what, is read 1,000 times too high.
+- `€46,000` is 46000 EUR on a page that declares English (`lang="en"`), with the € beside it and no number on the page that has a comma
+  for its decimals (`12,50`, `€12,-`). The same limits hold as above: a euro price with a point for its thousands, a price per litre or
+  kilo, or a price under `€4,000` leaves it empty. Known risk: a page wrongly marked English that writes three decimals and no other
+  comma is read 1,000 times too high.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways (not when the page
   names another pound, such as `EGP`: that price is left out). Only pounds: petrol is priced with three decimals in euros and dollars
   (`1,649 €` a litre). Known risk: on a page that writes decimals with a comma, a price from £1 to under £1,000 with exactly three

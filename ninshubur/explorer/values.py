@@ -371,6 +371,8 @@ _EURO_DOT = re.compile(rf"(?:{_EURO}\s?)([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?![0-9
 _SAYS_COMMA = r"(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]{2}|[0-9]{1,3}(?:\.[0-9]{3}){2,}"
 _EURO_COMMA = re.compile(rf"{_EURO}\s?(?:{_SAYS_COMMA})(?![0-9]|[.,][0-9])|(?<![\w.,])(?:{_SAYS_COMMA})\s?{_EURO}", re.I)
 _EURO_THREE = re.compile(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9]+,[0-9]{{3}}\s?{_EURO}", re.I)
+# A comma before three digits in a euro price, for a page in English.
+_EURO_ONE_COMMA = re.compile(r"€\s?([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?=\s?€)")
 # Small units, whose prices have three decimals (1.649 € a litre).
 _SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
 _PER_SMALL = re.compile(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
@@ -382,16 +384,24 @@ def euros_ungrouped(lang: str, shown: str, field: str, text: str) -> str:
     shows that it marks thousands: another euro price there has a comma before its cents or two points (``12,50 €``, ``€ 1.250.000``). Else
     the text as it came, as ``1.649 €`` may be a litre of petrol: when a number there has a decimal point, a euro price has a comma before three digits,
     a price is for a litre, a kilo or the like. Under four euros it stays on any page: no list of words for fuel is ever complete. The language
-    alone says nothing."""
-    m = _EURO_DOT.search(text)
-    if not m or len(_NUMBER.findall(text)) != 1 or "/" in text or _SMALL_FIELD.search(field) or _main(lang) == "en":
+    alone says nothing.
+
+    On a page that declares English a comma there is taken out too (``€46,000``), with the € beside it, unless a number on the page has a
+    comma for its decimals (``12,50``, ``€12,-``) or a euro price has a point for its thousands. The same limits hold."""
+    english = _main(lang) == "en"
+    m = (_EURO_ONE_COMMA if english else _EURO_DOT).search(text)
+    if not m or len(_NUMBER.findall(text)) != 1 or "/" in text or _SMALL_FIELD.search(field) or _PER_SMALL.search(shown):
         return text
-    if not _EURO_COMMA.search(shown) or _decimals(".", shown) or _EURO_THREE.search(shown) or _PER_SMALL.search(shown):
+    if english:
+        if (_decimals(",", shown) or _decimals(",", shown, _BESIDE, _A_SUM) or _EURO_COMMA.search(shown) or _EURO_DOT.search(shown)
+                or re.search(r"[0-9],[-–—]", shown)):
+            return text
+    elif not _EURO_COMMA.search(shown) or _decimals(".", shown) or _EURO_THREE.search(shown):
         return text
     whole, rest = (m[1], m[2]) if m[1] else (m[3], m[4])
     if len(whole) == 1 and whole < "4":
         return text
-    return text.replace(f"{whole}.{rest}", whole + rest)
+    return text.replace(f"{whole}{',' if english else '.'}{rest}", whole + rest)
 
 
 def comma_decimals(lang: str, shown: str) -> bool:
