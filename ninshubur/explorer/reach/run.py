@@ -161,6 +161,8 @@ async def run_search(ctx: Ctx, conn: sqlite3.Connection | None, report: ReachRep
                 _merge(report, api, Added())
                 continue
             if not f.ok:
+                if f.error not in NOT_ASKED:  # its turn is taken: the next run asks the terms that waited longer
+                    search.note_asked(conn, q.plan, ctx.now())
                 why = f.error or ",".join(x.code for x in f.findings) or f"HTTP {f.status}"
                 report.notes.append(f"{api}: {q.plan.url} gave no answer to use ({why}); see explorer/logs/fetch.jsonl")
                 continue

@@ -123,6 +123,13 @@ def plan_queries(profiles: dict[str, Profile], api: str, *, cap: int, conn: sqli
     return order[:max(0, cap)]
 
 
+def note_asked(conn: sqlite3.Connection, plan: FetchPlan, now: float) -> None:
+    """A request that failed counts as asked too: ``fetch_state`` alone is written only by an answer."""
+    with conn:
+        conn.execute("""INSERT INTO fetch_state(key, url, last_fetched_at) VALUES (?,?,?)
+                        ON CONFLICT(key) DO UPDATE SET last_fetched_at=excluded.last_fetched_at""", (plan.key, plan.url, now))
+
+
 def parse(api: str, q: Query, fetched: Fetched, now: float) -> tuple[list[Candidate], int]:
     """(candidates, rows skipped as tainted). Only one declared URL field per API is read."""
     spec = SPECS[api]

@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A search term whose request fails no longer goes first on every run and keeps the others from being asked.
 - A job board that never answers its probe no longer takes a `--max-probes` place on every run; boards never tried go first, then those tried longest ago.
 - A page whose structured data lists more than 50 records still gives 50, and the run's line and the explorer's log now say how many were left out.
 - A page of an order that redirects to another host is now read for that order; before, it was read as a plain page and the order got nothing. Targets already queued stay plain.
