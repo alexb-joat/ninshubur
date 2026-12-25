@@ -238,7 +238,8 @@ Eightfold and Phenom sites run on the company's own domain, so no pattern fits t
 `trust.hosts` exactly (lower case, no wildcard, no `https://`, no user name, no port) and a host that is not there gets no
 request. The run's note names what was refused. The items are `hiring` items with a title, a place, a link on the
 platform's own host and, where the platform gives one, the posted date; Workday gives only "3 days ago" and "30+ days ago",
-so the first becomes a day and the second is left without a date. Phenom and Atlassian descriptions are reduced to text and
+so the first becomes a day and the second is left without a date, unless an earlier read knew the day: a known day stays.
+Phenom and Atlassian descriptions are reduced to text and
 cut at 2000 characters; the others give none. A 429 from a site leaves that run without items from the request and
 the fetcher backs the host off; nothing is retried in the same run.
 
@@ -328,6 +329,9 @@ aliases file: /home/you/.ninshubur/company_aliases.yaml
 ```
 
 `CLOSED` counts the postings that have left their board (Greenhouse and Ashby boards, and Lever boards under 100 jobs); `gone_at` in the items CSV has the day.
+An incident that has left its status page has a `gone_at` too. The page does not say how it ended, so its status is `unlisted`, not `resolved`.
+A conference has one when it is in none of the confs.tech lists any more that had it; one that got a new date there keeps its record, with the new date. That holds for a new date
+at most 183 days from the old one, with the same name and the same city or address, in place of the old date. Two records can still appear when the new date is read in another list while the old one still stands or could not be loaded.
 
 The aliases file maps a name to a company name or a domain, one line each; a value with a dot
 and no spaces is a domain. Paste only the lines you agree with:

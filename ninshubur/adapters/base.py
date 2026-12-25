@@ -108,6 +108,12 @@ class ParseResult:
 
     unlisted: set[str] = field(default_factory=set)  # uids the board names but hides from its list: not known to be closed
 
+    all_open_incidents: bool = False  # a status page read in full: a stored open incident that is missing has left the page
+
+    event_list: str | None = None  # the list of events this answer is, whose entries have no id: ingest finds the events they are
+    event_list_whole: bool = False  # every entry of it could be read, so an event that is missing has left it
+    event_list_unread: set[str] | None = field(default_factory=set)  # the names in its rows that could not be read; None: not known
+
     @property
     def findings(self) -> list[Finding]:
         return list(self.projection.findings) if self.projection else []

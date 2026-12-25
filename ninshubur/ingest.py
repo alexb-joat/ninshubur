@@ -14,11 +14,12 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import detectors
+from . import detectors, eventlist
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
@@ -211,6 +212,15 @@ class Ingestor:
             self._quarantine(name, url, ("schema_drift",), "high", None, "schema_drift")
             self.adjust_reputation(name, self.rep.get("schema_drift", -0.10))
 
+        links = Counter(i.url for i in parsed.items)
+        for it in parsed.items:
+            if it.kind == "news" and it.attrs.get("entry"):
+                it.uid = self._entry_uid(it, links[it.url] > 1)
+        settled = eventlist.Settled([], set())
+        if parsed.event_list:
+            settled = eventlist.settle(self.conn, name, parsed.items, parsed.event_list, now,
+                                       unread=None if doc_findings else parsed.event_list_unread)
+
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
         medium_items = [i for i in parsed.items if i.taint_severity == "medium"]
         live = HUB.on
@@ -273,6 +283,10 @@ class Ingestor:
                 if live:
                     HUB.emit("item", source=name, verdict="dropped", reason="forgotten: never collected again", uid=it.uid)
                 continue
+            if id(it) in settled.stale:
+                self.conn.execute("UPDATE items SET last_seen_at=? WHERE uid=?", (now, it.uid))
+                rep.updated += 1
+                continue
             held = hold_all or it.taint_severity == "medium"
             if live:
                 HUB.emit("item", source=name, verdict="held" if held else "kept", title=it.title[:200], uid=it.uid,
@@ -285,6 +299,10 @@ class Ingestor:
             rep.held += int(held)
         if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
+        if parsed.event_list and clean_doc and parsed.event_list_whole:
+            eventlist.leave(self.conn, settled.gone, parsed.event_list, now, empty=not parsed.items)
+        if clean_doc and parsed.all_open_incidents:
+            self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
         rep.candidates = self._store_candidates(name, parsed.candidates)
@@ -311,6 +329,16 @@ class Ingestor:
                 return True
         return False
 
+    def _entry_uid(self, it: Item, shared: bool) -> str:
+        """The uid of the row this feed entry already has: one with the same link and the same id in its feed (``entry``),
+        whichever feed it came from, or stored by a version that made the uid of that id alone. Else its own. No stored
+        row changes its uid. A link that several entries of the feed share (one changelog page) says too little: then the
+        title has to be the same too."""
+        row = one(self.conn, "SELECT uid FROM items WHERE source=? AND kind='news' AND url=? AND (uid=? OR uid=? OR "
+                             "json_extract(attrs, '$.entry')=?) AND (uid=? OR title=? OR NOT ?) ORDER BY uid=? DESC, id LIMIT 1",
+                  (it.source, it.url, it.uid, it.attrs["entry"], it.attrs["entry"], it.uid, it.title, shared, it.uid))
+        return str(row["uid"]) if row else it.uid
+
     def _new_taint(self, it: Item) -> bool:
         """True unless this item is already stored as tainted, with the same title and text and every code it
         carries now. An edited post is new content, so it counts again."""
@@ -326,6 +354,31 @@ class Ingestor:
                                                  "AND json_extract(attrs, '$.board')=?", (source, board)) if r["uid"] not in listed]
         self.conn.executemany("UPDATE items SET gone_at=? WHERE id=?", [(self.now(), i) for i in left])
         return len(left)
+
+    def _incidents_left(self, source: str, listed: set[str]) -> None:
+        """Mark the stored open incidents that this complete reading of the status page no longer lists. The page did not
+        say how they ended, so ``status`` and ``resolved`` say ``unlisted``: no longer open (what the analysis asks of
+        ``resolved``), and not known to be resolved. One that is listed again gets the page's own words back (``_store_item``)."""
+        for r in rows(self.conn, "SELECT id, uid, attrs FROM items WHERE source=? AND kind='incident' AND gone_at IS NULL", (source,)):
+            old = uj(r["attrs"])
+            if r["uid"] in listed or old.get("resolved"):
+                continue
+            now = self.now()
+            attrs = j({**old, "status": "unlisted", "resolved": "unlisted"})
+            self.conn.executemany("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
+                                  [(r["id"], now, k, j(old.get(k)), j("unlisted")) for k in ("resolved", "status")])
+            self.conn.execute("UPDATE items SET gone_at=?, attrs=?, attrs_hash=? WHERE id=?",
+                              (now, attrs, hashlib.sha256(attrs.encode()).hexdigest()[:16], r["id"]))
+
+    def _reopen_outage(self, item_id: int) -> None:
+        """The incident is open again, so the outage suggestions that ended with it are too: the newest of each profile, as
+        ``accepted`` when a person had accepted it. The next build writes today's facts into it."""
+        self.conn.execute(
+            """UPDATE suggestions SET updated_at=?, status=CASE
+                 WHEN (SELECT f.status FROM feedback f WHERE f.suggestion_id=suggestions.id ORDER BY f.id DESC LIMIT 1)='accepted' THEN 'accepted'
+                 WHEN held_reason IS NOT NULL THEN 'held' ELSE 'new' END
+               WHERE status='expired' AND id IN (SELECT MAX(s.id) FROM suggestions s, json_each(s.item_ids) i
+                 WHERE s.kind='tool_outage' AND i.value=? GROUP BY s.profile)""", (self.now(), item_id))
 
     def _store_item(self, it: Item, src: SourceConfig, fetched_at: float, *, held: bool) -> bool:
         attrs = dict(it.attrs)
@@ -348,6 +401,8 @@ class Ingestor:
             item_id = int(existing["id"])
             if existing["attrs_hash"] != attrs_hash:
                 old = uj(existing["attrs"])
+                if it.kind == "incident" and old.get("resolved") and not attrs.get("resolved"):
+                    self._reopen_outage(item_id)
                 for k in sorted(set(old) | set(attrs)):
                     if old.get(k) != attrs.get(k):
                         self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
@@ -360,13 +415,15 @@ class Ingestor:
                 self.conn.execute("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?,?,?,?,?)",
                                   (item_id, now, "kind", existing["kind"], it.kind))
             # a previously clean item never becomes un-held by a later suspect fetch; a held one is released on clean ingest
+            # a source that stops telling when it was published ("Posted 30+ Days Ago") does not take the known day away
             self.conn.execute(
-                """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=?, last_seen_at=?, attrs=?, attrs_hash=?, tainted=?,
-                   taint_codes=?, held=?, fetched_at=?, gone_at=NULL WHERE id=?""",
+                """UPDATE items SET kind=?, title=?, url=?, text=?, published_at=COALESCE(?, published_at), last_seen_at=?, attrs=?, attrs_hash=?,
+                   tainted=?, taint_codes=?, held=?, fetched_at=?, gone_at=NULL WHERE id=?""",
                 (it.kind, it.title, it.url, it.text, it.published_at, now, attrs_json, attrs_hash, int(it.tainted),
                  ",".join(it.taint_codes), int(held), fetched_at, item_id))
             created = False
-        self.conn.execute("DELETE FROM item_dates WHERE item_id=?", (item_id,))
+        keep = "" if it.published_at is not None or any(d.kind == "posted" for d in it.dates) else " AND kind<>'posted'"
+        self.conn.execute(f"DELETE FROM item_dates WHERE item_id=?{keep}", (item_id,))  # noqa: S608 — a constant fragment
         for d in it.dates:
             self.conn.execute("INSERT OR IGNORE INTO item_dates(item_id, kind, at, end_at) VALUES (?,?,?,?)", (item_id, d.kind, d.at, d.end))
         for e in it.entities:
