@@ -293,9 +293,11 @@ class Ingestor:
             self.adjust_reputation(name, self.rep.get("schema_drift", -0.10))
 
         links = Counter(i.url for i in parsed.items)
+        taken = {i.uid for i in parsed.items}  # uids an entry of this reading has, so no second one takes them as its old one
         for it in parsed.items:
             if it.kind == "news" and it.attrs.get("entry"):
-                it.uid = self._entry_uid(it, links[it.url] > 1)
+                it.uid = self._entry_uid(it, links[it.url] > 1, taken)
+                taken.add(it.uid)
         settled = eventlist.Settled([], set())
         if parsed.event_list:
             settled = eventlist.settle(self.conn, name, parsed.items, parsed.event_list, now,
@@ -409,14 +411,18 @@ class Ingestor:
                 return True
         return False
 
-    def _entry_uid(self, it: Item, shared: bool) -> str:
+    def _entry_uid(self, it: Item, shared: bool, taken: set[str]) -> str:
         """The uid of the row this feed entry already has: one with the same link and the same id in its feed (``entry``),
         whichever feed it came from, or stored by a version that made the uid of that id alone. Else its own. No stored
         row changes its uid. A link that several entries of the feed share (one changelog page) says too little: then the
-        title has to be the same too."""
+        title has to be the same too. An id that earlier versions cut (``was``) may have stood for several entries, so
+        its row is taken only with the same link and title, and only by one entry."""
         row = one(self.conn, "SELECT uid FROM items WHERE source=? AND kind='news' AND url=? AND (uid=? OR uid=? OR "
                              "json_extract(attrs, '$.entry')=?) AND (uid=? OR title=? OR NOT ?) ORDER BY uid=? DESC, id LIMIT 1",
                   (it.source, it.url, it.uid, it.attrs["entry"], it.attrs["entry"], it.uid, it.title, shared, it.uid))
+        if row is None and it.was not in taken:  # by uid, its own index; one whose ``entry`` is another id is taken
+            row = one(self.conn, "SELECT uid FROM items WHERE uid=? AND source=? AND kind='news' AND url=? AND title=? AND "
+                                 "IFNULL(json_extract(attrs, '$.entry'), uid)=uid", (it.was, it.source, it.url, it.title))
         return str(row["uid"]) if row else it.uid
 
     def _new_taint(self, it: Item) -> bool:
