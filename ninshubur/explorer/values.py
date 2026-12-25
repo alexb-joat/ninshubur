@@ -305,10 +305,44 @@ def _noun(field: str) -> str:
     return ""
 
 
+# Words that count people or places in general, beside a name or a label that asks for people taking part, for a group's size or for how many
+# fit. The name or the label holds nothing else but a word such as "max", so "female riders" and "guest rooms" get none of them.
+_PEOPLE = frozenset("people persons person pax pers personen personnes personas persone personer osób osoba osobe osoby os человек человека людей људи".split())
+_TAKING_PART = frozenset("""
+    participants riders passengers guests visitors attendees students pupils players walkers hikers runners swimmers climbers divers dancers
+    teilnehmer teilnehmende teilnehmerinnen gäste gaeste fahrgäste schüler participantes partecipanti deelnemers deltagare deltagere deltakere
+    uczestnicy uczestników uczestnikow učesnici učesnika ucesnika учесника участники участников
+""".split())
+_FITTING = frozenset("capacity kapazität kapazitaet capacité capacite capacidad capacità capacita capaciteit kapacitet kapasitet pojemność вместимость капацитет".split())
+_SEATS = frozenset("seats sitzplätze sitzplaetze asientos zitplaatsen sittplatser siddepladser sitteplasser".split())
+_PLACES = frozenset("places spots plätze plaetze plazas posti plaatsen platser pladser plasser miejsc miejsca mesta места мест место".split())
+_GROUP_SIZE = frozenset(frozenset(name.split("_")) for name in """
+    group_size party_size team_size class_size gruppengröße gruppengroesse taille_groupe tamaño_grupo dimensione_gruppo groepsgrootte gruppstorlek
+    gruppestørrelse wielkość_grupy veličina_grupe размер_группы
+""".split())
+
+
+def _counting(field: str, labels: tuple[str, ...]) -> frozenset[str]:
+    """The general words for people and places, and the words for people taking part, that count what a field's name or one of its labels asks."""
+    out: frozenset[str] = frozenset()
+    for name in (field.casefold().split("_"), *map(_words, labels)):
+        most, asks = bool({"max", "maximum"} & set(name)), frozenset(name) - _NO_NOUN - _JOINED_BY
+        if asks in _GROUP_SIZE:
+            out |= _PEOPLE | _TAKING_PART
+        elif len(asks) == 1 and asks <= _TAKING_PART:
+            out |= _PEOPLE | (_PLACES | _SEATS if most else frozenset())
+        elif len(asks) == 1 and asks <= _FITTING:
+            out |= _PEOPLE | _TAKING_PART | _PLACES | _SEATS
+        elif len(asks) == 1 and asks <= _PLACES | _SEATS:
+            out |= _PLACES | _SEATS
+    return out
+
+
 def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
-    """The words of a remark that a field's name or its labels cover: the name's noun in the singular or the plural, so "12 guests" is no number
-    of ``guest_rooms``, and a name or a label of several words where the text has them all."""
-    out = {w for w in said if _same(w, _noun(field))}
+    """The words of a remark that a field's name or its labels cover: the noun of one in the singular or the plural, so "12 guests" is no number
+    of ``guest_rooms`` and "12 riders" one under "Max riders", and a name or a label of several words where the text has them all."""
+    nouns = [n for n in (_noun(field), *(_noun("_".join(_words(label))) for label in labels)) if n]
+    out = {w for w in said if any(_same(w, n) for n in nouns)}
     for name in (field.casefold().split("_"), *filter(None, map(_words, labels))):
         if all(any(_same(w, n) for w in said) for n in name):
             out |= {w for w in said if any(_same(w, n) for n in name)}
@@ -546,7 +580,7 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
         about = _said_of({*said, *_words(lead)}, field, labels) | (grown - set(own))
         if any(w in own and w not in about | _AT_MOST | _AT_LEAST for w in _words(lead)):
             return None, ANOTHER
-    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks))
+    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks)) | _counting(field, labels)
     if any(w not in known and not any(_same(w, o) for o in about) for w in said):
         return None, ANOTHER
     if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(

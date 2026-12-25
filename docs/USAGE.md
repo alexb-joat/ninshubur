@@ -1095,6 +1095,9 @@ as it is two places; under `From` the page says that it is one.
   `6 berths, freshly painted`. Two remarks are known: `net` after a weight, when the field's name does not ask for another one (`gross` needs
   that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`).
   If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
+  General words for people and places count too where the name or a label asks for nothing else: `12 people` for `participants`, `12 places` for
+  `max_participants`, `12 riders` or `12 people` for `group_size`, `40 seats` for `capacity`. `12 people` stays empty for `cabins`, `guest_rooms` and
+  `female_riders`.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
   maison`, `Yes, 20 spaces`, `Yes, until 09:00`, `No, staff only`. A word that goes on is no answer (`No charge`, `No smoking`), and an
   answer with a condition stays empty (`Yes, but only on weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type
