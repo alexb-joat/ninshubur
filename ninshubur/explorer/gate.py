@@ -168,7 +168,9 @@ class ExplorerGate:
                 target = urljoin(f.final_url or url, f.headers["location"])
                 # One hop on from the page that redirects, never back to 1: a chain of redirects can't walk
                 # further from a candidate than links can. Logged, not counted: _attempt below counts it once.
-                o = self.frontier.offer(target, depth=self.frontier.depth(url) + 1, found_from=url, via="redirect_target")
+                # The order and candidate go with it, as with a link: the order's pages a day and its pause hold the target too.
+                o = self.frontier.offer(target, depth=self.frontier.depth(url) + 1, found_from=url, via="redirect_target",
+                                        **self.frontier.read_for(url))
                 out.offered.append(target)
                 out.code = "redirect_offered" if o.queued else f"redirect_refused:{o.code}"
                 if redirect_counts(target, o.code):

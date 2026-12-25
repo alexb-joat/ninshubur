@@ -307,6 +307,10 @@ class Frontier:
         r = one(self.conn, "SELECT depth FROM explorer_frontier WHERE url=?", (url,))
         return int(r["depth"]) if r else 0
 
+    def read_for(self, url: str) -> dict:
+        """The order and the candidate ``url`` is read for, as ``offer`` takes them (empty for a URL the frontier doesn't hold)."""
+        return one(self.conn, "SELECT order_id, candidate_id FROM explorer_frontier WHERE url=?", (url,)) or {}
+
     def record(self, url: str, *, status: int | None, body: bytes = b"", outcome: str = "",
                useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None,
                retry_after: float = 0.0) -> str | None:

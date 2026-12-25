@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""A page answered by a busy server (429, 503, any 5xx) is asked again on a later day."""
+"""A page answered by a busy server (429, 503, any 5xx) is asked again on a later day, and a page reached by a redirect
+is read for the order of the page that redirected."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -85,3 +86,23 @@ def test_a_row_an_older_version_failed_stays_failed(home, policy):
     e.fr.conn.execute("UPDATE explorer_frontier SET status='failed', outcome='http_429', fetched_at=?", (NOW - 9 * DAY,))
     e.fr.conn.commit()
     assert e.cycle().lines == [] and asked(e) == 0
+
+
+@pytest.mark.parametrize("host", ["jobs.busy.example", "other.example"])
+def test_a_redirect_target_keeps_the_order_and_the_candidate(home, policy, host):
+    target = f"https://{host}/list"
+    pages = {"/": {"body": "", "status": 302, "headers": {"Location": target}}}
+    e = Env(home, policy, {("busy.example", "*"): site(pages), (host, "*"): site({"/list": html("List")})})
+    e.fr.offer(URL, order_id="tides", candidate_id=7)
+    assert [x.code for x in e.cycle().lines] == ["redirect_offered"]
+    got = row(e, target)
+    assert (got["order_id"], got["candidate_id"], got["depth"]) == ("tides", 7, 1)
+    assert [h for h, p, *_ in e.seen.calls if p == "/list"] == []
+
+
+def test_a_redirect_to_a_denied_host_queues_nothing_for_the_order(home, policy):
+    pages = {"/": {"body": "", "status": 302, "headers": {"Location": "https://www.linkedin.com/x"}}}
+    e = Env(home, policy, {("busy.example", "*"): site(pages)})
+    e.fr.offer(URL, order_id="tides")
+    assert e.cycle().lines[0].code == "redirect_refused:host_denied"
+    assert e.fr.conn.execute("SELECT COUNT(*) FROM explorer_frontier").fetchone()[0] == 1
