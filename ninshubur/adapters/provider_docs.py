@@ -122,12 +122,18 @@ def _money(cell: str) -> float | None:
     return float(m.group(1).replace(",", "")) if m else None
 
 
+# A count of tokens as a page writes it: at most 15 digits and commas, never read from the middle of a longer number. Without
+# the cap int() and float() raise on a number of thousands of digits; without the look back each digit starts a new try.
+_COUNT = r"(?<![\d,.])(\d[\d,]{0,14})(?!,*\d)"
+_TOKENS = re.compile(_COUNT + r"(\.\d{1,9})?(?!\.?\d)\s*([KkMm])?\b")
+
+
 def _tokens(cell: str) -> int | None:
-    m = re.search(r"([\d][\d,]*(?:\.\d+)?)\s*([KkMm])?\b", cell)
+    m = _TOKENS.search(cell)
     if not m:
         return None
-    n = float(m.group(1).replace(",", ""))
-    unit = (m.group(2) or "").upper()
+    n = float(m.group(1).replace(",", "") + (m.group(2) or ""))
+    unit = (m.group(3) or "").upper()
     return int(n * (1_000_000 if unit == "M" else 1_000 if unit == "K" else 1))
 
 
@@ -167,7 +173,10 @@ def parse_anthropic_pricing(md: str) -> list[dict]:
         tier = re.search(r"\((?:for prompts )?(up to|over) ([\d,]+) tokens\)", name_cell)
         row = rows.setdefault(mid, {"model_id": mid, "name": name_core})
         if tier and tier.group(1) == "over":
-            row["long_context_threshold"] = int(tier.group(2).replace(",", ""))
+            over = tier.group(2).replace(",", "")
+            if not 0 < len(over) <= 15:
+                continue  # a long-context price with no threshold, or none that can be one: not the base price either
+            row["long_context_threshold"] = int(over)
             row["long_context_input"] = inp
             row["long_context_output"] = out
         else:
@@ -200,18 +209,18 @@ def parse_anthropic_overview(md: str) -> list[dict]:
     for name in re.findall(r"\[([^\]]+)\]\([^)]*\)", leg.group(1)) if leg else []:
         out.append({"model_id": claude_slug(name), "name": name, "status": "legacy"})
     for i, name in enumerate(header):
-        api = table["Claude API ID"][i].strip("` ") if i < len(table["Claude API ID"]) else ""
+        def cell(label: str, i: int = i) -> str | None:
+            cells = table.get(label, [])
+            return cells[i] if i < len(cells) else None
+
+        api = (cell("Claude API ID") or "").strip("` ")
         if not api:
             continue
         row: dict = {"model_id": api, "name": name, "status": "active"}
-        if "Context window" in table:
-            row["context"] = _tokens(table["Context window"][i])
-        if "Max output" in table:
-            row["max_output"] = _tokens(table["Max output"][i])
-        if "Default effort" in table:
-            row["default_effort"] = table["Default effort"][i].strip("` ")
-        if "Retirement" in table:
-            row["retires_at"] = table["Retirement"][i]
+        row["context"] = _tokens(cell("Context window") or "")
+        row["max_output"] = _tokens(cell("Max output") or "")
+        row["default_effort"] = (cell("Default effort") or "").strip("` ") or None
+        row["retires_at"] = cell("Retirement")
         out.append({k: v for k, v in row.items() if v is not None})
     return out
 
@@ -300,18 +309,19 @@ def parse_openai_model_page(md: str) -> list[dict]:
         d = re.search(r"`([a-z]+)` \(default\)", eff.group(1))
         if d:
             row["default_effort"] = d.group(1)
-    ctx = re.search(r"([\d,]+) context window", flat)
+    ctx = re.search(_COUNT + " context window", flat)
     if ctx:
         row["context"] = int(ctx.group(1).replace(",", ""))
-    mo = re.search(r"([\d,]+) max output tokens", flat)
+    mo = re.search(_COUNT + " max output tokens", flat)
     if mo:
         row["max_output"] = int(mo.group(1).replace(",", ""))
-    inp = re.search(r"\| Input \| \$([\d.]+) \| 1M tokens", flat)
-    out = re.search(r"\| Output \| \$([\d.]+) \| 1M tokens", flat)
+    inp = re.search(r"\| Input \| \$(\d+(?:\.\d+)?) \| 1M tokens", flat)
+    out = re.search(r"\| Output \| \$(\d+(?:\.\d+)?) \| 1M tokens", flat)
     if inp and out:
         row["input_per_mtok"] = float(inp.group(1))
         row["output_per_mtok"] = float(out.group(1))
-        lc = re.search(r"(?:more than|>)\s*([\d,]+)K input tokens are priced at ([\d.]+)x input(?: and cache rates)? and ([\d.]+)x output", flat)
+        lc = re.search(r"(?:more than|>)\s*" + _COUNT + r"K input tokens are priced at (\d+(?:\.\d+)?)x input"
+                       r"(?: and cache rates)? and (\d+(?:\.\d+)?)x output", flat)
         if lc:
             row["long_context_threshold"] = int(lc.group(1).replace(",", "")) * 1000
             row["long_context_input"] = round(row["input_per_mtok"] * float(lc.group(2)), 4)

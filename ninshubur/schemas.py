@@ -424,10 +424,20 @@ def check_registry() -> list[str]:
 # --- sanitisers --------------------------------------------------------------------------------
 _TAG = re.compile(r"<[^>]{0,500}>")
 _WS = re.compile(r"\s+")
+_CODE = re.compile(r"[a-z0-9_]{1,40}")   # the shape of a detector code
 
 
 def _strip_hidden(text: str) -> str:
     return detectors.strip_invisible(text)
+
+
+def _encodable(text: str) -> bool:
+    """False for a lone surrogate (a \\ud800 escape is legal JSON), which no database or file can take."""
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def sanitize_str(value: Any, max_len: int = 1000) -> str | None:
@@ -440,9 +450,7 @@ def sanitize_str(value: Any, max_len: int = 1000) -> str | None:
         value = str(value)
     if not isinstance(value, str):
         return None
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
+    if not _encodable(value):
         return None
     value = unicodedata.normalize("NFC", value)
     value = _TAG.sub(" ", value)
@@ -464,7 +472,10 @@ _MONTHS = {m.lower(): i for i, m in enumerate(
 def parse_when(value: Any) -> float | None:
     """Strict: ISO 8601, RFC 2822, ``Month D, YYYY``. Returns a UTC epoch or None. Never guesses."""
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        v = float(value)
+        try:
+            v = float(value)
+        except OverflowError:  # a JSON integer may have hundreds of digits
+            return None
         if v > 1e12:  # milliseconds
             v /= 1000.0
         return v if 0 < v < 4e9 else None
@@ -482,7 +493,7 @@ def parse_when(value: Any) -> float | None:
         d = parsedate_to_datetime(s)
         if d is not None:
             return d.replace(tzinfo=d.tzinfo or UTC).timestamp()
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):  # OverflowError: a year or offset of twenty digits
         pass
     m = _MONTH_D_Y.match(s)
     if m:
@@ -613,7 +624,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
             return None, False
         try:
             fv = float(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return None, False
         if fv != fv or fv < spec.get("min", -1e18) or fv > spec.get("max", 1e18):
             return None, False
@@ -634,7 +645,7 @@ def _coerce(value: Any, spec: dict, now: float, *, allowlisted_hosts: tuple[str,
         if not isinstance(value, str):
             return None, False
         clean = value.strip()
-        if check_url(clean, allow_punycode=bool(spec.get("allow_punycode"))):
+        if not _encodable(clean) or check_url(clean, allow_punycode=bool(spec.get("allow_punycode"))):
             return None, False
         if spec.get("hosts"):
             from urllib.parse import urlsplit as _us
@@ -731,8 +742,10 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
         taint: list[detectors.Finding] = []
         pre = rec.get("_pretaint")
         if isinstance(pre, list):  # findings an extractor made on text it looked at but does not hand over (e.g. bios)
-            taint.extend(detectors.Finding(str(sev), str(code)) for sev, code in pre
-                         if isinstance(sev, str) and sev in detectors.SEVERITIES and isinstance(code, str))
+            # a record is the site's own data too, so any shape may stand here: only (severity, plain code) pairs count
+            taint.extend(detectors.Finding(*pair) for pair in pre
+                         if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[0], str)
+                         and pair[0] in detectors.SEVERITIES and isinstance(pair[1], str) and _CODE.fullmatch(pair[1]))
         bad_required = False
         for name, spec in fields.items():
             raw = _walk(rec, spec.get("path")) if spec.get("path") else rec.get(name)
