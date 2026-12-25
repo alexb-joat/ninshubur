@@ -657,7 +657,59 @@ def _order_records(conn: sqlite3.Connection, order) -> tuple[list[tuple[Any, dic
         zones = a.get("zones") if isinstance(a, dict) and isinstance(a.get("zones"), dict) else {}
         fields = {n: _moment(values.get(n), zones.get(n, 0)) if n in dated else values.get(n) for n in names}
         mine.append((it, a, fields, key(values)))
-    return mine, left_out
+    return _one_row_a_thing(conn, order, mine), left_out
+
+
+def _own_page(value: Any) -> str:
+    """A link in the one spelling the explorer gives a page (``traps.canonical``); "" for one that is no page of a single thing: none,
+    a place inside a page (``#oak``), or a site's front page."""
+    from .explorer.traps import canonical
+    try:
+        u = canonical(value) if isinstance(value, str) and value and "#" not in value else ""
+        return u if urlsplit(u).path != "/" or urlsplit(u).query else ""
+    except ValueError:
+        return ""
+
+
+def _list_rows_of_pages(conn: sqlite3.Connection, order, mine: list[tuple]) -> dict[int, int]:
+    """Which records a list gave of a thing whose own page gave another one, under another name: the place in ``mine`` of the list's -> that
+    of the page's. The link is the evidence, never a likeness of names: the list's record has as its own address (the field the order reads
+    from ``url``) the page the other was read on, the other has that address too, and both are of one site. Nothing is said when two
+    records of either kind have that address, or when the page's record was read on that list too: the list then shows two things."""
+    paths = (order.how.get("structured") or {}).get("map") or {}
+    links = [n for n, path in paths.items() if path == "url" and order.fields.get(n, {}).get("type") == "url"]
+    if len(links) != 1:
+        return {}
+    own: dict[tuple, list[int]] = {}
+    listed: dict[tuple, list[int]] = {}
+    for n, (_, a, fields, _) in enumerate(mine):
+        if to := _own_page(fields.get(links[0])):
+            (own if to == _own_page(a.get("page")) else listed).setdefault((a.get("site"), to), []).append(n)
+    pairs = {rows_[0]: own[at][0] for at, rows_ in listed.items() if len(rows_) == 1 and len(own.get(at, ())) == 1}
+    if not pairs:
+        return {}
+    read_on: dict[int, set] = {}    # the pages a record was read on before its latest one
+    for i, old in conn.execute("""SELECT c.item_id, c.old FROM item_changes c JOIN items i ON i.id = c.item_id
+                                  WHERE c.field='page' AND i.source='explorer' AND i.kind='discovery'"""):
+        read_on.setdefault(i, set()).add(uj(old, None))
+    return {n: m for n, m in pairs.items() if mine[n][1].get("page") not in read_on.get(mine[m][0]["id"], ())}
+
+
+def _one_row_a_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list[tuple]:
+    """The records with each one of ``_list_rows_of_pages`` joined into its page's: the page's values stay, and only the fields it left
+    empty are filled, as the hand-off does for two pages that name a thing alike (``handoff._keep_from_other_pages``): of a date and the
+    words kept for it, only what the page gave. ``read_on`` in the attrs names the page of each value so filled. Nothing stored changes."""
+    joined = _list_rows_of_pages(conn, order, mine)
+    pairs = {n: w for n in order.fields if (w := order.words_beside(n))}
+    beside = {**pairs, **{w: n for n, w in pairs.items()}}
+    for n, m in joined.items():
+        it, a, fields, same = mine[m]
+        _, la, more, _ = mine[n]
+        there = la.get("read_on") or {}
+        new = {f: v for f, v in more.items() if v is not None and fields.get(f) is None and fields.get(beside.get(f, "")) is None}
+        read_on = {**(a.get("read_on") or {}), **{f: there.get(f, la.get("page")) for f in new}}
+        mine[m] = (it, {**a, "read_on": read_on}, {**fields, **new}, same)
+    return [r for n, r in enumerate(mine) if n not in joined]
 
 
 def order_rows_by_site(conn: sqlite3.Connection, order) -> dict[str, dict[str, int]]:
@@ -685,7 +737,8 @@ def order_words(conn: sqlite3.Connection, order) -> tuple[int, dict]:
 
 def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
     """``{"order", "columns", "rows", "left_out"}``: ``columns`` are the order's field names, each row has ``fields`` (name -> text,
-    list of texts or None; a date as ``_moment`` writes it), the ``ORDER_FIXED`` keys and the item's ``id``; ``left_out`` counts the
+    list of texts or None; a date as ``_moment`` writes it), the ``ORDER_FIXED`` keys and the item's ``id``, and ``read_on`` (name -> page)
+    when a value was read on another page than the record's; ``left_out`` counts the
     tainted records not listed. Newest first. ``order`` is an ``orders.Order``. With words in its ``leave_out`` there is
     ``left_out_by_words`` too (``orderwords.split``): the rows those words keep out of ``rows``, and how many each word does."""
     names = list(order.fields)
@@ -699,7 +752,8 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
     for it, a, fields, same in mine:
         g = company_grade(["explorer"], len(sites[same]), letters)
         out.append({"id": int(it["id"]), "fields": fields, "source": str(a.get("site") or ""), "stage": str(a.get("stage") or ""),
-                    "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"])})
+                    "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"]),
+                    **({"read_on": a["read_on"]} if a.get("read_on") else {})})
     table = {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
     if order.leave_out:
         table["rows"], table["left_out_by_words"] = orderwords.split(order.leave_out, out)

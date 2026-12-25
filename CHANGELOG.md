@@ -85,6 +85,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A thing that a list names differently from its own page (`Oak bench - reserved` in the list, `Oak bench` on the page) is one row in an order's table, files and check sheet, not two. The list's link to that page is the evidence, never a likeness of names. The page's values stay, and only fields it leaves empty are filled from the list; the check sheet and the JSON (`read_on`) name the page of each value so filled. The rows stay two when two things in a list have the same link, when the list shows the page's own name as well, when the page tells of two things, or when the order has no field read from `url`.
 - `order edit`, `order resume` and `order undo` name the sites of a running order that aren't queued yet and the `order apply` line that queues them; before, a site added with `order edit` was never read and nothing said so.
 - A source you rename reads each of its pages once under the new name, so it no longer stays empty until the page changes; what the old name stored stays under it. A rename made before this update is not noticed.
 - A `robots.txt` saved in UTF-16 or UTF-32 is obeyed; before, it was read as having no rules.

@@ -1108,6 +1108,10 @@ as it is two places; under `From` the page says that it is one.
 
 Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
+A list and a thing's own page may name it differently (`Oak bench - reserved` and `Oak bench`). When the list's row links to that page, and
+the page's record has the same address, the table shows one row: the page's values, with its empty fields filled from the list. This needs
+one field read from `url`. Names that are only alike are never joined.
+
 ## 6i. Empty cells in an order's rows
 
 Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
