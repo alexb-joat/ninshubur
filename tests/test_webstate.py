@@ -14,7 +14,7 @@ import pytest
 from ninshubur import control
 from ninshubur.__main__ import main
 from ninshubur.config import load_config
-from ninshubur.db import connect_readonly
+from ninshubur.db import connect, connect_readonly
 from ninshubur.explorer import linux_only
 from ninshubur.home import ensure_home
 from ninshubur.policy import Policy
@@ -350,3 +350,33 @@ def test_decisions_on_a_kind_no_setting_covers_are_counted_out_loud_on_the_page(
     assert pr["decisions"] == 1 and pr["uncovered"] == {"conference_trip": 1}
     app = (Path(__file__).resolve().parents[1] / "ninshubur" / "static" / "app.js").read_text(encoding="utf-8")
     assert "' decided on a kind no setting covers ('" in app and "so none comes from below the cut." in app
+
+
+def _s1(state: dict) -> str:
+    return next(x for x in state["stops"] if x["code"] == "S1")["lens"]["state"]
+
+
+def test_a_fresh_folder_does_not_call_its_sources_paused(home):
+    # It said "0 ok · 5 paused" while the list below said "not run yet" five times.
+    write_config(home)
+    connect(home).close()
+    state = built(home)
+    on = [x for x in state["sources"] if x["enabled"]]
+    assert on and {x["label"] for x in on} == {"not run yet"}
+    assert _s1(state) == f"0 ok · {len(state['sources']) - len(on)} paused · {len(on)} not run yet"
+
+
+def test_a_quarantined_source_is_not_counted_as_paused(cli, home):
+    import sqlite3
+    before = _s1(built(home))
+    conn = sqlite3.connect(home / "ninshubur.db")
+    conn.execute("UPDATE sources SET health='quarantined' WHERE name='hn'")
+    conn.commit()
+    after = _s1(built(home))
+    assert " · 0 paused" in before and after.endswith(" · 0 paused · 1 quarantined")
+    conn.execute("DELETE FROM admissions WHERE source<>'hn'")  # more than one reason: the map has room for one
+    conn.commit()
+    conn.close()
+    state = built(home)
+    off = sum(1 for x in state["sources"] if x["enabled"] and not x["fetchable"] and not x["hand_off_only"])
+    assert off > 1 and _s1(state).endswith(f" · 0 paused · {off} not fetched")

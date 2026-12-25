@@ -23,10 +23,11 @@ the whole try.
 Routes (every POST keeps web.py's Host, Origin and token checks, and comes as preview, then ``"confirm": true``):
 
 * ``GET /api/qualify?profile=P``: the profile names and P's block as written now (token needed: it is your own prompt text).
-* ``POST /api/qualify/preview``: the diff and the checked block; writes nothing.
+* ``POST /api/qualify/preview``: the diff and the checked block; writes nothing. Here and in ``/api/qualify`` the page sends the
+  block its edit started from as ``saved``: 409, with the block the file holds, when that is another one by now.
 * ``POST /api/qualify``: the same preview, then with ``confirm`` and ``expect`` (the file hash the preview showed) the write
   (``profilewrites.apply``).
-* ``POST /api/qualify/undo``: what undo would put back, then with ``confirm`` the undo.
+* ``POST /api/qualify/undo``: what undo would put back, then with ``confirm`` and ``id`` (the change the preview showed) the undo.
 * ``POST /api/tryit``: which companies and model a try would use; with ``confirm`` a one-time ticket, good for
   ``TICKET_S`` seconds, for ``GET /api/tryit/stream?ticket=T`` (token needed), which streams one JSON line per company
   (``application/x-ndjson``). Web.py's POST answers are single JSON documents, hence the ticket.
@@ -359,10 +360,27 @@ def _write_answer(out: profilewrites.Outcome, title: str, **extra: Any) -> dict:
             "file": out.path.name if out.path else None, **extra}
 
 
+def _saved_elsewhere(site: Site, name: str, body: dict) -> tuple[int, dict] | None:
+    """The page sends the block its edit started from as ``saved``. When the file holds another one by now, the edit was made
+    against a question nobody sees any more: refuse, and send the block the file holds."""
+    if "saved" not in body:
+        return None
+    try:
+        block, _ = profilewrites.current(name, home=site.home)
+    except ProfileError:
+        return None  # the preview says what is wrong with the file
+    if block == body["saved"]:
+        return None
+    return _refuse(f"the saved question of {name} changed after you started this edit; nothing was written. "
+                   "Compare your edit with it on the page, or discard the edit", 409, saved=block)
+
+
 def qualify_preview_route(site: Site, body: dict) -> tuple[int, dict]:
     name, why = _profile_name(body)
     if why:
         return _refuse(why, 422)
+    if (stale := _saved_elsewhere(site, name, body)) is not None:
+        return stale
     out = profilewrites.preview(name, body.get("block"), home=site.home)
     if out.refusals:
         return _refuse("; ".join(r[:300] for r in out.refusals), 422, refusals=[r[:300] for r in out.refusals])
@@ -385,13 +403,15 @@ def qualify_route(site: Site, body: dict) -> tuple[int, dict]:
         return _refuse("preview first: the write needs the file hash the preview showed", 422)
     try:
         with profilewrites.exclusive(site.home):
+            if (stale := _saved_elsewhere(site, name, body)) is not None:
+                return stale
             out = profilewrites.apply(name, body.get("block"), home=site.home, expect=expect, now=site.now())
     except profilewrites.Busy as busy:
         return _refuse(f"another change to profiles.yaml is being written (it holds {busy}); nothing was written. "
                        "Try again in a moment")
     if out.refusals:
-        stale = any("changed since" in r or "changed while" in r for r in out.refusals)
-        return _refuse("; ".join(r[:300] for r in out.refusals), 409 if stale else 422, refusals=[r[:300] for r in out.refusals])
+        moved = any("changed since" in r or "changed while" in r for r in out.refusals)
+        return _refuse("; ".join(r[:300] for r in out.refusals), 409 if moved else 422, refusals=[r[:300] for r in out.refusals])
     if out.error:
         return _refuse(out.error[:300], 500)
     if out.nothing:
@@ -404,9 +424,12 @@ def qualify_route(site: Site, body: dict) -> tuple[int, dict]:
 
 
 def qualify_undo_route(site: Site, body: dict) -> tuple[int, dict]:
+    ident = body.get("id")
+    if (ident is not None or _confirmed(body)) and type(ident) is not int:
+        return _refuse("preview first: the undo needs the number of the change the preview showed", 422)
     try:
         with profilewrites.exclusive(site.home):
-            out = profilewrites.undo(home=site.home, write=_confirmed(body), now=site.now())
+            out = profilewrites.undo(home=site.home, write=_confirmed(body), now=site.now(), expect=ident)
     except profilewrites.Busy as busy:
         return _refuse(f"another change to profiles.yaml is being written (it holds {busy}); nothing was written. "
                        "Try again in a moment")
@@ -414,13 +437,14 @@ def qualify_undo_route(site: Site, body: dict) -> tuple[int, dict]:
         return _refuse("; ".join(r[:300] for r in out.refusals), 409, refusals=[r[:300] for r in out.refusals])
     if out.error:
         return _refuse(out.error[:300], 500)
+    what = f"change #{out.target}" + (f", the question of {out.profile}" if out.profile else "")
     if not _confirmed(body):
-        return 200, {"written": False, "id": out.target, "lines": ["Puts back the file exactly as it was before that change.",
+        return 200, {"written": False, "id": out.target, "profile": out.profile, "lines": ["Puts back the file exactly as it was before that change.",
                                                                    "Nothing is written yet."],
-                     **_write_answer(out, f"Undo change #{out.target}?")}
-    return 200, {"written": True, "id": out.record["id"] if out.record else None,
+                     **_write_answer(out, f"Undo {what}?")}
+    return 200, {"written": True, "id": out.record["id"] if out.record else None, "profile": out.profile,
                  "lines": [f"Change #{out.target} is undone; the file is back byte for byte.", f"Logged in {profilewrites.AUDIT}."],
-                 **_write_answer(out, f"Undid change #{out.target}")}
+                 **_write_answer(out, f"Undid {what}")}
 
 
 def tryit_route(site: Site, body: dict) -> tuple[int, dict]:

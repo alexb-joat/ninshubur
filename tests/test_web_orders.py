@@ -325,8 +325,10 @@ def test_web_order_apply_previews_the_exact_writes_then_queues_the_sites_and_und
         conn.close()
     s, pre = post(page, "/api/order/undo", {})
     assert s == 200 and pre["written"] is False and pre["change"] == got["change"]
-    s, back = post(page, "/api/order/undo", {"confirm": True})
+    assert post(page, "/api/order/undo", {"confirm": True})[0] == 422 and p.read_bytes() != old  # which change, it must say
+    s, back = post(page, "/api/order/undo", {"change": pre["change"], "confirm": True})
     assert s == 200 and back["written"] is True and back["undoes"] == got["change"]
+    assert back["id"] == "courses-ml" and back["before"] == got["hash"] and back["hash"] == sha(p)  # what it undid and what the file holds now
     assert p.read_bytes() == old and sha(p) == hashlib.sha256(old).hexdigest()           # the file is exactly what it was
 
 
@@ -360,7 +362,7 @@ def test_web_order_pause_and_resume_say_which_states_they_work_on(page, home):
     s, got = post(page, "/api/order/resume", {"id": "courses-ml", "confirm": True, "expect": pre["before"]})
     assert s == 200 and orders.load(home, "courses-ml").state == "running"
     assert [r.get("note") for r in orders.read_audit(home)] == ["web: pause", "web: resume"]
-    s, back = post(page, "/api/order/undo", {"confirm": True})
+    s, back = post(page, "/api/order/undo", {"change": got["change"], "confirm": True})
     assert s == 200 and orders.load(home, "courses-ml").state == "paused"
 
 
@@ -370,7 +372,7 @@ def test_web_order_undo_is_refused_when_the_file_changed_since(page, home):
     post(page, "/api/order/pause", {"id": "courses-ml", "confirm": True, "expect": pre["before"]})
     p.write_text(p.read_text() + "# by hand\n")
     mine = p.read_bytes()
-    s, got = post(page, "/api/order/undo", {"confirm": True})
+    s, got = post(page, "/api/order/undo", {"change": 1, "confirm": True})
     assert s == 409 and "changed since" in got["error"] and p.read_bytes() == mine
     assert post(page, "/api/order/undo", {"change": "one"})[0] == 422 and post(page, "/api/order/undo", {"change": 99})[0] == 409
 

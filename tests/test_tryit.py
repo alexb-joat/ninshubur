@@ -232,7 +232,8 @@ def test_tryit_qualify_preview_apply_and_undo_over_http(page, demo):
     assert "two-week platform pilot" in (demo / "profiles.yaml").read_text()
     status, undo = _post(page, "/api/qualify/undo", {})
     assert status == 200 and undo["written"] is False and undo["id"] == 1
-    status, undo = _post(page, "/api/qualify/undo", {"confirm": True})
+    assert _post(page, "/api/qualify/undo", {"confirm": True})[0] == 422  # which change? only the preview says
+    status, undo = _post(page, "/api/qualify/undo", {"confirm": True, "id": undo["id"]})
     assert status == 200 and undo["written"] is True
     assert (demo / "profiles.yaml").read_text() == PROFILES
 

@@ -40,6 +40,7 @@
     S.loaded = true;
     if (!res.ok) { S.error = res.body.error || 'The orders could not be read.'; } else { S.error = ''; S.list = res.body; S.readAt = res.body.generated_at; }
     draw();
+    focusUndo();
   }
   async function loadOne(id) {
     S.loadingOne = true;
@@ -50,6 +51,15 @@
     if (id !== S.id) return;
     if (!res.ok) { S.detail = null; S.detailError = res.body.error || 'The order could not be read.'; } else S.detail = res.body;
     drawOrder();
+    focusUndo();
+  }
+  /* After a step the page is drawn again and the button that was pressed is gone: the focus goes to Undo, unless it is in use elsewhere. */
+  let stepDone = false;
+  function focusUndo() {
+    if (!stepDone) return;
+    stepDone = false;
+    const undo = P.focusLost() && [...root.querySelectorAll('button')].find((b) => /^Undo last change/.test(b.textContent));
+    if (undo) undo.focus();
   }
   function go(view, id) {
     S.view = view;
@@ -88,6 +98,7 @@
     const el = $('or-toast');
     if (!el) return;
     clearTimeout(toastTimer);
+    stepDone = true;
     const undo = h('button', { class: 'or-tu', type: 'button' }, 'Undo');
     undo.addEventListener('click', () => { hideToast(); undoFlow(change); });
     put(el, h('span', null, text), change ? [' ', undo, h('span', { class: 'dim' }, ' 30 s, then in the audit log')] : null);
@@ -102,18 +113,22 @@
     toast(message || res.body.title, res.body.change);
     if (S.view === 'order') loadOne(S.id); else loadList();
   }
+  /* No answer came: show the order or the list as the server holds it now. An edit form stays as it is. */
+  function reread() { if (S.view === 'order') loadOne(S.id); else if (S.view !== 'edit') loadList(); }
   function moveFlow(id, verb) {
     X.ask({
       title: (verb === 'pause' ? 'Pause' : 'Resume') + ' this order?', path: '/api/order/' + verb, payload: { id },
       confirm: (b) => ({ expect: b.before }), confirmText: verb === 'pause' ? 'Pause the order' : 'Resume the order',
-      extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, done: (res) => afterWrite(res),
+      extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, reread, done: (res) => afterWrite(res),
     });
   }
   function undoFlow(change) {
+    const now = () => (S.view === 'edit' ? JSON.stringify([S.id, toBody(S.form)]) : ''), form = now(), typed = !!form && dirty(); // a form opened or typed in after the press stays
     X.ask({
       title: 'Undo the last order change?', path: '/api/order/undo', payload: change ? { change } : {},
-      confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'), extra: (b) => (b.diff ? diffBox(b.diff) : null),
-      closeOnDone: true, done: (res) => { if (res.ok && res.body.written) { if (S.view === 'edit') go('list'); else afterWrite(res); } },
+      confirm: (b) => ({ change: b.change }), confirmText: (b) => (b.change ? 'Undo change #' + b.change : 'Undo'),
+      extra: (b) => [typed ? h('p', null, st('warn', 'Your edit on this page'), ' is dropped: the undo closes the form.') : null, b.diff ? diffBox(b.diff) : null],
+      closeOnDone: true, reread, done: (res) => { if (res.ok && res.body.written) { if (form && now() === form) go('list'); else { unwrote(res.body); afterWrite(res); } } },
     });
   }
   function applyFlow(payload, after) {
@@ -122,7 +137,7 @@
     Object.defineProperty(body, 'note', { enumerable: true, get: () => note.value });
     X.ask({
       title: 'Apply this order?', path: '/api/order/apply', payload: body, cancelText: 'Back',
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply', closeOnDone: true,
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Apply', closeOnDone: true, reread,
       lines: (b) => [h('p', { class: 'dim' }, 'This is what changes. Undo puts the file back.'), h('ol', { class: 'or-writes' }, (b.writes || b.lines || []).map((l) => h('li', null, l)))],
       extra: (b) => h('div', null,
         h('dl', { class: 'kv wide or-kv' },
@@ -138,12 +153,28 @@
       },
     });
   }
+  /* The form was written. Words typed since the press stay, as an edit of what the file holds now, and so does a form opened since. */
+  function wrote(form, sent, res) {
+    if (S.view === 'edit' && S.form !== form) return;
+    S.isNew = false; S.id = res.id;
+    if (S.view !== 'edit' || JSON.stringify(toBody(form)) === JSON.stringify(sent)) { go('order', res.id); return; }
+    S.hash = res.hash; S.savedBody = JSON.stringify(sent);
+    drawEdit(); schedulePreview(0);
+  }
+  /* The form's order was undone while words were typed: they are an edit of what the undo put back. Only if the form stood on exactly
+     the file that was undone; after any other change its Save must still be refused. */
+  function unwrote(b) {
+    if (S.view !== 'edit' || S.isNew || S.id !== b.id || !b.before || S.hash !== b.before) return;
+    S.hash = b.hash; S.isNew = !b.hash; // no hash: the undo took the file away, so this is a new order again
+    S.savedBody = S.detail && S.detail.hash === b.hash ? JSON.stringify(toBody(formFrom(S.detail.order))) : '';
+    drawEdit(); schedulePreview(0);
+  }
   function saveFlow() {
-    const body = toBody(S.form);
+    const form = S.form, body = toBody(form);
     X.ask({
       title: S.isNew ? 'Save this draft?' : 'Save these changes?', path: '/api/order/save', payload: { order: body, new: S.isNew, expect: S.hash },
-      confirm: (b) => ({ expect: b.before }), confirmText: 'Save', cancelText: 'Back', extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true,
-      done: (res) => { if (res.ok && res.body.written) { toast('Saved ' + (body.title || body.id), res.body.change); S.isNew = false; S.id = body.id; go('order', body.id); } },
+      confirm: (b) => ({ expect: b.before }), confirmText: 'Save', cancelText: 'Back', extra: (b) => (b.diff ? diffBox(b.diff) : null), closeOnDone: true, reread,
+      done: (res) => { if (res.ok && res.body.written) { toast('Saved ' + (body.title || body.id), res.body.change); wrote(form, body, res.body); } },
     });
   }
 
@@ -529,7 +560,7 @@
     save.addEventListener('click', saveFlow);
     const state = S.isNew ? 'draft' : ((S.detail && S.detail.order.state) || 'draft');
     const apply = h('button', { class: 'btn pri', type: 'button', disabled: !valid || state === 'stopped' }, state === 'running' ? 'Apply again…' : 'Apply…');
-    apply.addEventListener('click', () => applyFlow({ order: toBody(S.form), new: S.isNew, expect: S.isNew ? '' : S.hash }, (r) => { S.isNew = false; go('order', r.id); }));
+    apply.addEventListener('click', () => { const form = S.form, body = toBody(form); applyFlow({ order: body, new: S.isNew, expect: S.isNew ? '' : S.hash }, (r) => wrote(form, body, r)); });
     put(els.preview, body, h('div', { class: 'bar' }, h('span', { class: 'dim small' }, 'Apply writes the file, registers the schema and queues the sites.'), h('span', { class: 'sp' }), discard, save, apply));
   }
 

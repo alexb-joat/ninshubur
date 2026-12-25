@@ -466,7 +466,7 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     out = orders.apply(running, home=site.home, expect=expect, now=now, note=note)
     if out.refusals or out.error:
         return _order_failed(out)
-    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first}
+    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first, "hash": out.after}
     try:
         q = ordercli._queue(running, site.home, now)
     except (PolicyError, OSError, sqlite3.Error) as e:
@@ -523,10 +523,13 @@ def order_resume_route(site: Site, body: dict) -> tuple[int, dict]:
 
 
 def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
-    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since."""
+    """Put back the file an order change replaced (the latest not undone, or ``change``). Refused if the file changed since.
+    The write needs ``change``, the number the preview showed, so that it never undoes another one."""
     ident = body.get("change")
     if ident is not None and type(ident) is not int:
         return _refuse("the change to undo is a whole number", 422)
+    if ident is None and _confirmed(body):
+        return _refuse("preview first: the undo needs the number of the change the preview showed", 422)
     now = site.now()
     pre = orders.undo(ident, home=site.home, write=False, now=now)
     if pre.refusals or pre.error:
@@ -540,7 +543,7 @@ def order_undo_route(site: Site, body: dict) -> tuple[int, dict]:
     if out.refusals or out.error:
         return _order_failed(out)
     return _ok(f"Undid change #{out.target}", [f"The file is as it was before change #{out.target} (change #{out.record['id']})."], written=True,
-               change=out.record["id"], undoes=out.target, state=out.record.get("state"))
+               change=out.record["id"], undoes=out.target, state=out.record.get("state"), id=out.record.get("order"), before=out.before, hash=out.after)
 
 
 def _try_view(res: dict, order: orders.Order) -> dict:

@@ -52,27 +52,27 @@
   }
 
   /* ---- talking to the server ---- */
-  async function call(path, init) {
+  async function call(path, init, payload) {
     try {
       const r = await fetch(path, { cache: 'no-store', credentials: 'same-origin', ...init, headers: { 'X-Ninshubur-Token': P.TOKEN, ...(init && init.headers) } });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer. Is `ninshubur serve` still running? Nothing was written.');
     }
   }
   const get = (path) => call(path, { method: 'GET' });
-  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+  const post = (path, payload) => call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }, payload);
 
   /* ---- preview, then the one button that says what it does ----
      o: title, path, payload, confirmText (string, or a function of the preview's answer), danger, confirm(previewBody) -> extra
-     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res). */
-  let owner = 0;
+     fields for the confirming POST, extra(previewBody) -> nodes shown under the lines, closeOnDone, done(res), refused(res) when
+     the preview itself is refused (done and reread run also when the
+     dialog was closed meanwhile, so they name what they were asked for), reread() when no answer came to the confirming POST: show what the server holds now; back(): see claim in app.js. */
   function ask(o) {
     const dlg = $('dlg'), title = $('dlg-h'), body = $('dlg-body'), acts = $('dlg-acts');
-    const me = ++owner;
-    const mine = () => me === owner && dlg.open;
+    const mine = P.claim(o.back);
     const lines = h('div');
     const close = () => { if (dlg.open) dlg.close(); };
     const cancel = h('button', { class: 'btn', type: 'button' }, o.cancelText || 'Cancel');
@@ -82,7 +82,7 @@
     const draw = (res, extra) => {
       const b = res.body || {};
       title.textContent = b.title || o.title;
-      put(lines, b.error ? h('p', null, st('stop', 'Not done'), ' ', b.error) : null,
+      put(lines, b.error ? h('p', null, P.verdict(b), ' ', b.error) : null,
         o.lines && !b.error && b.written === false ? o.lines(b) : (b.lines || []).map((l) => h('p', null, l)), extra || null);
     };
     go.addEventListener('click', async () => {
@@ -91,14 +91,15 @@
       go.disabled = true;
       const res = await post(o.path, { ...o.payload, ...(o.confirm ? o.confirm(preview.body) : {}), confirm: true });
       busy = false;
-      if (me !== owner) return;
-      if (res.ok && o.closeOnDone) { close(); if (o.done) o.done(res); return; }
-      draw(res);
-      const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
-      shut.addEventListener('click', close);
-      put(acts, shut);
-      shut.focus();
-      if (o.done) o.done(res);
+      if (mine() && res.ok && o.closeOnDone) close();
+      else if (mine()) {
+        draw(res);
+        const shut = h('button', { class: 'btn pri', type: 'button' }, 'Close');
+        shut.addEventListener('click', close);
+        put(acts, shut);
+        shut.focus();
+      }
+      if (res.body.unknown) { P.load(); if (o.reread) o.reread(); } else if (o.done) o.done(res);
     });
     title.textContent = o.title;
     put(lines, h('p', { class: 'dim' }, 'Reading what would change…'));
@@ -109,6 +110,7 @@
       if (!mine()) return;
       preview = res;
       draw(res, res.ok && o.extra ? o.extra(res.body) : null);
+      if (!res.ok && o.refused) o.refused(res);
       if (typeof o.confirmText === 'function') go.textContent = o.confirmText(res.body);
       go.disabled = !(res.ok && res.body && res.body.written === false && !res.body.nothing);
       if (!go.disabled) go.focus();
@@ -174,7 +176,7 @@
   /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
      shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
   async function showOrderFile(id, format) {
-    const dlg = $('dlg');
+    const dlg = $('dlg'), mine = P.claim();
     $('dlg-h').textContent = id + ' · ' + format.toUpperCase();
     put($('dlg-body'), h('p', { class: 'dim' }, 'Reading the records…'));
     const shut = h('button', { class: 'btn', type: 'button' }, 'Close');
@@ -182,7 +184,7 @@
     put($('dlg-acts'), shut);
     if (!dlg.open) dlg.showModal();
     const res = await get('/api/order/results?id=' + encodeURIComponent(id) + '&format=' + format);
-    if (!dlg.open) return res;
+    if (!mine()) return res;
     if (!res.ok) { put($('dlg-body'), h('p', null, st('stop', 'Not read'), ' ', res.body.error || 'The records could not be read.')); return res; }
     const box = h('textarea', { class: 'inp mono or-file', readonly: true, rows: 12, 'aria-label': id + ' as ' + format.toUpperCase() });
     box.value = res.body.text;

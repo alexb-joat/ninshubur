@@ -857,6 +857,11 @@ def undo(audit_id: int | None = None, *, home: Path | None = None, write: bool =
                 return out
             out.path, out.before = p, (sha(raw) if raw is not None else "")
             if out.before != (target.get("after") or ""):
+                newer = next((r for r in reversed(pending) if r["id"] > target["id"] and r.get("order") == target.get("order")), None)
+                if newer and out.before == (newer.get("after") or ""):  # not by hand: a later change that can be undone first
+                    out.refusals.append(f"change #{target['id']} is no longer the last one of {p.name} (#{newer['id']} is); nothing was "
+                                        "undone. Look again")
+                    return out
                 out.refusals.append(f"{p.name} changed since change #{target['id']} (by hand or by another tool), so it is not put "
                                     "back; edit it by hand instead")
                 return out

@@ -284,8 +284,10 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
         return "—" if x is None else f"{x:,}"
 
     rows_ = sources or []
-    unadmitted = sum(1 for s in rows_ if s["label"] == "not admitted")  # switched on but refused by the crawler
-    paused = sum(1 for s in rows_ if not s["fetchable"] and not s["hand_off_only"]) - unadmitted
+    unfetched = [s for s in rows_ if not s["fetchable"] and not s["hand_off_only"]]
+    paused = sum(1 for s in unfetched if not s["enabled"])
+    held = [s["label"] for s in unfetched if s["enabled"]]  # switched on, and not fetched for the reason in the list
+    held_text = f" · {len(held)} {held[0] if len(set(held)) == 1 else 'not fetched'}" if held else ""
     ok = sum(1 for s in rows_ if s["fetchable"])
     parsed = sum(s["parse_ok"] for s in rows_)
     failed = sum(s["parse_fail"] for s in rows_)
@@ -303,7 +305,7 @@ def _stops(sources: list[dict] | None, totals: dict | None, budget: dict | None,
     ex_cap = (explorer or {}).get("bytes_cap")
     dash = "—"
     s_line = [
-        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" + (f" · {unadmitted} not admitted" if unadmitted else "")
+        ("S1", "Admitted sources", {"state": f"{ok} ok · {paused} paused" + held_text
                                                if have_db else "cannot be read",
                                       "bytes": f"{fetching} fetched today" if have_db else dash,
                                       "taint": f"{tainted_src} with taint events" if have_db else dash,

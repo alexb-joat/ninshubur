@@ -165,6 +165,28 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur export items --profile NAME` is refused with the reason. The file was named after the profile but held everything gathered, for every client.
 - A mistyped `--status` of `ninshubur export` is refused, with the ones there are. It wrote a file with no rows and reported success.
 - Notes you write in a digest or another export stay. A second export of the same week, a second `run-report` or `provider-facts`, or the daemon's weekly digest, replaced the file; now a file that was changed is kept beside the new one as `<name>-kept-1`, and the command says so. A file written before this version is kept that way once, as nobody can tell whether it was changed. When `exports.json`, the list of the files as they were written, can't be saved, an export over such a file stops with one line and leaves it. A file you name with `-o` is replaced as before.
+- On the Prompts tab, a profile you only looked at is no longer kept as an unsaved change. After a question was saved in another tab, the page offered the old one as "1 change, not saved", and Apply put it back. If you did type something and the saved question has changed since, Apply waits: the page says so, keeps your edit, and lets you compare it with the saved question or discard it.
+- "Undo last change" on the Prompts tab undoes the change its dialog shows, or nothing. When another tab saved a question between the preview and the press, it undid that newer change instead; now it refuses and says which change is the last one. The dialog names the profile, and an unsaved edit of another profile stays on the page. A script that calls `/api/qualify/undo` with `"confirm": true` must send the `"id"` the preview gave.
+- Choosing one profile and then another on the Prompts tab before the first has loaded no longer puts the first one's question under the second one's name, as an unsaved change that Apply would write.
+- Accepting or dismissing a company on the Results tab no longer says "the action failed" when the decision was saved and only the calendar file could not be written. It says that the decision is saved, why the file was not written, and that the next decision writes the whole file again.
+- When the connection drops after you confirmed something on the page (Stop, Apply, Accept, Undo, Look now), the page no longer says "nothing was written": the server may have done it. It says that no answer came and that it is not known, and reads its state again. A preview still says that nothing was written.
+- A setting that another tab or the command line set to the very value you typed no longer stays counted as "1 setting change waiting" on the map.
+- Look now fetches the source its question names. Choosing a second source while the first preview was still on its way could show "Look at A now?" and fetch B.
+- The Crawler screen no longer says `live` for as long as it is open when the crawler goes away in the middle of a fetch. The fetch counts as over, and the chip says the crawler is not running.
+- Look now says how the look ended. A look that failed, was refused or was stopped was called "Done"; the page now gives the reason, and says when the end did not reach it.
+- Apply on the Settings section writes the values its preview shows. A value typed while an apply was on its way was dropped without a word; it now stays as a waiting change with its own preview.
+- The Results tab drops an answer that comes after another window or profile was picked. All-time numbers could stand under "the last 7 days".
+- A page left open overnight no longer calls yesterday "today": the notices, the status line, the sources and the explorer are drawn again when the day changes.
+- The Settings section no longer says "Applied as #1" after #1 was undone.
+- The Stop dialog keeps its answer. Pressing Stop right after typing the reason could replace "stopped" with "already stopped".
+- The page counts only sources that are switched off as paused. A new folder said "0 ok · 5 paused" before its first run, and a quarantined source counted as paused; the map now says "5 not run yet" or "1 quarantined".
+- When an Apply in Settings gets no answer and the settings read again do not hold the new values, the page says so and offers Apply again. It offered only Discard.
+- "Undo last change" on the Orders page undoes the change its dialog shows, or nothing. When another tab changed an order between the preview and the press, it undid that newer change instead. A script that calls `/api/order/undo` with `"confirm": true` must send the `"change"` the preview gave.
+- A late answer stays with the dialog and the profile or order that asked. It could put the title or the buttons of one dialog on another, and drop a question typed for another profile or words typed into an order after its Save was pressed.
+- After an Apply in Settings, or a confirmed step on the Prompts or Orders tab, the keyboard focus goes to the button that comes next, such as Undo, and not back to the top of the page.
+- The map no longer cuts the first digit of the source counts when it was drawn while another tab was open. A line that is too long now loses its last count and ends in "…".
+- Undo on the Orders tab says so when it drops an edit on the page, and words typed after you press it stay and can be saved.
+- When the same order was changed again, a refused undo names the newer change instead of telling you to edit the file by hand.
 
 ## 0.3.2 - 2026-12-19
 

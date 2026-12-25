@@ -15,11 +15,14 @@
   const S = { loaded: false, loading: false, error: '', data: null, profile: '', window: '30', show: 'suggested', open: new Set(), sort: null, method: null, readAt: 0,
     orders: [], order: '', otable: null, oError: '' };
 
+  let loadSeq = 0;
   async function load() {
+    const mine = ++loadSeq;
     S.loading = true;
     loadOrders();
     const q = '?window=' + encodeURIComponent(S.window) + (S.profile ? '&profile=' + encodeURIComponent(S.profile) : '');
     const res = await X.get('/api/results' + q);
+    if (mine !== loadSeq) return; // another window or profile was picked since
     S.loading = false;
     S.loaded = true;
     if (!res.ok) { S.error = res.body.error || 'The results could not be read.'; S.data = res.body.profiles ? { profiles: res.body.profiles, rows: [] } : null; }
@@ -213,6 +216,7 @@
     X.ask({
       title: word + ' ' + r.name + '?', path: '/api/decide', payload: { suggestion: r.suggestion_id, decision },
       confirm: (b) => ({ expect: b.status }), confirmText: word + ' #' + r.suggestion_id,
+      reread: load,
       done: (res) => { if (res.ok && res.body.written) load(); },
     });
   }

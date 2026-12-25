@@ -112,7 +112,7 @@
     connMsg: '',
     lastTs: 0,
     tick: null, // the daemon's last suggestion event
-    look: { open: false, busy: false, res: null, source: '', running: null },
+    look: { open: false, busy: false, res: null, source: '', running: null, end: null },
     view: { opened: new Set(), closed: new Set(), ranges: new Set(), longs: new Set() },
   };
   const seen = new Set();
@@ -171,7 +171,12 @@
   }
 
   function add(ev) {
-    if (ev.step === 'idle') { S.idle = ev; return 'idle'; }
+    if (ev.step === 'idle') {
+      S.idle = ev;
+      // the crawler is gone, or sends nothing any more: the end of a fetch it had started will not come. A look runs without it.
+      if (ev.reason === 'daemon not running' || ev.reason === 'no viewer socket') for (const f of S.fetches) if (!f.look) f.closed = true;
+      return 'idle';
+    }
     if (ev.step === 'hello') return 'idle';
     if (ev.step === 'suggestion' && !ev.source) { S.tick = ev; return 'tick'; }
     const f = fetchFor(ev);
@@ -210,7 +215,7 @@
         r = row(f, 'done', 'done', ORDER.done);
         f.done = ev;
         f.closed = true;
-        if (S.look.running && ev.look && ev.source === S.look.running) S.look.running = null;
+        if (S.look.running && ev.look && ev.source === S.look.running) { S.look.running = null; S.look.end = ev; }
         break;
       default: break;
     }
@@ -983,10 +988,10 @@
     try {
       const r = await fetch('/api/look', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Ninshubur-Token': P.TOKEN }, body: JSON.stringify(payload) });
       let body = {};
-      try { body = await r.json(); } catch (e) { body = {}; }
+      try { body = await r.json(); } catch (e) { if (r.ok) throw e; body = {}; }
       return { ok: r.ok, status: r.status, body };
     } catch (e) {
-      return { ok: false, status: 0, body: { error: 'Ninshubur\'s server did not answer; nothing was fetched.' } };
+      return P.noAnswer(payload, 'Ninshubur\'s server did not answer; nothing was fetched.');
     }
   }
 
@@ -996,14 +1001,19 @@
     return S.look.source;
   }
 
+  let lookSeq = 0; // the newest question asked about a look: an answer to an older one is dropped
   async function preview() {
     const src = lookSource();
     if (!src) return;
+    const seq = ++lookSeq;
     S.look.busy = true; S.look.res = null; schedule();
-    S.look.res = await post({ source: src, confirm: false });
+    const res = await post({ source: src, confirm: false });
+    if (seq !== lookSeq) return;
+    S.look.res = res;
     S.look.busy = false;
     schedule();
   }
+  function closeLook() { lookSeq++; Object.assign(S.look, { open: false, busy: false, res: null }); schedule(); }
 
   function openLook() {
     S.look.open = true;
@@ -1013,53 +1023,67 @@
   }
 
   async function confirmLook() {
-    const src = lookSource();
+    const src = S.look.res && S.look.res.ok && S.look.res.body.source; // the source the question on screen names
+    if (!src) return;
+    const seq = ++lookSeq;
     S.look.busy = true; schedule();
     const res = await post({ source: src, confirm: true });
+    if (seq !== lookSeq && !(res.ok && res.body.started)) return;
+    lookSeq++;
     S.look.busy = false;
     S.look.res = res;
     if (res.ok && res.body.started) {
       S.look.running = src;
+      S.look.end = null;
       setTimeout(() => { if (S.look.running === src) { S.look.running = null; schedule(); } }, ((res.body.timeout_s || 60) + 10) * 1000);
       S.look.open = false;
       S.want = src;
       connect(); // a fresh stream: the server sends the look from its first line
-    }
+    } else if (res.body.unknown) { S.want = src; connect(); } // it may have started: then its steps come
     schedule();
+  }
+
+  /* how the last look ended, from its last step */
+  function lookEnd(src, end) {
+    if (!end) return [st('unk', 'Not known'), ': the last step of the look at ' + src + ' did not reach this page.'];
+    if (end.verdict === 'ok') return [st('ok', 'Done'), ': the look at ' + src + ' is on the screen.'];
+    const why = (end.reason || 'no reason was given').replace(/\.$/, '') + '.';
+    if (end.verdict === 'refused') return [st('stop', 'Refused'), ': ' + src + ' was not fetched to the end: ' + why];
+    return [st('stop', end.verdict === 'stopped' ? 'Stopped' : 'Failed'), ': the look at ' + src + ' did not finish: ' + why];
   }
 
   function drawLook() {
     const all = sources();
     const src = lookSource();
     const res = S.look.res;
-    const sig = JSON.stringify([all, src, S.look.open, S.look.busy, res && res.body, res && res.status, S.look.running, S.pick === 'look']);
+    const sig = JSON.stringify([all, src, S.look.open, S.look.busy, res && res.body, res && res.status, S.look.running, S.look.end, S.pick === 'look']);
     if (drawn.look === sig) return;
     drawn.look = sig;
     if (!all.length) { put($('c3-body'), h('p', { class: 'empty' }, P.state ? 'No source can be looked at: none is admitted, enabled and fetchable.' : 'Reading the sources…')); return; }
     const sel = picker('look', 'Source to look at', src, all.map((n) => [n, n]), (v) => { S.look.source = v; S.look.res = null; if (S.look.open) preview(); });
     const openBtn = h('button', { class: 'btn', type: 'button', id: 'cr-look-open', 'data-f': 'look-open', 'aria-expanded': S.look.open ? 'true' : 'false', 'aria-controls': 'cr-look-preview', disabled: S.look.running ? true : null }, S.look.running ? 'Looking…' : 'Look now…');
-    openBtn.addEventListener('click', () => { if (S.look.open) { S.look.open = false; S.look.res = null; schedule(); } else openLook(); });
+    openBtn.addEventListener('click', () => { if (S.look.open) closeLook(); else openLook(); });
     const kids = [h('div', { class: 'row' }, sel, openBtn)];
     if (S.look.running) {
       kids.push(h('p', { class: 'small' }, st('info', 'Looking at ' + S.look.running), ': the steps stream in as they happen. A look is stopped after 60 s.'));
     } else if (res && res.ok && res.body.started) {
-      kids.push(h('p', { class: 'small' }, st('ok', 'Done'), ': the look at ' + res.body.source + ' is on the screen. Nothing was stored.'));
+      kids.push(h('p', { class: 'small' }, lookEnd(res.body.source, S.look.end), ' Nothing was stored.'));
     }
     if (S.look.open) {
       const b = (res && res.body) || {};
       const box = h('div', { class: 'preview', id: 'cr-look-preview' });
       if (S.look.busy && !res) box.append(h('p', { class: 'dim' }, 'Asking what a look would do…'));
       else if (b.error) {
-        box.append(h('p', null, st('stop', 'Not now'), ' ', b.error));
+        box.append(h('p', null, P.verdict(b, 'Not now'), ' ', b.error));
         if (b.next_allowed) box.append(h('p', { class: 'dim small' }, 'Allowed again at ' + hm(b.next_allowed) + '.'));
         const close = h('button', { class: 'btn sm', type: 'button', 'data-f': 'look-close' }, 'Close');
-        close.addEventListener('click', () => { S.look.open = false; S.look.res = null; schedule(); });
+        close.addEventListener('click', closeLook);
         box.append(h('div', { class: 'acts' }, h('span', { class: 'sp' }), close));
       } else {
         box.append(h('p', null, h('b', null, b.title || 'Look at ' + src + ' now?')));
         for (const l of b.lines || []) box.append(h('p', { class: 'small' }, l.charAt(0).toUpperCase() + l.slice(1) + '.'));
         const cancel = h('button', { class: 'btn sm', type: 'button', 'data-f': 'look-cancel' }, 'Cancel');
-        cancel.addEventListener('click', () => { S.look.open = false; S.look.res = null; schedule(); });
+        cancel.addEventListener('click', closeLook);
         const go = h('button', { class: 'btn pri sm', type: 'button', id: 'cr-look-go', 'data-f': 'look-go', disabled: S.look.busy || !res || !res.ok ? true : null }, 'Look now');
         go.addEventListener('click', confirmLook);
         box.append(h('p', { class: 'dim small' }, 'Nothing is fetched until you press Look now.'), h('div', { class: 'acts' }, h('span', { class: 'sp' }), cancel, go));
@@ -1097,7 +1121,7 @@
     else if (e.key === 'Enter' && !onControl) { if (S.sel) { choose(S.sel, true); e.preventDefault(); } }
     else if (e.key === ' ' && !onControl) { toggleFollow(); e.preventDefault(); }
     else if (e.key === '?') { S.keys = !S.keys; drawn.steps = null; schedule(); e.preventDefault(); }
-    else if (e.key === 'Escape') { if (S.pick) S.pick = null; else if (S.keys) S.keys = false; else if (S.look.open) { S.look.open = false; S.look.res = null; } else S.sel = null; drawn.steps = null; schedule(); }
+    else if (e.key === 'Escape') { if (S.pick) S.pick = null; else if (S.keys) S.keys = false; else if (S.look.open) closeLook(); else S.sel = null; drawn.steps = null; schedule(); }
     else if (e.key === 'l') { openLook(); e.preventDefault(); }
   });
   document.addEventListener('selectionchange', () => {
