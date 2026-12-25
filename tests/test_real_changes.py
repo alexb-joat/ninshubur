@@ -11,7 +11,7 @@ from ninshubur.adapters.base import AdapterSpec, FetchPlan
 from ninshubur.config import SourceConfig
 from ninshubur.db import one, rows
 from ninshubur.policy import Policy
-from tests.conftest import NOW, SAMPLE_ROUTES, SAMPLES, Env, page, write_config, write_profiles
+from tests.conftest import SAMPLE_ROUTES, SAMPLES, Env, page, write_config, write_profiles
 from tests.test_fetch import HOST, make, run
 
 
