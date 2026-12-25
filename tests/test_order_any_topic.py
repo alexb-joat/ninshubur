@@ -512,7 +512,7 @@ GRANT_ROWS = [
         ("Hall Roof Fund", "hall-roof", "8000 GBP", None, None, "2027-03-31", ["roof", "gutters"]),
         ("Bell & Frame Fund", "bell-frame", "4500 GBP", None, None, "2027-02-28", ["bells"]),
         ("Damp and Drains Grant", "damp", "3500 GBP", None, None, "2027-01-29", ["damp", "drains"]),
-        ("Hall Floor Grant", "floor", None, None, None, "2027-04-30", ["floors"]),   # "2,500" with GBP: G57 leaves it out
+        ("Hall Floor Grant", "floor", "2500 GBP", None, None, "2027-04-30", ["floors"]),   # "2,500" with GBP
         ("Accessible Hall Grant", "access", "12000 GBP", None, None, "2027-06-30", ["ramps", "doors"]),
         ("Window Repair Grant", "windows", None, "300 GBP", "1500 GBP", "2027-03-31", ["windows"]),
         ("Hall Heating Grant", "heating", "6000 GBP", None, None, None, ["heating"]),   # closes "Rolling"
@@ -628,7 +628,7 @@ def test_repair_grants_in_two_currencies_go_to_twenty_rows_their_sheet_and_their
     head, *body = csv_of(m, GRANTS)
     assert head[2:4] == ["pays", "pays_currency"] and len(body) == 22
     paid = {r[0]: tuple(r[2:4]) for r in body}
-    assert paid["Hall Wiring Grant"] == ("1800", "EUR") and paid["Stage Lights Grant"] == ("1250.50", "GBP") and paid["Hall Floor Grant"] == ("", "")
+    assert paid["Hall Wiring Grant"] == ("1800", "EUR") and paid["Stage Lights Grant"] == ("1250.50", "GBP") and paid["Hall Floor Grant"] == ("2500", "GBP")
     head, *rows = sheet_of(m, GRANTS, tmp_path)
     assert head[:5] == ["row", "look here", "name", "url", "pays"] and len(rows) == 20
     [roof] = [r for r in rows if r[2] == "Hall Roof Fund"]

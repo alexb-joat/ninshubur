@@ -5,7 +5,7 @@
 ``tests/samples/unseen_topics`` holds the invented pages and ``wanted.json``, what a person would copy from each. Both were written
 before the code that reads them was opened. A row is right when the record is what the question asks for and has every wanted value.
 The count is the measure: a test here holds it at what it is, and a change that raises it raises the number. The first count, before any
-fix, was podcasts 9, vans 11, flats 14 and games 17; the fixes since were made on the first three topics only."""
+fix, was podcasts 9, vans 11, flats 14 and games 17; the fixes since were made on the first three topics only, but for the reading of pounds with a comma."""
 from __future__ import annotations
 
 import json
@@ -141,7 +141,7 @@ def unseen(monkeypatch):
 
 
 @needs_bwrap
-@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 16), ("vans", 20, 14), ("flats", 21, 16), ("games", 22, 17)])
+@pytest.mark.parametrize(("topic", "found", "good"), [("podcasts", 25, 16), ("vans", 20, 16), ("flats", 21, 17), ("games", 22, 17)])
 def test_an_unseen_topic_gives_this_many_right_rows_on_its_sheet(unseen, machine, request, tmp_path, topic, found, good):
     request.addfinalizer(lambda: unregister_order(ORDERS[topic]["id"]))
     rows, right, wrong = count(machine, topic, tmp_path)
