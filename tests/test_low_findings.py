@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small faults of days two and three: settings written another way than the program expected."""
-import os
-from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
 from ninshubur.__main__ import main
+from ninshubur.boardcmd import _watched_by
+from ninshubur.explorer.reach.boards import known_tokens
 from ninshubur.profiles import ProfileError, load_profiles
 
 
@@ -26,3 +27,9 @@ def test_example_texts_that_are_a_number_are_refused(home):
     (home / "profiles.yaml").write_text("profiles: {a: {example_texts: 5}}\n", encoding="utf-8")
     with pytest.raises(ProfileError, match="example_texts"):
         load_profiles(home)
+
+
+def test_one_board_written_as_text_counts_as_watched(home):
+    src = SimpleNamespace(adapter="greenhouse", name="fernhill", enabled=True, params={"boards": "fernhill"})
+    assert ("greenhouse", "fernhill") in known_tokens(SimpleNamespace(sources={"fernhill": src}), {})
+    assert ("greenhouse", "fernhill") in _watched_by(SimpleNamespace(cfg=SimpleNamespace(sources={"fernhill": src})))

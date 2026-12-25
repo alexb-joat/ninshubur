@@ -22,7 +22,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import dataclass
 
-from ...adapters.base import Fetched, FetchPlan, run_projection
+from ...adapters.base import Fetched, FetchPlan, board_names, run_projection
 from ...boards import board_links
 from ...config import ROBOTS_PATH_EXCEPTION_FIELDS, Config, SourceConfig
 from ...profiles import BOARD_ADAPTERS, Profile
@@ -84,7 +84,7 @@ def known_tokens(cfg: Config, profiles: dict[str, Profile]) -> set[tuple[str, st
     known: set[tuple[str, str]] = set()
     for src in cfg.sources.values():
         if src.adapter in BOARD_ADAPTERS:
-            known |= {(src.adapter, str(b).lower()) for b in src.params.get("boards", []) or []}
+            known |= {(src.adapter, b.lower()) for b in board_names(src.params)}
     for p in profiles.values():
         for c in p.target_companies:
             known |= {(a, str(c[a]).lower()) for a in BOARD_ADAPTERS if c.get(a)}

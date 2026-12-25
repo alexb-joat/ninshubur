@@ -31,6 +31,7 @@ from pathlib import Path
 
 import yaml
 
+from .adapters.base import board_names
 from .analyze import timing, value
 from .config import Config, ConfigError
 from .db import rows, uj
@@ -287,9 +288,7 @@ class Resolver:
         self._domain_name: dict[str, str] = {}
         self._boards: set[tuple[str, str]] = set()  # board tokens a source is configured to fetch
         for src in (cfg.sources.values() if cfg else ()):
-            raw_boards = src.params.get("boards") or ([src.params["board"]] if src.params.get("board") else [])
-            if isinstance(raw_boards, list):
-                self._boards |= {(src.adapter, str(b).lower()) for b in raw_boards}
+            self._boards |= {(src.adapter, b.lower()) for b in board_names(src.params)}
             companies = src.params.get("companies")
             if not isinstance(companies, dict):
                 continue

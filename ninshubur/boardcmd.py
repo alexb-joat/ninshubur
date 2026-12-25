@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from . import control
-from .adapters.base import get_adapter
+from .adapters.base import board_names, get_adapter
 from .adapters.hn import company_of
 from .boards import AUDIT, OVERLAY, PLATFORMS, board_links, read_watched, watch_entry, write_watched
 from .db import j, one, rows, uj
@@ -32,9 +32,8 @@ def _watched_by(app) -> dict[tuple[str, str], str]:
     out: dict[tuple[str, str], str] = {}
     for platform, (adapter, _, _) in PLATFORMS.items():
         for s in _board_sources(app, adapter):
-            raw = s.params.get("boards") or ([s.params["board"]] if s.params.get("board") else [])
-            for b in raw if isinstance(raw, list) else []:
-                out.setdefault((platform, str(b).lower()), s.name)
+            for b in board_names(s.params):
+                out.setdefault((platform, b.lower()), s.name)
     return out
 
 

@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- One board written as text (`boards: name`, as `--param boards=name` writes it) now counts as watched in `sources boards` and in company lists; it was fetched but listed as `new`.
+
 - `example_texts` written as one text is read as one example, not as its single letters; a number there is refused with a sentence instead of a traceback.
 
 - `sources add --replace` keeps a source paused, and its own intervals when the adapter is the same; before, it dropped them without saying so.
