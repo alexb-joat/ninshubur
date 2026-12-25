@@ -85,8 +85,12 @@ class Ingestor:
         tier_cfg = self.policy.tier(tier)
         base = int(src.base_interval_s or spec.base_interval_s)
         mx = int(src.max_interval_s or spec.max_interval_s)
+        if src.base_interval_s:  # the person's own wait may be longer than the adapter's longest one
+            mx = max(mx, base)
         now = self.now()
         row = one(self.conn, "SELECT * FROM sources WHERE name=?", (src.name,))
+        if row is not None and base > row["base_interval_s"] and row["last_run_at"]:  # made longer: what was booked is too soon
+            self.conn.execute("UPDATE sources SET next_due_at=MAX(next_due_at, ?) WHERE name=?", (row["last_run_at"] + base, src.name))
         if row is None:
             self.conn.execute(
                 """INSERT INTO sources(name, adapter, kind, params, enabled, tier, owner, owner_url, terms_url, licence, legal_basis,

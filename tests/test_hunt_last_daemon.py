@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Last hunt, daemon: a source is never asked sooner than the interval the person set."""
+from __future__ import annotations
+
+from tests.conftest import DEFAULT_SOURCES, SAMPLE_ROUTES, Env, load_sample, write_config
+from tests.test_schedule import hn_router
+
+DAY = 86400
+
+
+ROUTES = {**SAMPLE_ROUTES, ("hn.algolia.com", "/api/v1/search_by_date"):
+          hn_router(load_sample("hn/freelancer_stories.json"), load_sample("hn/comments.json"))}
+
+
+def hn(base):
+    return {"hn": {**DEFAULT_SOURCES["hn"], "base_interval_s": base}}
+
+
+def test_a_longer_interval_set_by_the_person_is_kept(home):
+    write_config(home, hn(3600))
+    first = Env(home, ROUTES)
+    first.run_once()
+    write_config(home, hn(DAY))  # above the adapter's longest wait, 12 hours
+    env = Env(home, ROUTES, clock=first.clock)
+    env.clock.advance(2 * 3600)  # past what was booked under the old interval
+    assert env.run_once() == []
+    for _ in range(4):  # unchanged answers
+        row = env.source("hn")
+        env.clock.advance(row["next_due_at"] - env.clock.now() + 1)
+        assert env.run_once()
+        row = env.source("hn")
+        assert row["interval_s"] >= DAY and row["next_due_at"] - env.clock.now() >= DAY - 60
+
+
+def test_a_site_that_answers_500_is_not_asked_sooner_either(home):
+    write_config(home, hn(DAY))
+    env = Env(home, {("hn.algolia.com", "/robots.txt"): {"status": 404, "body": ""},
+                     ("hn.algolia.com", "*"): {"status": 500, "body": ""}})
+    env.run_once()
+    row = env.source("hn")
+    assert row["fail_count"] == 1 and row["next_due_at"] - env.clock.now() >= DAY - 60

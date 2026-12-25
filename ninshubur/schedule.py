@@ -1105,10 +1105,12 @@ class Scheduler:
             fail += 1
             interval = min(mx, base * (2 ** min(fail, 8)))
         elif report.unchanged > 0:
-            interval, fail = min(mx, int(interval * 1.5)), 0
+            interval, fail = min(mx, max(base, int(interval * 1.5))), 0
         else:
             interval = min(mx, max(base, interval))
         jittered = interval * (1 + self.rng.uniform(-self.jitter, self.jitter))
+        if src.base_interval_s:  # jitter never brings a run forward of the wait the person set
+            jittered = max(jittered, base)
         last_change = now if report.changed else row["last_change_at"]
         self.conn.execute("UPDATE sources SET interval_s=?, next_due_at=?, last_run_at=?, last_change_at=?, fail_count=?, updated_at=? WHERE name=?",
                           (interval, now + jittered, now, last_change, fail, now, src.name))
