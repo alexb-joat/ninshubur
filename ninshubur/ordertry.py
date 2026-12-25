@@ -225,7 +225,8 @@ class PathRead:
 
 def _type_for(path: str, values: list[str], is_list: bool) -> str:
     """The field type that reads every value as the explorer reads it (``reach.orders``), or ``str``. A price is a ``float`` even when the
-    ones seen are whole."""
+    ones seen are whole. No number type is offered for a text with a comma: `4,625` is thousands on one page and 4.625 on another, so the
+    page's own text is kept, and a person who knows the page may choose ``int``."""
     from .explorer.extract import _URL_PROPS
     from .explorer.reach.orders import _NOT_TYPED, _dated, _typed
     last = path.split(".")[-1]
@@ -236,7 +237,7 @@ def _type_for(path: str, values: list[str], is_list: bool) -> str:
     if values and all(money.read(v)[0] for v in values):
         return "money"
     for kind in ("bool", "int", "float"):
-        if values and all(_typed(kind, v) is not _NOT_TYPED for v in values):
+        if values and all("," not in v and _typed(kind, v) is not _NOT_TYPED for v in values):
             return "float" if kind == "int" and last.lower().endswith("price") else kind
     if values and all(_dated("date", v) is not _NOT_TYPED for v in values):
         return "datetime" if all(":" in v and _dated("datetime", v) == v for v in values) else "date"

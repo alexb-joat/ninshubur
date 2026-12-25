@@ -129,8 +129,9 @@ def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
     return max(0, order.much["pages_per_day"] - used)
 
 
-_INT = re.compile(r"-?(?:0|[1-9][0-9]*)")
-_FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
+_THOUSANDS = r"[1-9][0-9]{0,2}(?:,[0-9]{3})+"   # a comma before every group of exactly three digits, and none missing
+_INT = re.compile(rf"-?(?:0|[1-9][0-9]*|{_THOUSANDS})")
+_FLOAT = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")   # no comma: `1,649` is 1.649 on some pages
 _BOOLS = {"true": True, "false": False}
 _SCHEMA_ORG = re.compile(r"https?://schema\.org/([A-Za-z0-9]+)")
 _NOT_TYPED = object()
@@ -138,15 +139,18 @@ _NOT_TYPED = object()
 
 def _typed(kind: str, value):
     """``value`` (a string a page gave) read as an ``int``, ``float`` or ``bool``, or ``_NOT_TYPED``. Strict, nothing guessed: digits
-    with an optional minus sign and, for a float, one decimal point with digits after it (no plus sign, leading zero, thousands
-    separator, exponent, space, currency sign, ``nan`` or ``inf``); ``true`` or ``false`` in lower case; and a number no larger
-    than the hand-off line takes (2**53 for an int, 1e18 for a float)."""
+    with an optional minus sign and, for a float, one decimal point with digits after it. An int may have a comma before every group of
+    exactly three digits (``91,450``, ``1,234,567``; not ``91,45`` or ``1,23,456``); a float has none, because ``1,649`` is 1.649 on some
+    pages. No plus sign, leading zero, other separator, exponent, space, currency sign, ``nan`` or ``inf``. ``true`` or ``false`` in any
+    case; and a number no larger than the hand-off line takes (2**53 for an int, 1e18 for a float). Known risk: an int field filled from a
+    page that writes 1.649 as ``1,649`` is read 1,000 times too high."""
     if not isinstance(value, str):
         return _NOT_TYPED
     if kind == "bool":
-        return _BOOLS.get(value, _NOT_TYPED)
+        return _BOOLS.get(value.lower(), _NOT_TYPED)
     if not (_INT if kind == "int" else _FLOAT).fullmatch(value) or len(value) > 25:
         return _NOT_TYPED
+    value = value.replace(",", "")
     n = int(value) if kind == "int" else float(value)
     return n if abs(n) <= (2 ** 53 if kind == "int" else 1e18) else _NOT_TYPED
 
@@ -197,7 +201,7 @@ def _why_not(spec: dict, value) -> str:
 def read_fields(order: Order, fields: dict) -> tuple[dict, dict[str, str]]:
     """The record's fields as the order declares them, and for each field left out why, in words.
 
-    An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"true"`` is True), a ``money`` value from
+    An ``int``, ``float`` or ``bool`` is read strictly from its string (``"49.90"`` is 49.9, ``"True"`` is True), a ``money`` value from
     a text that is one amount and its currency (``money.read``), a ``date`` is the day as written (``_dated``), an ``enum`` value is one
     the order lists (``_member``). A value that does not read cleanly is left out of the record, never guessed or rounded, so a required
     field it was fails the writer's check and the record is refused with its reason. A list for a field of any type that holds one value
