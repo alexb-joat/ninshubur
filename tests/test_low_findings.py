@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Small faults of days two and three: settings written another way than the program expected."""
+import os
 from types import SimpleNamespace
 
 import pytest
