@@ -295,6 +295,7 @@ def _validate_llm(cfg: Config) -> None:
 DAILY_BYTES_MAX = 2_000_000_000  # ten times the shipped 200 MB; above it the budget no longer bounds anything
 JITTER_MAX = 0.5                 # at 1 or more a source's next run can land on the next tick, whatever its interval
 PER_HOST_RPS_MAX = 1.0           # the shipped policy's fetch.per_host_rps_max, which a user policy can only lower
+TICK_MIN_S = 1                   # the daemon's wait between two rounds; at 0 or below it would go round without a pause
 MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; half the shortest shipped adapter's (600 s)
 
 
@@ -319,6 +320,11 @@ def _validate_load(cfg: Config) -> None:
         raise ConfigError(f"scheduler.per_host_rps must be a number above 0 and at most {PER_HOST_RPS_MAX}, got "
                           f"{cfg.get('scheduler', 'per_host_rps')!r}: one request a second to one host is the most "
                           "Ninshubur sends")
+    tick = _number(cfg.get("scheduler", "tick_s"))
+    if tick is None or not TICK_MIN_S <= tick < float("inf"):
+        raise ConfigError(f"scheduler.tick_s in config.yaml must be a number of seconds, {TICK_MIN_S} or more, got "
+                          f"{cfg.get('scheduler', 'tick_s')!r}: the daemon waits that long between its rounds; write for "
+                          "example `tick_s: 30`")
 
 
 def _validate_interval(name: str, s: dict) -> None:

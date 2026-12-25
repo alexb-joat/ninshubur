@@ -278,3 +278,19 @@ def test_the_run_line_counts_the_failures_it_does_not_name(cli, home, served):
     served[0][("blog.example.com", "*")] = {"status": 404, "body": ""}
     line = next(x for x in cli("run", "--replay", "x")[1].splitlines() if x.startswith("x7 "))
     assert "errors 2" in line and " | HTTP 404 from https://blog.example.com/feed.xml and 1 more; " in line
+
+
+@pytest.mark.parametrize("value", [0, -5, "fast", None, True, 0.001, float("nan"), float("inf"), [30]])
+def test_a_tick_that_is_no_length_of_time_is_refused_in_one_line(cli, home, value):
+    write_config(home, extra={"scheduler": {"tick_s": value}})
+    for command in (("check",), ("run", "--daemon")):
+        code, out = cli(*command)
+        assert code == 3 and "Traceback" not in out and out.count("\n") == 1
+        assert out.startswith("refusing to run: scheduler.tick_s in config.yaml must be a number of seconds, 1 or more, got ")
+        assert "write for example `tick_s: 30`" in out
+
+
+@pytest.mark.parametrize("value", [1, 2.5, 30, 86400])
+def test_a_tick_of_a_second_or_more_is_taken(cli, home, value):
+    write_config(home, extra={"scheduler": {"tick_s": value}})
+    assert cli("check")[0] == 0

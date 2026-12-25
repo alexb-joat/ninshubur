@@ -914,7 +914,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |
 | `corroboration_value_usd` | above this, single T2/T3 evidence is held | 300 |
 | `budgets.daily_bytes` | download cap per day (a whole number from 1 to 2,000,000,000; 0 is refused, not read as no cap) | 200 MB |
-| `scheduler.tick_s`, `scheduler.per_host_rps` | daemon cadence, politeness (`per_host_rps` above 0 and at most 1) | 30 s, 1 request/s |
+| `scheduler.tick_s`, `scheduler.per_host_rps` | daemon cadence (`tick_s` 1 or more), politeness (`per_host_rps` above 0 and at most 1) | 30 s, 1 request/s |
 | `scheduler.jitter` | spreads each source's next run by this share of its interval (0 to 0.5) | 0.10 |
 | `sources.<name>.base_interval_s`, `max_interval_s` | how often a source is asked again (300 s or more; max not below base) | per adapter |
 | `sources.<name>.params` | what a source looks for (e.g. HN `show_hn_queries`) | per source |
