@@ -86,7 +86,8 @@ def _comes_back(site: dict) -> bool:
 
 
 def _stored(home: Path, order: Order) -> dict[str, dict[str, int]] | None:
-    """Site -> its stored rows of the order: ``rows`` in the table, ``by_words`` left out by the order's words, ``flagged`` by a detector.
+    """Site -> its stored rows of the order: ``rows`` in the table, ``by_words`` left out by the order's words, ``flagged`` by a detector, and
+    for an order with conditions ``by_keep`` left out by those.
     None when the main database can't be read; {} when there is none yet."""
     from .results import order_rows_by_site
     try:
@@ -236,6 +237,9 @@ def _site(order: Order, site: str, rows: list[tuple], state: dict, events: dict,
     if have["by_words"]:
         return {**out, "verdict": "left_out_by_words", "said": f"{_n(have['by_words'], 'stored row')} left out by the order's own words",
                 "next": f"see them: `ninshubur order results {order.id} --left-out`"}
+    if have.get("by_keep"):
+        return {**out, "verdict": "left_out_by_keep", "said": f"{_n(have['by_keep'], 'stored row')} left out by the order's own conditions",
+                "next": f"see them: `ninshubur order results {order.id} --left-out`"}
     if have["flagged"]:
         return {**out, "verdict": "flagged", "said": f"{_n(have['flagged'], 'record')} {'is' if have['flagged'] == 1 else 'are'} held back "
                                                      f"because a detector flagged {'it' if have['flagged'] == 1 else 'them'}"}
@@ -297,7 +301,7 @@ def _line(s: dict) -> str:
     if n := s["pages_without_record"]:
         facts += f", {_n(n, 'page')} with no record"
     said = [s["said"]] if "said" in s else []
-    if s["reasons"] and s["verdict"] not in ("left_out_by_words", "flagged"):
+    if s["reasons"] and s["verdict"] not in ("left_out_by_words", "left_out_by_keep", "flagged"):
         said.append(s["reasons"][0]["why"])
     elif s["verdict"] == "no_rows":
         said.append("nothing in the explorer's log says why")

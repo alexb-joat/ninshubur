@@ -86,9 +86,9 @@ def what_to_do(spec: dict, why: str) -> str:
 
 
 def fill_of(home: Path, order, table: dict) -> dict:
-    """``fill`` over every stored row of a ``results.order_table``, also those the order's words left out (``left_out_rows`` says how many,
+    """``fill`` over every stored row of a ``results.order_table``, also those the order's words or conditions left out (``left_out_rows`` says how many,
     when there are any): a path is no worse because the rows it filled are not wanted."""
-    gone = table.get("left_out_by_words", {}).get("rows", [])
+    gone = [r for key in ("left_out_by_words", "left_out_by_keep") for r in table.get(key, {}).get("rows", [])]
     return {**fill(home, order, [*table["rows"], *gone]), **({"left_out_rows": len(gone)} if gone else {})}
 
 

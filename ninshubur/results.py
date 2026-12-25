@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from . import money, orderwords
+from . import money, orderkeep, orderwords
 from .analyze import qualify as Q
 from .companies import Resolver, evidence_items
 from .companies import companies as company_list
@@ -736,21 +736,37 @@ def _one_row_a_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list
     return [r for n, r in enumerate(mine) if n not in joined]
 
 
-def order_rows_by_site(conn: sqlite3.Connection, order) -> dict[str, dict[str, int]]:
-    """Site -> how many of the order's stored records are ``rows`` of its table, left out ``by_words`` of the order, or ``flagged``."""
+def order_rows_by_site(conn: sqlite3.Connection, order, now: float | None = None) -> dict[str, dict[str, int]]:
+    """Site -> how many of the order's stored records are ``rows`` of its table, left out ``by_words`` of the order, or ``flagged``; for an
+    order with conditions (``keep``) also how many those leave out, ``by_keep``."""
     out: dict[str, dict[str, int]] = {}
+    none = {"rows": 0, "by_words": 0, "flagged": 0, **({"by_keep": 0} if order.keep else {})}
 
     def add(site: Any, key: str, n: int = 1) -> None:
-        out.setdefault(str(site or ""), {"rows": 0, "by_words": 0, "flagged": 0})[key] += n
+        out.setdefault(str(site or ""), dict(none))[key] += n
     mine = [{"fields": fields, "site": a.get("site")} for _, a, fields, _ in _order_records(conn, order)[0]]
     kept, said = orderwords.split(order.leave_out, mine)
-    for key, those in (("rows", kept), ("by_words", said["rows"])):
+    kept, failed = _judged(order, kept, now)
+    for key, those in (("rows", kept), ("by_words", said["rows"]), ("by_keep", failed.get("rows", []))):
         for r in those:
             add(r["site"], key)
     for r in db_rows(conn, """SELECT json_extract(attrs, '$.site') AS site, COUNT(*) AS n FROM items WHERE source='explorer' AND kind='discovery'
                               AND json_extract(attrs, '$.order')=? AND tainted GROUP BY 1""", (order.id,)):
         add(r["site"], "flagged", r["n"])
     return out
+
+
+def _judged(order, rows_: list[dict], now: float | None) -> tuple[list[dict], dict]:
+    """The rows that pass the order's conditions at ``now``, and what those leave out (``orderkeep.split``); all of them and {} without any."""
+    if not order.keep:
+        return rows_, {}
+    return orderkeep.split(order.keep, rows_, order.fields, orderkeep.Today.at(time.time() if now is None else now))
+
+
+def order_keep(conn: sqlite3.Connection, order, now: float) -> tuple[int, dict]:
+    """(how many rows the order has stored, what its conditions leave out of the table: ``orderkeep.split``, of the rows its words leave in)."""
+    mine = [{"fields": fields} for _, _, fields, _ in _order_records(conn, order)[0]]
+    return len(mine), _judged(order, orderwords.split(order.leave_out, mine)[0], now)[1]
 
 
 def order_words(conn: sqlite3.Connection, order) -> tuple[int, dict]:
@@ -764,7 +780,8 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
     list of texts or None; a date as ``_moment`` writes it), the ``ORDER_FIXED`` keys and the item's ``id``, and ``read_on`` (name -> page)
     when a value was read on another page than the record's; ``left_out`` counts the
     tainted records not listed. Newest first. ``order`` is an ``orders.Order``. With words in its ``leave_out`` there is
-    ``left_out_by_words`` too (``orderwords.split``): the rows those words keep out of ``rows``, and how many each word does."""
+    ``left_out_by_words`` too (``orderwords.split``): the rows those words keep out of ``rows``, and how many each word does. With conditions
+    (``keep``) there is ``left_out_by_keep`` (``orderkeep.split``), for the rows the words left in, and each row says why it is ``unclear``."""
     names = list(order.fields)
     mine, left_out = _order_records(conn, order)
 
@@ -781,17 +798,26 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
     table = {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
     if order.leave_out:
         table["rows"], table["left_out_by_words"] = orderwords.split(order.leave_out, out)
+    if order.keep:
+        table["rows"], table["left_out_by_keep"] = _judged(order, table["rows"], now)
     return table
 
 
 LEFT_BY = "left out by"    # a column no field of an order can be called (it has spaces)
 
 
+def fixed_columns(table: dict) -> tuple[str, ...]:
+    """The columns after the order's own fields."""
+    return table.get("fixed") or ((*ORDER_FIXED, orderkeep.UNCLEAR) if "left_out_by_keep" in table else ORDER_FIXED)
+
+
+LEFT_OUT = (("left_out_by_words", orderwords.named), ("left_out_by_keep", orderkeep.named))
+
+
 def left_out_table(table: dict) -> dict:
-    """The rows the order's words left out, as a table of their own: its last column says which words did it."""
-    rows = table.get("left_out_by_words", {}).get("rows", [])
-    return {**{k: v for k, v in table.items() if k != "left_out_by_words"}, "left_out": 0,
-            "rows": [{**r, LEFT_BY: ", ".join(map(orderwords.named, r["by"]))} for r in rows], "fixed": (*ORDER_FIXED, LEFT_BY)}
+    """The rows the order's words and conditions left out, as a table of their own: its last column says which did it."""
+    gone = [{**r, LEFT_BY: ", ".join(map(said, r["by"]))} for key, said in LEFT_OUT for r in table.get(key, {}).get("rows", [])]
+    return {**{k: v for k, v in table.items() if k not in dict(LEFT_OUT)}, "left_out": 0, "rows": gone, "fixed": (*ORDER_FIXED, LEFT_BY)}
 
 
 def money_columns(order) -> list[str]:
@@ -804,11 +830,11 @@ def order_csv(table: dict) -> str:
     ``money`` field has two columns, side by side: its own name holds the amount, a plain number a spreadsheet can sum, and
     ``<name>_currency`` the currency (with ``_`` after it while a field of the order has that name)."""
     from .export import render_csv_table
-    fixed = table.get("fixed", ORDER_FIXED)
-    taken = {*table["columns"], *ORDER_FIXED}
+    fixed = fixed_columns(table)
+    taken = {*table["columns"], *ORDER_FIXED, *fixed}
     head: list[str] = []
     for n in table["columns"]:
-        head.append(f"field_{n}" if n in ORDER_FIXED else n)
+        head.append(f"field_{n}" if n in ORDER_FIXED or n in fixed else n)
         if n in table["money"]:
             beside = f"{n}_currency"
             while beside in taken:
@@ -835,29 +861,28 @@ def order_lines(table: dict) -> list[str]:
         s = "-" if v is None else " | ".join(map(str, v)) if isinstance(v, list) else money.text(v)
         s = " ".join(s.split())
         return s if len(s) <= ORDER_CELL_CHARS else s[:ORDER_CELL_CHARS - 1] + "…"
-    fixed = table.get("fixed", ORDER_FIXED)
+    fixed = fixed_columns(table)
     head = [*table["columns"], *fixed]
-    body = [[cell(r["fields"].get(n)) for n in table["columns"]] + [cell(r[k]) for k in fixed] for r in table["rows"]]
+    body = [[cell(r["fields"].get(n)) for n in table["columns"]] + [r[k] or "-" if k == orderkeep.UNCLEAR else cell(r[k]) for k in fixed]
+            for r in table["rows"]]
     width = [max([len(h), *(len(r[i]) for r in body)]) for i, h in enumerate(head)]
     out = ["  ".join(h.ljust(w) for h, w in zip(head, width, strict=True)).rstrip()]
     out += ["  ".join(c.ljust(w) for c, w in zip(r, width, strict=True)).rstrip() for r in body]
     n = len(body)
     out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}"
                + (f"; {table['left_out']} left out because a detector flagged them" if table["left_out"] else ""))
-    if "left_out_by_words" in table:
-        out.append(left_out_line(table))
-    return out
+    return out + left_out_lines(table)
 
 
-def left_out_line(table: dict) -> str:
-    """How many rows the order's words left out, by which word, and the command that lists them."""
-    said = table["left_out_by_words"]
-    return said["line"] + (f"; `ninshubur order results {table['order']} --left-out` lists them" if said["rows"] else "")
+def left_out_lines(table: dict) -> list[str]:
+    """How many rows the order's words left out, by which word, how many its conditions did, by which one, and the command that lists them."""
+    said = [table[key] for key, _ in LEFT_OUT if key in table]
+    return [x["line"] + (f"; `ninshubur order results {table['order']} --left-out` lists them" if x["rows"] else "") for x in said]
 
 
 def cmd_order_results(args, app) -> int:
     """``ninshubur order results ID [--left-out] [--csv|--json]``: the order's records, from a read-only open of the database, or with
-    ``--left-out`` only the rows the order's words keep out of the table."""
+    ``--left-out`` only the rows the order's words and conditions keep out of the table."""
     import json as _json
     import sys
 
@@ -877,10 +902,11 @@ def cmd_order_results(args, app) -> int:
         finally:
             conn.close()
     if args.left_out:
-        if not order.leave_out:
+        if not order.leave_out and not order.keep:
             print(f"order results: order {order.id} has no leave_out words, so they leave no row out", file=sys.stderr)
             return 2
-        line = table.get("left_out_by_words", {}).get("line", "0 rows left out by the order's words")   # no database yet: no row
+        said = [(key, words) for key, words, there in (("left_out_by_words", "words", order.leave_out), ("left_out_by_keep", "conditions", order.keep)) if there]
+        line = "\n".join(table.get(key, {}).get("line", f"0 rows left out by the order's {words}") for key, words in said)   # no database yet: no row
         table = left_out_table(table)
     if args.json:
         print(_json.dumps({k: v for k, v in table.items() if k != "fixed"}, ensure_ascii=True))
@@ -888,8 +914,8 @@ def cmd_order_results(args, app) -> int:
         if reconfigure := getattr(sys.stdout, "reconfigure", None):   # a redirect on Windows is cp1252, which has no byte-order mark
             reconfigure(encoding="utf-8")
         sys.stdout.write(order_csv(table))
-        if "left_out_by_words" in table:   # beside the file, which has no place for it
-            print(left_out_line(table), file=sys.stderr)
+        for said in left_out_lines(table):   # beside the file, which has no place for it
+            print(said, file=sys.stderr)
     elif args.left_out:
         print("\n".join([*order_lines(table)[:-1], line]))
     else:

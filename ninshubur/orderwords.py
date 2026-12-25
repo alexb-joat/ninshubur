@@ -187,6 +187,12 @@ def stands_in(word: str, text: str) -> bool:
                            and not _answered_no(words, gaps, i + n) for i in range(len(words) - n + 1))
 
 
+def is_there(word: str, text: str) -> bool:
+    """Whether the word stands in ``text`` at all, also where a "not" or a "no" speaks of it and ``stands_in`` does not count it."""
+    want, words = _tokens(word)[0], _tokens(text)[0]
+    return bool(want) and any(words[i:i + len(want)] == want for i in range(len(words) - len(want) + 1))
+
+
 @functools.lru_cache(maxsize=4096)
 def _letters(word: str) -> tuple[str, ...]:
     """What a text's ``_bare`` letters must hold before ``word`` can stand in it."""
