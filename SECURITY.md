@@ -14,7 +14,7 @@ Run a website and want to recognise, block or report Ninshubur? See
   (`tests/test_guardrails.py` holds the package to that list). The gate refuses anything the policy does not allow (https only, host must be in the adapter's
   fixed set, no userinfo, no IP literals, no punycode, denied hosts, robots.txt, source health,
   review expiry), never follows a redirect off-host or to http, streams under a byte cap with a
-  decompression guard, and logs every page request to `logs/fetch.jsonl` (the explorer's under `explorer/`).
+  decompression guard, and logs each page fetch to `logs/fetch.jsonl` (the explorer's under `explorer/`).
 - **Declared extraction only.** Responses are parsed in memory and projected through a schema;
   undeclared fields are never stored, and raw page bodies are stored in one place only: the evaluation
   pages a person saves by running `ninshubur gold build` by hand, under `gold/` in the data folder

@@ -72,9 +72,9 @@ $ ninshubur suggest --top 1
 
 | Source trust policy | Declared extraction | Fail closed, degrade gracefully |
 |---|---|---|
-| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw page bodies never touch disk. | Transport, structure and content detectors quarantine bad items (hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
+| A source is fetched only after a named reviewer admitted it through the H1–H8 checklist (`ninshubur sources test NAME`). Tiers 0–3 set starting reputation, review cadence and evidence weight. Links found in content become *candidates* for a human, not fetch targets; the two exceptions are an event site's speaker and sponsor pages and the explorer (below). | Every adapter ships a schema; `project()` keeps only those fields, sanitises them and drops the rest. A crawl's raw page bodies never touch disk. | Transport, structure and content detectors hold back what they flag (the quarantine keeps hashes only), downgrade the source (`suspect`, then `quarantined`), hold the affected suggestions and keep serving from the last known-good snapshot. |
 
-These are tested invariants: over 1,700 tests, including a malicious-input corpus, run on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the Prompts tab, or turn on `relevance.embeddings` (the daemon then embeds new items). As shipped, only `qualify --slot router` or `--slot cloud` uses a remote model.
+These are tested invariants: the test suite, including a malicious-input corpus, runs on Linux, macOS and Windows with Python 3.11, 3.13 and 3.14 (the explorer's tests run on Linux only). Two runtime dependencies (httpx, PyYAML; `tzdata` is added on Windows). A model is called only when you run `ninshubur qualify` or `ninshubur embed`, press Try it on the Prompts tab, or turn on `relevance.embeddings` (the daemon then embeds new items). As shipped, the model runs on this machine; the `router` and `cloud` slots are off, and only `qualify --slot` asks them.
 
 ## Status
 
@@ -187,8 +187,8 @@ Suggestion kinds today: `conference_prospecting` (the companies and speakers lis
 `cfp_submit` (call for papers closing in 3-90 days), `hiring_signal_outreach` (a target company or
 a matching role is hiring: Greenhouse, Ashby and Lever boards and HN "Who is hiring?" posts), `service_request_lead`
 (a public "seeking freelancer" style request matching the profile), `tool_outage` (a major incident
-at a provider in `tools_in_use`). A crawl sends nothing but its page requests: no push, no telemetry.
-A model is called only by `qualify`, `embed`, Try it or `relevance.embeddings` (local unless you name another).
+at a provider in `tools_in_use`). A crawl sends nothing but requests for pages and robots.txt: no push, no telemetry.
+Only `qualify`, `embed`, Try it and `relevance.embeddings` call a model.
 
 Offline: `ninshubur run --replay tests/samples` runs the real pipeline on the shipped samples.
 `python scripts/smoke.py` does that end to end in a temporary home; `pytest -q` runs the suite,
