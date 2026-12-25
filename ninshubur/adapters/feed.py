@@ -139,7 +139,7 @@ class Feed:
 
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult:
         feed_host = host_of(fetched.plan.url)
-        read = read_feed(fetched.body, fetched.plan.max_bytes, fetched.plan.url)
+        read = read_feed(fetched.body, fetched.plan.max_bytes, fetched.final_url or fetched.plan.url)  # relative links: after redirects
         if read.findings:
             p = Projection()
             p.findings.extend(read.findings)

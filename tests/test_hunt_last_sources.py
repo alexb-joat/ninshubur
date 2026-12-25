@@ -48,3 +48,11 @@ def test_an_rss_entry_with_no_address_is_still_left_out(item):
 ])
 def test_an_atom_entry_with_a_relative_link_is_read(feed, url):
     assert [i.url for i in read(feed)] == [url]
+
+
+def test_relative_links_are_read_against_the_address_that_answered():
+    plan = FetchPlan(url="https://blog.example.com/feed", key="feed:x", max_bytes=1_000_000)
+    body = b"<rss><channel><item><title>T</title><link>p/1</link></item></channel></rss>"
+    fetched = Fetched(plan=plan, status=200, body=body, final_url="https://blog.example.com/news/en/rss.xml")
+    items = get_adapter("feed").parse(SourceConfig(name="feed", adapter="feed", params={}), fetched, NOW).items
+    assert [i.url for i in items] == ["https://blog.example.com/news/en/p/1"]
