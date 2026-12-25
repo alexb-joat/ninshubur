@@ -142,7 +142,7 @@ def _role_in(text: str) -> str | None:
 
 def _section_roles(root: Node) -> dict[int, str | None]:
     """For every node, keyed by ``id``: the role implied by the nearest class, anchor name or first heading at or above
-    it, if one names a sponsor-like section. Two passes over the page, whatever its nesting: reading a heading again for
+    it, if one names a sponsor-like section. A ``nav`` or ``footer`` takes none from above: its links are not the page's sponsors. Two passes over the page, whatever its nesting: reading a heading again for
     every card group and every ancestor took minutes on a small nested page."""
     nodes = list(iter_nodes(root))  # a node, then its descendants in page order
     start: dict[int, str] = {}      # the first HEADING_CHARS characters of a node's text
@@ -166,7 +166,7 @@ def _section_roles(root: Node) -> dict[int, str | None]:
     roles: dict[int, str | None] = {}
     for n in nodes:
         roles[id(n)] = (_role_in(n.attrs.get("class", "") + " " + n.attrs.get("name", "")) or heading.get(id(n))
-                        or roles.get(id(n.parent)))
+                        or (None if n.tag in ("nav", "footer") else roles.get(id(n.parent))))
     return roles
 
 

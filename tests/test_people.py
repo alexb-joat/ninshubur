@@ -164,3 +164,25 @@ def test_deep_nesting_is_limited_not_fatal():
     doc = parse_html((M / "deep_nesting.html").read_bytes())
     ext = extract(doc, "https://event.example/")
     assert "structure_limit" in ext.notes and ext.persons == []
+
+
+def _a(href: str, inner: str) -> str:
+    return f"<li><a href='{href}'>{inner}</a></li>"
+
+
+def _org_names(html: str) -> list[str]:
+    return [o["name"] for o in extract(parse_html(html), "https://event.example/sponsors").orgs]
+
+
+_LOGOS = "<ul>" + "".join(_a(f"https://{n}.example", f"<img alt='{n.title()} logo'>") for n in ("acme", "bolt")) + "</ul>"
+_MENU = "<nav><ul>" + _a("/", "Home") + _a("/agenda", "Agenda") + "</ul></nav>"
+_LINKS = "<ul>" + _a("https://social.example/x", "Follow us") + _a("https://venue.example", "Book a room") + "</ul>"
+
+
+@pytest.mark.parametrize("page", [
+    f"<html><body>{_MENU}<main><h1>Our Sponsors</h1>{_LOGOS}</main><footer>{_LINKS}</footer></body></html>",
+    f"<body>{_MENU}<h1>Our Sponsors</h1>{_LOGOS}<footer>{_LINKS}</footer></body>",
+    f"<div>{_MENU}<main><h1>Agenda</h1></main><footer><h4>Our sponsors</h4>{_LOGOS}</footer></div>",
+])
+def test_menu_and_footer_links_are_not_sponsors(page):
+    assert _org_names(page) == ["Acme", "Bolt"]
