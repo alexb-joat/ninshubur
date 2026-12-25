@@ -872,12 +872,18 @@ def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[str]]:
     return " ".join(" ".join(plain).split()), lines, [t for t in (" ".join(" ".join(parts).split()) for parts in struck) if t]
 
 
+def _whole_amounts(text: str) -> set[Decimal]:
+    """The readings of the amounts in a text, none taken out of a longer one: "1,890.00" holds no 0, "1 290" no 290."""
+    return {n for m in _AMOUNT.finditer(text) if not (re.search(r"[0-9][.,]$", text[max(m.start() - 2, 0):m.start()])
+                                                      or re.match(r"[.,][0-9]", text[m.end():m.end() + 2])) for n in _readings(m.group())}
+
+
 def _struck_prices(struck: list[str]) -> set[Decimal]:
     """The amounts struck as prices: the struck text names a currency, or is the amount and nothing else."""
     out: set[Decimal] = set()
     for text in set(struck):
         if _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text)):
-            out |= _amounts(text)
+            out |= _whole_amounts(text)
     return out
 
 

@@ -230,3 +230,13 @@ def test_the_neighbouring_day_at_new_year_is_no_disagreement(starts, said):
 ])
 def test_another_day_or_year_is_still_one(starts, said):
     assert day_of(f"<p>Starts: {said}</p>", starts) is None
+
+
+@pytest.mark.parametrize("body, price", [
+    ("<p><s>£1,890.00</s> £1,490</p><p>Admission: free</p>", "0"),
+    ("<p><s>1 290 kr</s> 990 kr</p>", "290"),
+    ("<p><s>£1,890.50</s> £1,490</p>", "890.50"),
+    ("<p><s>₹1,25,000</s> ₹99,000</p>", "1.25"),
+])
+def test_a_part_of_a_struck_amount_is_no_struck_amount(body, price):
+    assert price_of(body, price) is not None
