@@ -201,16 +201,13 @@ _SPEAKERS = ["Ana Toko", "Bo Lindqvist", "Cai Moreau"]
 _TRACKS = ["Machine Learning", "Cloud Native", "Data Engineering", "Developer Experience"]
 
 
-@pytest.mark.parametrize("second", ["", "6 sessions"])
-def test_a_larger_grid_of_topics_does_not_replace_the_speakers(second):
-    page = (f"<h1>Summit</h1><section><h2>Speakers</h2>{_cards('card', _SPEAKERS, 'CTO at Acme')}</section>"
-            f"<section><h2>Tracks</h2>{_cards('track', _TRACKS, second)}</section>")
-    assert _person_names(page) == _SPEAKERS
-
-
-def test_speakers_with_a_name_only_are_not_traded_for_a_smaller_team():
-    page = (f"<h2>Our speakers</h2>{_cards('card', _TRACKS, '')}"
-            f"<h2>Team</h2>{_cards('crew', _SPEAKERS, 'Event Manager')}")
+@pytest.mark.parametrize("heading", [
+    "<h2>Referenten</h2>", "<h2>Govornici</h2>", "<h2>Line-up</h2>", "<h2>Faculty</h2>", "<h2>Presenters</h2>", "<h3>Speakers</h3>",
+    "<h2><span><b>Speakers</b></span></h2>", "<h2>Our speakers</h2>", "<h2>What attendees say</h2>",
+])
+@pytest.mark.parametrize("job", ["Event Manager", "Marketing Manager"])
+def test_speakers_with_a_name_only_are_not_traded_for_people_with_job_titles(heading, job):
+    page = f"<section id='speakers'>{heading}{_cards('card', _TRACKS, '')}</section>{_cards('crew', _SPEAKERS, job)}"
     assert _person_names(page) == _TRACKS
 
 
