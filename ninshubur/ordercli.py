@@ -114,7 +114,8 @@ def cmd_edit(args, _app) -> int:
     out = orders.apply(new, home=home, expect=before, now=_now(), note="edit")
     if out.refusals or out.error:
         return _write_failed(args, out)
-    return _written(args, out, "edit", new, extra={"diff": out.diff}, lines=[out.diff.rstrip()] if out.diff else [])
+    extra, lines = _needs_apply(new, home)
+    return _written(args, out, "edit", new, extra={"diff": out.diff, **extra}, lines=[*([out.diff.rstrip()] if out.diff else []), *lines])
 
 
 # -- preview, apply --------------------------------------------------------------------------------------------------
@@ -236,6 +237,21 @@ def _queue(order: Order, home: Path, now: float) -> reach_orders.Plan:
         conn.close()
 
 
+def _needs_apply(order: Order, home: Path) -> tuple[dict, list[str]]:
+    """What a running order names that isn't queued: only ``apply`` queues (rule G42), so edit, resume and undo say it. Writes nothing."""
+    if order.state != "running" or not order.where["sites"]:
+        return {}, []
+    again = f"`ninshubur order apply {order.id} --yes`"
+    try:
+        urls = [o.url for o in reach_orders.plan(order, home, _policy(home), _now()).queued]
+    except (PolicyError, OSError, sqlite3.Error) as e:
+        return {}, [f"  could not check whether its sites are queued ({type(e).__name__}); {again} queues any that are not"]
+    if not urls:
+        return {}, []
+    shown = ", ".join(urls[:5]) + (f" and {len(urls) - 5} more" if len(urls) > 5 else "")
+    return {"needs_apply": urls}, [f"  not queued yet, and won't be read until you run {again}: {shown}"]
+
+
 # -- pause, resume ---------------------------------------------------------------------------------------------------
 def _move(args, *, to: str, verb: str, allowed: tuple[str, ...]) -> int:
     home = data_home()
@@ -249,7 +265,8 @@ def _move(args, *, to: str, verb: str, allowed: tuple[str, ...]) -> int:
     out = orders.apply(new, home=home, expect=before, now=_now(), note=verb)
     if out.refusals or out.error:
         return _write_failed(args, out)
-    return _written(args, out, verb, new)
+    extra, lines = _needs_apply(new, home)
+    return _written(args, out, verb, new, extra=extra, lines=lines)
 
 
 def cmd_pause(args, _app) -> int:
@@ -331,14 +348,20 @@ def cmd_log(args, _app) -> int:
 
 
 def cmd_undo(args, _app) -> int:
-    out = orders.undo(args.id, home=data_home(), write=not args.dry_run, now=_now())
+    home = data_home()
+    out = orders.undo(args.id, home=home, write=not args.dry_run, now=_now())
     if out.refusals or out.error:
         return _write_failed(args, out)
     payload = {"ok": True, "verb": "undo", "undoes": out.target, "file": out.path.name if out.path else None, "written": bool(out.record),
                "change": (out.record or {}).get("id"), "diff": out.diff}
+    lines: list[str] = []
+    if out.record and out.path and out.path.exists():
+        with contextlib.suppress(OrderError):
+            extra, lines = _needs_apply(_load(home, out.path.stem), home)
+            payload |= extra
     head = (f"undo: change #{out.target} is put back (change #{payload['change']})" if out.record
             else f"undo: would put back change #{out.target}; nothing is written (--dry-run)")
-    _say(args, payload, [head, out.diff.rstrip()] if out.diff else [head])
+    _say(args, payload, [head, *([out.diff.rstrip()] if out.diff else []), *lines])
     return 0
 
 

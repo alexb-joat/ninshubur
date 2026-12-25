@@ -157,3 +157,44 @@ def test_undo_of_apply_puts_the_file_back_and_leaves_the_queued_urls_to_be_skipp
     assert run("undo")[0] == 0
     assert orders.load(home, "courses-ml").state == "draft"
     assert explorer(home).execute("SELECT COUNT(*) FROM explorer_frontier WHERE order_id='courses-ml'").fetchone()[0] == 2
+
+
+THREE = "where.sites=[learn.alder.example, courses.birchwood.example, new.cedar.example]"
+
+
+def test_an_edit_that_adds_a_site_to_a_running_order_says_it_is_not_queued_until_apply(home, run):
+    put(home, COURSES)
+    run("apply", "courses-ml", "--yes")
+    before = explorer(home).execute("SELECT COUNT(*) FROM explorer_frontier").fetchone()[0]
+    code, out, _ = run("edit", "courses-ml", THREE, "--yes", "--json")
+    j = json.loads(out)
+    assert code == 0 and j["written"] is True and "https://new.cedar.example/" in j["needs_apply"]
+    # rule G42: only apply queues, so the edit itself adds nothing
+    assert explorer(home).execute("SELECT COUNT(*) FROM explorer_frontier").fetchone()[0] == before
+    code, out, _ = run("edit", "courses-ml", "title=Other", "--yes")
+    assert code == 0 and "won't be read until" in out and "ninshubur order apply courses-ml --yes" in out
+    assert run("apply", "courses-ml", "--yes")[0] == 0
+    code, out, _ = run("edit", "courses-ml", "title=Third", "--yes", "--json")
+    assert code == 0 and "needs_apply" not in json.loads(out)
+
+
+def test_resume_and_undo_say_so_too_and_a_paused_order_stays_quiet(home, run):
+    put(home, COURSES)
+    run("apply", "courses-ml", "--yes")
+    run("pause", "courses-ml")
+    assert "needs_apply" not in json.loads(run("edit", "courses-ml", THREE, "--json")[1])
+    assert "https://new.cedar.example/" in json.loads(run("resume", "courses-ml", "--json")[1])["needs_apply"]
+    run("pause", "courses-ml")
+    assert "https://new.cedar.example/" in json.loads(run("undo", "--json")[1])["needs_apply"]
+
+
+def test_an_edit_is_kept_when_the_queue_cannot_be_read(home, run, monkeypatch):
+    put(home, COURSES)
+    run("apply", "courses-ml", "--yes")
+
+    def broken(*_a, **_k):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(ordercli.reach_orders, "plan", broken)
+    code, out, _ = run("edit", "courses-ml", "title=Other", "--yes")
+    assert code == 0 and "ninshubur order apply courses-ml --yes" in out and "disk I/O" not in out
+    assert orders.load(home, "courses-ml").title == "Other"
