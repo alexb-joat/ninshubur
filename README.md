@@ -234,7 +234,7 @@ person data (a name inside running text is not detected). These are tested invar
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
-pages per page whose path names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
+pages per page whose address or link text names speakers, sponsors, exhibitors, partners, the lineup or the agenda, on the
 same site only (G17). The explorer is the one part that
 follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, ask for one page with `ninshubur order try`
 (Try on a page on the Orders tab), or install its hourly timer
