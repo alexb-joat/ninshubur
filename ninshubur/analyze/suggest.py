@@ -29,6 +29,7 @@ from . import embed, timing, value
 from . import relevance as rel
 
 DAY = 86400.0
+OPEN_DAYS = {"hiring_signal_outreach": 30, "service_request_lead": 7}  # how long a posting counts from the day it was posted (or first seen)
 TOP = 20              # `ninshubur suggest`'s list length; the exports and the page mark exploring against the same cut
 LIVE = ("new", "held")
 DECIDED = ("accepted", "dismissed", "done")
@@ -81,6 +82,13 @@ def _evidence(item: dict, src: dict | None, values: dict) -> dict:
     return {"url": item.get("url"), "fetched_at": item.get("fetched_at"), "source": item["source"],
             "tier": int(uj(item.get("attrs")).get("tier", src["tier"] if src else 3)),
             "values": {k: v for k, v in values.items() if v not in (None, "")}}
+
+
+def _since(item: dict) -> tuple[float, str]:
+    """The day an item counts from and what it is: "posted", or "first seen" when its source gives no date."""
+    if item.get("published_at"):
+        return item["published_at"], "posted"
+    return item["first_seen_at"], "first seen"
 
 
 def _where(attrs: dict) -> str | None:
@@ -174,7 +182,7 @@ class Suggester:
                "FROM items i LEFT JOIN item_dates d ON d.item_id=i.id WHERE i.kind=?")
         params: list = [kind]
         if since is not None:
-            sql += " AND (i.published_at IS NULL OR i.published_at>=?)"
+            sql += " AND COALESCE(i.published_at, i.first_seen_at)>=?"
             params.append(since)
         sql += " GROUP BY i.id"
         return rows(self.conn, sql, params)
@@ -310,7 +318,7 @@ class Suggester:
             topic_hit = str(attrs.get("topic", "")).lower() in {t.lower() for t in profile.topics}
             geo_rel = 1.0 if city_hit else (0.85 if country_hit else (0.7 if topic_hit else 0.5))
             matched_orgs = [o for o in orgs if profile.company_by_name(o["name"]) or (o.get("domain") and profile.company_by_key(f"company:{o['domain']}"))]
-            matched_people = [p for p in persons if p.get("title") and any(t.lower() in p["title"].lower() for t in profile.titles)]
+            matched_people = [p for p in persons if p.get("title") and any(rel.title_in(t, p["title"]) for t in profile.titles)]
             paid = [o for o in orgs if o.get("link_role") in ("sponsor", "exhibitor", "partner")]
             n_matched = len(matched_orgs) + len(matched_people)
             match_ratio = min(1.0, 0.5 + 0.5 * n_matched / max(1, len(paid) + len(persons)) + 0.1 * min(5, n_matched))
@@ -358,8 +366,8 @@ class Suggester:
     def build_service_request_lead(self, profile: Profile) -> list[Suggestion]:
         now = self.now()
         out = []
-        for it, r in self._profile_items("service_request", profile, now - 7 * DAY):
-            posted = it.get("published_at") or now
+        for it, r in self._profile_items("service_request", profile, now - OPEN_DAYS["service_request_lead"] * DAY):
+            posted, how = _since(it)
             w = timing.social_request(posted, now)
             tier = self._tier(it)
             conf = value.confidence(self._reputation(it), 0.8, 1, tier, self.policy)
@@ -373,10 +381,11 @@ class Suggester:
                                   "Lead with the matching pain and one concrete result; no attachments, no tracking links",
                                   f"Send before {_d(w.end)}; mark done with the outcome"],
                            reasons=[f"matched {', '.join(r.matched)} (relevance {r.score:.2f})",
-                                    f"posted {_d(posted)} by {attrs.get('author', '?')}; classification {attrs.get('classification', '?')}",
+                                    f"{how} {_d(posted)} by {attrs.get('author', '?')}; classification {attrs.get('classification', '?')}",
                                     est.formula],
-                           evidence=[_evidence(it, self.source(it["source"]), {"author": attrs.get("author"), "created_at": _d(posted),
-                                                                                "classification": attrs.get("classification")})],
+                           evidence=[_evidence(it, self.source(it["source"]), {
+                               "author": attrs.get("author"), "created_at" if how == "posted" else "first_seen": _d(posted),
+                               "classification": attrs.get("classification")})],
                            confidence=conf, est_value=est.value, est_cost=est.cost, cost_parts=est.cost_parts, deadline=w.deadline,
                            best_window=(w.start, w.end), expires_at=w.deadline or now + 7 * DAY, entity_keys=[f"item:{it['uid']}"], item_ids=[it["id"]])
             out.append(self._finish(s, [it], tier))
@@ -392,22 +401,23 @@ class Suggester:
             if k:
                 targets.setdefault(k, t)
         groups: dict[str, list[dict]] = {}
-        for it in self._items("hiring", now - 30 * DAY):
+        for it in self._items("hiring", now - OPEN_DAYS["hiring_signal_outreach"] * DAY):
             if it["gone_at"] is not None:  # it left its board: not an open posting any more
                 continue
             res = resolver.resolve(it)
             if res is None:
                 continue
             attrs = uj(it["attrs"])
+            posted, how = _since(it)
             company = targets.get(res.key)
             lex, matched, negatives = rel.lexical(it["title"], profile)
-            title_hit = any(t.lower() in it["title"].lower() for t in profile.titles)
+            title_hit = any(rel.title_in(t, it["title"]) for t in profile.titles)
             roles = [r for r in (attrs.get("roles") or []) if isinstance(r, str)]
             if not (company or lex > 0 or title_hit or roles) or negatives:
                 continue
             groups.setdefault(res.key, []).append({
                 "it": it, "res": res, "attrs": attrs, "company": company, "matched": matched, "lex": lex, "title_hit": title_hit,
-                "roles": roles, "posted": it.get("published_at") or now,
+                "roles": roles, "posted": posted, "how": how,
                 "relevance": max(0.75 if company else 0.0, lex, 0.6 if title_hit else 0.0, 0.5 if roles else 0.0)})
         known = self._company_rows(profile.name)
         out = []
@@ -430,7 +440,7 @@ class Suggester:
             n_sources = len({i["source"] for i in basis}) if trusted else 1
             conf = value.confidence(min(self._reputation(i) for i in basis), 1.0, n_sources, tier, self.policy)
             relevance = best["relevance"]
-            posted = newest["posted"]
+            posted, how = newest["posted"], newest["how"]
             w = timing.hiring_post(posted)
             est = value.estimate("hiring_signal_outreach", cfg=self.cfg, policy=self.policy, tier=tier,
                                  profile_weight=profile.weight("hiring_signal_outreach"), relevance=relevance, conf=conf,
@@ -447,7 +457,7 @@ class Suggester:
                 shown = shown + [weakest]  # the badge must show the least trusted evidence
 
             def values(x: dict, name: str = name, trusted: bool = trusted) -> dict:
-                v = {"title": x["it"]["title"], "location": _where(x["attrs"]), "posted": _d(x["posted"]), "company": name}
+                v = {"title": x["it"]["title"], "location": _where(x["attrs"]), x["how"].replace(" ", "_"): _d(x["posted"]), "company": name}
                 if trusted and not x["res"].trusted:
                     v["match"] = "name only, unverified"
                 return v
@@ -459,8 +469,8 @@ class Suggester:
                            reasons=[("target company " + name) if company
                                     else (f"title matches profile ({', '.join(matched) or 'title'})" if any(x["lex"] > 0 or x["title_hit"] for x in g)
                                           else f"hiring for {', '.join(roles)}: roles that imply an outbound need"),
-                                    f"posted {_d(posted)} in {where}" if n == 1 else
-                                    (f"{n} open postings in 30 days from {', '.join(sources)}; newest posted {_d(posted)} in {where}"
+                                    f"{how} {_d(posted)} in {where}" if n == 1 else
+                                    (f"{n} open postings in 30 days from {', '.join(sources)}; newest {how} {_d(posted)} in {where}"
                                      + (f"; evidence lists the {len(shown)} most recent" if n > len(shown) else "")),
                                     est.formula],
                            evidence=[_evidence(x["it"], self.source(x["it"]["source"]), values(x)) for x in shown],
@@ -518,13 +528,17 @@ class Suggester:
             est = value.estimate("tool_outage", cfg=self.cfg, policy=self.policy, tier=tier, profile_weight=profile.weight("tool_outage"),
                                  relevance=1.0, conf=conf, timing_factor=1.0, minutes=value.minutes_for("tool_outage", self.cfg, 0),
                                  calibration=self._calibration("tool_outage"))
-            started = self._dates(it).get("incident_started", (it.get("published_at") or now, None))[0]
+            at, how = _since(it)
+            if "incident_started" in (d := self._dates(it)):
+                at, how = d["incident_started"][0], "posted"
+            how = "started" if how == "posted" else how
             s = Suggestion(kind="tool_outage", profile=profile.name, title=f"{provider} incident: {it['title']}",
                            steps=["Pause work that depends on this provider or switch to the configured fallback",
                                   f"Watch {it['url']} for resolution; this suggestion expires itself when the incident resolves"],
-                           reasons=[f"{attrs.get('impact')} impact, status {attrs.get('status')}, started {_d(started)}", est.formula],
-                           evidence=[_evidence(it, self.source(it["source"]), {"name": it["title"], "status": attrs.get("status"),
-                                                                                "impact": attrs.get("impact"), "created_at": _d(started)})],
+                           reasons=[f"{attrs.get('impact')} impact, status {attrs.get('status')}, {how} {_d(at)}", est.formula],
+                           evidence=[_evidence(it, self.source(it["source"]), {
+                               "name": it["title"], "status": attrs.get("status"),
+                               "impact": attrs.get("impact"), "created_at" if how == "started" else "first_seen": _d(at)})],
                            confidence=conf, est_value=est.value, est_cost=est.cost, cost_parts=est.cost_parts, deadline=None,
                            best_window=(w.start, w.end), expires_at=now + 3 * DAY, entity_keys=[f"incident:{it['uid']}"], item_ids=[it["id"]])
             out.append(self._finish(s, [it], tier))
@@ -766,8 +780,16 @@ class Suggester:
 
     def expire(self, age_now: float | None = None) -> int:
         now = self.now()
+        aged = now if age_now is None else age_now
         n = self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE status IN ('new','held') AND expires_at<?",
-                              (now, now if age_now is None else age_now)).rowcount
+                              (now, aged)).rowcount
+        # a posting without a date was "posted today" in earlier versions, so its row holds a last day that is too late
+        for kind, days in OPEN_DAYS.items():
+            n += self.conn.execute(
+                """UPDATE suggestions SET status='expired', updated_at=? WHERE kind=? AND status IN ('new','held')
+                   AND EXISTS (SELECT 1 FROM items i JOIN json_each(suggestions.item_ids) k ON i.id=k.value WHERE i.published_at IS NULL)
+                   AND NOT EXISTS (SELECT 1 FROM items i JOIN json_each(suggestions.item_ids) k ON i.id=k.value
+                                   WHERE COALESCE(i.published_at, i.first_seen_at)>=?)""", (now, kind, aged - days * DAY)).rowcount
         # a company whose every named job has left its board is not hiring for them any more; a new job brings it back
         gone = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE gone_at IS NOT NULL")}
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):

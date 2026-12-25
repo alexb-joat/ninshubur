@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -126,7 +127,25 @@ class Profile:
         return {str(t.get("id") or t.get("repo") or t.get("provider") or "").lower() for t in self.tools_in_use}
 
 
-_TERM_RE = re.compile(r"^[\w .+#/&'-]{1,60}$")
+def _marks() -> str:
+    """The combining marks (vowel signs, tone marks, accents) as the inside of a regular expression's ``[...]``: ``\\w`` leaves
+    them out. The marks nobody can see (joiners, variation selectors) are not in it."""
+    unseen = {0x34F, 0x17B4, 0x17B5, *range(0x180B, 0x1810), *range(0xFE00, 0xFE10)}
+    spans: list[list[int]] = []
+    for c in range(0x300, 0x20000):
+        if unicodedata.category(chr(c)) in ("Mn", "Mc") and c not in unseen:
+            if spans and spans[-1][1] == c - 1:
+                spans[-1][1] = c
+            else:
+                spans.append([c, c])
+    return "".join(f"{chr(a)}-{chr(b)}" for a, b in spans)
+
+
+MARKS = _marks()
+# Terms get into regular expressions, tables and messages, so signs and characters nobody can see stay out.
+# One of these is part of the spelling: the joiner inside a Persian, Hindi or Sinhala word, never at its edge or beside Latin.
+_JOINER = "(?<=[\u0600-\u0dff])[\u200c\u200d](?=[\u0600-\u0dff])"
+_TERM_RE = re.compile(rf"^(?![{MARKS}])(?:[\w{MARKS} .+#/&'\u05f3\u05f4\u30fb-]|{_JOINER}){{1,60}}$")
 
 
 def profiles_path(home: Path | None = None) -> Path | None:
@@ -183,7 +202,8 @@ def _terms(v: Any, what: str, name: str) -> list[str]:
     for t in v:
         t = str(t).strip()
         if not _TERM_RE.match(t):
-            raise ProfileError(f"profile {name}: bad {what} entry {t!r}")
+            raise ProfileError(f"profile {name}: bad {what} entry {t!r}: allowed are letters and digits of any script, "
+                               "spaces and _ . + # / & ' -, 1 to 60 characters")
         out.append(t)
     return out
 

@@ -160,8 +160,9 @@ One profile per client, in `~/.ninshubur/profiles.yaml`. Copy the `client-templa
 | Field | Feeds | Notes |
 |---|---|---|
 | `geos.cities`, `geos.countries` | trips, local CFPs | cities first; countries are the fallback |
-| `titles` | hiring matches | the roles the client sells to |
-| `keywords`, `pains` | relevance of public posts | whole-word matches; keep them specific |
+| `titles` | hiring matches, speakers | the roles the client sells to; found anywhere in a job title, also in a longer word ("Pflege" in "Pflegefachkraft"), but not where a vowel sign or accent follows it, so a Hindi title doesn't find its plural. An abbreviation of up to three letters (`CTO`, `cto`) has to be a word of its own; write a short word with one capital (`Dev`) to find "Developer" too |
+| `keywords`, `pains` | relevance of public posts | whole-word matches; keep them specific. In a language without spaces between words (Thai, Chinese, Japanese) a short word is also found inside a longer one |
+| `negative_keywords` | what to leave out | whole-word matches; in a language without spaces between words too, a negative keyword has to stand alone, so it doesn't drop more than you meant |
 | `topics` | conference categories | confs.tech topics: general, javascript, devops, data, python ... |
 | `target_companies` | hiring signals | `name` matches "Who is hiring?" posts; a `greenhouse`, `ashby` or `lever` slug lets you admit their job board |
 | `tools_in_use` | outage alerts | providers the client depends on |
@@ -357,7 +358,8 @@ and `company_aliases` (the decisions above) for anyone reading the database dire
 
 Hiring suggestions follow the same keys: one per company and profile, covering every posting of
 the last 30 days (`<Name> is hiring: <n> roles (<most relevant title>)`, the five newest postings as
-evidence, the total in the reasons). A new posting updates that suggestion instead of adding one.
+evidence, the total in the reasons). A posting without a date counts from the day Ninshubur first saw it, and the
+suggestion then says "first seen", not "posted". A new posting updates that suggestion instead of adding one.
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
 when you decided; then a new suggestion starts.
 

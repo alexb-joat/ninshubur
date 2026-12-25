@@ -14,7 +14,7 @@ from ninshubur.analyze import timing
 from ninshubur.analyze.suggest import Suggester, fingerprint
 from ninshubur.db import one, rows
 from ninshubur.feedback import Feedback, FeedbackError
-from ninshubur.profiles import load_profiles
+from ninshubur.profiles import Profile, load_profiles
 from ninshubur.sinks.ics import IcsSink
 from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, hn_router, load_sample, write_config, write_profiles
 
@@ -553,7 +553,7 @@ def add_conference(conn, uid="meetup", days=-10.0):
     return item_id
 
 
-def add_request(conn, uid="ask"):  # no date of its own, so it qualifies every week
+def add_request(conn, uid="ask"):  # no date of its own, so it qualifies for 7 days from the day it was first seen
     return add_event(conn, uid, "Looking for outbound help", dates={}, kind="service_request")
 
 
@@ -592,7 +592,8 @@ def test_one_event_gives_one_suggestion_for_all_its_weeks(home, kind, decision):
     build_for_weeks(env, sug, 5)
     after, = of_kind(env.conn, kind)
     assert after["id"] == first["id"] and after["fingerprint"] == first["fingerprint"]
-    assert after["status"] == {"accept": "accepted", "dismiss": "dismissed", None: first["status"]}[decision]
+    left = "expired" if kind == "service_request_lead" else first["status"]  # five weeks are too old for a request
+    assert after["status"] == {"accept": "accepted", "dismiss": "dismissed", None: left}[decision]
 
 
 @pytest.mark.parametrize("kind", ONE_TIME)
@@ -693,7 +694,7 @@ def test_stored_weekly_copies_of_an_undecided_event_leave_one(home, kind):
     ONE_TIME[kind](env.conn)
     sug.build_all()
     weekly_copies(env.conn, "new", "held", "new", kind=kind)
-    build_for_weeks(env, sug, 2)
+    build_for_weeks(env, sug, 1 if kind == "service_request_lead" else 2)  # a request is too old after 7 days
     got = [r["status"] for r in of_kind(env.conn, kind)]
     assert got[:3] == ["expired"] * 3 and got[3] in ("new", "held") and len(got) == 4
 
@@ -1036,3 +1037,204 @@ def test_two_first_builds_at_once_store_each_suggestion_once(home, monkeypatch):
     built, = [s for s in sug.build_all() if s.kind == "cfp_submit"]
     row, = of_kind(env.conn, "cfp_submit")
     assert not todo and row["status"] == "new" and built.id == row["id"]
+
+
+def undated_job(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    item = add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=None, first_seen=NOW - 5 * DAY)
+    return env, sug, item
+
+
+def test_a_job_without_a_date_counts_from_the_day_it_was_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug, _ = undated_job(home)
+    seen = _d(NOW - 5 * DAY)
+    for _ in range(3):  # the same day on every later build
+        s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+        assert f"first seen {seen} in unknown location" in s.reasons and "posted" not in " ".join(s.reasons)
+        assert s.evidence[0]["values"]["first_seen"] == seen and "posted" not in s.evidence[0]["values"]
+        assert s.deadline == s.expires_at == NOW + 25 * DAY
+        env.clock.advance(8 * DAY)
+    env.clock.advance(2 * DAY)  # 31 days after it was first seen
+    assert [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"] == [] and live_hiring(env.conn) == []
+
+
+def test_the_newest_of_several_jobs_says_whether_its_day_is_posted_or_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    from tests.test_companies import add_item
+    env, sug, _ = undated_job(home)
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - 9 * DAY)
+    s, = sug.build_hiring_signal_outreach(sug.profiles["agency-eu"])
+    assert f"newest first seen {_d(NOW - 5 * DAY)}" in s.reasons[1]
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", at=NOW - DAY)
+    s, = sug.build_hiring_signal_outreach(sug.profiles["agency-eu"])
+    assert f"newest posted {_d(NOW - DAY)}" in s.reasons[1]
+
+
+@pytest.mark.parametrize("decision", ["accept", "dismiss"])
+def test_a_decided_job_without_a_date_keeps_its_decision_and_its_due_date(home, decision):
+    """As an earlier version left it: decided with a due date counted from the day of that build."""
+    env, sug, _ = undated_job(home)
+    s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+    due = NOW + 30 * DAY
+    env.conn.execute("UPDATE suggestions SET deadline=?, expires_at=?, reasons=? WHERE id=?", (due, due, '["posted today"]', s.id))
+    getattr(Feedback(env.conn, [], now=env.clock.now), decision)(s.id)
+    for days in (1, 20, 20):  # the last one is past the 30 days
+        env.clock.advance(days * DAY)
+        sug.build_all()
+        row, = rows(env.conn, "SELECT * FROM suggestions WHERE kind='hiring_signal_outreach'")
+        assert row["status"] == {"accept": "accepted", "dismiss": "dismissed"}[decision]
+        assert row["deadline"] == due and row["reasons"] == '["posted today"]'
+
+
+def test_an_open_row_of_an_earlier_version_ends_when_its_undated_job_is_too_old(home):
+    env, sug, item = undated_job(home)
+    s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+    env.conn.execute("UPDATE items SET first_seen_at=? WHERE id=?", (NOW - 60 * DAY, item))
+    env.conn.execute("UPDATE suggestions SET expires_at=? WHERE id=?", (NOW + 30 * DAY, s.id))
+    sug.build_all()
+    assert sug.get(s.id)["status"] == "expired"
+
+
+def test_a_clock_that_jumped_ahead_ends_no_open_row_of_an_undated_job(home):
+    env, sug, item = undated_job(home)
+    s, = [s for s in sug.build_all() if s.kind == "hiring_signal_outreach"]
+    env.clock.advance(60 * DAY)
+    sug.build_all(age_now=NOW)
+    assert sug.get(s.id)["status"] == "new"
+    sug.build_all(age_now=NOW + 60 * DAY)
+    assert sug.get(s.id)["status"] == "expired"
+
+
+def test_a_request_without_a_date_counts_from_the_day_it_was_first_seen(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug = company_env(home, ONE)
+    add_request(env.conn)
+    for _ in range(2):
+        s, = [s for s in sug.build_all() if s.kind == "service_request_lead"]
+        assert s.reasons[1].startswith(f"first seen {_d(NOW)} by") and s.deadline == NOW + 7 * DAY
+        assert s.evidence[0]["values"]["first_seen"] == _d(NOW) and "created_at" not in s.evidence[0]["values"]
+        env.clock.advance(3 * DAY)
+    env.clock.advance(2 * DAY)
+    assert [s for s in sug.build_all() if s.kind == "service_request_lead"] == []
+
+
+def test_an_outage_without_a_start_does_not_start_again_every_day(home):
+    from ninshubur.analyze.suggest import _d
+    env, sug = company_env(home, ONE)
+    add_outage(env.conn)
+    env.conn.execute("DELETE FROM item_dates")
+    env.clock.advance(2 * DAY)
+    s, = [s for s in sug.build_all() if s.kind == "tool_outage"]
+    assert s.reasons[0].endswith(f"first seen {_d(NOW)}") and s.evidence[0]["values"]["first_seen"] == _d(NOW)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("CTO", "Director of Nursing"), ("CRO", "Microservices Engineer"), ("COO", "Line Cook"), ("ИТ", "Кредитный аналитик"),
+    ("Leiter", "Leiterplattenbestücker"),
+    ("Intern", "International Tax Lawyer"), ("Cook", "Cookie Developer"), ("Nurse", "Nursery Teacher"), ("Porter", "News Reporter"),
+    ("Rector", "Art Director"), ("VP", "MVP Tester"), ("cto", "Doctor"), ("IT Manager", "Credit Manager"),
+    ("Head of PR", "Head of Product"), ("Editor", "Creditor Clerk"), ("ที", "ที่ปรึกษา"),  # half a syllable of "adviser"
+])
+def test_a_job_title_is_not_found_inside_another_word(title, job):
+    assert not rel.title_in(title, job)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("VP Sales", "VP Sales, EMEA"), ("vp sales", "VP SALES"), ("CTO", "CTO/Co-Founder"), ("CTO", "Fractional CTOs"), ("SDR", "Senior-SDR (m/w/d)"),
+    ("Founder", "Co-Founder"), ("Founder", "Cofounder"), ("Account Executive", "Account Executives, DACH"), ("Coach", "Coaches"),
+    ("Software Engineer", "Head of Software Engineering"), ("Sales", "Presales Consultant"),
+    ("C++", "Senior C++ Developer"), ("C++", "C++20 Engineer"), (".NET", "Senior .NET Developer"), (".NET", "ASP.NET Developer"), ("C#", "C#/.NET"),
+    ("Leiter", "Vertriebsleiter Nord"), ("Leiter", "Filialleiterin"), ("Manager", "Vertriebsmanager:in"), ("Arzt", "Zahnarzt"),
+    ("VP Sales", "SVP Sales"), ("VP Sales", "EVP Sales, EMEA"), ("VP", "SVP, Finance"), ("QA Engineer", "SQA Engineer"), ("SDE", "SDE2"),
+    ("Sales Rep", "Sales Representative"), ("Dev", "Developer"), ("Ops", "DevOps Engineer"), ("Admin", "Administrator"), ("Intern", "Internship"),
+    ("Pflege", "Pflegefachkraft (m/w/d)"), ("Export", "Exportleiter"), ("Zorg", "Zorgmedewerker"), ("Myynti", "Myyntijohtaja"), ("Kock", "Kockar"),
+    ("Lekarz", "Lekarzy POZ"), ("Tester", "Testerów"), ("Orvos", "Orvosok"), ("Læge", "Lægesekretær"), ("Врач", "Врачи"), ("Aşçı", "Aşçıbaşı"),
+    ("Vertrieb", "Vertriebsleiter"), ("Marketing", "Marketingleitung"),
+    ("Entwickler", "Softwareentwicklerinnen"), ("Director", "Directora de Ventas"), ("Müdür", "SATIŞ MÜDÜRÜ"),
+    ("Менеджер", "Ищем менеджера по продажам"), ("Врач", "Главврач"), ("Инженер", "Инженеры"),
+    ("営業", "法人営業部長"), ("マネージャー", "セールスマネージャー"), ("CTO", "CTO候補"), ("销售经理", "高级销售经理（上海）"),
+    ("ผู้จัดการ", "รับสมัครผู้จัดการฝ่ายขาย"),
+    ("개발자", "백엔드개발자"), ("영업", "영업팀장"), ("مدير", "المدير التنفيذي"), ("מנהל", "המנהל"),
+    ("Café Manager", "Cafe\u0301 Manager"),
+])
+def test_a_job_title_is_found_as_a_word_a_plural_or_part_of_a_compound(title, job):
+    assert rel.title_in(title, job)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("Lager", "Mitarbeiter Frischlager (m/w/d)"), ("Lager", "Staplerfahrer Fleischlager"), ("Lager", "Tischlager"), ("Agent", "Softwareagent"),
+    ("Agent", "Careagent"), ("Porter", "Theatreporter"), ("Leiter", "Leiterplattenproduktionsleiter"), ("Intern", "Internationalintern"),
+    ("Nurse", "Nursery Nurse"), ("Actor", "Contractor / Actor"),
+])
+def test_a_word_named_as_another_one_hides_no_compound_of_the_title(title, job):
+    assert rel.title_in(title, job)
+
+
+@pytest.mark.parametrize("title, job", [
+    ("Lager", "Schlagersänger"), ("Agent", "Reagents Technician"), ("Leiter", "Flugbegleiterin"), ("Leiter", "Leiterplattenbestücker"),
+    ("Actor", "Subcontractors"), ("Actor", "Factory Hand"), ("Actor", "Refactoring Specialist"), ("Actor", "Tractor Mechanic"), ("Rector", "Subdirector"),
+    ("Cook", "Cookies"), ("Nurse", "Nurseries Lead"), ("Intern", "Internationale Spedition"), ("Porter", "Reporters"), ("Tester", "Protester"),
+    ("Writer", "Underwriters"), ("Editor", "Creditors Clerk"), ("Head", "Overhead Crane"), ("Driver", "Screwdrivers"),
+])
+def test_a_word_named_as_another_one_is_not_the_title(title, job):
+    assert not rel.title_in(title, job)
+
+
+def test_short_titles_pick_the_right_jobs_and_speakers(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"client-a": {"titles": ["CRO", "CTO", "COO", "VP Sales"], "topics": ["python"]}})
+    for title, firm in (("Microservices Engineer", "Aye"), ("Director of Nursing", "Bee"), ("Line Cook", "Cee"), ("VP Sales, EMEA", "Dee"),
+                        ("CTO (m/w/d)", "Eff")):
+        add_item(env.conn, "hn", firm, title=title)
+    add_conference(env.conn)
+    page, = rows(env.conn, "SELECT id FROM items WHERE kind='prospect_page'")
+    for n, title in enumerate(("Director of Nursing", "CTO")):
+        pid = env.conn.execute("INSERT INTO entities(type, key, name, title, source, legal_basis, fetched_at) VALUES ('person', ?, ?, ?, 'made-up', 'x', ?)",
+                               (f"person:{n}", f"Speaker {n}", title, NOW)).lastrowid
+        env.conn.execute("INSERT INTO item_entities(item_id, entity_id, role) VALUES (?,?,'speaker')", (page["id"], pid))
+    built = sug.build_all()
+    assert sorted(s.title for s in built if s.kind == "hiring_signal_outreach") == ["Dee is hiring: VP Sales, EMEA", "Eff is hiring: CTO (m/w/d)"]
+    conf, = [s for s in built if s.kind == "conference_prospecting"]
+    assert "1 speakers with target titles" in conf.reasons[1]
+
+
+@pytest.mark.parametrize("word, text", [
+    ("हिन्दी", "यह हिन्दी में लिखा है।"), ("काम", "मुझे काम, अभी चाहिए"), ("फ़ोन", "नया फ\u093cोन"), ("น้ำ", "ราคาน้ำมันวันนี้"), ("น้ำ", "น้ำ"),
+    ("ที่ปรึกษา", "หาที่ปรึกษาด้านการขาย"), ("営業", "法人営業部長を募集"), ("python", "Python開発"), ("café", "le cafe\u0301 noir"), ("ការងារ", "ស្វែងរកការងារថ្មី"),
+    ("مدير", "مديرٌ جديد"), ("برنامه\u200cنویس", "استخدام برنامه\u200cنویس ارشد"), ("מנכ״ל", "דרוש מנכ״ל לחברה"),
+])
+def test_a_keyword_of_any_script_is_found_in_a_text(word, text):
+    p = Profile("a", keywords=[word])
+    assert rel.lexical(text, p)[1] == (word,)
+
+
+def test_a_negative_keyword_has_to_stand_alone_in_every_script():
+    """Found inside a sentence it would drop jobs that a profile kept until now: 正社員 is a permanent position."""
+    p = Profile("a", negative_keywords=["社員", "น้ำ", "python", "हिन्दी"])
+    for text in ("営業マネージャー 正社員", "ราคาน้ำมัน", "Python開発"):
+        assert rel.lexical(text, p)[2] == ()
+    assert rel.lexical("社員 น้ำ Python हिन्दी", p)[2] == ("社員", "น้ำ", "python", "हिन्दी")
+
+
+@pytest.mark.parametrize("word, text", [
+    ("हिन्द", "हिन्दी"), ("काम", "कामयाब"), ("दी", "हिन्दी"), ("कम", "कमी"), ("น", "น้ำ"), ("ที", "ที่ปรึกษา"), ("ปร", "ไปรษณีย์ เปรม ปรา"),
+    ("cafe", "cafe\u0301"), ("art", "smart party"), (".net", "asp.net"),
+])
+def test_a_keyword_is_not_found_in_half_a_word(word, text):
+    assert rel.lexical(text, Profile("a", keywords=[word]))[1] == ()
+
+
+def test_an_open_suggestion_from_an_old_wrong_match_stays_until_its_last_day(home):
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"client-a": {"titles": ["Director"]}})
+    add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", title="Director of Nursing", at=NOW - DAY)
+    sug.build_all()
+    sug.profiles["client-a"].titles = ["CTO"]  # what main matched for this title
+    env.clock.advance(28 * DAY)
+    sug.build_all()
+    assert len(live_hiring(env.conn)) == 1
+    env.clock.advance(2 * DAY)
+    sug.build_all()
+    assert live_hiring(env.conn) == []

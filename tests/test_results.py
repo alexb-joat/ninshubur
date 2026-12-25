@@ -290,7 +290,7 @@ def test_results_decide_names_the_sources_it_feeds_and_refuses_what_the_cli_refu
 def test_results_decide_says_it_is_done_when_only_the_calendar_file_failed(page, fixture_db, monkeypatch, decision, done):
     from ninshubur.sinks import ics
 
-    def refuse(path, data):
+    def refuse(path, data, **_):
         raise PermissionError(13, "Permission denied", str(path))
 
     conn = connect(fixture_db)
