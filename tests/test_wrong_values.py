@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from ninshubur import settings
-from ninshubur.config import ConfigError, load_config
+from ninshubur.config import DEFAULTS, ConfigError, load_config
 from ninshubur.profiles import ProfileError, load_profiles
 from tests.conftest import write_config
 
@@ -47,3 +47,10 @@ def test_settings_written_through_a_link_keep_the_link(home):
     assert (home / "settings.yaml").is_symlink() and "70" in real.read_text(encoding="utf-8")
     settings.commit(home, {}, {"action": "undo"})
     assert (home / "settings.yaml").is_symlink() and "70" not in real.read_text(encoding="utf-8")
+
+
+def test_an_empty_amount_takes_the_default(home):
+    (home / "config.yaml").write_text("corroboration_value_usd:\nbudgets: {hourly_rate_usd: }\n", encoding="utf-8")
+    cfg = load_config(home)
+    assert cfg.get("corroboration_value_usd") == DEFAULTS["corroboration_value_usd"]
+    assert cfg.get("budgets", "hourly_rate_usd") == DEFAULTS["budgets"]["hourly_rate_usd"]
