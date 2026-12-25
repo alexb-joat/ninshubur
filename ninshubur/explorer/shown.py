@@ -17,12 +17,13 @@ one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from datetime import date
 from functools import lru_cache
 
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
+from .parts import Named, both_ends, cut
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
@@ -42,6 +43,7 @@ _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "t
                      "h1", "h2", "h3", "h4", "h5", "h6", "form", "main", "header"})
 _LINES = frozenset({"li", "p", "div", "span", "dd", "td"})   # where a "Label: value" line may stand
 _STOP = frozenset({"a", "an", "the", "of", "or", "and", "in", "for", "to", "on", "by", "is"})
+_ALONE = frozenset({"to", "in", "on"})   # the ones of these an order may name as a whole label
 _GENERAL = frozenset({"date", "number", "type", "time", "total", "name"})   # alone, such a label does not say which one it means
 _VAGUE = _GENERAL | {"application", "item", "asking", "current"}   # a label may leave these words of a field's name out, and no others
 _EXTRA = frozenset({"asking", "current", "date"})                           # "asking price" is the price, "closing date" the deadline
@@ -121,14 +123,32 @@ _SECTIONS = frozenset({"delivery", "shipping", "postage", "return", "review", "c
                        "you", "may", "might", "also", "like", "more", "other", "our", "your", "u", "us", "we", "team", "staff", "member", "people",
                        "volunteer", "shop", "privacy", "newsletter", "contact", "seller", "customer", "testimonial", "opening", "hour", "policy",
                        "option", "item", "product", "from", "this", "information", "detail", "about"})
+# Labels with what only a person has, or with a person behind them: two fields can't share one (``said_of_people``).
+_LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizenship", "education", "qualification", "pronoun", "hobby", "hobbie",
+                   "experience", "position", "beruf", "geboren", "ausbildung", "profesión", "nacido", "nacida", "métier", "né", "née", "zanimanje",
+                   "rođen", "rođena", "профессия", "родился", "родилась"})
+_PEOPLE = frozenset({"player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
+                     "patient", "client", "customer", "colleague", "doctor", "nurse", "driver", "pilot", "champion", "runner", "rider", "athlete", "judge",
+                     "chair", "chairman", "secretary", "treasurer", "president", "spieler", "spielerin", "mitglied", "lehrer", "lehrerin", "schüler",
+                     "trainerin", "wer", "jugador", "alumno", "profesor", "profesora", "miembro", "joueur", "élève", "professeur", "membre", "igrač",
+                     "učenik", "nastavnik", "član", "ko", "игрок", "ученик", "учитель", "член", "кто"})
+_LEADS_PEOPLE = frozenset({"name", "dj", "moderator", "facilitator", "team", "mentor", "panelist", "panellist", "narrator",
+                           "guide", "leader", "presenter", "maker", "referee", "conductor", "cast", "crew", "lead", "guest", "soloist", "band", "von", "mit",
+                           "par", "avec", "por", "con", "leitung", "leiter", "leiterin", "führung", "guía", "vodič", "ведущий", "гид", "мастер"})
+# A page's heading made of these words, or of the ones above, names a part of a site and no thing.
+_PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
+                    "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
+                    "preise", "tarif", "precio", "prezzi", "nou", "propo", "equipo", "équipe", "agb", "datenschutz", "aktuell", "aktuelle", "news",
+                    "get", "touch", "booking", "book", "where", "place", "map", "direction", "login", "account", "search", "result", "error"})
+_MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overview", "unsere", "unser", "alle", "übersicht", "nos", "tou", "toute", "liste",
+                   "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
 _LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
 _STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
-Named = Mapping[str, frozenset[tuple[str, ...]]]   # the labels an order names for its fields, each as its ``words``
-NONE: Named = {}
+NONE = Named()   # an order that names no labels
 
 _MONTHS = {m[:n]: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
                                            "november", "december"), 1) for n in (3, len(m))} | {"sept": 9}
@@ -183,6 +203,17 @@ def words(label: str) -> tuple[str, ...]:
     return tuple(out)
 
 
+def whole(label: str) -> tuple[str, ...]:
+    """``words``, or the one filler word for a place or a day a label consists of (``To``, ``In``): only an order can name such a label, and it is
+    matched whole. ``By`` is none of them: what stands there is mostly a person's name."""
+    alone = tuple(_WORD.findall(label.casefold()))
+    return words(label) or (alone if len(alone) == 1 and alone[0] in _ALONE else ())
+
+
+# These lists are compared with ``words``, so each is kept as it writes them.
+_LIFE, _PEOPLE = (frozenset(said for w in told for said in words(w)) for told in (_LIFE, _PEOPLE))
+
+
 def _reaches(labels: tuple[str, ...]) -> bool:
     return any(_REACH.fullmatch(w) for w in labels)
 
@@ -203,6 +234,13 @@ def for_a_person(field: str) -> bool:
     """Whether a field, or a property of structured data, holds a person by its name: ``recruiter``, ``author``, ``contactPoint``."""
     said = set(words(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", field).replace("_", " ")))
     return bool(said & (_PERSONAL - _WHERE | _PERSONAL_TOO | {"contact"}))
+
+
+def said_of_people(label: str) -> bool:
+    """Whether a label mostly has a person's name behind it (``Led by``, ``With``, ``Coach``). Two fields can't share it, as cutting its value
+    would leave the bare name."""
+    said = set(words(label))
+    return refused(label) or bool(said & (_PEOPLE | _LIFE | _LEADS_PEOPLE) or {"by", "with"} & set(_WORD.findall(label.casefold())))
 
 
 def _checks(number: str) -> bool:
@@ -260,10 +298,12 @@ def matches(field: str, label: str, named: Named = NONE) -> bool:
     field or a label that is about a person."""
     parts = field.casefold().split("_")
     f, said = words(field.replace("_", " ")), words(label)
-    if not f or not said or about_a_person(label) or about_a_person(field.replace("_", " ")):
+    if about_a_person(label) or about_a_person(field.replace("_", " ")):
         return False
-    if said in named.get(field, ()):
+    if whole(label) in named.get(field, ()):
         return True
+    if not f or not said:
+        return False
     if set(said) == set(f) or set(f) < set(said) and set(said) - set(f) <= _EXTRA:
         return True
     if not set(said) < set(f) or set(said) <= _GENERAL:
@@ -277,12 +317,25 @@ def matches(field: str, label: str, named: Named = NONE) -> bool:
 
 
 def _said_in_full(field: str, label: str, named: Named = NONE) -> bool:
-    return matches(field, label, named) and (words(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
+    return matches(field, label, named) and (whole(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
 
 
 def _as_a_place(field: str, named: Named) -> str:
     """A field's name with the labels named for it, so a value read under "Location" has the checks for a place in a field of any name."""
-    return " ".join((field, *(w for label in sorted(named.get(field, ())) for w in label)))
+    said = [w for label in sorted(named.get(field, ())) for w in label]
+    return " ".join((field, *said, *(["place"] if {"in", "to"} & set(said) else [])))
+
+
+def _own(field: str, label: str, value: str, named: Named) -> str:
+    """What a value under a label gives one field: all of it, its part of a value two fields share (``parts``), or nothing: when it gives both
+    ends of a way to one, and, of a shared one, when the whole tells how to reach a person or gives a street, or the label is said of people."""
+    part = named.parts.get((field, whole(label)))
+    if part is None:
+        return "" if both_ends(field, label, value) else value
+    place = _as_a_place(field, named) + (" place" if whole(label)[0] in ("at", "on") else "")
+    if not value or said_of_people(label) or reaches_a_person(value, place) or _gives_a_street(value, place):
+        return ""
+    return cut(value, field, *part)
 
 
 def _hides(n: Node) -> bool:
@@ -387,7 +440,7 @@ def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int], na
     for name in names:
         fits = [label for label in said if matches(name, label, named)]
         full = [label for label in fits if _said_in_full(name, label, named)]
-        found = set().union(*(said[label] for label in full or fits))
+        found = set().union(*(said[label] if len(said[label]) > 1 else {_own(name, label, v, named) for v in said[label]} - {""} for label in full or fits))
         if len(found) == 1:
             [out[name]] = found
     return out
@@ -477,9 +530,9 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
 def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], dated: list[str], named: Named) -> dict[str, str]:
     times: dict[str, int] = {}
     for label, _ in pairs:
-        key = " ".join(words(label))
+        key = " ".join(whole(label))
         times[key] = times.get(key, 0) + 1
-    rec = _taken([(label, v) for label, v in pairs if times[" ".join(words(label))] <= 2], names, budget, named)
+    rec = _taken([(label, v) for label, v in pairs if times[" ".join(whole(label))] <= 2], names, budget, named)
     if budget[0] <= 0:
         return {}
     rec = _clear(rec, named)
@@ -523,7 +576,7 @@ def _enough(rec: dict[str, str], names: list[str], dated: list[str]) -> bool:
 def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     """The columns that hold the things' names: ``Name``, ``Item`` or ``Title``, and one the order names (``heads``). With a named one, none
     when another column holds a part of a person's name, as beside "First name" a column "Family" is of people."""
-    said = [words(label) for label in labels]
+    said = [whole(label) for label in labels]
     if any(w in heads for w in said) and any(set(w) & _PERSONAL_TOO or "name" in w and set(w) & _NAME_PARTS for w in said):
         return []
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
@@ -558,7 +611,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
         if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
-            rec = {f: texts[i] for f, i in at.items() if texts[i] and not _gives_a_street(texts[i], _as_a_place(f, named))}
+            rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return out
 

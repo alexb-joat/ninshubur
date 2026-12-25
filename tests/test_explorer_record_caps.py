@@ -90,7 +90,7 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
 # -- the caps table is safe to load inside the sandbox ------------------------------------------------------------------
 REPO = Path(__file__).parents[1]
 SANDBOX_OWN = {"ninshubur.parse.htmltree", "ninshubur.explorer.caps", "ninshubur.explorer.shown", "ninshubur.explorer.days",
-               "ninshubur.explorer.values", "ninshubur.redact"}
+               "ninshubur.explorer.parts", "ninshubur.explorer.values", "ninshubur.money", "ninshubur.redact"}
 
 
 def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[str]:
@@ -109,7 +109,7 @@ def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[st
 
 
 def test_record_caps_extract_imports_only_the_stdlib_the_html_parser_the_caps_table_and_the_labels():
-    for name in ("explorer.extract", "explorer.shown", "explorer.days", "explorer.values", "redact"):  # all five run inside the sandbox
+    for name in ("explorer.extract", "explorer.shown", "explorer.days", "explorer.parts", "explorer.values", "money", "redact"):  # all seven run inside the sandbox
         source = (REPO / f"ninshubur/{name.replace('.', '/')}.py").read_text()
         assert foreign_imports(source, f"ninshubur.{name}".rpartition(".")[0]) == [], name
     assert foreign_imports("from .handoff import CAPS\n") == ["ninshubur.explorer.handoff"]  # what the check is for
@@ -123,5 +123,5 @@ def test_record_caps_a_fresh_interpreter_loads_nothing_else_of_ninshubur_for_ext
             "print(' '.join(sorted(m for m in sys.modules if m.startswith('ninshubur') or m in ('yaml', 'sqlite3'))))")
     out = subprocess.run([sys.executable, "-I", "-c", code, str(REPO)], capture_output=True, text=True, check=True, timeout=60).stdout
     assert out.split() == ["ninshubur", "ninshubur.explorer", "ninshubur.explorer.caps", "ninshubur.explorer.days",
-                           "ninshubur.explorer.extract", "ninshubur.explorer.shown", "ninshubur.explorer.values",
-                           "ninshubur.parse", "ninshubur.parse.htmltree", "ninshubur.redact"]
+                           "ninshubur.explorer.extract", "ninshubur.explorer.parts", "ninshubur.explorer.shown", "ninshubur.explorer.values",
+                           "ninshubur.money", "ninshubur.parse", "ninshubur.parse.htmltree", "ninshubur.redact"]

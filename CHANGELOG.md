@@ -34,7 +34,11 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A `bool` field reads a yes or a no at the start of a text, in twelve languages: `Yes`, `Nein, leider`, `Да`. `No charge` is no "no", and `Yes, but only on weekdays` leaves the field empty.
 
-- An order can say what you don't want: `leave_out: {status: [sold, reserved], name: [wanted]}`, or the "leave out" box of a field on the page. A row with such a word in that field leaves the table and the sheet; "unsold" and "not sold" stay, and so does a row whose field is empty. The preview, the table and the sheet's note say how many rows each word left out, and a button or `order results ID --left-out` shows them. The records stay stored, so taking a word away brings its rows back without a new crawl. An order without it is as before. [The guide, section 6l](docs/USAGE.md#6l-orders-rows-you-dont-want)
+- An order can say what you don't want: `leave_out: {status: [sold, reserved], name: [wanted]}`, or the "leave out" box of a field on the page. A row with such a word in that field leaves the table and the sheet; "unsold", "no longer sold" and "Sold: no" stay, and so does a row whose field is empty. The preview, the table and the sheet's note say how many rows each word left out, and a button or `order results ID --left-out` shows them. The records stay stored, so taking a word away brings its rows back without a new crawl. An order without it is as before. An older version refuses an order file that has `leave_out`, so take the key out before you go back to one. [The guide, section 6l](docs/USAGE.md#6l-orders-rows-you-dont-want)
+
+- One label or column can fill two fields: `Starts: North Hall, 09:40` gives the time and the hall, `£5, Great Barn` the fee and the room, `Alder - Brook` in a column `Path` where a way begins and ends. The order names the label for both fields and says under `how.structured.parts` which text takes the `time`, or what stands `before` and `after` the dash; an amount or a number beside a text needs no word there. A value with two times, two dashes or another doubt leaves both fields empty, and a name with a hyphen is never cut. `ninshubur order preview` says who gets what. [The guide, section 6h](docs/USAGE.md#6h-fields-for-an-order-from-one-page)
+
+- An order can name the small words `In`, `On` and `To` as a label; each fits only that word alone. `By` stays refused, as a person's name mostly stands there.
 
 - An order's reader sees more phone numbers and streets beside other words, and leaves them out: numbers with dots between pairs of digits, `555-0100199`, `tel.0777 123456`, a phone number beside an ISBN, `Hauptstraße 12a`, `Knez Mihailova 12/4`. A name after "ask", "call" or "sold by" empties its cell too. Book numbers under `eISBN` or `EANCode`, models such as "Street Glide" and sizes such as `1200 800 750 mm` are no longer mistaken for them.
 
@@ -62,6 +66,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A job that has left its board is known as closed: `ninshubur companies` counts closed jobs apart, and the items CSV has the day (`gone_at`). It is set when a complete reading of a Greenhouse, Ashby or Lever board comes without a job it listed before, and cleared when the job returns. An empty board, a damaged row or a flagged answer closes nothing. A Lever board of 100 jobs or more arrives in pages and is not marked, and the jobs of a board no longer in the config keep the state they had.
 - Each daemon heartbeat records how long its tick took and its slowest step (`took_s`, `slow`, `slow_s`), so a long gap between beats has a cause in `ninshubur uptime`.
 - `ninshubur explore yield [--days N]`: per day, the pages the explorer read, the records nobody had seen before, records per 100 pages, and the share of pages on sites that never gave a record. It opens the explorer's database read-only. Events that had already ended when found (a site's page about an earlier edition) have their own column, `over`, and are not in `new`.
+
+- A field called `from`, `to`, `origin` or `destination` stays empty when a label such as `Path` gives it two places (`Alder - Brook`); before, it got both as one. `From: London - Victoria` still fills it.
 
 ### Changed
 

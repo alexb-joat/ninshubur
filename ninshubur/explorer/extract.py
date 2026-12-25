@@ -44,7 +44,8 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
-from .shown import MAX_NAMED, VISITS, beside, for_a_person, is_a_town, refused, speaks_of, words
+from .parts import Named, role, shared
+from .shown import MAX_NAMED, VISITS, beside, for_a_person, is_a_town, refused, speaks_of, whole
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, groups_with, ungrouped
 
@@ -364,6 +365,8 @@ def sent_size(how: dict, fields: dict[str, dict]) -> int:
 def _with_names(how: dict, fields: dict[str, dict]) -> dict:
     s = how["structured"]
     said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
+    two = shared({n: {whole(x) for x in labels} for n, labels in s.get("labels", {}).items()})
+    said["parts"] = {n: role(fields.get(n, {}).get("type", ""), s.get("parts", {}).get(n)) for names in two.values() for n in names}
     return {**how, "structured": {**s, **_money(s, fields), **{k: v for k, v in said.items() if v}}}
 
 
@@ -1035,12 +1038,13 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
                 r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
 
 
-def _named(how) -> dict[str, frozenset[tuple[str, ...]]]:
+def _named(how) -> Named:
     """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
     here too."""
-    told = how["structured"].get("labels")
-    return {n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := words(x)) and not refused(x))
-            for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {}
+    told, roles = how["structured"].get("labels"), how["structured"].get("parts")
+    return Named({n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := whole(x)) and not refused(x))
+                  for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {},
+                 roles if isinstance(roles, dict) else None)
 
 
 def _with_room(rec: dict, more: dict[str, str]) -> dict[str, str]:

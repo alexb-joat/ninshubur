@@ -889,9 +889,31 @@ how:
 A named label is matched whole, whatever its small and capital letters, marks and plural `s`: `Money` doesn't fit `Money back`. It counts like
 the field's own name, so two different values still give an empty cell. For the field that holds the thing's name it means the table column with
 the names. A field takes up to 5 labels of at most 40 characters. The order is refused, with the reason, when a label is for a person or a way to
-reach one (`Seller`, `Phone`, `Contact`, `First name`), when one label is named for two fields, when the whole block is too large for the page
-reader, or with `how.recipes: on`. The order's page keeps the labels but has no box for them: change them in the file or with
-`ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
+reach one (`Seller`, `Phone`, `Contact`, `First name`), when one label is named for two fields and it isn't said which gets what (below), when
+the whole block is too large for the page reader, or with `how.recipes: on`. `In`, `On` or `To` can be named too and
+fits only that word alone; `By` can't, as a person's name mostly stands there. The order's page keeps the
+labels but has no box for them: change them in the file or with `ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
+
+**One label for two fields.** Some pages write two things in one place: `Starts: North Hall, 09:40`, or `Alder - Brook` in a column `Path`. Name
+the label for both fields, and under `parts` which text takes what:
+
+```yaml
+    labels: {doors: [Starts], hall: [Starts], from: [Path], to: [Path], fee: [Entry], room: [Entry]}
+    parts: {doors: time, from: before, to: after}
+```
+
+- `time`: this field gets the one time of day (`09:40`), the other the rest (`North Hall`).
+- `before` and `after`: the texts on the two sides of the one dash with spaces around it, or of an arrow. `Alder-Brook` has none and is not cut.
+- An `int`, `float` or `money` field beside a text needs no word in `parts`: `£5, Great Barn` gives the fee and the room. The amount or number must be
+  a piece of its own, behind a comma, a spaced dash or in brackets.
+
+When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, `until 22:00`, `Last entry 16:00`, or no time at all. So
+do they when a side of the dash is a day, a state or a level (`Sold - Alder`) or could be a person's name. When the rest tells another kind of thing
+or has words no place has (`Friday, 09:40, North Hall`), only the time is kept. A label that mostly has a person behind it (`Led by`, `With`, `Coach`)
+can't be shared. `ninshubur order preview` says who gets what (`Starts: doors
+takes the time, hall the rest`). To change it, give the labels and the parts in one `ninshubur order edit ID 'how.structured.labels={...}'
+'how.structured.parts={...}'`. The field for the thing's name can't share a label. Without `parts`, `Alder - Brook` under `Path` leaves a field called `from`, `to`, `origin` or `destination` empty,
+as it is two places; under `From` the page says that it is one.
 
 - On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
   first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
@@ -1094,24 +1116,34 @@ ninshubur order results used-vans --left-out                       # the rows th
 ```
 
 **What counts as the word.** The whole word or phrase, anywhere in that field; capitals, accents and punctuation make no difference.
-`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Other forms of a word are other words, so write
-`reserve` and `reserved` if you mean both. A few cases to know:
+`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Write each form of a word you mean, because another form is another word: `sold, sells`; `venduto, venduti`.
+A few cases to know:
 
-- A word straight after a "not" stays: "not sold", "not yet sold", "nicht verkauft". Ninshubur knows a fixed list of such words in several
-  languages; a "not" further away or in another language is not noticed.
+- A row stays when its field says no to the word: "not sold", "no longer reserved", "nicht mehr reserviert", "keine Reservierung", "sans caution",
+  "ya no está reservado", "not sold or reserved" (for both words), "Sold: no". Ninshubur knows a fixed list of such words in several languages; a "not" further away or in another
+  language is not noticed. "No. 5 sold" and "no reserve, sold" do go. Where it could be read both ways the row stays.
 - Everything else with the word goes, also "sold separately" and a name that holds it ("Wanted: a van", but "The Most Wanted Van" too).
   So prefer a field that says one thing, such as `status`, and look at the rows left out once.
 - In Chinese, Japanese, Thai and other scripts written without spaces, the word counts wherever its letters stand together.
 - An empty field never leaves a row out, and a word looks only at its own field.
-- Words are taken literally: `*` or `.` is not a pattern.
+- Words are taken literally: `*` or `.` is not a pattern. A `+` or `#` straight after a letter belongs to the word, so `C++` is not `C`. Because
+  accents make no difference, Vietnamese `bán` finds `bàn` too.
 
 **Nothing is lost.** The records stay stored. The preview, the table and `order sheet` say how many rows were left out and by
 which word, and both pages with the table have a button that shows those rows (at most 200; the command shows them all). Take a word away and its
 rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed.
 
+The Orders list, the order's page and `order list` say it too, for example "20 stored rows: 12 in the table, 8 left out by the order's words".
+That is every row stored for the order, less those a detector flagged. The number of records beside it is another count: the records of the
+last 14 days (6k), and on the order's page those since it was last started. So an older order can show "0 records" beside 20 stored rows, and
+nothing is lost.
+
+"How many rows have a value" (6i) counts the left-out rows too, so a "read from" path is not called wrong because the rows it filled are not wanted. A sheet you drew before you set
+the words may hold rows that have left the table; `order score` says so.
+
 **Limits.** Only fields of the order can be named, because nothing else on a page is stored: to leave out by status, give the order a `status`
-field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so the word must stand in one of them. A field takes 20 words of at most
-60 characters, each with two letters or digits or more and no comma. Anything else is refused with the reason.
+field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so a word that stands in none of them is refused. A field takes 20 words of at most
+60 characters, each with two letters or digits or more (or one letter with its sign, like `C#`) and no comma. Anything else is refused with the reason.
 
 ## 7. Tuning before real work starts
 

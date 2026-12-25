@@ -777,7 +777,7 @@ def cmd_order_results(args, app) -> int:
         print("\n".join([*order_lines(table)[:-1], line]))
     else:
         from . import orderfill
-        print("\n".join([*order_lines(table), *orderfill.lines(orderfill.fill(app.home, order, table["rows"]))]))
+        print("\n".join([*order_lines(table), *orderfill.lines(orderfill.fill_of(app.home, order, table))]))
     return 0
 
 
