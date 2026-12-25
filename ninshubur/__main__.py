@@ -27,7 +27,7 @@ from .boardcmd import add_command as add_boards_command
 from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
-from .config import ConfigError, SourceConfig, load_config
+from .config import ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
@@ -43,7 +43,7 @@ from .labelsheet import meta_path as label_meta_path
 from .labelsheet import read_sheet as read_label_sheet
 from .labelsheet import write as write_label_sheet
 from .live import HUB
-from .llm import LLMClient, LLMError
+from .llm import LLMClient, LLMError, reply_limit, slot_from_config
 from .logs import write_private
 from .look import add_command as add_look_command
 from .ordercli import add_commands as add_order_commands
@@ -280,6 +280,16 @@ def cmd_resume(args, app) -> int:
     return 0
 
 
+def _paid_models(cfg) -> list[tuple[str, str | None]]:
+    """The slot and name of every model an enabled remote slot can be asked for."""
+    out: list[tuple[str, str | None]] = []
+    if cfg.get("llm", "router", "enabled"):
+        out += [("router", str(m)) for m in cfg.get("llm", "router", "models", default={}) or {}]
+    if cfg.get("llm", "cloud", "enabled"):
+        out.append(("cloud", None))
+    return out
+
+
 def cmd_check(args, app: App) -> int:
     print(f"ninshubur {__version__}")
     print(f"home      {app.home}")
@@ -313,6 +323,12 @@ def cmd_check(args, app: App) -> int:
     if app.suggester.aliases_error:
         print(f"  aliases: {app.suggester.aliases_error}")
         bad += 1
+    for slot, model in _paid_models(app.cfg):  # the same functions `qualify` asks, so the two can't disagree
+        try:
+            reply_limit(slot_from_config(app.cfg, slot, model), 1)
+        except LLMError as e:
+            print(f"  model {model or '(none)'} on slot {slot}: {e.message}")
+            bad += 1
     print("llm       local endpoint configured; Tier B/C off in this phase")
     print("ok" if bad == 0 else f"{bad} problem(s)")
     return 0 if bad == 0 else 1
@@ -503,6 +519,13 @@ def _minutes_spent(text: str) -> int:
         n = -1
     if not 0 <= n <= 10080:
         raise argparse.ArgumentTypeError(f"{text!r} is not a whole number of minutes from 0 to 10080 (a week)")
+    return n
+
+
+def _usd_cap(text: str) -> float:
+    n = amount(text)
+    if n is None:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an amount: give US dollars as a number of 0 or more, such as 0.50")
     return n
 
 
@@ -816,8 +839,11 @@ def cmd_budget(args, app: App) -> int:
     b = budgets(app.conn, app.cfg, app.now())
     print(f"bytes today      {b['bytes']['used']:,.0f} / {b['bytes']['cap']:,}")
     print(f"human minutes    {b['human_minutes']['used']:.0f} / {b['human_minutes']['cap']}")
-    print(f"llm usd          {b['llm_usd']['used']:.4f} / {b['llm_usd']['cap']}")
-    print(f"llm tokens       {b['llm_tokens']['used']:.0f} / {b['llm_tokens']['cap']}")
+    guess = {k: b[k]["estimated"] for k in ("llm_usd", "llm_tokens")}
+    print(f"llm usd          {b['llm_usd']['used']:.4f} / {b['llm_usd']['cap']}"
+          + (f" ({guess['llm_usd']:.4f} of it estimated)" if guess["llm_usd"] else ""))
+    print(f"llm tokens       {b['llm_tokens']['used']:.0f} / {b['llm_tokens']['cap']}"
+          + (f" ({guess['llm_tokens']:.0f} of it estimated)" if guess["llm_tokens"] else ""))
     print("per source (bytes today, parse ok/fail, taint events):")
     for r in per_source_stats(app.conn, app.now()):
         print(f"  {r['source']:<20} {r['bytes']:>12,.0f}  {r['parse_ok']}/{r['parse_fail']}  {r['taint_events']}")
@@ -1363,18 +1389,29 @@ def cmd_qualify(args, app: App) -> int:
     except LLMError as e:
         print(f"stopped: {e.message}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("interrupted: what was answered is kept, and the next run asks the rest", file=sys.stderr)
+        return 130
     if args.json:
-        print(json.dumps({"run_id": rep.run_id, "status": rep.status, "asked": rep.asked, "answered": rep.answered,
-                          "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd, "input_tokens": rep.input_tokens,
+        print(json.dumps({"run_id": rep.run_id, "status": rep.status, "detail": rep.detail, "asked": rep.asked, "answered": rep.answered,
+                          "failed": rep.failed, "unchanged": rep.unchanged, "usd": rep.usd,
+                          "usd_estimated": rep.usd_estimated, "input_tokens": rep.input_tokens,
                           "output_tokens": rep.output_tokens, "labels": dict(rep.labels), "errors": dict(rep.errors)}, indent=2))
     else:
         labels = ", ".join(f"{k} {v}" for k, v in sorted(rep.labels.items())) or "none"
         failed = f"; failed {rep.failed} ({', '.join(f'{k} {v}' for k, v in sorted(rep.errors.items()))})" if rep.failed else ""
+        guess = f" ({_money(rep.usd_estimated)} of it estimated: the real cost of some calls is not known)" if rep.usd_estimated else ""
         print(f"run {rep.run_id} {rep.status}: asked {rep.asked} of {len(plan.todo)}, answered {rep.answered} ({labels}){failed}; "
-              f"{rep.input_tokens} + {rep.output_tokens} tokens, {_money(rep.usd)}")
+              f"{rep.input_tokens} + {rep.output_tokens} tokens, {_money(rep.usd)}{guess}")
         print(f"stored in table qualifications; `ninshubur qualify --profile {profile.name} --show` lists the answers")
+    if rep.status == "failed":
+        causes = ", ".join(f"{k} {v}" for k, v in sorted(rep.errors.items()))
+        print(f"nothing was answered: {rep.failed} of {rep.asked} failed ({causes}); logs/llm.jsonl has a line per call, and the next run asks them again",
+              file=sys.stderr)
+        return 1
     if rep.status != "done":
-        print(f"the run stopped early ({rep.status.split(':', 1)[1]}); what was answered is kept, and the next run asks the rest",
+        why = f": {rep.detail}" if rep.detail else ""
+        print(f"the run stopped early ({rep.status.split(':', 1)[1]}){why}; what was answered is kept, and the next run asks the rest",
               file=sys.stderr)
         return 1
     return 0
@@ -1675,7 +1712,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="which llm: slot answers (default: local, the model on this machine)")
     ql.add_argument("--model", help="model name; on the router slot one of llm.router.models (default: the slot's model)")
     ql.add_argument("--dry-run", action="store_true", help="show what would be asked and the cost estimate; send nothing")
-    ql.add_argument("--max-usd", type=float, metavar="AMOUNT", help="stop before this much is spent; required for a remote slot")
+    ql.add_argument("--max-usd", type=_usd_cap, metavar="AMOUNT", help="stop before this much is spent; required for a remote slot")
     ql.add_argument("--limit", type=int, metavar="N",
                     help="ask at most N subjects: the closest in meaning to the profile first when relevance.embeddings.enabled, "
                          "else in key order")

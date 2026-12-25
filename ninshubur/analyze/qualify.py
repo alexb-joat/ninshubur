@@ -23,7 +23,8 @@ module or in its prompt knows what the subjects are. One call per subject:
 
 Money. ``plan()`` estimates a run without sending anything. A remote model runs only under ``max_usd``,
 and the run stops before a batch whose worst case (every answer needing its retry) could pass it. The
-estimate counts four characters per token, so it is a guide, not a meter; the ledger holds the real cost.
+estimate counts four bytes of text per token, so it is a guide, not a meter; the ledger holds the real cost, or the
+estimate, marked as one, where the real cost is not known (``llm.py``). No single try goes out past ``max_usd`` either.
 
 The only network call is ``LLMClient.chat`` to the slot's configured ``base_url``.
 """
@@ -37,12 +38,14 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from ..config import Config
+from .. import lockfile
+from ..config import Config, amount
 from ..db import j, rows, uj
 from ..detectors import load_json
-from ..llm import CHARS_PER_TOKEN, LLMClient, LLMError, Slot, estimate_usd, slot_from_config
+from ..llm import BYTES_PER_TOKEN, LLMClient, LLMError, Slot, Spend, estimate_usd, reply_limit, slot_from_config, text_bytes
 from ..profiles import Profile, Qualify
 from ..redact import redact
 from ..schemas import get_schema, project, sanitize_str
@@ -290,9 +293,10 @@ class Answer:
 _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, linear on long blank runs
 
 
-def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> Answer | str:
+def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str) -> Answer | str:
     """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
-    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name."""
+    too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name. ``hide`` takes the API key out
+    of the reason, the only free text that is kept."""
     body = _FENCE.sub("", (text or "").strip()).strip()
     start, end = body.find("{"), body.rfind("}")
     if start < 0 or end <= start:
@@ -305,20 +309,22 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False) -> A
         return "not_json"
     if isinstance(data.get("label"), str):
         data["label"] = data["label"].strip().lower()
+    if isinstance(data.get("reason"), str):
+        data["reason"] = hide(data["reason"])  # before anything can cut it in the middle of a key
     p = project(data, get_schema(RANK_SCHEMA_ID if rank else SCHEMA_ID), now)
     if not p.rows:
         return "bad_shape"
     row = p.rows[0]
     cited: list[int] = []
     for v in row.get("evidence", []):
-        if not v.isdigit():
+        if not v.isdecimal():  # isdigit() also takes "²", which int() does not
             return "bad_citation"
         cited.append(int(v))
     reason, note = row.get("reason"), None
     if row.get("_severity"):
         reason, note = None, "reason_dropped:" + ",".join(row.get("_taint") or ())
     elif reason:
-        reason = redact(reason).text
+        reason = redact(hide(reason)).text  # again: cleaning can join a key that invisible characters had split
     return Answer(label=row["label"], cited=tuple(dict.fromkeys(cited)), reason=reason or None, note=note,
                   fit=row.get("fit") if rank else None)
 
@@ -349,6 +355,7 @@ class Plan:
     output_tokens: int = 0             # ceiling for todo, one call each
     usd: float = 0.0                   # estimate for todo, one call each
     per_subject_usd: dict[str, float] = field(default_factory=dict)
+    again: bool = False                # asked for with --again: subjects with a good answer are in todo too
 
     @property
     def worst_usd(self) -> float:
@@ -374,11 +381,12 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     unchanged = len(subjects) - len(todo)
     if limit is not None:
         todo = todo[:max(0, limit)]
-    p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged)
+    p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged,
+             again=again)
     for s in todo:
         msgs = build_messages(q, s)
-        p.input_tokens += sum(len(m["content"]) for m in msgs) // CHARS_PER_TOKEN
-        p.output_tokens += MAX_REPLY_TOKENS
+        p.input_tokens += text_bytes(msgs) // BYTES_PER_TOKEN
+        p.output_tokens += reply_limit(slot, MAX_REPLY_TOKENS)
         p.per_subject_usd[s.key] = estimate_usd(slot, msgs, MAX_REPLY_TOKENS)
     p.usd = sum(p.per_subject_usd.values())
     return p
@@ -388,12 +396,14 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
 @dataclass
 class RunReport:
     run_id: int
-    status: str = "running"
-    asked: int = 0
+    status: str = "running"  # then done, failed (every subject was asked and none answered) or stopped:<why>
+    detail: str = ""  # why it stopped, in words
+    asked: int = 0    # subjects a request went out for; one cut off by a stop is in neither answered nor failed
     answered: int = 0
     failed: int = 0
     unchanged: int = 0
     usd: float = 0.0
+    usd_estimated: float = 0.0  # the part of usd that is an estimate, because the server's own figures are missing
     input_tokens: int = 0
     output_tokens: int = 0
     labels: Counter = field(default_factory=Counter)
@@ -401,29 +411,36 @@ class RunReport:
     results: list[dict] = field(default_factory=list)
 
 
-async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float]) -> dict:
-    """Ask about one subject, with one retry. Returns the row to store. A fatal LLMError passes through."""
+async def _ask(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float],
+               spend: Spend | None = None) -> dict:
+    """Ask about one subject, with one retry. Returns the row to store. A fatal LLMError passes through; what was spent
+    until then is in ``spend``."""
+    spend = spend if spend is not None else Spend()
+    out = await _ask_twice(client, slot, q, s, run_id, now, spend)
+    out.update(input_tokens=spend.tokens_in, output_tokens=spend.tokens_out, usd=spend.usd, usd_estimated=spend.usd_estimated)
+    return out
+
+
+async def _ask_twice(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_id: int, now: Callable[[], float],
+                     spend: Spend) -> dict:
     msgs = build_messages(q, s)
     out: dict = {"subject": s, "status": "failed", "label": None, "fit": None, "cited": (), "reason": None, "error": None,
-                 "attempts": 0, "input_tokens": 0, "output_tokens": 0, "usd": 0.0, "latency_ms": 0}
+                 "attempts": 0, "latency_ms": 0}
     problem: str | None = None
     for attempt in (1, 2):
         send = msgs if attempt == 1 else msgs + [retry_message(problem or "", q, s)]
         try:
             reply = await client.chat(slot.name, send, model=slot.model, person_data=False, max_tokens=MAX_REPLY_TOKENS,
                                       response_format=response_format(q), session_id=f"{TASK}-{run_id}",
-                                      ref=f"{TASK}:{run_id}:{s.key}")
+                                      ref=f"{TASK}:{run_id}:{s.key}", spend=spend)
         except LLMError as e:
             if e.fatal:
                 raise
             out["error"] = e.code
             return out
         out["attempts"] = attempt
-        out["input_tokens"] += reply.input_tokens
-        out["output_tokens"] += reply.output_tokens
-        out["usd"] += reply.usd
         out["latency_ms"] += reply.latency_ms
-        parsed = parse_reply(reply.text, now(), rank=q.rank)
+        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t))
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
         if problem is None and isinstance(parsed, Answer):  # problem is None only for an Answer: a str reply is its own problem
             out.update(status="ok", label=parsed.label, fit=parsed.fit, cited=parsed.cited, reason=parsed.reason,
@@ -437,66 +454,130 @@ def _store(conn: sqlite3.Connection, run_id: int, p: Plan, r: dict, now: float) 
     s: Subject = r["subject"]
     conn.execute(
         """INSERT INTO qualifications(run_id, profile, subject_key, subject_name, model, prompt_hash, evidence_hash, status,
-               label, fit, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, latency_ms, created_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               label, fit, cited, item_ids, reason, error, attempts, input_tokens, output_tokens, usd, usd_estimated, latency_ms,
+               created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
         (run_id, p.profile, s.key, s.name, p.slot.model, p.prompt_hash, s.evidence_hash, r["status"], r["label"], r.get("fit"),
          j(list(r["cited"])), j(list(s.item_ids)), r["reason"], r["error"], r["attempts"], r["input_tokens"],
-         r["output_tokens"], r["usd"], r["latency_ms"], now))
+         r["output_tokens"], r["usd"], r["usd_estimated"], r["latency_ms"], now))
+
+
+def _server_fault(code: str | None) -> bool:
+    """True for a failure that is the server's or the network's, not the answer's."""
+    return code in ("timeout", "transport") or (code or "").startswith("http_5")
+
+
+class _Busy(Exception):
+    pass
+
+
+def run_lock(home: Path, p: Plan) -> Path:
+    """The lock file of a run: one per profile, model and question, so another model or question may run beside it."""
+    key = hashlib.sha256(j([p.profile, p.slot.model, p.prompt_hash]).encode("utf-8")).hexdigest()[:16]
+    return home / f"qualify-{key}.lock"
 
 
 async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: Plan, *, max_usd: float | None = None,
               now: Callable[[], float] = time.time, on_result: Callable[[dict], None] | None = None) -> RunReport:
-    """Ask every subject in ``p.todo``. Each answer is stored as it arrives, so a stopped run keeps its work."""
+    """Ask every subject in ``p.todo``. Each answer is stored as it arrives, so a stopped run keeps its work. A second run of
+    the same question on the same model is refused while one is going: both would pay for every subject."""
     q = profile.qualify
     if q is None:
         raise LLMError("no_qualify_block", f"profile {profile.name} has no qualify: block", fatal=True)
     if not p.slot.local and max_usd is None:
         raise LLMError("no_cap", "a remote model runs only under a cap: pass max_usd (the plan shows the estimate)", fatal=True)
+    if max_usd is not None and amount(max_usd) is None:
+        raise LLMError("bad_cap", f"max_usd must be a plain number of 0 or more, got {max_usd!r}", fatal=True)
+    for old in client.home.glob("qualify-*.lock"):  # left by killed runs of other questions, which nobody may ask again
+        if (st := lockfile.stale(old, time.time())) is not None:
+            lockfile.take_over(old, st)
+    try:
+        with lockfile.held(run_lock(client.home, p), _Busy, renew_s=60):
+            if not p.again:  # another run may have answered some of them between the plan and the lock
+                known = asked_before(conn, p.profile, p.slot.model, p.prompt_hash)
+                left = [s for s in p.todo if (s.key, s.evidence_hash) not in known]
+                p.unchanged += len(p.todo) - len(left)
+                p.todo = left
+            return await _run(conn, client, q, p, max_usd, now, on_result)
+    except _Busy:
+        raise LLMError("already_running", f"another qualify run is asking {p.slot.model} the same question for profile {p.profile}; "
+                       "wait for it, or stop it first", fatal=True) from None
+
+
+async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan, max_usd: float | None,
+               now: Callable[[], float], on_result: Callable[[dict], None] | None) -> RunReport:
     cur = conn.execute(
         "INSERT INTO llm_runs(task, profile, slot, model, prompt_hash, started_at, subjects, unchanged, max_usd) VALUES (?,?,?,?,?,?,?,?,?)",
         (TASK, p.profile, p.slot.name, p.slot.model, p.prompt_hash, now(), len(p.todo), p.unchanged, max_usd))
     rep = RunReport(run_id=int(cur.lastrowid), unchanged=p.unchanged)
-    status = "done"
+    status = "stopped:interrupted"  # what stands if nothing below gets to say otherwise: Ctrl-C ends the await, not the loop
     step = max(1, p.slot.concurrency)
+
+    def save() -> None:
+        """A killed run gets no other chance to write its sums. What is out now counts at its estimate, as in the ledger."""
+        conn.execute("UPDATE llm_runs SET answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?, usd_estimated=? WHERE id=?",
+                     (rep.answered, rep.failed, spend.tokens_in, spend.tokens_out, spend.usd + max(0.0, spend.held),
+                      spend.usd_estimated + max(0.0, spend.held), rep.run_id))
+
+    spend = Spend(cap=None if p.slot.local else max_usd, on_out=save)
+
+    async def ask(s: Subject) -> None:
+        """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
+        own = Spend(parent=spend)
+        try:
+            r = await _ask(client, p.slot, q, s, rep.run_id, now, own)
+        finally:
+            rep.asked += 1 if own.sent else 0
+        _store(conn, rep.run_id, p, r, now())
+        if r["status"] == "ok":
+            rep.answered += 1
+            rep.labels[r["label"]] += 1
+        else:
+            rep.failed += 1
+            rep.errors[r["error"] or "failed"] += 1
+        rep.results.append(r)
+        save()
+        if on_result:
+            on_result(r)
+
     try:
-        for i in range(0, len(p.todo), step):
+        i = 0
+        while i < len(p.todo):
             batch = p.todo[i:i + step]
             if max_usd is not None and not p.slot.local:
-                worst = 2 * sum(p.per_subject_usd.get(s.key, 0.0) for s in batch)
-                if rep.usd + worst > max_usd:
-                    status = "stopped:max_usd"
+                # Fewer side by side when the cap has no room for the worst case of all: most answers cost far less.
+                while batch and spend.usd + 2 * sum(p.per_subject_usd.get(s.key, 0.0) for s in batch) > max_usd:
+                    batch = batch[:-1]
+                if not batch:
+                    last = [r["error"] for r in rep.results[-step:]]
+                    dead = bool(last) and all(_server_fault(e) for e in last)  # then that is why the money is gone
+                    status = f"stopped:{last[-1] if dead else 'max_usd'}"
+                    rep.detail = (f"the last calls failed with {last[-1]}, and " if dead else "") + (
+                        f"there is no room for another company under the cap of ${max_usd:.4f}: ${spend.usd:.4f} is spent, and one may "
+                        f"cost up to ${2 * p.per_subject_usd.get(p.todo[i].key, 0.0):.4f}")
                     break
-            got = await asyncio.gather(*(_ask(client, p.slot, q, s, rep.run_id, now) for s in batch), return_exceptions=True)
-            stop: BaseException | None = None
-            for r in got:
-                if isinstance(r, BaseException):
-                    stop = stop or r
-                    continue
-                _store(conn, rep.run_id, p, r, now())
-                rep.asked += 1
-                rep.usd += r["usd"]
-                rep.input_tokens += r["input_tokens"]
-                rep.output_tokens += r["output_tokens"]
-                if r["status"] == "ok":
-                    rep.answered += 1
-                    rep.labels[r["label"]] += 1
-                else:
-                    rep.failed += 1
-                    rep.errors[r["error"] or "failed"] += 1
-                rep.results.append(r)
-                if on_result:
-                    on_result(r)
+            got = await asyncio.gather(*(ask(s) for s in batch), return_exceptions=True)
+            i += len(batch)
+            stops = [r for r in got if r is not None]
+            # A sibling that only met the cap says less than one that names what used it up.
+            stop = min(stops, key=lambda e: isinstance(e, LLMError) + (isinstance(e, LLMError) and e.code in ("max_usd", "budget_spent")),
+                       default=None)
             if stop is not None:
                 if not isinstance(stop, LLMError):
                     status = f"stopped:{type(stop).__name__}"
                     raise stop
-                status = f"stopped:{stop.code}"
+                status, rep.detail = f"stopped:{stop.code}", stop.message
                 break
+        else:
+            status = "failed" if rep.asked and not rep.answered else "done"
     finally:
         rep.status = status
-        conn.execute("""UPDATE llm_runs SET finished_at=?, status=?, answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?
-                        WHERE id=?""", (now(), status, rep.answered, rep.failed, rep.input_tokens, rep.output_tokens, rep.usd,
-                                        rep.run_id))
+        rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated
+        rep.input_tokens, rep.output_tokens = spend.tokens_in, spend.tokens_out
+        conn.execute("""UPDATE llm_runs SET finished_at=?, status=?, answered=?, failed=?, input_tokens=?, output_tokens=?, usd=?,
+                               usd_estimated=? WHERE id=?""",
+                     (now(), status, rep.answered, rep.failed, rep.input_tokens, rep.output_tokens, rep.usd, rep.usd_estimated,
+                      rep.run_id))
     return rep
 
 

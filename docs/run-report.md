@@ -45,7 +45,11 @@ The footer of the page says which tables were read and the command that rebuilds
 - **Sources.** Sources as of now, by adapter and health. *Enabled* counts sources that are switched on. The adapter
   `explorer` is the explorer's inbox source (a row that is never fetched).
 - **Model runs.** Rows of `llm_runs` started in the window, by model name: runs, answered, failed, input and output
-  tokens, and the USD each run recorded for itself, summed. The cost is *as recorded*; it is not an invoice. A model
+  tokens, and the USD each run recorded for itself, summed. The cost is *as recorded*; it is not an invoice. Beside it stand
+  its two parts, what is known and what is Ninshubur's own estimate for calls whose real cost is not known, and how many
+  runs have a cost that is not known: killed or still going, or with answers but no token counts. A sum with an estimate in
+  it reads `about`, because the estimate can be too high or too low. Where a run left no figure at all, or was stopped with
+  no estimate, the cell reads `at least` with only the known part, or `not known`, never $0. Versions that recorded no estimates also left out timeouts and rejected answers. A model
   name that is not a plain identifier (letters, digits and `. _ : / + @ -`, up to 64 characters) is counted under "other
   (not a plain model name)".
 - **Explorer ladder.** The explorer's candidates by state (`candidate`, `probed`, `trial`, `admitted`, `rejected`,

@@ -205,7 +205,7 @@ async def _check_model(client: httpx.AsyncClient, slot: Slot) -> dict | None:
         return None  # a server without a model list: the call itself says whether the model is there
     try:
         ids = {str(m.get("id", "")) for m in resp.json().get("data", []) if isinstance(m, dict)}
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, TypeError):
         return None
     return None if not ids or _installed(slot.model, ids) else missing_line(slot)
 
