@@ -133,9 +133,103 @@ def test_such_a_list_still_fills_the_records_the_page_s_data_has(shape):
     assert got == [{"name": "Tenor Bell", "url": BASE, "one": "Lipa", "two": "bronze"}]
 
 
+# Ways to write people's names that a reader knows at once and a rule on capitals doesn't, most of them from the review of 25 Dec 2026.
+WRITTEN = {
+    "half firms": "Anna Kowalski; Reed Joinery Ltd; Tom Reed; Fen Bakery Ltd",
+    "vacant seats": "Anna Kowalski; Vacant; TBC; N/A; Vacant; Fen Bakery Ltd",
+    "initials glued": "A.Kowalski; T.Reed; J.Vries",
+    "two initials glued": "A.B.Kowalski; T.J.Reed; И.И.Петров",
+    "small letters": "anna kowalski; tom reed",
+    "German doctors": "Prof. Dr. med. Anna Reed; Dr. med. Tom Brandt; Dr. phil. Uwe Kern",
+    "Polish doctors": "dr hab. Anna Nowak; dr hab. inż. Jan Lis; lek. med. Ewa Zima",
+    "Serbian titles": "prof. dr sci. Ana Ilić; mr sci. Jovan Kos; prim. dr Mina Babić",
+    "a title and a surname": "Dr Reed; Mrs Kowalski; Herr Kern",
+    "degrees": "Anna Maria Lis Kowalski, BSc (Hons), MSc; Bo Kern MSc PhD; Reed, Tom, Dr",
+    "five words": "Maria del Carmen Lopez Garcia Ruiz; Juan Carlos Alberto Perez Gil",
+    "places at the end": "Jane Hill; Mary Church; Tom Green",
+    "Park": "Park Ji-sung; Park Min-ho; Park Seo-jun",
+    "a place first": "Dom Kowalski; Forest Reed; Bo Kern",
+    "Chinese": "王伟; 李娜; 张敏",
+    "Japanese": "佐藤 健; 鈴木 花子; サトウ ケン",
+    "Korean": "김민수; 이영희",
+    "Arabic": "محمد علي; فاطمة حسن",
+    "Hindi": "अनिल कुमार; सुनीता देवी",
+    "Greek": "Άννα Παππά; Νίκος Δήμου",
+    "Arabic in Latin letters": "Omar al-Rashid; Huda al-Amin",
+    "Dutch": "Piet van 't Hof; Els van den Berg",
+    "a role after a dash": "Anna Kowalski – Chair; Tom Reed – Treasurer",
+    "a role after a hyphen": "Anna Kowalski - Chair; Bo Kern - Clerk",
+    "a role on the next line": "Anna Kowalski<br>Head of Sales; Tom Reed<br>Clerk to the Council",
+    "a role before": "Chair: Anna Kowalski; Clerk – Tom Reed",
+    "a trade after a comma": "Tom Reed, plumber; Bo Kern, thatcher",
+    "a trade after a dash": "Tom Reed – Plumbing; Bo Kern – Roofing",
+    "a second name": "Anna Kowalski née Reed; Eva Lis geb. Kern",
+    "marks": "†Anna Kowalski; Bo Kern*; Thomas “Tom” Reed",
+    "born": "Anna Kowalski b. 1950; Bo Kern * 1948",
+    "a year": "Anna Kowalski 1891; Tom Reed 1890",
+    "shirts": "Anna Kowalski #7; #9 Bo Kern; No. 9 Tom Reed",
+    "two in a row": "Anna Kowalski / Tom Reed; Bo Kern/Jan Kos",
+    "surnames that are a firm's word": "Anna Bank; Tom Trust",
+}
+# These lists of people still give rows.
+THROUGH = {
+    "first names": "Anna; Tom; Zorka",
+    "fewer than half": "Anna Kowalski; Reed Joinery Ltd; Fen Bakery Ltd",
+    "half, with rare given names": "Bo Kern; Reed Joinery Ltd",
+    "sole traders with a trade's word": "Tom Reed Plumbing; Jan Lis Heating",
+    "small letters, rare given names": "zorka kern; bo lindqvist",
+    "places first": "Dom Kowalski; Forest Reed; Lane Smith",
+    "places last, rare given names": "Zorka Hill; Bo Church",
+    "five words, rare given names": "Zorka Ada Mirela Ines Kern; Bo Ture Ville Osk Lund",
+}
+
+
+def listed(names: str) -> str:
+    return "; ".join(f"{n.strip()} | Lipa | {t}" for n, t in zip(names.split(";"), ["joiner", "baker", "potter", "smith", "weaver", "cooper"], strict=False))
+
+
 @pytest.mark.parametrize("shape", [table, blocks])
-@pytest.mark.parametrize("rows", ["Anna | Red | 1; Tom | Red | 1; Zorka | Blue | 2", "Jane Hill | Lipa | A; Mary Church | Elsbeck | B",
-                                  "Anna Kowalski | Lipa | A; Tern | Lipa | B; Skua | Fen | A"])
-def test_known_limits_of_the_rule(rows, shape):
-    """First names alone, only names that end in a place's word, and a few people among things give rows: they can't be told from boats and halls."""
-    assert len(read("Name | Group | Room", rows, shape)) == rows.count(";") + 1
+@pytest.mark.parametrize("names", WRITTEN.values(), ids=WRITTEN)
+def test_a_list_of_people_gives_no_rows_however_the_names_are_written(names, shape):
+    assert read("Name | Town | Trade", listed(names), shape) == []
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("names", THROUGH.values(), ids=THROUGH)
+def test_known_limits_of_the_rule(names, shape):
+    assert len(read("Name | Town | Trade", listed(names), shape)) == names.count(";") + 1
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("names", ["Tern; Grey Heron", "Senior Welder (m/f/d); Night Baker (h/f); Head Cook (f/m/x)",
+                                   "Lathe Lock Camping; Sedge Campsite; Gullhaven Sands"])
+def test_things_keep_their_rows_at_half_with_a_job_s_code_and_as_camp_sites(names, shape):
+    assert len(read("Name | Town | Trade", listed(names), shape)) == names.count(";") + 1
+
+
+def test_a_list_of_things_in_a_script_the_rule_can_t_judge_is_lost():
+    assert read("Name | Town | Price", "青铜钟 | Lipa | £40; 橡木桌 | Fen | £90", table) == []
+
+
+def test_lines_between_rows_don_t_count():
+    assert read("Name | Town | Trade", "Committee | | ; Anna Kowalski | Lipa | joiner; Trustees | | ; Helpers | | ", table) == []
+
+
+@pytest.mark.parametrize("column", ["Title", "Item"])
+def test_a_column_for_things_gives_no_rows_only_when_most_names_are_surely_people_s(column):
+    assert read(f"{column} | Town | Trade", listed("Anna Kowalski; Tom Reed; Jan de Vries"), table) == []
+    for names in ("Bell Founder; Night Welder", "Dark Water; Lost Letters; Anna Karenina", "王伟; 李娜"):
+        assert len(read(f"{column} | Town | Trade", listed(names), table)) == names.count(";") + 1
+
+
+def test_a_title_that_heads_the_column_frees_no_name():
+    assert read("Cllr | Ward | Party", "Cllr Anna Reed | East | Green; Cllr Bo Lis | West | Red", table) == []
+
+
+@pytest.mark.parametrize("half", ["Vorname", "First name", "Prénom", "Imię"])
+def test_a_column_with_the_other_half_of_a_name_gives_no_rows(half):
+    body = f"<table><tr><th>Name</th><th>{half}</th><th>Town</th><th>Trade</th></tr>" + "".join(
+        f"<tr><td>{a}</td><td>{b}</td><td>Lipa</td><td>joiner</td></tr>" for a, b in (("Kowalski", "Anna"), ("Reed", "Tom"))) + "</table>"
+    fields = {"name": {"type": "str"}, "url": {"type": "url"}, "town": {"type": "str"}, "trade": {"type": "str"}}
+    how = {"recipes": "off", "person_fields": "off", "structured": {"types": ["Product"], "map": {"name": "name", "url": "url"}}}
+    assert extract.extract(f"<html><body>{body}</body></html>".encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"] == []

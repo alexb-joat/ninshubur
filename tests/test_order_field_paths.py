@@ -220,9 +220,14 @@ def test_a_serbian_lead_in_for_a_person_makes_no_row_in_any_column(name):
     assert read(cards(name, "Tenor bell")) == []
 
 
-@pytest.mark.parametrize("name", ["Anna für alle", "Anna im Glück", "Anna de Vries (m/w/d)", "Anna Kowalski (h/f)"])
-def test_known_limit_a_second_word_fur_or_im_and_a_job_code_let_a_name_through(name):
+@pytest.mark.parametrize("name", ["Anna für alle", "Anna im Glück"])
+def test_known_limit_a_second_word_fur_or_im_lets_a_name_through(name):
     assert read(table("Name | Metal | Weight", f"{name} | bronze | 9 kg", "Tenor bell | iron | 8 kg"))[0]["name"] == name
+
+
+@pytest.mark.parametrize("name", ["Anna de Vries (m/w/d)", "Anna Kowalski (h/f)"])
+def test_a_job_s_code_after_a_common_given_name_tells_no_job(name):
+    assert read(table("Name | Metal | Weight", f"{name} | bronze | 9 kg", "Tenor bell | iron | 8 kg")) == []
 
 
 @pytest.mark.parametrize("name", ["MS Excel course", "Tribute to Queen concert"])
