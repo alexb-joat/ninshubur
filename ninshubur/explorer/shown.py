@@ -413,12 +413,46 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
     return out
 
 
+_A_SUM = re.compile(r"[€£$]|(?:^|\d\s?)(?:eur|euros?|usd|gbp|chf|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])", re.I)
+
+
+def _of_facts_alone(table: Node, asked: list[str], named: Named, budget: list[int]) -> bool:
+    """Whether a table of plain cells (no ``th``) tells one thing's facts, a label and its value in each row, and is no list of things with a
+    price or a colour each. Every row has two cells and no label is there twice. Either a colon stands behind every label, or two of the
+    labels are the order's (``asked``), no heading of the order stands in the second cell of the first row and the values are not mostly sums.
+    Never a table that tells how to reach someone or that has a label for a person's life."""
+    pairs: list[tuple[str, str]] = []
+    for row in _rows(table, budget):
+        cells = _cells(row)
+        if [c.tag for c in cells] != ["td", "td"] or len(pairs) >= MAX_COLUMNS or any(n.tag == "a" for n in _walk(cells[0], budget)):
+            return False
+        label, value = (text_of(c, budget) for c in cells)
+        if label or value:
+            pairs.append((label, value))
+    labels, values = [label for label, _ in pairs], [value for _, value in pairs if value]
+    said = [words(label) for label in labels]
+    if len(pairs) < 2 or not all(said) or len(set(said)) < len(said) or max(map(len, labels)) > MAX_LABEL + 2:
+        return False
+    if _of_people(labels) or any((_LIFE | _PEOPLE) & set(w) for w in said) or any(reaches_a_person(v, label) for label, v in pairs):
+        return False
+    if len(values) > 1 and all(map(_may_be_a_person, values)):
+        return False
+    if all(label.endswith(":") for label in labels):
+        return True
+    budget[0] -= (len(labels) + 1) * len(asked)
+    if budget[0] <= 0 or any(matches(name, pairs[0][1], named) for name in asked) or 2 * sum(bool(_A_SUM.search(v)) for v in values) > max(len(values), 2):
+        return False
+    return sum(any(matches(name, label, named) for name in asked) for label in labels) >= 2
+
+
 _HOUR, _MINUTES = re.compile(r"(?<!\d)\d{1,2}$"), re.compile(r"\d\d(?!\d)")
 
 
-def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
-    """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td``, a "Label: value" line."""
+def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None, named: Named = NONE) -> list[tuple[str, str, Node]]:
+    """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td``, a "Label: value" line, and
+    a row of two plain cells in a table of facts (``_of_facts_alone``), which is told by the fields the order has (``asked``)."""
     out = []
+    plain: dict[int, bool] = {}   # the tables of plain cells met so far, and whether they tell facts
     for n in nodes:
         if budget[0] <= 0:
             break
@@ -430,6 +464,11 @@ def _pairs(nodes: list[Node], budget: list[int]) -> list[tuple[str, str, Node]]:
             cells = _cells(n)
             if [c.tag for c in cells] == ["th", "td"]:
                 out.append((text_of(cells[0], budget), text_of(cells[1], budget), n))
+            elif [c.tag for c in cells] == ["td", "td"] and (table := next((a for a in n.ancestors() if a.tag == "table"), None)) is not None:
+                if id(table) not in plain:
+                    plain[id(table)] = _of_facts_alone(table, asked or [], named, budget)
+                if plain[id(table)]:
+                    out.append((text_of(cells[0], budget), text_of(cells[1], budget), n))
         elif n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
             if n.tag == "span" and n.parent is not None and n.parent.tag in _LINES:
                 continue   # read with the line it is a part of
@@ -544,11 +583,12 @@ def _clear(rec: dict[str, str], named: Named) -> dict[str, str]:
     return {n: v for n, v in rec.items() if not reaches_a_person(v, _as_a_place(n, named)) and not _gives_a_street(v, _as_a_place(n, named))}
 
 
-def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE) -> dict[str, str]:
+def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], named: Named = NONE,
+           asked: list[str] | None = None) -> dict[str, str]:
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
     (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
-    left out."""
-    pairs = _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget)
+    left out. ``asked`` are all fields of the order, also those that are filled already: their labels tell a table of facts from a list."""
+    pairs = _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget, asked or names, named)
     return _beside([(label, v) for label, v, _ in pairs], names, budget, dated, named)
 
 
@@ -681,7 +721,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             continue
         inner = list(_walk(card, budget))
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
-        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
+        pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
         if (name and not _section(name) and _enough(rec, names, dated) and not _of_people([label for label, _ in pairs])
