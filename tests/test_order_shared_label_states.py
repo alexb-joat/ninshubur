@@ -40,6 +40,17 @@ def test_a_status_beside_a_price_is_read(status, cell, price, said):
     assert ("price" in got, got.get("status")) == (price, said)
 
 
+@pytest.mark.parametrize("cell", ["£450, available from Ana Novak", "£450 (Ana available)", "£450, verfügbar bei Petra Vogel", "£450, доступно у Анны",
+                                  "£450, Available Ana", "£450, Sold, Ana", "£450, sold, Summer Brown", "available from Ana Novak"])
+def test_a_name_beside_a_state_is_never_kept(cell):
+    assert "status" not in offer(TEXT, cell)
+
+
+@pytest.mark.parametrize("state", ["Sold out", "Not available", "verfügbar", "Доступно", "Reserved", "Free"])
+def test_the_state_s_own_words_are_kept(state):
+    assert offer(TEXT, f"£450, {state}")["status"] == state
+
+
 def test_an_enum_of_any_name_takes_the_state_and_only_one_of_its_values():
     assert offer(ENUM, "£450, Sold", "offered_as")["offered_as"] == "Sold"
     assert "offered_as" not in offer(ENUM, "£450, Withdrawn", "offered_as")

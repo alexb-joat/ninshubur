@@ -102,6 +102,7 @@ _NO_PLACE = frozenset("""sold out reserved available open full new easy moderate
 # A field for the state of a thing takes these from beside a price ("£450, Sold"); any other text leaves them out (``never_read``).
 _STATES = frozenset("status state availability available stock sold situation zustand verfügbarkeit statut disponibilité estado disponibilidad stato "
                     "disponibilità beschikbaarheid dostępność dostupnost статус состояние наличие".split())
+_COLOURS_AND_SEASONS = frozenset("red blue green yellow black white grey gray brown orange purple pink spring summer autumn fall winter".split())
 _YES_NO = frozenset(p for pair in SAYS.values() for side in pair for p in side) | NONE | _YES | _NO
 LONGEST = 120   # characters of a shared value: patterns for numbers get slow on hundreds of digits, and no label's value of two parts is as long
 _FROM = frozenset({"from", "origin", "departure", "departs", "departing", "start", "starts", "von", "ab"})
@@ -142,6 +143,13 @@ def _is_a_state(text: str) -> bool:
     return bool(said) and (said <= _NO_PLACE or bool(_SAYS_NOTHING.fullmatch(text.strip())) or _yes_or_no(text))
 
 
+def _only_a_state(text: str) -> bool:
+    """Whether a text is a state and nothing else: "available from Ana Novak" has a name behind it, and "Summer Brown" may be one."""
+    said = _WORD.findall(text.casefold())
+    return _is_a_state(text) and not _COLOURS_AND_SEASONS & set(said) and (
+        " ".join(said) in _YES_NO or bool(_SAYS_NOTHING.fullmatch(text.strip())) or all(w in _NO_PLACE or w in _YES_NO for w in said))
+
+
 def never_read(field: str, part: str, text: str) -> bool:
     """Whether a field that takes this part of a shared value never gets this text, as it tells a state and no place (``Sold``)."""
     return _is_a_state(text) and (part in _SIDES or part == "rest" and not _for_a_state(field))
@@ -164,7 +172,7 @@ def _state(value: str, part: str, kind: str) -> str:
         return ""
     pieces = _pieces(pattern.sub(" ; ", value))
     pieces = [x for x in (x.strip(" ;,()-–—") for x in pieces) if x]
-    if not pieces or any(c.isdigit() for x in pieces for c in x) or not (part == "choice" and len(pieces) == 1 or all(map(_is_a_state, pieces))):
+    if not pieces or any(c.isdigit() for x in pieces for c in x) or not (part == "choice" and len(pieces) == 1 or all(map(_only_a_state, pieces))):
         return ""
     return ", ".join(pieces)
 

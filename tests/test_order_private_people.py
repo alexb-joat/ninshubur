@@ -39,8 +39,10 @@ def read(o, body="", thing=None, lang="en"):
 BIRTH = ["Born", "Date of birth", "Birth date", "Birthdate", "D.O.B.", "DOB", "Place of birth", "Birthday", "Geboren", "Geboren am", "Geburtsdatum",
          "Geburtstag", "geb. am", "Geboortedatum", "Né le", "Née le", "Date de naissance", "Nacido", "Nacida el", "Fecha de nacimiento", "Nato il",
          "Data di nascita", "Data urodzenia", "Urodzony", "Rođen", "Datum rođenja", "Рођен", "Датум рођења", "Родился", "Родилась", "Дата рождения",
-         "Född", "Födelsedatum", "Født", "Fødselsdato"]
-NOT_BIRTH = ["NATO stock number", "Birthing pool", "Date", "Day", "Datum", "Starts", "Newborn sizes", "Natal chart", "Gebäude", "Nation", "Finish"]
+         "Född", "Födelsedatum", "Født", "Fødselsdato",
+         "Geb.-Datum", "Geb.datum", "Geb. Datum", "B'day", "B’day", "Д.р.", "Д. р.", "Syntymäaika"]
+NOT_BIRTH = ["NATO stock number", "Birthing pool", "Date", "Day", "Datum", "Starts",
+             "Newborn sizes", "Natal chart", "Gebäude", "Gebiet", "Gebühr", "Gebot", "D-Day", "Др", "Nation", "Finish"]
 
 
 @pytest.mark.parametrize("label", BIRTH)
@@ -96,12 +98,15 @@ def test_a_thing_s_own_town_is_read(more):
     {"organizer": ANA}, {"performer": ANA}, {"seller": ANA}, {"hiringOrganization": ANA}, {"employer": [ANA]}, {"offers": {"@type": "Offer", "seller": ANA}},
     {"offers": [{"@type": "Offer"}, {"@type": "Offer", "offeredBy": ANA}]}, {"organizer": "Ana Novak"}, {"organizer": {"@id": "#ana"}},
     {"organizer": {"@type": "Organization", "name": "Family Novak"}}, {"organizer": {"@type": "Organization", "name": "The Novak household"}},
+    {"organizer": "Jan de Vries"}, {"organizer": {"name": "Ana Novak"}}, {"organizer": {"name": "Jan de Vries"}},
+    {"author": ANA}, {"host": ANA},
 ])
 def test_no_town_when_a_private_person_is_behind_the_thing(more):
     assert town({**WALK, "location": at(), **more}) is None
 
 
-@pytest.mark.parametrize("place", ["At Ana Novak's home", "Ana Novak’s house", "Ana Novak", "Chez Ana", "bei Familie Novak", "c/o Novak", "Private home"])
+@pytest.mark.parametrize("place", ["At Ana Novak's home", "Ana Novak’s house", "Ana Novak", "Chez Ana", "bei Familie Novak", "c/o Novak", "Private home",
+                                   "Novak residence"])
 def test_no_town_when_the_place_is_named_after_a_person(place):
     assert town({**WALK, "location": at(name=place)}) is None
 

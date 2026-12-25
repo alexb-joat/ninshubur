@@ -934,14 +934,18 @@ as it is two places; under `From` the page says that it is one.
   `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
   field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
-  organisation or a business. A list whose names could all be people's gives no rows when it has a label only people have (`Occupation`, `Age`,
-  `Captain`), and none at all with a label for a birth. A plain list of people with nothing but `Name` and `Town` can still give rows.
+  organisation or a business. A list with a known label for a birth gives no rows. Nor does one with a label mostly
+  people have (`Occupation`, `Age`, `Captain`), when every name in it is two to four words with capitals and none usual in place names. One other
+  name (`Jan de Vries`, `Jane Hill`, `Anna`) lets the whole list through. A plain list of people with nothing but `Name` and `Town` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
-  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one. It also stays empty when a person or a household may
-  be behind it: a person as employer, seller, organiser or performer, a place such as "At Ana Novak's home", or a town that could be a person's name
-  or a street. So towns of two capitalised words, such as Los Angeles, stay empty here, unless one of the words is usual in place names (New York).
+  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one. It also stays empty when the data shows a
+  person or a household as employer, seller, organiser, performer, author or host, when the place's name looks like a person's or has a known word
+  for a home ("At Ana Novak's home"), and when the town looks like a first and last name or ends in a known street word. So towns of two
+  capitalised words, such as Los Angeles, stay empty here, unless one of the words is usual in place names (New York).
+  Known limit: a home told in another way still gives its town, such as a place called "Casa Novak" or a person named only as `contactPoint`, and
+  so does a first name alone, or `Jan de Vries`, where the town should stand.
 - A field called `town`, `city`, `place` or `location` that is still empty takes the town from the page's own business data (the
   `addressLocality` of a shop, a shelter, a hostel or another business with a door, in JSON-LD); never its street. It does so only when the
   page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A

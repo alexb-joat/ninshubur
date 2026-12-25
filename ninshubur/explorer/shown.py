@@ -82,7 +82,7 @@ _PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "act
 _BIRTH = re.compile(r"(?<![^\W_])(?:born|birth(?!ing|stone)\w*|dob|d\. ?o\. ?b|geboren\w*|geburts?(?:tag|datum|ort|jahr|name)?|geb(?=\.? am|\.?$)|geboorte\w*|"
                     r"verjaardag|née?|naissance|nacid[oa]|nació|nacimiento|cumpleaños|nat[oa](?= il| a |$)|nascita|compleanno|nascid[oa]|nascimento|"
                     r"urodz(?:on|en|in)\w*|ur(?=\.)|ro[đd]en(?:a|dan)?|ro[đd]enj[ae]|rodjen\w*|рођен\w*|рођењ\w*|роди(?:лся|лась)|рожден\w*|народи(?:вся|лася)|"
-                    r"народжен\w*|född|födelse\w*|född\w*|født|fødsels?\w*)(?![^\W_])", re.I)
+                    r"народжен\w*|född|födelse\w*|född\w*|født|fødsels?\w*|geb[. -]{0,3}dat(?:um)?|b['’]?day|д\. ?р|syntym\w*|syntynyt)(?![^\W_])", re.I)
 # Who leads, runs, opens or signs a thing: mostly a private person's name. "Guide price" and "Signed copies" are something else.
 _DONE_BY = re.compile(
     r"\b(?:led|run|opened|signed|hosted|guided|taught|presented|organi[sz]ed|chaired) by\b|\b(?:geleitet|geführt|eröffnet|signiert|moderiert) von\b"
@@ -582,11 +582,11 @@ def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE
     return {n for n in names if any(matches(n, label, named) for label in said)}
 
 
-_HOMELY = r"(?:home|house|flat|apartment|place|cottage|garden|studio|kitchen|living room)"
+_HOMELY = r"(?:home|house|flat|apartment|place|cottage|garden|studio|kitchen|living room|residence)"
 _HOUSEHOLD = re.compile(
     rf"(?:chez|bei|c/o|u|у|hos|casa di|casa de)\s.+|.*[^\W\d_]['’]s?\s+{_HOMELY}|(?:at\s+)?(?:(?:a|the|my|our)\s+)?private\s+(?:{_HOMELY}|address|residence)"
     r"|(?:the\s+)?(?:family|familie|famille|familia|famiglia|rodzina|porodica|obitelj|породица|семья)\s+[^\W\d_][\w'’-]*"
-    r"|(?:the\s+)?[^\W\d_][\w'’-]*\s+(?:family|household)|privat(?:haus|wohnung|adresse)", re.I)
+    r"|(?:the\s+)?[^\W\d_][\w'’-]*\s+(?:family|household|residence)|privat(?:haus|wohnung|adresse)", re.I)
 _ROAD = re.compile(r"\s(?:street|road|lane|avenue|boulevard|terrace|crescent|mews|drive|close|way|walk|grove|court|alley|st|rd|ln|ave|blvd)\.?$"
                    r"|\w{2,}(?:straße|strasse|gasse|gatan|vägen|gade|straat)$|\w{2,}str\.$"
                    r"|^(?:rue|calle|ulica|ul\.|avenida|rua|via|viale|улица|ул\.|allée|chemin|camino)\s", re.I)

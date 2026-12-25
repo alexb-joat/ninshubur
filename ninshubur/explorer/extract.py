@@ -928,7 +928,8 @@ def _town_name(address: dict) -> str:
 _ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
 
 
-_BEHIND = (*_WHOSE, "hiringOrganization", "employer", "organizer", "organiser", "performer", "performers")   # who may have a thing at home
+_PARTICLE = re.compile(r"\s(?:(?:de|der|den|di|da|del|della|dos|du|la|le|ten|ter|van|von|zu)\s)+")   # "Jan de Vries"
+_BEHIND = (*_WHOSE, "hiringOrganization", "employer", "organizer", "organiser", "performer", "performers", "author", "host")   # who may have a thing at home
 
 
 def _from_a_home(obj: dict, find: Callable[[str], dict | None]) -> bool:
@@ -939,7 +940,9 @@ def _from_a_home(obj: dict, find: Callable[[str], dict | None]) -> bool:
         for key in _BEHIND:
             for who in (of[key] if isinstance(of.get(key), list) else [of.get(key)])[: MAPPED_CAPS["scan"]]:
                 who = _told(who, find)
-                if isinstance(who, str) and a_home(who):
+                if isinstance(who, dict) and not _types(who) and isinstance(who.get("name"), str):
+                    who = who["name"]   # nothing says it is an organisation
+                if isinstance(who, str) and a_home(_PARTICLE.sub(" ", who)):
                     return True
                 if isinstance(who, dict) and (_is_person(who) or not who.keys() - {"@id", "@type"} or _named_as_a_home(who, whole=False)):
                     return True
