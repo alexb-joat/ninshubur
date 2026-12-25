@@ -36,7 +36,7 @@ def eur(amount):
 
 @pytest.mark.parametrize("cell,want", [
     ("7.350 €", "7350"), ("€ 7.350", "7350"), ("€7.350", "7350"), ("12.500 EUR", "12500"), ("EUR 245.000", "245000"), ("7.350 € VB", "7350"),
-    ("7.350 Euro", "7350"), ("1.250&nbsp;€", "1250")])
+    ("7.350 Euro", "7350"), ("4.250&nbsp;€", "4250")])
 def test_a_euro_price_with_a_decimal_comma_settles_the_point(cell, want):
     assert read(cell, "Versand 12,50 €") == eur(want)
 
@@ -96,3 +96,10 @@ def test_only_a_money_field_is_changed():
 def test_an_order_with_recipes_has_it_too():
     assert read("7.350 EUR", "Versand 12,50 €", ld="7.350", recipes="on") == eur("7350")
     assert read("7.350 EUR", ld="7.350", recipes="on") is None
+
+
+@pytest.mark.parametrize(("lang", "around"), [("es", "Eurodizel 1,50 €"), ("hr", "Eurodizel, kava 1,50 €"), ("pl", "Olej napędowy. Kawa 2,50 €"),
+                                              ("es", "Precio litro. Café 1,20 €"), ("de", "Versand 12,50 €")])
+@pytest.mark.parametrize("cell", ["1.523 €", "3.999 €"])
+def test_a_price_that_may_be_a_litre_of_fuel_stays_empty_whatever_the_page_calls_it(lang, around, cell):
+    assert read(cell, around, lang) is None
