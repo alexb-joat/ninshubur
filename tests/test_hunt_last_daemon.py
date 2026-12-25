@@ -76,3 +76,30 @@ def test_two_first_opens_of_a_new_data_folder_at_once_both_work(tmp_path):
         for t in pair:
             t.join()
     assert failed == []
+
+
+def test_no_other_program_can_change_the_schema_while_a_first_open_makes_it(tmp_path, monkeypatch):
+    """SQLite refuses a CREATE with "database schema has changed" when another program changed the schema under it. That
+    takes two openers and bad luck, so here the refusal comes whenever another program could write at that statement."""
+    real = sqlite3.connect
+    tried = []
+
+    class Rival(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.startswith("CREATE TABLE IF NOT EXISTS meta "):
+                tried.append(sql)
+                path = super().execute("PRAGMA database_list").fetchone()[2]
+                other = real(path, timeout=0, isolation_level=None)
+                try:
+                    other.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError:
+                    pass  # this opener holds the write lock: nothing can change under its statement
+                else:
+                    raise sqlite3.OperationalError("database schema has changed")
+                finally:
+                    other.close()
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: real(*a, factory=Rival, **k))
+    connect(tmp_path).close()
+    assert tried

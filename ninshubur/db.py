@@ -257,7 +257,9 @@ def connect_readonly(home: Path | None = None, path: Path | None = None) -> sqli
 
 
 def migrate(conn: sqlite3.Connection) -> None:
-    with conn:
+    """The write lock is held from the first statement: two programs at the first start each made the tables, and SQLite
+    refused one of them with "database schema has changed"."""
+    with transaction(conn):
         for stmt in SCHEMA:
             conn.execute(stmt)
         done = {r["value"] for r in conn.execute("SELECT value FROM meta WHERE key LIKE 'migration:%'")}
