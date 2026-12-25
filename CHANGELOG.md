@@ -275,6 +275,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An event page whose grid of topics or tracks is larger than its grid of speakers now gives the speakers, when the topic cards hold only a name or a count and the speakers' cards give job titles.
 - A speaker card with a label above the name, such as `Keynote Speaker`, gives the name and the company; before, the label was stored as the person and the name as the company.
 - Feed entries that share one guid but have different links are all kept; before, one was stored. An entry stored this way earlier appears once more.
+- An RSS entry dated only in `dc:date`, or whose `pubDate` cannot be read, takes its date from `dc:date`; before, it was stored undated.
 
 ## 0.3.2 - 2026-12-19
 

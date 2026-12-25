@@ -673,3 +673,10 @@ def test_entries_that_share_one_guid_are_each_kept():
                    "<guid>https://blog.example.com/</guid></item>" for n in (1, 2, 3))
     items = _items(f"<rss version='2.0'><channel>{body}</channel></rss>".encode())
     assert [i.title for i in items] == ["Post 1", "Post 2", "Post 3"] and len({i.uid for i in items}) == 3
+
+
+@pytest.mark.parametrize("pub", ["", "<pubDate>Di, 01 Dez 2026 09:30:00 GMT</pubDate>"])
+def test_a_feed_dated_with_dc_date_keeps_the_date(pub):
+    body = (f"<rss version='2.0' xmlns:dc='http://purl.org/dc/elements/1.1/'><channel><item><title>A</title>{pub}"
+            "<link>https://blog.example.com/a</link><dc:date>2026-12-01T09:30:00Z</dc:date></item></channel></rss>")
+    assert [i.published_at for i in _items(body.encode())] == [1796117400.0]
