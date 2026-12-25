@@ -51,3 +51,28 @@ def test_a_count_with_a_word_for_people_or_places_is_read(name, label, text):
     ("spaces", "", "12 seats"), ("places", "", "12 people")])
 def test_a_number_of_something_else_stays_empty(name, label, text):
     assert read(name, "int", text, *filter(None, [label])) is None
+
+
+# -- ✓ and ✗ for a yes and a no ----------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("name, text, said", [
+    ("parking", "✓", True), ("parking", "✔", True), ("parking", "✔\ufe0f", True), ("parking", " ✓ ", True), ("parking", "•", True),
+    ("dogs_allowed", "✓", True), ("permit_required", "✗", False), ("parking", "✗", False), ("parking", "✘", False), ("parking", "×", False),
+    ("parking", "✓ Yes", True), ("parking", "✗ No", False), ("parkplatz", "✔ Ja", True), ("parkplatz", "✘ Nein", False)])
+def test_a_tick_is_a_yes_and_a_cross_is_a_no(name, text, said):
+    assert read(name, "bool", text) is said
+
+
+@pytest.mark.parametrize("text", [
+    "-", "–", "—", "·", "○", "?", "*", "+", "Y", "N", "J", "T", "x", "X", "y", "n", "A", "✓✗", "✓ / ✗", "✓✓", "✓ No", "✗ Yes", "✓ on request", "✓ (weekends)",
+    "✓ 2", "✓ £5", "2 × 4", "× 2", "• Parking", "• No", "✗ Dogs", "✓ Yes, on request"])
+def test_a_mark_with_more_beside_it_a_letter_and_a_dash_stay_empty(text):
+    assert read("parking", "bool", text) is None
+
+
+def test_an_order_can_name_the_letters_itself():
+    assert read("parking", "bool", "Y", means_yes=["Y"], means_no=["N"]) is True
+    assert read("parking", "bool", "N", means_yes=["Y"], means_no=["N"]) is False
+
+
+def test_a_tick_fills_no_field_of_another_type():
+    assert read("parking", "int", "✓") is None and read("fee", "money", "✓") is None

@@ -1106,6 +1106,8 @@ as it is two places; under `From` the page says that it is one.
   seen` or its fixed equivalent is a no. `0 months`, `expired`, `Remaining of 3 years`, a range or `up to 12 months` are not read as a
   length. Both count only while every other word of the field's name and labels is a plain one (`has`, `manufacturer's`, `parts`): with any
   other word (`lifetime_warranty`, `out_of_warranty`, `bike_warranty`) the field stays empty.
+- `✓`, `✔` and `•` alone in a cell are a yes, and `✗`, `✘` and `×` a no; a yes or a no that says the same may follow (`✓ Yes`). A single letter
+  (`Y`, `N`, `x`) and a dash are not read, as they may mean something else. If a site uses letters, name them: `parking: {type: bool, means_yes: ["Y"], means_no: ["N"]}`.
 - `Yes, £1 a charge` is a yes: a yes, one price and one thing it is for. It stays empty where the name or a label asks for something free,
   included, in the price or without extra cost.
 - A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:

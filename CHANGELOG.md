@@ -8,6 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A yes/no field reads `✓`, `✔` and `•` as yes and `✗`, `✘` and `×` as no when the sign is the whole cell or stands before the same answer in words (`✓ Yes`). A single letter (`Y`, `N`, `x`) and a dash stay empty; an order can name the letters a site uses.
 - A number field reads a count with a general word for people or places where its name or label asks for that: `12 people` for `participants`, `12 places` for `max_participants`, `12 riders` for `group_size` or under the label `Max riders`, `40 seats` for `capacity`. `12 boats` or `12 people` for `cabins` stays empty.
 - A field for a warranty or guarantee reads a length such as `6 months` as yes and `No - sold as seen` as no, `Yes, £1 a charge` is a yes where the field asks for nothing free or included, a `money` field reads `€46,000` on a page in English that shows no decimal comma, and a `date` field reads `Good Friday 2027` or `Whit Monday 2027`, because pages say these plainly and the cells stayed empty.
 - `ninshubur order show ID` says a site at a time what an order got: pages read, rows, pages with no record, and the commonest reason in words with the next step, such as "12 records had no usable price, which the order requires" and the command that makes the price optional. A site with fewer than five pages read is "too early to say". Before, the reason stood only in the explorer's log, and an empty table did not say whether to wait, change the order or drop the site.

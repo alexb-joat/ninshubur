@@ -313,7 +313,8 @@ _TAKING_PART = frozenset("""
     teilnehmer teilnehmende teilnehmerinnen gäste gaeste fahrgäste schüler participantes partecipanti deelnemers deltagare deltagere deltakere
     uczestnicy uczestników uczestnikow učesnici učesnika ucesnika учесника участники участников
 """.split())
-_FITTING = frozenset("capacity kapazität kapazitaet capacité capacite capacidad capacità capacita capaciteit kapacitet kapasitet pojemność вместимость капацитет".split())
+_FITTING = frozenset("capacity kapazität kapazitaet capacité capacite capacidad capacità capacita capaciteit kapacitet kapasitet pojemność вместимость "
+                     "капацитет".split())
 _SEATS = frozenset("seats sitzplätze sitzplaetze asientos zitplaatsen sittplatser siddepladser sitteplasser".split())
 _PLACES = frozenset("places spots plätze plaetze plazas posti plaatsen platser pladser plasser miejsc miejsca mesta места мест место".split())
 _GROUP_SIZE = frozenset(frozenset(name.split("_")) for name in """

@@ -10,7 +10,8 @@ field's own words ("Booking required"), or before a mark and one of a few remark
 (``fee_free``, ``no_dogs``, ``closed``) is given none of the built-in words of meaning. Nothing is read from a sentence, and no
 negation is turned round: each "not ..." is listed. The languages are those of ``values``.
 
-Two shapes are read as they stand: the length of a warranty (or "No - sold as seen"), and a yes with its price ("Yes, £1 a charge")."""
+Three shapes are read as they stand: the length of a warranty (or "No - sold as seen"), a yes with its price ("Yes, £1 a charge"), and a
+tick or a cross alone or before the yes or no it stands for (``✓``, ``✗ No``)."""
 from __future__ import annotations
 
 import re
@@ -98,6 +99,11 @@ _NO_PRICE = ("free", "zero", "gratis", "gratuit", "kostenlos", "kostenfrei", "um
 # "In the price" asks the same; a fee or a charge does not ("parking fee: yes, £1 a day").
 _IN_THE_PRICE = frozenset("""price prices preis preise prix precio precios prezzo prezzi prijs pris priset prisen cena cenie ceni cenu cijena cijeni
     cijenu цена цене цену цени""".split())
+
+# -- a tick or a cross ----------------------------------------------------------------------------------------------------------------------
+# No letter is one: a cell is read without its column here, and a "Y", an "N" or an "x" alone may be a grade, a size or a mark for the other
+# answer. A dash says nothing.
+_SIGNS = {"✓": True, "✔": True, "•": True, "✗": False, "✘": False, "×": False}
 
 # -- remarks --------------------------------------------------------------------------------------------------------------------------
 _PLACES = ("spaces|space|places|place|bays|bay|spots|spot|rooms|room|seats|seat|beds|bed|berths|berth|plätze|platz|stellplätze|parkplätze|"
@@ -259,6 +265,15 @@ def _priced(said: list[str], cell: str) -> bool | None:
     return None if asks_free else True
 
 
+def _signed(cell: str) -> bool | None:
+    """What a tick or a cross says that stands alone, or before a plain yes or no that says the same."""
+    cell = re.sub("[\ufe0e\ufe0f]", "", cell)   # which picture of the sign to show
+    said, rest = _SIGNS.get(cell[:1]), cell[1:].strip()
+    if said is None or not rest:
+        return said
+    return said if cell[0] != "•" and rest in (values._YES if said else values._NO) else None
+
+
 def read(name: str, labels: tuple[str, ...], text: str, yes: list[str] = (), no: list[str] = ()) -> tuple[bool | None, str]:
     """True or False for what a cell says of the yes/no field ``name`` and "", or None and why."""
     cell = plain(text)
@@ -266,6 +281,8 @@ def read(name: str, labels: tuple[str, ...], text: str, yes: list[str] = (), no:
         return theirs
     said = _field_words(name, labels)
     if len(cell) <= values.LONGEST and (got := _warranty(said, cell)) is not None:
+        return got, ""
+    if (got := _signed(cell)) is not None:
         return got, ""
     got, why = values.answer(text)
     if got is None:
