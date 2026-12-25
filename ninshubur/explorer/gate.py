@@ -146,8 +146,13 @@ class ExplorerGate:
 
     def addresses(self, host: str) -> frozenset[str]:
         """The addresses ``host`` would be asked at, or none when it should be asked on its own: it doesn't resolve, resolves to an
-        address that may not be asked, or is denied. The fetcher makes the same lookup last, so this is no second one."""
-        return frozenset() if self.fetcher.policy.host_denied(host) else self.fetcher.addresses(host)
+        address that may not be asked, or is denied. The answer is kept, so the fetcher's own check makes no second lookup."""
+        if self.fetcher.policy.host_denied(host):
+            return frozenset()
+        try:
+            return self.fetcher.addresses(host)
+        except Exception:  # noqa: BLE001 — asked on its own it breaks again, in its turn, where it ends that URL only
+            return frozenset()
 
     def pages_left(self) -> int:
         """How many pages fit in what is left of today's bytes if each is as large as a page may be, with as much again for its

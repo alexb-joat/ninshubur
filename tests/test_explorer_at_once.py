@@ -161,3 +161,13 @@ def test_a_denied_name_is_not_looked_up(homes, policy, monkeypatch):
         monkeypatch.setattr(type(policy), "host_denied", lambda self, h: h == SITES[4])
     _cycle(homes[0], policy, 4, resolve=lambda h: asked.append(h) or _own_address(h), before=before)
     assert SITES[4] not in asked and SITES[5] in asked
+
+
+def test_a_lookup_that_breaks_ends_that_url_only(homes, policy):
+    """A name Python can't encode raises a UnicodeError and no OSError. Looked up ahead of its turn it must not end the cycle."""
+    def resolve(host):
+        if host == SITES[1]:
+            raise UnicodeEncodeError("idna", host, 0, 1, "label too long")
+        return _own_address(host)
+    rep, _, _, _ = _cycle(homes[0], policy, 4, resolve=resolve)
+    assert [x.code for x in rep.lines] == ["ok", "cycle_error:UnicodeEncodeError", *["ok"] * 7]
