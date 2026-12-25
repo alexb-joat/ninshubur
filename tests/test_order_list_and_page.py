@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One thing named differently in a list and on its own page is one row of the order's table, joined by the list's link to that page and
-never by a likeness of names (``results._list_rows_of_pages``). Records are invented and go through the real hand-off and inbox."""
+never by a likeness of names alone (``results._list_rows_of_pages``). Records are invented and go through the real hand-off and inbox."""
 from __future__ import annotations
 
 import pytest
@@ -135,3 +135,22 @@ def test_another_sites_link_to_the_page_joins_nothing(read):
     read("https://b.example/links", thing("Oak bench - reserved"), site="b.example")
     read(OAK, thing("Oak bench"))
     assert len(read.names()) == 2
+
+
+@pytest.mark.parametrize("listed", ["Clapper for Oak bench", "Jazz night", "Oak bench cushion", "Oak bench, large", "Oak bench 2", "Oak bench (2024)",
+                                    "Oak bench - spare legs", "Reserved for Oak bench", "Open Oak bench", "Oak"])
+def test_a_row_that_only_links_to_another_things_page_stays_with_its_own_values(read, listed):
+    read(LIST, thing(listed, publisher="Harbour Joinery", price=40.0))
+    read(OAK, thing("Oak bench"))
+    assert read.names() == sorted(["Oak bench", listed])
+    [bench] = [r for r in read.table() if r["fields"]["name"] == "Oak bench"]
+    assert bench["fields"]["price"] is None and bench["fields"]["publisher"] is None
+
+
+@pytest.mark.parametrize("listed", ["Oak bench - reserved", "Oak bench (sold)", "SOLD - Oak bench", "Reserved: Oak bench", "[Sold out] Oak bench",
+                                    "Oak bench, sold out", "Oak bench | Available", "OAK BENCH", "Oak  bench.", "Oak bench – verkauft",
+                                    "Oak bench (vendu)", "Продано: Oak bench"])
+def test_a_name_with_only_a_status_more_is_the_same_thing(read, listed):
+    read(LIST, thing(listed, publisher="Harbour Joinery"))
+    read(OAK, thing("Oak bench"))
+    assert read.names() == ["Oak bench"]

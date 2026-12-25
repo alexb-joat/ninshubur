@@ -603,12 +603,28 @@ def _of_someone(line: str) -> bool:
                 or colon and (about_a_person(label) or (_LIFE | _PEOPLE) & set(words(label))))
 
 
+def _is_fact(line: str) -> bool:
+    """Whether a line is a label and its value and no more, as ``_pairs`` reads one: ``Hull: larch``."""
+    label, colon, value = line.partition(":")
+    value = value.strip()
+    return bool(colon and _WORD.search(label) and len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE
+                and (_WORD.search(value) or _FILLER.fullmatch(value)) and not (_HOUR.search(label) and _MINUTES.match(value))
+                and not value.startswith("//") and not re.search(r"\w:(\s|$)", value))
+
+
+def _is_a_sentence(line: str) -> bool:
+    return len(_WORD.findall(line)) >= 4 and line.rstrip(" \"'»”)").endswith((".", "!", "?", "…"))
+
+
 def _loose_of_the_thing(nodes: list[Node], thing: set[str], budget: list[int]) -> list[Node]:
     """The nodes without the loose lines that may speak of something else: one with a link to another page, and all after a line that is bold
-    as a whole or names another part of the page, or that tells of a person; also a place straight before such a person. No block shows where
-    loose lines end, so they are read more strictly than others, and what stops them stops nothing else."""
+    as a whole or names another part of the page, or that tells of a person; also a place straight before such a person. Once a loose line has
+    given a label and its value, the first one that is no such pair ends them; before that, one that is no sentence, no heading for facts and
+    not the name of the ``thing``. No block shows where loose lines end, so they are read more strictly than others, and what stops them stops
+    nothing else."""
     out: list[Node] = []
     over, last = False, None   # the place in ``out`` of the loose line straight before
+    begun = False   # a loose line has given a label and its value
     for n in nodes:
         if n.tag != _LOOSE:
             last = None if n.tag in _BLOCKS else last
@@ -616,16 +632,20 @@ def _loose_of_the_thing(nodes: list[Node], thing: set[str], budget: list[int]) -
         elif not over:
             text = " ".join(_lines(n, budget))
             bold = len(n.children) == 1 and n.children[0].tag in ("b", "strong") and not n.texts
-            if ":" not in text and (bold and not _of_facts(text, thing) or _section(text)) or _LEADS.match(text):
+            head = text[:-1].rstrip() if text.endswith(":") else text   # "Related products:" heads a part too; "Metal: bronze" doesn't
+            if ":" not in head and (bold and not _of_facts(head, thing) or _section(head)) or _LEADS.match(text):
                 over = True
             elif _of_someone(text):
                 over = True
                 if last is not None and _PLACES & set(words(" ".join(_lines(out[last], budget)).partition(":")[0])):
                     del out[last]
                 out.append(n)   # it is kept, as a block with it is not read
+            elif text and not _is_fact(text) and (begun or not (_is_a_sentence(text) or _of_facts(text, thing) or thing and set(words(text)) == thing)):
+                over = True
             elif not any(_leaves(c) for c in _within(n, budget)):
                 last = len(out)
                 out.append(n)
+            begun = begun or _is_fact(text)
     return out
 
 
@@ -713,6 +733,35 @@ def _surely_a_thing(name: str) -> bool:
     if not any(w[0].islower() and w not in _SMALL for w in said) and not all(w.casefold() in _PLACE for w in said):
         return False
     return all(not w[0].isupper() or w.casefold() in _PLACE or len(w) <= 3 and w.isupper() for w in said[1:])
+
+
+_WORK_CODE = re.compile(r"\((?:[mfwdhx]|gn)(?:\s*[/|]\s*(?:[mfwdhx]|gn))+\)", re.I)   # "(m/w/d)", "(h/f)": a job's
+# How a heading begins that is about a person, in the languages of the label words.
+_FOR_A_PERSON = re.compile(
+    r"\W*(?:remembering|in (?:loving )?memory|in remembrance|rest in peace|r\.?i\.?p|widow(?:er)?|the late|mrs?|ms|miss|dr|prof|tribute to|farewell|"
+    r"condolences|happy birthday|congratulations|meet|obituary|in gedenken|zum gedenken|in erinnerung|nachruf|witwer?|herr|frau|en m[ée]moire|"
+    r"[àa] la m[ée]moire|hommage|veuve?|monsieur|madame|en memoria|viud[ao]|se[ñn]ora?|in memoria(?:m)?|in ricordo|vedov[ao]|signora?|"
+    r"ter nagedachtenis|weduwe|meneer|mevrouw|pami[ęe]ci|[śs]\.\s?p|[śs]w\. pami[ęe]ci|wdow(?:a|iec)|pani|u spomen|u s(?:je)?[ćc]anj[ae]|"
+    r"s(?:je)?[ćc]anje na|udov(?:ica|ac)|gospodin|gospo[đd]a|памяти|в память|вдова|вдовец|господин|госпожа|пам['’]яті|на згадку|вдівець)(?![^\W\d_])", re.I)
+
+
+def _surely_a_title(name: str) -> bool:
+    """Whether a name in a list, of a thing that has a title and no name, can't well be a person's: ``Senior welder``, ``Village Hall``. It starts
+    with a capital, has a second word in small letters (or place words only) and no capital further on but a place's word or a short code, and
+    no comma, dash, colon or initial. So one word is never enough, and a first name before a word in small letters ("Anna sails") passes.
+    A job's code (``(m/w/d)``) or a second word ``im`` or ``für`` also tells a thing; a lead-in for a person (``_FOR_A_PERSON``) never does."""
+    said, rest = name.split(), re.sub(r"\([^()]*\)", " ", name).split()
+    if not said or _FOR_A_PERSON.match(name):
+        return False
+    if _WORK_CODE.search(name):
+        return True
+    if not said[0][0].isupper() or _AFTER_A_NAME.search(name) or a_home(name):
+        return False
+    if len(said) > 2 and said[1] in ("im", "für"):
+        return True
+    if any(any(map(str.isupper, w)) and not (w.casefold() in _PLACE or len(w) <= 3 and w.isupper()) for w in said[1:]):
+        return False
+    return len(rest) >= 2 and (any(w[0].islower() and w not in _SMALL for w in rest[1:]) or all(w.casefold() in _PLACE for w in rest))
 
 
 def _tells_of_a_person(label: str) -> bool:
@@ -878,7 +927,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
-        if name and not (doubt and _may_be_a_person(name)) and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
+        person = titled and (_FOR_A_PERSON.match(name) or doubt and not _surely_a_title(name))
+        if name and not person and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return [] if _all_people([name for name, _, _ in out], set(labels)) else out
@@ -901,12 +951,12 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             card = card.parent
         if card is h or budget[0] <= 0 or len(out) >= MAX_ROWS:
             continue
-        inner = _loose_of_the_thing(list(_walk(card, budget, loose=True)), set(), budget)
+        inner = _loose_of_the_thing(list(_walk(card, budget, loose=True)), set(words(text_of(h, budget))), budget)
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
-        if (name and not _section(name) and not (titled and _may_be_a_person(name)) and _enough(rec, names, dated)
+        if (name and not _section(name) and not (titled and not _surely_a_title(name)) and _enough(rec, names, dated)
                 and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}

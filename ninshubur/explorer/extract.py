@@ -46,6 +46,7 @@ from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
 from .shown import (
+    _FOR_A_PERSON,
     MAX_NAMED,
     VISITS,
     _gives_a_street,
@@ -601,18 +602,43 @@ def _value(cur, last: str, base: str):
     return texts if items is not None else texts[0]
 
 
-_NO_PERSON = frozenset({"brand", "manufacturer", "itemOffered"})   # what these hold is no person, whatever its name looks like (schema.org)
+# What these hold is no person, whatever its name looks like (schema.org), or is read as plain words (``category``).
+_NO_PERSON = frozenset({"brand", "manufacturer", "itemOffered", "isPartOf", "partOfSeries", "category"})
+# Words of an organisation's name, for a plain text that may else be a person's: in the languages of the label words, and legal forms.
+_ORGANISATION = frozenset("""company foundry works workshop brewery press studio studios bakery pottery joinery forge distillery winery dairy
+    cooperative society trust fund foundation association institute university college school museum library gallery theatre club council agency
+    ministry group laboratory labs factory shipyard boatyard werke werkstatt manufaktur verlag verein stiftung genossenschaft universität werft
+    fonderie atelier brasserie société association fondation imprimerie boulangerie poterie menuiserie fundición taller cervecería editorial
+    sociedad fundación asociación imprenta fonderia officina birrificio laboratorio società fondazione associazione cantiere bottega gieterij
+    werkplaats brouwerij uitgeverij stichting vereniging bakkerij odlewnia warsztat browar wydawnictwo pracownia fundacja stowarzyszenie spółka
+    livnica ljevaonica radionica pivovara udruženje fondacija zaklada preduzeće poduzeće ливница радионица пивара литейная мастерская пивоварня
+    завод фабрика студия издательство общество фонд артель майстерня ооо пао ао тов
+    inc incorporated llc ltd limited gmbh corp corporation plc pty""".split())
+_COMPOUNDED = ("gießerei", "giesserei", "brauerei", "werkstatt", "werke", "manufaktur", "bäckerei", "töpferei", "schreinerei", "tischlerei")
+_DOTTED_FORM = re.compile(r"(?<![^\W\d_])(?:d\.o\.o|a\.d|s\.r\.o|s\.r\.l|s\.p\.a|b\.v|n\.v|z o\.o)\.?$", re.I)   # not "S.A.": initials
+
+
+def _an_organisation(text: str) -> bool:
+    """Whether a text holds a word of an organisation's name or a legal form, with no comma but before such a form."""
+    _, comma, tail = text.partition(",")
+    if _FOR_A_PERSON.match(text) or comma and not (_DOTTED_FORM.search(tail) or tail.strip(" .").casefold() in _ORGANISATION):
+        return False
+    said = re.findall(r"[^\W\d_]+", text.casefold())
+    return bool(_DOTTED_FORM.search(text)) or any(w in _ORGANISATION or w.endswith(_COMPOUNDED) for w in said)
 _AN_ADDRESS = re.compile(r"\S*(?:[/#?=]|\.\w{2,})\S*")
 
 
 def _said_plainly(v, prop: str) -> str | None:
-    """The text a page gives for a property whose ``name`` the order asks: ``"maker": "Abc"`` for ``maker.name``. None for two of them, for an
-    address of a page, and where the text may be a person, a way to reach one or a street, as nothing says what kind of thing it names."""
+    """The text a page gives for a property whose ``name`` the order asks: ``"maker": "Abc Works"`` for ``maker.name``. None for two of them,
+    for an address of a page, a way to reach a person, a street or a plain ``location``. Nothing says what kind of thing a text names, so it
+    must hold an organisation's word (``_an_organisation``), except under a property that holds no person."""
     if isinstance(v, list) and len(v) == 1:
         [v] = v
     if not isinstance(v, str) or not (text := _WS.sub(" ", unescape(v)).strip()) or _AN_ADDRESS.fullmatch(text):
         return None
-    if reaches_a_person(text) or _gives_a_street(text, "place") or a_home(text) and prop not in _NO_PERSON and not _ORGANISED.search(prop):
+    if reaches_a_person(text) or _gives_a_street(text, "place") or prop.casefold().endswith("location"):
+        return None
+    if prop not in _NO_PERSON and not _ORGANISED.search(prop) and not _an_organisation(text):
         return None
     return v
 
