@@ -1453,6 +1453,14 @@ def cmd_evaluate(args, app: App) -> int:
 
 
 def cmd_export(args, app: App) -> int:
+    try:
+        return _export(args, app)
+    except OSError as e:   # the file can't be made there: a folder, no permission, a full disk
+        print(f"export {args.what}: cannot write {args.output or app.home / 'feeds'}: {e.strerror or e}", file=sys.stderr)
+        return 2
+
+
+def _export(args, app: App) -> int:
     if args.what == "run-report":  # main_db is off for it (see _main): it reads the database read-only
         return run_report(args, app.home, app.now())
     if args.what == "provider-facts":

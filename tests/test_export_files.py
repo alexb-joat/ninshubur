@@ -9,10 +9,11 @@ import stat
 
 import pytest
 
+from ninshubur.__main__ import main
 from ninshubur.db import connect
 from ninshubur.export_facts import export_provider_facts
 from ninshubur.logs import write_private
-from tests.conftest import NOW
+from tests.conftest import NOW, write_config, write_profiles
 
 
 @pytest.fixture
@@ -92,3 +93,30 @@ def test_a_private_file_is_private_also_while_it_is_written(tmp_path, monkeypatc
 def test_line_ends_are_written_as_given(tmp_path):
     write_private(tmp_path / "a.ics", "a\r\nb\r\n", newline="")
     assert (tmp_path / "a.ics").read_bytes() == b"a\r\nb\r\n"
+
+
+# -- the command ----------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def cli(home, capsys, monkeypatch):
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
+    write_config(home, sources={})
+    write_profiles(home)
+    connect(home).close()
+
+    def call(*args: str) -> tuple[int, str]:
+        code = main(["export", *args])
+        out = capsys.readouterr()
+        return code, out.out + out.err
+    return call
+
+
+@pytest.mark.parametrize("what", ["digest", "suggestions", "items", "prospects", "provider-facts", "run-report"])
+def test_an_output_that_cannot_be_written_is_named_in_one_line(cli, tmp_path, what):
+    folder = tmp_path / "mine"
+    folder.mkdir()
+    (tmp_path / "file").write_text("x")
+    before = sorted(tmp_path.rglob("*"))
+    for target in (folder, tmp_path / "file" / "under.csv"):
+        code, out = cli(what, "-o", str(target))
+        assert code == 2 and len(out.splitlines()) == 1 and str(target) in out and "cannot write" in out, out
+    assert [p for p in sorted(tmp_path.rglob("*")) if p.name.endswith(".tmp")] == [] and set(before) <= set(tmp_path.rglob("*"))
