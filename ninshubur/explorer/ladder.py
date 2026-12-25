@@ -14,8 +14,8 @@
 - **admitted**: still the lowest trust (Tier 3, held, "found by explorer"); only Alex promotes a site to a real
   source. Back to trial when the site looks like it changed hands: its address moves to a network it was never seen
   on during the trial (IPv4 /16, IPv6 /32: wide, because CDNs rotate addresses), or a fetch of its own front page is
-  more than ``content_shift_bits`` simhash bits from the one it was admitted with (dormant for now: the frontier
-  reads no URL twice, so the front page isn't read again after the trial); and when it has had no clean page for
+  more than ``content_shift_bits`` simhash bits from the one it was admitted with (only for a front page that an
+  order reads again, ``much.look_again``); and when it has had no clean page for
   ``admitted_stale_days`` (trust decays without fresh clean fetches).
 
 What stops a site at any rung (the frontier's ``stop_site``; nothing of it is fetched again): high taint, an
@@ -117,11 +117,12 @@ class Ladder:
 
     def after_fetch(self, site: str, url: str, *, code: str, clean: bool, taint: str | None,
                     taint_codes: tuple[str, ...] = (), fingerprint: int | None = None,
-                    addrs: tuple[str, ...] = ()) -> Step:
+                    addrs: tuple[str, ...] = (), again: bool = False) -> Step:
         """Move ``site`` on the ladder after a fetch of ``url``. ``code`` is the gate's (or the parser's) outcome,
         ``clean`` whether the page counts as a clean fetch, ``taint_codes`` the detectors that gave ``taint`` its
         severity (a lesser finding on the same page is not what stops a site),
-        ``fingerprint`` the page's simhash when it was read."""
+        ``fingerprint`` the page's simhash when it was read. ``again``: a second read of a page, which can stop a site or put it back
+        on trial like any read, and never counts toward admitting it."""
         s = self.site(site)
         stage = s.get("stage", "candidate")
         # Asked first, also of a site the frontier stopped on this very page (no yield, say): the graver reason is
@@ -149,6 +150,10 @@ class Ladder:
                           last_clean=now if clean else s.get("last_clean"), nets=json.dumps(sorted(set(nets) | set(seen))))
                 return Step(site, stage, "trial", f"re-trial: {why}")
         if not clean:
+            return Step(site, stage, stage)
+        if again:
+            with self.conn:
+                self.conn.execute("UPDATE explorer_sites SET last_clean=? WHERE site=?", (now, site))
             return Step(site, stage, stage)
         n = int(s.get("clean_fetches") or 0) + 1
         fp = s.get("fingerprint")

@@ -446,14 +446,15 @@ def usage(order: Order, home: Path, now: float) -> Usage:
     day = now - now % DAY
     conn = _open(home)
     try:
-        pages = (_rows(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?",   # as the quota counts them
-                       (order.id, day)) or [(0,)])[0][0]
+        count = "SELECT COUNT(*){} FROM explorer_frontier WHERE order_id=? AND fetched_at>=?"   # as the quota counts them
+        pages = (_rows(conn, count.format(" + COALESCE(SUM(earlier_today), 0)"), (order.id, day))
+                 or _rows(conn, count.format(""), (order.id, day)) or [(0,)])[0][0]   # the second: a database from before the column
     finally:
         if conn is not None:
             conn.close()
     recs = orders.record_lines(home, order.id)
     timed = [r for r in recs if isinstance(r.get("found_at"), (int, float))]
-    return Usage(pages, orders.different(recs), orders.different([r for r in timed if r["found_at"] >= day]),
+    return Usage(pages, orders.different(recs, order), orders.different([r for r in timed if r["found_at"] >= day], order),
                  max((float(r["found_at"]) for r in timed), default=None))
 
 

@@ -144,15 +144,16 @@ class ExplorerGate:
     async def aclose(self) -> None:
         await self.fetcher.aclose()
 
-    async def fetch(self, url: str, *, record: bool = True) -> Outcome:
+    async def fetch(self, url: str, *, record: bool = True, unless_changed: bool = False) -> Outcome:
         """Fetch one URL the frontier queued and record what came back. With ``record=False`` the caller records it
-        (``Frontier.record``) once the parser has said whether the page was useful."""
+        (``Frontier.record``) once the parser has said whether the page was useful. ``unless_changed`` lets the site answer 304 when
+        the page is as it was at the last read (code ``unchanged``, no body); without it the page always comes back in full."""
         if self.stopped:  # asked here too, so a stopped run doesn't count toward any host's error breaker
             return Outcome(url=url, status=None, code="stopped")
         host = host_of(url)
         plan = FetchPlan(url=url, key=f"explore:{url}", max_bytes=self.max_bytes, expected_content_type=self.expected,
                          purpose="explore")
-        f = await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,))
+        f = await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,), unconditional=not unless_changed)
         out = Outcome(url=url, status=f.status, code="ok", bytes=len(f.body), content_type=f.headers.get("content-type", ""),
                       final_url=f.final_url or url, addrs=self.resolved.get(host, ()))
         if f.headers.get("retry-after"):
@@ -177,6 +178,8 @@ class ExplorerGate:
                     self._attempt(url, o.code, "redirect", f"redirects to {target[:200]}")
         elif f.status == 200:
             out.body = f.body
+        elif f.status == 304 and unless_changed:
+            out.code = "unchanged"
         else:
             out.code = f"http_{f.status}"
         if out.code in SSRF_CODES:
