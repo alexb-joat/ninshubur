@@ -202,6 +202,7 @@ def load_prices(path: Path) -> dict:
     if not isinstance(facts, dict) or not isinstance(facts.get("providers"), dict):
         raise ValueError(f"{path.name} has no \"providers\" object; pass a file from `ninshubur export provider-facts`")
     index: dict[str, dict] = {}
+    shared: set[str] = set()  # short names that two differently priced models go by: they name neither
     for prov, pdata in facts["providers"].items():
         pdata = pdata if isinstance(pdata, dict) else {}
         sources = pdata.get("sources") if isinstance(pdata.get("sources"), dict) else {}
@@ -219,10 +220,15 @@ def load_prices(path: Path) -> dict:
                     raise ValueError(f"{path.name}: models[{key!r}].price.{what} is {v!r}, not a number of 0 or more")
             pricing = sources.get("pricing") if isinstance(sources.get("pricing"), dict) else {}
             entry = {"key": key, "provider": prov, "price": price, "source": pricing.get("url")}
-            for alias in {key, key.rsplit("/", 1)[-1], m.get("apiId")} - {None, ""}:
-                index[alias] = entry
+            for alias in {key.rsplit("/", 1)[-1], m.get("apiId")} - {None, "", key}:
+                if index.setdefault(alias, entry)["price"] != price:
+                    shared.add(alias)
+            index[key] = entry
+    for alias in shared:
+        if index[alias]["key"] != alias:  # a model whose full key it is keeps it
+            del index[alias]
     return {"file": path.name, "sha256": hashlib.sha256(raw).hexdigest(), "generatedAt": facts.get("generatedAt"),
-            "models": index}
+            "models": index, "shared": shared}
 
 
 def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
@@ -238,7 +244,10 @@ def list_cost(rater: Rater, s: dict, prices: dict) -> dict:
         return {**none, "note": "no token counts recorded"}
     entry = prices["models"].get(rater.model or rater.name)
     if entry is None:
-        return {**none, "note": f"model {rater.model or rater.name!r} has no price in {prices['file']}"}
+        name = rater.model or rater.name
+        if name in prices.get("shared", ()):
+            return {**none, "note": f"two prices in {prices['file']} go by {name!r}; write the model as provider/name"}
+        return {**none, "note": f"model {name!r} has no price in {prices['file']}"}
     price, usd, long_rows = entry["price"], 0.0, 0
     lc = price.get("longContext")
     for i, o in rater.usage:

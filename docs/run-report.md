@@ -5,7 +5,7 @@ sharing: the page holds aggregates and nothing that names anything.
 
 ```
 ninshubur export run-report                  # feeds/run-report-<YYYY-MM-DD>.md, everything stored
-ninshubur export run-report --days 30        # the time-stamped sections limited to the last 30 days
+ninshubur export run-report --days 30        # the time-stamped sections limited to the last 30 days, up to now
 ninshubur export run-report --format json    # the same numbers as JSON
 ninshubur export run-report -o report.md     # another path
 ```

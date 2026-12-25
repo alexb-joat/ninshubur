@@ -649,7 +649,7 @@ def offline_text(n: int) -> str:
 def lines(s: dict) -> list[str]:
     days = s["days"]
     out = [f"score, last {days} day{'s' if days != 1 else ''} ({s['day_names'][0]} to {s['day_names'][-1]}, UTC), counts with their n"]
-    out.append(f"  pages read        {s['pages']:,} in {days} days ({s['pages'] / days:.1f} a day; the timer's ceiling is "
+    out.append(f"  pages read        {s['pages']:,} in {_plural(days, 'day')} ({s['pages'] / days:.1f} a day; the timer's ceiling is "
                f"{s['pages_budget'] // days} a day)")
     out.append(f"  days worked       {s['days_worked']} of {days} (days with at least one page read)")
     out.append(f"  bytes read        {s['bytes']:,} of {s['bytes_budget']:,} budgeted for the window")
@@ -671,7 +671,7 @@ def lines(s: dict) -> list[str]:
                + (f"{rp:.1f} per 100 pages (n={s['records_pages']:,} pages)" if rp is not None else "no pages, so no rate (n=0)"))
     d = s["publication_to_stored"]
     out.append("  publication to stored  " + (f"median {age_text(d['median_s'])} (n={d['n']:,}, {d['left_out']} left out: published after first seen)"
-                                              if d["n"] else f"not recorded: no explorer item with a publication time (n=0, {d['left_out']} left out)"))
+                                              if d["n"] else f"not recorded: no explorer item with a usable publication time (n=0, {d['left_out']} left out)"))
     for who in heartbeat.WHO:
         u = s["uptime"].get(who)
         out.append(f"  uptime {who:<9} " + (f"{u['share'] * 100:.1f}% worked {u['worked']} of {u['n']} due cycles (n={u['n']})"

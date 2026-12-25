@@ -549,3 +549,10 @@ def test_urls_of_a_site_that_refused_its_probes_are_not_said_to_return(tmp_path)
     by = {e["cause"]: e for e in rep["causes"]}["probe_no_answer"]
     assert (by["urls_held"], by["sites_held"], by["urls_back"], by["cost"], by["urls_return"]) == (45, 2, 5, 40, False)
     assert "45 URLs dropped on 2 sites (5 of them return when their site reopens; those are not in the cost)" in "\n".join(score.loss_lines(rep))
+
+
+def test_one_day_is_a_day_and_items_without_a_usable_time_are_not_called_none(tmp_path):
+    s = score.summary(tmp_path, NOW, 1)
+    assert " in 1 day (" in "\n".join(score.lines(s))
+    s["publication_to_stored"] = {**s["publication_to_stored"], "n": 0, "left_out": 4}
+    assert "not recorded: no explorer item with a usable publication time (n=0, 4 left out)" in "\n".join(score.lines(s))

@@ -255,6 +255,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - In `ninshubur evaluate`, the cost per company is left empty, with the count, when only some answered rows have token counts; the cost of 2 rows was divided by every answer. The `--json` report is valid JSON again: a number that cannot be computed is `null`, not `NaN`.
 - `ninshubur check` refuses a `budgets.daily_human_minutes` that is not a number of 0 or more (`lots` passed, and `budget` printed it), and names a top-level key of config.yaml that nothing reads, such as `budgtes`, in a note.
 - A hiring suggestion also ends when one of its jobs has closed and the others are older than 30 days. It stayed, still saying "2 open postings", when no job qualified any more.
+- Small repairs in the reports: `export run-report --days N` ends now, so a row written while the clock was ahead is left out; the run report lists redirects the gate would not follow, not fetches "refused before any request"; `score` says "1 day", and "no item with a usable publication time"; `evaluate --prices` gives no price to a short model name that two providers price differently, and says to write provider/name.
 
 ## 0.3.2 - 2026-12-19
 

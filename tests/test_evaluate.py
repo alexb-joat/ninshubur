@@ -383,3 +383,15 @@ def test_json_stays_valid_when_a_number_cannot_be_computed(home, sheet):  # noqa
     out = json.loads(E.to_json(rep), parse_constant=refuse)
     assert out["raters"][0]["kappa"] is None and out["raters"][0]["kappa_ci"] == [None, None]
     assert "nan" not in E.render_markdown(rep).lower().split() and "nan–nan" not in E.render_markdown(rep)
+
+
+def test_a_short_model_name_two_providers_price_differently_takes_neither_price(home, sheet):  # noqa: F811
+    two = {"providers": {p: {"models": {f"{p}/m-1": {"price": {"input": v, "output": v}}}} for p, v in (("a", 9.0), ("b", 1.0))}}
+    path = home / "facts.json"
+    path.write_text(json.dumps(two), encoding="utf-8")
+    prices = E.load_prices(path)
+    assert prices["models"]["a/m-1"]["price"]["input"] == 9.0 and "m-1" not in prices["models"]
+    s = L.read_sheet(sheet)
+    named = E.sheet_rater(copy_with(home, sheet, RATER, edit=lambda r: r.update(model="m-1", input_tokens="1", output_tokens="1")), s, "second")
+    note = E.evaluate(s, [named], reps=50, now=NOW, prices=prices)["raters"][0]["cost"]["note"]
+    assert note == "two prices in facts.json go by 'm-1'; write the model as provider/name"
