@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import time
 
 import httpx
 import pytest
 import yaml
 
+from ninshubur import lockfile
 from ninshubur.analyze import qualify as Q
 from ninshubur.db import SCHEMA_VERSION, connect, j, one, rows
 from ninshubur.llm import LLMClient, LLMError
@@ -459,6 +462,9 @@ def test_a_killed_run_does_not_block_the_next_one(home):
     p, _, _ = run_once(home, server, [subject()])
     lock = Q.run_lock(home, p)
     lock.write_text("pid 999999999\n", encoding="utf-8")
+    if os.name == "nt":  # a pid can't be looked up there without ending its process, so only the lock's age tells
+        old = time.time() - lockfile.STALE_S - 1
+        os.utime(lock, (old, old))
     assert run_once(home, server, [subject()], again=True)[1].answered == 1 and not lock.exists()
 
 
