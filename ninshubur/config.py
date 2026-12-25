@@ -369,7 +369,7 @@ def _validate_values(cfg: Config) -> None:
         if s.kind != "usd" and s.path[:2] != ("costs", "minutes"):
             continue
         raw = lookup(cfg.data, s.path)
-        if raw is MISSING:
+        if raw is MISSING or (s.key == "corroboration_value_usd" and raw == math.inf):  # .inf: the policy's number counts
             continue
         node = cfg.data
         for part in s.path[:-1]:

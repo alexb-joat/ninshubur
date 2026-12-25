@@ -60,3 +60,8 @@ def test_health_says_that_the_named_profiles_file_is_not_there(home, monkeypatch
     monkeypatch.setenv("NINSHUBUR_PROFILES", str(home / "gone.yaml"))
     why = {r.code: r.text for r in health.read(home, 1_800_000_000).why}
     assert "profiles_missing" in why and "gone.yaml" not in why["profiles_missing"] and str(home) not in why["profiles_missing"]
+
+
+def test_an_infinite_corroboration_value_still_loads(home):
+    (home / "config.yaml").write_text("corroboration_value_usd: .inf\n", encoding="utf-8")
+    assert load_config(home).get("corroboration_value_usd") == float("inf")
