@@ -192,12 +192,16 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
         os.close(fd)
     conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA synchronous=NORMAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
-    conn.execute("PRAGMA secure_delete=ON")  # a deleted row is overwritten with zeros, not left in a free page
-    migrate(conn)
+    try:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
+        conn.execute("PRAGMA secure_delete=ON")  # a deleted row is overwritten with zeros, not left in a free page
+        migrate(conn)
+    except BaseException:
+        conn.close()  # Windows neither moves nor deletes a file that is still open, and moving a damaged one away is the way out
+        raise
     for suffix in ("", "-wal", "-shm"):
         p = Path(str(path) + suffix)
         if p.exists():
@@ -223,8 +227,12 @@ def connect_readonly(home: Path | None = None, path: Path | None = None) -> sqli
     uri = path.resolve().as_uri() + ("?mode=ro" if live else "?mode=ro&immutable=1")
     conn = sqlite3.connect(uri, uri=True, timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA query_only=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("PRAGMA busy_timeout=30000")
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

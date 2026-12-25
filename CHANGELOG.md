@@ -77,6 +77,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur sources boards --watch` and `--unwatch` no longer write over a `boards.yaml` they can't read whole: broken YAML lost every watched board, and an entry that is no board name was dropped. They now refuse in one line, before the board is fetched, and leave the file as it is. `ninshubur score` does the same with a history it can't open or that is not plain UTF-8: it prints the score, says that today's row was not stored, and exits with 1.
 - A `settings.yaml` that can't be read (another character set, broken YAML, a list, no right to read it) is refused in one line that names the file and the way out. It was left out with a warning or ended in a Python error; left out, a value you had set to 0 was the default again. `ninshubur health` still answers, with the new reason `settings_unreadable`. A single entry that can't be used is ignored with a warning, as before.
 - A `.env` you may not read gets advice about that file, where `ninshubur` told you to change the data folder.
+- On Windows the local page answers a write it refuses, such as one with an old token, every time. It closed the connection before it had read the request, and Windows then sometimes dropped the answer.
+- A command that finds a database damaged closes it. The file stayed open while the program ran, and Windows doesn't move or delete a file that is open.
 
 ## 0.3.2 - 2026-12-19
 

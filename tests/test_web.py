@@ -11,6 +11,7 @@ import shutil
 import socket
 import sqlite3
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -694,6 +695,23 @@ def test_a_long_line_under_an_end_stop_is_moved_back_inside_the_map():
     app = (STATIC / "app.js").read_text(encoding="utf-8")
     assert "svg.querySelectorAll('text.s').forEach(keepInside)" in app
     assert "if (!b.width) return;" in app  # a map drawn while hidden measures 0 wide: leave it where it is
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT"])
+def test_a_refused_write_still_takes_the_body_so_that_the_answer_arrives(page, method):
+    """A connection closed on an unread body is reset, and Windows then drops the answer: the reader saw a network error."""
+    with socket.create_connection(("127.0.0.1", page.port), timeout=10) as s:
+        s.sendall(f"{method} /api/stop HTTP/1.1\r\nHost: 127.0.0.1:{page.port}\r\nContent-Length: 4\r\n\r\n".encode())
+        got = b""
+        while b"\r\n\r\n" not in got:
+            got += s.recv(65536)
+        time.sleep(0.2)
+        s.sendall(b"{}")
+        time.sleep(0.1)
+        s.sendall(b"  ")  # a reset connection refuses this one
+        while more := s.recv(65536):
+            got += more
+    assert b" 403 " in got.splitlines()[0] or b" 405 " in got.splitlines()[0]
 
 
 # --- a file the page cannot read is never written over -------------------------------------------------------------------

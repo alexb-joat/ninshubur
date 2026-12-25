@@ -3,9 +3,12 @@
 """``ninshubur health``: ok, degraded or stopped, one test per stand-still rule and the all-clear case (fake clock)."""
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sqlite3
+
+import pytest
 
 from ninshubur import control, db, health, heartbeat
 from ninshubur.__main__ import main
@@ -418,6 +421,28 @@ def test_health_names_every_damage_that_stops_status(home, capsys, monkeypatch):
             if "database_unreadable" not in said:
                 missed.append(page)
     assert failed > 5 and not missed
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/fd"), reason="looks up this process's open files in /proc")
+@pytest.mark.parametrize("path", ["ninshubur.db", "explorer/explorer.db"])
+@pytest.mark.parametrize("page", [0, 1, 2])
+def test_a_damaged_database_is_not_left_open(home, capsys, path, page):
+    """Windows neither moves nor deletes a file that a program holds open, and moving it away is the advice the page's reader gets."""
+    store.connect(home).close()
+    db.connect(home).close()
+    file = home / path
+    data = bytearray(file.read_bytes())
+    data[page * 4096:(page + 1) * 4096] = b"\xff" * 4096
+    file.write_bytes(data)
+    gc.disable()  # what is freed only by a later sweep is still open when the command returns
+    try:
+        health.check(home, NOW)
+        main(["status"])
+        main(["explore", "status"])
+        links = [os.readlink(f"/proc/self/fd/{fd}") for fd in os.listdir("/proc/self/fd") if os.path.islink(f"/proc/self/fd/{fd}")]
+    finally:
+        gc.enable()
+    assert not [x for x in links if x.startswith(str(home)) and ".db" in x]
 
 
 def test_a_database_that_is_being_written_is_read_again_before_it_is_called_damaged(home, monkeypatch):
