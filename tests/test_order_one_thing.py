@@ -79,6 +79,12 @@ THING = f"<h1>Tenor bell</h1>{FACTS}"
 LONG = f"<p>{'The bell was cast in the old yard and hung in the tower. ' * 5}</p>"
 
 
+@pytest.mark.parametrize("name", ["Памяти анны", "Pamięci anny", "Frau anna", "Hommage à anna", "In ricordo di anna", "Sećanje na anu"])
+def test_a_heading_that_begins_as_one_about_a_person_gives_nothing(name):
+    for facts in (FACTS, "Metal: bronze<br>Weight: 412 kg<br>Price: £900"):
+        assert read(f"<h1>{name}</h1>{facts}") == []
+
+
 @pytest.mark.parametrize("body", [
     *(f"{THING}<p>{label}: x</p>" for label in ("Born", "Geboren", "Role", "Team", "Staff", "Occupation", "Age", "Seller", "Owner", "Verkäufer", "Phone",
                                                 "E-mail", "Member since", "Рођена", "Recruiter",
