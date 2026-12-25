@@ -219,3 +219,10 @@ def test_a_day_without_a_time_joins_the_only_time_of_that_day(home, policy):
     s.read(OAK, gig("OAK TRIO", starts="2027-06-10T19:30:00Z"))
     assert s.rows("starts", "place") == [("2027-06-10 19:30 UTC", "Main hall")]
     s.conn.close()
+
+
+def test_a_page_that_gains_a_day_later_shows_each_day_once(hall):
+    # the first day was read alone, so its record has no start in its id; read again beside another day, it has
+    hall.read(ALL, gig(starts="2027-06-10"))
+    hall.read(ALL, gig(starts="2027-06-10"), gig(starts="2027-06-17", place="Loft"))
+    assert hall.rows("starts", "place") == [("2027-06-10", None), ("2027-06-17", "Loft")]

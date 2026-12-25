@@ -755,8 +755,10 @@ def _records_of_one_thing(conn: sqlite3.Connection, order, mine: list[tuple]) ->
         return _address(a.get("page")) != _address(fields.get(links[0])), -it["last_seen_at"], -it["id"]
     out = []
     for g in groups:
-        pages = [{mine[n][1].get("page"), *read_on.get(mine[n][0]["id"], ())} for n in g]
-        if len(set().union(*pages)) == sum(map(len, pages)):
+        pages: dict[str, set] = {}    # by the required values: two records with the same ones differ by the start in their id, never by a page
+        for n in g:
+            pages.setdefault(mine[n][3], set()).update({mine[n][1].get("page"), *read_on.get(mine[n][0]["id"], ())})
+        if len(set().union(*pages.values())) == sum(map(len, pages.values())):
             out.append(sorted(g, key=keep_first))
     return out
 
