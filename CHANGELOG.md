@@ -66,6 +66,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The explorer counts a record as a find once. A conference site that shows its own event on every page looked productive for ever and handed that event on again from each page (440 lines for 95 records, 9 to 22 Dec); now a repeat is not handed on, and 30 pages in a row with no new record stop the site (`no_yield`). Records of an order are still handed on again, since a price may have changed. The first open after the upgrade learns the known records from the handoff files.
 - An event the explorer finds on a second page or site is no longer stored again when its address, name and start are the same, such as an Eventbrite event listed on two of its country sites. `ninshubur explore inbox` and the `explorer_inbox` log line count these as copies. Copies stored before stay.
 - `ninshubur uptime` and `ninshubur score` no longer count a short pause as lost cycles: a stretch of at most 10 minutes with no daemon beat, after which the next beat found nothing due. Such pauses get their own `paused` line with their cause, and stay out of the share. On 15 to 20 Dec, five pauses of 48 to 89 s had been counted as 8 lost due cycles (91.3%) while every tick with work waiting ran (100%). Lost cycles from a stretch with no beat now carry the reason `no_beat`.
+- `ninshubur run --source NAME` refuses a source you paused, and says that `ninshubur sources enable NAME` resumes it. It used to fetch it anyway.
 
 ## 0.3.2 - 2026-12-19
 

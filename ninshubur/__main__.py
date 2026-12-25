@@ -53,7 +53,7 @@ from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
-from .schedule import CrawlBusy, Scheduler, budgets, health_label, per_source_stats, status_summary
+from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -396,6 +396,9 @@ def cmd_run(args, app: App) -> int:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
     except KeyError as e:
         print(e.args[0], file=sys.stderr)  # a KeyError prints its message in quotes
+        return 2
+    except SourcePaused as e:
+        print(f"refused: {e}", file=sys.stderr)
         return 2
     except CrawlBusy as e:
         who = e.holder() or "a process"

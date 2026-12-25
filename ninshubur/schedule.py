@@ -107,6 +107,10 @@ def failed_text(name: str, state: dict) -> str | None:
     return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
+class SourcePaused(Exception):
+    """A run named a source that a person paused: it is refused, and nothing is asked."""
+
+
 @dataclass
 class RunReport:
     source: str
@@ -1026,7 +1030,7 @@ class Scheduler:
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None, admitted_only: bool = False) -> list[RunReport]:
-        """Fetch the due sources (or ``only``). Raises CrawlBusy while another process on this data folder crawls: the
+        """Fetch the due sources (or ``only``, which must not be paused: SourcePaused). Raises CrawlBusy while another process on this data folder crawls: the
         daemon's tick and a manual ``run`` never crawl at once. ``look`` and ``lookup`` take no lock: they fetch one page
         or one event, and the shared clock (pace.py) spaces their requests with the crawl's."""
         if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
@@ -1039,6 +1043,8 @@ class Scheduler:
         names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
+        if only and not self.cfg.sources[only].enabled:
+            raise SourcePaused(f"source {only} is paused; `ninshubur sources enable {only}` resumes it")
         unusable = []  # named in a person's run; the daemon says it once in policy.jsonl
         for n in ([only] if only else [] if admitted_only else list(self.cfg.sources)):
             src = self.cfg.sources[n]

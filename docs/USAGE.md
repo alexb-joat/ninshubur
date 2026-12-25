@@ -66,7 +66,7 @@ last source ends. On 23 December 2026 the first `run` took 35 s with four of the
 to read `event-sites` (53 event pages), 1 min 32 s: one measurement each. That day's tests and runs downloaded about 4 MB.
 Later runs ask only what is due. A second `run` right away says
 "nothing due": each source has its own cadence (conference data daily, up to weekly while it does not change, Hacker News every 2 to 12
-hours). `run --force` fetches anyway.
+hours). `run --force` fetches anyway, and `run --source NAME` runs one source only; both leave a paused source alone.
 
 ## 3. Reading a suggestion
 

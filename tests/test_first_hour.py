@@ -15,7 +15,7 @@ import pytest
 from ninshubur import score
 from ninshubur.__main__ import build_parser, main
 from ninshubur.config import DEFAULTS
-from tests.conftest import NOW, SAMPLES, write_config, write_profiles
+from tests.conftest import NOW, SAMPLES, Seen, make_transport, public_resolver, trust, write_config, write_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -213,3 +213,25 @@ def test_the_readme_says_bench_needs_the_clone():
 def test_no_list_item_of_the_readme_starts_twice():
     items = [x[:40] for x in README.splitlines() if x.startswith("- ")]
     assert len(items) == len(set(items))
+
+
+# --- run and its sources -----------------------------------------------------------------------------------------------
+def feed_source(url: str = "https://blog.example.com/feed.xml", **over) -> dict:
+    return {"adapter": "feed", "params": {"feeds": [url]}, "trust": trust(2, "feed_entry.v1", "xml"), **over}
+
+
+@pytest.fixture
+def served(monkeypatch):
+    """What invented sites answer to ``run --replay DIR``: (host, path) to a reply of ``make_transport``."""
+    routes, seen = {("blog.example.com", "/robots.txt"): {"status": 404, "body": ""}}, Seen()
+    monkeypatch.setattr("ninshubur.replay.replay_transport", lambda folder: make_transport(routes, seen))
+    monkeypatch.setattr("ninshubur.replay.replay_resolver", public_resolver)
+    return routes, seen
+
+
+def test_a_paused_source_named_in_a_run_is_refused_and_nothing_is_asked(cli, home, served):
+    write_config(home, sources={"studio-notes": feed_source(enabled=False)})
+    code, out = cli("run", "--replay", "x", "--force", "--source", "studio-notes")
+    assert code == 2 and out == ("refused: source studio-notes is paused; `ninshubur sources enable studio-notes` "
+                                 "resumes it\n")
+    assert served[1].calls == []
