@@ -375,7 +375,8 @@ _EURO_THREE = re.compile(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9
 _SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
 _PER_SMALL = re.compile(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
 _SMALL_FIELD = re.compile(rf"(?:^|_){_SMALL}s?(?:_|$)", re.I)
-_STATION = re.compile(r"diesel|ben[sz]in|petrol|gas[oó]l|gazole|carburant|tankst|super\s?(?:e\s?5|e\s?10|9[58]|plus)|sans plomb|\be\s?(?:5|10)\b|\bsp\s?9[58]\b|"
+_STATION = re.compile(r"diesel|ben[sz]in|petrol|gas[oó]l|gazole|carburant|tankst|super\s?(?:e\s?5|e\s?10|9[58]|plus)|sans plomb|\be\s?(?:5|10)\b|"
+                      r"\bsp\s?9[58]\b|"
                       r"\bfuel|kraftstoff|brandstof|autogas|\blpg\b|\bcng\b|adblue|heizöl|pellet|strompreis", re.I)
 
 

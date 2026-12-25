@@ -37,7 +37,8 @@ LOOSE = "Metal: bronze<br>Weight: 412 kg<br>"
 TABLE = "<table><tr><td>Metal</td><td>bronze</td></tr><tr><td>Weight</td><td>412 kg</td></tr></table>"
 
 
-@pytest.mark.parametrize("facts", [LOOSE, f"<div>{LOOSE}<p>Seen from the yard.</p></div>", TABLE, f"<b>Metal:</b> bronze<br><b>Weight:</b> 412 kg{'<p>Hung in the tower.</p>'}"])
+@pytest.mark.parametrize("facts", [
+    LOOSE, f"<div>{LOOSE}<p>Seen from the yard.</p></div>", TABLE, "<b>Metal:</b> bronze<br><b>Weight:</b> 412 kg<p>Hung in the tower.</p>"])
 def test_a_page_about_one_thing_reads_loose_lines_and_plain_tables(facts):
     assert read(f"<h1>Tenor bell</h1>{facts}") == [WANT]
 

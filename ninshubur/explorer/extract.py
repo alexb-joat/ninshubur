@@ -45,8 +45,21 @@ from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, p
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
-from .shown import (MAX_NAMED, VISITS, _gives_a_street, a_home, beside, for_a_person, is_a_town, may_be_private, one_thing, reaches_a_person,
-                    refused, speaks_of, words)
+from .shown import (
+    MAX_NAMED,
+    VISITS,
+    _gives_a_street,
+    a_home,
+    beside,
+    for_a_person,
+    is_a_town,
+    may_be_private,
+    one_thing,
+    reaches_a_person,
+    refused,
+    speaks_of,
+    words,
+)
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
