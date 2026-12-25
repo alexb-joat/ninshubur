@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `example_texts` written as one text is read as one example, not as its single letters; a number there is refused with a sentence instead of a traceback.
+
 - `sources add --replace` keeps a source paused, and its own intervals when the adapter is the same; before, it dropped them without saying so.
 
 - An empty `timezone`, or a path such as `/etc/localtime`, now gives a warning and UTC, as an unknown name does; before, `check`, `run` and `suggest` ended in an error.

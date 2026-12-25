@@ -198,6 +198,13 @@ def load_profiles(home: Path | None = None, path: Path | None = None) -> dict[st
     return out
 
 
+def _texts(v: Any, name: str) -> list[str]:
+    """``example_texts``: a list, or one text (which was read as its single letters)."""
+    if v and not isinstance(v, list | str):
+        raise ProfileError(f"profile {name}: example_texts must be a list of texts")
+    return [str(t) for t in ([v] if isinstance(v, str) and v else v or [])]
+
+
 def _terms(v: Any, what: str, name: str) -> list[str]:
     if v is None:
         return []
@@ -307,7 +314,7 @@ def _profile(name: str, p: dict) -> Profile:
         cities=_terms(geos.get("cities"), "cities", name), countries=_terms(geos.get("countries"), "countries", name),
         pains=_terms(p.get("pains"), "pains", name), keywords=_terms(p.get("keywords"), "keywords", name),
         negative_keywords=_terms(p.get("negative_keywords"), "negative_keywords", name),
-        example_texts=[str(t) for t in (p.get("example_texts") or [])], thresholds=thresholds,
+        example_texts=_texts(p.get("example_texts"), name), thresholds=thresholds,
         tiers={"b": bool(tiers.get("b", False)), "c": bool(tiers.get("c", False))},
         home_base=p.get("home_base"), home_country=p.get("home_country"),
         target_companies=_entries(p.get("target_companies"), "target_companies", "name", name),
