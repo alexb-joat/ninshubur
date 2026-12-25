@@ -136,13 +136,13 @@ def test_the_daemon_fetches_nothing_and_does_not_probe_the_network_while_stopped
 
     def at_tick(i: int) -> None:  # no asserts here: the daemon swallows a tick's exceptions
         if i == 2:  # two ticks went by while stopped
-            seen.update(calls=list(env.seen.calls), probed=list(probed), events=events())
+            seen.update(calls=list(env.seen.calls), probed=list(probed), events=events(), alive=control.read_heartbeat(home)["at"])
             control.resume(home, now=NOW)
 
     ticks(env, 3, at_tick)
     assert seen["calls"] == [] and seen["probed"] == [], "no request, and no reachability probe either"
     assert seen["events"] == ["daemon_fetching_stopped"], "said once, not on every tick"
-    assert control.read_heartbeat(home)["at"] == NOW, "the daemon still says it is alive"
+    assert seen["alive"] == NOW, "the daemon still says it is alive"  # read while stopped: the crawl after it moves the clock
     assert env.seen.calls and probed, "the tick after the resume fetches again"
     assert events() == ["daemon_fetching_stopped", "daemon_fetching_resumed"]
 
