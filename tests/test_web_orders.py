@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from ninshubur import orders, web, webstate
+from ninshubur import heartbeat, ordercli, orders, web, webstate
 from ninshubur.explorer import frontier, store
 from ninshubur.logs import JsonlLog
 from tests.conftest import NOW
@@ -388,7 +388,7 @@ def test_web_order_preview_shows_schema_forecast_and_rungs_and_writes_nothing(pa
     s, got = post(page, "/api/order/preview", {"order": form(), "new": True})
     assert s == 200 and got["ok"] is True and got["schema"]["id"] == "order.courses-ml.v1" and got["schema"]["required"] == ["name", "url"]
     assert got["writes"] == "1 file, 1 schema, 2 URLs queued on 2 sites" and got["rungs"] == {}     # no explorer database yet: every site is new
-    assert any("pages a day: 40" in x for x in got["forecast_lines"]) and got["cannot"]
+    assert any("pages a day: 10 at first, up to 40" in x for x in got["forecast_lines"]) and got["cannot"]
     assert tree(home) == before
     seed_frontier(home, [("https://alder.example/x", "alder.example", "queued", NOW, None, None, "other-order")])
     conn = store.connect(home)
@@ -426,3 +426,15 @@ def test_web_order_try_asks_for_confirm_before_it_fetches_and_shows_values_witho
     s, again = post(page, "/api/order/try", {"order": shelf, "new": True, "url": url, "confirm": True})   # one try per host every 10 minutes
     assert s == 200 and again["verdict"] == "refused" and "10 min" in json.dumps(again)
     assert post(page, "/api/order/try", {"order": shelf, "new": True, "url": "x" * 3000, "confirm": True})[0] == 422
+
+
+def test_an_orders_page_and_its_preview_forecast_the_same_with_other_orders_running(home):
+    """Hunt of 25 Dec, finding 5: the page left the other running orders out and said "less 0 for the other running orders"."""
+    put(home, "state: running\n" + COURSES)
+    put(home, "state: running\n" + COURSES.replace("id: courses-ml", "id: other-order"), "other-order")
+    for k in range(7):
+        heartbeat.explorer_beat(home, now=NOW - 86400 * k, due=True, worked=True)
+    shown = webstate.order_detail(home, "courses-ml", NOW)[1]
+    facts = ordercli._facts(orders.load(home, "courses-ml"), home, NOW)
+    assert shown["forecast_lines"] == facts["forecast_lines"] and shown["forecast"] == facts["forecast"]
+    assert any("1 other running order counted" in x for x in shown["forecast_lines"])

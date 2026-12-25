@@ -249,7 +249,7 @@ def cmd_resume(args, _app) -> int:
 # -- list, log, undo -------------------------------------------------------------------------------------------------
 def _row(order: Order, home: Path, now: float) -> dict:
     u = forecast.usage(order, home, now)
-    f = forecast.forecast(order, home, now)
+    f = forecast.history(order, home, now)
     per100 = None
     if f.yield_share is not None:
         each = f.per_productive_page if f.per_productive_page is not None else 1.0   # as the forecast: one a page where none gave any yet
