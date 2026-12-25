@@ -280,7 +280,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Feed entries that share one guid but have different links are all kept; before, one was stored. An entry is stored once more each time its feed goes between one and several holders of its guid, so one stored this way earlier appears again.
 - An RSS entry dated only in `dc:date`, or whose `pubDate` cannot be read, takes its date from `dc:date`; before, it was stored undated.
 - The README says the feed reader takes RSS 2.0 or Atom; RSS 1.0 is refused, as before.
-- A gold value that holds a U+2028, U+2029 or U+0085 character no longer breaks `gold build` or keeps `forget` from cleaning the pairs file.
+- A gold value that holds a U+2028, U+2029 or U+0085 character no longer breaks `gold build`: the pairs file is cut at its real line ends only.
 - `gold build --limit N` run again reaches the records it has not asked for yet; before, N failing records were asked every time.
 - `gold build` with a sample that gives a new address for a record already on disk fetches that page; before, the old page was scored against the new values.
 
