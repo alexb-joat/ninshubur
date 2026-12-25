@@ -205,7 +205,7 @@ What it does not do yet, each with the place that shows it (a test, a doc or a l
 - **Only a source with an adapter can be read.** A source names one of the adapters in `ninshubur/adapters/`; a site none of them reads stays closed until someone writes one, unless it publishes an Atom feed or an RSS feed (not the older RDF kind), which the `feed` adapter reads from the https URLs you list. (ninshubur/adapters/feed.py:31)
 - **Pages are read as the server sends them.** No browser or JavaScript engine is part of it (the runtime dependencies are httpx and PyYAML, and tzdata on Windows), so text a page builds in the browser is not seen. (pyproject.toml:12)
 - **The content detectors match known patterns.** Hidden characters, prompt-injection phrasing, active HTML and key-like strings are flagged by pattern; a hostile page that uses none of them is not flagged. (ninshubur/detectors.py:88)
-- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:1312)
+- **`forget` matches by name and leaves your own files as they are.** A namesake is forgotten and blocked too, a name that is only close is listed and not deleted, the explorer's folder is not searched; exported files, config and profiles that mention the name are listed, and crawled text that mentions a person is counted, neither is rewritten; the retention sweep runs only while Ninshubur runs. (ninshubur/erase.py:10; ninshubur/schedule.py:1312)
 
 ## Layout
 
@@ -229,8 +229,8 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
-X / Reddit HTML, no person data outside the B2B professional whitelist, no cloud model for anything marked as
-person data (a name inside running text is not detected). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+X / Reddit HTML, person records hold only the B2B professional fields, no cloud model for anything marked as
+person data (a name inside running text is not detected, and posting and comment text is stored as written; see [PRIVACY.md](PRIVACY.md)). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4
@@ -238,8 +238,9 @@ pages per page whose path names speakers, sponsors, exhibitors, partners, the li
 same site only (G17). The explorer is the one part that
 follows links. It fetches nothing until you run `ninshubur explore run`, `step` or `reach`, ask for one page with `ninshubur order try`
 (Try on a page on the Orders tab), or install its hourly timer
-with `deploy/linux/install-explorer.sh`, and it runs only on Linux. It asks `hn.algolia.com`, `api.github.com` and
-`mastodon.social` about your profile topics and probes three job-board APIs, then follows links from what it
+with `deploy/linux/install-explorer.sh`, and it runs only on Linux. `explore reach` asks `hn.algolia.com`, `api.github.com` and
+`mastodon.social` about your profile topics and keywords and your orders' search words, and probes three job-board
+APIs. `explore run` follows links from what it
 finds, at most 2 hops (3 on a site whose page just brought a new record) and 20 links per page. Its pages are
 parsed in a bubblewrap sandbox. Its requests go through the
 same gate as the crawler's (robots.txt, the User-Agent, private addresses refused, STOP), under tighter limits

@@ -3,17 +3,84 @@
 Ninshubur gathers business information to time outreach. It is designed so that the narrowest
 lawful reading is the only reading the code can take.
 
+## What goes over the network
+
+Ninshubur runs on your computer. It has no server of its own and reports nothing to its author. It contacts
+the addresses below, and only for the sources, commands and settings you turn on. Each of those hosts sees your
+IP address, and your DNS resolver sees the host names.
+
+Every web request carries a `User-Agent` that names Ninshubur and its version. By default its contact address is
+this project's issue page, not you; change `user_agent` in `config.yaml` to be reached yourself. No login is sent.
+A cookie that a site sets is kept in memory and sent back to that site until the running command or daemon
+stops; it is never written to disk.
+
+### The crawler (`ninshubur run`, `look`, `sources test`, `gold build`)
+
+| Source | Address | What is sent |
+|---|---|---|
+| Hacker News | `hn.algolia.com` | the source's search words (`queries`, `show_hn_queries`), thread numbers |
+| confs.tech | `raw.githubusercontent.com` | the years and topics set for the source, as file names |
+| Greenhouse, Lever, Ashby | `boards-api.greenhouse.io`, `api.lever.co`, `api.ashbyhq.com` | the names of the company boards you listed |
+| Workday, Eightfold, Phenom | each listed company's own careers host | the company, and the search words and location you set (Workday takes them in a `POST`) |
+| Google and Atlassian careers | `www.google.com`, `www.atlassian.com` | for Google, the search words and location you set |
+| openFDA | `api.fda.gov` | the ingredient names you set |
+| Status pages | the status host you set for each provider | nothing beyond the request |
+| Provider documents | `platform.claude.com`, `developers.openai.com`, `learn.chatgpt.com` | nothing beyond the page address |
+| Feeds | the hosts of the feed addresses you listed | nothing beyond the request |
+| Event websites | each event's own site, taken from the event list | nothing beyond the page address |
+| `gold build` | the page of each record in your sample | nothing beyond the page address |
+
+It also reads each host's `robots.txt`.
+
+### The explorer (`ninshubur explore`, `order try`)
+
+The explorer is a second program inside Ninshubur. It does nothing until you run `explore run`, `step` or `reach`,
+try a page for an order, or install its hourly timer. It runs on Linux only. When it runs:
+
+- **`explore reach` sends words from your profiles to three search services.** Topics **and keywords** of
+  your profiles, and the search words of your running orders, go to `hn.algolia.com` (as a search),
+  `api.github.com` (as a repository topic) and `mastodon.social` (as a hashtag), a few at each run. Don't put
+  anything private there, such as a client's name. `explore reach --dry-run` shows what would be sent. The
+  hourly timer runs `explore run`, which does not search.
+- `explore reach` also asks `boards-api.greenhouse.io`, `api.lever.co` and `api.ashbyhq.com` about company names it found in
+  job-board links the crawler had seen.
+- It visits sites nobody has reviewed: those your orders or `explore queue` name, those the searches return,
+  those the crawler saw linked, and links it finds on their pages. It first reads `robots.txt` and asks for a
+  made-up address, to learn how the site answers a missing page. Denied hosts (LinkedIn among them) are never
+  visited.
+
+From Mastodon it reads a post's number, date and linked address, never its text or its author. From GitHub it
+reads a repository's name, home page, star count and whether it is a fork or archived.
+
+### Models
+
+The model server you set in `llm.local` runs on this computer. `ninshubur embed` and the daemon (with
+`relevance.embeddings` on) give it posting and comment titles and texts; `qualify` and the Prompts tab's try-out
+give it questions about companies. `embed` also gives it the words of your profiles. Nothing else leaves the computer for a model unless you turn on the `router`
+or `cloud` slot and run `qualify --slot` (see Qualifying).
+
+**One trap:** Ollama serves its cloud models from the same local address. A `llm.local.model` whose name ends
+in `cloud` sends the text to Ollama's servers, and Ninshubur does not notice. Don't choose one;
+`OLLAMA_NO_CLOUD=1` turns them off in Ollama.
+
+Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
+
 ## Person data
 
-- **Scope.** B2B professional fields only: `name, handle, title, company, company_domain,
-  office_city, country, tz, seniority, department`. Everything else (home address, street,
-  postcode, personal email or phone, date of birth, photo) is dropped at the storage gate
-  (`policy.allow_store`) and never written.
-- **Sources.** One source stores person records today: the public speaker and sponsor pages of
-  event websites (next section). Hacker News items keep the comment author's public username. No
-  licensed contact provider and no social API is connected; none is built. No LinkedIn, no Reddit
-  HTML, no Facebook, no X, nothing behind a login.
-- **Granularity.** City level only: no street, postcode or coordinates.
+- **Person records** hold B2B professional fields only: `name, handle, title, company, company_domain,
+  office_city, country, tz, seniority, department`. Other fields are dropped at the storage gate
+  (`policy.allow_store`). One source makes such records today: the public speaker and sponsor pages of
+  event websites (below). City level only: no street, postcode or coordinates.
+- **Text is kept as it was written, and it can hold anything.** The field list above does not filter the text
+  of a posting or a comment. **Every Hacker News comment in the threads it reads is stored whole, with its
+  author's username**, also a comment from a person looking for work. If that person wrote an e-mail address,
+  a phone number, a home address or a date of birth, it is stored too. A job posting can name a recruiter.
+  These texts have no 12-month limit, and `forget person` counts the texts that name the person but does not
+  edit or delete them.
+- **Sources not used.** No licensed contact provider is connected and none is built. No social network's posts
+  are stored. No LinkedIn, no Reddit HTML, no Facebook, no X, nothing behind a login.
+- **The explorer** drops the parts of a page that the page marks as a person, and gives no rows from a list
+  that looks like a list of people. Both rules miss things: a name inside a title or a description is kept.
 - **Legal basis.** Each record carries `legal_basis` (`legitimate_interest`, `contract`,
   `public_business_info` or `licensed`). The legitimate-interest assessment is reviewed and
   signed off by the operator (Alex, 2026-10-14).
@@ -38,13 +105,19 @@ lawful reading is the only reading the code can take.
   wrote, by the names as stored and as typed only: forgetting "Quillfeather Ltd" leaves "the
   quillfeather summit" in a note (saved evaluation pages, below, also go by the name without its
   legal form). A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
-  again (for a person that includes namesakes); `--lift` takes it off (for a company also the name
+  again as a person record (for a person that includes namesakes); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
-  **Limits, each shown in the preview:** your own files (exported digests, CSVs, label sheets,
+  **Which names count as the same person:** capitals and punctuation don't matter, and neither does a title or
+  form of address before a name of two or more words ("Dr. Max Weber", "Herr Max Weber" and "Max Weber" are
+  one). A name that is only close (an initial, a middle name, a missing accent, another word order, a surname
+  alone) is listed and **not deleted**, because it may be someone else: forget it by the name shown. The list
+  does not catch nicknames or the same name in another alphabet.
+  **Limits:** your own files (exported digests, CSVs, label sheets,
   config and profiles) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited; people who name a forgotten company as their
-  employer keep their records until you forget them by name.
+  employer keep their records until you forget them by name. **The explorer's folder is not searched**, and
+  nor are the log files.
 - **Saved evaluation pages.** One command keeps whole pages on disk: `ninshubur gold build` fetches the page of
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
@@ -71,15 +144,33 @@ lawful reading is the only reading the code can take.
   it. The pair lines (`pairs.jsonl`) keep the sample's API values for the declared fields, which have no
   person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md) lists exactly what holds and what does
   not.
-- **Models.** Anything containing person data goes to a local model only; the cloud endpoint is
-  refused before any request is built. Social posts keep handle, display name, URL, a short
-  excerpt and the date; accounts marked `noindex`, not `discoverable`, or labelled
-  `!no-unauthenticated` are skipped.
+- **Models.** Person records and embeddings go to the local model only; the `router` and `cloud` slots are
+  refused for them before any request is built (see the trap under What goes over the network).
 - **Qualifying.** `ninshubur qualify` runs only when you start it. It sends a model up to 12 evidence
-  lines per company, built from items without person data; e-mail addresses, links, @handles and
+  lines per company, built from items that are not marked as person records, which includes Hacker News
+  hiring comments; e-mail addresses, links, @handles and
   phone numbers are replaced first (names of people in running text are not detected). The default
   is the local model; a remote model needs `--slot` and a `--max-usd` cap. Prompts and replies are
   not logged; the label, the cited line numbers and a one-sentence reason are stored.
+
+## Where things about a person can be stored
+
+All of it is in your data folder (`~/.ninshubur` unless you set another).
+
+| Where | What | How long |
+|---|---|---|
+| `ninshubur.db`, person records | the fields under Person data | 12 months after the last sighting |
+| `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** |
+| `ninshubur.db`, snapshots | earlier copies of what a source listed | 30 days; the newest of each source stays |
+| `ninshubur.db`, suggestions, feedback, qualify answers | your notes and Ninshubur's texts; a suggestion can give a Hacker News username | no limit (the name of a swept or forgotten person record is replaced) |
+| `ninshubur.db`, other tables | link addresses, `robots.txt` texts, the hashed forgotten list | no age limit |
+| `explorer/` | its database, records waiting for the crawler, logs | the last 14 daily record files; the rest no limit |
+| `logs/` | addresses fetched (with search words in them), policy and model-call records without prompt text | **no limit**; delete them yourself |
+| `feeds/` | digests, exports, label sheets you made | until you delete them |
+| `gold/` | whole saved pages | 90 days |
+| `config.yaml`, `profiles.yaml` | what you wrote there | yours |
+
+To remove everything, stop Ninshubur and delete the data folder.
 
 ## Event websites (speakers, sponsors, exhibitors)
 
@@ -114,13 +205,16 @@ lawful reading is the only reading the code can take.
 | Statuspage | Public JSON summaries of providers we depend on. |
 | Event websites | Each organiser's own terms; robots.txt honoured; same-host public listings only; see above. |
 
-No adapter exists for arXiv, Stack Exchange, Nominatim, Mastodon, Google News or a licensed contact
-provider, so nothing is fetched from them. Each gets a row here when its adapter is admitted.
+The other adapters (Workday, Eightfold, Phenom, Google and Atlassian careers, openFDA, provider documents,
+feeds) have no terms note here yet; read the source's terms before you admit it. No adapter exists for arXiv,
+Stack Exchange, Nominatim, Google News or a licensed contact provider. Mastodon has no crawler adapter either,
+but the explorer searches it (above).
 
 ## Crawling floor
 
-robots.txt and Crawl-Delay honoured, at most 1 request per second per host, identifying
-User-Agent with a contact address, GET only except licensed APIs, no login, CAPTCHA or paywall
+robots.txt and Crawl-Delay honoured (with two reviewed exceptions, described in the README under For site
+owners), at most 1 request per second per host, identifying
+User-Agent with a contact address, GET only except the Workday job search, no login, CAPTCHA or paywall
 bypass, no proxies or fingerprint evasion. A source that answers with a CAPTCHA is marked
 `broken` and replaced by an official API or a licensed feed.
 
