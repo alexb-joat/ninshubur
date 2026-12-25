@@ -5,7 +5,7 @@
   <img alt="Ninshubur: trusted sources in, declared fields out, timed suggestions" src="docs/img/banner-light.svg" width="720">
 </picture>
 
-**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and hostile input quarantined while the last good data keeps serving.**
+**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and input a detector flags held back while the last good data keeps serving.**
 
 What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 

@@ -27,14 +27,16 @@ Run a website and want to recognise, block or report Ninshubur? See
   hidden-Unicode-stripped, length-capped and taint-scanned.
 - **Quarantine stores hashes, not content.** `quarantine` rows carry a URL hash and an excerpt
   hash; `logs/policy.jsonl` records the codes. `tests/test_malicious.py` greps the whole data
-  directory to prove injected text never lands on disk.
+  directory to check that the prompt injections and hidden characters in its test cases never
+  land on disk.
 - **No code paths for evasion.** No `subprocess`, `eval`, `pickle`, browser automation, CAPTCHA
   or paywall bypass anywhere in the package (asserted by tests). One exception, also asserted:
   `ninshubur/explorer/sandbox.py` starts `bwrap` to run the explorer's parser with no network, no
   home directory and an empty environment, and nothing else.
 - **Local files 0600, SQL parameterised, WAL.** Secrets only via environment variable names in
   config; `.env` loading warns when the file is group/world readable.
-- **LLM isolation (Phase 3).** Tainted text is never sent to a model; clean text goes inside
-  `<data>` tags as untrusted content; model output is never a fetch target, command or evidence.
+- **LLM isolation (Phase 3).** Text a detector flags is never sent to a model; in a prompt, crawled
+  text sits in a block marked as data, not instructions; model output is never a fetch target,
+  command or evidence.
 
 Report issues privately through GitHub private vulnerability reporting: https://github.com/alexb-joat/ninshubur/security/advisories/new.
