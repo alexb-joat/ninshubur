@@ -103,6 +103,7 @@ class Limits:
     tripwire_window_s: int = 86400
     probe_tries: int = 3
     disk_quota_bytes: int = 500_000_000
+    sites_at_once: int = 1          # of a cycle, asked at the same time; every site's own pace is as with 1
 
     @classmethod
     def from_policy(cls, policy: Policy) -> Limits:

@@ -119,6 +119,8 @@ The daemon, a manual `ninshubur run`, `look`, `lookup`, the page's Look now and 
 
 What stays with each process: the shared clock spaces the *starts* of requests. One process sends its requests to a host one at a time (G9); a request from another process can start while one is still under way, after the gap. A `Retry-After` answer and the error breaker (both G10) slow down only the process that received them. Two data folders on one machine are two crawlers and share nothing.
 
+The explorer asks one site after the other. With `explorer.sites_at_once` above 1 it asks that many at the same time, each at its own pace: G9, G42 and G44 hold for each host as before, two names that resolve to one address are not asked together, and what the sites answer is parsed and recorded one page after the other, with no request open. A safety stop that a page's content sets off (the tripwire) then comes after the other sites of the same group were asked too, at most that number less one. The STOP file is still looked at before every request.
+
 ## Job boards found in crawled text
 
 | # | Promise | Enforced in | Test |

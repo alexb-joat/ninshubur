@@ -77,6 +77,7 @@ MERGE_RULES: dict[tuple[str, ...], str] = {
     ("explorer", "max_body_bytes"): "min",
     ("explorer", "daily_bytes"): "min",
     ("explorer", "min_delay_s"): "max",
+    ("explorer", "sites_at_once"): "min",
     ("explorer", "near_duplicate_hamming"): "max",
     ("explorer", "near_duplicate_share"): "min",
     ("explorer", "no_yield_pages"): "min",
@@ -194,6 +195,7 @@ RANGES: dict[tuple[str, ...], Range] = {
     ("explorer", "min_delay_s"): Range(0, hi=86400, why="a run waits this long between two requests to one host (its "
                                                         "robots.txt, then the page), so over a day one run would "
                                                         "hang for days"),
+    ("explorer", "sites_at_once"): Range(1, whole=True, why="1 asks one site after the other; a cycle with none asks nobody"),
     ("explorer", "near_duplicate_hamming"): Range(0, whole=True, why="simhash bits, " + _COUNT),
     ("explorer", "near_duplicate_share"): Range(0, why=_SHARE),
     ("explorer", "no_yield_pages"): Range(0, whole=True, why=_COUNT),

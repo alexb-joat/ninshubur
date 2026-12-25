@@ -28,9 +28,9 @@ import httpx
 
 from ..adapters.base import AdapterSpec, FetchPlan
 from ..config import Config, SourceConfig
-from ..fetch import Fetcher, resolve_host, retry_after_s
+from ..fetch import Fetched, Fetcher, resolve_host, retry_after_s
 from ..policy import Policy, host_of, is_ip_literal
-from . import psl, tripwire
+from . import psl, traps, tripwire
 from .frontier import SSRF_CODES, Frontier
 from .store import explorer_home
 
@@ -144,15 +144,30 @@ class ExplorerGate:
     async def aclose(self) -> None:
         await self.fetcher.aclose()
 
-    async def fetch(self, url: str, *, record: bool = True) -> Outcome:
+    def addresses(self, host: str) -> frozenset[str]:
+        """The addresses ``host`` would be asked at, or none when it should be asked on its own: it doesn't resolve, resolves to an
+        address that may not be asked, or is denied. The fetcher makes the same lookup last, so this is no second one."""
+        return frozenset() if self.fetcher.policy.host_denied(host) else self.fetcher.addresses(host)
+
+    def pages_left(self) -> int:
+        """How many pages fit in what is left of today's bytes if each is as large as a page may be, with as much again for its
+        probe and robots.txt."""
+        return int((self.fetcher.daily_bytes - self.fetcher.bytes_today()) // (2 * self.max_bytes))
+
+    async def ask(self, url: str) -> Fetched:
+        """The request of ``fetch`` alone, robots.txt and the wait before it included: nothing is recorded or queued for it."""
+        plan = FetchPlan(url=url, key=f"explore:{url}", max_bytes=self.max_bytes, expected_content_type=self.expected,
+                         purpose="explore")
+        return await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host_of(url),))
+
+    async def fetch(self, url: str, *, record: bool = True, got: Fetched | None = None) -> Outcome:
         """Fetch one URL the frontier queued and record what came back. With ``record=False`` the caller records it
-        (``Frontier.record``) once the parser has said whether the page was useful."""
+        (``Frontier.record``) once the parser has said whether the page was useful. ``got`` is the answer when it was asked
+        for already (``ask``)."""
         if self.stopped:  # asked here too, so a stopped run doesn't count toward any host's error breaker
             return Outcome(url=url, status=None, code="stopped")
         host = host_of(url)
-        plan = FetchPlan(url=url, key=f"explore:{url}", max_bytes=self.max_bytes, expected_content_type=self.expected,
-                         purpose="explore")
-        f = await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,))
+        f = got or await self.ask(url)
         out = Outcome(url=url, status=f.status, code="ok", bytes=len(f.body), content_type=f.headers.get("content-type", ""),
                       final_url=f.final_url or url, addrs=self.resolved.get(host, ()))
         if f.headers.get("retry-after"):
@@ -195,19 +210,29 @@ class ExplorerGate:
             self.frontier.stop_site(site, f"ssrf_{via}: {code}")
         self.tripped = tripwire.check(self.app_home, self.frontier.limits, now=self.frontier.now()) or self.tripped
 
-    async def probe_soft404(self, host: str) -> bool | None:
-        """Ask for a random path nobody links to; 200 (or a redirect to the front page) stops the site. None when
-        nothing answered (stopped, refused, network error, or a 429/503 asking to come back later): the site stays
-        unprobed and ``probe_error`` says why."""
+    async def ask_probe(self, host: str) -> Fetched:
+        """The request of ``probe_soft404`` alone: nothing is recorded for it."""
         url = f"https://{host}/ninshubur-probe-{secrets.token_hex(8)}"
         plan = FetchPlan(url=url, key=f"explore-probe:{host}", max_bytes=65_536, expected_content_type=self.expected,
                          purpose="soft-404 probe")
-        f = await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,))
+        return await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,))
+
+    @staticmethod
+    def probe_passed(f: Fetched) -> bool:
+        """The random path was answered like a missing page, so the site's page may be asked for (``probe_soft404`` is False)."""
+        return not (f.error == "Stopped" or f.status is None or f.status in THROTTLED
+                    or traps.soft404(f.status, f.headers.get("location", "")))
+
+    async def probe_soft404(self, host: str, got: Fetched | None = None) -> bool | None:
+        """Ask for a random path nobody links to; 200 (or a redirect to the front page) stops the site. None when
+        nothing answered (stopped, refused, network error, or a 429/503 asking to come back later): the site stays
+        unprobed and ``probe_error`` says why. ``got`` is the answer when it was asked for already (``ask_probe``)."""
+        f = got or await self.ask_probe(host)
         self.probe_error = ""
         if f.error and f.error != "Stopped":
             code = self.probe_error = _error_code(f)
             if code in SSRF_CODES:
-                self._attempt(url, code, "connect", f.error_detail or "")
+                self._attempt(f.plan.url, code, "connect", f.error_detail or "")
         if f.error == "Stopped" or self.stopped or f.status is None:
             return None
         if f.status in THROTTLED:

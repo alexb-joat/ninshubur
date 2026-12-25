@@ -996,6 +996,11 @@ class Fetcher:
             self._addr_cache[host] = (now, addrs, bad)
         return addrs, bad
 
+    def addresses(self, host: str) -> frozenset[str]:
+        """The addresses a request to ``host`` would go to; none when it does not resolve or resolves to a non-public one."""
+        addrs, bad = self._lookup(host)
+        return frozenset(() if bad else addrs)
+
     def _private_address(self, host: str) -> str | None:
         """Return the first non-public address ``host`` resolves to, or None."""
         return self._lookup(host)[1]
