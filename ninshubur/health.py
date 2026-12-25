@@ -2,12 +2,15 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Twelve rules, each a short code, one plain sentence and a start time:
+Thirteen rules, each a short code, one plain sentence and a start time:
 
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
                     daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
                     disk can leave no word of it.
+``daemon_stopped``  the daemon ran in this folder and has given no sign for ``STOPPED_AWAKE_S`` seconds in which the machine was
+                    awake: ``degraded``. Not for one a person ended with Ctrl-C, nor beside ``cannot_store``, since a daemon that
+                    can't write gives no sign either.
 ``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
                     minutes (``clockwatch``): ``degraded``.
 ``clock_was_ahead`` the clock came back from a time days ahead, by which something was already deleted or stopped; for
@@ -108,6 +111,10 @@ def _names(names: list[str]) -> str:
 
 
 STARTING_S = 600.0  # how long after the machine's start a daemon may still be on its way
+# How long a daemon may give no sign while the machine is awake, or since it started. It gives one every 30 s, and in a long crawl as
+# long as requests finish. One that hangs is killed after 600 s (WatchdogSec=) and back 30 s later, and after a start it waits for the
+# login: three times that is no hiccup any more, and still soon enough to lose little.
+STOPPED_AWAKE_S = 1800.0
 
 
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
@@ -126,11 +133,14 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
             boot = None
         excused = heartbeat.excused(beats, now, "daemon", boot=boot)
         for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
-        for rule in (_cannot_store, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
+        for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
+                     _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
+            if any((rule, r.code) in ((_daemon_stopped, "cannot_store"), (_clock_jump, "daemon_stopped")) for r in rows):
+                continue  # a daemon that can't write gives no sign, and a stopped one does not "go on by itself"
             try:
                 hit = rule(home, now, for_explorer if rule is _explorer_idle else excused)
             except (OSError, sqlite3.Error):
@@ -247,6 +257,50 @@ def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) ->
     return Reason("cannot_store", f"The disk of the data folder is full: {disk.free // 1024} KB free, and one tick of the daemon can write "
                                   f"{need // 1024} KB. What a site answers can't be stored, so the daemon waits longer and longer "
                                   "before it asks again. Free some space, and it goes on by itself.", now, "degraded")
+
+
+def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    beat = control.read_heartbeat(home)
+    if beat is None or beat["ended"]:
+        return None
+    silent = _awake_since(beat, now, excused)
+    if silent <= max(STOPPED_AWAKE_S, 3 * (beat["tick_s"] or 0.0)):
+        return None
+    from .live import _answers, socket_path, supported
+    there = supported() and _answers(socket_path(home))
+    span = f"{silent / 3600:.0f} hours" if silent >= 2 * 3600 else f"{silent / 60:.0f} minutes"
+    text = (f"The daemon hangs: its process is there, but gave no sign for {span} with this computer awake; end it, and " if there else
+            f"The daemon has stopped: it gave no sign for {span} with this computer awake; ")
+    # a last sign dated later than now was written under a wrong clock
+    return Reason("daemon_stopped", f"{text}`{_start_command(home)}` starts it again.", beat["at"] if beat["at"] <= now else now - silent, "degraded")
+
+
+def _awake_since(beat: dict, now: float, excused: list[tuple[float, float]]) -> float:
+    """The seconds the machine was awake since the daemon's last sign, or at least that many. The heartbeats alone can't tell
+    a suspend the daemon has not reported yet, so the machine's own count is asked (``control.awake_clock``)."""
+    clock = control.awake_clock(now)
+    if clock is None or beat["awake_s"] is None:  # another time than now, or a daemon of an older version
+        silent = heartbeat.awake_s(excused, beat["at"], now)
+        return silent if clock is None else min(silent, clock[1])
+    boot, awake = clock
+    same = beat["boot_id"] == boot if boot and beat["boot_id"] else awake >= beat["awake_s"]
+    return awake - beat["awake_s"] if same else awake
+
+
+def _start_command(home: Path) -> str:
+    """What starts this folder's daemon: the service the installer made for it (``deploy/``), if there is one."""
+    user = Path(os.path.expanduser("~"))
+    for path, named, command in (
+            (Path(os.environ.get("XDG_CONFIG_HOME") or user / ".config") / "systemd/user/ninshubur.service",
+             f"Environment=NINSHUBUR_HOME={home}\n", "systemctl --user restart ninshubur"),
+            (user / "Library/LaunchAgents/dev.alexb-joat.ninshubur.plist",
+             f"<string>{home}</string>", "launchctl kickstart -k gui/$(id -u)/dev.alexb-joat.ninshubur")):
+        try:
+            if named in path.read_text(encoding="utf-8"):
+                return command
+        except (OSError, ValueError):
+            continue
+    return "ninshubur run --daemon"
 
 
 def _clock_jump(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:

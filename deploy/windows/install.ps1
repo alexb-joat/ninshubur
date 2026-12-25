@@ -11,6 +11,7 @@ $HomeDir = if ($env:NINSHUBUR_HOME) { $env:NINSHUBUR_HOME } else { Join-Path $en
 
 if ($Remove) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $HomeDir "logs\daemon.json") -ErrorAction SilentlyContinue  # so `ninshubur health` does not miss the daemon
     Write-Host "removed task $TaskName"
     exit 0
 }

@@ -100,10 +100,39 @@ def heartbeat_path(home: Path) -> Path:
     return Path(home) / HEARTBEAT
 
 
+def awake_clock(now: float) -> tuple[str, float] | None:
+    """(which start of the machine this is, the seconds it has been awake since): a clock no time correction moves. "" where a start has no
+    name (not Linux); on Windows the seconds count sleep too. None when ``now`` is another time than the present, about which it says nothing."""
+    if abs(now - time.time()) >= 60:
+        return None
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+    except (OSError, ValueError):
+        boot = ""
+    return boot, time.monotonic()
+
+
 def write_heartbeat(home: Path, tick_s: float, *, now: float | None = None) -> None:
     """The daemon calls this at every tick, and once per tick during a long crawl. Best effort: a heartbeat that cannot be written never stops a tick."""
     p = heartbeat_path(home)
     beat = {"at": round(now if now is not None else time.time(), 3), "tick_s": float(tick_s), "pid": os.getpid()}
+    if clock := awake_clock(beat["at"]):  # so ``health`` can tell a daemon that stopped from a machine that slept or was off
+        beat["boot_id"], beat["awake_s"] = clock[0], round(clock[1], 3)
+    _put_heartbeat(p, beat)
+
+
+def end_heartbeat(home: Path) -> None:
+    """A person ended this process's daemon with Ctrl-C: its last heartbeat says so, and ``health`` doesn't miss it."""
+    p = heartbeat_path(home)
+    try:
+        beat = json.loads(p.read_bytes()[:4096])
+    except (OSError, ValueError):
+        return
+    if isinstance(beat, dict) and beat.get("pid") == os.getpid():  # not another daemon's
+        _put_heartbeat(p, {**beat, "ended": True})
+
+
+def _put_heartbeat(p: Path, beat: dict) -> None:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f".daemon.{os.getpid()}.tmp")
@@ -116,7 +145,8 @@ def write_heartbeat(home: Path, tick_s: float, *, now: float | None = None) -> N
 
 
 def read_heartbeat(home: Path) -> dict | None:
-    """The daemon's last heartbeat ({"at": epoch, "tick_s": n, "pid": n}), or None if it never wrote one or it is unreadable."""
+    """The daemon's last heartbeat, or None if it never wrote one or it is unreadable. ``boot_id`` and ``awake_s`` are ``awake_clock``'s
+    (None from an older version), ``ended`` is whether a person ended the daemon with Ctrl-C."""
     try:
         beat = json.loads(heartbeat_path(home).read_bytes()[:4096])
     except (OSError, ValueError):
@@ -125,4 +155,7 @@ def read_heartbeat(home: Path) -> dict | None:
         return None
     tick = beat.get("tick_s")
     return {"at": float(beat["at"]), "tick_s": float(tick) if type(tick) in (int, float) else None,
-            "pid": beat.get("pid") if type(beat.get("pid")) is int else None}
+            "pid": beat.get("pid") if type(beat.get("pid")) is int else None,
+            "boot_id": beat.get("boot_id") if isinstance(beat.get("boot_id"), str) else "",
+            "awake_s": float(beat["awake_s"]) if type(beat.get("awake_s")) in (int, float) else None,
+            "ended": beat.get("ended") is True}

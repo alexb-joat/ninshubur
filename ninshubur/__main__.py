@@ -394,7 +394,7 @@ def cmd_run(args, app: App) -> int:
         try:
             asyncio.run(app.scheduler.daemon())
         except KeyboardInterrupt:
-            pass
+            control.end_heartbeat(app.home)
         return 0
     try:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
