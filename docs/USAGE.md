@@ -1059,9 +1059,13 @@ as it is two places; under `From` the page says that it is one.
   `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
   field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
-  organisation or a business. A list with a known label for a birth gives no rows. Nor does one with a label mostly
-  people have (`Occupation`, `Age`, `Captain`), when every name in it is two to four words with capitals and none usual in place names. One other
-  name (`Jan de Vries`, `Jane Hill`, `Anna`) lets the whole list through. A plain list of people with nothing but `Name` and `Town` can still give rows.
+  organisation or a business. A list with a known label for a birth gives no rows.
+- A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them: when more than half of the names are two to
+  four words with a capital each (`Anna Kowalski`, `Jan de Vries`, `Hill, Jane`, `Dr. A. Reed`). Nothing on the page tells such names from a thing's, so a
+  list of things written that way (`Tenor Bell`, `Bench Plane`) is lost too, also with prices. Names with a number, a small-letter word of their own or a
+  word such as `Ltd`, `Fund` or `Festival` don't count as people's, nor do those with the word their column is headed with (`Solo Box` under `Box`); nor do names in a column headed `Title` or `Item`. The list still fills empty fields of
+  records the page's structured data has. What can get through: a list where people are half of the names or fewer, first names alone (`Anna`), names
+  in small letters, longer ones, and a list where every such name ends in a place's word (`Jane Hill`, `Mary Church`).
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or

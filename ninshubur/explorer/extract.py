@@ -1165,7 +1165,7 @@ def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) ->
     """The rows and blocks a page shows with labels, each with its name, its own link and its values."""
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
-    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, numbers=_numbers(how))
+    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, numbers=_numbers(how), known=True)
 
 
 # What a site's own frame says of itself on any page. Data of any other type says that the page is about something else, or has a person on it.

@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""A list whose rows are people gives nothing, whatever stands beside the names (``shown._mostly_people``). All names and lists are invented."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ninshubur.explorer import extract
+
+BASE = "https://yard.example/list"
+# What the list is, its headings (the name's first) and its rows.
+PEOPLE = [
+    ("staff", "Name | Department | Office", "Anna Kowalski | Finance | B12; Jan de Vries | Library | C3; Mary Reed | Grounds | A1"),
+    ("staff, two", "Name | Department | Office", "Anna Kowalski | Finance | B12; Tom Reed | Library | C3"),
+    ("traders", "Name | Town | Trade", "Anna Kowalski | Lipa | tiler; Jan de Vries | Elsbeck | roofer; Mary Reed | Lipa | joiner"),
+    ("tutors with a price", "Name | Subject | Price per hour", "Anna Kowalski | Maths | £25; Tom Reed | Physics | £30; Ida Lund | Latin | £28"),
+    ("tutors, euro", "Name | Subject | Rate", "Anna Kowalski | Maths | 25 €/h; Tom Reed | Physics | 30 €/h; Ida Lund | Latin | 28 €/h"),
+    ("models", "Name | Height | Town", "Vera Lind | 172 cm | Lipa; Ida Novak | 178 cm | Elsbeck; Ana Moss | 175 cm | Lipa"),
+    ("players", "Name | Position | Club", "Pavel Dorn | keeper | Lipa Rovers; Tim van Dyk | wing | Lipa Rovers; Ola Berg | wing | Fen United"),
+    ("players, weight", "Name | Weight | Club", "Pavel Dorn | 80 kg | Lipa Rovers; Tim Moss | 76 kg | Lipa Rovers; Ola Berg | 71 kg | Fen United"),
+    ("players, numbered", "Name | Team | Goals", "1. Pavel Dorn | Reds | 4; 2. Tim Moss | Reds | 3; 3. Ola Berg | Blues | 3"),
+    ("board", "Name | Office | Since", "Dr. Anna Kowalski | Chair | 2019; Tom Reed | Clerk | 2021; Mrs Jane Hill | Treasurer | 2020"),
+    ("class", "Name | Grade | Subject", "Anna Kowalski | 5 | Art; Tom Reed | 4 | Art; Zoe Hall | 5 | Music"),
+    ("class, surname first", "Name | Grade | Subject", "Kowalski, Anna | 5 | Art; Reed, Tom | 4 | Art; Hall, Zoe | 5 | Music"),
+    ("class, initials", "Name | Grade | House", "A. Kowalski | 5 | Red; T. Reed | 4 | Blue; Z. Hall | 5 | Red"),
+    ("results", "Name | Grade | Result", "ANNA KOWALSKI | A | pass; TOM REED | B | pass; ZOE LUND | A | pass"),
+    ("artists", "Name | Medium | Studio", "Anna Kowalski | oil | 4; Bo Lindqvist | clay | 7; Mary Reed | print | 2"),
+    ("artists, one odd", "Name | Medium | Studio", "Anna Kowalski | oil | 4; Bo Lindqvist | clay | 7; Mary Reed | print | 2; Tom Moss | wood | 1; Zorka | ink | 3"),
+    ("memorial roll", "Name | Regiment | Village", "Albert Moss | Fen Rifles | Lipa; Ernest Hill | Fen Rifles | Lipa; William John Reed | Lipa Guards | Elsbeck"),
+    ("memorial roll, years", "Name | Regiment | Village", "Albert Moss (1891–1916) | Fen Rifles | Lipa; Ernest Dorn (1893–1917) | Fen Rifles | Lipa; William Reed (1890–1918) | Lipa Guards | Elsbeck"),
+    ("a family's graves", "Name | Plot | Row", "Anna Novak | 12 | C; Jan Novak | 13 | C; Ida Novak | 14 | C"),
+    ("members, places in the names", "Name | Town | Section", "Jane Hill | Lipa | A; Mary Church | Elsbeck | B; Tom Field | Lipa | A; Anna Kowalski | Fen | B"),
+    ("members, role in brackets", "Name | Town | Section", "Anna Kowalski (chair) | Lipa | A; Tom Reed (clerk) | Elsbeck | B; Ida Lund | Lipa | A"),
+    ("members, Irish and Scots", "Name | Town | Section", "Sean O'Dell | Lipa | A; Rory McFen | Elsbeck | B; Mary-Ann Reed | Lipa | A"),
+    ("volunteers", "Name | Day | Place", "Anna Kowalski | Monday | Shop; Tom Reed | Tuesday | Yard; Ida Lund | Friday | Shop"),
+    ("runners", "Name | Distance | Time", "Anna Kowalski | 10 km | 51:20; Tom Reed | 10 km | 48:03; Ida Lund | 10 km | 55:41"),
+    ("guides", "Name | Language | Region", "Anna Kowalski | Polish | North; Per af Lund | Swedish | South; Mary Reed | English | North"),
+    ("councillors", "Name | Ward | Party", "Cllr Anna Kowalski | East | Green; Cllr Tom Reed | West | Independent"),
+    ("tenants", "Name | Unit | Floor", "Anna Kowalski | 4 | 1; Tom Reed | 5 | 1; Ida Lund | 6 | 2"),
+    ("people and a firm", "Name | Town | Trade", "Anna Kowalski | Lipa | tiler; Tom Reed | Fen | roofer; Mary Lund | Lipa | joiner; Ida Moss | Fen | tiler; Fen Joinery Ltd | Lipa | joiner"),
+    ("couples", "Name | Town | Table", "Anna Kowalski | Lipa | 1; Tom and Ida Reed | Fen | 2; Mary Lund | Lipa | 1; Per Moss | Fen | 3; Ola Dorn | Fen | 3"),
+    ("Polish, staff", "Imię i nazwisko | Dział | Pokój", "Anna Kowalska | Księgowość | 12; Jan Wiśniewski | Kadry | 14; Łucja Żak | Biblioteka | 3"),
+    ("Polish, teachers", "Nazwa | Przedmiot | Klasa", "Anna Kowalska | Fizyka | 7a; mgr Jan Wiśniewski | Chemia | 8b; Łucja Żak | Biologia | 7b"),
+    ("Polish, tradesmen", "Nazwa | Miasto | Zawód", "Anna Kowalska | Lipno | glazurnik; Jan Żak | Lipno | dekarz; Ewa Lis | Borek | stolarz"),
+    ("Serbian, players", "Ime | Klub | Pozicija", "Marko Petrović | Lipa | krilo; Đorđe Ilić | Lipa | golman; Žarko Šarić | Fen | bek"),
+    ("Serbian, teachers", "Ime | Predmet | Razred", "Ana Petrović | Fizika | 7; Jovan Ilić | Hemija | 8; Mila Šarić | Biologija | 6"),
+    ("Serbian Cyrillic, staff", "Име | Одељење | Канцеларија", "Ана Петровић | Финансије | 12; Јован Илић | Библиотека | 3; Мила Шарић | Архив | 5"),
+    ("Serbian Cyrillic, traders", "Назив | Место | Занат", "Ана Петровић | Липа | кројач; Јован Илић | Борек | столар; Мила Шарић | Липа | пекар"),
+    ("German, club", "Name | Abteilung | Ort", "Uwe Brandt | Turnen | Elsbeck; Karin von der Au | Rudern | Lipa; Jürgen Öhler | Turnen | Lipa"),
+    ("German, craftsmen", "Name | Gewerk | Ort", "Uwe Brandt | Dachdecker | Elsbeck; Dipl.-Ing. Karin Vogt | Statik | Lipa; Jürgen Öhler | Maler | Lipa"),
+    ("German, class", "Name | Klasse | Note", "Lena Brandt | 7b | 2; Mia Vogt | 7b | 1; Jonas zu Hohen | 7a | 3"),
+    ("Russian, staff", "Имя | Отдел | Кабинет", "Анна Ковальская | Бухгалтерия | 12; Иван Петров | Архив | 3; Мария Лунд | Склад | 5"),
+    ("Russian, three names", "Название | Город | Разряд", "Ковальская Анна Ивановна | Липа | 1; Петров Иван Ильич | Борек | 2; Лунд Мария Олеговна | Липа | 1"),
+    ("Russian, initials", "Название | Город | Разряд", "Ковальская А. И. | Липа | 1; Петров И. И. | Борек | 2; Лунд М. О. | Липа | 1"),
+    ("Dutch, members", "Name | Town | Boat", "Jan de Vries | Lipa | Tern; Piet van den Berg | Fen | Heron; Ruud ter Horst | Lipa | Skua"),
+    ("Spanish, members", "Nombre | Ciudad | Sección", "María del Carmen López | Lipa | A; José Ruiz | Fen | B; Ana de la Vega | Lipa | A"),
+    ("one person", "Name | Town | Trade", "Anna Kowalski | Lipa | tiler"),
+]
+
+KEPT = [
+    ("walks", "Name | Start | Length", "Walk to the mill | Lipa | 5 km; Bridges at dusk | Elsbeck | 8 km"),
+    ("boats", "Name | Harbour | Hull", "Tern | Lipa | larch; Skua | Elsbeck | steel; Grey Heron | Lipa | oak"),
+    ("tools", "Name | Maker | Condition", "Bench plane | Fen Tools | good; Marking gauge | Fen Tools | worn; Tenon Saw | Lipa Steel | good"),
+    ("halls", "Name | Town | Seats", "Village Hall | Lipa | 80; Alder Hall | Elsbeck | 40; Fen Barn | Fen | 60"),
+    ("tractors", "Name | Year | Price", "Dorn Farmer 135 | 1971 | £4,000; Dorn Farmer 2 | 1968 | £3,500"),
+    ("boxes", "Box | Grower | Price", "Solo Box | Fen Farm | £14; Large Box | Fen Farm | £20; Flower Bucket | Lipa Farm | £9"),
+    ("funds", "Name | Funder | Closes", "Green Roofs Fund | Lipa Council | May; Small Museums Grants | Fen Trust | June; First Steps | Fen Trust | July"),
+    ("courses", "Name | Ort | Beginn", "Töpfern am Abend | Lipa | März; Brot backen | Elsbeck | Mai"),
+]
+# Nothing on the page tells these names from people's, so the lists are lost: a missing row is better than a private person's.
+LOST = [
+    ("bells", "Name | Town | Metal", "Tenor Bell | Lipa | bronze; Treble Bell | Lipa | bronze; Angelus Bell | Fen | bronze"),
+    ("camp sites", "Name | Town | Per night", "Sedge Farm | Lipa | £9; Gullhaven Sands | Fen | £8; Lathe Lock Camping | Fen | £10"),
+    ("tools", "Name | Maker | Price", "Bench Plane | Fen Tools | £40; Marking Gauge | Fen Tools | £12; Tenon Saw | Lipa Steel | £35"),
+]
+
+
+def cells(line: str) -> list[str]:
+    return [c.strip() for c in line.split("|")]
+
+
+def table(head, rows, linked):
+    name = '<a href="/x/{}">{}</a>' if linked else "{1}"
+    return f"<table><tr>{''.join(f'<th>{h}</th>' for h in head)}</tr>" + "".join(
+        f"<tr><td>{name.format(i, n)}</td><td>{a}</td><td>{b}</td></tr>" for i, (n, a, b) in enumerate(rows)) + "</table>"
+
+
+def blocks(head, rows, linked):
+    name = '<a href="/x/{}">{}</a>' if linked else "{1}"
+    return "".join(f"<div><h3>{name.format(i, n)}</h3><p>{head[1]}: {a}</p><p>{head[2]}: {b}</p></div>" for i, (n, a, b) in enumerate(rows))
+
+
+def read(head: str, rows: str, shape, linked=False, before="") -> list[dict]:
+    head, rows = cells(head), [cells(r) for r in rows.split(";")]
+    fields = {"name": {"type": "str"}, "url": {"type": "url"}, "one": {"type": "str"}, "two": {"type": "str"}}
+    asked = {"types": ["Product"], "map": {"name": "name", "url": "url"}, "labels": {"name": [head[0]], "one": [head[1]], "two": [head[2]]}}
+    how = {"recipes": "off", "person_fields": "off", "structured": asked}
+    page = f"<html><body>{before}<h1>List</h1>{shape(head, rows, linked)}</body></html>"
+    return extract.extract(page.encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"]
+
+
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("head, rows", [p[1:] for p in PEOPLE], ids=[p[0] for p in PEOPLE])
+def test_a_list_of_people_gives_no_rows(head, rows, shape, linked):
+    assert read(head, rows, shape, linked) == []
+
+
+@pytest.mark.parametrize("head, rows, shape", [(*k[1:], shape) for k in KEPT for shape in (table, blocks) if shape is table or k[0] != "boxes"])
+def test_a_list_of_things_keeps_its_rows_when_most_names_can_t_be_a_person_s(head, rows, shape):
+    assert [(r["name"], r["one"], r["two"]) for r in read(head, rows, shape)] == [tuple(cells(r)) for r in rows.split(";")]
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("head, rows", [k[1:] for k in LOST], ids=[k[0] for k in LOST])
+def test_a_list_of_things_with_names_like_people_s_is_lost(head, rows, shape):
+    assert read(head, rows, shape) == []
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+def test_such_a_list_still_fills_the_records_the_page_s_data_has(shape):
+    """The names are known then, and the list adds none."""
+    _, head, rows = LOST[0]
+    told = {"@type": "Product", "name": "Tenor Bell", "url": BASE}
+    got = read(head, rows, shape, before=f'<script type="application/ld+json">{json.dumps(told)}</script>')
+    assert got == [{"name": "Tenor Bell", "url": BASE, "one": "Lipa", "two": "bronze"}]
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("rows", ["Anna | Red | 1; Tom | Red | 1; Zorka | Blue | 2", "Jane Hill | Lipa | A; Mary Church | Elsbeck | B",
+                                  "Anna Kowalski | Lipa | A; Tern | Lipa | B; Skua | Fen | A"])
+def test_known_limits_of_the_rule(rows, shape):
+    """First names alone, only names that end in a place's word, and a few people among things give rows: they can't be told from boats and halls."""
+    assert len(read("Name | Group | Room", rows, shape)) == rows.count(";") + 1
