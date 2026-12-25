@@ -38,7 +38,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from .. import stopcodes
-from . import store, traps, yields
+from . import looks, store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
@@ -64,6 +64,7 @@ class Line:
     taint_codes: tuple[str, ...] = ()   # the detectors the page tripped, those of its worst severity first
     error_step: str = ""                # the step an unexpected exception came from (code is cycle_error:<Type>)
     left_out: int = 0                   # records the page lists past ``MAX_RECORDS``: not read
+    lapsed: dict[str, int] = field(default_factory=dict)  # records not handed off, by why: closed, over, cancelled
 
 
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
@@ -411,7 +412,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
     mapped = _order_fields(page) if spec is not None and page is not None else []
-    past: set[str] = set()  # of ``ids``, the events that are already over: kept and handed on, but not new
+    past: set[str] = set()  # of ``ids``, those already over or no longer live: kept as seen, but not new
+    dead: dict[str, str] = {}  # of ``ids``, those not to hand off, and why (``looks.lapsed``)
     if page is None:
         ids = []
     elif spec is not None:
@@ -419,6 +421,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     else:
         ids = [record_id({**r, "site": site}) for r in page.records]
         past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
+        dead = {i: why for i, r in zip(ids, page.records, strict=True) if (why := looks.lapsed(r, fr.now()))}
+        past |= set(dead)  # kept as seen, so the site is not read further for them
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
                      retry_after=out.retry_after)
@@ -462,7 +466,11 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
                          "taint": list(page.taint_codes)} for f in mapped]
             else:  # a repeat of a record main already has is left out; an order's record goes again, as its other fields may differ
-                todo = {i: r for i, r in zip(ids, page.records, strict=True) if not yields.is_handed(fr.conn, i)}
+                todo = {i: r for i, r in zip(ids, page.records, strict=True) if i not in dead and not yields.is_handed(fr.conn, i)}
+                for why in dead.values():
+                    line.lapsed[why] = line.lapsed.get(why, 0) + 1
+                if line.lapsed:
+                    fr.log.write({"event": "records_lapsed", "url": url[:300], "site": site, **line.lapsed})
                 recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
                         for r in todo.values()]
             if on_records and recs and on_records(recs) is not False and spec is None:  # not written: tried again on its next page

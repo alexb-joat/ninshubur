@@ -345,10 +345,12 @@ def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     dates = []
     if at is not None:
         dates.append(DateRef("event_start" if r["type"] == "event" else "posted", at, end if r["type"] == "event" else None))
+    # a job's validThrough, as the page wrote it: the day after which it is no longer open
+    closes = {"valid_through": r["end"]} if r["type"] == "hiring" and end is not None else {}
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
                 text="", published_at=published, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
-                       "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or ""},
+                       "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or "", **closes},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 

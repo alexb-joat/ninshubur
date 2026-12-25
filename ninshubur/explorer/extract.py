@@ -172,6 +172,14 @@ def _place(v, find: Callable[[str], dict | None]) -> str:
     return "online" if virtual else ""
 
 
+def _status(v) -> str:
+    """``cancelled`` or ``postponed`` when ``eventStatus`` says so; "" for a scheduled, moved or unstated one."""
+    if isinstance(v, dict):
+        v = v.get("@id")
+    word = re.split(r"[/#:]", v.strip())[-1] if isinstance(v, str) else ""
+    return {"EventCancelled": "cancelled", "EventPostponed": "postponed"}.get(word, "")
+
+
 def _record(obj: dict, base: str, find: Callable[[str], dict | None]) -> dict | None:
     types = _types(obj)
     if "JobPosting" in types:
@@ -197,6 +205,8 @@ def _record(obj: dict, base: str, find: Callable[[str], dict | None]) -> dict | 
     rec = {"type": kind, "name": name, "url": url or "", "start": start, "end": end, "place": place, "org": org}
     if kind == "event" and (published := _clip(obj.get("datePublished"), RECORD_CAPS["published"])):
         rec["published"] = published  # the event's own statement of when it was published, as the page wrote it
+    if kind == "event" and (status := _status(obj.get("eventStatus"))):
+        rec["status"] = status
     return rec
 
 

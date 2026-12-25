@@ -845,6 +845,14 @@ ours starts the count again; an offline, byte-budget or empty-queue cycle keeps 
 exits 1 (2 stays for the explorer's own stops: STOP file, no sandbox; a spent byte budget is waiting and exits 0). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
 
+**Only what is still live is handed off.** A job whose `validThrough` has passed, an event that has ended and an event
+the page calls cancelled are counted (`records_lapsed` in `explorer/logs/explorer.jsonl`) and not handed off. In doubt
+the record goes: a day counts as over 36 hours after it began in UTC, so it has ended everywhere; an event that names no
+end is kept for 30 days after its start; a postponed event is kept; so is a date before 1971, a job that closes before it
+was posted, or a date that does not read. An open job keeps its closing date (`valid_through`). This looks only at the
+moment of reading: what main already holds is left as it is, and the explorer reads a page once. An order's records are
+handed off as before.
+
 **The hand-off is one-way.** Events and jobs from sites in trial or admitted go to
 `explorer/out/YYYY-MM-DD.jsonl` (4 KB a line, 2 MB a file, 14 files kept). The main daemon reads them each tick,
 checks every line again, scans it again and stores what passes as **held** Tier 3 items of the source `explorer`,
