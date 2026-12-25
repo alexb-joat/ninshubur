@@ -16,7 +16,7 @@ import pytest
 
 from ninshubur import score
 from ninshubur.__main__ import build_parser, main
-from ninshubur.config import DEFAULTS
+from ninshubur.config import DEFAULTS, load_config
 from ninshubur.schedule import BROKEN_AFTER
 from tests.conftest import NOW, SAMPLES, Seen, make_transport, public_resolver, trust, write_config, write_profiles
 
@@ -281,7 +281,7 @@ def test_the_run_line_counts_the_failures_it_does_not_name(cli, home, served):
     assert "errors 2" in line and " | HTTP 404 from https://blog.example.com/feed.xml and 1 more; " in line
 
 
-@pytest.mark.parametrize("value", [0, -5, "fast", None, True, 0.001, float("nan"), float("inf"), [30]])
+@pytest.mark.parametrize("value", [0, -5, "fast", None, True, "0", "nan", "", 0.001, float("nan"), float("inf"), [30]])
 def test_a_tick_that_is_no_length_of_time_is_refused_in_one_line(cli, home, value):
     write_config(home, extra={"scheduler": {"tick_s": value}})
     for command in (("check",), ("run", "--daemon")):
@@ -291,10 +291,11 @@ def test_a_tick_that_is_no_length_of_time_is_refused_in_one_line(cli, home, valu
         assert "write for example `tick_s: 30`" in out
 
 
-@pytest.mark.parametrize("value", [1, 2.5, 30, 86400])
+@pytest.mark.parametrize("value", [1, 2.5, 30, 86400, "30", " 2.5 "])
 def test_a_tick_of_a_second_or_more_is_taken(cli, home, value):
     write_config(home, extra={"scheduler": {"tick_s": value}})
     assert cli("check")[0] == 0
+    assert load_config(home).get("scheduler", "tick_s") == float(value)
 
 
 # --- files and folders that can't be used ------------------------------------------------------------------------------
@@ -335,6 +336,20 @@ def test_a_list_where_names_belong_is_refused_in_config(cli, home, text, said):
 def test_a_list_where_names_belong_is_refused_in_profiles(cli, home, text):
     (home / "profiles.yaml").write_text(text, encoding="utf-8")
     refused(cli("check"), "must be a mapping (names with their settings under them), not a list")
+
+
+@pytest.mark.parametrize("empty", ["[]", "", "{}", "''", "false"])
+def test_an_empty_list_of_sources_or_profiles_is_none_of_them(cli, home, monkeypatch, empty):
+    """``sources: []`` is how a person writes "none yet"; the command that adds the first one works on it too."""
+    (home / "config.yaml").write_text(f"sources: {empty}\n", encoding="utf-8")
+    (home / "profiles.yaml").write_text(f"profiles: {empty}\n", encoding="utf-8")
+    code, out = cli("check")
+    assert code == 0 and "Traceback" not in out, out
+    monkeypatch.setattr("ninshubur.__main__._test_source", lambda *a, **k: ([], None))
+    monkeypatch.setattr("ninshubur.__main__.Policy.admitted", lambda checks: True)
+    code, out = cli(*ADD)
+    assert code == 0 and "admitted: x7" in out
+    assert "x7" in cli("sources", "list")[1]
 
 
 @pytest.mark.parametrize("where", ["taken", "taken/below"])

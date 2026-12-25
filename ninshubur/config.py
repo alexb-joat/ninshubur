@@ -329,7 +329,13 @@ def _validate_load(cfg: Config) -> None:
         raise ConfigError(f"scheduler.per_host_rps must be a number above 0 and at most {PER_HOST_RPS_MAX}, got "
                           f"{cfg.get('scheduler', 'per_host_rps')!r}: one request a second to one host is the most "
                           "Ninshubur sends")
-    tick = _number(cfg.get("scheduler", "tick_s"))
+    tick = cfg.get("scheduler", "tick_s")
+    if isinstance(tick, str):  # `tick_s: "30"` is taken, as it always was
+        try:
+            tick = cfg.data["scheduler"]["tick_s"] = float(tick)
+        except ValueError:
+            pass
+    tick = _number(tick)
     if tick is None or not TICK_MIN_S <= tick < float("inf"):
         raise ConfigError(f"scheduler.tick_s in config.yaml must be a number of seconds, {TICK_MIN_S} or more, got "
                           f"{cfg.get('scheduler', 'tick_s')!r}: the daemon waits that long between its rounds; write for "

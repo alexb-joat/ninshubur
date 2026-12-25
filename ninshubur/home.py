@@ -34,8 +34,9 @@ def not_utf8(e: UnicodeDecodeError) -> str:
 
 
 def not_a_mapping(value: object) -> str | None:
-    """What to say when a list or a line of text stands where names with settings belong; None when ``value`` is right or empty."""
-    if value is None or isinstance(value, dict):
+    """What to say when a list or a line of text stands where names with settings belong; None when ``value`` is right or
+    empty (``sources: []`` is how some people write "none yet")."""
+    if not value or isinstance(value, dict):
         return None
     got = "a list" if isinstance(value, list) else "a line of text" if isinstance(value, str) else repr(value)[:40]
     return f"must be a mapping (names with their settings under them), not {got}"
