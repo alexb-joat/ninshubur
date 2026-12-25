@@ -171,7 +171,7 @@ The table (waits and caps are what `ninshubur/stopcodes.py` holds; `tests/test_s
 | `taint` | safety | a page carried high-severity content: hidden text, a login in a URL or mixed scripts anywhere on it, or a key, an instruction or active HTML in a text the explorer keeps; the site stops, its text is never kept. The same words in text it only scans are medium. | never | never resumes |
 | `cert_error` | safety | the certificate did not verify. A captive Wi-Fi page causes this too, but so does an interception; it is not told apart, so it stays. | never | never resumes |
 | `decompression_bomb` | safety | the answer expanded far past its size: an attack on the parser. | never | never resumes |
-| `body_too_large` | safety | the answer was larger than the byte cap. | never | never resumes |
+| `body_too_large` | safety | the answer was larger than the byte cap. It refuses a feed; the explorer now refuses only the page, so an explorer site with this reason was stopped by an earlier version. | never | never resumes |
 | `invalid_utf8` | safety | the page was not valid UTF-8. | never | never resumes |
 | `parser_timeout` | safety | the page took the parser past its time limit. | never | never resumes |
 | `parser_memory` | safety | the page took the parser past its memory limit. | never | never resumes |

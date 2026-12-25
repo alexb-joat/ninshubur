@@ -107,3 +107,17 @@ def test_no_link_is_followed_off_a_wall(home, policy, name, follows):
 def test_an_ordinary_page_is_a_clean_read_as_before(home, policy):
     e, line, _ = cycle_of(home, policy, FINE["contact"])
     assert (line.code, e.stage("reef.example")) == ("ok", "trial")
+
+
+def test_a_page_over_the_size_cap_is_refused_and_its_site_is_not(home, policy):
+    big = {"body": "<html><head><title>Big</title></head><body><p>" + "reef " * 2000 + "</p></body></html>", "headers": HTML}
+    pages = {"/big": big, "/small": {"body": FINE["contact"], "headers": HTML}}
+    e = Env(home, policy, {("reef.example", "*"): site(pages)}, trial_pages_per_day=9, pages_per_site_day=9)
+    e.gate.max_bytes = 4000
+    assert e.fr.offer("https://reef.example/big").queued and e.fr.offer("https://reef.example/small").queued
+    first = e.cycle().lines[0]
+    assert (first.code, first.stopped, first.records, e.stage("reef.example")) == ("body_too_large", None, 0, "probed")
+    assert "over the size cap" in run_line(first)
+    e.clock.t += 86400  # a site not yet in trial is read once a day
+    second = e.cycle().lines[0]
+    assert (second.code, e.stage("reef.example")) == ("ok", "trial")

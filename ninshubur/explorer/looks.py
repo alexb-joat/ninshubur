@@ -30,6 +30,7 @@ SAID = {  # what the person is told, by code
     "page_closed": "the page says the job is closed",
     "page_maintenance": "the site says it is down for maintenance",
     "page_empty": "the page holds no text without its scripts",
+    "body_too_large": "the page is over the size cap and was not read; its site goes on",
 }
 WALLS = frozenset({"page_bot_check", "page_login_wall", "page_consent_wall"})  # no link is followed off one
 
