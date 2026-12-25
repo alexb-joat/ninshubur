@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from ninshubur import settings
+from ninshubur import health, settings
 from ninshubur.config import DEFAULTS, ConfigError, load_config
 from ninshubur.profiles import ProfileError, load_profiles
 from tests.conftest import write_config
@@ -54,3 +54,9 @@ def test_an_empty_amount_takes_the_default(home):
     cfg = load_config(home)
     assert cfg.get("corroboration_value_usd") == DEFAULTS["corroboration_value_usd"]
     assert cfg.get("budgets", "hourly_rate_usd") == DEFAULTS["budgets"]["hourly_rate_usd"]
+
+
+def test_health_says_that_the_named_profiles_file_is_not_there(home, monkeypatch):
+    monkeypatch.setenv("NINSHUBUR_PROFILES", str(home / "gone.yaml"))
+    why = {r.code: r.text for r in health.read(home, 1_800_000_000).why}
+    assert "profiles_missing" in why and "gone.yaml" not in why["profiles_missing"] and str(home) not in why["profiles_missing"]

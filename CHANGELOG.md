@@ -85,7 +85,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 - A word, `.nan` or a negative number where `config.yaml` wants an amount or minutes, or a `.nan` weight in a profile, is now refused when the file is read, with the key and an example; before, `check` said `ok` and `run` could crash. A number written as text still loads, and an empty value means the default (it used to crash).
 - A `config.yaml` or `settings.yaml` that is a link stays one: `sources disable`, `sources add` and `settings apply` write through it instead of replacing it with a plain file.
-- A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word.
+- A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word. `ninshubur health` says `degraded` for it (`profiles_missing`).
 
 - At the first start after an update, two programs opening the explorer database at once no longer end one of them with `duplicate column name`.
 

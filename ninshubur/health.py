@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Seventeen rules, each a short code, one plain sentence and a start time:
+Eighteen rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
 ``config_unreadable``  ``config.yaml`` is refused, so every command that loads it refuses: ``degraded``.
+``profiles_missing``  ``NINSHUBUR_PROFILES`` names a file that isn't there, so every command that reads profiles refuses: ``degraded``.
 ``policy_unreadable``  ``policy.yaml`` is refused, so every command that needs it refuses: ``degraded``.
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
@@ -125,9 +126,9 @@ STOPPED_AWAKE_S = 1800.0
 
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
           settings: str = "", untested: frozenset[str] = frozenset(),
-          policy_refused: bool = False, config_refused: bool = False) -> Health:
+          policy_refused: bool = False, config_refused: bool = False, profiles_missing: bool = False) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
-    ``unusable``, ``settings``, ``untested`` and the two ``_refused`` come from the config and policy files, so ``read`` passes them in."""
+    ``unusable``, ``settings``, ``untested``, ``profiles_missing`` and the two ``_refused`` come from the config and policy files, so ``read`` passes them in."""
     home = Path(home)
     rows: list[Reason] = []
     stop = _stop_rule(home, now)
@@ -142,6 +143,9 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         if config_refused and not settings:  # a broken settings.yaml makes the config refuse too, and has its own line
             rows.append(Reason("config_unreadable", "config.yaml is refused, so every command that loads it refuses and no daemon can start "
                                "(`ninshubur stop` still works). `ninshubur check` says what is wrong with it.", now, "degraded"))
+        if profiles_missing:  # from ``read``. Without the path: ``/healthz`` shows this line
+            rows.append(Reason("profiles_missing", "NINSHUBUR_PROFILES names a file that is not there, so every command that reads profiles "
+                               "refuses. Correct the path, or unset NINSHUBUR_PROFILES to use profiles.yaml in the data folder.", now, "degraded"))
         if settings:  # from ``read``, like ``unusable``
             rows.append(Reason("settings_unreadable", f"settings.yaml can't be used, so every command that loads the configuration refuses: "
                                f"{settings}.", now, "degraded"))
@@ -214,9 +218,15 @@ def read(home: Path, now: float) -> Health:
         config_refused = True
     except OSError:
         pass
+    from .profiles import ProfileError, profiles_path
     from .settings import read_overlay  # lazy, like the rest of what only one rule needs
+    profiles_missing = False
+    try:
+        profiles_path(home)
+    except ProfileError:
+        profiles_missing = True
     return check(home, now, inbox_enabled=inbox, unusable=broken, settings=read_overlay(home).unreadable, untested=waiting,
-                 policy_refused=policy_refused, config_refused=config_refused)
+                 policy_refused=policy_refused, config_refused=config_refused, profiles_missing=profiles_missing)
 
 
 def lines(h: Health, local=None) -> list[str]:
