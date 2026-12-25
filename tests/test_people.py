@@ -186,3 +186,29 @@ _LINKS = "<ul>" + _a("https://social.example/x", "Follow us") + _a("https://venu
 ])
 def test_menu_and_footer_links_are_not_sponsors(page):
     assert _org_names(page) == ["Acme", "Bolt"]
+
+
+def _cards(cls: str, names: list[str], second: str) -> str:
+    cards = "".join(f"<div class='{cls}'><img src='x.jpg'><h3>{n}</h3>{f'<p>{second}</p>' if second else ''}</div>" for n in names)
+    return f"<div>{cards}</div>"
+
+
+def _person_names(html: str) -> list[str]:
+    return [p["name"] for p in extract(parse_html(html), "https://summit.example/").persons]
+
+
+_SPEAKERS = ["Ana Toko", "Bo Lindqvist", "Cai Moreau"]
+_TRACKS = ["Machine Learning", "Cloud Native", "Data Engineering", "Developer Experience"]
+
+
+@pytest.mark.parametrize("second", ["", "6 sessions"])
+def test_a_larger_grid_of_topics_does_not_replace_the_speakers(second):
+    page = (f"<h1>Summit</h1><section><h2>Speakers</h2>{_cards('card', _SPEAKERS, 'CTO at Acme')}</section>"
+            f"<section><h2>Tracks</h2>{_cards('track', _TRACKS, second)}</section>")
+    assert _person_names(page) == _SPEAKERS
+
+
+def test_speakers_with_a_name_only_are_not_traded_for_a_smaller_team():
+    page = (f"<h2>Our speakers</h2>{_cards('card', _TRACKS, '')}"
+            f"<h2>Team</h2>{_cards('crew', _SPEAKERS, 'Event Manager')}")
+    assert _person_names(page) == _TRACKS

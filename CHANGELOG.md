@@ -272,6 +272,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A page with an `<embed>`, or a self-closing `<svg/>` or `<math/>`, is read to its end; before, everything after it was silently left out.
 - A Hacker News hiring post whose company ends in `Inc.`, `Co.`, `Ltd.` or `Corp.` is read as a hiring post; before, it was stored as ordinary discussion.
 - On an event page, links in the `<nav>` or `<footer>` are no longer stored as sponsor companies just because the page's heading says Sponsors.
+- An event page whose grid of topics or tracks is larger than its grid of speakers now gives the speakers, when the topic cards hold only a name or a count and the speakers' cards give job titles.
 
 ## 0.3.2 - 2026-12-19
 

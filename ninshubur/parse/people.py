@@ -170,8 +170,25 @@ def _section_roles(root: Node) -> dict[int, str | None]:
     return roles
 
 
+def _under_speakers(doc: Doc, group: list[Node]) -> bool:
+    """Whether the last h1 or h2 above the grid, or a class on it or around it, speaks of speakers."""
+    said = " ".join(n.attrs.get("class", "") for n in (group[0], *group[0].ancestors()))
+    above = ""
+    for n in iter_nodes(doc.root):
+        if n is group[0]:
+            break
+        if n.tag in ("h1", "h2"):
+            above = " ".join(t.own_text()[:HEADING_CHARS] for t in (n, *n.children))
+    return "speaker" in f"{said} {above}".lower()
+
+
+def _bare(row: dict) -> bool:
+    """A card that says nothing of a person: a name, at most with a count under it ("6 sessions")."""
+    return not (row["title"] or row["handle"]) and (row["company"] or "0")[0].isdigit()
+
+
 def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
-    best: list[dict] = []
+    found: list[tuple[list[dict], list[Node]]] = []  # the rows of each grid that could be the speakers
     for group in card_groups(doc):
         if len(group) > MAX_ROWS * 2:
             notes.append("too_many_items")  # a planted wall of cards: flagged, not harvested
@@ -201,8 +218,15 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
             pre = [(f.severity, f.code) for f in scan_text(card.text(1500))]
             rows.append({"name": lines[name_i], "title": title, "company": company, "handle": handle, "role": "speaker",
                          "layer": "cards", "_pretaint": pre})
-        if len(rows) > len(best) and 2 <= len(rows) <= MAX_ROWS * 2:
-            best = rows
+        if 2 <= len(rows) <= MAX_ROWS * 2:
+            found.append((rows, group))
+    if not found:
+        return
+    best, group = max(found, key=lambda f: len(f[0]))  # the largest grid; the first of equals
+    if all(map(_bare, best)):  # a grid of topics looks the same: one whose cards give job titles goes first
+        titled = [rows for rows, _ in found if 2 * sum(bool(_TITLE_WORDS.search(r["title"] or "")) for r in rows) >= len(rows)]
+        if titled and not _under_speakers(doc, group):
+            best = max(titled, key=len)
     out.extend(best)
 
 
