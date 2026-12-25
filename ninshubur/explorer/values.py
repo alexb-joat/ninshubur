@@ -13,6 +13,8 @@ import re
 import unicodedata
 from fractions import Fraction
 
+from ..lazyre import lazy
+
 LONGEST = 64   # characters: a longer text says more than one value
 
 SEVERAL = "several numbers"
@@ -21,7 +23,7 @@ OTHER_UNIT = "a unit the field's name does not ask for"
 ANOTHER = "a word beside it that may make it the number of something else"
 NOT_WHOLE = "it is no whole number, or none in the field's unit"
 
-_WORD = re.compile(r"[^\W\d_]+")
+_WORD = lazy(r"[^\W\d_]+")
 
 
 def _names(table: str) -> dict[str, str]:
@@ -78,7 +80,7 @@ _CHANGES = frozenset("""
 _PRICES = frozenset("price cost fee rent deposit pay pays salary wage stipend charge fare amount budget donation preis miete prix loyer precio prezzo "
                     "costo prijs huur pris cena cijena".split())
 _YEARS = frozenset("year built vintage founded established jahr baujahr annee anno".split())
-_A_YEAR = re.compile(r"(?:1[5-9]|20)[0-9]{2}")
+_A_YEAR = lazy(r"(?:1[5-9]|20)[0-9]{2}")
 
 # -- units ---------------------------------------------------------------------------------------------------------------------------
 # Unit: its kind and how many of the kind's first unit it is. Kinds with one unit are never converted: which horsepower, gallon, ton or
@@ -169,8 +171,8 @@ _WRITTEN = _names("""
 """)
 _LONGEST_FIRST = "|".join(re.escape(n) for n in sorted(_WRITTEN, key=len, reverse=True))
 # "3 in stock": the short word for inches is one only where nothing or a word for a measure follows.
-_AFTER = re.compile(rf"\s?-?\(?({_LONGEST_FIRST})(?![\w²³/])\)?\.?", re.IGNORECASE)
-_IN_STOCK = re.compile(r"\s+(?!wide|high|tall|long|deep|thick|across|diameter|\()\w", re.IGNORECASE)
+_AFTER = lazy(rf"\s?-?\(?({_LONGEST_FIRST})(?![\w²³/])\)?\.?", re.IGNORECASE)
+_IN_STOCK = lazy(r"\s+(?!wide|high|tall|long|deep|thick|across|diameter|\()\w", re.IGNORECASE)
 # A field's name says its unit with one of these words (width_cm, age_months, miles). The singular of a time does not: a "day" is a date.
 _ASKED = {**{n: u for n, u in _WRITTEN.items() if n.isascii() and n.isalnum() and len(n) > 1 and n not in {
     "in", "min", "an", "go", "gr", "ton", "tons", "gal", "kn", "kt", "pk", "cv", "ora", "ore", "lat", "tum", "mes", "std", "sec", "kilo", "metro", "meter",
@@ -287,7 +289,7 @@ _ROOM_WORDS = frozenset("""
     au à la rez de chaussée premier étage sous sol double simple bas haut
     planta baja primera arriba abajo piano terra primo secondo
 """.split())
-_ITS_ROOMS = re.compile(r"\s*[^\W\d_]+(?: [^\W\d_]+)?\s*(\(([^\W\d_]+)((?:[ -][^\W\d_]+)+)\))\.?")
+_ITS_ROOMS = lazy(r"\s*[^\W\d_]+(?: [^\W\d_]+)?\s*(\(([^\W\d_]+)((?:[ -][^\W\d_]+)+)\))\.?")
 _IS_A_ROOM = frozenset("bedroom bedrooms bathroom bathrooms room rooms shower showers toilet toilets schlafzimmer badezimmer zimmer chambre chambres "
                        "habitación habitaciones dormitorio dormitorios camera camere".split())
 
@@ -377,7 +379,7 @@ def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
 # "10 k" is ten kilometres where a name or a label asks for a distance and nothing else. Only the two lengths that
 # races are called by: "45 k" may be what a car has driven, in thousands.
 _A_DISTANCE = frozenset("distance distances distanz distancia distanza afstand avstånd avstand dystans udaljenost дистанция расстояние удаљеност".split())
-_IN_K = re.compile(r"(5|10)\s?k", re.I)
+_IN_K = lazy(r"(5|10)\s?k", re.I)
 
 
 def _in_km(field: str, text: str, labels: tuple[str, ...]) -> str:
@@ -390,10 +392,10 @@ def _in_km(field: str, text: str, labels: tuple[str, ...]) -> str:
 
 
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
-_NUMBER = re.compile(r"[0-9](?:[0-9.,'’ ]*[0-9])?")
-_WHOLE = re.compile(r"0|[1-9][0-9]*")
-_GROUPED = re.compile(r"[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\1[0-9]{3})*")
-_DECIMAL = re.compile(r"(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\2[0-9]{3})*)([.,])([0-9]{1,9})")
+_NUMBER = lazy(r"[0-9](?:[0-9.,'’ ]*[0-9])?")
+_WHOLE = lazy(r"0|[1-9][0-9]*")
+_GROUPED = lazy(r"[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\1[0-9]{3})*")
+_DECIMAL = lazy(r"(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:([.,'’ ])[0-9]{3})(?:\2[0-9]{3})*)([.,])([0-9]{1,9})")
 
 
 def _spelt(text: str, kind: str, unit: bool) -> tuple[Fraction | None, bool, str]:
@@ -421,8 +423,8 @@ _BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|ft|lbs?|mi|miles)(?![^
 _A_SUM = r"\s?(?:€|£|\$|eur|euros?|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])"
 # Languages whose numbers have a point before the decimals. A page in any other is taken to write them with a comma.
 _POINT_DECIMALS = frozenset("en zh ja ko he hi th ms ta bn ur ga cy mt sw".split())
-_ONE_COMMA = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])")
-_ONE_GROUP = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
+_ONE_COMMA = lazy(r"(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])")
+_ONE_GROUP = lazy(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
 
 
 def groups_with(lang: str, shown: str, text: str) -> str:
@@ -441,16 +443,16 @@ def groups_with(lang: str, shown: str, text: str) -> str:
 
 # What a point before three digits means in a euro price. Another euro price says it, with a comma and two decimals or with two points.
 _EURO = r"(?:€|eur(?:os?)?(?![^\W\d_]))"
-_EURO_DOT = re.compile(rf"(?:{_EURO}\s?)([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?=\s?{_EURO})", re.I)
+_EURO_DOT = lazy(rf"(?:{_EURO}\s?)([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?=\s?{_EURO})", re.I)
 _SAYS_COMMA = r"(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]{2}|[0-9]{1,3}(?:\.[0-9]{3}){2,}"
-_EURO_COMMA = re.compile(rf"{_EURO}\s?(?:{_SAYS_COMMA})(?![0-9]|[.,][0-9])|(?<![\w.,])(?:{_SAYS_COMMA})\s?{_EURO}", re.I)
-_EURO_THREE = re.compile(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9]+,[0-9]{{3}}\s?{_EURO}", re.I)
+_EURO_COMMA = lazy(rf"{_EURO}\s?(?:{_SAYS_COMMA})(?![0-9]|[.,][0-9])|(?<![\w.,])(?:{_SAYS_COMMA})\s?{_EURO}", re.I)
+_EURO_THREE = lazy(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9]+,[0-9]{{3}}\s?{_EURO}", re.I)
 # A comma before three digits in a euro price, for a page in English.
-_EURO_ONE_COMMA = re.compile(r"€\s?([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?=\s?€)")
+_EURO_ONE_COMMA = lazy(r"€\s?([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?=\s?€)")
 # Small units, whose prices have three decimals (1.649 € a litre).
 _SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|kilogram(?:s|m|mes|mos?|y|i)?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
-_PER_SMALL = re.compile(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
-_SMALL_FIELD = re.compile(rf"(?:^|_){_SMALL}s?(?:_|$)", re.I)
+_PER_SMALL = lazy(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
+_SMALL_FIELD = lazy(rf"(?:^|_){_SMALL}s?(?:_|$)", re.I)
 
 
 def euros_ungrouped(lang: str, shown: str, field: str, text: str) -> str:
@@ -523,11 +525,11 @@ def _plain(n: Fraction) -> float:
     return float(n) if (n * 10 ** 6).denominator == 1 else float(f"{float(n):.6g}")
 
 
-_RANGE = re.compile(r"([0-9][0-9.,'’]*)(\s*[^\W\d_]{1,12}(?:/h)?\.?)?(\s*[-–—]\s*|\s+(?:to|bis|à|a|al|tot|till|til|do|до)\s+)([0-9][0-9.,'’]*)(.*)")
+_RANGE = lazy(r"([0-9][0-9.,'’]*)(\s*[^\W\d_]{1,12}(?:/h)?\.?)?(\s*[-–—]\s*|\s+(?:to|bis|à|a|al|tot|till|til|do|до)\s+)([0-9][0-9.,'’]*)(.*)")
 _MOST, _LEAST = frozenset("max maximum maximal most highest upto".split()), frozenset("min minimum minimal least lowest".split())
 _STEPS = {("h", "min"): 60, ("min", "sec"): 60, ("ft", "in"): 12, ("lb", "oz"): 16, ("kg", "g"): 1000, ("m", "cm"): 100}
-_UNIT_THERE = re.compile(rf"\s?({_LONGEST_FIRST})(?![^\W\d_]|[²³]|/(?!\s?[0-9]))\.?", re.IGNORECASE)
-_AND = re.compile(r"\s*(?:(?:and|und|et|y|e|en|og|och|i|и)\s+)?")
+_UNIT_THERE = lazy(rf"\s?({_LONGEST_FIRST})(?![^\W\d_]|[²³]|/(?!\s?[0-9]))\.?", re.IGNORECASE)
+_AND = lazy(r"\s*(?:(?:and|und|et|y|e|en|og|och|i|и)\s+)?")
 
 
 def _wants(name: str) -> str:
@@ -671,7 +673,7 @@ def _number(kind: str, field: str, text: str, labels: tuple[str, ...]) -> tuple[
 # -- yes or no -----------------------------------------------------------------------------------------------------------------------
 _YES = frozenset("yes ja oui sí si sì tak da да".split())
 _NO = frozenset("no nein non nee nej nei nie ne não нет не".split())
-_ANSWER = re.compile(r"([^\W\d_]+)(?:\s*[.!]?$|\s*[,;:.!(]|\s+[-–—]\s)")
+_ANSWER = lazy(r"([^\W\d_]+)(?:\s*[.!]?$|\s*[,;:.!(]|\s+[-–—]\s)")
 # A remark with one of these makes the answer depend on something, or takes it back.
 _IF = _CHANGES - _YES - frozenset("en na i a o e u y m k c um ni ti ca of at и о на".split()) | _NO | frozenset("""
     but if only when unless until though however except request requested arrangement arranged appointment ask enquire inquire depends depending subject

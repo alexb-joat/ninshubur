@@ -21,6 +21,7 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 
+from ..lazyre import lazy
 from ..money import about_amounts, holds_a_number, under
 from ..money import head as without_currency
 from ..parse.htmltree import Doc, Node, in_page_order
@@ -37,10 +38,10 @@ MAX_NAMED = 5          # labels an order may name for one field
 MAX_TOWN = 60
 MAX_COLUMNS = 100
 MAX_HEADINGS = 500     # a page with more headings of one level is not read as cards
-_WS = re.compile(r"\s+")
-_WORD = re.compile(r"[^\W_]+")
-_HIDING_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
-_FILLER = re.compile(r"[-–—?]*|n/a|null|undefined", re.I)
+_WS = lazy(r"\s+")
+_WORD = lazy(r"[^\W_]+")
+_HIDING_STYLE = lazy(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_FILLER = lazy(r"[-–—?]*|n/a|null|undefined", re.I)
 _ASIDE = frozenset({"nav", "aside", "footer", "select", "button", "template", "noscript", "script", "style", "head"})
 _STRUCK = frozenset({"s", "del", "strike"})   # what the page takes back
 _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "tbody", "thead", "tr", "td", "th", "section", "article",
@@ -58,9 +59,9 @@ _SAME = {w: g[0] for g in (("place", "location", "where", "town", "city", "venue
                            ("licence", "license"), ("length", "duration"), ("colour", "color")) for w in g}
 _NAMES = frozenset({"name", "title", "item"})
 # A list with a label like these is a list of people, or of things and whom to ask: it is not read.
-_REACH = re.compile(r"e?mail\w*|e?mejl|epost|courriel|correo|(tele)?phone\w*|t[eé]l[eé](f|ph)\w*|tel|tlf|tél|mob|mobile?|móvil|gsm|cell|cellphone|"
-                    r"handy|handynummer|fax|sms|whats\s?app|viber|telegram|[ck]onta[ck]t\w*|contatt\w*|role|surname|birthday|"
-                    r"телефон\w*|тел|почта|контакт\w*")
+_REACH = lazy(r"e?mail\w*|e?mejl|epost|courriel|correo|(tele)?phone\w*|t[eé]l[eé](f|ph)\w*|tel|tlf|tél|mob|mobile?|móvil|gsm|cell|cellphone|"
+          r"handy|handynummer|fax|sms|whats\s?app|viber|telegram|[ck]onta[ck]t\w*|contatt\w*|role|surname|birthday|"
+          r"телефон\w*|тел|почта|контакт\w*")
 # No field is filled from a label that names a person or an address: an order's person fields are off, and main takes nothing of a Person.
 _PERSONAL = frozenset({"seller", "vendor", "owner", "keeper", "breeder", "landlord", "landlady", "agent", "person", "member", "author", "creator",
                        "artist", "designer", "designerin", "gestalter", "gestalterin", "diseñador", "diseñadora",
@@ -76,7 +77,7 @@ _SELLERS = _PERSONAL & {"seller", "vendor", "owner", "keeper", "breeder", "landl
                         "verkäuferin", "verkaeufer", "händler", "besitzer", "eigentümer", "vendeur", "vendeuse", "propriétaire", "vendedor",
                         "vendedora", "propietario", "venditore", "proprietario", "verkoper", "eigenaar", "säljare", "sælger", "selger",
                         "sprzedawca", "sprzedający", "właściciel", "prodavac", "prodavač", "vlasnik", "продавец", "владелец", "продавац", "власник"}
-_SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written|designed|design|created) by\b", re.I)
+_SOLD_BY = lazy(r"\b(?:posted|listed|sold|advertised|offered|submitted|uploaded|written|designed|design|created) by\b", re.I)
 # An order may name a label for a field itself (``how.structured.labels``). These are refused there too, as no word of the field's name vouches
 # for them. The first are asked beside "name": "First name", "Full name".
 _NAME_PARTS = frozenset({"first", "given", "last", "middle", "family", "maiden", "full"})
@@ -88,12 +89,12 @@ _PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "act
                            "narrator", "reviewer", "hirer", "headhunter", "ansprechpartnerin", "autor", "autorin", "trainerin", "auteur", "autora",
                            "reclutador", "reclutadora", "recruteur", "recruteuse", "контакт", "автор", "тренер"})
 # Words for a birth, in a label, a field's name or a property of structured data. A few are taken only as they stand in such a label ("Nato il").
-_BIRTH = re.compile(r"(?<![^\W_])(?:born|birth(?!ing|stone)\w*|dob|d\. ?o\. ?b|geboren\w*|geburts?(?:tag|datum|ort|jahr|name)?|geb(?=\.? am|\.?$)|geboorte\w*|"
-                    r"verjaardag|née?|naissance|nacid[oa]|nació|nacimiento|cumpleaños|nat[oa](?= il| a |$)|nascita|compleanno|nascid[oa]|nascimento|"
-                    r"urodz(?:on|en|in)\w*|ur(?=\.)|ro[đd]en(?:a|dan)?|ro[đd]enj[ae]|rodjen\w*|рођен\w*|рођењ\w*|роди(?:лся|лась)|рожден\w*|народи(?:вся|лася)|"
-                    r"народжен\w*|född|födelse\w*|född\w*|født|fødsels?\w*|geb[. -]{0,3}dat(?:um)?|b['’]?day|д\. ?р|syntym\w*|syntynyt)(?![^\W_])", re.I)
+_BIRTH = lazy(r"(?<![^\W_])(?:born|birth(?!ing|stone)\w*|dob|d\. ?o\. ?b|geboren\w*|geburts?(?:tag|datum|ort|jahr|name)?|geb(?=\.? am|\.?$)|geboorte\w*|"
+          r"verjaardag|née?|naissance|nacid[oa]|nació|nacimiento|cumpleaños|nat[oa](?= il| a |$)|nascita|compleanno|nascid[oa]|nascimento|"
+          r"urodz(?:on|en|in)\w*|ur(?=\.)|ro[đd]en(?:a|dan)?|ro[đd]enj[ae]|rodjen\w*|рођен\w*|рођењ\w*|роди(?:лся|лась)|рожден\w*|народи(?:вся|лася)|"
+          r"народжен\w*|född|födelse\w*|född\w*|født|fødsels?\w*|geb[. -]{0,3}dat(?:um)?|b['’]?day|д\. ?р|syntym\w*|syntynyt)(?![^\W_])", re.I)
 # Who leads, runs, opens or signs a thing: mostly a private person's name. "Guide price" and "Signed copies" are something else.
-_DONE_BY = re.compile(
+_DONE_BY = lazy(
     r"\b(?:led|run|opened|signed|hosted|guided|taught|presented|organi[sz]ed|chaired) by\b|\b(?:geleitet|geführt|eröffnet|signiert|moderiert) von\b"
     r"|\b(?:dirigé|animé|guidé|encadré|ouvert|présenté|signé)e?s? par\b|\b(?:dirigid|guiad|impartid|inaugurad|presentad|firmad)[oa]s? por\b"
     r"|\b(?:condott|guidat|tenut|apert|inaugurat|presentat|firmat|dirett)[oaie] da\b|\b(?:geleid|geopend|gesigneerd|gepresenteerd) door\b"
@@ -105,21 +106,21 @@ _DONE_BY = re.compile(
     r"prowadząc[ya]|prowadzi|wykładowca|predavač|voditelj|предавач|водитељ|преподаватель|ведущ(?:ий|ая)|экскурсовод|лектор)\b", re.I)
 # How a number is dialled. Days, sizes and book numbers are taken out of the value first (``_undialled``).
 _DAY = r"(?:[0-3]?\d([./-])[0-3]?\d\{0}(?:1[5-9]|20)\d\d|(?:1[5-9]|20)\d\d([./-])[01]?\d\{1}[0-3]?\d)"
-_DAYS = re.compile(rf"(?<!\d)(?<!\d[./-]){_DAY.format(1, 2)}(?:\s?[-–/]\s?{_DAY.format(3, 4)})?(?!\d)(?![./-]\d)")
-_SHORT_DAY = re.compile(r"(?<!\d)(?<!\d[./\s-])[0-3]?\d([./-])[0-3]?\d\1\d\d(?!\d)(?![./\s-]\d)")   # 06.12.34, but not 06.12.34.56.78
-_SIZES = re.compile(r"(?<![\d+(])(?<!\d[\s./-])[1-9]\d{0,4}(?:[.,]\d+)?(?:\s?[\sx×*/–-]\s?[1-9]\d{0,4}(?:[.,]\d+)?){1,3}\s?(?:mm|cm|kg|km|inch(?:es)?)\b", re.I)
-_NUMBER = re.compile(r"(?<![\w$€£+.,-])(?:\+\s?)?\(?\d[\d\s().-]{6,22}\d(?![\w%])")
-_DIALLED = re.compile(r"(?:(?<!\w)|(?<=tel)|(?<=mob)|(?<=call))(?<!\d[.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)", re.I)   # a national number: 0777 123456
-_BARE = re.compile(r"(?<![\w/=#.,$€£-])(?:\d{10,11}|\d{3}[ -]\d{7})(?![\w%/-]|[.,]\d|\s?(?:bytes?|[kmgt]?b|rows?|records?|views?|years?)\b)", re.I)
-_RING = re.compile(r"\b(?:tel|telefon|phone|call|ring|mob|mobile|whatsapp|sms|anrufen|тел)\b\D{0,20}\d[\d\s()./-]{4,}\d", re.I)
-_A_CODE = re.compile(r"\b(?:no|nr|number|id|ref|reference|sku|code|item|lot|model|serial|catalogue|catalog|stock|part|artikel\w*|réf)\b", re.I)
-_EMAIL_AT = re.compile(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
+_DAYS = lazy(rf"(?<!\d)(?<!\d[./-]){_DAY.format(1, 2)}(?:\s?[-–/]\s?{_DAY.format(3, 4)})?(?!\d)(?![./-]\d)")
+_SHORT_DAY = lazy(r"(?<!\d)(?<!\d[./\s-])[0-3]?\d([./-])[0-3]?\d\1\d\d(?!\d)(?![./\s-]\d)")   # 06.12.34, but not 06.12.34.56.78
+_SIZES = lazy(r"(?<![\d+(])(?<!\d[\s./-])[1-9]\d{0,4}(?:[.,]\d+)?(?:\s?[\sx×*/–-]\s?[1-9]\d{0,4}(?:[.,]\d+)?){1,3}\s?(?:mm|cm|kg|km|inch(?:es)?)\b", re.I)
+_NUMBER = lazy(r"(?<![\w$€£+.,-])(?:\+\s?)?\(?\d[\d\s().-]{6,22}\d(?![\w%])")
+_DIALLED = lazy(r"(?:(?<!\w)|(?<=tel)|(?<=mob)|(?<=call))(?<!\d[.,])\(?0\d[\d\s()./-]{6,20}\d(?!\w)", re.I)   # a national number: 0777 123456
+_BARE = lazy(r"(?<![\w/=#.,$€£-])(?:\d{10,11}|\d{3}[ -]\d{7})(?![\w%/-]|[.,]\d|\s?(?:bytes?|[kmgt]?b|rows?|records?|views?|years?)\b)", re.I)
+_RING = lazy(r"\b(?:tel|telefon|phone|call|ring|mob|mobile|whatsapp|sms|anrufen|тел)\b\D{0,20}\d[\d\s()./-]{4,}\d", re.I)
+_A_CODE = lazy(r"\b(?:no|nr|number|id|ref|reference|sku|code|item|lot|model|serial|catalogue|catalog|stock|part|artikel\w*|réf)\b", re.I)
+_EMAIL_AT = lazy(r"[\w.+-]{1,64}\s?[\[({]\s?at\s?[\])}]\s?[\w-]{1,64}\s?[.\[({]", re.I)   # jane(at)mail.example
 # Its digits stand in groups as a phone number's do. A whole word only: "Clean" and "Jean" have "ean" in them.
-_ISBN = re.compile(r"(?<![^\W\d_])(?:[ep]?is[bs]n|ean|eancode|gtin|upc|barcode|barcodenummer|strichcode)s?(?![^\W\d_])", re.I)
-_ITS_NUMBER = re.compile(r"(?<![\w+])\d[\d -]{6,20}[\dXx](?!\w)")
+_ISBN = lazy(r"(?<![^\W\d_])(?:[ep]?is[bs]n|ean|eancode|gtin|upc|barcode|barcodenummer|strichcode)s?(?![^\W\d_])", re.I)
+_ITS_NUMBER = lazy(r"(?<![\w+])\d[\d -]{6,20}[\dXx](?!\w)")
 # A street is told by a house number beside a street word, in any field. The words are the common ones of a few languages, so some get through.
 _NOT_A_ROAD = r"(?!(?:off|on|for|by|the|per|and|miles?|km|days?|weeks?|months?|hours?|years?|mm|cm|m|in|inch|speed)\b)"
-_STREET = re.compile(
+_STREET = lazy(
     rf"\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:street|road|lane|avenue|boulevard|terrace|crescent|mews)\b"
     rf"|\b\d{{1,4}}[a-z]?,? (?:{_NOT_A_ROAD}[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?:st|rd|ln|ave|blvd)\b\.?(?:,|$)"
     rf"|\b{_NOT_A_ROAD}[^\W\d_][\w'’-]{{1,30}} (?:street|road|lane|avenue|boulevard) \d{{1,4}}(?: ?[a-z])?\b"
@@ -127,18 +128,18 @@ _STREET = re.compile(
     r"|\b(?:rue|calle|ulica|ul\.|avenida|rua|viale|piazza|улица|ул\.) (?:[^\W\d_][\w'’.-]{0,30},? ){1,4}\d{1,4}(?: ?[a-z])?\b"
     r"|\b\d{1,4},? (?:bis |ter )?(?:rue|avenue|boulevard|allée) \w", re.I)
 _CLOSE = r"(?:Drive|Dr|Close|Court|Way|Place|Square|Row|Hill|Walk|Grove|Gardens|Parade)"
-_STREET_TOO = re.compile(r"\b\d{1,4}[a-z]?,? (?!Wheel|[KMGT]B |Hard |Disk |Flash |USB |Belt )(?:[A-Z][\w'’.-]{0,30} ){1,3}"
-                         rf"(?:(?<!Wheel )(?<!Hand ){_CLOSE}\b|(?:St|Rd|Ln|Ave|Blvd)\b)"
-                         rf"|\b(?:at|from|near|to|see|visit) \d{{1,4}}[a-z]? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,2}}(?i:{_CLOSE})\b")
-_MODEL_YEAR = re.compile(r"(?:19|20)\d\d\b")   # "1998 Buick Park Avenue": outside a field for a place such a number is no house's
-_ASK = re.compile(r"\b(?i:ask|call|ring|contact|phone|e-?mail|message|speak to|talk to|write to|(?:sold|offered|listed|posted|advertised|owned) by)"
-                  r"(?: for| to)? [^\W\d_a-zß-öø-ÿа-я][^\W\d_]+")
+_STREET_TOO = lazy(r"\b\d{1,4}[a-z]?,? (?!Wheel|[KMGT]B |Hard |Disk |Flash |USB |Belt )(?:[A-Z][\w'’.-]{0,30} ){1,3}"
+               rf"(?:(?<!Wheel )(?<!Hand ){_CLOSE}\b|(?:St|Rd|Ln|Ave|Blvd)\b)"
+               rf"|\b(?:at|from|near|to|see|visit) \d{{1,4}}[a-z]? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,2}}(?i:{_CLOSE})\b")
+_MODEL_YEAR = lazy(r"(?:19|20)\d\d\b")   # "1998 Buick Park Avenue": outside a field for a place such a number is no house's
+_ASK = lazy(r"\b(?i:ask|call|ring|contact|phone|e-?mail|message|speak to|talk to|write to|(?:sold|offered|listed|posted|advertised|owned) by)"
+        r"(?: for| to)? [^\W\d_a-zß-öø-ÿа-я][^\W\d_]+")
 # In a field for a place a number beside a name is taken for a house number, unless the name is of a hall, a zone and the like.
 _PLACES = frozenset({"place", "area", "region", "pickup", "collection", "site", "base", "based"})
-_HOUSE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b|\bc/o\b|\b(?:[Ff]lat|[Aa]partment|[Aa]pt\.?) \d|^\d{1,4}[a-z]?,? [^\W\d_a-z][\w'’-]*(?: |$)"
-                    r"|\b(?!(?:Hall|Zone|District|Pier|Room|Building|Level|Region|Stand|Booth|Gate|Platform|Terminal|Studio)\b)"
-                    r"[^\W\d_][\w'’.-]{1,30} (?:\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?(?:,|$)|(?!(?:19|20)\d\d )\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?,? [^\W\d_a-z])"
-                    rf"|\b\d{{1,4}}[a-z]?,? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?i:{_CLOSE})(?:,|$)")
+_HOUSE = lazy(r"\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b|\bc/o\b|\b(?:[Ff]lat|[Aa]partment|[Aa]pt\.?) \d|^\d{1,4}[a-z]?,? [^\W\d_a-z][\w'’-]*(?: |$)"
+          r"|\b(?!(?:Hall|Zone|District|Pier|Room|Building|Level|Region|Stand|Booth|Gate|Platform|Terminal|Studio)\b)"
+          r"[^\W\d_][\w'’.-]{1,30} (?:\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?(?:,|$)|(?!(?:19|20)\d\d )\d{1,4}[a-z]?(?:/\d{1,3}[a-z]?)?,? [^\W\d_a-z])"
+          rf"|\b\d{{1,4}}[a-z]?,? (?:[^\W\d_][\w'’.-]{{0,30}} ){{1,3}}(?i:{_CLOSE})(?:,|$)")
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "summary", "legend", "caption"})
 _FACTS = frozenset({"detail", "specification", "spec", "fact", "information", "info", "about", "overview", "feature", "characteristic", "summary",
                     "description", "glance"})
@@ -175,17 +176,17 @@ _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overv
                    "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})
 _SIDE = frozenset({"related", "recommended", "recommendations", "similar", "upsell", "upsells", "cookie", "cookies", "consent", "review", "reviews",
                    "newsletter", "delivery", "shipping"})   # a block whose class has one of these words is no part of what the page is about
-_LEADS = re.compile(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
-_STAYS = re.compile(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
+_LEADS = lazy(r"[^:]{0,40}\b(?:(?:also|might|may) (?:like|love|buy|bought|view|viewed|be interested)|recently viewed|bought together)\b", re.I)
+_STAYS = lazy(r"#|(?:mailto|tel|sms|javascript|data):|[^?#]*\.(?:jpe?g|png|gif|webp|avif|svg)(?:[?#]|$)", re.I)
 
 
 NONE = Named()   # an order that names no labels
 
 _MONTHS = {m[:n]: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
                                            "november", "december"), 1) for n in (3, len(m))} | {"sept": 9}
-_NUMBERS = re.compile(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})")
-_DAY_MONTH = re.compile(r"([0-9]{1,2})(?:st|nd|rd|th)? ([a-z]+)\.?,? ([0-9]{4})")
-_MONTH_DAY = re.compile(r"([a-z]+)\.? ([0-9]{1,2})(?:st|nd|rd|th)?,? ([0-9]{4})")
+_NUMBERS = lazy(r"([0-9]{1,2})([/.-])([0-9]{1,2})\2([0-9]{4})")
+_DAY_MONTH = lazy(r"([0-9]{1,2})(?:st|nd|rd|th)? ([a-z]+)\.?,? ([0-9]{4})")
+_MONTH_DAY = lazy(r"([a-z]+)\.? ([0-9]{1,2})(?:st|nd|rd|th)?,? ([0-9]{4})")
 
 
 def _iso(year: str, month: int, day: str) -> str | None:
@@ -452,7 +453,7 @@ def _lines(node: Node, budget: list[int]) -> list[str]:
     return [t for t in (_WS.sub(" ", line).strip() for line in " ".join(parts).split("\n")) if t]
 
 
-_SIGN = re.compile(r"([✓✔✗✘])[\ufe0e\ufe0f]?\s*([^\W\d_]*)[.!]?")
+_SIGN = lazy(r"([✓✔✗✘])[\ufe0e\ufe0f]?\s*([^\W\d_]*)[.!]?")
 # What a label or a title may say beside the plain yes or no without meaning anything else than the sign.
 _SAYS_YES = _YES | set("included available tick ticked check checked checkmark".split()) | {"check mark", "tick mark"}
 _SAYS_NO = _NO | set("excluded unavailable cross".split()) | {"not included", "not available", "cross mark"}
@@ -503,7 +504,7 @@ def _rows(table: Node, budget: list[int]) -> list[Node]:
     return out
 
 
-_A_SUM = re.compile(r"[€£$]|(?:^|\d\s?)(?:eur|euros?|usd|gbp|chf|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])", re.I)
+_A_SUM = lazy(r"[€£$]|(?:^|\d\s?)(?:eur|euros?|usd|gbp|chf|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])", re.I)
 
 
 def _of_facts_alone(table: Node, asked: list[str], named: Named, budget: list[int]) -> bool:
@@ -535,7 +536,7 @@ def _of_facts_alone(table: Node, asked: list[str], named: Named, budget: list[in
     return sum(any(matches(name, label, named) for name in asked) for label in labels) >= 2
 
 
-_HOUR, _MINUTES = re.compile(r"(?<!\d)\d{1,2}$"), re.compile(r"\d\d(?!\d)")
+_HOUR, _MINUTES = lazy(r"(?<!\d)\d{1,2}$"), lazy(r"\d\d(?!\d)")
 
 
 def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None, named: Named = NONE) -> list[tuple[str, str, Node]]:
@@ -679,7 +680,7 @@ def _is_fact(line: str) -> bool:
 
 
 # A label that points to something else than the thing, in the languages of the label words: its value is another's.
-_ELSEWHERE = re.compile(
+_ELSEWHERE = lazy(
     r"\W*(?:see|also|next|previous|related|similar|more|other|you (?:may|might)|recommended|siehe|auch|[äa]hnlich\w*|weitere\w*|n[äa]chste\w*|vorherige\w*|"
     r"voir|similaires?|suivante?s?|pr[ée]c[ée]dente?s?|autres?|v[ée]ase|ver tambi[ée]n|siguientes?|anterior(?:es)?|similares|relacionad\w*|otr[oa]s?|"
     r"vedi|successiv\w*|precedent\w*|simili|correlat\w*|altr[ie]|zie|volgende|vorige|vergelijkbaar|gerelateerd\w*|andere|meer|zobacz|nast[ęe]pn\w*|"
@@ -775,9 +776,9 @@ def _beside(pairs: list[tuple[str, str]], names: list[str], budget: list[int], d
     return rec
 
 
-_AFTER_A_NAME = re.compile(r"['’]s?(?:\s|$)|[?!,;:|@]|\s[–—-]\s|\b(?:not|nicht) (?:found|gefunden)\b|\b404\b|[^\W\d_]\.", re.I)
-_A_HANDLE = re.compile(r"[^\W\d_]{4,}[\d_]+")          # tomreed81
-_BY_SOMEONE = re.compile(r"[Bb]y [^\W\d_a-z]")
+_AFTER_A_NAME = lazy(r"['’]s?(?:\s|$)|[?!,;:|@]|\s[–—-]\s|\b(?:not|nicht) (?:found|gefunden)\b|\b404\b|[^\W\d_]\.", re.I)
+_A_HANDLE = lazy(r"[^\W\d_]{4,}[\d_]+")          # tomreed81
+_BY_SOMEONE = lazy(r"[Bb]y [^\W\d_a-z]")
 _WRITTEN_BY = frozenset({"byline", "author", "vcard", "card", "profile"})   # words of a class: "h-card" and "vcard" mark a person's card
 _LONG = 200            # characters of a paragraph: with two such ones a page is an article or a story, and its facts may be of something else
 
@@ -797,7 +798,7 @@ def _surely_a_thing(name: str) -> bool:
 
 
 # How a heading begins that is about a person, in the languages of the label words.
-_FOR_A_PERSON = re.compile(
+_FOR_A_PERSON = lazy(
     r"\W*(?:remembering|in (?:loving )?memory|in remembrance|rest in peace|r\.?i\.?p|widow(?:er)?|the late|mrs?|ms|miss|dr|prof|tribute to|farewell|"
     r"condolences|happy birthday|congratulations|meet|obituary|in gedenken|zum gedenken|in erinnerung|nachruf|witwer?|herr|frau|en m[ée]moire|"
     r"[àa] la m[ée]moire|hommage|veuve?|monsieur|madame|en memoria|viud[ao]|se[ñn]ora?|in memoria(?:m)?|in ricordo|vedov[ao]|signora?|"
@@ -897,13 +898,13 @@ def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE
 
 
 _HOMELY = r"(?:home|house|flat|apartment|place|cottage|garden|studio|kitchen|living room|residence)"
-_HOUSEHOLD = re.compile(
+_HOUSEHOLD = lazy(
     rf"(?:chez|bei|c/o|u|у|hos|casa di|casa de)\s.+|.*[^\W\d_]['’]s?\s+{_HOMELY}|(?:at\s+)?(?:(?:a|the|my|our)\s+)?private\s+(?:{_HOMELY}|address|residence)"
     r"|(?:the\s+)?(?:family|familie|famille|familia|famiglia|rodzina|porodica|obitelj|породица|семья)\s+[^\W\d_][\w'’-]*"
     r"|(?:the\s+)?[^\W\d_][\w'’-]*\s+(?:family|household|residence)|privat(?:haus|wohnung|adresse)", re.I)
-_ROAD = re.compile(r"\s(?:street|road|lane|avenue|boulevard|terrace|crescent|mews|drive|close|way|walk|grove|court|alley|st|rd|ln|ave|blvd)\.?$"
-                   r"|\w{2,}(?:straße|strasse|gasse|gatan|vägen|gade|straat)$|\w{2,}str\.$"
-                   r"|^(?:rue|calle|ulica|ul\.|avenida|rua|via|viale|улица|ул\.|allée|chemin|camino)\s", re.I)
+_ROAD = lazy(r"\s(?:street|road|lane|avenue|boulevard|terrace|crescent|mews|drive|close|way|walk|grove|court|alley|st|rd|ln|ave|blvd)\.?$"
+         r"|\w{2,}(?:straße|strasse|gasse|gatan|vägen|gade|straat)$|\w{2,}str\.$"
+         r"|^(?:rue|calle|ulica|ul\.|avenida|rua|via|viale|улица|ул\.|allée|chemin|camino)\s", re.I)
 
 
 def a_home(name: str) -> bool:
@@ -942,7 +943,7 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
 
 
-_FIGURES = re.compile(r"\d{1,3}(?:[., ]\d{3})+|\d+(?:[.,]\d+)?")
+_FIGURES = lazy(r"\d{1,3}(?:[., ]\d{3})+|\d+(?:[.,]\d+)?")
 
 
 def _of_numbers(field: str, found: list[int], labels: list[str], rows: list[list[Node]], budget: list[int]) -> list[int]:

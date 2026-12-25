@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from ..lazyre import lazy
 from .parts import _PLACE
 
 # A title before a name. One word with a capital after it is a name too: "Dr Reed".
@@ -20,8 +21,8 @@ _IN_NAMES = _TITLES | frozenset("""de del della di da do dos das du la le las lo
     und et and en och don doña inż ing dipl med phil hab habil sc sci lek jur rer nat prim mr née geb geborene ur t
     doc docent ks mjr kpt płk inz univ ван фон де дер ди аль эль бен ибн""".split())
 # A title cut short, in small letters ("dott.", "med.", "к.") or as a capital's word before the name ("Doç."). One letter in capitals is an initial.
-_SHORT = re.compile(r"[^\W\d_]{1,7}\.")
-_IN_T = re.compile(r"\b(?:in|op) (?=['’]t\s)", re.I)   # "Fenna in 't Hout"
+_SHORT = lazy(r"[^\W\d_]{1,7}\.")
+_IN_T = lazy(r"\b(?:in|op) (?=['’]t\s)", re.I)   # "Fenna in 't Hout"
 _DEGREES = frozenset("phd msc bsc ma ba mba md bs ms llb llm jr snr esq ii iii iv".split())   # after a name
 # A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's, a fund's, a camp site's or a programme's. Surnames ("Grant",
 # "Bell") can't be here; the two that may be one are in _SURNAMES_TOO.
@@ -62,16 +63,16 @@ _GIVEN = frozenset("""
     anders astrid björn erik gunnar henrik ida ingrid johan karl kerstin lars magnus mats mikael nils ola olof per piet pieter ruud els sven
     omar ahmed ali fatima hassan huda mohamed mohammed muhammad mustafa yusuf""".split())
 
-WORK_CODE = re.compile(r"\((?:[mfwdhx]|gn)(?:\s*[/|]\s*(?:[mfwdhx]|gn))+\)", re.I)   # "(m/w/d)", "(h/f)": a job's
-_WORD = re.compile(r"[^\W\d_]+")
-_VACANT = re.compile(r"\W*(?:(?:post |position |seat )?(?:currently )?vacan(?:t|cy|te)|t\.?b\.?[acd]\.?|to be (?:confirmed|announced|decided|appointed)|"
-                     r"n\.?/?a\.?|none|nobody|unbesetzt|vakant|nicht besetzt|n\.?\s?n\.?|wakat|nieobsadzon\w*|upražnjeno|упражњено|вакан\w*)"
-                     r"(?:\s+(?:post|position|seat))?\W*", re.I)
-_BEFORE = re.compile(r"^\W*(?:(?:no|nr)\.?\s?)?\d{1,3}[.):]?\s+", re.I)   # "1. ", "#7 ", "No. 9 "
-_AFTER = re.compile(r"(?:\s+#\d+|\W*\b\d{4}\s?[–—-]\s?\d{4}|\s*(?:[*†]|\b(?:b|d|r|born|died|geb|ur|rođ)\b\.?)\s*(?:\d{1,2}\.\s?\d{1,2}\.\s?)?\d{4})\s*$", re.I)
-_PART = re.compile(r"\s+[–—-]+\s+|\s*[/;|•·:]\s*")   # "Anna Kowalski – Chair", "Anna Kowalski / Tom Reed"
-_ARTICLE = re.compile(r"^(?:al|el|ad|as|ar|an|d|l|dell|dall|['’]t)[-'’](?=\w)", re.I)   # "al-Rashid", "d'Angelo"
-_KOREAN = re.compile(r"[^\W\d_]{2,6}-(?!(?:in|on|up|off|out|to|by)$)[^\W\d_]{2,6}")   # "Ji-sung"
+WORK_CODE = lazy(r"\((?:[mfwdhx]|gn)(?:\s*[/|]\s*(?:[mfwdhx]|gn))+\)", re.I)   # "(m/w/d)", "(h/f)": a job's
+_WORD = lazy(r"[^\W\d_]+")
+_VACANT = lazy(r"\W*(?:(?:post |position |seat )?(?:currently )?vacan(?:t|cy|te)|t\.?b\.?[acd]\.?|to be (?:confirmed|announced|decided|appointed)|"
+           r"n\.?/?a\.?|none|nobody|unbesetzt|vakant|nicht besetzt|n\.?\s?n\.?|wakat|nieobsadzon\w*|upražnjeno|упражњено|вакан\w*)"
+           r"(?:\s+(?:post|position|seat))?\W*", re.I)
+_BEFORE = lazy(r"^\W*(?:(?:no|nr)\.?\s?)?\d{1,3}[.):]?\s+", re.I)   # "1. ", "#7 ", "No. 9 "
+_AFTER = lazy(r"(?:\s+#\d+|\W*\b\d{4}\s?[–—-]\s?\d{4}|\s*(?:[*†]|\b(?:b|d|r|born|died|geb|ur|rođ)\b\.?)\s*(?:\d{1,2}\.\s?\d{1,2}\.\s?)?\d{4})\s*$", re.I)
+_PART = lazy(r"\s+[–—-]+\s+|\s*[/;|•·:]\s*")   # "Anna Kowalski – Chair", "Anna Kowalski / Tom Reed"
+_ARTICLE = lazy(r"^(?:al|el|ad|as|ar|an|d|l|dell|dall|['’]t)[-'’](?=\w)", re.I)   # "al-Rashid", "d'Angelo"
+_KOREAN = lazy(r"[^\W\d_]{2,6}-(?!(?:in|on|up|off|out|to|by)$)[^\W\d_]{2,6}")   # "Ji-sung"
 _EDGES = ".,&'’‘\"“”„«»†*#!?–—-"
 
 

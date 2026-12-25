@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 
+from ..lazyre import lazy
 from ..money import CODES, SHARED, SIGNS
 from .days import WEEKDAYS
 from .values import _NO, _YES, MONTHS, NONE, SAYS
@@ -59,30 +60,30 @@ def fit(one: str, other: str) -> bool:
 
 
 # --- cutting -------------------------------------------------------------------------------------------------------------------
-_DASH = re.compile(r"\s+(?:[-–—]|->|=>|→|⇒|➔|➜|➝)\s+")
-_ANY_DASH = re.compile(r"(?:^|\s)[-–—]|[-–—](?:\s|$)|[–—→⇒➔➜➝↔⇄⇆←]|->|=>|<-")
-_TWO_ENDS = re.compile(r"[^\W\d_](?:[^\w\s]*\s+[-–—]\s+|\s*(?:->|=>|[→⇒➔➜➝↔⇄⇆])\s*)[^\W\d_]")
-_BETWEEN = re.compile(r"\s*[,;]\s+|\s*[|•·]\s*|\s+[-–—/]\s+")   # where one part of a value ends and the next begins
-_IN_BRACKETS = re.compile(r"([^()]+?)\s*\(([^()]+)\)")
-_CLOCK = re.compile(r"(?<![\w.:,/-])(?:(?:[01]?\d|2[0-3])(?::[0-5]\d)(?!:?\d)(?:\s?(?:[ap]\.?m\b\.?|uhr\b|hrs?\b|h\b|GMT\b|UTC\b|BST\b|CES?T\b))?"
-                    r"|(?:1[0-2]|0?[1-9])(?:\.[0-5]\d)?\s?[ap]\.?m\b\.?|(?:[01]?\d|2[0-3])(?:\.[0-5]\d)?\s?uhr\b|(?:[01]?\d|2[0-3])h[0-5]\d\b)"
-                    r"(?![\w:/-])", re.I)
-_AT = re.compile(r"(?:^|(?<=\s))(?:at|from|@|um|ab|à|a las|alle|ore|om|kl\.?|u|в)\s*$", re.I)
+_DASH = lazy(r"\s+(?:[-–—]|->|=>|→|⇒|➔|➜|➝)\s+")
+_ANY_DASH = lazy(r"(?:^|\s)[-–—]|[-–—](?:\s|$)|[–—→⇒➔➜➝↔⇄⇆←]|->|=>|<-")
+_TWO_ENDS = lazy(r"[^\W\d_](?:[^\w\s]*\s+[-–—]\s+|\s*(?:->|=>|[→⇒➔➜➝↔⇄⇆])\s*)[^\W\d_]")
+_BETWEEN = lazy(r"\s*[,;]\s+|\s*[|•·]\s*|\s+[-–—/]\s+")   # where one part of a value ends and the next begins
+_IN_BRACKETS = lazy(r"([^()]+?)\s*\(([^()]+)\)")
+_CLOCK = lazy(r"(?<![\w.:,/-])(?:(?:[01]?\d|2[0-3])(?::[0-5]\d)(?!:?\d)(?:\s?(?:[ap]\.?m\b\.?|uhr\b|hrs?\b|h\b|GMT\b|UTC\b|BST\b|CES?T\b))?"
+          r"|(?:1[0-2]|0?[1-9])(?:\.[0-5]\d)?\s?[ap]\.?m\b\.?|(?:[01]?\d|2[0-3])(?:\.[0-5]\d)?\s?uhr\b|(?:[01]?\d|2[0-3])h[0-5]\d\b)"
+          r"(?![\w:/-])", re.I)
+_AT = lazy(r"(?:^|(?<=\s))(?:at|from|@|um|ab|à|a las|alle|ore|om|kl\.?|u|в)\s*$", re.I)
 # The time of something else than what the field asks for: anywhere in the value it leaves both fields empty.
-_ANOTHER = re.compile(r"\b(?:last|arriv\w*|return\w*|back|check[ -]?(?:in|out)|entry|boarding|lunch|break|finish\w*|ankunft|letzte\w*|retour|derni\w*|"
-                      r"llegada|arrivo|povratak|прибытие|последн\w*)\b", re.I)
+_ANOTHER = lazy(r"\b(?:last|arriv\w*|return\w*|back|check[ -]?(?:in|out)|entry|boarding|lunch|break|finish\w*|ankunft|letzte\w*|retour|derni\w*|"
+            r"llegada|arrivo|povratak|прибытие|последн\w*)\b", re.I)
 # A word beside a time that says it is another one, or not sure, and one that says nothing of a place.
-_NOT_IT = re.compile(r"\b(?:until|till|til|to|by|before|after|not|no|bis|vor|nach|jusqu\S*|hasta|fino|tot|do|до|about|around|approx\w*|ca|circa|or|and|was|"
-                     r"instead|ends?|closes|closing)\b", re.I)
-_SAYS_NOTHING = re.compile(r"(?:doors?|open(?:s|ing)?|starts?|begins?|sharp|daily|prompt|time|when|tba|tbc|tbd|deposit|fee|price|cost|total|each|only|cash|"
-                           r"approx|noon|midnight|local time|cancelled|postponed|sold out|closed|new|today|tomorrow|tonight|weekly|free)", re.I)
+_NOT_IT = lazy(r"\b(?:until|till|til|to|by|before|after|not|no|bis|vor|nach|jusqu\S*|hasta|fino|tot|do|до|about|around|approx\w*|ca|circa|or|and|was|"
+           r"instead|ends?|closes|closing)\b", re.I)
+_SAYS_NOTHING = lazy(r"(?:doors?|open(?:s|ing)?|starts?|begins?|sharp|daily|prompt|time|when|tba|tbc|tbd|deposit|fee|price|cost|total|each|only|cash|"
+                 r"approx|noon|midnight|local time|cancelled|postponed|sold out|closed|new|today|tomorrow|tonight|weekly|free)", re.I)
 _SIGN = "|".join(sorted((re.escape(s) for s in {*SIGNS, *SHARED}), key=len, reverse=True))
 _CODE = "|".join(sorted(CODES))
 _NUM = r"\d(?:[\d.,'’]*\d)?(?:\s\d{3}(?!\d))*"
-_PRICE = re.compile(rf"(?:(?<![^\W\d_])(?:{_SIGN})|\b(?:{_CODE}))\s?{_NUM}(?:\s?(?:{_CODE})\b)?"
-                    rf"|{_NUM}\s?(?:(?:{_SIGN})(?![^\W\d_])|(?:{_CODE})\b|(?i:euros?|pounds?|dollars?|francs?|kronor|kroner|dinara?|złot\w+|руб\w*)\b)")
-_COUNT = re.compile(rf"{_NUM}(?!(?:st|nd|rd|th)\b)")
-_OF_A_JOURNEY = re.compile(r"\b(?:via|and|or|return|back|daily|closed|cancelled|both|every|only|except|und|oder|et|y|и|i)\b|[,;:()/|&+\d]", re.I)
+_PRICE = lazy(rf"(?:(?<![^\W\d_])(?:{_SIGN})|\b(?:{_CODE}))\s?{_NUM}(?:\s?(?:{_CODE})\b)?"
+          rf"|{_NUM}\s?(?:(?:{_SIGN})(?![^\W\d_])|(?:{_CODE})\b|(?i:euros?|pounds?|dollars?|francs?|kronor|kroner|dinara?|złot\w+|руб\w*)\b)")
+_COUNT = lazy(rf"{_NUM}(?!(?:st|nd|rd|th)\b)")
+_OF_A_JOURNEY = lazy(r"\b(?:via|and|or|return|back|daily|closed|cancelled|both|every|only|except|und|oder|et|y|и|i)\b|[,;:()/|&+\d]", re.I)
 # Words a place's name has: with one, two capitalised words are no person's name, and a small letter is no sign of a remark ("Village hall").
 _PLACE = frozenset("""hall mill lane house barn church park square room centre center station pier harbour harbor port bay isle island bridge gate
     street road hill green common wood woods forest lake river valley beach point cross castle farm inn garden gardens yard field fields village town city
@@ -108,8 +109,8 @@ _YES_NO = frozenset(p for pair in SAYS.values() for side in pair for p in side) 
 LONGEST = 120   # characters of a shared value: patterns for numbers get slow on hundreds of digits, and no label's value of two parts is as long
 _FROM = frozenset({"from", "origin", "departure", "departs", "departing", "start", "starts", "von", "ab"})
 _TO = frozenset({"to", "destination", "arrival", "arrives", "arriving", "end", "ends", "nach", "bis"})
-_ENDS = re.compile(r"(?:from|to|origin|destination)(?:_(?:place|town|city|station|stop|port|airport|harbour|harbor|location|point|village))?")
-_WORD = re.compile(r"[^\W\d_]+")
+_ENDS = lazy(r"(?:from|to|origin|destination)(?:_(?:place|town|city|station|stop|port|airport|harbour|harbor|location|point|village))?")
+_WORD = lazy(r"[^\W\d_]+")
 _ABOUT_DAYS = frozenset({"day", "days", "date", "dates", "when", "weekday", "time"})
 
 
