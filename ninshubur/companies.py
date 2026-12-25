@@ -7,7 +7,8 @@ Merge order, strictly, first match wins:
 
 1. **domain**: the item itself names a domain (``attrs.domain``, a company written as a domain such
    as ``Nordash.io``, or a trailing parenthetical such as ``Chronoleaf (chronoleaf.pe)``);
-2. **config / profile**: a domain known from a source's ``params.companies[board].domain`` or from a
+2. **config / profile**: a domain known from a source's ``params.companies[board].domain`` (a careers source's
+   ``boards[].domain`` or ``company.domain``) or from a
    profile's ``target_companies``, matched by the board token of the item's own adapter, or by the
    exact normalised name;
 3. **manual**: the aliases file ``company_aliases.yaml`` in the data home (alias -> name or domain);
@@ -273,11 +274,23 @@ class _Known:
     origin: str
 
 
+def _source_domains(adapter: str, params: dict) -> list[tuple]:
+    """(board as its items name it, company name, domain) where a careers source writes the company's domain itself."""
+    if adapter == "atlassian":
+        return [("www.atlassian.com", "Atlassian", "atlassian.com")]
+    if adapter == "workday":
+        raw = params.get("boards")
+        return [(f"{b.get('host')}/{b.get('site')}", b.get("name"), b.get("domain"))
+                for b in (raw if isinstance(raw, list) else []) if isinstance(b, dict)]
+    meta = params.get("company")
+    return [(params.get("host"), meta.get("name"), meta.get("domain"))] if adapter in ("eightfold", "phenom") and isinstance(meta, dict) else []
+
+
 class Resolver:
     """Canonical company keys from config, profiles and the aliases file. Pure: reads no database."""
 
     def __init__(self, cfg: Config | None = None, profiles: dict[str, Profile] | None = None,
-                 aliases: dict[str, tuple[str, int]] | None = None, aliases_file: Path | None = None):
+                 aliases: dict[str, tuple[str, int]] | None = None, aliases_file: Path | None = None, source_domains: bool = True):
         self.adapters = {name: s.adapter for name, s in (cfg.sources.items() if cfg else ())}
         self.aliases = aliases or {}
         self.aliases_file = aliases_file
@@ -286,7 +299,12 @@ class Resolver:
         self._name: dict[str, list[_Known]] = {}
         self._domain_name: dict[str, str] = {}
         self._boards: set[tuple[str, str]] = set()  # board tokens a source is configured to fetch
+        named = False   # a careers source gave a domain
         for src in (cfg.sources.values() if cfg else ()):
+            for board, name, domain in _source_domains(src.adapter, src.params) if source_domains else ():
+                if company_domain(domain):
+                    self._learn(src.adapter, str(board), str(name or domain), domain, "config", f"source {src.name}")
+                    named = True
             raw_boards = src.params.get("boards") or ([src.params["board"]] if src.params.get("board") else [])
             if isinstance(raw_boards, list):
                 self._boards |= {(src.adapter, str(b).lower()) for b in raw_boards}
@@ -307,6 +325,8 @@ class Resolver:
                 if not any(t.get(a) for a in BOARD_ADAPTERS) and name:
                     self._learn(None, None, name, t.get("domain"), "profile", f"profile {p.name}")
         self._name = {n: ks for n, ks in self._name.items() if self._unambiguous(n, ks)}
+        # How items were keyed while those domains were not read (``former_key``).
+        self._before = Resolver(cfg, profiles, aliases, aliases_file, source_domains=False) if named else None
 
     @classmethod
     def load(cls, cfg: Config | None, profiles: dict[str, Profile] | None, home: Path | None = None) -> Resolver:
@@ -390,6 +410,13 @@ class Resolver:
         if hit and hit.domain:
             return Resolution(f"company:{hit.domain}", hit.name, hit.domain, "manual", norm, True, True)
         return Resolution(name_key(tnorm), split_name(target)[0], None, "manual", norm, True, True)
+
+    def former_key(self, item: dict) -> str | None:
+        """The name-only key this item had before its source's domain was read, when it has another one now. Never a key
+        made from a domain: that may be another company's."""
+        old = self._before.resolve(item) if self._before else None
+        new = self.resolve(item) if old and old.domain is None else None
+        return old.key if new and new.key != old.key else None
 
     def key_for_target(self, target: dict) -> str | None:
         """The canonical key of a profile's ``target_companies`` entry."""

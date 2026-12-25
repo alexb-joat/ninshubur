@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The `domain` written in a Workday, Phenom or Eightfold source now keys that company's jobs, and Atlassian's jobs are keyed by `atlassian.com`; before, they stood apart from the same company named with its domain. Stored suggestions filed under the name alone move to the domain at the next build; `qualify` asks such a company once more.
+
 - A new embedding model of another vector size under the same name no longer leaves every new item without a meaning score: the profiles' anchors are made again, and the old items' vectors at the next fill.
 
 - `ninshubur qualify` shows the right answer again after you go back to an earlier question, or a company's evidence returns to what it was; before, the other question's answer stayed on screen until `--again`. The stored answer is shown again at the next run and the model is not asked.

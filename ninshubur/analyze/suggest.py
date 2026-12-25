@@ -120,6 +120,7 @@ class Suggester:
         self.resolver: Resolver = self._load_resolver()
         self.last_regroup: dict = {}
         self._new_company_rows: dict[str, int] = {}
+        self._rekey: dict[int, str] = {}   # stored row -> the key its company has now (``former_key``); written by build_all
 
     def _load_resolver(self) -> Resolver:
         """Config, profiles and the aliases file; the file is read again when it changes (a running daemon).
@@ -420,6 +421,11 @@ class Suggester:
                 "roles": roles, "posted": posted, "how": how,
                 "relevance": max(0.75 if company else 0.0, lex, 0.6 if title_hit else 0.0, 0.5 if roles else 0.0)})
         known = self._company_rows(profile.name)
+        for key, group in sorted(groups.items()):   # what was decided under the company's former key stays with it
+            for old in sorted({k for x in group if (k := resolver.former_key(x["it"]))} - groups.keys()):
+                if moved := known.pop(j([old]), []):
+                    self._rekey.update({int(r["id"]): key for r in moved})
+                    known[j([key])] = sorted(known.get(j([key]), []) + moved, key=lambda r: -r["id"])
         out = []
         for key in sorted(groups):
             # A held job the explorer found speaks for a company only when no other source does: beside a job board's own
@@ -556,6 +562,9 @@ class Suggester:
             for name in self.BUILDERS:
                 built.extend(getattr(self, name)(profile))
         self._new_company_rows = {}
+        for sid, key in self._rekey.items():
+            self.conn.execute("UPDATE suggestions SET entity_keys=? WHERE id=?", (j([key]), sid))
+        self._rekey = {}
         self._upsert(built)
         self._cap_accepted()
         self.last_regroup = self.regroup(built)
@@ -587,7 +596,7 @@ class Suggester:
             keys = [str(k) for k in uj(r["entity_keys"], [])]
             if any(k.startswith("job:") for k in keys):
                 old.append(r)
-            elif r["status"] in LIVE and keys and (r["profile"], keys[0]) not in built_keys:
+            elif int(r["id"]) not in self._rekey and r["status"] in LIVE and keys and (r["profile"], keys[0]) not in built_keys:
                 ids = [int(i) for i in uj(r["item_ids"], [])]
                 if ids and all(cover.get((r["profile"], i)) not in (None, keys[0]) for i in ids):
                     moved.append(r)
