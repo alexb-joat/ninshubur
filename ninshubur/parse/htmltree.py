@@ -43,6 +43,7 @@ class Node:
     children: list[Node] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     text_at: list[int] = field(default_factory=list)  # for each text, how many children came before it on the page
+    text_len: int = field(default=0, compare=False, repr=False)  # characters the parser put in ``texts``: it stops at MAX_TEXT
 
     @property
     def classes(self) -> tuple[str, ...]:
@@ -251,8 +252,9 @@ class _Parser(HTMLParser):
         if self.drop_depth or not data or not data.strip():
             return
         node = self.stack[-1]
-        if sum(len(t) for t in node.texts) < MAX_TEXT:
+        if node.text_len < MAX_TEXT:
             node.texts.append(data[:MAX_TEXT])
+            node.text_len += len(node.texts[-1])
             node.text_at.append(len(node.children))
 
     def handle_comment(self, data):

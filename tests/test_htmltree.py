@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
 
-from ninshubur.parse.htmltree import card_groups, json_ld, microdata, parse_html
+from ninshubur.parse.htmltree import MAX_TEXT, card_groups, json_ld, microdata, parse_html
 
 S = Path(__file__).parent / "samples" / "event_sites"
 M = Path(__file__).parent / "malicious" / "event_sites"
@@ -106,3 +107,18 @@ def test_an_element_with_no_end_tag_does_not_swallow_the_rest_of_the_page(tag):
 def test_what_a_dropped_element_holds_stays_unread(page):
     doc = parse_html(f"{page}<p>yes</p>")
     assert doc.text() == "yes" and doc.links() == []
+
+
+def test_a_page_of_loose_less_than_signs_costs_in_step_with_its_size():
+    """html.parser hands each of them on as a text of its own, and an element's texts were counted again for every one: 40,000
+    held the reader for 5 seconds, and the event sites' reader has no time limit."""
+    began = time.process_time()
+    doc = parse_html("<p>" + "<" * 40_000 + "</p><p>after</p>")
+    assert time.process_time() - began < 2
+    p, after = doc.find_all("p")
+    assert "".join(p.texts) == "<" * MAX_TEXT and len(p.texts) == len(p.text_at) and after.texts == ["after"]
+
+
+def test_an_element_keeps_texts_until_they_reach_the_limit():
+    doc = parse_html("<p>" + "a" * (MAX_TEXT - 1) + "<br>" + "b" * (2 * MAX_TEXT) + "<br>c</p>")
+    assert [len(t) for t in doc.find_all("p")[0].texts] == [MAX_TEXT - 1, MAX_TEXT]  # the one that crosses it is kept, no later one
