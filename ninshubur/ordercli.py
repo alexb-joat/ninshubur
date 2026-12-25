@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur order``: the lifecycle of an order from the command line (docs/design/orders/SPEC.md section 3).
 
-``new``, ``edit``, ``pause``, ``resume`` and ``undo`` change the order's file; ``apply`` also queues its sites; ``preview``, ``list`` and
-``log`` only read. Every change goes through ``orders.apply`` or ``orders.undo``: the old file is kept, one line goes to
+``new``, ``edit``, ``pause``, ``resume`` and ``undo`` change the order's file; ``apply`` also queues its sites; ``preview``, ``show``,
+``list`` and ``log`` only read. Every change goes through ``orders.apply`` or ``orders.undo``: the old file is kept, one line goes to
 ``logs/orders.jsonl`` and ``undo`` puts it back. Every verb takes ``--json`` and prints the same facts as the text.
 
 The commands are bare (they do not load the config, the profiles or the main database), so they work when those are broken; they read
@@ -20,7 +20,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import forecast, orders
+from . import forecast, orders, ordersites
 from .db import connect_readonly
 from .explorer import store
 from .explorer.frontier import Frontier
@@ -293,7 +293,7 @@ def cmd_resume(args, _app) -> int:
     return _move(args, to="running", verb="resume", allowed=("paused", "done"))
 
 
-# -- list, log, undo -------------------------------------------------------------------------------------------------
+# -- list, show, log, undo -------------------------------------------------------------------------------------------------
 def _row(order: Order, home: Path, now: float) -> dict:
     u = forecast.usage(order, home, now)
     f = forecast.history(order, home, now)
@@ -343,6 +343,21 @@ def cmd_list(args, _app) -> int:
     return 0
 
 
+def cmd_show(args, _app) -> int:
+    """One order: its numbers as ``list`` has them, then what each site gave and why one gave nothing (``ordersites``). Reads only."""
+    home, now = data_home(), _now()
+    try:
+        order = _load(home, args.id)
+    except OrderError as e:
+        return _fail(args, str(e))
+    row, got = _row(order, home, now), ordersites.sites(home, order)
+    text = [f"order {order.id} ({order.state}): {order.title}",
+            f"records {row['records']} ({row['records_today']} today), pages {row['pages_today']}/{row['pages_quota']} today, yield {_yield_text(row)}",
+            *([_shown_text(row)] if "in_table" in row else []), "", *ordersites.lines(got)]
+    _say(args, {**row, **got}, text)
+    return 0
+
+
 def cmd_log(args, _app) -> int:
     recs = orders.read_audit(data_home())
     shown = recs[-args.last:] if args.last else recs
@@ -375,7 +390,7 @@ def add_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
     """Add the ``order`` group; returns its verbs so another module can add a verb beside these (``ordertry.add_verbs``)."""
     o = sub.add_parser("order", help="orders: what to collect, where to look, how to read it, how much to spend",
                        description="An order is one file (docs/design/orders/SPEC.md). new, edit, apply, pause, resume and undo "
-                                   "change it, each with a backup and one audit line; preview, list and log only read. "
+                                   "change it, each with a backup and one audit line; preview, show, list and log only read. "
                                    "Every verb takes --json.")
     v = o.add_subparsers(dest="order_cmd", required=True)
 
@@ -401,6 +416,7 @@ def add_commands(sub: argparse._SubParsersAction) -> argparse._SubParsersAction:
     verb("pause", cmd_pause, "skip the order's URLs until it is resumed (they stay queued)")
     verb("resume", cmd_resume, "run a paused or finished order again (a finished one counts its stop rule from now)")
     verb("list", cmd_list, "every order: state, records, pages today, yield with its interval", id_=False)
+    verb("show", cmd_show, "one order: what each site gave, and why one gave no rows")
     p = verb("log", cmd_log, "the order changes that were logged", id_=False)
     p.add_argument("--last", type=int, default=20, metavar="N", help="the last N lines (default 20; 0 for all)")
     p = verb("undo", cmd_undo, "put back the file the latest change replaced (or the change AUDIT_ID)", id_=False)

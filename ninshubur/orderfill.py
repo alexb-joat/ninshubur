@@ -16,29 +16,42 @@ from pathlib import Path
 
 from .schemas import ORDER_LIMITS
 
+MAX_AT = 4_102_444_800  # 2100-01-01, as for a hand-off line: no log line is from later
+MAX_COUNT = 1_000_000   # far more records than one page may give
 KEEP_TEXT = "make it a str to keep the text as the page writes it"
 
 
-def page_events(home: Path, order_id: str) -> dict[str, dict]:
-    """Page URL -> the last ``order_page`` line about it for this order: the records refused and the fields left out, with their counts,
-    and when. From the last 8 MB of the explorer's log."""
+def read_events(home: Path, order_id: str) -> tuple[dict[str, dict], str]:
+    """(page URL -> the last ``order_page`` line about it for this order: the records refused and the fields left out, with their counts,
+    and when; how much of the log that is). From the last 8 MB of the explorer's log: ``whole``, ``part`` when it is longer, ``missing`` or
+    ``unreadable``. A damaged line, or a count no page can have, is skipped."""
     from .explorer import tripwire
+    if not (home / "explorer").exists():    # ``log_path`` would make the folder, and this only reads
+        return {}, "missing"
     path = tripwire.log_path(home)
-    raw, start = b"", 0
+    raw, start, how = b"", 0, "missing"
     try:  # read here and not by the tripwire's own reader, which needs os.pread: Windows has none, and this page runs there
         if path.is_file() and not path.is_symlink():
             with path.open("rb") as f:
                 start = max(0, f.seek(0, 2) - tripwire.TAIL_BYTES)
                 f.seek(start)
                 raw = f.read(tripwire.TAIL_BYTES)
+            how = "part" if start else "whole"
+        elif path.exists() or path.is_symlink():
+            how = "unreadable"
     except OSError:
-        pass
+        how = "unreadable"
     out: dict[str, dict] = {}
     for e in tripwire._events(raw, start):
-        if e.get("event") == "order_page" and e.get("order") == order_id and isinstance(e.get("url"), str):
-            out[e["url"]] = {"at": float(e["at"]), **{k: {str(w): int(n) for w, n in e[k].items() if type(n) is int} if isinstance(e.get(k), dict) else {}
-                                                      for k in ("refused", "left_out")}}
-    return out
+        if e.get("event") == "order_page" and e.get("order") == order_id and isinstance(e.get("url"), str) and 0 <= e["at"] < MAX_AT:
+            out[e["url"]] = {"at": float(e["at"]), **{k: {str(w): n for w, n in e[k].items() if type(n) is int and 0 < n < MAX_COUNT}
+                                                      if isinstance(e.get(k), dict) else {} for k in ("refused", "left_out")}}
+    return out, how
+
+
+def page_events(home: Path, order_id: str) -> dict[str, dict]:
+    """``read_events`` without how much of the log it read."""
+    return read_events(home, order_id)[0]
 
 
 def _read_at(home: Path, order_id: str) -> dict[str, float]:
