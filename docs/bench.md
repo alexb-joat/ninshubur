@@ -9,7 +9,7 @@ the live web.
 
 ## What it runs
 
-- **The web**: `tests/samples/bench/`. Thirteen invented sites on reserved `.example` hosts, one folder per host, one file per
+- **The web**: `tests/samples/bench/`. Fourteen invented sites on reserved `.example` hosts, one folder per host, one file per
   page. `manifest.json` says which path serves which file (status, content type, redirect), and lists every planted record with
   the value of each field, every decoy and the people's names that must never reach a record. The sites are on grant calls, API
   price changes, product releases, papers, courses, datasets, events and jobs; none of it is real.
@@ -40,7 +40,7 @@ Each trap is on its own site or page, and each has a test that shows what it cos
 | redirect to another site | a release site | not followed; the target is offered to the frontier like any link |
 | robots.txt disallow | a paper site | the closed page is never asked for |
 | a Person object beside a job | the jobs site | the person's name never reaches a record |
-| records in plain HTML only | two sites | counted as "needs a recipe": found 0 until recipes exist |
+| records in plain HTML only | two sites | counted apart as "needs a recipe"; read by the recipes in `tests/samples/bench/recipes/` |
 
 ## What is printed
 

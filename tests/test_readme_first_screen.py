@@ -53,7 +53,7 @@ def test_the_readme_names_the_one_command_that_keeps_pages():
     """The pitch says a crawl stores no raw page; `gold build` does keep pages, so the README has to say so itself,
     with where they sit, for how long, and that `forget` reaches them."""
     line = next(x for x in README.splitlines() if "`ninshubur gold build`" in x)
-    for words in ("only under `gold/`", "at most 90 days", "`ninshubur forget NAME`", "section 8g"):
+    for words in ("only under `gold/`", "at most 90 days", "`ninshubur forget person|company NAME`", "section 8g"):
         assert words in line, words
     assert "raw pages never stored," not in README and "Raw bodies never touch disk" not in README
 

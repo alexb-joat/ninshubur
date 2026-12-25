@@ -1873,7 +1873,7 @@ def build_parser() -> argparse.ArgumentParser:
     evp.add_argument("--no-save", action="store_true", help="print the report only; write nothing")
     evp.add_argument("--json", action="store_true", help="print the JSON report instead of the markdown")
     evp.set_defaults(fn=cmd_evaluate, main_db=False)
-    ex = sub.add_parser("export", help="digest (md/html/csv), suggestions (csv), items (csv), label-sheet (csv), "
+    ex = sub.add_parser("export", help="digest (md/html/csv), suggestions (csv), items (csv), prospects (csv), label-sheet (csv), "
                                        "provider-facts (json) or run-report (md/json) to feeds/")
     ex.add_argument("what", choices=["digest", "suggestions", "items", "prospects", "label-sheet", "provider-facts", "run-report"])
     ex.add_argument("--days", type=int, metavar="N", help="run-report: count only the last N days (default: everything stored)")

@@ -370,6 +370,7 @@ sources:
   #     schema: google_careers.v1
   #     reviewed_by: alex
   #     reviewed_at: 2026-12-14
+  #     review_every_days: 60
 
   # Example page source for `ninshubur gold build` (evaluation pages: the whole page of each record in a frozen sample,
   # saved under <data folder>/gold/ so an extractor can be scored against it; see docs/guardrails.md, row G64).
