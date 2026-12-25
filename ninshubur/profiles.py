@@ -95,12 +95,14 @@ class Profile:
         return None
 
     def company_by_name(self, name: str | None) -> dict | None:
-        if not name:
-            return None
-        n = name.strip().lower()
+        """The target company of this name, or whose name it begins with (or the other way round), in whole words:
+        "Acme" is "Acme Europe", and "Arc" is not "Research Council"."""
+        from .companies import normalise_name  # lazy: companies reads profiles
+        n = normalise_name(name or "").split()
         for c in self.target_companies:
-            cn = str(c.get("name") or "").strip().lower()
-            if cn and (cn == n or cn in n or n in cn):
+            cn = normalise_name(str(c.get("name") or "")).split()
+            short = min(len(n), len(cn))
+            if short and n[:short] == cn[:short]:
                 return c
         return None
 

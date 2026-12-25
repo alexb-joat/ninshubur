@@ -247,6 +247,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A command that finds a database damaged closes it. The file stayed open while the program ran, and Windows doesn't move or delete a file that is open.
 - `ninshubur health`, `/healthz` and the page's banner no longer say "ok" while `policy.yaml` is refused: the new reason `policy_unreadable` says what is wrong with it, and the exit code is 1.
 - A `profiles.yaml` entry of the wrong shape, such as `target_companies: [Acme]`, a threshold or weight written in words or `geos: [Lisbon]`, is refused in one line that names the profile and the key. It ended in a Python error.
+- A company on an event page counts as one of your `target_companies` only when the two names are the same, or one begins with the other in whole words ("Acme" and "Acme Europe"). A target "Arc" matched "Research Council" and raised the value of that event.
 
 ## 0.3.2 - 2026-12-19
 

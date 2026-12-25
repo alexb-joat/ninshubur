@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 from __future__ import annotations
 
+import datetime as dt
 import json
 import os
 import stat
@@ -1238,3 +1239,10 @@ def test_an_open_suggestion_from_an_old_wrong_match_stays_until_its_last_day(hom
     env.clock.advance(2 * DAY)
     sug.build_all()
     assert live_hiring(env.conn) == []
+
+
+def test_a_target_company_is_not_found_inside_another_word():
+    p = Profile(name="p", target_companies=[{"name": "Arc"}, {"name": "Quill Labs"}])
+    assert p.company_by_name("Research Council") is None and p.company_by_name("Archway") is None
+    assert p.company_by_name("Arc") and p.company_by_name("ARC Inc") and p.company_by_name("Quill Labs Europe")
+    assert p.company_by_name("Quill") and p.company_by_name("Aquill Labs") is None
