@@ -131,6 +131,9 @@ def _ld_orgs(data, out: list[dict]) -> None:
                     out.append({"name": name, "domain": domain, "role": role, "layer": "jsonld"})
 
 
+# A card's label over the name ("Keynote Speaker") is shaped like a name; a label is made of these words only
+_LABEL = re.compile(r"(?:(?:keynote|featured|invited|guest|opening|closing|plenary|workshop|panel|speakers?|sessions?|talk|"
+                    r"moderator|panell?ist)\b\W*){2,}", re.I)
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5"})
 HEADING_CHARS = 80  # how much of a heading is read for the word that names a section
 
@@ -142,8 +145,9 @@ def _role_in(text: str) -> str | None:
 
 def _section_roles(root: Node) -> dict[int, str | None]:
     """For every node, keyed by ``id``: the role implied by the nearest class, anchor name or first heading at or above
-    it, if one names a sponsor-like section. Two passes over the page, whatever its nesting: reading a heading again for
-    every card group and every ancestor took minutes on a small nested page."""
+    it, if one names a sponsor-like section. A ``nav`` or ``footer`` takes none from above: its links are not the page's
+    sponsors. Two passes over the page, whatever its nesting: reading a heading again for every card group and every ancestor
+    took minutes on a small nested page."""
     nodes = list(iter_nodes(root))  # a node, then its descendants in page order
     start: dict[int, str] = {}      # the first HEADING_CHARS characters of a node's text
     heading: dict[int, str | None] = {}  # what the first heading in a node's subtree names; no key where there is none
@@ -166,12 +170,29 @@ def _section_roles(root: Node) -> dict[int, str | None]:
     roles: dict[int, str | None] = {}
     for n in nodes:
         roles[id(n)] = (_role_in(n.attrs.get("class", "") + " " + n.attrs.get("name", "")) or heading.get(id(n))
-                        or roles.get(id(n.parent)))
+                        or (None if n.tag in ("nav", "footer") else roles.get(id(n.parent))))
     return roles
 
 
+def _under_speakers(doc: Doc, group: list[Node]) -> bool:
+    """Whether the last h1 or h2 above the grid, or a class on it or around it, speaks of speakers."""
+    said = " ".join(n.attrs.get("class", "") for n in (group[0], *group[0].ancestors()))
+    above = ""
+    for n in iter_nodes(doc.root):
+        if n is group[0]:
+            break
+        if n.tag in ("h1", "h2"):
+            above = " ".join(t.own_text()[:HEADING_CHARS] for t in (n, *n.children))
+    return "speaker" in f"{said} {above}".lower()
+
+
+def _bare(row: dict) -> bool:
+    """A card that says nothing of a person: a name, at most with a count under it ("6 sessions")."""
+    return not (row["title"] or row["handle"]) and (row["company"] or "0")[0].isdigit()
+
+
 def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
-    best: list[dict] = []
+    found: list[tuple[list[dict], list[Node]]] = []  # the rows of each grid that could be the speakers
     for group in card_groups(doc):
         if len(group) > MAX_ROWS * 2:
             notes.append("too_many_items")  # a planted wall of cards: flagged, not harvested
@@ -181,7 +202,7 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
             lines = card.lines(max_lines=6)
             if not lines:
                 continue
-            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln)), None)
+            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln) and not _LABEL.fullmatch(ln)), None)
             if name_i is None:
                 continue
             handle = None
@@ -201,8 +222,15 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
             pre = [(f.severity, f.code) for f in scan_text(card.text(1500))]
             rows.append({"name": lines[name_i], "title": title, "company": company, "handle": handle, "role": "speaker",
                          "layer": "cards", "_pretaint": pre})
-        if len(rows) > len(best) and 2 <= len(rows) <= MAX_ROWS * 2:
-            best = rows
+        if 2 <= len(rows) <= MAX_ROWS * 2:
+            found.append((rows, group))
+    if not found:
+        return
+    best, group = max(found, key=lambda f: len(f[0]))  # the largest grid; the first of equals
+    if all(map(_bare, best)):  # a grid of topics looks the same: one whose cards give job titles goes first
+        titled = [rows for rows, _ in found if 2 * sum(bool(_TITLE_WORDS.search(r["title"] or "")) for r in rows) >= len(rows)]
+        if titled and not _under_speakers(doc, group):
+            best = max(titled, key=len)
     out.extend(best)
 
 

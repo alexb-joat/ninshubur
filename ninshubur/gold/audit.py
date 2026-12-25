@@ -107,7 +107,7 @@ def is_sample(path: Path) -> bool:
 def read_sample(path: Path) -> list[Record]:
     out: list[Record] = []
     seen: set[str] = set()
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):
         if not line.strip():
             continue
         try:

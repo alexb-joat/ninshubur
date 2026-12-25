@@ -17,6 +17,7 @@ from html.parser import HTMLParser
 
 DROP = frozenset({"script", "style", "template", "iframe", "object", "embed", "svg", "noscript", "canvas", "audio", "video", "math"})
 VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
+FOREIGN = frozenset({"svg", "math"})  # other markup: <svg/> is a whole element, and so is any "<x/>" between these tags
 KEEP_ATTRS = frozenset({"href", "alt", "title", "itemprop", "itemtype", "itemscope", "class", "content", "datetime", "name", "property", "type", "rel"})
 # HTML lets a page leave out these closing tags. A tag here closes the open ones it names, up to the nearest tag of the second set.
 _ROW, _GROUP = frozenset({"td", "th", "tr"}), frozenset({"td", "th", "tr", "tbody", "thead", "tfoot", "caption"})
@@ -151,6 +152,7 @@ class _Parser(HTMLParser):
         self.max_nodes = max_nodes
         self.max_depth = max_depth
         self.drop_depth = 0  # > 0 while inside a dropped element
+        self.foreign = 0  # how many of those are <svg> or <math>
         self.ld_capture: list[str] | None = None
         self.ld_size = 0
         self.stopped = False
@@ -179,8 +181,9 @@ class _Parser(HTMLParser):
         if self.stopped:
             return
         if self.drop_depth:
-            if tag in DROP:
+            if tag in DROP and tag not in VOID:  # <embed> has no end tag to wait for
                 self.drop_depth += 1
+                self.foreign += tag in FOREIGN
             return
         if tag == "script":
             a = dict(attrs)
@@ -193,7 +196,8 @@ class _Parser(HTMLParser):
             return
         if tag in DROP:
             self.doc.dropped += 1
-            self.drop_depth = 1
+            if tag not in VOID:
+                self.drop_depth, self.foreign = 1, int(tag in FOREIGN)
             return
         if tag in CLOSES:
             self._close(*CLOSES[tag])
@@ -209,6 +213,11 @@ class _Parser(HTMLParser):
             self.stack.append(node)
 
     def handle_startendtag(self, tag, attrs):
+        # "<svg/>" opens nothing, nor does "<style/>" inside an svg; "<script/>" in plain HTML opens a script, as in a browser
+        if tag in FOREIGN or (self.drop_depth and self.foreign and tag in DROP):
+            if not self.drop_depth and not self.stopped:
+                self.doc.dropped += 1
+            return
         self.handle_starttag(tag, attrs)
         if tag not in VOID and not self.drop_depth and not self.stopped and self.stack[-1].tag == tag:
             self.stack.pop()
@@ -221,8 +230,10 @@ class _Parser(HTMLParser):
             self.ld_capture = None
             return
         if self.drop_depth:
-            if tag in DROP or tag == "script":
+            if (tag in DROP and tag not in VOID) or tag == "script":  # a stray </embed> closes nothing
                 self.drop_depth -= 1
+                if tag in FOREIGN and self.foreign:
+                    self.foreign -= 1
             return
         for i in range(len(self.stack) - 1, 0, -1):
             if self.stack[i].tag == tag:

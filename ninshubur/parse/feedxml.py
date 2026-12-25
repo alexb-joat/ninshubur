@@ -21,6 +21,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
 from ..detectors import Finding
+from ..schemas import parse_when
 from .htmltree import DROP, VOID
 
 MAX_ELEMENTS = 50_000  # "<" characters in the body, an upper bound on elements, comments and CDATA sections
@@ -194,6 +195,12 @@ def _full(link: str | None, url: str, *elements: ET.Element | None) -> str | Non
         return link
 
 
+def _rss_date(item: ET.Element) -> str | None:
+    """``pubDate``, or ``dc:date`` where there is none or it cannot be read ("Di, 01 Dez 2026")."""
+    pub, dc = _text(item.find("pubDate")), _text(item.find("{http://purl.org/dc/elements/1.1/}date"))
+    return dc if dc and parse_when(pub) is None and parse_when(dc) is not None else pub
+
+
 def _rss_rows(root: ET.Element, url: str) -> list[dict]:
     rows: list[dict] = []
     channel = root.find("channel")
@@ -208,7 +215,7 @@ def _rss_rows(root: ET.Element, url: str) -> list[dict]:
             "id": _text(item.find("guid")) or link,
             "title": _text(item.find("title")),
             "link": link,
-            "published": _text(item.find("pubDate")),
+            "published": _rss_date(item),
             "summary": html_to_text(_text(item.find("description")) or "") or None,
         })
     return rows

@@ -46,6 +46,7 @@ JOB_TITLE = re.compile(rf"^(?:(?:{_JOB_FIELD}[\s/-]+)+(?:engineer|developer|mana
                        r"representative|director|researcher|recruiter)s?(?:\s*[,+&/].*)?|(?:head|vp|vice president|director)\s+of\s.+)$", re.IGNORECASE)
 CLOSED_POST = re.compile(r"\bno longer (?:accepting|hiring)\b|\bposition (?:is |has been )?filled\b", re.IGNORECASE)
 APPLY_PREFIX = re.compile(r"^apply(?: here| now)?\s*:\s*", re.IGNORECASE)
+LEGAL_END = re.compile(r"(?<!\w)(?:inc|co|ltd|corp)\.$", re.IGNORECASE)  # a final dot that ends a name, not a sentence
 HN_ITEM = "https://news.ycombinator.com/item?id="
 BASE = "https://hn.algolia.com/api/v1/search_by_date"
 COMPANY_SLUG = re.compile(r"[^a-z0-9]+")
@@ -183,6 +184,6 @@ def company_of(text: str) -> str | None:
     if not head or CLOSED_POST.search(head):
         return None
     head = APPLY_PREFIX.sub("", head.strip("* ")).strip("* ").rstrip(": ")
-    if len(head) < 2 or len(head.split()) > 8 or head.endswith((".", "?", "!")) or JOB_TITLE.match(head):
+    if len(head) < 2 or len(head.split()) > 8 or head.endswith(("?", "!")) or (head.endswith(".") and not LEGAL_END.search(head)) or JOB_TITLE.match(head):
         return None
     return head

@@ -85,3 +85,24 @@ def test_a_page_may_leave_out_closing_tags(left_out, written):
 def test_a_long_table_without_closing_tags_is_read_to_its_end():
     doc = parse_html("<table>" + "<tr><td>a<td>b" * 500 + "</table>")
     assert len(doc.find_all("tr")) == 500 and not doc.limited
+
+
+@pytest.mark.parametrize("tag", [
+    '<embed src="/l.swf">', "<embed/>", "<svg class='logo'/>", "<math/>", "<object><embed></object>",
+    "<object><embed></embed></object>", "<svg><svg/></svg>", "<svg><script/><style/><iframe/></svg>",
+    "<svg><g><embed></g></svg>", "<video><svg/><math/></video>", "</embed>",
+])
+def test_an_element_with_no_end_tag_does_not_swallow_the_rest_of_the_page(tag):
+    doc = parse_html(f"<header>{tag}</header><h2>Open roles</h2><a href='/r/1'>Welder wanted</a>")
+    assert doc.text() == "Open roles Welder wanted" and [h for h, _, _ in doc.links()] == ["/r/1"]
+
+
+@pytest.mark.parametrize("page", [
+    "<svg><text>no</text><svg></svg><text>no</text></svg>", "<svg><svg/><a href='/no'>no</a></svg>",
+    "<math><mi>no</mi><svg/><mi>no</mi></math>", "<object><embed></embed>no</object>", "<object><embed/>no</object>",
+    "<svg/><script>no</script><style>no</style><!-- no -->", "<script/>no</script>", "<iframe/>no</iframe>",
+    "<object><object/>no</object>no</object>",
+])
+def test_what_a_dropped_element_holds_stays_unread(page):
+    doc = parse_html(f"{page}<p>yes</p>")
+    assert doc.text() == "yes" and doc.links() == []

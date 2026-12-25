@@ -156,7 +156,7 @@ def read_pairs(path: Path) -> list[dict]:
     if not Path(path).exists():
         return []
     out = []
-    for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+    for i, line in enumerate(Path(path).read_text(encoding="utf-8").split("\n"), 1):  # not splitlines(): a value may hold U+2028
         if not line.strip():
             continue
         try:
@@ -341,7 +341,7 @@ def _pairs_of(run: Path) -> tuple[list[dict | str], list[int]] | None:
         return None
     lines: list[dict | str] = []
     bad: list[int] = []
-    for i, line in enumerate(text.splitlines(), 1):
+    for i, line in enumerate(text.split("\n"), 1):
         if not line.strip():
             continue
         try:
