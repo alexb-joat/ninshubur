@@ -871,11 +871,29 @@ def _says_free(doc: Doc, field: str, named: Named) -> bool:
     return False
 
 
+_A_YEAR_SAID = re.compile(r"(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])")
+_YEARS_CUT_SHORT = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})\s?[-–—/]\s?([0-9]{2})(?![0-9]|[./-][0-9])")   # "2025/27", not "2027-05-07"
+
+
+def _another_year(value: str, said: str) -> bool:
+    """Whether the page's value names years and none of the data's is among them or between them."""
+    years = [int(y) for y in _A_YEAR_SAID.findall(said)]
+    years += [int(m[1]) // 100 * 100 + int(m[2]) for m in _YEARS_CUT_SHORT.finditer(said)]
+    told = [int(y) for y in _A_YEAR_SAID.findall(value)]
+    return bool(years and told) and not any(min(years) <= y <= max(years) for y in told)
+
+
 def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
-                     from_data: list[set[str]]) -> None:
+                     from_data: list[set[str]], labelled: dict[str, str]) -> None:
     """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
-    a price the page shows only struck through, and a price of 0 no label of the page's own says. A page with no visible text raises no doubt."""
+    a price the page shows only struck through, and a price of 0 no label of the page's own says, and, on a page about one thing, a date of another year than the one its label shows
+    (``labelled``, by field). A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
+    if labelled:   # one record, the page's own
+        [rec] = recs
+        for n, said in labelled.items():
+            if n in from_data[0] and isinstance(rec.get(n), str) and _another_year(rec[n], said):
+                del rec[n]
     if not any(n in had for had in from_data for n in prices):
         return
     text, struck = _text_and_struck(doc)
@@ -988,15 +1006,17 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
         heading = _heading(doc) if heading is None else heading
         rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
-        if labelled and _is_the_pages(rec, called, addresses, heading, base):
+        dates = [n for n in _dates(how) if isinstance(rec.get(n), str)]
+        if (labelled or dates) and _is_the_pages(rec, called, addresses, heading, base):
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
-            _without_doubted(doc, base, how, fields, money, recs, from_data)
+            shows = beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people)) if dates else {}
+            _without_doubted(doc, base, how, fields, money, recs, from_data, shows)
             return recs
     if recs and called and how.get("recipes") != "on":
         _filled_from_rows(doc, base, how, fields, recs, people)
-    _without_doubted(doc, base, how, fields, money, recs, from_data)
+    _without_doubted(doc, base, how, fields, money, recs, from_data, {})
     return recs
 
 

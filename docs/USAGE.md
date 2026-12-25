@@ -1057,6 +1057,9 @@ as it is two places; under `From` the page says that it is one.
 - A price of 0 from the structured data is kept only when a label for the price or for admission says there is nothing to pay
   (`Admission: free`, `Price: £0`). Sites write 0 for "ask us", so "free" elsewhere on the page (`Free pick-up`) does not count, and a thing
   that is free but says so only in a sentence or in its data has an empty price.
+- On a page about one thing, a date from the structured data is left empty when the page's label for that field names a year and it is
+  another one: the data was not updated. A label without a year, or a span of years that holds the data's year, is no disagreement. The day
+  and month are not compared.
 - For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.

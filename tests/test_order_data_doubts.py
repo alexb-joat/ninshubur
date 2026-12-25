@@ -110,3 +110,42 @@ def test_a_price_of_0_stays_where_the_page_says_so(body):
 
 def test_a_price_that_is_not_0_needs_no_word():
     assert price_of("<p>A lamp</p>", "0.50") == "0.50 GBP"
+
+
+# -- a date of another year -----------------------------------------------------------------------------------------------------------
+def day_of(body: str, starts: str = "2026-05-08") -> str | None:
+    [rec] = read(f"<h1>Brass lamp</h1>{body}", lamp(startDate=starts))
+    return rec.get("starts")
+
+
+@pytest.mark.parametrize("body", [
+    "<ul><li>Starts: 7 May 2027</li></ul>",
+    "<dl><dt>Starts</dt><dd>7–9 May 2027</dd></dl>",
+    "<table><tr><th>Starts</th><td>07.05.2027</td></tr></table>",
+    "<p>Starts: 2027-05-07</p>",
+    "<p>Starts: 7. Mai 2027</p>",
+    "<p>Starts: 2027–28</p>",
+])
+def test_a_date_of_another_year_than_the_pages_label_is_left_empty(body):
+    assert day_of(body) is None
+
+
+@pytest.mark.parametrize("body", [
+    "<p>Starts: 8 May 2026</p>",
+    "<p>Starts: 9 May 2026</p>",                      # another day of the same year is not judged
+    "<p>Starts: 7 May</p>",                           # no year
+    "<p>Starts: 07.05.27</p>",
+    "<p>Starts: 2025–2027</p>",                       # a span that holds the data's year
+    "<p>Starts: 2025/27</p>",
+    "<p>Starts: 7 May 2027</p><p>Starts: 8 May 2026</p>",   # two values: the label says neither
+    "<p>Opened in 2027</p>",                          # no label
+    "<p>Built: 2027</p>",                             # another field's label
+    '<div id="app"></div><script>draw("Starts: 2027")</script>',
+])
+def test_a_date_the_page_does_not_speak_against_stays(body):
+    assert day_of(body) == "2026-05-08"
+
+
+def test_of_two_things_a_label_speaks_against_neither():
+    recs = read("<p>Starts: 7 May 2027</p>", lamp(startDate="2026-05-08"), {"name": "Tin lamp", "startDate": "2026-05-08"})
+    assert [r.get("starts") for r in recs] == ["2026-05-08", "2026-05-08"]
