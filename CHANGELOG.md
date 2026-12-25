@@ -93,9 +93,20 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A page whose structured data lists more than 50 records still gives 50, and the run's line and the explorer's log now say how many were left out.
 - A page of an order that redirects to another host is now read for that order; before, it was read as a plain page and the order got nothing. Targets already queued stay plain.
 - The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed. An order's page counts such pages under the answer they got (`http 429`) and says that they are asked again.
-- A word, `.nan` or a negative number where `config.yaml` wants an amount or minutes, or a `.nan` weight in a profile, is now refused when the file is read, with the key and an example; before, `check` said `ok` and `run` could crash. A number written as text still loads.
+
+- `demo` no longer reads your own `config.yaml` or profiles named in a `.env` file of the current folder.
+
+- One board written as text (`boards: name`, as `--param boards=name` writes it) now counts as watched in `sources boards` and in company lists; it was fetched but listed as `new`.
+
+- `example_texts` written as one text is read as one example, not as its single letters; a number there is refused with a sentence instead of a traceback.
+
+- `sources add --replace` keeps a source paused, and its own intervals when the adapter is the same; before, it dropped them without saying so.
+
+- An empty `timezone`, or a path such as `/etc/localtime`, now gives a warning and UTC, as an unknown name does; before, `check`, `run` and `suggest` ended in an error.
+
+- A word, `.nan` or a negative number where `config.yaml` wants an amount or minutes, or a `.nan` weight in a profile, is now refused when the file is read, with the key and an example; before, `check` said `ok` and `run` could crash. A number written as text still loads, and an empty value means the default (it used to crash).
 - A `config.yaml` or `settings.yaml` that is a link stays one: `sources disable`, `sources add` and `settings apply` write through it instead of replacing it with a plain file.
-- A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word.
+- A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word. `ninshubur health` says `degraded` for it (`profiles_missing`).
 
 - At the first start after an update, two programs opening the explorer database at once no longer end one of them with `duplicate column name`.
 - The `domain` written in a Workday, Phenom or Eightfold source now keys that company's jobs, and Atlassian's jobs are keyed by `atlassian.com`; before, they stood apart from the same company named with its domain. Stored suggestions filed under the name alone move to the domain at the next build; A company that stood as both keeps one open suggestion, and a decision on either stays. `qualify` asks such a company once more for each profile and model.

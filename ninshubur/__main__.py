@@ -82,7 +82,7 @@ class App:
         tz_name = str(self.cfg.get("timezone", default="UTC"))
         try:
             self.tz = ZoneInfo(tz_name)
-        except ZoneInfoNotFoundError:
+        except (ZoneInfoNotFoundError, ValueError):  # "" or a path is a ValueError
             print(f"warning: time zone {tz_name!r} not found (on Windows: pip install tzdata); using UTC", file=sys.stderr)
             self.tz = ZoneInfo("UTC")
         self.verbose = verbose
@@ -1155,7 +1155,10 @@ def cmd_sources_add(args, app: App) -> int:
             n += 1
             backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
         write_private(backup, path.read_text(encoding="utf-8"))
-    data["sources"] = {**(data.get("sources") or {}), args.name: {"adapter": args.adapter, "params": params, "trust": trust}}
+    old = (data.get("sources") or {}).get(args.name) or {}
+    kept = ["enabled", *(("base_interval_s", "max_interval_s") if old.get("adapter") == args.adapter else ())]
+    entry = {"adapter": args.adapter, "params": params, "trust": trust} | {k: old[k] for k in kept if k in old}
+    data["sources"] = {**(data.get("sources") or {}), args.name: entry}
     write_private(Path(os.path.realpath(path)), yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
     if args.from_candidate:
         app.conn.execute("UPDATE candidates SET status='admitted' WHERE id=?", (args.from_candidate,))

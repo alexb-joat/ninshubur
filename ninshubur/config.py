@@ -369,16 +369,22 @@ def _validate_values(cfg: Config) -> None:
         if s.kind != "usd" and s.path[:2] != ("costs", "minutes"):
             continue
         raw = lookup(cfg.data, s.path)
-        if raw is MISSING or raw is None:
+        if raw is MISSING or (s.key == "corroboration_value_usd" and raw == math.inf):  # .inf: the policy's number counts
+            continue
+        node = cfg.data
+        for part in s.path[:-1]:
+            node = node[part]
+        if raw is None:  # an empty value: the default, as if the line were not there
+            if s.default is MISSING:
+                del node[s.path[-1]]
+            else:
+                node[s.path[-1]] = s.default
             continue
         n = None if isinstance(raw, bool) else amount(raw)
         if n is None:
             raise ConfigError(f"{s.key} in config.yaml must be a number, 0 or more, got {raw!r}; write for example "
                               f"`{s.path[-1]}: {s.default}`")
         if isinstance(raw, str):
-            node = cfg.data
-            for part in s.path[:-1]:
-                node = node[part]
             node[s.path[-1]] = n
 
 

@@ -7,6 +7,7 @@ import json
 import os
 
 import pytest
+import yaml
 
 from ninshubur import admission
 from ninshubur.db import connect
@@ -201,3 +202,11 @@ def test_a_renewed_review_is_named_until_sources_test_passes_and_then_the_stop_i
     code, out = cli("health")
     assert code == 0, out
     assert "health ok" in cli("sources", "review", "acme-jobs")[1]
+
+
+def test_sources_add_replace_leaves_a_paused_source_paused(cli, home):
+    _answer_status_gh(cli)
+    cli(*ADD)
+    assert cli("sources", "disable", "status-gh")[0] == 0
+    assert cli(*ADD, "--replace")[0] == 0
+    assert yaml.safe_load((home / "config.yaml").read_text(encoding="utf-8"))["sources"]["status-gh"]["enabled"] is False
