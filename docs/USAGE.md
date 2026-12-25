@@ -539,7 +539,10 @@ holds the web address of the page behind each line, if you need the whole postin
   does not follow the groups. The counts are in the meta file.
 - **Repeatable.** The same seed draws the same rows on any machine. If more rows are asked for
   than there are companies with evidence, all are taken and the command says so.
-- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere.
+- **Safe.** An existing sheet is never replaced unless you pass `--force`; `-o` writes elsewhere. A filled
+  sheet can be read only with its meta file, so when you rename or move the sheet, do the same with that
+  (`done.csv` needs `done.csv.meta.json`). A meta file left without its sheet stops a new draw there too, and
+  `--force` keeps it as `<sheet>.old-1.meta.json`, for `--meta`.
 - **New rows only.** `--exclude feeds/label-sheet-acme-seed7.csv` (repeatable) leaves out every company
   already on that sheet, so a second sheet tests a prompt on companies you haven't judged yet. The
   meta file names the sheets left out, with a hash of each.
@@ -561,7 +564,7 @@ ninshubur evaluate --sheet feeds/label-sheet-acme-seed7.csv
 - **Same evidence.** `--from-sheet` asks on the sheet's rows exactly as drawn, not on what the crawler
   has stored since. Each row's evidence hash is rebuilt from the cells and checked against the meta
   file, so an edited evidence cell, a deleted row or an unknown label stops the command with the row
-  number. A spreadsheet's re-save (byte-order mark, an extra empty column) is fine. Keep a read-only
+  number. A spreadsheet's re-save (byte-order mark, an extra empty column, semicolons for commas) is fine. Keep a read-only
   copy of the labelled sheet and score against that copy (its meta file beside it as
   `<copy>.meta.json`, or `--meta` pointing at the original).
 - **A second prompt.** `--qualify-file p2.yaml` asks a `qualify:` block from its own file, checked
@@ -873,14 +876,17 @@ are empty though the page gives the value, and a note. `order sheet` prints a no
 20 of 20 rows answered; the order has 143 rows now
   what was asked for        18 of 20  90% [70–97]
   nothing wrong or missing  15 of 18  83% [61–94], of the rows that fit
-in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn
+in brackets: where the share would most likely lie (95% confidence) if you had checked every row the sheet was drawn from
 columns with errors, in the rows that fit
   price  wrong in 1 of 14; empty in 2 of 4 though the page gives it
 ```
 
 Twenty rows give a wide interval; `--rows 50` narrows it. A page may have changed since its row was read (`found_at` in the order's
-table says when), so a "wrong" value can be an old one. A sheet that is there already is never written over. Neither command fetches
-anything or changes the order's records.
+table says when), so a "wrong" value can be an old one. When rows of the sheet are no longer in the table as they were drawn, `order score`
+says how many. The shares are about the rows the sheet was drawn from, not about rows the order found later. Copies of one sheet that
+several people filled can be joined in one file, with or without the second header, when their columns are the same: a line without an answer gives way to an answered one, the same answer twice counts once,
+and two answers that differ are refused with both named. Two different draws are scored each in its own file. A sheet that is there
+already is never written over. Neither command fetches anything or changes the order's records.
 
 ## 6k. Orders: prices, and when an order stops
 

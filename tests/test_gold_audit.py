@@ -290,3 +290,14 @@ def test_the_answer_given_last_wins_when_one_tab_could_not_save(tmp_path, fault,
     got = _in_tabs(tmp_path, fault, *(["events"] if events else []))
     assert got["savedLast"] == ["saved"] * 3         # exported by the first tab, by the second, and in the storage
     assert got["unsavedLast"] == ["unsaved"] * 3
+
+
+def test_answers_whose_id_is_not_in_the_sample_are_counted_and_named(tmp_path):
+    rs = [A.Record("alpha", i, f"https://e.example/{i}", "t", {"status": "open"}) for i in ("2412.01230", "2412.5")]
+    p = tmp_path / "a.csv"
+    _csv(p, sid := A.sheet_id(rs, 1), [(1, "alpha", "2412.0123", "status", "open", "", "x"), (1, "alpha", "2412.0123", "start", "", "not_shown", "x"),
+                                       (2, "alpha", "2412.5", "status", "open", "", "x"), (3, "alpha", "gone", "status", "", "", "x")])
+    s = A.score(rs, FIELDS, A.read_answers(p, sid))
+    assert s["answered_records"] == 1 and s["unknown_ids"] == ["alpha:2412.0123"]      # an empty cell is no answer
+    assert "1 id in the answers is not in the sample, so its answers are not counted: alpha:2412.0123" in A.format_score(s)
+    assert "not in the sample" not in A.format_score({**s, "unknown_ids": []})

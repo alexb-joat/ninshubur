@@ -19,6 +19,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -78,11 +79,14 @@ def render(order, rows: list[dict]) -> str:
 @dataclass
 class Score:
     rows: int = 0                   # on the sheet
+    in_table: int = 0               # of those, the rows the order's table has now, with the same page and values
     answered: int = 0
     fit: int = 0
     clean: int = 0                  # rows that fit, with no column named
     columns: dict[str, dict[str, int]] = field(default_factory=dict)    # of the rows that fit: filled, empty, wrong, missing
-    notes: list[tuple[int, str]] = field(default_factory=list)
+    notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number
+    repeats: int = 0                # lines left out because they give a row's answer again
+    not_judged: list[str] = field(default_factory=list)     # the order's fields that are not on the sheet
 
 
 def _cells(path: Path, order_id: str) -> list[list[str]]:
@@ -106,9 +110,85 @@ def _cells(path: Path, order_id: str) -> list[list[str]]:
     raise SheetError(f"{path} is not a sheet of order {order_id}: it has no column “{FITS}” and “{WRONG}”")
 
 
-def read(path: Path, order) -> Score:
-    """The filled sheet as counts. Raises ``SheetError`` with a line for each answer that can't be read."""
+def _header(r: list[str]) -> list[str]:
+    """A header line's names, without the quotes a byte order mark leaves in front and the empty columns a spreadsheet adds."""
+    names = [c.strip().strip('"') for c in r]
+    while names and not names[-1]:
+        names.pop()
+    return names
+
+
+def _plain(cell: str) -> str:
+    """A cell without what a spreadsheet changes when it saves: spaces, line ends, and how a number is written (12.0 or 12)."""
     from .labelsheet import _unguard
+    text = " ".join(_unguard(cell).split())
+    try:
+        return repr(float(text))
+    except ValueError:
+        return text
+
+
+@dataclass(frozen=True)
+class _Line:
+    at: str                         # the row's number on the sheet
+    said: bool | None               # None: no answer
+    named: tuple[str, ...]          # the columns it calls wrong or missing, in the sheet's order
+    cells: tuple[str, ...]          # the page and the values as drawn, each ``_plain``
+
+    def __str__(self) -> str:
+        return f"“{'yes' if self.said else 'no'}{', wrong: ' + ', '.join(self.named) if self.named else ''}”"
+
+
+def _cells_now(names: list[str], order, table: list[dict]) -> list[tuple[str, ...]]:
+    """The table's rows as a sheet drawn now would have them: the page, then the columns ``names``."""
+    head, *now = csv.reader(io.StringIO(render(order, table).lstrip("\ufeff"), newline=""))
+    at = [head.index(FIRST[1]), *(head.index(n, len(FIRST)) for n in names)]
+    return [tuple(_plain(r[i]) for i in at) for r in now]
+
+
+def _as_drawn(cells: tuple[str, ...], names: list[str], named: list[str], now: list[tuple[str, ...]]) -> tuple[str, ...]:
+    """The cells without what the person typed into an empty one of a column they name: such a value is missing, not wrong."""
+    if not named or cells in now:
+        return cells
+    typed = [False, *(n in named for n in names)]
+    fits = {t for t in now if all(a == b or (may and not b) for a, b, may in zip(cells, t, typed, strict=False))}
+    return fits.pop() if len(fits) == 1 else cells
+
+
+def _shifted(r: list[str], cells: tuple[str, ...], now: list[tuple[str, ...]]) -> bool:
+    """Whether a line shorter than the header lacks a column, so its answers stand under other columns. A spreadsheet may also cut the empty
+    cells at a line's end, and the table may have changed since: then no answer stands among the drawn cells, and the line is read."""
+    if cells in now:
+        return False
+    return (any(c.strip().lower().rstrip(".") in YES | NO for c in r[1:len(cells) + 1])
+            or any((*t[:j], *t[j + 1:], "") == cells for t in now for j in range(len(t))))
+
+
+def _once(found: list[_Line], bad: list[str]) -> tuple[list[_Line], int]:
+    """One line for each row, and how many lines were left out for saying the same again. A line without an answer gives way to one with
+    an answer. Lines of one number that hold different rows (two draws in one file) or different answers go to ``bad``."""
+    by_row: dict[str, list[_Line]] = {}
+    for x in found:
+        by_row.setdefault(x.at, []).append(x)
+    out, repeats = [], 0
+    for at, same in by_row.items():
+        answers = list(dict.fromkeys(x for x in same if x.said is not None))
+        if len({x.cells for x in same}) > 1:
+            bad.append(f"row {at}: is there with different pages or values; if the file joins two draws, score each draw's file by itself, "
+                       "and if a value was changed by hand, put back the one that was drawn")
+        elif len(answers) > 1:
+            bad.append(f"row {at}: has {'two' if len(answers) == 2 else len(answers)} answers, {' and '.join(map(str, answers))}; "
+                       "settle on one and write it in each of the row's lines")
+        else:
+            out.append((answers or same)[0])
+            repeats += max(0, sum(x.said is not None for x in same) - 1)
+    return out, repeats
+
+
+def read(path: Path, order, table: list[dict]) -> Score:
+    """The filled sheet as counts, beside the order's rows now (``rows_of``). Raises ``SheetError`` with a line for each answer that can't be
+    read, and for a row with two answers."""
+    from .labelsheet import _unguard, row_number
     head, *body = _cells(path, order.id)
     fits, wrong = head.index(FITS), head.index(WRONG)
     end = min(fits, wrong)    # the order's fields stop here; one of them may be called "note", so the sheet's own is looked for after it
@@ -116,37 +196,53 @@ def read(path: Path, order) -> Score:
     names = head[len(FIRST):end]
     if tuple(head[:len(FIRST)]) != FIRST or not names or not set(names) <= set(order.fields):
         raise SheetError(f"{path} is not a sheet of order {order.id}: its columns are not the order's fields ({', '.join(order.fields)})")
-    out, bad = Score(rows=len(body), columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names}), []
+    out, bad = Score(columns={n: {"filled": 0, "empty": 0, "wrong": 0, "missing": 0} for n in names},
+                     not_judged=[n for n in order.fields if n not in names]), []
+    now, found = _cells_now(names, order, table), []
     for k, r in enumerate(body, 1):
-        r = r + [""] * (len(head) - len(r))
-        at = r[0].strip() or str(k)
+        r = [r[0].lstrip("\ufeff"), *r[1:]]    # files joined end to end: the second one's byte order mark, and its header
+        if any(FITS in c for c in r):
+            if _header(r) == _header(head):
+                continue
+            raise SheetError(f"line {k} of the file is a second header with other columns or another separator; score each copy by itself")
+        short, r = len(r) < len(head), r + [""] * (len(head) - len(r))
+        n = row_number(r[0])
+        at = f"{k} of the file" if n is None else str(n)    # no number there: its place, so it is never taken for another row
+        if short and _shifted(r, tuple(_plain(c) for c in r[1:end]), now):
+            bad.append(f"row {at}: has fewer cells than the header, and its answer is not where the header has it; if the file joins copies with "
+                       "different columns, score each copy by itself")
+            continue
         said = r[fits].strip().lower().rstrip(".")
         named = [x.strip().lower() for x in re.split(r"[,;|\n]", _unguard(r[wrong])) if x.strip()]
         if len(named) == 1 and named[0].rstrip(".") in NOTHING and named[0] not in names:
             named = []
         if note is not None and r[note].strip():
-            out.notes.append((k, " ".join(_unguard(r[note]).split())[:200]))
+            said_so = (at if n is None else n, " ".join(_unguard(r[note]).split())[:200])
+            if said_so not in out.notes:
+                out.notes.append(said_so)
         if unknown := [x for x in named if x not in names]:
             bad.append(f"row {at}: {', '.join(repr(x) for x in unknown)} is not a column of the sheet ({', '.join(names)})")
-        if not said:
-            if named:
-                bad.append(f"row {at}: names a wrong column but does not say yes or no")
-            continue
-        if said not in YES | NO:
+        if not said and named:
+            bad.append(f"row {at}: names a wrong column but does not say yes or no")
+        if said and said not in YES | NO:
             bad.append(f"row {at}: {said!r} is not yes or no")
-            continue
-        out.answered += 1
-        if said in NO:
-            continue
-        out.fit += 1
-        out.clean += not named
-        for i, n in enumerate(names, len(FIRST)):
-            c, full = out.columns[n], bool(r[i].strip())
-            c["filled" if full else "empty"] += 1
-            if n in named:
-                c["wrong" if full else "missing"] += 1
+        cells = _as_drawn(tuple(_plain(c) for c in r[1:end]), names, named, now)
+        found.append(_Line(at, said in YES if said in YES | NO else None, tuple(x for x in names if x in named), cells))
+    rows, out.repeats = _once(found, bad)
     if bad:
         raise SheetError("\n".join(bad))
+    out.rows, out.in_table = len(rows), (Counter(now) & Counter(x.cells for x in rows)).total()
+    out.answered = sum(x.said is not None for x in rows)
+    for x in rows:
+        if not x.said:
+            continue
+        out.fit += 1
+        out.clean += not x.named
+        for n, cell in zip(names, x.cells[1:], strict=False):
+            c = out.columns[n]
+            c["filled" if cell else "empty"] += 1
+            if n in x.named:
+                c["wrong" if cell else "missing"] += 1
     return out
 
 
@@ -163,11 +259,21 @@ def lines(s: Score, order, now_rows: int) -> list[str]:
     out = [f"{s.answered} of {s.rows} rows answered; the order has {now_rows} rows now"]
     if not s.answered:
         return [*out, "no row is answered yet: write yes or no under “" + FITS + "”"]
-    whole = s.answered == s.rows == now_rows
+    whole = s.answered == s.rows == now_rows == s.in_table and not s.not_judged
+    gone = s.rows - s.in_table
+    if s.repeats:
+        out.append(f"{s.repeats} {'line repeats' if s.repeats == 1 else 'lines repeat'} a row and its answer, so "
+                   f"{'it was' if s.repeats == 1 else 'they were'} not counted again")
     out += [f"  what was asked for        {_share(s.fit, s.answered, whole)}",
             f"  nothing wrong or missing  {_share(s.clean, s.fit, whole)}, of the rows that fit"]
+    if gone:
+        out.append(f"{gone} of the sheet's {s.rows} rows {'is' if gone == 1 else 'are'} not in the table now as the sheet has "
+                   f"{'it' if gone == 1 else 'them'}: read again since, or a value was written another way when the sheet was saved")
+    if s.not_judged:
+        out.append(f"not on the sheet, so nobody judged {'it' if len(s.not_judged) == 1 else 'them'}: {', '.join(s.not_judged)}")
     out.append("every row was answered, so these are the table's own shares" if whole else
-               "in brackets: where the share of all the order's rows lies with 95% confidence, if the answered rows are the ones drawn")
+               "in brackets: where the share would most likely lie (95% confidence) if you had checked every row the sheet was drawn from" +
+               (", unless the rows left open differ from the others" if s.answered < s.rows else ""))
     errors = {n: c for n, c in s.columns.items() if c["wrong"] or c["missing"]}
     if errors:
         wide = max(map(len, errors))
@@ -236,7 +342,7 @@ def cmd_score(args, app) -> int:
     from .orders import OrderError
     try:
         order, rows = _order_and_rows(args, app)
-        got = read(Path(args.sheet), order)
+        got = read(Path(args.sheet), order, rows)
     except (OrderError, SheetError) as e:
         print("\n".join(f"order score: {x}" for x in str(e).split("\n")), file=sys.stderr)
         return 2

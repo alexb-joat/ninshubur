@@ -27,8 +27,10 @@ import csv
 import hashlib
 import io
 import json
+import os
+import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .analyze.qualify import MAX_LINES, Subject, prompt_hash
@@ -52,6 +54,7 @@ class Sheet:
     seed: int
     asked: int
     excluded: tuple[dict, ...] = ()          # sheets whose subjects were left out before the draw
+    set_aside: Path | None = None            # where ``--force`` kept the meta file of the sheet drawn here before
 
 
 def _rank(seed: int, what: str, key: str) -> str:
@@ -104,13 +107,24 @@ def draw(subjects: list[Subject], sample: int, seed: int) -> Sheet:
                  seed=seed, asked=sample)
 
 
+def _reader(text: str) -> csv.DictReader:
+    """A sheet's rows, with the separator the spreadsheet of its country saved it with."""
+    for mark in (",", ";", "\t"):
+        reader = csv.DictReader(io.StringIO(text, newline=""), delimiter=mark)
+        if "subject_key" in (reader.fieldnames or []):
+            return reader
+    return csv.DictReader(io.StringIO(text, newline=""))
+
+
 def sheet_keys(path: Path) -> set[str]:
     """The subject keys on an existing sheet (any copy: as drawn, filled or frozen)."""
     try:
         text = path.read_text(encoding="utf-8-sig")
     except OSError as e:
         raise LabelSheetError(f"--exclude {path}: cannot read it ({e.strerror or e})") from None
-    reader = csv.DictReader(io.StringIO(text))
+    except UnicodeDecodeError:
+        raise LabelSheetError(f"--exclude {path} is not UTF-8; save it again as CSV with UTF-8 encoding") from None
+    reader = _reader(text)
     if "subject_key" not in (reader.fieldnames or []):
         raise LabelSheetError(f"--exclude {path}: no subject_key column, so it is not a label sheet")
     return {r["subject_key"] for r in reader if r.get("subject_key")}
@@ -164,10 +178,33 @@ def meta_path(path: Path) -> Path:
     return path.with_name(path.name + ".meta.json")
 
 
+def _set_aside(meta: Path, new: str) -> Path | None:
+    """Keep the meta file of an earlier draw under a free name before ``new`` replaces it: a filled copy of that sheet
+    can be read with nothing else. The same draw again (only its time differs) leaves nothing to keep."""
+    try:
+        old = meta.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as e:
+        raise LabelSheetError(f"{meta} can't be read ({e}), so it is not replaced; choose another file with -o") from None
+    try:
+        was = json.loads(old)
+        if isinstance(was, dict) and {**was, "created_at": ""} == {**json.loads(new), "created_at": ""}:
+            return None
+    except ValueError:
+        pass
+    sheet, n = meta.name.removesuffix(".meta.json"), 1
+    while (to := meta.with_name(f"{sheet}.old-{n}.meta.json")).exists():
+        n += 1
+    write_private(to, old)
+    return to
+
+
 def write(subjects: list[Subject], profile: Profile, home: Path, *, sample: int, seed: int, now: float,
           out: Path | None = None, force: bool = False, exclude: list[Path] | None = None) -> tuple[Path, Sheet]:
     """Draw the sample and write the sheet and its meta file. An existing sheet is never overwritten
-    unless ``force``: it may hold hours of labelling. ``exclude`` names earlier sheets whose subjects are
+    unless ``force``: it may hold hours of labelling. Nor is a meta file whose sheet is gone from beside it: the
+    sheet may be filled under another name. ``force`` keeps the old meta file aside. ``exclude`` names earlier sheets whose subjects are
     left out first (the population, strata and meta then count only what was left)."""
     if profile.qualify is None:
         raise LabelSheetError(f"profile {profile.name} has no qualify: block; the sheet needs its question and labels")
@@ -176,6 +213,9 @@ def write(subjects: list[Subject], profile: Profile, home: Path, *, sample: int,
     path = out or default_path(home, profile.name, seed)
     if path.exists() and not force:
         raise LabelSheetError(f"{path} exists and may hold labels; choose another file with -o, or pass --force to replace it")
+    if meta_path(path).exists() and not force:
+        raise LabelSheetError(f"the sheet drawn as {path} was moved or renamed, and it can be read only with {meta_path(path).name}; rename that "
+                              "file to the sheet's new name plus .meta.json, choose another file with -o, or pass --force to set it aside")
     excluded: tuple[dict, ...] = ()
     if exclude:
         subjects, excluded = leave_out(subjects, exclude)
@@ -185,8 +225,18 @@ def write(subjects: list[Subject], profile: Profile, home: Path, *, sample: int,
     if excluded:
         sheet = Sheet(rows=sheet.rows, strata=sheet.strata, population=sheet.population, seed=sheet.seed,
                       asked=sheet.asked, excluded=excluded)
+    meta = render_meta(sheet, profile, now)
+    if force:
+        sheet = replace(sheet, set_aside=_set_aside(meta_path(path), meta))
+        write_private(meta_path(path), meta)
+    else:     # of two draws to one path at once, the one that makes the meta file writes the sheet
+        path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with open(os.open(meta_path(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+                f.write(meta)
+        except FileExistsError:
+            raise LabelSheetError(f"another draw is writing {path}; choose another file with -o") from None
     write_private(path, render_csv(sheet))
-    write_private(meta_path(path), render_meta(sheet, profile, now))
     return path, sheet
 
 
@@ -232,6 +282,12 @@ def _unguard(cell: str) -> str:
     return cell
 
 
+def row_number(cell: str) -> int | None:
+    """A sheet's row number, also as a spreadsheet may write it (``1.0``, ``1,0``). ``1,000`` can be a thousand, so it is none."""
+    m = re.fullmatch(r"([0-9]{1,9})(?:[.,]0{1,2})?", cell.strip())
+    return int(m[1]) if m else None
+
+
 def _evidence_lines(cell: str, row: int) -> tuple[str, ...]:
     lines = []
     for n, raw in enumerate(cell.replace("\r\n", "\n").split("\n"), 1):
@@ -241,6 +297,11 @@ def _evidence_lines(cell: str, row: int) -> tuple[str, ...]:
                                   "the evidence cells must stay as drawn (copy them from the original sheet)")
         lines.append(raw[len(prefix):])
     return tuple(lines)
+
+
+def _is_meta(meta) -> bool:
+    return (isinstance(meta, dict) and isinstance(meta.get("labels"), list) and bool(meta["labels"]) and isinstance(meta.get("rows"), list)
+            and all(isinstance(r, dict) and {"row", "subject_key", "evidence_hash"} <= r.keys() for r in meta["rows"]))
 
 
 def read_sheet(path: Path, meta: dict | None = None) -> FilledSheet:
@@ -260,11 +321,14 @@ def read_sheet(path: Path, meta: dict | None = None) -> FilledSheet:
                                   "drawn (pass the original sheet's meta for a copy)") from None
         except ValueError as e:
             raise LabelSheetError(f"{mp.name} is not valid JSON ({e})") from None
+    if not _is_meta(meta):
+        raise LabelSheetError(f"what was given with {path.name} is not a label sheet's meta file (the question, labels and rows as drawn); "
+                              "use the .meta.json written beside the sheet when it was drawn")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise LabelSheetError(f"{path.name} is not UTF-8; save it again as CSV with UTF-8 encoding") from None
-    reader = csv.DictReader(io.StringIO(text, newline=""))
+    reader = _reader(text)
     header = [h for h in (reader.fieldnames or []) if h]
     missing = [c for c in ("row", "subject_key", "name", "evidence", "label") if c not in header]
     if missing:
@@ -276,9 +340,8 @@ def read_sheet(path: Path, meta: dict | None = None) -> FilledSheet:
     for rec in reader:
         if not any((v or "").strip() for k, v in rec.items() if k):
             continue  # a blank line a spreadsheet left at the end
-        try:
-            n = int(str(rec["row"]).strip())
-        except ValueError:
+        n = row_number(str(rec["row"]))
+        if n is None:
             raise LabelSheetError(f"{path.name}: row number {rec['row']!r} is not a number; keep the row column as drawn") from None
         m = want.get(n)
         if m is None or n in seen:

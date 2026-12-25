@@ -340,6 +340,9 @@ def score(records: list[Record], fields: dict[str, tuple[Field, ...]], answers: 
                 row.update(agreement=k / n, ci=[lo, hi])
             out["fields"].append(row)
     out["answered_records"] = len(answered)
+    known = {(r.source, r.id) for r in records}
+    out["unknown_ids"] = sorted({f"{src}:{i}" for (src, i, _), a in answers.items()
+                                 if (src, i) not in known and (a.flag == "not_shown" or a.value.strip())})
     return out
 
 
@@ -350,6 +353,10 @@ def format_score(s: dict) -> str:
         ci = f"{r['ci'][0]:.0%}–{r['ci'][1]:.0%}" if r["n"] else "—"
         ag = f"{r['agreement']:.0%}" if r["n"] else "—"
         lines.append(f"{r['source']:<16} {r['field']:<22} {r['n']:>4} {ag:>6} {ci:>15} {r['not_shown']:>10}")
+    if ids := s["unknown_ids"]:
+        lines += ["", (f"{len(ids)} ids in the answers are not in the sample, so their answers are not counted: " if len(ids) > 1 else
+                       "1 id in the answers is not in the sample, so its answers are not counted: ") + ", ".join(ids[:10]) + (" ..." if ids[10:] else ""),
+                  "a spreadsheet can change an id (2412.01230 to 2412.0123); export the answers from the sheet page again"]
     if s["disagreements"]:
         lines += ["", f"{len(s['disagreements'])} disagreements (page vs API):"]
         for d in s["disagreements"]:
