@@ -33,20 +33,24 @@ def _value(raw: str) -> str:
 
 def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -> int:
     """Load KEY=VALUE lines; never override variables already set. Returns count loaded. ``only``: leave every other name
-    in the file. Raises ConfigError, which never quotes a line, for a file that is there and cannot be read."""
-    if not path.is_file():
-        return 0
-    if os.name == "posix":
-        mode = path.stat().st_mode
-        if mode & (stat.S_IRGRP | stat.S_IROTH):
-            print(f"warning: {path} is readable by others; run: chmod 600 {path}", file=sys.stderr)
+    in the file. Raises ConfigError, which never quotes a line, for a file that is there and cannot be read, also when
+    the folder can't be searched, so nobody can tell whether it is there."""
     try:
+        mode = path.stat().st_mode
+        if not stat.S_ISREG(mode):
+            return 0
+        if os.name == "posix" and mode & (stat.S_IRGRP | stat.S_IROTH):
+            print(f"warning: {path} is readable by others; run: chmod 600 {path}", file=sys.stderr)
         text = path.read_text(encoding="utf-8-sig")
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
     except UnicodeDecodeError as e:
         raise ConfigError(f"cannot read {path.absolute()}: {not_utf8(e)}") from None  # the cause holds the file's own bytes
     except OSError as e:
         raise ConfigError(f"cannot read {path.absolute()}: {e.strerror or type(e).__name__}; make the file readable for you, or run "
                           "ninshubur from another folder") from None
+    if "\0" in text:  # no variable can hold one; UTF-16 without its mark reads like this
+        raise ConfigError(f"cannot read {path.absolute()}: it holds a NUL byte; save the file again as UTF-8 text")
     n = 0
     for line in text.splitlines():
         line = line.strip()

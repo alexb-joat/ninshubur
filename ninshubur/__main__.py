@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import __version__, admission, control
+from . import __version__, admission, control, ordercli, recipecli
 from .adapters.base import all_adapters, get_adapter, run_projection, source_hosts
 from .analyze import qualify as qualifier
 from .analyze.suggest import TOP, Suggester
@@ -142,14 +142,30 @@ def refused_while_stopped(app: App) -> int | None:
 
 def cmd_stop(args, app) -> int:
     """Stop all fetching: the daemon, ``run``, ``lookup`` and the explorer refuse every request until ``resume``."""
-    was = control.read_stop(data_home())
-    note = control.stop(data_home(), args.reason, by="alex", now=time.time())
-    if was:
-        print(control.stopped_line(data_home()) + " (already stopped; the first note is kept)")
-    else:
-        print(f"stopped: {note['reason']}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
-    print("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
-    return 0
+    unread = getattr(args, "env_unread", None)
+    home, code = os.environ.get("NINSHUBUR_HOME") or "~/.ninshubur", 3 if unread else 0
+    try:
+        home = data_home().absolute()
+        was = control.read_stop(home)
+        try:
+            note = control.stop(home, args.reason, by="alex", now=time.time())
+        except OSError:
+            if not control.stop_path(home).is_file():  # else the switch is written and only its log line failed
+                raise
+            note = control.read_stop(home)
+        if was:
+            print(control.stopped_line(home) + " (already stopped; the first note is kept)")
+        else:
+            print(f"stopped: {note['reason']}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
+        print("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
+    except (OSError, RuntimeError, ValueError) as e:  # RuntimeError: a ~name that is no user
+        print(f"NOT stopped: the STOP file could not be written in {home}: {getattr(e, 'strerror', None) or e}. Make that folder "
+              "writable for you, or name the right one in NINSHUBUR_HOME, and run `ninshubur stop` again.", file=sys.stderr)
+        code = 3
+    if unread:
+        print(f"warning: {unread}. That file may name another data folder; this command acted only on {home}. For the other one "
+              f"type: {_with_folder('/path/to/that/folder', 'stop')}", file=sys.stderr)
+    return code
 
 
 def cmd_health(args, app) -> int:
@@ -1986,23 +2002,52 @@ def main(argv: list[str] | None = None, *, dotenv: bool = True) -> int:
         return _main(argv, dotenv)
 
 
-def _read_dotenv(bare: bool) -> str | None:
+def _with_folder(folder: str, command: str) -> str:
+    """How to type ``ninshubur command`` for one data folder, in the shell this system most likely has."""
+    if os.name == "nt":
+        return f'$env:NINSHUBUR_HOME="{folder}"; ninshubur {command}'
+    return f"NINSHUBUR_HOME={folder} ninshubur {command}"
+
+
+def _only_reads(args) -> bool:
+    if args.fn is cmd_health:
+        return not args.no_daemon
+    if args.fn is cmd_uptime_backfill:
+        return not args.write
+    return args.fn in (cmd_uptime, cmd_score, ordercli.cmd_list, ordercli.cmd_show, ordercli.cmd_log, ordercli.cmd_preview,
+                       recipecli.cmd_list, recipecli.cmd_show, recipecli.cmd_check)
+
+
+def _read_dotenv(args) -> str | None:
     """The current folder's ``.env``, read before any command asks for the data folder: `stop` must stop the folder `run`
-    uses. A ``bare`` command takes only the names that choose files, never a key. Returns why the command can't go on."""
+    uses. A ``bare`` command takes only the names that choose files, never a key. Returns why the command can't go on.
+
+    When the file can't be read and the shell names no data folder, the file may name one: `stop` still stops the folder
+    it knows and says so (``args.env_unread``), a command that only reads warns, and everything else is refused, so that
+    nothing is started or changed in a folder nobody asked for."""
+    bare = getattr(args, "bare", False)
     try:
         load_dotenv(only=FOLDER_VARS if bare else None)
     except ConfigError as e:
         if not bare:
             return str(e)
-        if "NINSHUBUR_HOME" not in os.environ:
-            return f"{e}. It may name the data folder; set NINSHUBUR_HOME yourself to go on without the file"
-        print(f"warning: {e}", file=sys.stderr)  # the folder is known, and `stop` must work beside a broken file
+        why = str(e).replace(", or run ninshubur from another folder", "")
+        if "NINSHUBUR_HOME" in os.environ:  # the shell wins over the file, so the folder is known
+            print(f"warning: {why}", file=sys.stderr)
+        elif args.fn is cmd_stop:
+            args.env_unread = why
+        elif _only_reads(args):
+            print(f"warning: {why}. That file may name another data folder; this reads {data_home()}", file=sys.stderr)
+        else:
+            command = "resume" if args.fn is cmd_resume else "..."
+            return (f"{why}. That file may name the data folder, so nothing was changed. Name the folder yourself; for the "
+                    f"default one: {_with_folder('~/.ninshubur', command)}")
     return None
 
 
 def _main(argv: list[str] | None, dotenv: bool) -> int:
     args = build_parser().parse_args(argv)
-    if dotenv and not getattr(args, "own_home", False) and (why := _read_dotenv(getattr(args, "bare", False))) is not None:
+    if dotenv and not getattr(args, "own_home", False) and (why := _read_dotenv(args)) is not None:
         print(f"refusing to run: {why}", file=sys.stderr)
         return 3
     if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken

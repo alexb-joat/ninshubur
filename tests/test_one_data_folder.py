@@ -105,15 +105,6 @@ def test_a_real_variable_wins_over_the_env_file(places, tmp_path, monkeypatch):
     assert (tmp_path / "real" / "STOP").is_file() and not (mine / "STOP").exists() and not default.exists()
 
 
-def test_stop_says_when_it_cannot_know_the_folder(places, capsys):
-    here, _, default = places
-    (here / ".env").write_bytes("NINSHUBUR_HOME=/x/é\n".encode("cp1252"))
-    assert main(["stop"]) == 3
-    out = capsys.readouterr()
-    assert "stopped" not in out.out and not default.exists()
-    assert "Save the file again as UTF-8" in out.err and "set NINSHUBUR_HOME" in out.err
-
-
 def test_stop_works_beside_a_broken_env_file_when_the_folder_is_known(places, tmp_path, monkeypatch, capsys):
     here, _, _ = places
     (here / ".env").write_bytes("SOME_KEY=hunter2é\n".encode("cp1252"))
