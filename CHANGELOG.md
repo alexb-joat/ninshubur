@@ -245,6 +245,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - When the same order was changed again, a refused undo names the newer change instead of telling you to edit the file by hand.
 - On Windows the local page answers a write it refuses, such as one with an old token, every time. It closed the connection before it had read the request, and Windows then sometimes dropped the answer.
 - A command that finds a database damaged closes it. The file stayed open while the program ran, and Windows doesn't move or delete a file that is open.
+- `ninshubur health`, `/healthz` and the page's banner no longer say "ok" while `policy.yaml` is refused: the new reason `policy_unreadable` says what is wrong with it, and the exit code is 1.
 
 ## 0.3.2 - 2026-12-19
 

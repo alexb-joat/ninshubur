@@ -562,3 +562,10 @@ def test_a_forced_run_with_nothing_to_ask_does_not_advise_force(cli, home, serve
     code, out = cli("run", "--force")
     assert code == 0 and "--force" not in out and "no source can run now; `ninshubur status` says why for each" in out
     assert "quarantined" in cli("status")[1]
+
+
+def test_health_does_not_say_ok_while_policy_yaml_is_refused(cli, home):
+    (home / "policy.yaml").write_text("fetch: [1, 2\n", encoding="utf-8")
+    assert cli("check")[0] == 3
+    code, out = cli("health")
+    assert code == 1 and "policy_unreadable: policy.yaml " in out and str(home / "policy.yaml") in out and "Traceback" not in out
