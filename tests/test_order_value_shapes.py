@@ -34,7 +34,9 @@ def read(name, kind, text, label="", **spec):
     ("has_warranty", "", "1 year"), ("warranty", "", "2 years warranty"), ("guarantee", "", "90 days"), ("cover", "Guarantee", "12-month"),
     ("warranty", "", "6 months parts and labor."), ("garantie", "", "24 Monate"), ("garantie", "", "2 ans"), ("garantia", "", "12 meses"),
     ("garanzia", "", "24 mesi"), ("garantie", "", "6 maanden"), ("garanti", "", "2 år"), ("gwarancja", "", "12 miesięcy"),
-    ("garancija", "", "24 meseca"), ("cover", "Гарантия", "12 месяцев"), ("herstellergarantie", "", "5 Jahre")])
+    ("garancija", "", "24 meseca"), ("under_warranty", "", "3 months"), ("warranty", "Warranty (parts & labour)", "3 months"),
+    ("warranty_included", "", "3 months"), ("warranty", "Manufacturer's warranty", "2 years"),
+    ("cover", "Гарантия", "12 месяцев"), ("herstellergarantie", "", "5 Jahre")])
 def test_a_warranty_s_length_is_yes(name, label, text):
     assert read(name, "bool", text, label) is True
 
@@ -46,7 +48,11 @@ def test_a_warranty_s_length_is_yes(name, label, text):
     ("warranty", "", "expired 3 months ago"), ("warranty", "", "3 months ago"), ("warranty", "", "Ask us"), ("warranty", "", "2027"),
     ("parking", "", "3 months"), ("notice_period", "", "3 months"), ("warranty_expired", "", "3 months"), ("no_warranty", "", "3 months"),
     ("warranty_fee", "", "12 months"), ("extended_warranty", "", "12 months"), ("warranty_void_after", "", "12 months"),
-    ("garantie", "Dépôt de garantie", "2 mois"), ("guaranteed_interview", "", "3 months"), ("warranty", "Warranty expires in", "3 months")])
+    ("garantie", "Dépôt de garantie", "2 mois"), ("guaranteed_interview", "", "3 months"), ("warranty", "Warranty expires in", "3 months"),
+    ("lifetime_warranty", "", "12 months"), ("lifetime_warranty", "Warranty", "12 months"), ("out_of_warranty", "", "3 years"),
+    ("paid_warranty", "", "12 months"), ("warranty_extension", "", "12 months"), ("transferable_warranty", "", "12 months"),
+    ("warranty_registered", "", "12 months"), ("garantie_a_vie", "", "2 ans"), ("anschlussgarantie", "", "12 Monate"),
+    ("garantie", "Lebenslange Garantie", "12 Monate")])
 def test_an_unclear_length_stays_empty(name, label, text):
     assert read(name, "bool", text, label) is None
 
@@ -90,7 +96,10 @@ def test_yes_with_a_price_for_a_thing_is_yes(name, text):
     ("complimentary_towels", "", "Yes, £2 a towel"), ("parking", "", "Yes, £1"), ("parking", "", "Yes, £1 a day, members only"),
     ("parking", "", "Yes, £1 a day or free after 6"), ("parking", "", "Yes, £1 extra"), ("parking", "", "Yes, from £1 a day"),
     ("parking", "", "Yes, £1 a discount"), ("parking", "", "Yes, 1 a day"), ("parking", "", "£1 a day"), ("parking", "", "No, £1 a day"),
-    ("parking", "", "Yes, £1-£3 a day"), ("parking", "", "Yes, £1 a day?")])
+    ("parking", "", "Yes, £1-£3 a day"), ("parking", "", "Yes, £1 a day?"), ("breakfast", "W cenie", "Tak, 5 zł za dzień"),
+    ("breakfast", "U ceni", "Da, 1 € za dan"), ("breakfast", "Uračunato u cenu", "Da, 1 € za dan"), ("breakfast", "In omaggio", "Sì, 1 € al giorno"),
+    ("breakfast", "Offert", "Oui, 1 € par jour"), ("breakfast", "Im Preis", "Ja, 1 € pro Tag"), ("breakfast", "В цене", "Да, 1 € за день"),
+    ("in_the_price", "", "Yes, £1 a charge"), ("fee_waived", "", "Yes, £1 a charge")])
 def test_a_price_that_may_change_the_answer_stays_empty(name, label, text):
     assert read(name, "bool", text, label) is not True
 
@@ -129,6 +138,7 @@ def test_a_comma_that_may_be_a_decimal_one_stays_empty(cell, around, lang):
 
 def test_a_price_per_small_unit_stays_empty():
     assert money("€46,000", field="price_per_kg") is None
+    assert money("€4,125", field="price_per_kilogram") is None
 
 
 # -- a movable feast with its year ----------------------------------------------------------------------------------------------------

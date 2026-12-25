@@ -70,11 +70,13 @@ _LIMITS = frozenset("""restriction restrictions limitation limitations einschrä
     restrizioni beperkingen begränsningar begrænsninger begrensninger ograniczenia ograničenja ограничения ограничење""".split())
 
 # -- a warranty or guarantee: its length is a yes, "sold as seen" after a no is a no -------------------------------------------------
-_WARRANTY = frozenset("warranty warranties guarantee guarantees garantía garantia garanzia garanti gwarancja rękojmia garancija гарантия гаранција".split())
-_WARRANTY_END = ("warranty", "garantie", "gewährleistung")   # also compounds ("Herstellergarantie")
-# With one of these in the name or a label the field asks when it ends, what it leaves out, or speaks of a deposit ("dépôt de garantie").
-_NOT_WARRANTY = frozenset("""expired expiry expires expiration end ends ended claim claims void exclusion exclusions extended deposit depot dépôt
-    deposito depósito""".split())
+_WARRANTY = frozenset("""warranty warranties guarantee guarantees garantía garantia garanzia garantie garanties garanti gwarancja rękojmia garancija
+    гарантия гаранција gewährleistung herstellergarantie händlergarantie werksgarantie fabrieksgarantie""".split())
+# Every other word of the name and the labels has to be one of these: "lifetime", "out of", "paid", "extension", "expired" or a word nobody
+# thought of may turn the answer round, so the length then says nothing.
+_BESIDE_WARRANTY = frozenset("""has have with is there a an the and any of for under on by s cover covered coverage comes given offered provided
+    included includes include parts labour labor manufacturer manufacturers dealer dealers seller sellers shop store maker makers length duration
+    period term months years mit hat avec con med met z ze sa с са und et y e en i og och и""".split())
 _SPANS_OF_TIME = """months month mths mth years year yrs yr weeks week days day monate monaten monat jahre jahren jahr wochen tage tagen
     mois ans an semaines jours meses mes años año días mesi mese anni anno giorni maanden maand jaar weken dagen månader månad måneder måned år
     veckor dagar dager dage miesięcy miesiące miesiąc lata lat rok dni meseci meseca mesec godina godine godinu dana месяцев месяца месяц лет года
@@ -92,7 +94,10 @@ _SUM = r"(?:[€£$] ?\d{1,4}(?:[.,]\d{1,2})?|\d{1,4}(?:[.,]\d{1,2})? ?(?:€|£
 _PRICED = re.compile(rf"([^\W\d_]+) ?[,:–—-] ?{_SUM} (?:a|an|per|pro|je|par|por|al|za|po|за) ([^\W\d_]+)")
 _NO_THING = frozenset("extra only less more off discount fine penalty".split())
 _NO_PRICE = ("free", "zero", "gratis", "gratuit", "kostenlos", "kostenfrei", "umsonst", "complimentary", "includ", "inclus", "inklus",
-             "bezpłat", "darmow", "besplat", "бесплат")
+             "bezpłat", "darmow", "besplat", "бесплат", "offert", "omaggio", "uračunat", "uracunat", "waive")
+# "In the price" asks the same; a fee or a charge does not ("parking fee: yes, £1 a day").
+_IN_THE_PRICE = frozenset("""price prices preis preise prix precio precios prezzo prezzi prijs pris priset prisen cena cenie ceni cenu cijena cijeni
+    cijenu цена цене цену цени""".split())
 
 # -- remarks --------------------------------------------------------------------------------------------------------------------------
 _PLACES = ("spaces|space|places|place|bays|bay|spots|spot|rooms|room|seats|seat|beds|bed|berths|berth|plätze|platz|stellplätze|parkplätze|"
@@ -240,9 +245,7 @@ def _field_words(name: str, labels: tuple[str, ...]) -> list[str]:
 
 def _warranty(said: list[str], cell: str) -> bool | None:
     """What a warranty's or guarantee's cell says by its length or by "sold as seen", or None."""
-    if not any(w in _WARRANTY or w.endswith(_WARRANTY_END) for w in said):
-        return None
-    if any(w in _NOT_WARRANTY or _opposite(w) or _price(w) for w in said):
+    if not any(w in _WARRANTY for w in said) or not all(w in _WARRANTY or w in _BESIDE_WARRANTY for w in said):
         return None
     return True if _LENGTH.fullmatch(cell) else False if _AS_SEEN.fullmatch(cell) else None
 
@@ -252,7 +255,7 @@ def _priced(said: list[str], cell: str) -> bool | None:
     m = _PRICED.fullmatch(cell)
     if not m or m[1] not in values._YES or m[2] in _NO_THING:
         return None
-    asks_free = any(_opposite(w) or w in _ASKS["included"] or w.startswith(_NO_PRICE) for w in said)
+    asks_free = any(_opposite(w) or w in _ASKS["included"] or w in _IN_THE_PRICE or w.startswith(_NO_PRICE) for w in said)
     return None if asks_free else True
 
 

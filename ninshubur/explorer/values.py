@@ -374,7 +374,7 @@ _EURO_THREE = re.compile(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9
 # A comma before three digits in a euro price, for a page in English.
 _EURO_ONE_COMMA = re.compile(r"€\s?([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?=\s?€)")
 # Small units, whose prices have three decimals (1.649 € a litre).
-_SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
+_SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|kilogram(?:s|m|mes|mos?|y|i)?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
 _PER_SMALL = re.compile(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
 _SMALL_FIELD = re.compile(rf"(?:^|_){_SMALL}s?(?:_|$)", re.I)
 

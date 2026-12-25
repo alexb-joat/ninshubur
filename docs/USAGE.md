@@ -1101,9 +1101,10 @@ as it is two places; under `From` the page says that it is one.
   `str` to the same place.
 - For a field about a warranty or guarantee a length is a yes (`3 months`, `12 months`, `6 months parts & labour`), and `No - sold as
   seen` or its fixed equivalent is a no. `0 months`, `expired`, `Remaining of 3 years`, a range or `up to 12 months` are not read as a
-  length, and a name or label about its expiry, a claim, an extension, a fee or a deposit gets neither.
+  length. Both count only while every other word of the field's name and labels is a plain one (`has`, `manufacturer's`, `parts`): with any
+  other word (`lifetime_warranty`, `out_of_warranty`, `bike_warranty`) the field stays empty.
 - `Yes, £1 a charge` is a yes: a yes, one price and one thing it is for. It stays empty where the name or a label asks for something free,
-  included or without extra cost.
+  included, in the price or without extra cost.
 - A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:
   `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
   `Included`, `Not included`, `Extra`. A plain thing such as `parking`, where neither the name nor a label asks a question, reads only `Available`,
