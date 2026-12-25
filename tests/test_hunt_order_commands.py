@@ -126,3 +126,17 @@ def test_undoing_a_change_that_is_not_the_last_names_the_later_one(setup, run): 
     code, out, _ = run("undo", "1", "--yes")
     assert code == 2 and "#1 is no longer the last one" in out and "#2" in out and "by hand" not in out
     assert files(home) == before
+
+
+@pytest.mark.parametrize("yes", [(), ("--yes",)])
+def test_undo_does_not_put_back_a_second_recipe_for_one_order_site_and_shape(setup, run, tmp_path, yes):  # noqa: F811
+    home, f = setup
+    assert run("import", str(f), *PAGE, "--yes")[0] == 0
+    assert run("retire", "harlow-open-calls", "--yes")[0] == 0
+    g = tmp_path / "second.yaml"
+    g.write_text(f.read_text().replace("harlow-open-calls", "harlow-second"))
+    assert run("import", str(g), *PAGE, "--yes")[0] == 0
+    before = files(home)
+    code, out, _ = run("undo", "2", *yes)
+    assert code == 2 and "harlow-second already reads" in out
+    assert files(home) == before
