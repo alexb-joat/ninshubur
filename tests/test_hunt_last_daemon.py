@@ -3,6 +3,8 @@
 """Last hunt, daemon: a source is never asked sooner than the interval the person set."""
 from __future__ import annotations
 
+import asyncio
+
 from tests.conftest import DEFAULT_SOURCES, SAMPLE_ROUTES, Env, load_sample, write_config
 from tests.test_schedule import hn_router
 
@@ -40,3 +42,14 @@ def test_a_site_that_answers_500_is_not_asked_sooner_either(home):
     env.run_once()
     row = env.source("hn")
     assert row["fail_count"] == 1 and row["next_due_at"] - env.clock.now() >= DAY - 60
+
+
+def test_a_source_disabled_during_a_crawl_is_not_asked(home):
+    """``run_source`` comes after the crawl read the config; `sources disable` since then is in the row alone."""
+    write_config(home, hn(3600))
+    env = Env(home, ROUTES)
+    env.scheduler.sync_sources()
+    env.ingestor.set_enabled("hn", False, "disabled by operator")
+    report = asyncio.run(env.scheduler.run_source("hn"))
+    assert env.seen.calls == [] and env.source("hn")["enabled"] == 0
+    assert report.note == "not fetchable: paused"

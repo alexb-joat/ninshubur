@@ -797,6 +797,9 @@ class Scheduler:
         src = self.cfg.sources[name]
         adapter = self.adapter(src.adapter)
         spec = adapter.spec
+        # The crawl read the config at its start, and has applied it to the rows: paused now means paused since then.
+        if (row := self.ingestor.source(name)) is not None and not row["enabled"]:
+            return RunReport(source=name, health=row["health"], note="not fetchable: paused")
         row = self.ingestor.ensure_source(src, spec)
         report = RunReport(source=name, health=row["health"])
         now = self.now()
