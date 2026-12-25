@@ -26,6 +26,7 @@ from ..money import head as without_currency
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
 from .parts import _PLACE, _SMALL, Named, _may_be_a_person, both_ends, cut
+from .people import _IN_NAMES, WORK_CODE, like_a_person, mostly_people, other_script
 from .values import _NO, _YES
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
@@ -79,6 +80,8 @@ _SOLD_BY = re.compile(r"\b(?:posted|listed|sold|advertised|offered|submitted|upl
 # An order may name a label for a field itself (``how.structured.labels``). These are refused there too, as no word of the field's name vouches
 # for them. The first are asked beside "name": "First name", "Full name".
 _NAME_PARTS = frozenset({"first", "given", "last", "middle", "family", "maiden", "full"})
+_HALF_NAMES = frozenset({"vorname", "nachname", "familienname", "forename", "firstname", "surname", "lastname", "prénom", "apellido", "cognome", "voornaam",
+                         "achternaam", "imię", "nazwisko", "prezime", "имя", "фамилия", "отчество", "презиме"})   # beside a column of names: people's
 _PERSONAL_TOO = frozenset({"forename", "firstname", "lastname", "fullname", "actor", "attendee", "composer", "contributor", "director", "editor",
                            "translator", "illustrator", "photographer", "trainer", "handler", "adopter", "foster", "fosterer", "carer", "curator",
                            "staff", "recruiter", "recruiting", "recruitment", "coach", "interviewer", "supervisor", "mentor", "lecturer", "leader", "writer",
@@ -607,6 +610,31 @@ def _all_people(names: list[str], labels: set[str]) -> bool:
     return bool(names) and all(map(_may_be_a_person, names)) and any((_A_LIFE | _LIFE | _PEOPLE) & set(words(label)) for label in labels)
 
 
+# Heads that are never a person's: boats, pubs, hotels, films, courses and routes, in the twelve languages of ``values``. A short closed list.
+_THING_HEADS = frozenset(said for w in """boat ship vessel yacht pub inn hotel guesthouse film movie course route walk trail
+    boot schiff kneipe gasthof gasthaus kurs route wanderweg bateau navire bistrot hôtel cours itinéraire sentier barco buque taberna película curso ruta
+    sendero barca nave osteria albergo corso percorso sentiero schip kroeg café cursus wandeling båt fartyg krog hotell kurs vandringsled
+    skib kro hotel kursus rute skip løype statek łódź karczma szlak trasa brod čamac kafana staza film tečaj
+    корабль лодка паб гостиница отель фильм курс маршрут брод чамац кафана хотел филм стаза""".split() for said in words(w))
+
+
+def _things(rows: list[tuple[str, str]], column: str = "", known: bool = False) -> bool:
+    """Whether a list, each row a name and the first line of it, may give rows: not when its names look like people's (``mostly_people``), unless
+    they are ``known``. In a column ``Title``, ``Item`` or ``Boat`` they must surely be people's. A name with the word its ``column`` is headed with is a
+    thing's: "Solo Box" under "Box"."""
+    head = set(words(column)) - _NAMES - _IN_NAMES
+    kind = set() if other_script(column) else {w for w in head - _PERSONAL - _PERSONAL_TOO - _PEOPLE if len(w) > 2}
+    names = ["" if not name else "1" if kind & set(words(name)) else line if like_a_person(line) > like_a_person(name) else name for name, line in rows]
+    return known or not mostly_people(names, sure=words(column) in (("title",), ("item",)) or bool(head) and head <= _THING_HEADS)
+
+
+def of_people(recs: list[dict[str, str]], field: str, whole: bool) -> bool:
+    """Whether what a recipe read is people, by the ``field`` for the name; one called ``title`` is judged as a column ``Title``. ``whole``: the
+    recipe reads a page as one record, which is no list, so only a common given name tells a person there."""
+    names = [rec.get(field, "") for rec in recs]
+    return mostly_people(names, sure=True) if whole else bool(names) and not _things([(n, n) for n in names], field.replace("_", " "))
+
+
 def _heads(n: Node) -> bool:
     """Whether a node is a heading: by its tag, or a line that is bold as a whole."""
     if n.tag in _HEADINGS:
@@ -768,7 +796,6 @@ def _surely_a_thing(name: str) -> bool:
     return all(not w[0].isupper() or w.casefold() in _PLACE or len(w) <= 3 and w.isupper() for w in said[1:])
 
 
-_WORK_CODE = re.compile(r"\((?:[mfwdhx]|gn)(?:\s*[/|]\s*(?:[mfwdhx]|gn))+\)", re.I)   # "(m/w/d)", "(h/f)": a job's
 # How a heading begins that is about a person, in the languages of the label words.
 _FOR_A_PERSON = re.compile(
     r"\W*(?:remembering|in (?:loving )?memory|in remembrance|rest in peace|r\.?i\.?p|widow(?:er)?|the late|mrs?|ms|miss|dr|prof|tribute to|farewell|"
@@ -787,7 +814,7 @@ def _surely_a_title(name: str) -> bool:
     said, rest = name.split(), re.sub(r"\([^()]*\)", " ", name).split()
     if not said or _FOR_A_PERSON.match(name):
         return False
-    if _WORK_CODE.search(name):
+    if WORK_CODE.search(name):
         return True
     if not said[0][0].isupper() or _AFTER_A_NAME.search(name) or a_home(name):
         return False
@@ -932,7 +959,8 @@ def _of_numbers(field: str, found: list[int], labels: list[str], rows: list[list
 
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]], dated: list[str], titled: bool, numbers: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str], titled: bool, numbers: list[str],
+           known: bool) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
     if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
@@ -955,7 +983,9 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     doubt = titled and words(labels[called[0]]) == ("name",)
     prices = {i for f, i in at.items() if f in named.prices and without_currency(labels[i])[1]}
     headed = bool(prices) and not any(_speaks_of_amounts([c], budget) for c in _captions(rows[0]))
-    out = []
+    if any(set(w) & _HALF_NAMES or "name" in w and set(w) & _NAME_PARTS - {"full"} for i, label in enumerate(labels) if i != called[0] for w in [words(label)]):
+        return []   # the other half of a person's name
+    out, seen = [], []
     for row in rows[1:]:
         cells = _cells(row)
         if budget[0] <= 0 or len(out) >= MAX_ROWS:
@@ -974,7 +1004,9 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
                    if (v := _own(f, labels[i], texts[i], named, headed and not _noted(cells[i], budget)))
                    and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
-    return [] if _all_people([name for name, _, _ in out], set(labels)) else out
+            line = next(iter(_lines(cell, budget)), name)
+            seen.append((name if rec or like_a_person(name) else "", line))   # a thing without a value is a line between rows
+    return [] if _all_people([name for name, _, _ in out], set(labels)) or not _things(seen, labels[called[0]], known) else out
 
 
 def _noted(cell: Node, budget: list[int]) -> bool:
@@ -1009,7 +1041,7 @@ def _another_head(cells: list[Node], texts: list[str], labels: list[str], name: 
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
-           named: Named, dated: list[str], titled: bool) -> list[tuple[str, str | None, dict[str, str]]]:
+           named: Named, dated: list[str], titled: bool, known: bool) -> list[tuple[str, str | None, dict[str, str]]]:
     """Blocks with one heading of this level each: the heading is the name, the labels in the block give the values."""
     heads = [n for n in nodes if n.tag == level]
     if not 2 <= len(heads) <= MAX_HEADINGS:
@@ -1018,7 +1050,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
     for h in heads:
         for a in h.ancestors():
             holds[id(a)] = holds.get(id(a), 0) + 1
-    out, said = [], set()
+    out, seen, said = [], [], set()
     for h in heads:
         card = h
         while card.parent is not None and holds[id(card.parent)] == 1:
@@ -1038,29 +1070,31 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
             out.append((name, _href([*around, *_walk(h, budget)], link), rec))
+            seen.append((name, next(iter(_lines(h, budget)), name)))
             said.update(label for label, _ in pairs)
-    return out if len(out) >= 2 and not _all_people([name for name, _, _ in out], said) else []
+    return out if len(out) >= 2 and not _all_people([name for name, _, _ in out], said) and _things(seen, known=known) else []
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
          dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset(),
-         titled: bool = False, numbers: Iterable[str] = ()) -> list[tuple[str, str | None, dict[str, str]]]:
+         titled: bool = False, numbers: Iterable[str] = (), known: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
     ``heads`` are the labels the order names for the column of names. ``titled`` is for an order whose things have a title and no name: what may
     be a person's name in a column "Name" or over a block is then left out. ``numbers`` are the fields of a
-    number."""
+    number. A list whose names look like people's gives nothing (``_things``), unless they are ``known``: then the rows only fill records the
+    page's own data has already."""
     nodes = list(_walk(doc.root, budget))
     out, aside = [], False
     for t in nodes:
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, titled, list(numbers))
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, titled, list(numbers), known)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
-            out = _cards(nodes, level, names, link, budget, named, dated, titled)
+            out = _cards(nodes, level, names, link, budget, named, dated, titled, known)
             _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

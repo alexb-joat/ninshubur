@@ -59,9 +59,9 @@ def test_a_hidden_node_is_never_a_root_and_its_text_is_never_read():
 
 
 def test_a_hidden_ancestor_of_a_root_hides_it():
-    body = "<html><body><div hidden><p class='n'>Secret Name</p></div><p class='n'>Shown Name</p></body></html>"
+    body = "<html><body><div hidden><p class='n'>Secret name</p></div><p class='n'>Shown name</p></body></html>"
     o = read(body, how({"record": [{"tag": "p", "class": ["n"]}], "fields": {"name": {}}}))
-    assert o["mapped"] == [{"name": "Shown Name"}]
+    assert o["mapped"] == [{"name": "Shown name"}]
 
 
 def test_a_detail_page_is_one_record_from_the_whole_page():

@@ -53,6 +53,7 @@ from .shown import (
     for_a_person,
     is_a_town,
     may_be_private,
+    of_people,
     one_thing,
     refused,
     speaks_of,
@@ -1169,7 +1170,7 @@ def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) ->
     """The rows and blocks a page shows with labels, each with its name, its own link and its values."""
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
-    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, numbers=_numbers(how))
+    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, numbers=_numbers(how), known=True)
 
 
 # What a site's own frame says of itself on any page. Data of any other type says that the page is about something else, or has a person on it.
@@ -1749,6 +1750,9 @@ def _by_recipe(doc: Doc, base: str, how: dict, structured: list[dict]) -> tuple[
     recs, roots = recipe_records(doc, base, w, budget)
     info.update(used=True, roots=min(roots, MAX_RECORDS))   # the parent takes a count up to MAX_RECORDS
     notes = []   # one at most: the parent takes four, and fit_mapped may add three
+    spec = _spec(how)
+    if any(of_people(recs, n, not w["record"]) for n in {*(_own_name(spec[1]) if spec else ()), "name", "title"} & set(w["fields"])):
+        return [], info, [f"the {len(recs)} records the recipe read are left out: their names look like people's"]
     if budget[0] <= 0:
         notes.append(f"the recipe stopped at its budget of {RECIPE_VISITS:,} visited nodes")
     elif len(recs) >= MAX_RECORDS and roots > MAX_RECORDS:
