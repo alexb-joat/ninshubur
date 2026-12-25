@@ -277,6 +277,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Feed entries that share one guid but have different links are all kept; before, one was stored. An entry stored this way earlier appears once more.
 - An RSS entry dated only in `dc:date`, or whose `pubDate` cannot be read, takes its date from `dc:date`; before, it was stored undated.
 - The README says the feed reader takes RSS 2.0 or Atom; RSS 1.0 is refused, as before.
+- A gold value that holds a U+2028, U+2029 or U+0085 character no longer breaks `gold build` or keeps `forget` from cleaning the pairs file.
 
 ## 0.3.2 - 2026-12-19
 
