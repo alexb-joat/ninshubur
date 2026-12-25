@@ -1077,6 +1077,11 @@ def _dates(how) -> list[str]:
     return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
 
 
+def _numbers(how) -> list[str]:
+    named = how["structured"].get("numbers")
+    return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+
+
 def _with_the_years(doc: Doc, recs: list[dict], how) -> None:
     """A day without its year in a date field gets the one year of the page's heading ("Concerts 2027"), when its weekday agrees."""
     if not recs or (year := year_of(_heading(doc))) is None:
@@ -1104,8 +1109,7 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
     """A number field's whole number in groups of three (``3.418 m``) without the mark, where the page settles what the mark means. Only
     a text the page shows is settled: markup writes decimals with a point in every language. An ``int`` field takes a comma there for thousands, so
     on a page that writes its decimals with one the text is changed (``values.doubted``), which leaves the field empty."""
-    named = how["structured"].get("numbers")
-    names = [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+    names = _numbers(how)
     if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
         return
     shown = " ".join(doc.text(MAX_TEXT).split())
@@ -1145,7 +1149,7 @@ def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) ->
     """The rows and blocks a page shows with labels, each with its name, its own link and its values."""
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
-    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
+    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, numbers=_numbers(how))
 
 
 def shown_records(doc: Doc, base: str, how) -> list[dict]:
@@ -1165,7 +1169,7 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
     out: list[dict] = []
-    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, not by_name):
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, not by_name, _numbers(how)):
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Where an order's field paths and a page's own shape differ by one step (``ninshubur/explorer/extract.py``): the thing's name kept under
 another property than ``name``, and a plain text where the path asks for a
-name inside it. The pages are invented."""
+name inside it; and a count beside a column with the same word. The pages are invented."""
 from __future__ import annotations
 
 import json
@@ -133,3 +133,34 @@ def test_the_same_in_microdata_and_never_the_address_of_a_link():
     page = '<div itemscope itemtype="https://schema.org/Product"><b itemprop="name">Tenor bell</b>{}</div>'
     for own, want in (('<i itemprop="maker">Abc</i>', "Abc"), ('<a itemprop="maker" href="/abc">Abc</a>', None), ('<i itemprop="maker">Jane Roe</i>', None)):
         assert read(page.format(own), "Product", "name", facts=(), more={"made": "maker.name"})[0].get("made") == want, own
+
+
+# -- a count beside a column whose label has the same word -------------------------------------------------------------------------
+def count(*rows: str, field: str = "sites", kind: str = "int") -> list:
+    """What a number field gets from each row of a table."""
+    return [r.get(field) for r in read(table(*rows), "Product", "name", facts=(field, "metal"), types={field: kind})]
+
+
+@pytest.mark.parametrize("kind", ["int", "float"])
+def test_a_number_field_takes_the_column_of_numbers(kind):
+    assert count("Name | Site | Sites | Metal", "Tenor bell | North dock | 4 | iron", "Treble bell | Quay | 1,200 | iron", kind=kind) == ["4", "1,200"]
+    assert count("Name | Sites | Site | Metal", "Tenor bell | 4 | Dock 4 | iron", "Treble bell | - | Quay | iron", "Angelus | 2 | Mill | iron",
+                 kind=kind) == ["4", None, "2"]
+    assert count("Name | Site | Sites | Metal", "Tenor bell | Quay | 4 | iron", field="number_of_sites", kind=kind) == ["4"]
+
+
+@pytest.mark.parametrize("rows", [
+    ("Name | Site | Sites | Metal", "Tenor bell | 101 | 4 | iron", "Treble bell | 102 | 2 | iron"),                     # two of numbers
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | many | iron", "Treble bell | Mill | few | iron"),              # none
+    ("Name | Site | Sites | Metal", "Tenor bell | 101 | about 5 | iron", "Treble bell | 102 | unknown | iron"),         # the other is the count
+    ("Name | Site | Site no. | Metal", "Tenor bell | Dock 1 | 101 | iron", "Treble bell | Dock 2 | 102 | iron"),        # numbers in both
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | 4 | iron", "Treble bell | Mill | 3 to 5 | iron"),              # not all numbers
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | - | iron", "Treble bell | Mill | | iron"),                     # no number at all
+    ("Name | Site | Sites | Metal", "Tenor bell | Quay | 0777 123456 | iron", "Treble bell | Mill | 0777 123457 | iron"),   # dialled
+])
+def test_a_number_field_stays_empty_when_the_cells_leave_a_doubt(rows):
+    assert set(count(*rows)) <= {None}
+
+
+def test_a_text_field_with_two_such_columns_stays_empty():
+    assert count("Name | Site | Sites | Metal", "Tenor bell | North dock | 4 | iron", kind="str") == [None]

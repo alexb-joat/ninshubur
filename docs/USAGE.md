@@ -959,6 +959,8 @@ from", and what the structured data gives always comes first. The label may leav
 `venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
 Tables and blocks are also read when the order takes the name from `title`, `headline`, `legalName` or `itemOffered.name`. A row whose name may be
 a person's is then left out, unless its column is called `Title` or `Item` or has a label you named, so a few things with a name in capitals are missing.
+When two columns fit a number field (`Site` and `Sites` for `sites`), the one whose cells are all numbers is read; when that leaves a doubt, the
+field stays empty.
 
 When a site uses another word, name its label in the order file:
 

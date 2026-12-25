@@ -17,7 +17,7 @@ one budget. Hidden parts, menus, side boxes and footers are not read."""
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 
@@ -628,8 +628,24 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
     return [i for i, w in enumerate(said) if w and (set(w) <= _NAMES or w in heads)]
 
 
+_FIGURES = re.compile(r"\d{1,3}(?:[., ]\d{3})+|\d+(?:[.,]\d+)?")
+
+
+def _of_numbers(field: str, found: list[int], labels: list[str], rows: list[list[Node]], budget: list[int]) -> list[int]:
+    """Of the columns whose labels fit a number field, the one of numbers ("Sites" beside "Site"): each of its cells is a number or empty, and
+    most cells of the others have no figure in them. All of ``found`` when that leaves a doubt, also when it is not the column with the
+    field's name to the letter."""
+    cells = {i: [t for row in rows if (t := text_of(row[i], budget))] for i in found}
+    of = [i for i in found if cells[i] and all(map(_FIGURES.fullmatch, cells[i]))]
+    others = [i for i in found if i not in of]
+    if len(of) != 1 or any(2 * sum(any(c.isdigit() for c in t) for t in cells[i]) >= len(cells[i]) for i in others):
+        return found
+    own = {field.casefold().replace("_", " "), field.casefold().split("_of_")[-1].replace("_", " ")}
+    return found if any(labels[i].casefold() in own for i in others) else of
+
+
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]], dated: list[str], titled: bool) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str], titled: bool, numbers: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
     if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
@@ -642,6 +658,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     for name in names:
         exact = [i for i, label in enumerate(labels) if _said_in_full(name, label, named)]
         found = exact or [i for i, label in enumerate(labels) if matches(name, label, named)]
+        if len(found) > 1 and name in numbers:
+            found = _of_numbers(name, found, labels, [cells for row in rows[1:MAX_ROWS + 1] if len(cells := _cells(row)) == len(head)], budget)
         if len(found) == 1:
             at[name] = found[0]
     if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
@@ -697,18 +715,19 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
          dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset(),
-         titled: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
+         titled: bool = False, numbers: Iterable[str] = ()) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
     ``heads`` are the labels the order names for the column of names. ``titled`` is for an order whose things have a title and no name: what may
-    be a person's name in a column "Name" or over a block is then left out."""
+    be a person's name in a column "Name" or over a block is then left out. ``numbers`` are the fields of a
+    number."""
     nodes = list(_walk(doc.root, budget))
     out, aside = [], False
     for t in nodes:
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, titled)
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, titled, list(numbers))
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
