@@ -1359,7 +1359,8 @@ def cmd_qualify(args, app: App) -> int:
     where = "this machine" if plan.slot.local else f"remote, {plan.slot.base_url}"
     print(f"model {plan.slot.model} on slot {plan.slot.name} ({where}); answers: {'/'.join(q.labels)}"
           + ("; with fit 0-100 (--rank)" if q.rank else ""))
-    print(f"to ask: {len(plan.todo)}; unchanged since their last good answer: {plan.unchanged}"
+    print(f"to ask: {len(plan.todo)}; unchanged since their last good answer: {plan.unchanged - plan.unclear}"
+          + (f"; not asked again after an unclear reply: {plan.unclear}" if plan.unclear else "")
           + (f"; --limit {args.limit}" if args.limit is not None else ""))
     if not args.from_sheet:
         print(f"order: {order}")
@@ -1406,8 +1407,13 @@ def cmd_qualify(args, app: App) -> int:
         print(f"stored in table qualifications; `ninshubur qualify --profile {profile.name} --show` lists the answers")
     if rep.status == "failed":
         causes = ", ".join(f"{k} {v}" for k, v in sorted(rep.errors.items()))
-        print(f"nothing was answered: {rep.failed} of {rep.asked} failed ({causes}); logs/llm.jsonl has a line per call, and the next run asks them again",
+        after = ", and the next run asks them again" if not rep.errors["unclear_reply"] else ""
+        print(f"nothing was answered: {rep.failed} of {rep.asked} failed ({causes}); logs/llm.jsonl has a line per call{after}",
               file=sys.stderr)
+    if rep.errors["unclear_reply"]:
+        print(f"{rep.errors['unclear_reply']} got an unclear reply and will not be asked again by itself; the same command with "
+              "--again asks every company again", file=sys.stderr)
+    if rep.status == "failed":
         return 1
     if rep.status != "done":
         why = f": {rep.detail}" if rep.detail else ""
@@ -1445,7 +1451,8 @@ def cmd_embed(args, app: App) -> int:
     verb = "would embed" if args.dry_run else "embedded"
     print(f"{verb} {counts['items']} items and {counts['anchors']} profile anchors with {model} on the local slot; "
           f"{counts['items_cached']} items and {counts['anchors_cached']} anchors were current."
-          + (f" {counts['skipped']} vectors were empty, not finite or of odd length and were not kept." if counts.get("skipped") else "")
+          + (f" {counts['skipped']} vectors were empty, not finite or of odd length, or their "
+             "text was refused, and were not kept." if counts.get("skipped") else "")
           + f" Use in suggestions: {on}")
     return 0
 
@@ -1716,7 +1723,7 @@ def build_parser() -> argparse.ArgumentParser:
     ql.add_argument("--limit", type=int, metavar="N",
                     help="ask at most N subjects: the closest in meaning to the profile first when relevance.embeddings.enabled, "
                          "else in key order")
-    ql.add_argument("--again", action="store_true", help="also ask subjects whose last good answer is still current")
+    ql.add_argument("--again", action="store_true", help="also ask subjects whose last good answer is still current, or whose reply was unclear")
     ql.add_argument("--show", action="store_true", help="list the stored answers and send nothing")
     ql.add_argument("--from-sheet", metavar="SHEET", help="ask on a label sheet's subjects and evidence exactly as drawn, "
                     "not on the stored evidence of today (for `ninshubur evaluate`)")

@@ -6,7 +6,8 @@ Two slots, and the difference matters for person data:
 
 * ``local``: a model on this machine. The only slot that counts as local, so the only one that may see person data.
   On first use the client asks its ``/models`` list and refuses the slot if the answer comes from a router
-  (``owned_by: trioditis``): a router on 127.0.0.1 may still forward to a cloud model.
+  (``owned_by: trioditis``): a router on 127.0.0.1 may still forward to a cloud model. While ``/models`` gets no
+  answer, nothing is sent.
 * ``router``: an OpenAI-compatible gateway such as Trioditis. Always counts as remote, even on 127.0.0.1.
   (The older ``cloud`` slot is remote too.)
 
@@ -23,7 +24,7 @@ ledger, marked ``estimated``. A try that never left this machine or was refused 
 ``llm.local.embed_model``, the same router check, retries and log, and its tokens into ``llm_tokens_local``.
 
 Retries: a 429 with ``Retry-After`` up to 60 s waits and tries again; a 429 that says the budget is spent stops.
-Server errors and dropped connections back off (1, 2, 4 s) for 4 tries in all. 400/401/403/404/422 and redirects stop.
+Server errors and dropped connections back off (1, 2, 4 s) for 4 tries in all. 400/401/402/403/404/422 and redirects stop.
 """
 from __future__ import annotations
 
@@ -38,7 +39,7 @@ from typing import Any
 
 import httpx
 
-from .config import amount
+from .config import amount, same_address
 from .db import ledger_add, ledger_estimated, ledger_sum, write_lock
 from .logs import JsonlLog
 
@@ -47,7 +48,7 @@ MAX_RETRY_AFTER_S = 60.0
 BYTES_PER_TOKEN = 4  # rough: UTF-8 bytes, so that Cyrillic or Chinese is not taken for as few tokens as English
 REMOTE_SLOTS = ("router", "cloud")
 SLOTS = ("local",) + REMOTE_SLOTS
-FATAL_STATUSES = {400, 401, 403, 404, 413, 415, 422}
+FATAL_STATUSES = {400, 401, 402, 403, 404, 413, 415, 422}
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 UNBILLED_5XX = {501, 503, 529}  # the server says it did not do the work; any other 5xx may hide work a provider bills
 MAX_COUNT = 10**9  # tokens in one call; a larger count is no count
@@ -377,18 +378,41 @@ class LLMClient:
             await self._freed.wait()
 
     async def verify_local(self) -> None:
-        """Refuse a 'local' endpoint that is really a router. Checked once per client."""
+        """Refuse a 'local' endpoint that is really a router. Checked once per client, and only an answer counts: while
+        ``/models`` gets none (no connection, a timeout, 429 or a server error) nothing is sent, because a router that is
+        still starting can't be told from a local model and would take the texts a moment later. The same holds for one that
+        refuses the list (401, 403)."""
         if self._local_checked:
             return
         slot = slot_from_config(self.cfg, "local")
         router_url = str(self.cfg.get("llm", "router", "base_url", default="") or "").rstrip("/")
-        if router_url and router_url == slot.base_url:
+        if router_url and same_address(router_url, slot.base_url):
             raise Refused("local_is_router", "llm.local.base_url is the router's address")
+        key = self._key(slot)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        for attempt in range(1, MAX_TRIES + 1):
+            try:
+                resp = await self._client.get(f"{slot.base_url}/models", headers=headers, timeout=10.0)
+            except httpx.TransportError as e:
+                code = "timeout" if isinstance(e, httpx.TimeoutException) else "transport"
+            except httpx.HTTPError:
+                code = "transport"
+            else:
+                if resp.status_code != 429 and (resp.status_code < 500 or resp.status_code == 501):  # 501: it has no list
+                    break
+                code = f"http_{resp.status_code}"
+            await self._backoff(attempt)
+        else:
+            self._log(slot, None, None, attempts=MAX_TRIES, error=code)
+            raise LLMError(code, "llm.local's /models got no answer, so it is not known to be no router; nothing was sent")
+        if resp.status_code in (401, 403):
+            self._log(slot, None, None, status=resp.status_code, error=f"http_{resp.status_code}")
+            raise LLMError(f"http_{resp.status_code}", "llm.local's /models refused the request, so it is not known to be no "
+                           "router; nothing was sent (a server with a key needs llm.local.api_key_env)", fatal=True)
         try:
-            resp = await self._client.get(f"{slot.base_url}/models", timeout=10.0)
             owners = {str(m.get("owned_by", "")).lower() for m in resp.json().get("data", [])} if resp.status_code == 200 else set()
-        except (httpx.HTTPError, ValueError, AttributeError, TypeError):
-            owners = set()  # an unreachable local model fails later, on the real call
+        except (ValueError, AttributeError, TypeError):
+            owners = set()  # it answered, only not with a list
         if "trioditis" in owners:
             raise Refused("local_is_router", "llm.local answers as a Trioditis router; person data must not go there")
         self._local_checked = True
@@ -591,8 +615,9 @@ class LLMClient:
             data = resp.json()
             got = sorted(data["data"], key=lambda d: int(d["index"]))
             vecs = [[float(x) for x in d["embedding"]] for d in got]
-            tin = int((data.get("usage") or {}).get("prompt_tokens") or 0)
-        except (ValueError, KeyError, TypeError) as e:
+            usage = data.get("usage")
+            tin = (_count(usage.get("prompt_tokens")) if isinstance(usage, dict) else None) or 0
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as e:
             self._log(slot, ref, session_id, status=200, attempts=attempt, error="bad_response")
             raise LLMError("bad_response", f"not an OpenAI embeddings reply ({type(e).__name__})") from e
         if len(vecs) != n or [int(d["index"]) for d in got] != list(range(n)):

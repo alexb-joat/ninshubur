@@ -19,7 +19,7 @@ module or in its prompt knows what the subjects are. One call per subject:
    every cited number must be a line that was shown; in rank mode fit must be there and within 0..100. One retry; after that the subject is recorded as
    failed, with the cause.
 5. Record. ``llm_runs`` gets one row per run, ``qualifications`` one row per subject and run. A subject
-   whose evidence, question and model are unchanged since its last good answer is not asked again.
+   whose evidence, question and model are unchanged since a good answer, or an ``unclear_reply``, is not asked again.
 
 Money. ``plan()`` estimates a run without sending anything. A remote model runs only under ``max_usd``,
 and the run stops before a batch whose worst case (every answer needing its retry) could pass it. The
@@ -32,9 +32,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import sqlite3
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -90,8 +92,10 @@ SYSTEM_RANK = SYSTEM.replace('"evidence": [', '"fit": <whole number from 0 to 10
     "Give fit with every answer, and use the whole range, so that every {subject} can be ranked by it."
 )
 
+SILENT_STOP = 5  # companies in a row without any reply: the server is down, and every further one costs its tries
 RETRY_HINTS = {
     "not_json": "it was not a single JSON object",
+    "unclear_reply": "it had other text around the JSON object",
     "bad_shape": "it lacked a usable label or evidence list",
     "bad_label": "its label was not one of the allowed answers",
     "no_citation": "it cited no evidence line",
@@ -293,11 +297,25 @@ class Answer:
 _FENCE = re.compile(r"^```[A-Za-z]*\s*|(?:(?<!\s)\s+)?```$")  # ^ ... \s*```$, linear on long blank runs
 
 
-def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str) -> Answer | str:
+def could_supply(s: Subject) -> bool:
+    """True when a shown line could have handed the model its answer: it has a brace or says "label" (after NFKC, so
+    look-alike characters count)."""
+    shown = unicodedata.normalize("NFKC", "\n".join((s.name, *s.lines))).casefold()
+    return any(mark in shown for mark in ("{", "}", "label"))
+
+
+def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide: Callable[[str], str] = str,
+                strict: bool = True) -> Answer | str:
     """The Answer in a model's reply, or the code of what is wrong with it. With ``rank`` the reply's fit is read
     too; a missing or out-of-range fit leaves ``Answer.fit`` None, for ``ground`` to name. ``hide`` takes the API key out
-    of the reason, the only free text that is kept."""
-    body = _FENCE.sub("", (text or "").strip()).strip()
+    of the reason, the only free text that is kept.
+
+    With ``strict`` (``could_supply``) the reply must be the object and nothing else, apart from a code fence and the
+    model's thinking up to ``</think>``. Words around it make it ``unclear_reply``: a model that declines a page's
+    instruction and quotes it sends the same object as one that obeyed, and code can't tell which of the two it reads."""
+    body = (text or "").strip()
+    body = body.rpartition("</think>")[2].strip()  # evidence lines can't hold the tag, so only the model wrote it
+    body = _FENCE.sub("", body).strip()
     start, end = body.find("{"), body.rfind("}")
     if start < 0 or end <= start:
         return "not_json"
@@ -307,6 +325,9 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide
         return "not_json"
     if not isinstance(data, dict):
         return "not_json"
+    keys = json.loads(body[start:end + 1], object_pairs_hook=lambda pairs: [k for k, _ in pairs])  # load_json has vetted it
+    if len(keys) != len(set(keys)):  # which of the two was meant is a guess
+        return "bad_shape"
     if isinstance(data.get("label"), str):
         data["label"] = data["label"].strip().lower()
     if isinstance(data.get("reason"), str):
@@ -320,6 +341,11 @@ def parse_reply(text: str, now: float | None = None, *, rank: bool = False, hide
         if not v.isdecimal():  # isdigit() also takes "²", which int() does not
             return "bad_citation"
         cited.append(int(v))
+    given = data["evidence"]  # the schema keeps only the first of a long list; a number past them is checked too
+    if any(str(v) not in row["evidence"] for v in given[len(row["evidence"]):]):
+        return "bad_citation"
+    if strict and (start > 0 or end < len(body) - 1):
+        return "unclear_reply"
     reason, note = row.get("reason"), None
     if row.get("_severity"):
         reason, note = None, "reason_dropped:" + ",".join(row.get("_taint") or ())
@@ -350,12 +376,13 @@ class Plan:
     prompt_hash: str
     subjects: list[Subject]            # every subject with evidence
     todo: list[Subject]                # the ones this run would ask
-    unchanged: int                     # skipped: same evidence, question and model as their last good answer
+    unchanged: int                     # skipped: same evidence, question and model as their last good answer or unclear reply
     input_tokens: int = 0              # estimate for todo, one call each
     output_tokens: int = 0             # ceiling for todo, one call each
     usd: float = 0.0                   # estimate for todo, one call each
     per_subject_usd: dict[str, float] = field(default_factory=dict)
     again: bool = False                # asked for with --again: subjects with a good answer are in todo too
+    unclear: int = 0                   # of the unchanged, those whose only reply was unclear
 
     @property
     def worst_usd(self) -> float:
@@ -364,7 +391,8 @@ class Plan:
 
 def asked_before(conn: sqlite3.Connection, profile: str, model: str, phash: str) -> set[tuple[str, str]]:
     return {(r["subject_key"], r["evidence_hash"]) for r in rows(
-        conn, "SELECT subject_key, evidence_hash FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? AND status='ok'",
+        conn, "SELECT subject_key, evidence_hash FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? "
+              "AND (status='ok' OR error='unclear_reply')",  # asking again would pay for the same words
         (profile, model, phash))}
 
 
@@ -379,10 +407,22 @@ def plan(conn: sqlite3.Connection, cfg: Config, profile: Profile, subjects: list
     known = set() if again else asked_before(conn, profile.name, slot.model, phash)
     todo = [s for s in subjects if (s.key, s.evidence_hash) not in known]
     unchanged = len(subjects) - len(todo)
+    # Those whose last try got no reply go last: the same few in front would stop every run before it reached the others.
+    last = {(r["subject_key"], r["evidence_hash"]): r for r in rows(
+        conn, "SELECT * FROM qualifications WHERE profile=? AND model=? AND prompt_hash=? ORDER BY id", (profile.name, slot.model, phash))}
+    # Among them the one tried longest ago goes first, so that five which always fail do not stay in front of the rest.
+    def waited(s: Subject) -> int:
+        r = last.get((s.key, s.evidence_hash))
+        return r["id"] if r and unheard(r) else 0
+
+    todo.sort(key=waited)  # stable
     if limit is not None:
         todo = todo[:max(0, limit)]
     p = Plan(slot=slot, profile=profile.name, prompt_hash=phash, subjects=subjects, todo=todo, unchanged=unchanged,
              again=again)
+    if not again:
+        answered = {k for k, r in last.items() if r["status"] == "ok"}
+        p.unclear = sum((s.key, s.evidence_hash) in known and (s.key, s.evidence_hash) not in answered for s in subjects)
     for s in todo:
         msgs = build_messages(q, s)
         p.input_tokens += text_bytes(msgs) // BYTES_PER_TOKEN
@@ -440,7 +480,8 @@ async def _ask_twice(client: LLMClient, slot: Slot, q: Qualify, s: Subject, run_
             return out
         out["attempts"] = attempt
         out["latency_ms"] += reply.latency_ms
-        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t))
+        parsed = parse_reply(reply.text, now(), rank=q.rank, hide=lambda t: client.without_key(slot, t),
+                             strict=could_supply(s))
         problem = parsed if isinstance(parsed, str) else ground(parsed, q, s)
         if problem is None and isinstance(parsed, Answer):  # problem is None only for an Answer: a str reply is its own problem
             out.update(status="ok", label=parsed.label, fit=parsed.fit, cited=parsed.cited, reason=parsed.reason,
@@ -520,9 +561,11 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                       spend.usd_estimated + max(0.0, spend.held), rep.run_id))
 
     spend = Spend(cap=None if p.slot.local else max_usd, on_out=save)
+    silent = 0  # companies in a row that got no reply
 
     async def ask(s: Subject) -> None:
         """Ask and store in one go, so an answer that came is kept whatever happens to the others of its batch."""
+        nonlocal silent
         own = Spend(parent=spend)
         try:
             r = await _ask(client, p.slot, q, s, rep.run_id, now, own)
@@ -536,6 +579,7 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
             rep.failed += 1
             rep.errors[r["error"] or "failed"] += 1
         rep.results.append(r)
+        silent = silent + 1 if unheard(r) else 0
         save()
         if on_result:
             on_result(r)
@@ -568,8 +612,12 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
                     raise stop
                 status, rep.detail = f"stopped:{stop.code}", stop.message
                 break
+            if silent >= SILENT_STOP and i < len(p.todo):
+                last = rep.results[-1]["error"]
+                status, rep.detail = f"stopped:{last}", f"{silent} companies in a row got no reply, the last failed with {last}"
+                break
         else:
-            status = "failed" if rep.asked and not rep.answered else "done"
+            status = "failed" if (rep.asked or rep.failed) and not rep.answered else "done"
     finally:
         rep.status = status
         rep.usd, rep.usd_estimated = spend.usd, spend.usd_estimated
@@ -581,14 +629,28 @@ async def _run(conn: sqlite3.Connection, client: LLMClient, q: Qualify, p: Plan,
     return rep
 
 
+def unheard(r: dict) -> bool:
+    """True for a stored failure where no reply came at all: the server's or the network's fault, not the model's."""
+    code = r["error"] or ""
+    return r["status"] != "ok" and not r["attempts"] and (code in ("timeout", "transport", "rate_limited") or code.startswith("http_"))
+
+
+def replaces(new: dict, old: dict | None) -> bool:
+    """Whether a later stored row takes an earlier one's place. An outage never takes the place of a good answer to the
+    same question on the same evidence."""
+    same = old is not None and (old["prompt_hash"], old["evidence_hash"]) == (new["prompt_hash"], new["evidence_hash"])
+    return not (same and old["status"] == "ok" and unheard(new))
+
+
 def latest(conn: sqlite3.Connection, profile: str, model: str | None = None) -> list[dict]:
-    """The newest stored row per subject (and model), good or failed, for showing what a profile's runs said."""
-    sql = """SELECT q.* FROM qualifications q JOIN (SELECT subject_key, model, MAX(id) AS id FROM qualifications
-             WHERE profile=? {m} GROUP BY subject_key, model) x ON x.id=q.id ORDER BY q.subject_name, q.model"""
-    params: list = [profile]
-    if model:
-        params.append(model)
-    out = rows(conn, sql.format(m="AND model=?" if model else ""), params)
+    """The newest stored row per subject (and model), good or failed, for showing what a profile's runs said (``replaces``)."""
+    sql = "SELECT * FROM qualifications WHERE profile=? AND (? IS NULL OR model=?) ORDER BY id"
+    newest: dict[tuple[str, str], dict] = {}
+    for r in rows(conn, sql, (profile, model or None, model or None)):
+        key = (r["subject_key"], r["model"])
+        if replaces(r, newest.get(key)):
+            newest[key] = r
+    out = sorted(newest.values(), key=lambda r: (r["subject_name"], r["model"]))
     for r in out:
         r["cited"], r["item_ids"] = uj(r["cited"], []), uj(r["item_ids"], [])
     return out

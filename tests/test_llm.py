@@ -679,3 +679,85 @@ def test_a_key_as_the_model_name_reaches_neither_the_log_nor_the_reply(home, whe
     except LLMError as e:
         seen = e.message
     assert KEY not in seen + (home / "logs" / "llm.jsonl").read_text() and "[key]" in seen
+
+
+@pytest.mark.parametrize("local", ["http://localhost:8787/v1", "http://[::1]:8787/v1", "http://LOCALHOST:8787/v1/"])
+def test_the_router_under_another_name_of_this_machine_is_not_local(home, local):
+    write_cfg(home, local={"base_url": local})
+    with pytest.raises(ConfigError, match="router's address"):
+        load_config(home, policy=Policy.load(home))
+
+
+@pytest.mark.parametrize("answer, code", [(httpx.Response(503), "http_503"), (httpx.Response(429), "http_429"),
+                                          (httpx.ConnectError("refused"), "transport")])
+def test_nothing_is_sent_while_the_local_server_has_not_said_what_it_is(home, answer, code):
+    """A router that is still starting can't list its models yet; a moment later it would take the texts."""
+    write_cfg(home)
+
+    class Starting(Server):
+        owner: str | None = None
+
+        async def __call__(self, request):
+            if request.url.path.endswith("/models") and self.owner is None:
+                if isinstance(answer, Exception):
+                    raise answer
+                return answer
+            return await super().__call__(request)
+
+    server = Starting(embed_ok(1))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(client.embed(["invented person data"]))
+    assert e.value.code == code and server.requests == []
+    server.owner = server.models_owner = "trioditis"  # it is up now: asked again, not remembered as fine
+    with pytest.raises(Refused):
+        run(client.embed(["invented person data"]))
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("usage", ["n/a", [1], {"prompt_tokens": 1e400}, {"prompt_tokens": "1000.0"}])
+def test_an_odd_token_count_does_not_lose_an_embedding_reply(home, usage):
+    write_cfg(home)
+    body = json.dumps({"usage": usage, "data": [{"index": 0, "embedding": [1.0, 0.0]}]})
+    client, _, _ = make(home, Server(httpx.Response(200, content=body, headers={"Content-Type": "application/json"})))
+    assert run(client.embed(["one"])) == [[1.0, 0.0]]
+
+
+def test_an_account_without_credit_stops_at_once(home):
+    write_cfg(home)
+    server = Server(httpx.Response(402, json={"error": {"message": "insufficient credit"}}))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client))
+    assert e.value.fatal and e.value.code == "http_402" and len(server.requests) == 1
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_local_address_that_wants_another_key_gets_nothing(home, status):
+    """A router whose list needs a key can't be told from a local model, and its calls would be booked as free."""
+    write_cfg(home)
+
+    class Locked(Server):
+        async def __call__(self, request):
+            return httpx.Response(status) if request.url.path.endswith("/models") else await super().__call__(request)
+
+    server = Locked(ok(model=None))
+    client, _, _ = make(home, server)
+    with pytest.raises(LLMError) as e:
+        run(call(client, slot="local", person_data=True))
+    assert (e.value.code, e.value.fatal, server.requests) == (f"http_{status}", True, [])
+
+
+def test_the_local_key_goes_with_the_model_list_and_501_means_there_is_none(home):
+    write_cfg(home, local={"api_key_env": "LOCAL_KEY"})
+    asked = []
+
+    class NoList(Server):
+        async def __call__(self, request):
+            if request.url.path.endswith("/models"):
+                asked.append(request.headers.get("Authorization"))
+                return httpx.Response(501)
+            return await super().__call__(request)
+
+    client, _, _ = make(home, NoList(ok(model=None)), env={"LOCAL_KEY": "sk-invented"})
+    assert run(call(client, slot="local")).text == '{"qualified": true}' and asked == ["Bearer sk-invented"]
