@@ -98,6 +98,13 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A `NINSHUBUR_PROFILES` that names no file is now refused, as `NINSHUBUR_CONFIG` is; before, the data folder's profiles were used without a word.
 
 - At the first start after an update, two programs opening the explorer database at once no longer end one of them with `duplicate column name`.
+- The `domain` written in a Workday, Phenom or Eightfold source now keys that company's jobs, and Atlassian's jobs are keyed by `atlassian.com`; before, they stood apart from the same company named with its domain. Stored suggestions filed under the name alone move to the domain at the next build; A company that stood as both keeps one open suggestion, and a decision on either stays. `qualify` asks such a company once more for each profile and model.
+
+- A new embedding model of another vector size under the same name no longer leaves every new item without a meaning score: the profiles' anchors are made again, and the old items' vectors at the next fill.
+
+- `ninshubur qualify` shows the right answer again after you go back to an earlier question, or a company's evidence returns to what it was; before, the other question's answer stayed on screen until `--again`. The stored answer is shown again at the next run and the model is not asked.
+
+- Saving an order on the page keeps every value of an `enum` field as the file holds it; before, a value with a comma in it was cut in two and spaces at its ends were lost. The values box shows such a value in double quotes, and reads double quotes around a value as that, not as part of it.
 
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".

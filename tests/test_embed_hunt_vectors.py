@@ -125,3 +125,23 @@ def test_fill_counts_the_vectors_it_did_not_store(home):
     counts = _run(conn, odd, {})
     assert counts["skipped"] == 1 and len(rows(conn, "SELECT * FROM embeddings")) == 2
     assert _run(conn, odd, {}, dry_run=True)["items"] == 1  # the skipped one is asked again next time
+
+
+def test_a_model_of_another_size_under_the_same_name_remakes_the_anchors_and_then_the_items(home):
+    conn = connect(home)
+    _many(conn, 60)
+    p = {"p": P(keywords=["alpha"])}
+    _run(conn, Fake(), p)
+
+    class Longer(Fake):
+        async def __call__(self, texts):
+            return [[*v, 1.0] for v in await super().__call__(texts)]
+
+    _many(conn, 5, start=61)
+    longer = Longer()
+    assert _run(conn, longer, p)["anchors"] == 1 and len(longer.sent) == 6   # the five new items and the one anchor
+    assert [len(a) for a in E.anchor_vectors(conn, MODEL, p["p"], prefix=PREFIXES[0])] == [3]
+    assert _run(conn, longer, p)["items"] == 60   # the other size's vectors are made again, once
+    got = E.cached(conn, MODEL, _items(conn), prefix=PREFIXES[1])
+    assert [len(got), {len(v) for v in got.values()}] == [65, {3}]
+    assert (again := _run(conn, longer, p))["items"] == 0 and again["anchors"] == 0

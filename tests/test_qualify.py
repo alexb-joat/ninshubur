@@ -337,6 +337,24 @@ def test_unchanged_subjects_are_not_asked_again_until_something_moves(home):
     assert len(p.todo) == 2 and one(conn, "SELECT COUNT(*) AS n FROM llm_runs")["n"] == 5
 
 
+def test_going_back_to_an_earlier_question_or_evidence_shows_its_answer_again_without_asking(home):
+    write_cfg(home)
+    server = Server(reply("yes"))
+    other = Profile(name="acme", qualify=Qualify(question="Is this organisation in scope for the audit?"))
+    a = subject("company:a")
+    changed = Q.Subject(key=a.key, name=a.name, lines=a.lines + ("A new line",), item_ids=a.item_ids + (9,), total=4)
+    run_once(home, server, [a])
+    server.answers = [reply("no")]
+    for move in (dict(subjects=[a], profile=other), dict(subjects=[changed])):   # another question, then other evidence
+        run_once(home, server, move["subjects"], profile=move.get("profile", PROFILE))
+        asked = len(server.requests)
+        _, rep, conn = run_once(home, server, [a])
+        [shown] = Q.latest(conn, "acme")
+        assert (rep.asked, len(server.requests)) == (0, asked)
+        assert (shown["label"], shown["prompt_hash"], shown["evidence_hash"]) == ("yes", Q.prompt_hash(QUAL), a.evidence_hash)
+        assert one(conn, "SELECT COUNT(*) AS n FROM qualifications WHERE label='yes'")["n"] == 1   # moved, not copied
+
+
 def test_a_failed_subject_is_asked_again_next_time(home):
     write_cfg(home)
     run_once(home, Server(reply(raw="nope")), [subject()])
@@ -659,6 +677,24 @@ def cli(home, capsys, monkeypatch):
 
     call.server = server
     return call
+
+
+def test_cli_shows_an_earlier_question_s_answers_again_and_a_dry_run_moves_nothing(cli, home):
+    assert cli("run", "--replay", str(SAMPLES))[0] == 0
+    ask, path = ("qualify", "--profile", "agency-eu"), home / "profiles.yaml"
+    assert cli(*ask)[0] == 0
+    first, profiles = cli(*ask, "--show", "--json")[1], path.read_text(encoding="utf-8")
+    changed = profiles.replace(QUALIFY_BLOCK["question"], "Would they buy an audit?")
+    assert changed != profiles
+    path.write_text(changed, encoding="utf-8")
+    assert cli(*ask)[0] == 0
+    path.write_text(profiles, encoding="utf-8")
+    second, asked = cli(*ask, "--show", "--json")[1], len(cli.server.requests)
+    assert cli(*ask, "--dry-run")[0] == 0 and cli(*ask, "--show", "--json")[1] == second != first
+    code, out = cli(*ask)
+    assert code == 0 and "nothing to ask" in out and len(cli.server.requests) == asked
+    again = json.loads(cli(*ask, "--show", "--json")[1])
+    assert [{**r, "id": 0} for r in again] == [{**r, "id": 0} for r in json.loads(first)]
 
 
 def test_cli_refuses_what_it_cannot_ask(cli):

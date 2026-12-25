@@ -1427,6 +1427,7 @@ def cmd_qualify(args, app: App) -> int:
     except LLMError as e:
         print(f"cannot qualify: {e.message} (slot {args.slot}; models and prices are set under llm: in config.yaml)", file=sys.stderr)
         return 2
+    plan.drawn = bool(args.from_sheet)   # a sheet's evidence may be older than what is stored now
     q = profile.qualify
     shown = sum(len(s.lines) for s in subjects)
     print(f"profile {profile.name}: {len(subjects)} subject(s) ({q.subject}) with evidence, {shown} line(s) shown of "
@@ -1446,6 +1447,7 @@ def cmd_qualify(args, app: App) -> int:
         print("dry run: nothing was sent, nothing was stored")
         return 0
     if not plan.todo:
+        qualifier.take_up(app.conn, plan)
         print("nothing to ask (use --again to ask anyway)")
         return 0
     if not plan.slot.local and args.max_usd is None:

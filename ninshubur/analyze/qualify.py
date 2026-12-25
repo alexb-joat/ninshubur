@@ -383,6 +383,7 @@ class Plan:
     per_subject_usd: dict[str, float] = field(default_factory=dict)
     again: bool = False                # asked for with --again: subjects with a good answer are in todo too
     unclear: int = 0                   # of the unchanged, those whose only reply was unclear
+    drawn: bool = False                # the subjects are a label sheet's, not the evidence as stored now
 
     @property
     def worst_usd(self) -> float:
@@ -518,6 +519,30 @@ def run_lock(home: Path, p: Plan) -> Path:
     return home / f"qualify-{key}.lock"
 
 
+def take_up(conn: sqlite3.Connection, p: Plan) -> int:
+    """What is shown for a subject is its newest stored row (``latest``). After a question or the evidence went from A to B and
+    back, the answer to A is stored but B's is newer. It is not asked again: A's row is moved to the end. Returns how many."""
+    if p.drawn:
+        return 0
+    asked = {s.key: (p.prompt_hash, s.evidence_hash) for s in p.subjects}
+    shown: dict[str, dict] = {}
+    held: dict[str, dict] = {}   # the row that would be shown had only this question been asked on this evidence
+    for r in rows(conn, "SELECT id, subject_key, prompt_hash, evidence_hash, status, error, attempts FROM qualifications "
+                        "WHERE profile=? AND model=? ORDER BY id", (p.profile, p.slot.model)):
+        key = r["subject_key"]
+        if replaces(r, shown.get(key)):
+            shown[key] = r
+        if (r["prompt_hash"], r["evidence_hash"]) == asked.get(key) and replaces(r, held.get(key)):
+            held[key] = r
+    waiting = {s.key for s in p.todo}
+    back = sorted(r["id"] for k, r in held.items()
+                  if k not in waiting and (r["status"] == "ok" or r["error"] == "unclear_reply")
+                  and (shown[k]["prompt_hash"], shown[k]["evidence_hash"]) != asked[k])
+    for i in back:
+        conn.execute("UPDATE qualifications SET id=(SELECT MAX(id) + 1 FROM qualifications) WHERE id=?", (i,))
+    return len(back)
+
+
 async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: Plan, *, max_usd: float | None = None,
               now: Callable[[], float] = time.time, on_result: Callable[[dict], None] | None = None) -> RunReport:
     """Ask every subject in ``p.todo``. Each answer is stored as it arrives, so a stopped run keeps its work. A second run of
@@ -539,6 +564,7 @@ async def run(conn: sqlite3.Connection, client: LLMClient, profile: Profile, p: 
                 left = [s for s in p.todo if (s.key, s.evidence_hash) not in known]
                 p.unchanged += len(p.todo) - len(left)
                 p.todo = left
+                take_up(conn, p)
             return await _run(conn, client, q, p, max_usd, now, on_result)
     except _Busy:
         raise LLMError("already_running", f"another qualify run is asking {p.slot.model} the same question for profile {p.profile}; "

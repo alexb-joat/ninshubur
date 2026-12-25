@@ -120,6 +120,8 @@ class Suggester:
         self.resolver: Resolver = self._load_resolver()
         self.last_regroup: dict = {}
         self._new_company_rows: dict[str, int] = {}
+        self._rekey: dict[int, str] = {}   # stored row -> the key its company has now (``former_key``); written by build_all
+        self._retire: set[int] = set()     # the spare live rows of a company that was stored as two; written by build_all
 
     def _load_resolver(self) -> Resolver:
         """Config, profiles and the aliases file; the file is read again when it changes (a running daemon).
@@ -420,6 +422,19 @@ class Suggester:
                 "roles": roles, "posted": posted, "how": how,
                 "relevance": max(0.75 if company else 0.0, lex, 0.6 if title_hit else 0.0, 0.5 if roles else 0.0)})
         known = self._company_rows(profile.name)
+        for key, group in sorted(groups.items()):   # what was decided under the company's former key stays with it
+            for old in sorted({k for x in group if (k := resolver.former_key(x["it"]))} - groups.keys()):
+                if moved := known.pop(j([old]), []):
+                    self._rekey.update({int(r["id"]): key for r in moved})
+                    here = known.get(j([key]), [])
+                    # Stored as two: one live row stays, and a decision on either of the two wins over a new one.
+                    decided_here, decided_there = (any(r["status"] in DECIDED for r in side) for side in (here, moved))
+                    spare = here if decided_there and not decided_here else (
+                        moved if decided_here or any(r["status"] in LIVE for r in here) else [])
+                    lost = {int(r["id"]) for r in spare if here and r["status"] in LIVE}
+                    self._retire |= lost
+                    known[j([key])] = sorted(({**r, "status": "expired"} if r["id"] in lost else r for r in here + moved),
+                                             key=lambda r: -r["id"])
         out = []
         for key in sorted(groups):
             # A held job the explorer found speaks for a company only when no other source does: beside a job board's own
@@ -502,7 +517,8 @@ class Suggester:
         before. A decision without a feedback row counts from the row's last update."""
         gen = len(known or [])
         if known:
-            latest = known[0]
+            # a row that only expired does not hide a decision before it
+            latest = next((r for r in known if r["status"] != "expired"), known[0])
             if latest["status"] in LIVE:
                 return latest["fingerprint"]
             if latest["status"] != "expired":
@@ -556,6 +572,12 @@ class Suggester:
             for name in self.BUILDERS:
                 built.extend(getattr(self, name)(profile))
         self._new_company_rows = {}
+        for sid, key in self._rekey.items():
+            self.conn.execute("UPDATE suggestions SET entity_keys=? WHERE id=?", (j([key]), sid))
+        for sid in self._retire:
+            self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held')",
+                              (self.now(), sid))
+        self._rekey, self._retire = {}, set()
         self._upsert(built)
         self._cap_accepted()
         self.last_regroup = self.regroup(built)
@@ -587,7 +609,7 @@ class Suggester:
             keys = [str(k) for k in uj(r["entity_keys"], [])]
             if any(k.startswith("job:") for k in keys):
                 old.append(r)
-            elif r["status"] in LIVE and keys and (r["profile"], keys[0]) not in built_keys:
+            elif int(r["id"]) not in self._rekey and r["status"] in LIVE and keys and (r["profile"], keys[0]) not in built_keys:
                 ids = [int(i) for i in uj(r["item_ids"], [])]
                 if ids and all(cover.get((r["profile"], i)) not in (None, keys[0]) for i in ids):
                     moved.append(r)
