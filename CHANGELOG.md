@@ -276,9 +276,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A page with an `<embed>`, or a self-closing `<svg/>` or `<math/>`, is read to its end; before, everything after it was silently left out.
 - A Hacker News hiring post whose company ends in `Inc.`, `Co.`, `Ltd.` or `Corp.` is read as a hiring post; before, it was stored as ordinary discussion.
 - On an event page, links in the `<nav>` or `<footer>` are no longer stored as sponsor companies just because the page's heading says Sponsors.
-- An event page whose grid of topics or tracks is larger than its grid of speakers now gives the speakers, when the topic cards hold only a name or a count and the speakers' cards give job titles.
 - A speaker card with a label above the name, such as `Keynote Speaker`, gives the name and the company; before, the label was stored as the person and the name as the company.
-- Feed entries that share one guid but have different links are all kept; before, one was stored. An entry stored this way earlier appears once more.
+- Feed entries that share one guid but have different links are all kept; before, one was stored. An entry is stored once more each time its feed goes between one and several holders of its guid, so one stored this way earlier appears again.
 - An RSS entry dated only in `dc:date`, or whose `pubDate` cannot be read, takes its date from `dc:date`; before, it was stored undated.
 - The README says the feed reader takes RSS 2.0 or Atom; RSS 1.0 is refused, as before.
 - A gold value that holds a U+2028, U+2029 or U+0085 character no longer breaks `gold build` or keeps `forget` from cleaning the pairs file.
