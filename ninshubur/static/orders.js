@@ -306,7 +306,9 @@
     return {
       id: o.id || '', title: o.title || '', question: o.question || '',
       fields: Object.entries(o.fields || {}).map(([name, s]) => ({ name, type: s.type, required: !!s.required, max: s.max === undefined ? '' : String(s.max),
-        max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', '), leave: ((o.leave_out || {})[name] || []).join(', ') })),
+        max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', '),
+        own: Object.fromEntries(['means_yes', 'means_no'].filter((k) => s[k]).map((k) => [k, s[k]])),   // named in the file only, kept here as they are
+        leave: ((o.leave_out || {})[name] || []).join(', ') })),
       sites: ((o.where && o.where.sites) || []).join('\n'), search: ((o.where && o.where.search) || []).join('\n'), sources: [...((o.where && o.where.sources) || [])],
       types: sd ? sd.types.join(', ') : '', map: sd ? { ...sd.map } : {}, labels: sd ? { ...sd.labels } : {}, parts: sd ? { ...sd.parts } : {},   // labels, parts: named in the file only, kept here as they are
       ppd: String(o.much.pages_per_day), share: String(Math.round(o.much.budget_share * 10000) / 100),
@@ -324,6 +326,7 @@
       if (r.type === 'enum') s.values = split(r.values);
       if ((r.type === 'str' || r.type === 'list_str') && String(r.max).trim() !== '') s.max = num(r.max);
       if (r.type === 'list_str' && String(r.max_items).trim() !== '') s.max_items = num(r.max_items);
+      if (r.type === 'bool') Object.assign(s, r.own);
       fields[name] = s;
       if (WORDY.includes(r.type) && split(r.leave).length) leave[name] = split(r.leave);
     }

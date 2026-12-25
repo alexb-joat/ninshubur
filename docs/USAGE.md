@@ -986,6 +986,7 @@ as it is two places; under `From` the page says that it is one.
   Capitals don't matter. A cell counts when it is the phrase, or starts with it before a comma, a bracket or a dash and one of the
   same few remarks. An order is refused when one phrase is in both lists. From the command line:
   `ninshubur order edit ID 'fields.parking.means_no=Street only, No car park'` (an empty value takes the words away).
+  The order's page has no box for them and keeps them as they are.
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` or `05.01.2027` only when
   something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
   reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
