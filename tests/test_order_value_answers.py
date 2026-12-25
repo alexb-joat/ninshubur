@@ -33,7 +33,7 @@ EMPTY = [
     "Yesterday",
     "Not yet", "Nothing", "Nord", "Jazz", "Dachboden", "Ne pas utiliser", "Nie wieder", "Da Marco", "Notes",
     # both, or neither
-    "Yes/No", "yes / no", "Yes or no", "Yes, no", "No, yes", "yes?", "No?", "?", "n/a", "Y", "N", "maybe", "unknown", "✓", "x", "1", "0", "",
+    "Yes/No", "yes / no", "Yes or no", "Yes, no", "No, yes", "yes?", "No?", "?", "n/a", "Y", "N", "maybe", "unknown", "☑ Parking", "x", "1", "0", "",
     # a condition, or a remark that takes it back
     "Yes, but only on weekdays", "Yes, on request", "Yes (by arrangement)", "Yes, if booked", "Yes, for a fee", "Yes – limited", "Yes, small dogs",
     "Yes, in summer",

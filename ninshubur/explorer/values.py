@@ -133,10 +133,11 @@ _WRITTEN = _names("""
     gal: gal gallon gallons
     sec: s sec secs second seconds sekunde sekunden seconde secondes segundos secondi сек
     min: min mins minute minutes minuten minuto minutos minuti minuter minutter minut minuta мин минут минуты
-    h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer godzin godziny sati ч час часа часов
+    h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer tim godzin godziny godz sati ч час часа часов
     day: day days tag tage tagen jour jours día días dia dias giorno giorni dag dagen dagar dage dni dana дней дня
-    week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger tygodni nedelja недель недели
-    month: month months monat monate monaten mois mes meses mese mesi maand maanden månader måneder miesiąc miesiące miesięcy meseci месяц месяца месяцев
+    week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger uker tygodni tyg nedelja недель недели нед
+    month: month months mth mths mo mos monat monate monaten mois mes meses mese mesi maand maanden mnd månader mån måneder mdr miesiąc miesiące
+    month: miesięcy mies meseci месяц месяца месяцев мес
     year: year years yr yrs jahr jahre jahren an ans année années año años jaar jaren år lat lata godina лет год года
     kmh: km/h kmh kph км/ч
     mph: mph
@@ -175,7 +176,8 @@ _ASKED = {**{n: u for n, u in _WRITTEN.items() if n.isascii() and n.isalnum() an
     "in", "min", "an", "go", "gr", "ton", "tons", "gal", "kn", "kt", "pk", "cv", "ora", "ore", "lat", "tum", "mes", "std", "sec", "kilo", "metro", "meter",
     "foot", "pied", "second",
     "minute", "hour", "stunde", "heure", "hora", "day", "tag", "jour", "dia", "dag", "week", "woche", "semaine", "semana", "month", "monat",
-    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "uur", "dni", "pound", "mile", "inch", "acre", "yard", "volt", "watt"}},
+    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "tim", "tyg", "mth", "mo", "mos", "mies", "uur", "dni", "pound", "mile", "inch",
+    "acre", "yard", "volt", "watt"}},
     "inch": "in", "mois": "month"}
 _LAST_ONLY = {"m": "m", "g": "g", "l": "l", "h": "h", "t": "t", "min": "min", "sec": "sec", "w": "w", "v": "v"}   # width_m, but not m_type or min_age
 _MEASURED = {word: frozenset(kinds.split()) for kinds, line in {
@@ -195,9 +197,25 @@ _HORSES = {"metric horsepower": "horsepower"}
 _CONTRADICTS = ""   # what ``asked`` gives for a name that asks for a unit this module does not convert to (kg_per_m2)
 
 
+def _unit_of_labels(labels: tuple[str, ...]) -> str | None:
+    """The one unit that labels without a bracket ask for (``Weeks``, ``Length in weeks``), when their other words only say that something is
+    measured or counted. "Weeks off" and "Two weeks" have none, nor have "Nights" and "Days" together."""
+    found = set()
+    for label in labels:
+        said = _words(label)
+        if any(w not in ("in", "of") and w not in _MEASURED and w not in _NO_NOUN for w in said[:-1]) or not said:
+            return None
+        if said[-1] in _ASKED:
+            found.add(_ASKED[said[-1]])
+        elif said[-1] not in _MEASURED:
+            return None
+    return found.pop() if len(found) == 1 else None
+
+
 def asked(field: str, labels: tuple[str, ...] = ()) -> str | None:
     """The unit a field is to be in: the one its name says (``width_cm``), else the one the order's own labels for it say in brackets
-    (``Width (cm)``). None when neither does; "" when the name asks for a unit made of two (``price_per_kg``) or names two."""
+    (``Width (cm)``). None when neither does; "" when the name asks for a unit made of two
+    (``price_per_kg``) or names two."""
     name = field.casefold().replace("sq_ft", "ft2").replace("sq_m", "m2").replace("km_h", "kmh")
     parts = name.split("_")
     if {"per", "pro", "par", "por"} & set(parts):
@@ -305,14 +323,70 @@ def _noun(field: str) -> str:
     return ""
 
 
+# Words that count people or places in general, beside a name or a label that asks for people taking part, for a group's size or for how many
+# fit. The name or the label holds nothing else but a word such as "max", so "female riders" and "guest rooms" get none of them.
+_PEOPLE = frozenset("people persons person pax pers personen personnes personas persone personer osób osoba osobe osoby os человек человека людей људи".split())
+_TAKING_PART = frozenset("""
+    participants riders passengers guests visitors attendees students pupils players walkers hikers runners swimmers climbers divers dancers
+    teilnehmer teilnehmende teilnehmerinnen gäste gaeste fahrgäste schüler participantes partecipanti deelnemers deltagare deltagere deltakere
+    uczestnicy uczestników uczestnikow učesnici učesnika ucesnika учесника участники участников
+""".split())
+_FITTING = frozenset("capacity kapazität kapazitaet capacité capacite capacidad capacità capacita capaciteit kapacitet kapasitet pojemność вместимость "
+                     "капацитет".split())
+_SEATS = frozenset("seats sitzplätze sitzplaetze asientos zitplaatsen sittplatser siddepladser sitteplasser".split())
+_PLACES = frozenset("places spots plätze plaetze plazas posti plaatsen platser pladser plasser miejsc miejsca mesta места мест место".split())
+_GROUP_SIZE = frozenset(frozenset(name.split("_")) for name in """
+    group_size party_size team_size class_size gruppengröße gruppengroesse taille_groupe tamaño_grupo dimensione_gruppo groepsgrootte gruppstorlek
+    gruppestørrelse wielkość_grupy veličina_grupe размер_группы
+""".split())
+
+
+def _names_things(field: str) -> bool:
+    """Whether a field's own name counts things in a plural with "s" (``tables``), so that no label makes it a number of people or places."""
+    noun = _noun(field)
+    return noun.endswith("s") and noun not in _TAKING_PART | _PEOPLE | _PLACES | _SEATS
+
+
+def _counting(field: str, labels: tuple[str, ...]) -> frozenset[str]:
+    """The general words for people and places, and the words for people taking part, that count what a field's name or one of its labels asks."""
+    out: frozenset[str] = frozenset()
+    for name in (field.casefold().split("_"), *(map(_words, labels) if not _names_things(field) else ())):
+        most, asks = bool({"max", "maximum"} & set(name)), frozenset(name) - _NO_NOUN - _JOINED_BY
+        if asks in _GROUP_SIZE:
+            out |= _PEOPLE | _TAKING_PART
+        elif len(asks) == 1 and asks <= _TAKING_PART:
+            out |= _PEOPLE | (_PLACES | _SEATS if most else frozenset())
+        elif len(asks) == 1 and asks <= _FITTING:
+            out |= _PEOPLE | _TAKING_PART | _PLACES | _SEATS
+        elif len(asks) == 1 and asks <= _PLACES | _SEATS:
+            out |= _PLACES | _SEATS
+    return out
+
+
 def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
-    """The words of a remark that a field's name or its labels cover: the name's noun in the singular or the plural, so "12 guests" is no number
-    of ``guest_rooms``, and a name or a label of several words where the text has them all."""
-    out = {w for w in said if _same(w, _noun(field))}
+    """The words of a remark that a field's name or its labels cover: the noun of one in the singular or the plural, so "12 guests" is no number
+    of ``guest_rooms`` and "12 riders" one under "Max riders", and a name or a label of several words where the text has them all."""
+    nouns = [n for n in (_noun(field), *(_noun("_".join(_words(label))) for label in labels if not _names_things(field))) if n]
+    out = {w for w in said if any(_same(w, n) for n in nouns)}
     for name in (field.casefold().split("_"), *filter(None, map(_words, labels))):
         if all(any(_same(w, n) for w in said) for n in name):
             out |= {w for w in said if any(_same(w, n) for n in name)}
     return out
+
+
+# "10 k" is ten kilometres where a name or a label asks for a distance and nothing else. Only the two lengths that
+# races are called by: "45 k" may be what a car has driven, in thousands.
+_A_DISTANCE = frozenset("distance distances distanz distancia distanza afstand avstånd avstand dystans udaljenost дистанция расстояние удаљеност".split())
+_IN_K = re.compile(r"(5|10)\s?k", re.I)
+
+
+def _in_km(field: str, text: str, labels: tuple[str, ...]) -> str:
+    """The text with ``km`` for its short ``k``, where that can be nothing else."""
+    if not (m := _IN_K.fullmatch(text)) or asked(field, labels) not in (None, "km", "m"):
+        return text
+    names = [set(name) - _NO_NOUN - {"km", "m"} for name in (field.casefold().split("_"), *map(_words, labels))]
+    says = [name for name in names if name & _A_DISTANCE]
+    return f"{m[1]} km" if says and all(name <= _A_DISTANCE for name in says) else text
 
 
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
@@ -506,9 +580,20 @@ def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | flo
 
 
 def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
+    """The one number a text gives the field (``_number``). What that leaves out is read again in the unit that the labels ask for by
+    themselves, when the text has a unit: "9 wks" under "Weeks"."""
+    value, why = _number(kind, field, text, labels)
+    m = _NUMBER.search(text) if value is None and asked(field, labels) is None else None
+    if m and (unit := _unit_of_labels(labels)) and _UNIT_THERE.match(text[m.end():]):
+        again, _ = _number(kind, field, text, (*labels, f"({unit})"))
+        return (again, "") if again is not None else (None, why)
+    return value, why
+
+
+def _number(kind: str, field: str, text: str, labels: tuple[str, ...]) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
     word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
-    s = " ".join(text.split()).replace("−", "-")
+    s = _in_km(field, " ".join(text.split()).replace("−", "-"), labels)
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
         return None, ""
@@ -546,7 +631,7 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
         about = _said_of({*said, *_words(lead)}, field, labels) | (grown - set(own))
         if any(w in own and w not in about | _AT_MOST | _AT_LEAST for w in _words(lead)):
             return None, ANOTHER
-    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks))
+    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks)) | _counting(field, labels)
     if any(w not in known and not any(_same(w, o) for o in about) for w in said):
         return None, ANOTHER
     if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(
