@@ -629,7 +629,7 @@ def _called(labels: list[str], heads: frozenset[tuple[str, ...]]) -> list[int]:
 
 
 def _table(rows: list[Node], names: list[str], link, budget: list[int], named: Named,
-           heads: frozenset[tuple[str, ...]], dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+           heads: frozenset[tuple[str, ...]], dated: list[str], titled: bool) -> list[tuple[str, str | None, dict[str, str]]]:
     head = _cells(rows[0]) if rows else []
     budget[0] -= len(head) * len(names)
     if not 2 <= len(head) <= MAX_COLUMNS or any(c.tag != "th" for c in head) or budget[0] <= 0:
@@ -646,6 +646,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
             at[name] = found[0]
     if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
         return []
+    doubt = titled and words(labels[called[0]]) == ("name",)
     out = []
     for row in rows[1:]:
         cells = _cells(row)
@@ -656,14 +657,14 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         cell = cells[called[0]]
         name = "" if any(n.tag in _STRUCK for n in _walk(cell, budget)) else text_of(cell, budget)
         texts = [text_of(c, budget) for c in cells]
-        if name and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
+        if name and not (doubt and _may_be_a_person(name)) and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
             rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return [] if _all_people([name for name, _, _ in out], set(labels)) else out
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
-           named: Named, dated: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+           named: Named, dated: list[str], titled: bool) -> list[tuple[str, str | None, dict[str, str]]]:
     """Blocks with one heading of this level each: the heading is the name, the labels in the block give the values."""
     heads = [n for n in nodes if n.tag == level]
     if not 2 <= len(heads) <= MAX_HEADINGS:
@@ -684,7 +685,8 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
         rec = _taken(pairs, names, budget, named)
-        if (name and not _section(name) and _enough(rec, names, dated) and not _of_people([label for label, _ in pairs])
+        if (name and not _section(name) and not (titled and _may_be_a_person(name)) and _enough(rec, names, dated)
+                and not _of_people([label for label, _ in pairs])
                 and not any(reaches_a_person(v, label) for label, v in (("", name), *pairs))):
             rec = {f: v for f, v in rec.items() if not _gives_a_street(v, _as_a_place(f, named))}
             around = [a for a in h.ancestors() if a.tag == "a"][:1]
@@ -694,21 +696,23 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
 
 
 def rows(doc: Doc, names: list[str], link: Callable[[str], str | None], budget: list[int],
-         dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset()) -> list[tuple[str, str | None, dict[str, str]]]:
+         dated: list[str], named: Named = NONE, heads: frozenset[tuple[str, ...]] = frozenset(),
+         titled: bool = False) -> list[tuple[str, str | None, dict[str, str]]]:
     """The things a page lists with labels, each with its name, its link (None when its name has none) and the fields read. First the tables
     with a row of headings, then blocks with a heading each. Only a list that has a name and at least half of the order's fields.
-    ``heads`` are the labels the order names for the column of names."""
+    ``heads`` are the labels the order names for the column of names. ``titled`` is for an order whose things have a title and no name: what may
+    be a person's name in a column "Name" or over a block is then left out."""
     nodes = list(_walk(doc.root, budget))
     out, aside = [], False
     for t in nodes:
         if _heads(t):
             aside = _section(text_of(t, budget))
         elif t.tag == "table" and not aside and not any(c.tag == "caption" and _section(text_of(c, budget)) for c in t.children):
-            found = _table(_rows(t, budget), names, link, budget, named, heads, dated)
+            found = _table(_rows(t, budget), names, link, budget, named, heads, dated, titled)
             _dated([rec for _, _, rec in found], dated)
             out += found
     for level in ("h2", "h3", "h4"):
         if not out:
-            out = _cards(nodes, level, names, link, budget, named, dated)
+            out = _cards(nodes, level, names, link, budget, named, dated, titled)
             _dated([rec for _, _, rec in out], dated)
     return out[:MAX_ROWS] if budget[0] > 0 else []

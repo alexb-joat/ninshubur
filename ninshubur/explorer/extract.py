@@ -684,10 +684,11 @@ def _microdata_objects(doc: Doc, wanted: frozenset[str]):
         yield _md_object(n, budget)
 
 
-def _page_of(obj: dict, base: str, heading: str) -> str:
+def _page_of(obj: dict, base: str, heading: str, names: Iterable = ()) -> str:
     """The address of the page an object without a ``url`` is the main thing of, or "": the page it names itself (schema.org's
     ``mainEntityOfPage``), else this page when its one heading is the object's name. Under any other heading the page may be a list
-    with one thing on it, so nothing is said, and nothing takes the place of a ``url`` the object gives that is no link."""
+    with one thing on it, so nothing is said, and nothing takes the place of a ``url`` the object gives that is no link. ``names`` are what
+    the order reads as its name, for a type that keeps it under another property."""
     if obj.get("url"):
         return ""
     v = obj.get("mainEntityOfPage")
@@ -696,7 +697,7 @@ def _page_of(obj: dict, base: str, heading: str) -> str:
     if isinstance(v, str) and v.strip():
         said = _link(base, v)
         return said if said and len(said) <= MAX_URL else ""
-    return _link(base, base) or "" if _is_named(obj, heading) else ""
+    return _link(base, base) or "" if _is_named(obj, heading, names) else ""
 
 
 _ENDING = re.compile(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
@@ -722,9 +723,16 @@ def _name_fields(fields: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...
     return {n: segs for n, segs in fields.items() if n in ("name", "title") and segs[-1] not in _URL_PROPS}
 
 
-def _is_named(obj: dict, heading: str) -> bool:
-    name = unescape(_scalar(obj.get("name")))
-    return bool(name) and _without_ending(name, heading).casefold() == heading.casefold()
+def _own_name(fields: dict[str, tuple[str, ...]]) -> list[str]:
+    """Those of the order's name fields that surely hold the thing's own name: read from a property for one, or from what an offer is of. A
+    field called ``name`` that is read from ``author.name`` or ``brand.name`` holds another's, so it makes no row and gives no address."""
+    return [n for n, segs in _name_fields(fields).items() if len(segs) == 1 and segs[0] in _NAME_PROPS or segs == ("itemOffered", "name")]
+
+
+def _is_named(obj: dict, heading: str, more: Iterable = ()) -> bool:
+    """Whether the page's heading is the object's ``name``, or one of ``more``: what the order reads as its name (``_own_name``)."""
+    names = [unescape(x) for x in (_scalar(obj.get("name")), *more) if isinstance(x, str) and x]
+    return any(_without_ending(name, heading).casefold() == heading.casefold() for name in names)
 
 
 def _one_thing(told: list[tuple[dict, str]]) -> bool:
@@ -761,7 +769,7 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
         return []
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
-    called = _name_fields(fields)
+    called, own_name = _name_fields(fields), _own_name(fields)
     towns = [n for n in _labelled(how, fields) if n in _TOWN_FIELDS and n not in fields]
     blobs = _ld_blobs(doc)
     nodes: dict[str, dict] | None = None
@@ -792,7 +800,7 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
         if rec and any(n not in rec for n in addresses):
             if heading is None:
                 heading = _heading(doc)
-            page = _page_of(obj, base, heading)
+            page = _page_of(obj, base, heading, [rec.get(n) for n in own_name])
         if rec and towns and (town := _own_town(obj, find)):
             rec.update({n: town for n in towns if n not in rec})
         for n in [n for n, segs in fields.items() if n in rec and _may_name_a_person(obj, n, segs, find)]:
@@ -1124,20 +1132,22 @@ def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) ->
 
 def shown_records(doc: Doc, base: str, how) -> list[dict]:
     """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
-    link is its name's, else the page's own address."""
+    link is its name's, else the page's own address. An order that reads the name from another property than ``name`` is for things that have
+    a title, so for it a name that may be a person's makes no row, unless its column says otherwise."""
     spec = _spec(how)
     if spec is None:
         return []
     fields = spec[1]
-    called = [n for n, segs in fields.items() if segs == ("name",)]
+    called = _own_name(fields)
     names = _labelled(how, fields)
     if not called or not names:
         return []
     page = _link(base, base)
+    by_name = any(fields[n] == ("name",) for n in called)
     named = _named(how)
     heads = frozenset(label for n in called for label in named.get(n, ()))
     out: list[dict] = []
-    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads):
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads, not by_name):
         address = url or page
         own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
         rec = {**own, **_with_room(own, rec)}

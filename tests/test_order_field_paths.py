@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Where an order's field paths and a page's own shape differ by one step (``ninshubur/explorer/extract.py``): the thing's name kept under
+another property than ``name``. The pages are invented."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ninshubur.explorer import extract
+
+BASE = "https://quay.example/open"
+NAMES = [("JobPosting", "title"), ("Article", "headline"), ("Organization", "legalName"), ("Demand", "itemOffered.name")]
+
+
+def read(body: str, kind: str = "JobPosting", name: str = "title", *, field: str = "name", facts=("metal", "weight"), types=None,
+         more=None) -> list[dict]:
+    fields = {field: {"type": "str"}, "url": {"type": "url"}, **{n: {"type": (types or {}).get(n, "str")} for n in (*facts, *(more or {}))}}
+    how = {"recipes": "off", "person_fields": "off", "structured": {"types": [kind], "map": {field: name, "url": "url", **(more or {})}}}
+    return extract.extract(f"<html><body>{body}</body></html>".encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"]
+
+
+def ld(kind: str, **told) -> str:
+    return f'<script type="application/ld+json">{json.dumps({"@type": kind, **told})}</script>'
+
+
+def under(path: str, text: str) -> dict:
+    first, _, rest = path.partition(".")
+    return {first: {rest: text} if rest else text}
+
+
+def table(*rows: str) -> str:
+    """A table from lines such as ``Name | Metal``, the first of them its headings."""
+    cells = [[c.strip() for c in row.split("|")] for row in rows]
+    tags = ["th"] + ["td"] * (len(rows) - 1)
+    return "<table>" + "".join(f"<tr>{''.join(f'<{t}>{c}</{t}>' for c in row)}</tr>" for t, row in zip(tags, cells, strict=True)) + "</table>"
+
+
+def cards(*names: str, facts: str = "<p>Metal: bronze</p><p>Weight: 9 kg</p>") -> str:
+    return "".join(f"<div><h3>{n}</h3>{facts}</div>" for n in names)
+
+
+# -- the thing's name under another property -------------------------------------------------------------------------------------
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_a_table_is_read_for_an_order_whose_name_is_another_property(kind, prop):
+    want = [{"name": "Tenor bell", "url": BASE, "metal": "bronze", "weight": "9 kg"}, {"name": "Treble bell", "url": BASE, "metal": "iron", "weight": "8 kg"}]
+    for label in ("Name", "Title"):
+        assert read(table(f"{label} | Metal | Weight", "Tenor bell | bronze | 9 kg", "Treble bell | iron | 8 kg"), kind, prop) == want
+
+
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_blocks_are_read_for_an_order_whose_name_is_another_property(kind, prop):
+    assert [r["name"] for r in read(cards("Tenor bell", "Treble bell"), kind, prop)] == ["Tenor bell", "Treble bell"]
+
+
+def test_a_title_in_capitals_is_read_under_a_column_that_says_title():
+    assert [r["name"] for r in read(table("Title | Metal | Weight", "Bell Founder | bronze | 9 kg"))] == ["Bell Founder"]
+
+
+@pytest.mark.parametrize("body", [
+    table("Name | Metal | Weight", "Jane Roe | bronze | 9 kg", "Tom Reed | iron | 8 kg"),                  # may all be people
+    cards("Jane Roe", "Tom Reed"),
+    table("Name | Metal | Weight | Phone", "Tenor bell | bronze | 9 kg | 1"),                              # a list to reach people
+    table("Name | Metal | Weight | Role", "Jane Roe | bronze | 9 kg | Tuner"),
+    f"<h2>Our team</h2>{table('Name | Metal | Weight', 'Tenor bell | bronze | 9 kg')}",
+    f"<footer>{table('Title | Metal | Weight', 'Tenor bell | bronze | 9 kg')}</footer>",
+    f"<nav>{cards('Tenor bell', 'Treble bell')}</nav>",
+    cards("Delivery", "Contact us"),
+    table("Name | Opening hours", "Tenor bell | 9 to 5"),                                                    # nothing of the order
+])
+def test_people_and_parts_of_a_site_give_no_row_to_such_an_order(body):
+    assert read(body) == []
+
+
+def test_a_person_among_things_is_left_out():
+    assert [r["name"] for r in read(table("Name | Metal | Weight", "Tenor bell | bronze | 9 kg", "Jane Roe | iron | 8 kg"))] == ["Tenor bell"]
+    assert [r["name"] for r in read(cards("Tenor bell", "Jane Roe", "Treble bell"))] == ["Tenor bell", "Treble bell"]
+
+
+@pytest.mark.parametrize("path", ["author.name", "seller.name", "hiringOrganization.name", "brand.name", "jobTitle"])
+def test_a_name_that_is_not_the_thing_s_own_makes_no_row_and_no_address(path):
+    assert read(table("Name | Metal | Weight", "Tenor bell | bronze | 9 kg"), "Product", path) == []
+    got = read(ld("Product", **under(path, "Tenor bell")) + "<h1>Tenor bell</h1>", "Product", path)
+    assert not any("url" in r for r in got)
+
+
+@pytest.mark.parametrize(("kind", "prop"), NAMES)
+def test_a_page_about_one_thing_gives_its_address_whatever_property_names_it(kind, prop):
+    own = ld(kind, **under(prop, "Tenor bell"))
+    assert read(own + "<h1>Tenor bell</h1>", kind, prop) == [{"name": "Tenor bell", "url": BASE}]
+    for other in ("<h1>All bells</h1>", "", "<h1>Tenor bell</h1><h1>More</h1>", "<h1 hidden>Tenor bell</h1>"):
+        assert read(own + other, kind, prop) == [{"name": "Tenor bell"}], other
+    two = own + ld(kind, **under(prop, "Tenor bell - small"))
+    assert not any("url" in r for r in read(two + "<h1>Tenor bell</h1>", kind, prop))
+    assert read(ld(kind, **under(prop, "Tenor bell"), url="javascript:go()") + "<h1>Tenor bell</h1>", kind, prop) == [{"name": "Tenor bell"}]
