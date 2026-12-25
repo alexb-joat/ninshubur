@@ -660,6 +660,23 @@ def _order_records(conn: sqlite3.Connection, order) -> tuple[list[tuple[Any, dic
     return mine, left_out
 
 
+def order_rows_by_site(conn: sqlite3.Connection, order) -> dict[str, dict[str, int]]:
+    """Site -> how many of the order's stored records are ``rows`` of its table, left out ``by_words`` of the order, or ``flagged``."""
+    out: dict[str, dict[str, int]] = {}
+
+    def add(site: Any, key: str, n: int = 1) -> None:
+        out.setdefault(str(site or ""), {"rows": 0, "by_words": 0, "flagged": 0})[key] += n
+    mine = [{"fields": fields, "site": a.get("site")} for _, a, fields, _ in _order_records(conn, order)[0]]
+    kept, said = orderwords.split(order.leave_out, mine)
+    for key, those in (("rows", kept), ("by_words", said["rows"])):
+        for r in those:
+            add(r["site"], key)
+    for r in db_rows(conn, """SELECT json_extract(attrs, '$.site') AS site, COUNT(*) AS n FROM items WHERE source='explorer' AND kind='discovery'
+                              AND json_extract(attrs, '$.order')=? AND tainted GROUP BY 1""", (order.id,)):
+        add(r["site"], "flagged", r["n"])
+    return out
+
+
 def order_words(conn: sqlite3.Connection, order) -> tuple[int, dict]:
     """(how many rows the order's table would have without its ``leave_out``, what those words leave out: ``orderwords.split``)."""
     mine, _ = _order_records(conn, order)

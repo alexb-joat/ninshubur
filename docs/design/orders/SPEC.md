@@ -84,6 +84,7 @@ ninshubur order preview ID                   # schema check, forecast, the exact
 ninshubur order apply ID --yes [--note TEXT] # registers the schema, queues the URLs, logs
 ninshubur order pause|resume ID
 ninshubur order results ID [--csv|--json]    # with the formula guard of `export`
+ninshubur order show ID                      # what each site gave, and why one gave no rows; reads only
 ninshubur order list | log [--last N] | undo [AUDIT_ID]
 ```
 

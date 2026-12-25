@@ -1116,6 +1116,22 @@ many rows have a value, and why the others have none.
 
 The counts are from the last read of each page, so after a change to the order they are right once its pages have been read again.
 
+**A site that gives no rows** has its reason in `ninshubur order show ID`, which only reads. Each site has one line and, where you can do
+something about it, a next step. For an invented order:
+
+```text
+shop.example: 14 pages read, 0 rows, 12 pages with no record; 12 records had no usable price, which the order requires
+  Next: see what the order reads there: `ninshubur order try kilns https://shop.example/p/0`, or do without the value on pages read from then on: `ninshubur order edit kilns fields.price.required=false --yes`
+kiln.example: 2 pages read so far, too early to say
+```
+
+A site without rows is judged from its fifth page on. "Pages with no record" are pages that gave nothing at all; records refused on a page
+that gave others are counted as records. The line also tells you when a site was never queued, waits for its first page, is busy, answered
+with an error or was stopped by the explorer, and when its records were handed over but are not in the table, are held back by a detector or
+are left out by the order's own words. The explorer keeps a page for the order that queued it first: a site whose start page another order
+has says so, and gives this order nothing. Where no command would help, no next step is named. The reasons for refused records come from the last 8 MB of the explorer's log, and `show` says when the log is
+longer than that. `--json` has the same facts, with every reason and not only the commonest.
+
 ## 6j. Asking whether an order's rows are right
 
 Only the person who asked, with the page open, can say whether a row is what they wanted and whether its values are right.
