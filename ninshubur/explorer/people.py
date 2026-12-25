@@ -17,7 +17,11 @@ _TITLES = frozenset("""mr mrs ms miss dr prof professor rev sir dame lord lady c
     gospodin gospođa др проф г-н г-жа""".split())
 # What else may stand in a person's name or with its titles, and is none of its words.
 _IN_NAMES = _TITLES | frozenset("""de del della di da do dos das du la le las los der den dem ten ter te zu zum zur van von vom af av al el bin ben ibn y e i
-    und et and en och don doña inż ing dipl med phil hab habil sc sci lek jur rer nat prim mr née geb geborene ur t""".split())
+    und et and en och don doña inż ing dipl med phil hab habil sc sci lek jur rer nat prim mr née geb geborene ur t
+    doc docent ks mjr kpt płk inz univ ван фон де дер ди аль эль бен ибн""".split())
+# A title cut short, in small letters ("dott.", "med.", "к.") or as a capital's word before the name ("Doç."). One letter in capitals is an initial.
+_SHORT = re.compile(r"[^\W\d_]{1,7}\.")
+_IN_T = re.compile(r"\b(?:in|op) (?=['’]t\s)", re.I)   # "Fenna in 't Hout"
 _DEGREES = frozenset("phd msc bsc ma ba mba md bs ms llb llm jr snr esq ii iii iv".split())   # after a name
 # A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's, a fund's or a camp site's. Surnames ("Grant",
 # "Bell") can't be here; the two that may be one are in _SURNAMES_TOO.
@@ -69,18 +73,33 @@ _KOREAN = re.compile(r"[^\W\d_]{2,6}-(?!(?:in|on|up|off|out|to|by)$)[^\W\d_]{2,6
 _EDGES = ".,&'’‘\"“”„«»†*#!?–—-"
 
 
-def _other_script(text: str) -> bool:
+def other_script(text: str) -> bool:
     """Whether at least half of a text's letters are neither Latin nor Cyrillic. Nothing here can judge such a name."""
     letters = [c for c in text if c.isalpha()]
     return bool(letters) and 2 * sum(not unicodedata.name(c, "").startswith(("LATIN ", "CYRILLIC ")) for c in letters) >= len(letters)
 
 
+def _cut_titles(raw: list[str]) -> set[int]:
+    """Which words are titles cut short: all in small letters with a full stop, and those with a capital that lead the name. None when no other
+    word has a capital ("anna k.")."""
+    short = [bool(_SHORT.fullmatch(t)) and t[:-1].casefold() not in _NO_SURNAME for t in raw]
+    cut = {i for i, t in enumerate(raw) if short[i] and t[0].islower()}
+    for i, t in enumerate(raw):
+        if not short[i] and t.casefold() not in _IN_NAMES:
+            break
+        if short[i] and len(t) > 2:
+            cut.add(i)
+    return cut if any(t[0].isupper() for i, t in enumerate(raw) if i not in cut) else set()
+
+
 def _score(text: str) -> int:
     """``like_a_person`` for one part of a name, without what stands before or after it."""
-    said = [_ARTICLE.sub("", t.strip(".,\"“”„«»†*#")).strip(_EDGES) for t in re.sub(r"\.(?=[^\W\d_])", ". ", text).split()]   # "A.Kowalski" too
+    raw = re.sub(r"\.(?=[^\W\d_])", ". ", _IN_T.sub("", text)).split()   # "A.Kowalski" too
+    cut = _cut_titles(raw)
+    said = [_ARTICLE.sub("", t.strip(".,\"“”„«»†*#")).strip(_EDGES) for t in raw]
     low = [w.casefold() for w in said]
-    titled = any(w in _TITLES for w in low[:-1])
-    said = [w for w, x in zip(said, low, strict=True) if w and x not in _IN_NAMES]
+    titled = any(w in _TITLES for w in low[:-1]) or 0 in cut
+    said = [w for i, (w, x) in enumerate(zip(said, low, strict=True)) if w and i not in cut and (x not in _IN_NAMES or len(w) == 1 and w.isupper())]
     while len(said) > 2 and said[-1].casefold() in _DEGREES:
         said.pop()
     low = [w.casefold() for w in said]
@@ -109,7 +128,7 @@ def like_a_person(name: str) -> int:
     3 with a common given name. Two to four words with a capital each, but for titles, small words of names ("Jan de Vries") and what stands
     beside a name: a number, years, a bracket, and a role after a dash, a slash or a comma. A name in a script this can't judge is a 2. A job's
     code in a bracket makes a 0 ("Senior Welder (m/f/d)"), unless a common given name comes first."""
-    if _other_script(name):
+    if other_script(name):
         return 2
     if WORK_CODE.search(name) and next((w for w in _WORD.findall(name.casefold()) if w not in _IN_NAMES), "") not in _GIVEN:
         return 0

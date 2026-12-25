@@ -233,3 +233,106 @@ def test_a_column_with_the_other_half_of_a_name_gives_no_rows(half):
     fields = {"name": {"type": "str"}, "url": {"type": "url"}, "town": {"type": "str"}, "trade": {"type": "str"}}
     how = {"recipes": "off", "person_fields": "off", "structured": {"types": ["Product"], "map": {"name": "name", "url": "url"}}}
     assert extract.extract(f"<html><body>{body}</body></html>".encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"] == []
+
+
+# Third round: ways of writing from the second review of 25 Dec 2026, with names of my own.
+SMALL_TITLES = {
+    "dentists": "Dr. med. dent. Hella Brink; Dr. med. dent. Uwe Kern; Dr. med. dent. Silke Voss",
+    "vets": "dr. med. vet. Bo Kern; Dr. med. vet. Tom Brandt",
+    "Italian": "dott. Sauro Bellandi; dott.ssa Ilde Corvi; prof. dott. Elmo Tarsi",
+    "Czech": "doc. Ing. Zdislav Kolman; doc. PhDr. Vlasta Holubec; prof. Ing. Bořek Malina",
+    "Polish": "dr n. med. Bogna Lis; dr n. farm. Olgierd Zima; ks. Jacek Kruk; mjr Kinga Bielak",
+    "Croatian": "doc. dr. sc. Đurđa Kralj; izv. prof. dr. sc. Hrvoje Lonac",
+    "Russian": "к.м.н. Петров Илья Львович; д.м.н. Сомова Инна Юрьевна; доц. Лукин Глеб",
+    "Turkish": "Yrd. Doç. Dr. Gökçe Su Demir Kaya; Doç. Dr. Tuna Er",
+    "a title and a surname": "dott. Bellandi; doc. Kolman",
+    "after the name": "Hella Brink, Dr. med. dent.; Uwe Kern dr. med. vet.; Kern, Dr. med. Silke",
+}
+INITIALS = ["E. Hollis; T. Marlow; I. Dunn", "Hollis E.; Marlow T.; Dunn I.", "E. T. Hollis; Y. I. Marlow", "Hollis, E.; Marlow, T.",
+            "Bettina T.; Orrin Y.; Selwyn E.", "E Hollis; T Marlow; Y Dunn"]
+
+
+@pytest.mark.parametrize("shape", [table, blocks])
+@pytest.mark.parametrize("names", [*SMALL_TITLES.values(), *INITIALS], ids=[*SMALL_TITLES, *INITIALS])
+def test_titles_in_small_letters_and_every_initial_leave_a_name_a_name(names, shape):
+    assert read("Name | Town | Trade", listed(names), shape) == []
+
+
+@pytest.mark.parametrize("names", ["Fenna in 't Hout; Joost in ’t Veen", "ван Дейк Ильдар; фон Берг Глеб"])
+def test_more_small_words_of_names_leave_a_name_a_name(names):
+    assert read("Name | Town | Trade", listed(names), table) == []
+
+
+@pytest.mark.parametrize("name", ["Tern approx. nine feet", "bell no. seven", "Hammer incl. handle", "St. Osyth"])
+def test_a_small_word_with_a_full_stop_makes_no_person_of_a_thing(name):
+    assert len(read("Name | Town | Trade", listed(f"{name}; Tern"), table)) == 2
+
+
+@pytest.mark.parametrize(("head", "names"), [
+    ("Naam van de speler", "Joost de Wit; Koen van den Bos"), ("Nombre de la alumna", "Inés de la Torre; Alba de Soto"),
+    ("Nome do aluno", "Caio do Vale; Davi dos Reis"), ("Jméno a příjmení", "A. Holub; A. Malina"),
+    ("नाम", "मीना नायर; दिनेश मान"), ("খেলোয়াড়ের নাম", "মিনা নাথ; রবিন মণ্ডল"), ("ชื่อ", "สมชาย ใจดี; ชูใจ มานะ"),
+    ("الاسم", "سلمى الاسم; كريم ناصر"), ("Όνομα", "Μυρτώ Λέκκα; Όνομα Ράπτης"), ("姓名", "姓名 王; 李 强")])
+def test_a_word_of_the_column_s_head_frees_no_person_s_name(head, names):
+    assert read(f"{head} | Town | Trade", listed(names), table) == []
+
+
+@pytest.mark.parametrize("head", ["Boat", "Boats", "Boat name", "Name of the boat", "Pub", "Hotel", "Film", "Course", "Route", "Schiff", "Gasthof", "Kurs",
+                                  "Wanderweg", "Bateau", "Película", "Corso", "Cursus", "Fartyg", "Skib", "Løype", "Szlak", "Brod", "Брод", "Маршрут", "Фильм"])
+def test_under_a_head_that_is_never_a_person_s_only_surely_people_stop_the_list(head):
+    assert len(read(f"{head} | Town | Trade", listed("Silver Wren; Lady Maud; Anna Kowalski"), table)) == 3
+    assert read(f"{head} | Town | Trade", listed("Anna Kowalski; Tom Reed; Silver Wren"), table) == []
+
+
+@pytest.mark.parametrize("head", ["Название", "Name", "Boat owner", "Hotel guest", "Film director", "Course leader", "Pub landlord"])
+def test_other_heads_get_no_such_way_out(head):
+    assert read(f"{head} | Town | Trade", listed("Bettina Hollis; Orrin Dunn; Selwyn Marlow"), table) == []
+
+
+ROWS_RECIPE = {"id": "yard-list", "v": 1, "record": [{"tag": "tr"}], "need": ["name"]}
+
+
+def by_recipe(names: str, field: str = "name", structured: dict | None = None, before: str = "") -> dict:
+    """The page's answer with a recipe that reads the first two cells of each row."""
+    w = {**ROWS_RECIPE, "need": [field], "fields": {field: {"path": [{"tag": "td", "nth": 1}]}, "one": {"path": [{"tag": "td", "nth": 2}]}}}
+    assert extract.recipe_problem(w) is None
+    body = "".join(f"<tr><td>{n.strip()}</td><td>Lipa</td></tr>" for n in names.split(";"))
+    return extract.extract(f"<html><body>{before}<table>{body}</table></body></html>".encode(), BASE, "text/html",
+                           {"structured": structured, "recipes": "on", "person_fields": "off", "recipe": w})
+
+
+ORDER = {"types": ["Product"], "map": {"name": "name"}}
+
+
+@pytest.mark.parametrize("structured", [None, ORDER])
+@pytest.mark.parametrize("names", ["Anna Kowalski; Tom Reed; Bo Kern", "Bo Kern; Silke Voss; Reed Joinery Ltd", "Bo Kern"])
+def test_a_recipe_over_a_list_of_people_gives_no_rows(names, structured):
+    answer = by_recipe(names, structured=structured)
+    assert answer["mapped"] == []
+    assert answer["recipe"]["used"] and answer["recipe"]["records"] == 0
+    assert any("look like people's" in n for n in answer["mapped_notes"]) and "Kern" not in json.dumps(answer["mapped_notes"])
+
+
+def test_a_recipe_asks_about_the_field_that_holds_the_name_whatever_it_is_called():
+    assert by_recipe("Bo Kern; Silke Voss", "what", {"types": ["Product"], "map": {"what": "name"}})["mapped"] == []
+    assert by_recipe("Anna Kowalski; Tom Reed", "title")["mapped"] == []
+
+
+def test_a_recipe_over_things_keeps_its_rows():
+    assert len(by_recipe("Tenor bell; Oak table; Bo Kern")["mapped"]) == 3
+    assert len(by_recipe("Bell Founder; Night Welder", "title")["mapped"]) == 2
+    assert len(by_recipe("Silver Wren; Lady Maud", "boat", {"types": ["Product"], "map": {"boat": "name"}})["mapped"]) == 2
+
+
+@pytest.mark.parametrize(("name", "kept"), [("Big Lamp", 1), ("Anna Kowalski", 0), ("Bo Kern", 1)])
+def test_a_recipe_for_a_page_about_one_thing_stops_only_at_a_common_given_name(name, kept):
+    """A known limit: a page of a person with a rarer given name still gives its record, as nothing tells it from a lamp's."""
+    w = {**ROWS_RECIPE, "record": [], "fields": {"name": {"path": [{"tag": "h1"}]}}}
+    how = {"structured": None, "recipes": "on", "person_fields": "off", "recipe": w}
+    assert len(extract.extract(f"<html><body><h1>{name}</h1></body></html>".encode(), BASE, "text/html", how)["mapped"]) == kept
+
+
+def test_known_limit_records_of_the_page_s_own_data_named_like_people_stay():
+    data = json.dumps([{"@type": "Product", "name": "Bo Kern"}, {"@type": "Product", "name": "Silke Voss"}])
+    answer = by_recipe("Tenor bell; Oak table", structured=ORDER, before=f'<script type="application/ld+json">{data}</script>')
+    assert [r["name"] for r in answer["mapped"]] == ["Bo Kern", "Silke Voss"]

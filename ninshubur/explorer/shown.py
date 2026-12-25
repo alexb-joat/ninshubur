@@ -24,7 +24,7 @@ from functools import lru_cache
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
 from .parts import _PLACE, _SMALL, Named, _may_be_a_person, both_ends, cut
-from .people import _TITLES, WORK_CODE, like_a_person, mostly_people
+from .people import _IN_NAMES, WORK_CODE, like_a_person, mostly_people, other_script
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
@@ -572,13 +572,29 @@ def _all_people(names: list[str], labels: set[str]) -> bool:
     return bool(names) and all(map(_may_be_a_person, names)) and any((_A_LIFE | _LIFE | _PEOPLE) & set(words(label)) for label in labels)
 
 
+# Heads that are never a person's: boats, pubs, hotels, films, courses and routes, in the twelve languages of ``values``. A short closed list.
+_THING_HEADS = frozenset(said for w in """boat ship vessel yacht pub inn hotel guesthouse film movie course route walk trail
+    boot schiff kneipe gasthof gasthaus kurs route wanderweg bateau navire bistrot hôtel cours itinéraire sentier barco buque taberna película curso ruta
+    sendero barca nave osteria albergo corso percorso sentiero schip kroeg café cursus wandeling båt fartyg krog hotell kurs vandringsled
+    skib kro hotel kursus rute skip løype statek łódź karczma szlak trasa brod čamac kafana staza film tečaj
+    корабль лодка паб гостиница отель фильм курс маршрут брод чамац кафана хотел филм стаза""".split() for said in words(w))
+
+
 def _things(rows: list[tuple[str, str]], column: str = "", known: bool = False) -> bool:
     """Whether a list, each row a name and the first line of it, may give rows: not when its names look like people's (``mostly_people``), unless
-    they are ``known``. In a column ``Title`` or ``Item`` they must surely be people's. A name with the word its ``column`` is headed with is a
+    they are ``known``. In a column ``Title``, ``Item`` or ``Boat`` they must surely be people's. A name with the word its ``column`` is headed with is a
     thing's: "Solo Box" under "Box"."""
-    kind = set(words(column)) - _NAMES - _PERSONAL - _PERSONAL_TOO - _PEOPLE - _TITLES
+    head = set(words(column)) - _NAMES - _IN_NAMES
+    kind = set() if other_script(column) else {w for w in head - _PERSONAL - _PERSONAL_TOO - _PEOPLE if len(w) > 2}
     names = ["" if not name else "1" if kind & set(words(name)) else line if like_a_person(line) > like_a_person(name) else name for name, line in rows]
-    return known or not mostly_people(names, sure=words(column) in (("title",), ("item",)))
+    return known or not mostly_people(names, sure=words(column) in (("title",), ("item",)) or bool(head) and head <= _THING_HEADS)
+
+
+def of_people(recs: list[dict[str, str]], field: str, whole: bool) -> bool:
+    """Whether what a recipe read is people, by the ``field`` for the name; one called ``title`` is judged as a column ``Title``. ``whole``: the
+    recipe reads a page as one record, which is no list, so only a common given name tells a person there."""
+    names = [rec.get(field, "") for rec in recs]
+    return mostly_people(names, sure=True) if whole else bool(names) and not _things([(n, n) for n in names], field.replace("_", " "))
 
 
 def _heads(n: Node) -> bool:
