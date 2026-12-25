@@ -186,6 +186,17 @@ def test_a_long_value_is_shown_around_the_place_that_differs(home, policy):
     r.conn.close()
 
 
+def test_a_second_read_that_answered_304_says_nothing(rig):
+    """How ``much.look_again`` records an unchanged page (branch fix/look-again-1225f): a good read after the last one that gave."""
+    with rig.env.fr.conn:
+        have = {r[1] for r in rig.env.fr.conn.execute("PRAGMA table_info(explorer_frontier)")}
+        for column in ("gave_at REAL", "misses INTEGER NOT NULL DEFAULT 0"):
+            if column.split()[0] not in have:
+                rig.env.fr.conn.execute(f"ALTER TABLE explorer_frontier ADD COLUMN {column}")
+        rig.env.fr.conn.execute("UPDATE explorer_frontier SET gave_at=fetched_at, fetched_at=fetched_at+86400, misses=0")
+    assert rig.report() == "order fees: no change"
+
+
 def test_an_order_without_a_record_says_so_and_not_no_change(home, policy):
     r = Rig(home, policy, {"/fees": copy()})
     r.read()

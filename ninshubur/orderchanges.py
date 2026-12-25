@@ -113,7 +113,7 @@ def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
     try:
         out = {}
         for url in set(urls):
-            out.update({url: r for r in rows(conn, "SELECT status, outcome, fetched_at FROM explorer_frontier WHERE url=?", (url,))})
+            out.update({url: r for r in rows(conn, "SELECT * FROM explorer_frontier WHERE url=?", (url,))})
         return out
     finally:
         conn.close()
@@ -170,7 +170,8 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
         if waiting.get(it["uid"], 0) >= f["fetched_at"]:
             continue  # it did give the record, which main has not taken in yet
         fine = f["outcome"] == "not_modified" or f["status"] == "fetched" and f["outcome"] in READ_FINE
-        if fine and f["outcome"] == "not_modified":
+        # an unchanged page (304) hands nothing over: with ``look_again`` it is a good read since the last one that gave
+        if fine and (f["outcome"] == "not_modified" or "gave_at" in f and not f.get("misses") and (f["gave_at"] or 0) < f["fetched_at"]):
             continue
         if fine and gave.get(page, 0) >= f["fetched_at"]:
             out["gone"].append({"title": it["title"], "link": page, "last_seen": _day(seen), "read_on": _day(f["fetched_at"])})
