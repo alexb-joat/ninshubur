@@ -124,7 +124,6 @@ def day_of(body: str, starts: str = "2026-05-08") -> str | None:
     "<table><tr><th>Starts</th><td>07.05.2027</td></tr></table>",
     "<p>Starts: 2027-05-07</p>",
     "<p>Starts: 7. Mai 2027</p>",
-    "<p>Starts: 2027–28</p>",
 ])
 def test_a_date_of_another_year_than_the_pages_label_is_left_empty(body):
     assert day_of(body) is None
@@ -137,6 +136,7 @@ def test_a_date_of_another_year_than_the_pages_label_is_left_empty(body):
     "<p>Starts: 07.05.27</p>",
     "<p>Starts: 2025–2027</p>",                       # a span that holds the data's year
     "<p>Starts: 2025/27</p>",
+    "<p>Starts: 2027–28</p>",                         # no day or month to belong to
     "<p>Starts: 7 May 2027</p><p>Starts: 8 May 2026</p>",   # two values: the label says neither
     "<p>Opened in 2027</p>",                          # no label
     "<p>Built: 2027</p>",                             # another field's label
@@ -194,3 +194,20 @@ def test_a_line_that_says_nothing_to_pay_keeps_the_0(line, shape):
 ])
 def test_free_said_of_something_else_keeps_no_0(body):
     assert price_of(body, "0") is None
+
+
+@pytest.mark.parametrize("said", [
+    "8 May 2027", "May 2027", "May 8, 2027", "May 7–9, 2027", "7 de mayo de 2027", "Spring 2027", "2027 May 7", "7 мая 2027 г.",
+    "7 May 2027 (last held in 2025)", "Friday, 7th May 2027, 19:00",
+])
+def test_a_year_of_a_day_or_month_counts(said):
+    assert day_of(f"<p>Starts: {said}</p>") is None
+
+
+@pytest.mark.parametrize("said", [
+    "8 May, 2000 hrs", "Fri 8 May 1930h", "8 May, 2000 Uhr", "8 May, 19:00, Room 2012", "8 May (yearly since 1987)",
+    "8 May, 40th edition, first held 1987", "8 May (updated 3 December 2025)", "8 May (moved from 2025)", "2027", "Season 2027",
+    "May 2025 – June 2027", "31 December 2025 to 1 January 2027",
+])
+def test_another_number_is_no_year_of_the_event(said):
+    assert day_of(f"<p>Starts: {said}</p>") == "2026-05-08"

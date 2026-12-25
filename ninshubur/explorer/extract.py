@@ -60,7 +60,7 @@ from .shown import (
     words,
 )
 from .shown import rows as shown_rows
-from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
+from .values import MONTHS, comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -958,13 +958,26 @@ def _says_free(said_free: tuple[set[str], bool], field: str, named: Named) -> bo
 
 
 _A_YEAR_SAID = re.compile(r"(?<![0-9])(?:19|20)[0-9]{2}(?![0-9])")
-_YEARS_CUT_SHORT = re.compile(r"(?<![0-9])((?:19|20)[0-9]{2})\s?[-–—/]\s?([0-9]{2})(?![0-9]|[./-][0-9])")   # "2025/27", not "2027-05-07"
+_SEASONS = ("spring summer autumn fall winter frühling sommer herbst printemps été automne hiver primavera verano otoño invierno "
+            "весна весной лето летом осень осенью зима зимой").split()
+_MONTH_NAMES = "|".join(sorted(map(re.escape, [*MONTHS, *_SEASONS]), key=len, reverse=True))
+_A_MONTH = rf"(?:(?<![^\W\d_])(?:{_MONTH_NAMES})(?![^\W\d_])\.?)"
+_A_DAY = r"[0-9]{1,2}(?:st|nd|rd|th|er|\.)?(?:\s?[-–—]\s?[0-9]{1,2}(?:st|nd|rd|th|\.)?)?(?![0-9:])"
+# A year that belongs to a day or a month: "8 May 2027", "May 8, 2027", "2027 May 8", "2027-05-08", "08.05.2027". Not "8 May, 2000 hrs".
+_YEAR_OF_A_DATE = re.compile(
+    rf"{_A_MONTH}(?:\s+{_A_DAY})?\s*,?\s*(?:(?:de|del|of)\s+)?((?:19|20)[0-9]{{2}})(?![0-9])(?!\s?(?:h|hrs?|hours|uhr|uur|ч)\b)"
+    rf"|(?<![0-9])((?:19|20)[0-9]{{2}})(?:\s+{_A_MONTH}|[-./][0-9]{{1,2}}[-./][0-9]{{1,2}}(?![0-9]))"
+    rf"|(?<![0-9])[0-9]{{1,2}}[-./][0-9]{{1,2}}[-./]((?:19|20)[0-9]{{2}})(?![0-9])")
+_IN_BRACKETS = re.compile(r"\([^()]*\)")   # "(updated 3 December 2025)" is not the day of the thing
+
+
+def _years_of_dates(said: str) -> list[int]:
+    return [int(next(filter(None, m.groups()))) for m in _YEAR_OF_A_DATE.finditer(_IN_BRACKETS.sub(" ", said.casefold()))]
 
 
 def _another_year(value: str, said: str) -> bool:
-    """Whether the page's value names years and none of the data's is among them or between them."""
-    years = [int(y) for y in _A_YEAR_SAID.findall(said)]
-    years += [int(m[1]) // 100 * 100 + int(m[2]) for m in _YEARS_CUT_SHORT.finditer(said)]
+    """Whether the page's value names days or months with their year, and none of the data's years is among them or between them."""
+    years = _years_of_dates(said)
     told = [int(y) for y in _A_YEAR_SAID.findall(value)]
     return bool(years and told) and not any(min(years) <= y <= max(years) for y in told)
 
@@ -976,16 +989,17 @@ def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: f
     and, on a page about one thing, a date of another year than the one its label shows
     (``own``). A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
-    if own and (dates := [n for n in _dates(how) if n in from_data[0] and isinstance(recs[0].get(n), str)]):
-        [rec] = recs
-        for n, said in beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)})).items():
-            if _another_year(rec[n], said):
-                del rec[n]
-    if not any(n in had for had in from_data for n in prices):
+    dates = [n for n in _dates(how) if own and n in from_data[0] and isinstance(recs[0].get(n), str)]
+    if not dates and not any(n in had for had in from_data for n in prices):
         return
     text, lines, struck = _read_the_page(doc)
     if not text and not struck:
         return
+    if dates and any(_another_year(recs[0][n], year) for year in {f"May {y}" for y in _years_of_dates(text)} for n in dates):
+        [rec] = recs   # the page names another year somewhere: does the label of the field say it
+        for n, said in beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)})).items():
+            if _another_year(rec[n], said):
+                del rec[n]
     told = {a for rec, had in zip(recs, from_data, strict=True) for n in prices if n in had and n in rec
             for v in (rec[n] if isinstance(rec[n], list) else [rec[n]]) for a in _price_amount(v)}
     gone = _struck_prices(struck) & told
