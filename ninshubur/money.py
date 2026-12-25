@@ -5,7 +5,8 @@
 ``read`` turns a page's text into one, or says why it can't. Nothing is guessed: the text must be one number and its currency and
 nothing else but an ending that means "or nearest offer" (``_OFFER``), and the number's separators must leave one reading (``1.250`` is
 a thousand and a quarter in one country and one and a quarter in the next, so it is left out; pounds with a comma, ``£1,250``, are the
-one exception, see ``POUNDS``). ``problem`` is the hand-off's check of a value (G57), which reads and changes nothing.
+one exception here, see ``POUNDS``; the page reader may settle ``1.250 €`` before, ``values.euros_ungrouped``).
+``problem`` is the hand-off's check of a value (G57), which reads and changes nothing.
 
 * **amount**: a decimal text, so no amount is rounded. One number has one spelling, or the same price read twice would be two: no
   separators, no leading zeros, whole when it is whole, else at least two decimals (``1400``, ``49.90``, ``0.0025``).

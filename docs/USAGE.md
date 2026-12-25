@@ -1200,7 +1200,7 @@ stay together from the page to the file:
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
-  and a quarter in one country, one and a quarter in another), a range or `from £5` (but see below), a price with other words, two currencies, a minus
+  and a quarter in one country, one and a quarter in another; the page may settle `1.250 €`, see below), a range or `from £5` (but see below), a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.
@@ -1217,6 +1217,12 @@ stay together from the page to the file:
 - An English ending that says the price is open to an offer is taken off: `ono`, `obo` and `ovno`, with or without points, and `or
   nearest offer`, `or near offer`, `or very near offer`, `or best offer`. The field holds the price asked and not that it can be bargained. Any
   other sentence about offers (`£600 or best offer over £500`, `offers over £500`) is left out.
+- `7.350 €` is 7350 EUR only where the page shows that its point marks thousands: another euro price there has a comma before two decimals
+  (`12,50 €`) or two points (`€ 1.250.000`). It stays empty when the page is in English, has a number with a decimal point (`2.50 €`, also
+  `18.30 Uhr` or `24.12.`), has a euro price with a comma before three digits (`1,649 €`) or a price per litre, kilo or kWh, and for a price
+  under four euros on a page with a word about fuel, as `1.649 €` may be a litre of petrol. A large order (many long labels) and one with
+  `recipes: on` have this only for a price with a path under `map`. A page that prints one price as `1.649 €` and means one euro 65, beside
+  `12,50 €` and with no word about fuel, is read 1,000 times too high.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways (not when the page
   names another pound, such as `EGP`: that price is left out). Only pounds: petrol is priced with three decimals in euros and dollars
   (`1,649 €` a litre). Known risk: on a page that writes decimals with a comma, a price from £1 to under £1,000 with exactly three

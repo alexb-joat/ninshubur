@@ -25,3 +25,9 @@ FACTS = "<ul><li>Metal: bronze</li><li>Weight: 412 kg</li></ul>"
 @pytest.mark.parametrize("prop", ["name", "title", "headline", "legalName"])
 def test_a_page_about_one_thing_gives_its_record_whatever_property_names_it(prop):
     assert read(f"<h1>Tenor bell</h1>{FACTS}", prop) == [WANT]
+
+
+def test_a_page_about_one_thing_gives_its_price_in_whole_euros():
+    body = f"<h1>Tenor bell</h1>{FACTS}<p>Price: 7.350 €</p><h2>Also</h2><p>Bell rope 12,50 €</p>"
+    assert read(body, price={"type": "money"}) == [{**WANT, "price": "7350 €"}]
+    assert read(body.replace("12,50 €", "on request"), price={"type": "money"}) == [{**WANT, "price": "7.350 €"}]

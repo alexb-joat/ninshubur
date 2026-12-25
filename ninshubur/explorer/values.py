@@ -365,6 +365,36 @@ def groups_with(lang: str, shown: str, text: str) -> str:
     return "," if english and _decimals(".", shown, _BESIDE, _A_SUM) and not _decimals(",", shown) else ""
 
 
+# What a point before three digits means in a euro price. Another euro price says it, with a comma and two decimals or with two points.
+_EURO = r"(?:€|eur(?:os?)?(?![^\W\d_]))"
+_EURO_DOT = re.compile(rf"(?:{_EURO}\s?)([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?![0-9]|[.,][0-9])|(?<![\w.,])([1-9][0-9]{{0,2}})\.([0-9]{{3}})(?=\s?{_EURO})", re.I)
+_SAYS_COMMA = r"(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]{2}|[0-9]{1,3}(?:\.[0-9]{3}){2,}"
+_EURO_COMMA = re.compile(rf"{_EURO}\s?(?:{_SAYS_COMMA})(?![0-9]|[.,][0-9])|(?<![\w.,])(?:{_SAYS_COMMA})\s?{_EURO}", re.I)
+_EURO_THREE = re.compile(rf"{_EURO}\s?[0-9]+,[0-9]{{3}}(?![0-9])|(?<![\w.,])[0-9]+,[0-9]{{3}}\s?{_EURO}", re.I)
+# Small units, whose prices have three decimals (1.649 € a litre), and words of a filling station, beside which a price under four euros is doubted.
+_SMALL = r"(?:l|lt|ltr|lit(?:er|re|res|ro|ros|ri|r|ra)|kg|kilos?|g|gr?|ml|kwh|kw|m³|m3|cbm|min)"
+_PER_SMALL = re.compile(rf"(?:/|(?<![^\W\d_])(?:per|pro|par|por|je|al|a|à|za|pr\.?|el|le|the)\s)\s?(?:100?0?\s?)?{_SMALL}(?![^\W\d_]|\s?/)|literpreis", re.I)
+_SMALL_FIELD = re.compile(rf"(?:^|_){_SMALL}s?(?:_|$)", re.I)
+_STATION = re.compile(r"diesel|ben[sz]in|petrol|gas[oó]l|gazole|carburant|tankst|super\s?(?:e\s?5|e\s?10|9[58]|plus)|sans plomb|\be\s?(?:5|10)\b|\bsp\s?9[58]\b|"
+                      r"\bfuel|kraftstoff|brandstof|autogas|\blpg\b|\bcng\b|adblue|heizöl|pellet|strompreis", re.I)
+
+
+def euros_ungrouped(lang: str, shown: str, field: str, text: str) -> str:
+    """A text whose one number is a euro price with a point before its last three digits (``7.350 €``), without the point where the page
+    shows that it marks thousands: another euro price there has a comma before its cents or two points (``12,50 €``, ``€ 1.250.000``). Else
+    the text as it came, as ``1.649 €`` may be a litre of petrol: when a number there has a decimal point, a euro price has a comma before three digits,
+    a price is for a litre, a kilo or the like, or the price is under four euros on a page about fuel. The language alone says nothing."""
+    m = _EURO_DOT.search(text)
+    if not m or len(_NUMBER.findall(text)) != 1 or "/" in text or _SMALL_FIELD.search(field) or _main(lang) == "en":
+        return text
+    if not _EURO_COMMA.search(shown) or _decimals(".", shown) or _EURO_THREE.search(shown) or _PER_SMALL.search(shown):
+        return text
+    whole, rest = (m[1], m[2]) if m[1] else (m[3], m[4])
+    if len(whole) == 1 and whole < "4" and _STATION.search(shown):
+        return text
+    return text.replace(f"{whole}.{rest}", whole + rest)
+
+
 def comma_decimals(lang: str, shown: str) -> bool:
     """Whether a page writes decimals with a comma, by its numbers or by its language, so that ``3,418 m`` on it may be under four metres."""
     return _decimals(",", shown, _BESIDE, _A_SUM) or bool(lang.strip()) and _main(lang) not in _POINT_DECIMALS
