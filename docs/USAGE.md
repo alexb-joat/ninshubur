@@ -73,7 +73,7 @@ hours). `run --force` fetches anyway.
 ```
 #19 [hiring_signal_outreach] Sundream Studio is hiring: growth, partnerships  (T3 unverified)
     value 34 USD  cost 15 USD  roi 1.3  confidence 0.26  profile agency-saas-eu
-    due 2026-11-01 (best: 2026-10-04 to 2026-10-23, Europe/Belgrade)  expires 2026-11-01
+    due 2026-11-01 (best: 2026-10-04 to 2026-10-23)  expires 2026-11-01
     - hiring for growth, partnerships: roles that imply an outbound need
     - value = 250 base x 1.00 weight x 0.50 relevance x 0.26 confidence x ...
 ```
@@ -87,7 +87,8 @@ hours). `run --force` fetches anyway.
   the queue is sorted by. The formula line shows every factor, so you can see which setting to
   change when a number looks wrong.
 - **due / best window**: when it stops being worth doing, and the window in which doing it
-  pays most. Dates are in your configured time zone.
+  pays most. These days are the ones in the calendar, the same in every time zone: a day the source gives
+  is that day, and a time counts for its UTC day.
 
 `ninshubur show 19` prints the steps, every reason, and the evidence: the URL, the source, the
 tier, when it was fetched and the exact fields that were extracted. Always open the evidence
@@ -921,7 +922,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 
 | Setting | What it changes | Default |
 |---|---|---|
-| `timezone` | all displayed dates | Europe/Lisbon |
+| `timezone` | displayed times and the day they fall on | Europe/Lisbon |
 | `costs.minutes.<kind>` | human minutes charged per kind | prospecting 20 (+3 per matched prospect), cfp 120, hiring 15, request 10 |
 | `budgets.hourly_rate_usd` | what a minute of your time is worth | 60 |
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |

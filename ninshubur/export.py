@@ -11,7 +11,7 @@ import io
 import re
 import sqlite3
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -75,7 +75,7 @@ def prospect_rows(conn: sqlite3.Connection, *, event: str | None = None, profile
     out = []
     for r in rows(conn, sql, params):
         r = dict(r)
-        r["event_date"] = _day(r["event_date"], tz)
+        r["event_date"] = stored_day(r["event_date"], tz)
         r["fetched_at"] = _dt(r["fetched_at"], tz)
         out.append(r)
     return out
@@ -160,8 +160,16 @@ def gather(conn: sqlite3.Connection, suggester: Suggester, *, profile: str | Non
     }
 
 
-def _day(ts: float | None, tz: ZoneInfo) -> str:
-    return "-" if not ts else datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")
+def calendar_day(ts: float | None) -> str:
+    """A day of a suggestion (deadline, window, expiry): the UTC day, as the calendar (``sinks/ics.py``) and the suggestion's own text
+    name it, so all of them say the same in every time zone."""
+    return "-" if not ts else datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
+
+
+def stored_day(ts: float | None, tz: ZoneInfo) -> str:
+    """The day of any other stored time. A date without a time is stored as midnight UTC: it is that day everywhere, not the
+    evening before west of UTC. Anything else is a moment, shown on the day it falls in ``tz``."""
+    return "-" if not ts else datetime.fromtimestamp(ts, UTC if ts % 86400 == 0 else tz).strftime("%Y-%m-%d")
 
 
 def _dt(ts: float | None, tz: ZoneInfo) -> str:
@@ -185,7 +193,7 @@ def render_md(d: dict) -> str:
     tz = ZoneInfo(d["tz"])
     out = [f"# Ninshubur digest: {d['profile']}", "",
            f"Generated {_dt(d['generated_at'], tz)} ({d['tz']}). Statuses: {', '.join(d['statuses'])}."
-           + (f" Updated since {_day(d['since'], tz)}." if d["since"] else ""), "",
+           + (f" Updated since {stored_day(d['since'], tz)}." if d["since"] else ""), "",
            f"**{len(d['suggestions'])} suggestions**, " + ", ".join(f"{n} {KIND_LABELS.get(k, k)}" for k, n in sorted(d["counts"].items()))
            + f". Live expected value {d['total_value']:.0f} USD for {d['total_minutes']:.0f} minutes of human time.", ""]
     for kind, items in sorted(d["by_kind"].items(), key=lambda kv: -sum(s["est_value"] for s in kv[1])):
@@ -195,8 +203,8 @@ def render_md(d: dict) -> str:
             out.append(f"### #{s['id']} {s['title']}")
             out.append(f"*{s['status']}* · {' · '.join(badges(s))} · value **{s['est_value']:.0f} USD** · cost {s['est_cost']:.0f} USD"
                        f" · ROI {s['roi']:.1f} · confidence {s['confidence']:.2f}")
-            win = f" (best {_day(s['best_window_start'], tz)} to {_day(s['best_window_end'], tz)})" if s.get("best_window_start") else ""
-            out.append(f"Due {_day(s.get('deadline'), tz)}{win}; expires {_day(s['expires_at'], tz)}.")
+            win = f" (best {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})" if s.get("best_window_start") else ""
+            out.append(f"Due {calendar_day(s.get('deadline'))}{win}; expires {calendar_day(s['expires_at'])}.")
             out.append("")
             for r in s["reasons"]:
                 out.append(f"- {r}")
@@ -233,7 +241,7 @@ def render_md(d: dict) -> str:
     for src in d["sources"]:
         due = (src["reviewed_at"] or 0) + (src["review_every_days"] or 0) * 86400
         out.append(f"| {src['name']} | {src['adapter']} | {src['tier']} | {src['reputation']:.2f} | {health_label(src)} | "
-                   f"{_dt(src['next_due_at'], tz)} | {_day(due, tz)} |")
+                   f"{_dt(src['next_due_at'], tz)} | {stored_day(due, tz)} |")
     out.append("")
     if d["candidates"]:
         out.append("## Candidate hosts seen in content (never fetched; admit with `sources add`)")
@@ -264,7 +272,7 @@ def render_html(d: dict) -> str:
            f"<title>Ninshubur digest: {e(d['profile'])}</title><style>{_CSS}</style></head><body>",
            f"<h1>Ninshubur digest: {e(d['profile'])}</h1>",
            f"<p class=\"meta\">Generated {_dt(d['generated_at'], tz)} ({e(d['tz'])}). Statuses: {e(', '.join(d['statuses']))}."
-           + (f" Updated since {_day(d['since'], tz)}." if d["since"] else "") + "</p>",
+           + (f" Updated since {stored_day(d['since'], tz)}." if d["since"] else "") + "</p>",
            f"<p><b>{len(d['suggestions'])} suggestions</b>, " + e(", ".join(f"{n} {KIND_LABELS.get(k, k)}" for k, n in sorted(d["counts"].items())))
            + f". Live expected value {d['total_value']:.0f} USD for {d['total_minutes']:.0f} minutes of human time.</p>"]
     for kind, items in sorted(d["by_kind"].items(), key=lambda kv: -sum(s["est_value"] for s in kv[1])):
@@ -275,8 +283,8 @@ def render_html(d: dict) -> str:
             bd = "".join(f"<span class=\"badge{' held' if b.startswith('held') else ''}\">{e(b)}</span>" for b in badges(s))
             out.append(f"<p class=\"meta\"><i>{e(s['status'])}</i> {bd} value <b>{s['est_value']:.0f} USD</b> · cost {s['est_cost']:.0f} USD"
                        f" · ROI {s['roi']:.1f} · confidence {s['confidence']:.2f}</p>")
-            win = f" (best {_day(s['best_window_start'], tz)} to {_day(s['best_window_end'], tz)})" if s.get("best_window_start") else ""
-            out.append(f"<p>Due {_day(s.get('deadline'), tz)}{win}; expires {_day(s['expires_at'], tz)}.</p>")
+            win = f" (best {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})" if s.get("best_window_start") else ""
+            out.append(f"<p>Due {calendar_day(s.get('deadline'))}{win}; expires {calendar_day(s['expires_at'])}.</p>")
             out.append("<ul>" + "".join(f"<li>{e(r)}</li>" for r in s["reasons"]) + "</ul>")
             out.append("<p>Steps:</p><ol>" + "".join(f"<li>{e(st)}</li>" for st in s["steps"]) + "</ol>")
             out.append("<p>Evidence:</p><ul>")
@@ -306,7 +314,7 @@ def render_html(d: dict) -> str:
     for src in d["sources"]:
         due = (src["reviewed_at"] or 0) + (src["review_every_days"] or 0) * 86400
         out.append(f"<tr><td>{e(src['name'])}</td><td>{e(src['adapter'])}</td><td>{src['tier']}</td><td>{src['reputation']:.2f}</td>"
-                   f"<td>{e(health_label(src))}</td><td>{_dt(src['next_due_at'], tz)}</td><td>{_day(due, tz)}</td></tr>")
+                   f"<td>{e(health_label(src))}</td><td>{_dt(src['next_due_at'], tz)}</td><td>{stored_day(due, tz)}</td></tr>")
     out.append("</table>")
     if d["candidates"]:
         out.append("<h2>Candidate hosts (never fetched)</h2><ul>")
@@ -332,8 +340,8 @@ def render_csv_suggestions(d: dict) -> str:
         w.writerow([_cell(v) for v in (
             s["id"], s["kind"], s.get("profile") or "", s["status"], s.get("held_reason") or "", s["title"],
             f"{s['est_value']:.2f}", f"{s['est_cost']:.2f}", f"{s['roi']:.2f}", f"{s['confidence']:.2f}",
-            _day(s.get("deadline"), tz), _day(s.get("best_window_start"), tz), _day(s.get("best_window_end"), tz),
-            _day(s["expires_at"], tz), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""), _dt(ev.get("fetched_at"), tz),
+            calendar_day(s.get("deadline")), calendar_day(s.get("best_window_start")), calendar_day(s.get("best_window_end")),
+            calendar_day(s["expires_at"]), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""), _dt(ev.get("fetched_at"), tz),
             " | ".join(s["steps"]), " | ".join(s["reasons"]), "yes" if s.get("exploring") else "")])
     return "﻿" + buf.getvalue()
 
@@ -350,10 +358,10 @@ def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneI
     w = _writer(buf, ITEM_COLUMNS)
     for r in rows(conn, sql, params):
         a = uj(r["attrs"])
-        dates = "; ".join(f"{p.split('=')[0]} {_day(float(p.split('=')[1]), tz)}" for p in (r["dates"] or "").split(",") if "=" in p)
+        dates = "; ".join(f"{p.split('=')[0]} {stored_day(float(p.split('=')[1]), tz)}" for p in (r["dates"] or "").split(",") if "=" in p)
         w.writerow([_cell(v) for v in (
-            r["source"], r["kind"], r["title"], r["url"] or "", _day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
-            a.get("company", ""), dates, r["tainted"], r["held"], _day(r["gone_at"], tz))])
+            r["source"], r["kind"], r["title"], r["url"] or "", stored_day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
+            a.get("company", ""), dates, r["tainted"], r["held"], stored_day(r["gone_at"], tz))])
     return "﻿" + buf.getvalue()
 
 

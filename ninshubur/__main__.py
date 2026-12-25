@@ -31,8 +31,8 @@ from .config import ConfigError, SourceConfig, load_config
 from .db import connect, connect_readonly, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
+from .export import calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
-from .export import parse_since, prospects_for_event, weekly_digests
 from .export_facts import export_provider_facts
 from .feedback import Feedback, FeedbackError
 from .fetch import Fetcher, RobotsCache, reviewed_prefix
@@ -122,7 +122,7 @@ class App:
         return datetime.fromtimestamp(ts, self.tz).strftime("%Y-%m-%d %H:%M")
 
     def day(self, ts: float | None) -> str:
-        return "-" if not ts else datetime.fromtimestamp(ts, self.tz).strftime("%Y-%m-%d")
+        return stored_day(ts, self.tz)
 
 
 # --- commands --------------------------------------------------------------------------------
@@ -447,8 +447,8 @@ def _print_suggestion(app: App, s: dict, full: bool = False) -> None:
           f"  profile {s.get('profile') or '-'}")
     win = ""
     if s.get("best_window_start"):
-        win = f" (best: {app.day(s['best_window_start'])} to {app.day(s['best_window_end'])}, {app.tz.key})"
-    print(f"    due {app.day(s.get('deadline'))}{win}  expires {app.day(s['expires_at'])}")
+        win = f" (best: {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})"
+    print(f"    due {calendar_day(s.get('deadline'))}{win}  expires {calendar_day(s['expires_at'])}")
     for r in s["reasons"][: None if full else 2]:
         print(f"    - {r}")
     if full:
