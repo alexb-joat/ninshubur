@@ -949,7 +949,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         return []
     doubt = titled and words(labels[called[0]]) == ("name",)
     # A caption may say "in thousands" in words no list has, so below one no currency is taken from the head.
-    headed = any(without_currency(labels[i])[1] for f, i in at.items() if f in named.prices) and not any(c.tag == "caption" and text_of(c, budget) for a in rows[0].ancestors() for c in a.children)
+    headed = any(without_currency(labels[i])[1] for f, i in at.items() if f in named.prices) and not any(
+        c.tag == "caption" and text_of(c, budget) for a in rows[0].ancestors() for c in a.children)
     out = []
     for row in rows[1:]:
         cells = _cells(row)
