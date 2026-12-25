@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wrong values in config.yaml and profiles.yaml are refused at load; linked settings files stay links."""
+import sys
+
 import pytest
 
 from ninshubur import settings
@@ -36,6 +38,7 @@ def test_a_weight_that_is_no_number_and_a_missing_named_file_are_refused(home, m
         load_profiles(home)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="making a link needs a right most accounts lack")
 def test_settings_written_through_a_link_keep_the_link(home):
     real = home / "kept.yaml"
     real.write_text("{}\n", encoding="utf-8")
