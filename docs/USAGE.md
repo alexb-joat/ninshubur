@@ -814,8 +814,8 @@ of your home is visible, and that counts as fenced. One more entry anywhere on t
 until its first clean page, then 5) → admitted (20 a day) after 20 clean pages, or after 7 days with at least 3.
 Admitted is still the lowest trust: only you promote a site to a real source. An admitted site goes back to trial when
 its address moves network (another IPv4 /16 or IPv6 /32), its front page drifts more than 24 of 64 simhash bits from
-the one it was admitted with, or it hasn't had a clean page in 30 days. (The drift rule waits for a piece not built
-yet: the explorer reads no URL twice, so an admitted site's front page isn't read again.) High taint, a soft-404, an
+the one it was admitted with, or it hasn't had a clean page in 30 days. (The drift rule applies only to a front
+page that an order reads again, see *Look again* in 6k.) A second read of a page never counts toward admitting its site. High taint, a soft-404, an
 integrity failure (certificate error, decompression bomb, oversized body, invalid UTF-8) or a parser failure (timeout,
 memory, crash, bad output) stops it. A link that turns out to be a PDF, an image or a feed stops nothing: its body is
 never read, and it counts as a page that yielded nothing. (A certificate that fails while `robots.txt` is being read
@@ -1355,6 +1355,15 @@ counted too, because their records are stored. Two records are the same when the
 required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
 hold whatever the count says.
+
+**Look again.** `much.look_again` (`12h`, `7d`; `7d` when the order says nothing) is how long after a read a page that gave the
+order records is read again. It takes the room new pages leave in a run, as a page of the order's pages a day and of the site's,
+with robots.txt asked and every other limit as for any page. When the site says the page is unchanged (304), only the date of
+the read moves. A record that reads differently is changed in its row, with the change on record. A record the page no longer
+shows stays in the table, and a read that fails or gives no record changes nothing; after three such reads in a row the page is
+not read again. A price or another value that changes keeps its row, told apart by the record's name, links, days and required
+texts. Where that does not single out one row (two things of one name on a page, or another page's copy was stored last), a
+changed required value adds a row and the old one stays.
 
 ## 6l. Orders: rows you don't want
 

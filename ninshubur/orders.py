@@ -774,16 +774,48 @@ def record_lines(home: Path, order_id: str) -> list[dict]:
     return out
 
 
-def different(lines: list[dict]) -> int:
+def thing(order: Order, fields: dict) -> str | None:
+    """What a record is about, apart from what may change in it: its name (the first text field), its links and days, and its
+    required texts. A price, a number, a yes or no, a choice and an optional text are not part of it. None for a record with no
+    name and no link, which cannot be told from another."""
+    name = next((n for n, s in order.fields.items() if s["type"] == "str"), None)
+    part = [n for n, s in order.fields.items() if s["type"] in ("url", "host", "date", "datetime")
+            or n == name or s["type"] in ("str", "list_str") and n in order.required]
+    if not any(fields.get(n) for n in part if n == name or order.fields[n]["type"] == "url"):
+        return None
+    return json.dumps([[n, fields.get(n)] for n in part], ensure_ascii=False, default=str)
+
+
+def different(lines: list[dict], order: Order | None = None) -> int:
     """How many different records the hand-off lines hold. A line's ``id`` is its record's (``handoff.order_record_id``: the order, the
     site and the values of the required fields), and main keeps one row an id, so a record on two pages of a site, or read again, is one.
-    A line without an id (none is written) counts by itself."""
-    return len({r["id"] if isinstance(r.get("id"), str) else n for n, r in enumerate(lines)})
+    A line without an id (none is written) counts by itself. With the order, a second read's line that replaced an earlier record
+    of its page (``again``, ``thing``) counts with it."""
+    now_is: dict = {}   # a replaced record's id -> the id that took its place
+    last: dict = {}     # (page, thing) -> the id of the latest line
+    ids = []
+    for n, r in enumerate(lines):
+        i = r["id"] if isinstance(r.get("id"), str) else n
+        ids.append(i)
+        if order is not None and isinstance(r.get("fields"), dict) and (what := thing(order, r["fields"])) is not None:
+            key = (str(r.get("page")), what)
+            if r.get("again") and key in last and last[key] != i:
+                now_is[last[key]] = i
+                now_is.pop(i, None)   # a value that went and came back
+            last[key] = i
+    for n, i in enumerate(ids):
+        seen = {i}
+        while i in now_is and now_is[i] not in seen:
+            i = now_is[i]
+            seen.add(i)
+        ids[n] = i
+    return len(set(ids))
 
 
 def records_since(home: Path, order: Order, since: float) -> int:
     """The different records handed off for the order since ``since``: what its stop rule counts and the page shows beside it."""
-    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since])
+    return different([r for r in record_lines(home, order.id) if isinstance(r.get("found_at"), (int, float)) and r["found_at"] >= since],
+                     order)
 
 
 def _ts(text: Any) -> float | None:

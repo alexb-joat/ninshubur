@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ... import money
+from ... import orders as order_files
 from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
@@ -126,8 +127,9 @@ def day_start(now: float) -> float:
 
 def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
     """Pages the order may still read today: its ``pages_per_day`` less the URLs the explorer asked for since 00:00 UTC (any outcome
-    counts, a request that failed was a request)."""
-    used = conn.execute("SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?", (order.id, day_start(now))).fetchone()[0]
+    counts, a request that failed was a request; a page read twice that day counts twice)."""
+    used = conn.execute("SELECT COUNT(*) + COALESCE(SUM(earlier_today), 0) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?",
+                        (order.id, day_start(now))).fetchone()[0]
     return max(0, order.much["pages_per_day"] - used)
 
 
@@ -397,7 +399,7 @@ class Running:
     def on_records(self, writer):
         """The cycle's ``on_records``: records of an order go to ``writer.order_record`` (checked there against the order, and
         against the line cap), every other record to ``writer.write`` as before. Answers False when one of those others was
-        not written (a full disk, a file at its cap)."""
+        not written (a full disk, a file at its cap), or when not one record of an order's page was."""
         def hand_off(recs: list[dict]) -> bool:
             plain = [r for r in recs if "order" not in r]
             before = writer.written
@@ -408,9 +410,10 @@ class Running:
             for r in recs:
                 if "order" in r:
                     pages.setdefault((r["order"], r["page"]), []).append(r)
+            of_orders = writer.written
             for (oid, page), rows in pages.items():
                 self._hand_off_page(writer, oid, page, rows)
-            return all_written
+            return all_written and (not pages or writer.written > of_orders)
         return hand_off
 
     def _hand_off_page(self, writer, oid: str, page: str, rows: list[dict]) -> None:
@@ -435,9 +438,13 @@ class Running:
             good.append(fields)
         first = rows[0]   # site, stage and taint are the page's, the same on each of its records
         told = one_page_records(o, good, first["site"])
-        for fields, start in zip(told, starts_apart(o, told, first["site"]), strict=True):
+        things = [order_files.thing(o, f) for f in told]
+        alone = Counter(things)
+        for fields, start, what in zip(told, starts_apart(o, told, first["site"]), things, strict=True):
             before = dict(writer.reasons)
-            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"], start=start):
+            replaces = bool(first.get("again")) and what is not None and alone[what] == 1
+            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"], start=start,
+                                   again=replaces):
                 continue
             if gone := _missing(o, fields):
                 refused[f"no usable {' or '.join(gone)}, which the order requires"] += 1

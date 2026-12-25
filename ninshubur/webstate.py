@@ -509,10 +509,12 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
     finally:
         if conn is not None:
             conn.close()
-    per_page: dict[str, int] = {}
+    lines: dict[str, list[dict]] = {}
     for r in orders.record_lines(home, order_id):
         if isinstance(r.get("page"), str):
-            per_page[r["page"]] = per_page.get(r["page"], 0) + 1
+            lines.setdefault(r["page"], []).append(r)
+    order = next((o for o in orders.load_all(home)[0] if o.id == order_id), None)
+    per_page = {page: orders.different(got, order) for page, got in lines.items()}   # a page read again counts its records once
     whys = _page_whys(home, order_id)
     out = []
     for url, host, status, added, fetched, outcome in rows_:
@@ -600,7 +602,9 @@ def orders_list(home: Path, now: float) -> dict:
     conn = _explorer_ro(home)
     pages = bytes_ = None
     try:
-        got = _rows_of(conn, "SELECT COUNT(*) FROM explorer_frontier WHERE fetched_at>=?", (now - now % 86400,))
+        count = "SELECT COUNT(*){} FROM explorer_frontier WHERE fetched_at>=?"
+        got = (_rows_of(conn, count.format(" + COALESCE(SUM(earlier_today), 0)"), (now - now % 86400,))   # a page read twice counts twice
+               or _rows_of(conn, count.format(""), (now - now % 86400,)))   # a database from before the column
         pages = int(got[0][0]) if got else None
         if conn is not None:
             from .db import ledger_sum
