@@ -83,8 +83,10 @@ def _term_re(term: str, joined: str = _NO_SPACES) -> re.Pattern:
 
 
 def holds_term(text: str, term: str) -> bool:
-    """Whether ``text`` holds ``term`` as whole words, in upper or lower case."""
-    return _term_re(term).search(_fold(text)) is not None
+    """Whether ``text`` holds ``term`` as whole words, in upper or lower case. Most pairs share nothing, and a pattern for each
+    name on a page is slow to build, so the plain search comes first."""
+    low = _fold(text)
+    return _fold(term) in low and _term_re(term).search(low) is not None
 
 
 def _short(word: str, alone: bool) -> bool:

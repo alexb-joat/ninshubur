@@ -1251,6 +1251,15 @@ def test_a_target_company_is_not_found_inside_another_word():
     assert p.company_by_name("株式会社サンプル") and p.company_by_name("Acme") and p.company_by_name("") is None
 
 
+def test_names_that_share_nothing_build_no_pattern():
+    """5,000 names on pages and 20 targets took 20 seconds: a pattern was built for each name, over and over."""
+    from ninshubur.analyze.relevance import _term_re
+    p = Profile(name="p", target_companies=[{"name": f"Target {i}"} for i in range(20)])
+    before = _term_re.cache_info().misses
+    assert not any(p.company_by_name(f"Company {i}") for i in range(200))
+    assert _term_re.cache_info().misses == before
+
+
 def test_a_conference_is_not_held_on_the_morning_of_its_last_day(home):
     env, sug = build_env(home)
     p = list(sug.profiles.values())[0]
