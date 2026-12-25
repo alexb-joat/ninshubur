@@ -105,14 +105,15 @@ def _same_link(value):
         return value
 
 
-def order_record_id(order: order_files.Order, fields: dict, site: str) -> str:
+def order_record_id(order: order_files.Order, fields: dict, site: str, start: str = "") -> str:
     """The same record read again gets the same id: the order, the site and the values of its required fields (all of its
     fields when none is required), so a changed price updates the record main holds instead of adding another. A link counts by its
     canonical form (``traps.canonical``: no tracking parameters, the query sorted), so a list that links to a page with
-    ``?utm_source=list`` names the same record as the page itself."""
+    ``?utm_source=list`` names the same record as the page itself. ``start`` is for a record its page tells apart from another by the
+    day it starts (``reach.orders.starts_apart``), and is part of the id then; every other record has none, so its day may move."""
     names = order.required or sorted(fields)
     key = json.dumps([order.id, site, [[n, _same_link(fields.get(n)) if order.fields.get(n, {}).get("type") == "url" else fields.get(n)]
-                                       for n in names]], sort_keys=True, ensure_ascii=False, default=str)
+                                       for n in names], *([start] if start else [])], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
@@ -139,11 +140,12 @@ class Writer:
                        "found_at": round(self.now(), 3)} for r in records])
 
     def order_record(self, order: order_files.Order, fields: dict, *, site: str, page: str, stage: str,
-                     taint: tuple[str, ...] | list[str] = ()) -> bool:
+                     taint: tuple[str, ...] | list[str] = (), start: str = "") -> bool:
         """Hand off one record of ``order`` (line version 2). The line is checked here with the reader's own check, for this
         order only while it is running, so the explorer never writes a line main would refuse: a refused record is counted
-        in ``refused`` and ``reasons`` (the reader's reason codes) and not written. Returns whether the line was written."""
-        line = {"v": ORDER_VERSION, "id": order_record_id(order, fields, site), "order": order.id, "fields": fields, "site": site,
+        in ``refused`` and ``reasons`` (the reader's reason codes) and not written. ``start``: see ``order_record_id``. Returns whether
+        the line was written."""
+        line = {"v": ORDER_VERSION, "id": order_record_id(order, fields, site, start), "order": order.id, "fields": fields, "site": site,
                 "page": page, "stage": stage, "taint": list(taint), "found_at": round(self.now(), 3)}
         try:
             raw = json.dumps(line, ensure_ascii=False).encode()

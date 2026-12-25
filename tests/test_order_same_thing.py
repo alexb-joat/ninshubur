@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""When two records of a site are one thing and when they are two: a performance on another day is another thing, though its name and its
+link are the same; one thing named by several lists, with its link or its name spelled in another way, is one row of the order's table.
+Records are invented and go through the explorer's real hand-off and main's inbox."""
+from __future__ import annotations
+
+import pytest
+
+from ninshubur import orders
+from ninshubur.config import load_config
+from ninshubur.db import connect
+from ninshubur.explorer.handoff import Writer, read_inbox
+from ninshubur.explorer.reach.orders import Running
+from ninshubur.logs import JsonlLog
+from ninshubur.orders import records_since
+from ninshubur.results import order_table
+from tests.conftest import NOW, write_config
+
+HALL = "hall.example"
+SITE = f"https://{HALL}"
+ALL, MUSIC, OAK = f"{SITE}/whats-on", f"{SITE}/music", f"{SITE}/e/oak-trio"
+GIGS = """
+id: gigs
+title: Gigs
+question: Which gigs are coming up, when and where?
+state: running
+fields:
+  name: {type: str, required: true}
+  url: {type: url, required: true}
+  starts: {type: date}
+  closes: {type: date}
+  place: {type: str}
+where: {sites: [hall.example]}
+how:
+  structured:
+    types: [Event]
+    map: {name: name, url: url, starts: startDate, closes: endDate, place: location.name}
+  recipes: off
+  person_fields: off
+much: {pages_per_day: 10, budget_share: 0.1}
+"""
+
+
+class Site:
+    """``read(page, record, ...)`` hands off one page's records as the explorer does and has main read them."""
+
+    def __init__(self, home, policy, text=GIGS):
+        write_config(home)
+        self.home, self.policy, self.order, self.at, self.conn = home, policy, orders.parse(text), NOW, connect(home)
+        path = home / "orders" / "gigs.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(orders.render(self.order))
+
+    def read(self, page, *records, site=HALL):
+        self.at += 60
+        w = Writer(self.home, JsonlLog(self.home / "x.jsonl"), now=lambda: self.at)
+        Running({"gigs": self.order}).on_records(w)([{"order": "gigs", "fields": r, "site": site, "page": page, "stage": "trial", "taint": []}
+                                                     for r in records])
+        assert not w.refused, w.reasons
+        read_inbox(self.conn, self.policy, load_config(self.home, policy=self.policy), self.home, now=lambda: self.at)
+
+    def rows(self, *names):
+        """The table's rows, each as the values of ``names``, sorted."""
+        return sorted((tuple(r["fields"][n] for n in names) for r in order_table(self.conn, self.order, self.at)["rows"]), key=repr)
+
+
+@pytest.fixture
+def hall(home, policy):
+    s = Site(home, policy)
+    yield s
+    s.conn.close()
+
+
+def gig(name="Oak Trio", url=OAK, **more):
+    return {"name": name, "url": url, **more}
+
+
+# -- two things that must not become one --------------------------------------------------------------------------------------
+def test_a_things_days_on_one_page_are_a_row_each(hall):
+    hall.read(ALL, *(gig("Yoga", starts=d) for d in ("2027-06-10", "2027-06-17", "2027-06-24")))
+    assert hall.rows("name", "starts") == [("Yoga", "2027-06-10"), ("Yoga", "2027-06-17"), ("Yoga", "2027-06-24")]
+    assert records_since(hall.home, hall.order, 0) == 3   # the stop rule counts them as the table does
+
+
+def test_the_days_read_again_or_on_the_things_own_page_stay_one_row_each(hall):
+    days = ("2027-06-10", "2027-06-17")
+    hall.read(ALL, *(gig(starts=d) for d in days))
+    hall.read(OAK, *(gig(starts=d, place="Main hall") for d in days))
+    hall.read(ALL, *(gig(starts=d) for d in days))
+    assert hall.rows("starts", "place") == [(d, "Main hall") for d in days]
+
+
+def test_two_times_of_one_day_are_two(home, policy):
+    s = Site(home, policy, GIGS.replace("starts: {type: date}", "starts: {type: datetime}"))
+    s.read(ALL, gig(starts="2027-06-10T14:00:00+02:00"), gig(starts="2027-06-10T19:30:00+02:00"))
+    assert len(s.rows("starts")) == 2
+    s.conn.close()
+
+
+@pytest.mark.parametrize("second", ["2027-06-10T17:30:00Z", "2027-06-10T19:30+02:00", "2027-06-10"])
+def test_one_moment_written_in_two_ways_is_one(home, policy, second):
+    s = Site(home, policy, GIGS.replace("starts: {type: date}", "starts: {type: datetime}"))
+    s.read(ALL, gig(starts="2027-06-10T19:30:00+02:00"), gig(starts=second))
+    assert len(s.rows("starts")) == 1
+    s.conn.close()
+
+
+def test_another_closing_day_alone_makes_no_second_thing(hall):
+    hall.read(ALL, gig(starts="2027-06-10", closes="2027-06-10"), gig(starts="2027-06-10", closes="2027-06-11"))
+    assert len(hall.rows("name")) == 1
+
+
+def test_a_record_told_once_keeps_its_id_when_its_day_moves(hall):
+    hall.read(OAK, gig(starts="2027-06-10"))
+    hall.read(OAK, gig(starts="2027-06-12"))
+    assert hall.rows("starts") == [("2027-06-12",)]
+
+
+@pytest.mark.parametrize("first, second", [
+    (gig("Oak Trio", OAK), gig("Oak Duo", f"{OAK}/")),                          # one address, another name
+    (gig("Lesson", f"{SITE}/c?id=1"), gig("LESSON", f"{SITE}/c?id=2")),         # the query is part of an address
+    (gig("Tour", f"{SITE}/"), gig("TOUR", f"https://www.{HALL}/")),             # a front page is no thing's own
+    (gig("Room", f"{SITE}/rooms#1"), gig("ROOM", f"{SITE}/rooms#2")),
+    (gig("Fair", f"{SITE}/fair/2026"), gig("FAIR", f"{SITE}/fair/2027")),
+    (gig("Index", f"{SITE}/e/index"), gig("INDEX", f"{SITE}/e/")),              # only a file name a server gives by itself
+])
+def test_another_address_or_name_is_another_thing(hall, first, second):
+    hall.read(ALL, first)
+    hall.read(MUSIC, second)
+    assert len(hall.rows("name")) == 2
+
+
+def test_two_that_one_list_shows_stay_two(hall):
+    hall.read(ALL, gig("Oak"), gig("OAK"))
+    hall.read(MUSIC, gig("oak"))
+    assert len(hall.rows("name")) == 3
+
+
+def test_another_sites_row_joins_nothing(hall):
+    hall.read(ALL, gig("Oak Trio"))
+    hall.read("https://tickets.example/x", gig("OAK TRIO"), site="tickets.example")
+    assert len(hall.rows("name")) == 2
