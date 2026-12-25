@@ -497,6 +497,7 @@ _MONTH_D_Y = re.compile(r"^(?P<m>[A-Za-z]{3,9})\.?\s+(?P<d>\d{1,2}),?\s+(?P<y>\d
 _MONTHS = {m.lower(): i for i, m in enumerate(
     ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
      "November", "December"], 1)}
+_WEEK_ONLY = re.compile(r"\d{4}-?W\d\d(?!-?\d)", re.ASCII)
 
 
 def _iso_or_mail(s: str) -> datetime | None:
@@ -533,6 +534,8 @@ def parse_when(value: Any) -> float | None:
     s = value.strip()
     if not s or len(s) > 64:
         return None
+    if _WEEK_ONLY.match(s):  # Python reads an ISO week as its Monday; a week is no day
+        return None
     d = _iso_or_mail(s)
     if d is not None:
         try:
@@ -541,8 +544,7 @@ def parse_when(value: Any) -> float | None:
             pass
     m = _MONTH_D_Y.match(s)
     if m:
-        name = m.group("m").lower()
-        month = _MONTHS.get(name) or _MONTHS.get(next((k for k in _MONTHS if k.startswith(name[:3])), ""), None)
+        month = _MONTH_WORDS.get(m.group("m").lower())  # the word or its usual short form: "Market 12, 2026" names no day
         if month:
             try:
                 return datetime(int(m.group("y")), month, int(m.group("d")), tzinfo=UTC).timestamp()
