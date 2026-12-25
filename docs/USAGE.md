@@ -1097,8 +1097,8 @@ as it is two places; under `From` the page says that it is one.
   If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
   Short words for a unit are read as the unit: `9 wks`, `6 mths`, `3 hrs`, `45 mins`, `3 tim`. The unit has to be in the field's name (`duration_weeks`)
   or in a label that asks nothing else (`Weeks`, `Length in weeks`), so `9 wks` for `duration` alone stays empty. Such a label is only asked when the
-  cell can't be read without it, and two that name different units (`Nights`, `Days`) are not asked. `5 k` and `10 k` are kilometres in a field for a
-  distance or a length; every other `k`, such as `45 k`, may be thousands and stays empty.
+  cell can't be read without it, and two that name different units (`Nights`, `Days`) are not asked. `5 k` and `10 k` are kilometres
+  only where the field's name or its label says a distance (`distance`, or `length` with the label `Distance`); every other `k`, such as `45 k`, may be thousands and stays empty.
   General words for people and places count too where the name or a label asks for nothing else: `12 people` for `participants`, `12 places` for
   `max_participants`, `12 riders` or `12 people` for `group_size`, `40 seats` for `capacity`. `12 people` stays empty for `cabins`, `guest_rooms` and
   `female_riders`. A label such as `Capacity` does not make a field that counts things (`tables`, `rooms`) one of people; this is known only for
@@ -1112,8 +1112,8 @@ as it is two places; under `From` the page says that it is one.
   length. Both count only while every other word of the field's name and labels is a plain one (`has`, `manufacturer's`, `parts`): with any
   other word (`lifetime_warranty`, `out_of_warranty`, `bike_warranty`) the field stays empty.
 - `✓` and `✔` alone in a cell are a yes, and `✗` and `✘` a no; a yes or a no that says the same may follow (`✓ Yes`). The sign is left out when the
-  code around it says something else: a name for screen readers, a title or a picture's text that is not the same plain yes or no, a class such as
-  `off`, or a button or a link. A tick made grey by a style sheet, and a legend that turns the signs round, are not seen. `×`, `•`, a dash and a
+  code around it says something else: a name for screen readers, a title or a picture's text that does not say the same (`Included` does, `On request`
+  does not), a class named `off`, `disabled` or `unchecked`, or a button or a link. A tick made grey by a style sheet, and a legend that turns the signs round, are not seen. `×`, `•`, a dash and a
   single letter (`Y`, `N`, `x`) are not read, as they may mean something else. If a site uses letters, name them: `parking: {type: bool, means_yes: ["Y"], means_no: ["N"]}`.
 - `Yes, £1 a charge` is a yes: a yes, one price and one thing it is for. It stays empty where the name or a label asks for something free,
   included, in the price or without extra cost.
@@ -1259,8 +1259,9 @@ stay together from the page to the file:
   sign, and a number with no currency beside it or in its label or column head.
 - A plain number takes the currency of its column head or label: `45` under `Price (£)`, `Fee in EUR` or `Price £` is 45 with that currency. The head
   has to end with one currency and otherwise hold only plain price words; `Price (£/€)`, `Price (£000)`, `Umsatz in Mrd. €`, `Price in pence (£)` and a
-  currency in another column or elsewhere on the page give none. A table with a caption gives none, nor does a row below a second head or a row that
-  may be one, nor a price with a raised note. A cell with a word (`from 45`, `45 per night`) stays empty. A sentence before the table, such as "Prices
+  currency in another column or elsewhere on the page give none. None is given either in a table whose caption, or the `figcaption` around it, names a scale
+  (`In thousands`), a part of a currency or a currency, or is longer than 500 characters; below a second head or a line across the table that names
+  one; and to a price with a raised note. These words are known in twelve languages; one that is not in the list is not noticed. A cell with a word (`from 45`, `45 per night`) stays empty. A sentence before the table, such as "Prices
   in thousands", is not seen.
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.

@@ -208,6 +208,7 @@ def test_a_tick_in_a_table_is_a_yes():
 @pytest.mark.parametrize("cell", [
     '<span aria-label="No">✓</span>', '<span class="tick off">✓</span>', '<span class="no" title="Not included">✓</span>', '<i class="disabled">✔</i>',
     '<i class="is-inactive">✓</i>', '<i class="text-muted">✓</i>', '<i title="On request">✓</i>', '<i aria-label="Yes">✗</i>', '<button>✗</button>',
+    '<i class="unchecked">✓</i>', '<i class="tick-off">✓</i>', '<i class="tick tick--off">✓</i>', '<i title="Not available">✓</i>', '<i title="Included">✗</i>',
     '<a href="#">✗</a>', '<i style="opacity:.2">✓</i>', '✓<img src="/a.png" alt="No">'])
 def test_a_sign_whose_element_says_something_else_gives_no_answer(cell):
     assert rows("Parking", [cell], field="parking", kind="bool") == [None]
@@ -215,7 +216,11 @@ def test_a_sign_whose_element_says_something_else_gives_no_answer(cell):
 
 @pytest.mark.parametrize("cell, said", [
     ('<span aria-label="Yes">✓</span>', True), ('<span title="No">✗</span>', False), ('<span class="tick icon">✓</span>', True),
-    ('<b class="col-2 center">✗</b>', False)])
+    ('<b class="col-2 center">✗</b>', False), ('<i title="Included">✓</i>', True), ('<i aria-label="Available">✓</i>', True),
+    ('<i aria-label="checkmark">✓</i>', True),
+    ('<i title="Not included">✗</i>', False), ('<i title="Not available">✗</i>', False), ('<i class="not-available">✗</i>', False), ('<i class="no-wrap">✓</i>',
+    True),
+    ('<i class="no-border flex-none">✓</i>', True)])
 def test_a_sign_whose_element_says_the_same_or_nothing_is_read(cell, said):
     assert rows("Parking", [cell], field="parking", kind="bool") == [said]
 
@@ -239,7 +244,8 @@ def test_a_doubtful_sign_in_the_cell_itself_or_behind_a_label_is_not_read():
 
 
 @pytest.mark.parametrize("head", [
-    "Umsatz in Mrd. €", "Turnover M €", "Turnover (bn) £", "Salary K £", "Price in pence (£)", "Price in lakh (₹)", "Budget (M) €", "Price T €", "Umsatz Mrd €",
+    "Salary (K) £", "Amount in thousands (£)", "Price p £", "Budget excl. VAT T €", "Price from (£)", "Umsatz in Mrd. €", "Turnover M €", "Turnover (bn) £",
+    "Salary K £", "Price in pence (£)", "Price in lakh (₹)", "Budget (M) €", "Price T €", "Umsatz Mrd €",
     "Omzet mld €", "Milliards €", "Miljoner kr", "Mkr kr", "Tkr kr", "Price in crore (₹)", "Price mn £", "Price MM $", "Price in cents (EUR)",
     "Price centimes €", "Price øre kr", "Hundreds (£)", "Выручка млрд ₽", "Price '000 £", "Price × 1000 (£)", "Prezzo in migliaia €", "Cena w tys. zł",
     "Cena u hiljadama (RSD)", "Precio en miles €", "Price per 100 (£)", "Price dz €"])
@@ -249,15 +255,22 @@ def test_a_head_with_any_other_word_gives_no_currency_also_when_the_order_names_
 
 @pytest.mark.parametrize("head", [
     "Price per night (£)", "Hire fee (£)", "Adult ticket (£)", "Eintritt (£)", "Tarif (£)", "Precio (£)", "Prezzo (£)", "Prijs (£)", "Hyra (£)", "Cijena (£)",
-    "Стоимость (£)", "Cena (£)"])
+    "Стоимость (£)", "Cena (£)", "Salary (£)", "Amount (£)", "Budget (£)", "Grant (£)", "Turnover (£)", "Value (£)", "Prize (£)", "Wage (£)", "Gehalt (£)",
+    "Betrag (£)",
+    "Montant (£)", "Importe (£)", "Importo (£)", "Bedrag (£)", "Belopp (£)", "Beløb (£)", "Kwota (£)", "Iznos (£)", "Износ (£)", "Сумма (£)", "Зарплата (£)",
+    "Price excl. VAT (£)",
+    "Price inc. VAT (£)", "Preis zzgl. MwSt. (£)", "Prix TTC (£)", "Prix HT (£)", "Precio sin IVA (£)", "Prezzo IVA inclusa (£)", "Prijs excl. btw (£)",
+    "Pris inkl. moms (£)",
+    "Cena bez VAT (£)", "Cena sa PDV (£)", "Цена без НДС (£)", "Price pp (£)", "Weekly rent (£)", "Low season (£)"])
 def test_a_head_of_plain_price_words_gives_it(head):
     assert rows(head, ["45"], label=head) == money("45")
 
 
-def table(*lines, caption=""):
+def table(*lines, caption="", before="", after="", third="Pier"):
     body = "".join(f"<tr>{line}</tr>" for line in lines)
     o = _order("price", "money", ("Price",))
-    page = f"<html lang=en><body><h1>Boats</h1><table>{caption}<tr><th>Name</th><th>Price (£)</th><th>Pier</th></tr>{body}</table></body></html>"
+    grid = f"<table>{caption}<tr><th>Name</th><th>Price (£)</th><th>{third}</th></tr>{body}</table>"
+    page = f"<html lang=en><body><h1>Boats</h1>{before}{grid}{after}</body></html>"
     how = extract.sent_how({**o.how, "structured": {**o.how["structured"], "map": {"name": "name"}}}, o.fields)
     found = extract.extract(page.encode(), "https://boats.example/list", "text/html", how)["mapped"]
     return {r["name"]: (read_fields(o, r)[0].get("price") or {}).get("amount") for r in found}
@@ -268,16 +281,62 @@ ONE, TWO = "<td>Tern</td><td>45</td><td>East</td>", "<td>Petrel</td><td>70</td><
 
 @pytest.mark.parametrize("between", [
     "<th>Name</th><th>Price (€)</th><th>Pier</th>", "<td><b>Name</b></td><td><b>Price (€)</b></td><td><b>Pier</b></td>",
-    "<th colspan=3>Ireland, prices in €</th>", "<td colspan=3>Ireland</td>", "<td></td><td>'000</td><td></td>", "<td>Ireland (€)</td><td></td><td></td>",
-    "<td>Ireland, EUR</td><td></td><td></td>", "<td>Name</td><td>Price</td><td>Pier</td>"])
+    "<th colspan=3>Ireland, prices in €</th>", "<td></td><td>'000</td><td></td>", "<td>Ireland (€)</td><td></td><td></td>",
+    "<td>Ireland, EUR</td><td></td><td></td>", "<td>Name</td><td>Price</td><td>Pier</td>",
+    "<th>Boat</th><th>Cost</th><th>Where</th>", "<td>In thousands</td><td></td><td></td>", "<td colspan=3>In thousands</td>",
+    "<td>Boat</td><td>in thousands</td><td>Where</td>",
+    "<td>USA</td><td>dollars</td><td></td>", "<td colspan=3>USA, US dollars</td>", "<td>Boat</td><td>K</td><td>Where</td>",
+    "<td>Boat</td><td>x 1000</td><td>Where</td>",
+    "<td>Boat</td><td>in 1,000s</td><td>Where</td>", "<td>Boat</td><td>pence</td><td>Where</td>", "<td colspan=3>Preise in Tsd.</td>",
+    "<td colspan=3>Цены в тысячах</td>", "<td colspan=3>w tys. zł</td>", f"<td colspan=3>{'Boats of the north shore. ' * 30}In thousands.</td>"])
 def test_below_a_second_head_the_first_ones_currency_is_not_used(between):
     got = table(ONE, between, TWO)
     assert got["Tern"] == "45" and got["Petrel"] is None
 
 
-@pytest.mark.parametrize("caption", ["Prices in thousands of pounds", "In thousands", "Prices in €", "All amounts in EUR", "Figures in '000", "Boats for hire"])
+@pytest.mark.parametrize("caption", ["Prices in thousands of pounds", "In thousands", "Prices in €", "All amounts in EUR", "Figures in '000", "in Mio. Euro",
+    "Belopp i tkr", "Цены в тысячах рублей",
+    "Prices in pence", "Prices in US dollars", "Prix en francs", "Prix en milliers", "Precios en miles", "Prezzi in migliaia", "Prijzen in duizenden",
+    "Priser i tusen",
+    "Priser i tusind", "Ceny w tysiącach", "Cene u hiljadama", "Цене у хиљадама", "Umsatz in Milliarden", "Kwoty w mln", "Budget, MSEK", "Budget in TEUR",
+    "Prices (x1000)",
+    "Priser i øre", "Preise in Rappen", "Ceny w groszach", "Цены в копейках", "Prices in Swiss francs", "Preise in Kronen", "Prices in TRY", "Prices in lakh",
+    "In K", "In cents", "Prix en centimes", "Preise in Franken", "Precios en céntimos", "Цены в центах", "Priser i öre", "Priser i danske kroner",
+    "Priser i svenska kronor", "Ceny we frankach", "Prezzi in franchi", "Цене у динарима", "Cene u evrima",
+    "Turnover in thousands. " + "The boats lie at the north pier. " * 30, "The boats lie at the north pier. " * 30])
 def test_a_caption_leaves_the_currency_out(caption):
     assert table(ONE, TWO, caption=f"<caption>{caption}</caption>") == {"Tern": None, "Petrel": None}
+
+
+@pytest.mark.parametrize("caption", [
+    "Boats for hire", "Price list 2027", "Table 3: hire prices", "Unsere Boote", "Precios para niños", "Tarifs pour la saison", "European boats",
+    "Цены на лодки", "Central pier", "Boats in France",
+    "Bateaux français", "Frankfurt", "Øresund", "Örebro", "Kopenhagen", "Центр города", "Копенгаген"])
+def test_a_caption_that_says_nothing_about_the_amounts_stops_nothing(caption):
+    assert table(ONE, TWO, caption=f"<caption>{caption}</caption>") == {"Tern": "45", "Petrel": "70"}
+
+
+@pytest.mark.parametrize("said, both", [("In thousands", None), ("Prices in dollars", None), ("Boats for hire", 1)])
+def test_a_figcaption_and_the_caption_of_an_outer_table_are_read_like_a_caption(said, both):
+    want = {"Tern": both and "45", "Petrel": both and "70"}
+    assert table(ONE, TWO, before="<figure>", after=f"<figcaption>{said}</figcaption></figure>") == want
+    assert table(ONE, TWO, before=f"<figure><figcaption><p>{said}</p></figcaption><div>", after="</div></figure>") == want
+    assert table(ONE, TWO, before=f"<table><caption>{said}</caption><tr><td>", after="</td></tr></table>") == want
+
+
+@pytest.mark.parametrize("between", [
+    "<td colspan=3>Sailing boats</td>", "<th colspan=3>Ireland</th>", "<td></td><td></td><td></td>", "<td colspan=3></td>",
+    "<td>Gull</td><td>on request</td><td>Pier</td>",
+    "<td>Gull</td><td>60</td><td>Pier</td>", "<td>Gull</td><td>on request</td><td>£3</td>", "<td>Gull</td><td>1,000</td><td>M</td>",
+    "<td>Gull</td><td>£1,000</td><td>K</td>"])
+def test_a_section_row_that_says_nothing_about_the_amounts_stops_nothing(between):
+    got = table(ONE, between, TWO)
+    assert got["Tern"] == "45" and got["Petrel"] == "70"
+
+
+@pytest.mark.parametrize("cell", ["→", "", "<a href='/t'>→</a>", "more"])
+def test_an_empty_head_over_a_column_stops_nothing(cell):
+    assert table(ONE.replace("East", cell), TWO.replace("West", cell), third="") == {"Tern": "45", "Petrel": "70"}
 
 
 def test_a_name_in_a_head_cell_changes_nothing():

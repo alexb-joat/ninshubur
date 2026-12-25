@@ -81,6 +81,18 @@ _HEAD_SAYS = frozenset("""
     barn
     cena ceny koszt opłata czynsz bilet kaucja za noc dzień dobę tydzień miesiąc godzinę osobę
     cijena cijene cene trošak naknada kirija najam ulaznica depozit po noć noćenje dan nedelju mesec sat osobi osoba
+    salary salaries wage wages pay amount amounts budget grant turnover revenue value prize award funding sum subtotal net gross incl excl inc ex including
+    excluding included excluded plus with without vat tax taxes weekly daily monthly yearly annual annually hourly weekend low high peak season only pp
+    gehalt lohn betrag summe umsatz wert honorar brutto netto monatlich jährlich wöchentlich täglich stündlich preisgeld förderung mwst ust zzgl inkl exkl
+    inklusive exklusive mit ohne steuer
+    salaire montant somme valeur subvention honoraires mensuel annuel brut ttc ht tva hors taxe taxes toutes comprise comprises avec sans
+    salario sueldo importe monto presupuesto valor premio subvención bruto neto mensual anual iva incluido excluido con sin impuestos
+    stipendio importo somma valore fatturato contributo lordo mensile annuo inclusa esclusa inclusi esclusi senza tasse
+    salaris loon bedrag begroting omzet waarde subsidie btw inclusief exclusief met zonder maandelijks
+    lön belopp summa omsättning värde bidrag moms med utan lønn beløp omsetning verdi tilskudd mva uten løn beløb omsætning værdi tilskud uden
+    wynagrodzenie pensja kwota suma budżet obrót wartość dotacja miesięcznie bez z vat podatek
+    plata iznos budžet promet vrednost vrijednost pdv sa износ буџет промет вредност плата пдв са без
+    зарплата оклад сумма бюджет оборот выручка приз премия грант ндс с
     цена цены стоимость плата аренда билет залог за в ночь день сутки неделю месяц час человека цене цијена накнада кирија карта по ноћ дан сат особи
 """.split())
 _PLAIN_CELL = re.compile(r"[0-9]+(?:[.,'’ ][0-9]+)*(?:[.,][-–—]{1,2})?")
@@ -120,13 +132,40 @@ def head(label: str) -> tuple[str, str]:
     return m["rest"], _HEAD_WORDS.get(mark, mark)
 
 
-_NAMES_MONEY = re.compile(rf"(?<![^\W\d_])(?:{'|'.join([*_HEAD_CODES, *map(re.escape, SHARED), *map(re.escape, SIGNS)])})(?![^\W\d_])")
+# What a caption, a line across a table or a row of units may say of the numbers below it: a scale, a part of a currency or a currency.
+# Beginnings of words first, as many of these languages decline them, then whole words. "Para" is left out, as it is "for" in Spanish.
+_AMOUNT_STEMS = """
+    thousand million billion trillion hundred tausend hundert milliard tusen tusind hundra duizend honderd miljoen miljard miljon millier millón millon milion
+    milione miliard migliai tysi tysięc hiljad tisuć milijun milijard тысяч миллион миллиард сотн хиљад милион милијард милијун
+    dollar dólar dolar доллар долар pound pfund sterling sterlin funt фунт франк korun couronne крон крун
+    krun złot zlot злот rubel rubl rouble ruble рубл dinar динар rupee rupie rupia roupie рупи forint hrywn hryvn гривн yuan юан dirham riyal shekel
+    ringgit penny pence pennies centim céntim centesim centav rappen grosz копей копеек kopek kopeck kopiej kopej haléř halier fillér paise
+""".split()
+_AMOUNT_WORDS = """
+    k m t p mm mn mio mill mln mld mlrd mrd md mdr mdkr mnkr mkr tkr kkr bn tn tsd tys hilj mil miles mila mille mill lakh lakhs crore crores cr тыс млн млрд
+    хиљ мил euro euros eur evro evra evri evrima eura eurima евро евра еврима
+    pond ponden pund libra libras livre livres lire lira coroa corona coronas peso pesos reais yen yens
+    иен руб коп грн дин din zl gr ct cts cent cents cento centen цент цента центов центах franc francs franco franchi
+    franken frank franki franków frankach krone kroner kronen kronor krona kronach korony koron dm öre øre öres ören ører parama парама rmb rand baht tenge
+    тенге lari leu lei leva
+""".split()
+_OF_AMOUNTS = re.compile(rf"(?<![^\W\d_])(?:(?:{'|'.join(_AMOUNT_STEMS)})[^\W\d_]*|(?:{'|'.join([*_AMOUNT_WORDS, *map(str.casefold, _HEAD_CODES)])})"
+                         rf"|[ktm](?:n|d|io)?(?:{'|'.join(map(str.casefold, _HEAD_CODES))}))(?![^\W\d_])")
+_ZEROS = re.compile(r"000(?!\d)|10\s?\^\s?\d|10[³⁶⁹]|(?<!\d)100s")
+_ONLY_ZEROS = re.compile(r"\W*(?:(?:[a-zв]{1,3}\W*|×\s*)1\W?0{2,3}(?:\W?000)?|1\W?000(?=\W?s)|0{3})(?:\W?s)?\W*", re.IGNORECASE)
+_NAMES_MONEY = re.compile(rf"(?<![^\W\d_])(?:{'|'.join([*sorted(CODES), *map(re.escape, SHARED), *map(re.escape, SIGNS)])})(?![^\W\d_])")
 
 
 def about_amounts(text: str) -> bool:
-    """Whether a text without a sum of its own speaks of amounts: a cell that may say what the numbers below it are in."""
-    said = set(re.findall(r"[^\W\d_]+", text.casefold()))
-    return bool(_NAMES_MONEY.search(text) or any(unicodedata.category(c) == "Sc" for c in text) or said & {"euro", "euros"})
+    """Whether a text may say what the numbers near it are in: thousands or another scale, a part of a currency, or a currency by its sign, its
+    code or its name."""
+    return bool(_NAMES_MONEY.search(text) or any(unicodedata.category(c) == "Sc" for c in text) or _ZEROS.search(text)
+                or _OF_AMOUNTS.search(text.casefold()))
+
+
+def holds_a_number(cell: str) -> bool:
+    """Whether a cell has a number that is no scale: "45" and "1,000", not "'000" or "x 1000"."""
+    return any(c.isdigit() for c in cell) and (bool(_PLAIN_CELL.fullmatch(cell)) and cell.strip("0") != "" or not _ONLY_ZEROS.fullmatch(cell))
 
 
 def under(label: str, cell: str) -> str:

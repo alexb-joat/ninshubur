@@ -21,7 +21,7 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 
-from ..money import about_amounts, under
+from ..money import about_amounts, holds_a_number, under
 from ..money import head as without_currency
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
@@ -450,25 +450,30 @@ def _lines(node: Node, budget: list[int]) -> list[str]:
 
 
 _SIGN = re.compile(r"([✓✔✗✘])[\ufe0e\ufe0f]?\s*([^\W\d_]*)[.!]?")
-# Words of a class that say of a tick that it does not count, and of a cross that it is no "no".
-_NOT_A_YES = frozenset("off no not none false disabled inactive muted unavailable excluded dimmed faded grey gray greyed grayed".split())
-_NOT_A_NO = frozenset("yes true included available disabled inactive muted".split())
+# What a label or a title may say beside the plain yes or no without meaning anything else than the sign.
+_SAYS_YES = _YES | set("included available tick ticked check checked checkmark".split()) | {"check mark", "tick mark"}
+_SAYS_NO = _NO | set("excluded unavailable cross".split()) | {"not included", "not available", "cross mark"}
+# Names of a class that say of a tick that it does not count, and of a cross that it is no "no". Whole names, so "no-wrap" says nothing.
+_NO_TICK = "off no not none false disabled inactive unavailable excluded unchecked".split()
+_NOT_A_YES = frozenset([*_NO_TICK, *(f"{a}-{b}" for a in ("is", "tick", "check", "icon") for b in _NO_TICK), "not-included", "not-available",
+                        *"muted text-muted dimmed faded grey gray greyed grayed".split()])
+_NOT_A_NO = frozenset("yes true included available disabled inactive muted is-disabled is-inactive text-muted".split())
 
 
 def _sign_in_doubt(text: str, node: Node) -> bool:
     """Whether ``text`` is a tick or a cross and the code around it says something else: a name for screen readers, a title or a picture's text
-    that is not the same plain yes or no; a class such as "off"; a sign made pale; or a button or a link, whose cross takes something away."""
+    that does not say the same; a class such as "off"; a sign made pale; or a button or a link, whose cross takes something away."""
     m = _SIGN.fullmatch(text)
     if not m or m[2] and m[2].casefold() not in _YES | _NO:
         return False
-    same, against = (_YES, _NOT_A_YES) if m[1] in "✓✔" else (_NO, _NOT_A_NO)
+    same, against = (_SAYS_YES, _NOT_A_YES) if m[1] in "✓✔" else (_SAYS_NO, _NOT_A_NO)
     stack, seen = [node], 0
     while stack and seen < 100:
         n = stack.pop()
         seen += 1
         said = {n.attrs[k].strip().casefold() for k in ("aria-label", "title", "alt") if n.attrs.get(k, "").strip()}
         if (said - same or n.tag in ("button", "a") or "opacity" in n.attrs.get("style", "").casefold()
-                or against & set(re.findall("[a-z]+", n.attrs.get("class", "").casefold()))):
+                or against & set(re.sub("[-_]+", "-", n.attrs.get("class", "").casefold()).split())):
             return True
         stack.extend(n.children)
     return bool(stack)
@@ -948,9 +953,8 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
         return []
     doubt = titled and words(labels[called[0]]) == ("name",)
-    # A caption may say "in thousands" in words no list has, so below one no currency is taken from the head.
-    headed = any(without_currency(labels[i])[1] for f, i in at.items() if f in named.prices) and not any(
-        c.tag == "caption" and text_of(c, budget) for a in rows[0].ancestors() for c in a.children)
+    prices = {i for f, i in at.items() if f in named.prices and without_currency(labels[i])[1]}
+    headed = bool(prices) and not any(_speaks_of_amounts([c], budget) for c in _captions(rows[0]))
     out = []
     for row in rows[1:]:
         cells = _cells(row)
@@ -958,7 +962,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
             break
         if headed and cells:
             texts = [text_of(c, budget) for c in cells]
-            headed = not _another_head(cells, texts, labels, texts[called[0]] if called[0] < len(texts) else "")
+            headed = not _another_head(cells, texts, labels, called[0], prices, budget)
         if len(cells) != len(head) or any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells):
             continue   # which column a cell belongs to is not sure
         cell = cells[called[0]]
@@ -977,12 +981,31 @@ def _noted(cell: Node, budget: list[int]) -> bool:
     return any(n.tag == "sup" for n in _walk(cell, budget))
 
 
-def _another_head(cells: list[Node], texts: list[str], labels: list[str], name: str) -> bool:
-    """Whether a row may say what the numbers below it are in, so that the head of the table no longer does: it has no name, cells across
-    columns or not one for each, a head cell behind its first, a head's own words, or a cell with a currency and no number."""
-    return (not name or len(cells) != len(labels)
-            or any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells) or any(c.tag == "th" for c in cells[1:])
-            or any(t and (words(t) == words(label) or not any(c.isdigit() for c in t) and about_amounts(t)) for t, label in zip(texts, labels, strict=False)))
+def _speaks_of_amounts(nodes: list[Node], budget: list[int]) -> bool:
+    """Whether the text of these nodes may say what the numbers of a table are in. One too long to be read whole may."""
+    said = " ".join(line for n in nodes for line in _lines(n, budget))
+    return len(said) > MAX_VALUE or about_amounts(said)
+
+
+def _captions(table: Node) -> list[Node]:
+    """The captions a table stands under: its own, those of tables around it, and the ``figcaption`` of a figure around it."""
+    out = []
+    for a in table.ancestors():
+        out += [c for c in a.children if c.tag == "caption"]
+        if a.tag == "figure":
+            out += [c for child in a.children for c in (child, *child.children) if c.tag == "figcaption"]
+    return out
+
+
+def _another_head(cells: list[Node], texts: list[str], labels: list[str], name: int, prices: set[int], budget: list[int]) -> bool:
+    """Whether a row may say what the numbers below it are in, so that the head of the table no longer does. A row with a price: only by a currency
+    in a cell without a number. Any other: by a head cell behind the name, a price column's own head again, or words about amounts anywhere."""
+    whole = len(cells) == len(labels) and not any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells)
+    if whole and texts[name] and any(holds_a_number(texts[i]) for i in prices):
+        return any(len(t) > 1 and not any(c.isdigit() for c in t) and about_amounts(t) for i, t in enumerate(texts) if i != name)
+    return (any(c.tag == "th" and t for i, (c, t) in enumerate(zip(cells, texts, strict=True)) if i and i != name)
+            or whole and any(texts[i] and words(texts[i]) == words(labels[i]) for i in prices) or _speaks_of_amounts(
+                [c for i, c in enumerate(cells) if not whole or i == name or i in prices or not holds_a_number(texts[i])], budget))
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],
