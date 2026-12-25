@@ -36,11 +36,20 @@ COLUMNS = {"order_id": "TEXT"}
 MAX_ORDER_ID = 40   # characters in an order id (the frontier checks the same number)
 
 
+def add_columns(conn: sqlite3.Connection, table: str, columns: dict[str, str]) -> None:
+    """Add the columns a database made before them lacks. The write lock is taken only when one is missing, and the list
+    is read again under it: two processes at the first start both saw it missing, and the second one failed."""
+    def missing() -> list[str]:
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        return [c for c in columns if c not in have]
+    if missing():
+        with db.transaction(conn):
+            for col in missing():
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {columns[col]}")
+
+
 def migrate(conn: sqlite3.Connection) -> None:
-    have = {r["name"] for r in conn.execute("PRAGMA table_info(explorer_candidates)")}
-    for col, decl in COLUMNS.items():
-        if col not in have:
-            conn.execute(f"ALTER TABLE explorer_candidates ADD COLUMN {col} {decl}")
+    add_columns(conn, "explorer_candidates", COLUMNS)
 
 
 def explorer_home(home: Path) -> Path:

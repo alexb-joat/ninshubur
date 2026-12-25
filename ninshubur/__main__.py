@@ -8,6 +8,7 @@ import asyncio
 import dataclasses
 import errno
 import json
+import os
 import random
 import sqlite3
 import sys
@@ -1155,7 +1156,7 @@ def cmd_sources_add(args, app: App) -> int:
             backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
         write_private(backup, path.read_text(encoding="utf-8"))
     data["sources"] = {**(data.get("sources") or {}), args.name: {"adapter": args.adapter, "params": params, "trust": trust}}
-    write_private(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    write_private(Path(os.path.realpath(path)), yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
     if args.from_candidate:
         app.conn.execute("UPDATE candidates SET status='admitted' WHERE id=?", (args.from_candidate,))
     print(f"admitted: {args.name} written to {path}")

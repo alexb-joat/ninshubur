@@ -3,6 +3,7 @@
 """Profiles: one per client / ideal customer profile. Drives relevance and which builders fire."""
 from __future__ import annotations
 
+import math
 import os
 import re
 import unicodedata
@@ -151,6 +152,9 @@ _TERM_RE = re.compile(rf"^(?![{MARKS}])(?:[\w{MARKS} .+#/&'\u05f3\u05f4\u30fb-]|
 
 def profiles_path(home: Path | None = None) -> Path | None:
     env = os.environ.get("NINSHUBUR_PROFILES")
+    if env and not Path(env).expanduser().is_file():  # another client's profiles must not be read in its place
+        raise ProfileError(f"NINSHUBUR_PROFILES names {Path(env).expanduser().absolute()}, and there is no such file; correct the path, "
+                           "or unset NINSHUBUR_PROFILES to use profiles.yaml in the data folder")
     for c in ([Path(env).expanduser()] if env else []) + [(home or data_home()) / "profiles.yaml", Path("profiles.yaml")]:
         if c.is_file():
             return c
@@ -291,6 +295,10 @@ def _profile(name: str, p: dict) -> Profile:
         raise ProfileError(f"profile {name}: must be a mapping")
     geos, tiers = _mapping(p.get("geos"), "geos", name), _mapping(p.get("tiers"), "tiers", name)
     thresholds = {"relevance": 0.55, "tier_b": 0.70} | _numbers(p.get("thresholds"), "thresholds", name)
+    weights = _numbers(p.get("weights"), "weights", name)
+    for k, v in weights.items():
+        if not math.isfinite(v):
+            raise ProfileError(f"profile {name}: weights.{k} must be a finite number, got {v!r}")
     for k, v in thresholds.items():
         if not 0.0 <= v <= 1.0:
             raise ProfileError(f"profile {name}: threshold {k} out of [0,1]")
@@ -304,6 +312,6 @@ def _profile(name: str, p: dict) -> Profile:
         home_base=p.get("home_base"), home_country=p.get("home_country"),
         target_companies=_entries(p.get("target_companies"), "target_companies", "name", name),
         tools_in_use=_entries(p.get("tools_in_use"), "tools_in_use", "provider", name),
-        weights=_numbers(p.get("weights"), "weights", name), topics=_terms(p.get("topics"), "topics", name),
+        weights=weights, topics=_terms(p.get("topics"), "topics", name),
         qualify=_qualify(name, p.get("qualify")), unknown_keys=tuple(sorted(str(k) for k in p if k not in PROFILE_KEYS)),
     )

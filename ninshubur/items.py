@@ -69,6 +69,7 @@ class Item:
     taint_codes: tuple[str, ...] = ()
     taint_severity: str | None = None  # None | medium | high
     tier: int | None = None  # overrides the source tier (e.g. HN comments are Tier 3 under a Tier 2 source)
+    was: str | None = None  # the uid an earlier version gave this record; not stored
 
 
 def apply_taint(item: Item, row: dict) -> Item:

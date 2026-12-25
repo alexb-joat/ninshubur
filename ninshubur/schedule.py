@@ -660,9 +660,13 @@ class Scheduler:
     def watch_profiles(self, profiles: dict, on_change: Callable[[], object] | None = None) -> None:
         """Hand the daemon the profiles dict the rest of the process reads (the suggester's), so ``reload_profiles`` can
         put new profiles in it. ``on_change`` runs after each reload (the suggester rebuilds what it derived from them)."""
-        from .profiles import profiles_path
+        from .profiles import ProfileError, profiles_path
         self.profiles, self._profiles_on_change = profiles, on_change
-        self._profiles_seen = self._profiles_stamp(profiles_path(self.home))
+        try:
+            path = profiles_path(self.home)
+        except ProfileError:
+            path = None
+        self._profiles_seen = self._profiles_stamp(path)
 
     @staticmethod
     def _profiles_stamp(path: Path | None) -> tuple | None:
@@ -685,7 +689,10 @@ class Scheduler:
         if profiles is None:
             return False
         from .profiles import ProfileError, load_profiles, profiles_path
-        path = profiles_path(self.home)
+        try:
+            path = profiles_path(self.home)
+        except ProfileError:  # the file NINSHUBUR_PROFILES names is gone while the daemon runs: the old profiles stay
+            path = None
         seen = self._profiles_seen
         if path is not None and seen is not None and seen[0] == str(path):
             try:

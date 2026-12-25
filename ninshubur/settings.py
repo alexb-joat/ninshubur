@@ -392,8 +392,9 @@ def commit(home: Path, values: dict[str, Any], record: dict) -> None:
     line goes down next, and only then does the rename replace the old file, so a change never happens without its line.
     The audit line, unlike the run logs, is not best effort: if it cannot be written nothing changes. If the rename fails
     after the line is written, a ``failed`` line withdraws it. Raises OSError."""
-    path = home / OVERLAY
-    tmp = _write_tmp(path, overlay_text(values)) if values else None
+    linked = (home / OVERLAY).is_symlink()
+    path = Path(os.path.realpath(home / OVERLAY))  # through a link: a kept dotfile stays the file in use
+    tmp = _write_tmp(path, overlay_text(values)) if values or linked else None
     try:
         _append_audit(home / AUDIT, record)
     except OSError:

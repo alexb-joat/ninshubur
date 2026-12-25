@@ -384,14 +384,20 @@ def test_an_entry_whose_long_id_hides_a_text_direction_character_is_not_stored(h
     assert [(r["detector_codes"], r["action"]) for r in q] == [("hidden_unicode", "dropped_item")]
 
 
-def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_the_ids_changed(home, monkeypatch):
-    """What CHANGELOG.md tells the reader: these ids are written another way since the version that keeps them whole, and the
-    record stored under the old one stays. Every other post keeps its one record."""
+def _one_feed(home):
+    from tests.conftest import trust, write_config
+    write_config(home, {"site-feeds": {"adapter": "feed", "params": {"feeds": [FEED]},
+                                       "trust": trust(2, "feed_entry.v1", "application/rss+xml|application/atom+xml")}})
+
+
+def test_a_post_with_a_long_or_tag_shaped_id_is_not_stored_again_after_the_ids_changed(home, monkeypatch):
+    """These ids are written another way since the version that keeps them whole: the record stored under the old one is
+    found by it, with the same link and title, also after the title changes later."""
     from ninshubur.adapters import feed
     from ninshubur.db import rows
     from tests.conftest import Env
-    _run_config(home)
-    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;"}
+    _one_feed(home)  # as v0.3.2 stored them: the uid of the cut id, whatever the number of feeds
+    guids = {"Plain": "id-1", "At the cap": "b" * 300, "One sign": "a &gt; b", "Long": "a" * 301, "Tag-shaped": "post &lt;1&gt;", "Only a tag": "&lt;x1&gt;"}
     body = "<rss version='2.0'><channel>" + "".join(
         f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{i}</link></item>"
         for i, (t, g) in enumerate(guids.items())) + "</channel></rss>"
@@ -405,7 +411,34 @@ def test_a_post_with_a_long_or_tag_shaped_id_is_stored_a_second_time_once_after_
         n = {r["title"]: r["n"] for r in rows(env.conn, "SELECT title, COUNT(*) AS n FROM items GROUP BY title")}
         stored.append({t: n[t] for t in guids})
     once = dict.fromkeys(guids, 1)
-    assert stored == [once, {**once, "Long": 2, "Tag-shaped": 2}, {**once, "Long": 2, "Tag-shaped": 2}]
+    assert stored == [once, once, once]
+    body = body.replace(">Long<", ">Long, edited<")
+    env = Env(home, _routes(body.encode()), clock=env.clock, admit=False)
+    env.scheduler.readers["feed"] = "edited"
+    env.run_once()
+    titles = sorted(r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE url LIKE 'https://blog.example.com/%'"))
+    assert titles == sorted(["Long, edited" if t == "Long" else t for t in guids])
+
+
+def test_entries_that_shared_a_cut_id_do_not_end_up_in_one_record(home, monkeypatch):
+    from ninshubur.adapters import feed
+    from ninshubur.db import rows
+    from tests.conftest import Env
+    _one_feed(home)  # as v0.3.2 stored them: the uid of the cut id, whatever the number of feeds
+    old = "a" * 300
+    entries = [("Other", old + "3", "y"), ("Same", old + "1", "x"), ("Same", old + "2", "x")]
+    body = "<rss version='2.0'><channel>" + "".join(
+        f"<item><title>{t}</title><guid>{g}</guid><link>https://blog.example.com/{p}</link></item>"
+        for t, g, p in entries) + "</channel></rss>"
+    env = Env(home, _routes(body.encode()))
+    kept = feed.whole_ids
+    for reader, ids in (("before", lambda posts: posts), ("after", kept), ("later", kept)):
+        monkeypatch.setattr(feed, "whole_ids", ids)
+        env.scheduler.readers["feed"] = reader
+        env.run_once()
+        env.clock.advance(2 * 86400)
+        found = sorted(r["title"] for r in rows(env.conn, "SELECT title FROM items WHERE url LIKE 'https://blog.example.com/%'"))
+    assert found == ["Other", "Same", "Same"]
 
 
 def test_sources_add_admits_a_feed_source_with_the_documented_command(home, capsys, monkeypatch, pauses):
