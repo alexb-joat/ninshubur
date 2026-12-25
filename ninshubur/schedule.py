@@ -115,6 +115,11 @@ ONE_FEED_CODES = frozenset({"invalid_utf8", "body_too_large"})
 UNREAD_FEEDS = "unread_feeds"  # state: {address: {"code", "since"}} of the feeds left out for one of those
 
 
+def shown_feed(address: str) -> str:
+    """A feed's address as a message names it: host and path only, since a private feed keeps its key in the query."""
+    return str(address).split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0][:200]
+
+
 def unread_feeds_text(name: str, state: dict) -> str | None:
     """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None."""
     found = state.get(UNREAD_FEEDS)
@@ -124,7 +129,7 @@ def unread_feeds_text(name: str, state: dict) -> str | None:
     for address, rec in sorted(found.items())[:MAX_GONE_LISTED]:
         why = "over the size limit" if rec.get("code") == "body_too_large" else "not UTF-8 and not declared as Latin-1"
         since = time.gmtime(rec["since"])
-        named.append(f"{str(address).split('://', 1)[-1][:200]} ({why}, {rec.get('code')}, since "
+        named.append(f"{shown_feed(address)} ({why}, {rec.get('code')}, since "
                      f"{since.tm_mday} {time.strftime('%b', since)})")
     more = f"; and {len(found) - MAX_GONE_LISTED} more" if len(found) > MAX_GONE_LISTED else ""
     return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
@@ -991,7 +996,7 @@ class Scheduler:
                     code = f.findings[0].code
                     report.errors += 1
                     report.own_flagged += 1
-                    report.failed.append(("flagged", f"{address.split('://', 1)[-1][:200]} not read ({code}), only that feed"))
+                    report.failed.append(("flagged", f"{shown_feed(address)} not read ({code}), only that feed"))
                     known = state.get(UNREAD_FEEDS, {}).get(address)
                     if not dry_run and (not known or known.get("code") != code):  # one line, not one a run
                         self.ingestor.flag_address(src, f)

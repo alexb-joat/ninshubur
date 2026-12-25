@@ -176,3 +176,10 @@ def test_a_read_mark_from_an_older_version_is_not_read_again_and_then_follows_a_
     env.clock.advance(86400)
     [report] = env.run_once(force=True)
     assert report.reread == 1
+
+
+def test_a_feed_left_out_is_named_without_the_key_in_its_query(home):
+    env = news(home, [BAD + "?key=sesame"], {("blog.example", "/bad.xml"): served(rss(1, codec="latin-1"))})
+    [report] = env.run_once()
+    said = " ".join(r.text for r in health(home, now=env.clock.now()).why)
+    assert "blog.example/bad.xml" in said and "sesame" not in said + report.failed[0][1]
