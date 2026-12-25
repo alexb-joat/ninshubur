@@ -56,15 +56,16 @@ def test_a_number_of_something_else_stays_empty(name, label, text):
 
 # -- ✓ and ✗ for a yes and a no ----------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("name, text, said", [
-    ("parking", "✓", True), ("parking", "✔", True), ("parking", "✔\ufe0f", True), ("parking", " ✓ ", True), ("parking", "•", True),
-    ("dogs_allowed", "✓", True), ("permit_required", "✗", False), ("parking", "✗", False), ("parking", "✘", False), ("parking", "×", False),
+    ("parking", "✓", True), ("parking", "✔", True), ("parking", "✔\ufe0f", True), ("parking", " ✓ ", True),
+    ("dogs_allowed", "✓", True), ("permit_required", "✗", False), ("parking", "✗", False), ("parking", "✘", False),
     ("parking", "✓ Yes", True), ("parking", "✗ No", False), ("parkplatz", "✔ Ja", True), ("parkplatz", "✘ Nein", False)])
 def test_a_tick_is_a_yes_and_a_cross_is_a_no(name, text, said):
     assert read(name, "bool", text) is said
 
 
 @pytest.mark.parametrize("text", [
-    "-", "–", "—", "·", "○", "?", "*", "+", "Y", "N", "J", "T", "x", "X", "y", "n", "A", "✓✗", "✓ / ✗", "✓✓", "✓ No", "✗ Yes", "✓ on request", "✓ (weekends)",
+    "×", "•", "-", "–", "—", "·", "○", "?", "*", "+", "Y", "N", "J", "T", "x", "X", "y", "n", "A", "✓✗", "✓ / ✗", "✓✓", "✓ No", "✗ Yes",
+    "✓ on request", "✓ (weekends)",
     "✓ 2", "✓ £5", "2 × 4", "× 2", "• Parking", "• No", "✗ Dogs", "✓ Yes, on request"])
 def test_a_mark_with_more_beside_it_a_letter_and_a_dash_stay_empty(text):
     assert read("parking", "bool", text) is None
@@ -89,7 +90,7 @@ def test_a_tick_fills_no_field_of_another_type():
     ("duration_hours", "", "3 tim", 3), ("duration_hours", "", "3 godz.", 3),
     ("course_length", "Weeks", "9 wks", 9), ("course_length", "Length in weeks", "9 wks", 9), ("course_length", "Number of weeks", "9 wks", 9),
     ("course_length", "Weeks", "14 days", 2),
-    ("distance_km", "", "10 k", 10), ("distance_km", "", "10K", 10), ("distance", "", "5k", 5), ("route", "Distance (km)", "10 k", 10),
+    ("distance_km", "", "10 k", 10), ("distance_km", "", "10K", 10), ("distance", "", "5k", 5), ("length", "Distance", "10 k", 10),
     ("distanz_km", "", "10 k", 10), ("distance_m", "", "10 k", 10000)])
 def test_a_short_word_for_a_unit_is_read(name, label, text, n):
     assert read(name, "int", text, *filter(None, [label])) == n
@@ -103,7 +104,8 @@ def test_a_short_word_for_a_unit_is_read(name, label, text, n):
     ("course_length", "Two weeks", "9 wks"),
     ("mileage", "", "45 k"), ("mileage", "Mileage", "45k"), ("range_km", "", "45 k"), ("length_km", "", "10 k"), ("visitors", "", "10 k"),
     ("price", "", "10 k"),
-    ("distance_driven", "", "45 k"), ("distance_km", "Distance driven", "45 k"), ("distance", "", "120 k"), ("distance_miles", "", "10 k"),
+    ("distance_driven", "", "45 k"), ("distance_km", "Distance driven", "45 k"), ("distance", "", "120 k"), ("distance", "", "45 k"),
+    ("distance_km", "", "45 k"), ("distance", "", "20 k"), ("distance_miles", "", "10 k"),
     ("distance", "Distance (miles)", "10 k"), ("distance_km", "", "10 kr"), ("distance_km", "", "10 k steps"), ("distance_km", "", "5 k / 10 k"),
     ("distance_km", "", "10 k run"), ("route", "Route", "10 k")])
 def test_a_short_word_that_may_mean_something_else_stays_empty(name, label, text):
@@ -200,3 +202,106 @@ def test_only_a_money_field_gets_the_currency():
 
 def test_a_tick_in_a_table_is_a_yes():
     assert rows("Parking", ["✓", "✗", "–", "Y"], field="parking", kind="bool") == [True, False, None, None]
+
+
+# -- where a sign or a head leaves a doubt (from the review) -----------------------------------------------------------------------------
+@pytest.mark.parametrize("cell", [
+    '<span aria-label="No">✓</span>', '<span class="tick off">✓</span>', '<span class="no" title="Not included">✓</span>', '<i class="disabled">✔</i>',
+    '<i class="is-inactive">✓</i>', '<i class="text-muted">✓</i>', '<i title="On request">✓</i>', '<i aria-label="Yes">✗</i>', '<button>✗</button>',
+    '<a href="#">✗</a>', '<i style="opacity:.2">✓</i>', '✓<img src="/a.png" alt="No">'])
+def test_a_sign_whose_element_says_something_else_gives_no_answer(cell):
+    assert rows("Parking", [cell], field="parking", kind="bool") == [None]
+
+
+@pytest.mark.parametrize("cell, said", [
+    ('<span aria-label="Yes">✓</span>', True), ('<span title="No">✗</span>', False), ('<span class="tick icon">✓</span>', True),
+    ('<b class="col-2 center">✗</b>', False)])
+def test_a_sign_whose_element_says_the_same_or_nothing_is_read(cell, said):
+    assert rows("Parking", [cell], field="parking", kind="bool") == [said]
+
+
+def test_a_doubtful_sign_in_the_cell_itself_or_behind_a_label_is_not_read():
+    o = orders.parse(yaml.safe_dump({
+        "id": "boats", "title": "Boats", "question": "Is there parking?", "state": "running",
+        "fields": {"name": {"type": "str", "required": True}, "url": {"type": "url"}, "parking": {"type": "bool"},
+                   "berths": {"type": "int", "required": True}, "engines": {"type": "int"}},
+        "where": {"sites": ["boats.example"]}, "how": {"recipes": "off", "person_fields": "off", "structured": {
+            "types": ["Product"], "map": {"name": "name", "url": "url"}}}, "much": {"pages_per_day": 5, "budget_share": 0.1}}))
+
+    def said(html):
+        page = f"<html lang=en><body><h1>Blue canal barge</h1>{html}<p>Berths: 4</p><p>Engines: 2</p></body></html>"
+        found = extract.extract(page.encode(), "https://boats.example/1", "text/html", extract.sent_how(o.how, o.fields))["mapped"]
+        return [read_fields(o, r)[0].get("parking") for r in found]
+    assert said("<dl><dt>Parking</dt><dd>✓</dd></dl>") == [True] == said("<p>Parking: ✓</p>")
+    for html in ('<dl><dt>Parking</dt><dd class="off">✓</dd></dl>', '<p>Parking: <i class="off">✓</i></p>', '<p>Parking: <i title="No">✓</i></p>',
+                 '<table><tr><th>Parking</th><td aria-label="no">✓</td></tr></table>'):
+        assert said(html) == [None], html
+
+
+@pytest.mark.parametrize("head", [
+    "Umsatz in Mrd. €", "Turnover M €", "Turnover (bn) £", "Salary K £", "Price in pence (£)", "Price in lakh (₹)", "Budget (M) €", "Price T €", "Umsatz Mrd €",
+    "Omzet mld €", "Milliards €", "Miljoner kr", "Mkr kr", "Tkr kr", "Price in crore (₹)", "Price mn £", "Price MM $", "Price in cents (EUR)",
+    "Price centimes €", "Price øre kr", "Hundreds (£)", "Выручка млрд ₽", "Price '000 £", "Price × 1000 (£)", "Prezzo in migliaia €", "Cena w tys. zł",
+    "Cena u hiljadama (RSD)", "Precio en miles €", "Price per 100 (£)", "Price dz €"])
+def test_a_head_with_any_other_word_gives_no_currency_also_when_the_order_names_it(head):
+    assert not any(rows(head, ["45"], label=head))
+
+
+@pytest.mark.parametrize("head", [
+    "Price per night (£)", "Hire fee (£)", "Adult ticket (£)", "Eintritt (£)", "Tarif (£)", "Precio (£)", "Prezzo (£)", "Prijs (£)", "Hyra (£)", "Cijena (£)",
+    "Стоимость (£)", "Cena (£)"])
+def test_a_head_of_plain_price_words_gives_it(head):
+    assert rows(head, ["45"], label=head) == money("45")
+
+
+def table(*lines, caption=""):
+    body = "".join(f"<tr>{line}</tr>" for line in lines)
+    o = _order("price", "money", ("Price",))
+    page = f"<html lang=en><body><h1>Boats</h1><table>{caption}<tr><th>Name</th><th>Price (£)</th><th>Pier</th></tr>{body}</table></body></html>"
+    how = extract.sent_how({**o.how, "structured": {**o.how["structured"], "map": {"name": "name"}}}, o.fields)
+    found = extract.extract(page.encode(), "https://boats.example/list", "text/html", how)["mapped"]
+    return {r["name"]: (read_fields(o, r)[0].get("price") or {}).get("amount") for r in found}
+
+
+ONE, TWO = "<td>Tern</td><td>45</td><td>East</td>", "<td>Petrel</td><td>70</td><td>West</td>"
+
+
+@pytest.mark.parametrize("between", [
+    "<th>Name</th><th>Price (€)</th><th>Pier</th>", "<td><b>Name</b></td><td><b>Price (€)</b></td><td><b>Pier</b></td>",
+    "<th colspan=3>Ireland, prices in €</th>", "<td colspan=3>Ireland</td>", "<td></td><td>'000</td><td></td>", "<td>Ireland (€)</td><td></td><td></td>",
+    "<td>Ireland, EUR</td><td></td><td></td>", "<td>Name</td><td>Price</td><td>Pier</td>"])
+def test_below_a_second_head_the_first_ones_currency_is_not_used(between):
+    got = table(ONE, between, TWO)
+    assert got["Tern"] == "45" and got["Petrel"] is None
+
+
+@pytest.mark.parametrize("caption", ["Prices in thousands of pounds", "In thousands", "Prices in €", "All amounts in EUR", "Figures in '000", "Boats for hire"])
+def test_a_caption_leaves_the_currency_out(caption):
+    assert table(ONE, TWO, caption=f"<caption>{caption}</caption>") == {"Tern": None, "Petrel": None}
+
+
+def test_a_name_in_a_head_cell_changes_nothing():
+    assert table(ONE, TWO.replace("<td>Petrel</td>", "<th>Petrel</th>")) == {"Tern": "45", "Petrel": "70"}
+
+
+def test_a_price_with_a_note_behind_it_gets_no_currency():
+    assert table("<td>Tern</td><td>45 <sup>100</sup></td><td>East</td>", TWO) == {"Tern": None, "Petrel": "70"}
+
+
+@pytest.mark.parametrize("name, kind, labels, text, value", [
+    ("duration", "int", ("Nights", "Days"), "3 nights", 3), ("nights", "int", ("Nights", "Days"), "3 nights", 3),
+    ("lessons", "int", ("Lessons", "Weeks"), "9 lessons", 9), ("length", "int", ("Length", "Metres"), "40 ft", 40),
+    ("age", "int", ("Age", "Months"), "2 years", 2),
+    ("tyg_bredd", "int", (), "140 cm", 140)])
+def test_what_was_read_before_a_label_could_be_a_unit_is_read_as_before(name, kind, labels, text, value):
+    assert read(name, kind, text, *labels) == value
+
+
+def test_two_labels_with_two_units_say_none():
+    assert read("duration", "int", "9 wks", "Days", "Weeks") is None and read("duration", "int", "9 wks", "Duration", "Weeks") == 9
+
+
+@pytest.mark.parametrize("name, label, text", [
+    ("tables", "Capacity", "40 seats"), ("rooms", "Capacity", "40 people"), ("boats", "Max riders", "12 riders")])
+def test_a_label_does_not_turn_a_count_of_things_into_one_of_people(name, label, text):
+    assert read(name, "int", text, label) is None

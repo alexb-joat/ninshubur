@@ -102,8 +102,8 @@ _IN_THE_PRICE = frozenset("""price prices preis preise prix precio precios prezz
 
 # -- a tick or a cross ----------------------------------------------------------------------------------------------------------------------
 # No letter is one: a cell is read without its column here, and a "Y", an "N" or an "x" alone may be a grade, a size or a mark for the other
-# answer. A dash says nothing.
-_SIGNS = {"✓": True, "✔": True, "•": True, "✗": False, "✘": False, "×": False}
+# answer. A dash says nothing, "×" marks a yes in some tables, and a dot may be what is left of a list.
+_SIGNS = {"✓": True, "✔": True, "✗": False, "✘": False}
 
 # -- remarks --------------------------------------------------------------------------------------------------------------------------
 _PLACES = ("spaces|space|places|place|bays|bay|spots|spot|rooms|room|seats|seat|beds|bed|berths|berth|plätze|platz|stellplätze|parkplätze|"
@@ -271,7 +271,7 @@ def _signed(cell: str) -> bool | None:
     said, rest = _SIGNS.get(cell[:1]), cell[1:].strip()
     if said is None or not rest:
         return said
-    return said if cell[0] != "•" and rest in (values._YES if said else values._NO) else None
+    return said if rest in (values._YES if said else values._NO) else None
 
 
 def read(name: str, labels: tuple[str, ...], text: str, yes: list[str] = (), no: list[str] = ()) -> tuple[bool | None, str]:

@@ -21,11 +21,12 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 
+from ..money import about_amounts, under
 from ..money import head as without_currency
-from ..money import under
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
 from .parts import _PLACE, _SMALL, Named, _may_be_a_person, both_ends, cut
+from .values import _NO, _YES
 
 VISITS = 200_000       # nodes one page's labels may visit, all walks together; matching a label to a field counts as a visit
 MAX_ROWS = 50          # extract.MAX_RECORDS (a test keeps the two equal)
@@ -358,12 +359,12 @@ def _as_a_place(field: str, named: Named) -> str:
     return " ".join((field, *said))
 
 
-def _own(field: str, label: str, value: str, named: Named) -> str:
+def _own(field: str, label: str, value: str, named: Named, headed: bool = True) -> str:
     """What a value under a label gives one field: all of it, its part of a value two fields share (``parts``), or nothing: when it gives both
     ends of a way to one, and, of a shared one, when the whole tells how to reach a person or gives a street, or the label is said of people."""
     part = named.parts.get((field, words(label)))
     if part is None:
-        return "" if both_ends(field, label, value) else under(label, value) if field in named.prices else value
+        return "" if both_ends(field, label, value) else under(label, value) if headed and field in named.prices else value
     place = _as_a_place(field, named) + (" place" if words(label)[0] == "at" else "")
     if not value or said_of_people(label) or reaches_a_person(value, place) or _gives_a_street(value, place):
         return ""
@@ -448,10 +449,35 @@ def _lines(node: Node, budget: list[int]) -> list[str]:
     return [t for t in (_WS.sub(" ", line).strip() for line in " ".join(parts).split("\n")) if t]
 
 
+_SIGN = re.compile(r"([✓✔✗✘])[\ufe0e\ufe0f]?\s*([^\W\d_]*)[.!]?")
+# Words of a class that say of a tick that it does not count, and of a cross that it is no "no".
+_NOT_A_YES = frozenset("off no not none false disabled inactive muted unavailable excluded dimmed faded grey gray greyed grayed".split())
+_NOT_A_NO = frozenset("yes true included available disabled inactive muted".split())
+
+
+def _sign_in_doubt(text: str, node: Node) -> bool:
+    """Whether ``text`` is a tick or a cross and the code around it says something else: a name for screen readers, a title or a picture's text
+    that is not the same plain yes or no; a class such as "off"; a sign made pale; or a button or a link, whose cross takes something away."""
+    m = _SIGN.fullmatch(text)
+    if not m or m[2] and m[2].casefold() not in _YES | _NO:
+        return False
+    same, against = (_YES, _NOT_A_YES) if m[1] in "✓✔" else (_NO, _NOT_A_NO)
+    stack, seen = [node], 0
+    while stack and seen < 100:
+        n = stack.pop()
+        seen += 1
+        said = {n.attrs[k].strip().casefold() for k in ("aria-label", "title", "alt") if n.attrs.get(k, "").strip()}
+        if (said - same or n.tag in ("button", "a") or "opacity" in n.attrs.get("style", "").casefold()
+                or against & set(re.findall("[a-z]+", n.attrs.get("class", "").casefold()))):
+            return True
+        stack.extend(n.children)
+    return bool(stack)
+
+
 def text_of(node: Node, budget: list[int]) -> str:
     """The node's visible text as one value; "" when it is a filler or too long for a value (a cut value would be a wrong one)."""
     text = " ".join(_lines(node, budget))
-    return "" if len(text) > MAX_VALUE or _FILLER.fullmatch(text) else text
+    return "" if len(text) > MAX_VALUE or _FILLER.fullmatch(text) or _sign_in_doubt(text, node) else text
 
 
 def _cells(row: Node) -> list[Node]:
@@ -537,7 +563,7 @@ def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None,
                 value = value.strip()
                 if (colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//")
                         and not re.search(r"\w:(\s|$)", value)):   # two labels on one line: where the first value ends is not said
-                    out.append((label, "" if _FILLER.fullmatch(value) else value, n))
+                    out.append((label, "" if _FILLER.fullmatch(value) or _sign_in_doubt(value, n) else value, n))
             if n.tag == _LOOSE:
                 told.update((id(c), {(label, value) for label, value, _ in out[before:]}) for c in _within(n, budget) if c.tag == "span")
             elif id(n) in told:
@@ -922,11 +948,16 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     if len(called) != 1 or not _enough(dict.fromkeys(at, ""), names, dated):
         return []
     doubt = titled and words(labels[called[0]]) == ("name",)
+    # A caption may say "in thousands" in words no list has, so below one no currency is taken from the head.
+    headed = any(without_currency(labels[i])[1] for f, i in at.items() if f in named.prices) and not any(c.tag == "caption" and text_of(c, budget) for a in rows[0].ancestors() for c in a.children)
     out = []
     for row in rows[1:]:
         cells = _cells(row)
         if budget[0] <= 0 or len(out) >= MAX_ROWS:
             break
+        if headed and cells:
+            texts = [text_of(c, budget) for c in cells]
+            headed = not _another_head(cells, texts, labels, texts[called[0]] if called[0] < len(texts) else "")
         if len(cells) != len(head) or any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells):
             continue   # which column a cell belongs to is not sure
         cell = cells[called[0]]
@@ -934,9 +965,23 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
         texts = [text_of(c, budget) for c in cells]
         person = titled and (_FOR_A_PERSON.match(name) or doubt and not _surely_a_title(name))
         if name and not person and not any(reaches_a_person(t, label) for t, label in zip(texts, labels, strict=True)):
-            rec = {f: v for f, i in at.items() if (v := _own(f, labels[i], texts[i], named)) and not _gives_a_street(texts[i], _as_a_place(f, named))}
+            rec = {f: v for f, i in at.items()
+                   if (v := _own(f, labels[i], texts[i], named, headed and not _noted(cells[i], budget)))
+                   and not _gives_a_street(texts[i], _as_a_place(f, named))}
             out.append((name, _href(list(_walk(cell, budget)), link), rec))
     return [] if _all_people([name for name, _, _ in out], set(labels)) else out
+
+
+def _noted(cell: Node, budget: list[int]) -> bool:
+    return any(n.tag == "sup" for n in _walk(cell, budget))
+
+
+def _another_head(cells: list[Node], texts: list[str], labels: list[str], name: str) -> bool:
+    """Whether a row may say what the numbers below it are in, so that the head of the table no longer does: it has no name, cells across
+    columns or not one for each, a head cell behind its first, a head's own words, or a cell with a currency and no number."""
+    return (not name or len(cells) != len(labels)
+            or any(c.attrs.get("colspan") or c.attrs.get("rowspan") for c in cells) or any(c.tag == "th" for c in cells[1:])
+            or any(t and (words(t) == words(label) or not any(c.isdigit() for c in t) and about_amounts(t)) for t, label in zip(texts, labels, strict=False)))
 
 
 def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[int],

@@ -67,9 +67,22 @@ _HEAD_WORDS = {"euro": "EUR", "euros": "EUR", "Euro": "EUR", "Euros": "EUR"}
 _HEAD_MARK = "|".join(re.escape(m) for m in sorted([*_HEAD_CODES, *_HEAD_WORDS, *SIGNS, *SHARED, *_ALSO], key=len, reverse=True))
 _HEAD = re.compile(rf"(?P<rest>.*?[^\W\d_][.)]?)(?:\s*[(\[]\s*(?:(?:in|en|i|w|u|в)\s+)?(?P<a>{_HEAD_MARK})\s*[)\]]"
                    rf"|,?\s+(?:in|en|i|w|u|в)\s+(?P<b>{_HEAD_MARK})|,?\s+(?P<c>{_HEAD_MARK}))\s*:?")
-_MANY = re.compile(r"(?<![^\W\d_])(?:thousands?|millions?|tausend|tsd|mio|mln|milliers|miles|millones|"
-                   r"migliaia|milioni|duizend|tusen|tusind|tys|tysięcy|hiljada|тыс|млн)"
-                   r"(?![^\W\d_])|[0-9]", re.I)
+# Every other word of such a head has to be one of these. A word that is not may be a scale ("Mrd.", "K", "lakh") or a part of the currency
+# ("pence", "øre"), and no list of those is ever complete.
+_HEAD_SAYS = frozenset("""
+    price prices cost costs fee fees rate charge fare rent hire rental ticket tickets entry admission entrance tuition deposit asking sale retail regular
+    normal full total per a an the of for each night day week month year hour person adult adults child children seat piece item course lesson session
+    preis preise kosten gebühr miete eintritt kaution pro je nacht tag woche monat jahr stunde stück erwachsene kinder gesamt
+    prix coût tarif tarifs loyer entrée billet caution par nuit jour semaine mois heure personne adulte enfant
+    precio precios coste costo tarifa alquiler entrada fianza por noche día semana mes hora persona adulto niño
+    prezzo prezzi costi tariffa affitto ingresso biglietto cauzione al notte giorno settimana mese ora bambino
+    prijs prijzen kostprijs tarief huur toegang borg nacht dag maand uur persoon volwassene kind
+    pris priser kostnad avgift hyra entré biljett depositum gebyr leie leje husleie husleje billett natt nat dygn vecka månad timme uke uge måned time vuxen
+    barn
+    cena ceny koszt opłata czynsz bilet kaucja za noc dzień dobę tydzień miesiąc godzinę osobę
+    cijena cijene cene trošak naknada kirija najam ulaznica depozit po noć noćenje dan nedelju mesec sat osobi osoba
+    цена цены стоимость плата аренда билет залог за в ночь день сутки неделю месяц час человека цене цијена накнада кирија карта по ноћ дан сат особи
+""".split())
 _PLAIN_CELL = re.compile(r"[0-9]+(?:[.,'’ ][0-9]+)*(?:[.,][-–—]{1,2})?")
 
 
@@ -98,13 +111,22 @@ def same(a: Any, b: Any) -> dict | None:
 
 
 def head(label: str) -> tuple[str, str]:
-    """A label without the one currency it ends with, and that currency as it is written; the label and "" when it has none, names two, or
-    says that the amounts are in thousands."""
+    """A label without the one currency it ends with, and that currency as it is written; the label and "" when it has none, or any other
+    word than those of a plain price (``_HEAD_SAYS``)."""
     m = _HEAD.fullmatch(" ".join(label.split())) if len(label) <= LONGEST else None
-    if not m or _MANY.search(m["rest"]) or any(unicodedata.category(c) == "Sc" for c in m["rest"]) or set(_HEAD_CODES) & set(re.findall(r"\w+", m["rest"])):
+    if not m or re.search(r"[^\w .,:/()-]|[\d_]", m["rest"]) or not set(re.findall(r"\w+", m["rest"].casefold())) <= _HEAD_SAYS:
         return label, ""
     mark = m["a"] or m["b"] or m["c"]
     return m["rest"], _HEAD_WORDS.get(mark, mark)
+
+
+_NAMES_MONEY = re.compile(rf"(?<![^\W\d_])(?:{'|'.join([*_HEAD_CODES, *map(re.escape, SHARED), *map(re.escape, SIGNS)])})(?![^\W\d_])")
+
+
+def about_amounts(text: str) -> bool:
+    """Whether a text without a sum of its own speaks of amounts: a cell that may say what the numbers below it are in."""
+    said = set(re.findall(r"[^\W\d_]+", text.casefold()))
+    return bool(_NAMES_MONEY.search(text) or any(unicodedata.category(c) == "Sc" for c in text) or said & {"euro", "euros"})
 
 
 def under(label: str, cell: str) -> str:
