@@ -88,7 +88,7 @@ def test_static_a_try_says_why_a_field_is_left_out_and_does_not_count_it_as_fill
 
 def test_static_what_a_page_gives_is_added_to_the_form_and_an_older_try_is_not_shown_as_the_forms_answer():
     js = src("orders.js")
-    assert "add.addEventListener('click', () => { if (!as) addPath(type, p); });" in js and "f.map[row.name] = p.path;" in js
+    assert "add.addEventListener('click', () => { if (!as) addPath(type, p); });" in js and "f.map[keyOf(row)] = p.path;" in js
     assert "const same = t.sig === readSig(S.form);" in js and "!same ? sinceTry(t) : rows.length" in js
     assert "'not shown: a check flagged the text'" in js
     assert js.index("'The order reads no type of data yet. '") < js.index("'The page tried does not carry '")   # no type picked is not a page without data
