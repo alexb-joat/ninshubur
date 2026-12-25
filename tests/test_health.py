@@ -379,8 +379,8 @@ def test_the_json_form_is_the_healthz_trio(home, capsys, monkeypatch):
 def test_the_command_works_when_the_config_is_broken(home, capsys, monkeypatch):
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
     (home / "config.yaml").write_text("sources: [unclosed")
-    assert main(["health"]) == 0
-    assert "health: ok" in capsys.readouterr().out
+    assert main(["health"]) == 1  # it answers, and says so: every command that loads this file refuses
+    assert "config_unreadable: config.yaml is refused" in capsys.readouterr().out
 
 
 # -- the database itself ----------------------------------------------------------------------------------------------

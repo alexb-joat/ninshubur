@@ -565,10 +565,13 @@ def test_a_forced_run_with_nothing_to_ask_does_not_advise_force(cli, home, serve
 
 
 def test_health_does_not_say_ok_while_policy_yaml_is_refused(cli, home):
-    (home / "policy.yaml").write_text("fetch: [1, 2\n", encoding="utf-8")
-    assert cli("check")[0] == 3
-    code, out = cli("health")
-    assert code == 1 and "policy_unreadable: policy.yaml " in out and str(home / "policy.yaml") in out and "Traceback" not in out
+    """The page and ``/healthz`` carry this line too, so it names neither the folder nor anything in the file."""
+    for text in ("fetch:\n  hosts: [invented-client.example\n", "fetch: {denied_hosts: ['my invented client']}\n"):
+        (home / "policy.yaml").write_text(text, encoding="utf-8")
+        assert cli("check")[0] == 3
+        code, out = cli("health")
+        assert code == 1 and "policy_unreadable: policy.yaml is refused" in out and "`ninshubur check`" in out and "Traceback" not in out
+        assert str(home) not in out and "invented" not in out
 
 
 SHAPES = {"a company as a bare name": ("target_companies: [Acme]", "target_companies must be a list of {name: ...} entries"),
@@ -578,6 +581,27 @@ SHAPES = {"a company as a bare name": ("target_companies: [Acme]", "target_compa
           "thresholds as a list": ("thresholds: [0.5]", "thresholds must be a mapping"),
           "places as a list": ("geos: [Lisbon]", "geos must be a mapping"),
           "tiers as a word": ("tiers: b", "tiers must be a mapping")}
+
+
+def test_health_does_not_say_ok_while_config_yaml_is_refused(cli, home):
+    (home / "config.yaml").write_text("budgets: {daily_human_minutes: invented}\n", encoding="utf-8")
+    assert cli("check")[0] == 3
+    code, out = cli("health")
+    assert code == 1 and "config_unreadable: config.yaml is refused" in out and "policy_unreadable" not in out
+    assert str(home) not in out and "invented" not in out
+
+
+def test_a_broken_settings_file_gets_its_own_line_only(cli, home):
+    (home / "settings.yaml").write_text("relevance: [1, 2\n", encoding="utf-8")
+    code, out = cli("health")
+    assert code == 1 and "settings_unreadable" in out and "config_unreadable" not in out
+
+
+def test_an_empty_profile_entry_is_empty_whatever_its_shape(cli, home):
+    lines = "".join(f"    {k}\n" for k in ("geos: []", "tiers: []", "thresholds: []", "weights: ''", "target_companies: {}", "tools_in_use: {}"))
+    (home / "profiles.yaml").write_text(f"profiles:\n  me:\n{lines}", encoding="utf-8")
+    code, out = cli("profiles", "check")
+    assert code == 0 and "must be" not in out, out
 
 
 @pytest.mark.parametrize("shape", SHAPES)

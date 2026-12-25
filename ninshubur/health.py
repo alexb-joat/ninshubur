@@ -2,11 +2,12 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Sixteen rules, each a short code, one plain sentence and a start time:
+Seventeen rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
-``policy_unreadable``  ``policy.yaml`` is refused, so every command but this one refuses: ``degraded``.
+``config_unreadable``  ``config.yaml`` is refused, so every command that loads it refuses: ``degraded``.
+``policy_unreadable``  ``policy.yaml`` is refused, so every command that needs it refuses: ``degraded``.
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
                     daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
@@ -124,9 +125,9 @@ STOPPED_AWAKE_S = 1800.0
 
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
           settings: str = "", untested: frozenset[str] = frozenset(),
-          policy: str = "") -> Health:
+          policy_refused: bool = False, config_refused: bool = False) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
-    ``unusable``, ``settings``, ``untested`` and ``policy`` come from the config and policy files, so ``read`` passes them in."""
+    ``unusable``, ``settings``, ``untested`` and the two ``_refused`` come from the config and policy files, so ``read`` passes them in."""
     home = Path(home)
     rows: list[Reason] = []
     stop = _stop_rule(home, now)
@@ -135,10 +136,15 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         if (hit := _database_unreadable(home, now)) is not None:  # first: most rules below say nothing without it
             rows.append(hit)
-        if policy:  # from ``read`` too: what ``check`` refuses must not read ``ok``
-            rows.append(Reason("policy_unreadable", f"policy.yaml is refused, so no command runs and no daemon starts: {policy}.", now, "degraded"))
+        if policy_refused:  # from ``read`` too. Not why: that text quotes the file and names the folder, and ``/healthz`` shows this line
+            rows.append(Reason("policy_unreadable", "policy.yaml is refused, so every command that needs it refuses and no daemon can start "
+                               "(`ninshubur stop` still works). `ninshubur check` says what is wrong with it.", now, "degraded"))
+        if config_refused and not settings:  # a broken settings.yaml makes the config refuse too, and has its own line
+            rows.append(Reason("config_unreadable", "config.yaml is refused, so every command that loads it refuses and no daemon can start "
+                               "(`ninshubur stop` still works). `ninshubur check` says what is wrong with it.", now, "degraded"))
         if settings:  # from ``read``, like ``unusable``
-            rows.append(Reason("settings_unreadable", f"settings.yaml can't be used, so no command runs: {settings}.", now, "degraded"))
+            rows.append(Reason("settings_unreadable", f"settings.yaml can't be used, so every command that loads the configuration refuses: "
+                               f"{settings}.", now, "degraded"))
         beats = heartbeat.read(home, now - 60 * 86400, now)
         boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so,
         if boot is not None and now - boot > STARTING_S:  # but a daemon that stays away was perhaps gone before it
@@ -196,19 +202,21 @@ def untested(cfg, home: Path, now: float) -> frozenset[str]:
 def read(home: Path, now: float) -> Health:
     """``check`` for a command or the page: it also asks the config whether main reads the hand-off files at all (when
     the config cannot be read, it assumes it does)."""
-    inbox, broken, waiting, refused = True, [], frozenset(), ""
+    inbox, broken, waiting, policy_refused, config_refused = True, [], frozenset(), False, False
     try:
         cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
         inbox = cfg.get("explorer", "read_inbox", default=True) is not False
         broken = unusable(cfg)
         waiting = untested(cfg, home, now)
-    except PolicyError as e:
-        refused = " ".join(str(e).split())
-    except (ConfigError, OSError):
+    except PolicyError:
+        policy_refused = True
+    except ConfigError:
+        config_refused = True
+    except OSError:
         pass
     from .settings import read_overlay  # lazy, like the rest of what only one rule needs
     return check(home, now, inbox_enabled=inbox, unusable=broken, settings=read_overlay(home).unreadable, untested=waiting,
-                 policy=refused)
+                 policy_refused=policy_refused, config_refused=config_refused)
 
 
 def lines(h: Health, local=None) -> list[str]:
