@@ -7,11 +7,13 @@ from __future__ import annotations
 import csv
 import io
 import re
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from ninshubur.__main__ import main
 from ninshubur.db import connect
+from ninshubur.export import stored_day
 from ninshubur.schemas import parse_when
 from tests.conftest import write_config
 
@@ -93,8 +95,6 @@ def test_an_event_with_a_time_of_day_is_shown_on_the_day_it_is_in_your_zone(desk
     assert f"event_start {day}" in table(tmp_path / "i.csv")[0]["dates"]
 
 
-def test_a_review_date_is_the_day_that_was_set(home, desk):
-    from ninshubur.export import stored_day
-    from zoneinfo import ZoneInfo
+def test_a_review_date_is_the_day_that_was_set():
     due = parse_when("2027-01-01") + 90 * 86400
     assert {stored_day(due, ZoneInfo(z)) for z in ZONES} == {"2027-04-01"} and stored_day(None, ZoneInfo("UTC")) == "-"

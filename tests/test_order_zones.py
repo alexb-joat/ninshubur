@@ -12,8 +12,9 @@ import pytest
 
 from ninshubur import orders
 from ninshubur.db import connect
+from ninshubur.explorer.handoff import _keep_from_other_pages, _order_item
 from ninshubur.results import order_csv, order_table
-from ninshubur.schemas import parse_when, project
+from ninshubur.schemas import get_schema, parse_when, project, register_order, written_zone
 from tests.conftest import NOW
 from tests.test_order_results import ORDER, put
 
@@ -35,8 +36,6 @@ def conn(home):
 
 def stored(order, name: str, starts, deadline=None):
     """What main stores for a line whose fields the page gave as they stand here."""
-    from ninshubur.explorer.handoff import _order_item
-    from ninshubur.schemas import get_schema, register_order
     page = f"https://shelf.example/{name}"
     given = {k: v for k, v in {"name": name, "page": page, "starts": starts, "deadline": deadline}.items() if v is not None}
     [row] = project(given, get_schema(register_order(order.id, order.fields)), NOW).rows
@@ -97,7 +96,6 @@ def test_one_moment_written_in_two_zones_is_still_one_record(conn):
 
 
 def test_a_start_kept_from_another_page_keeps_its_zone(conn, order):
-    from ninshubur.explorer.handoff import _keep_from_other_pages
     keep(conn, stored(order, "Tides", "2027-06-10T00:30:00+02:00"))
     later = stored(order, "Tides", None)
     later.attrs["page"] = "https://shelf.example/list"
@@ -110,7 +108,6 @@ def test_a_start_kept_from_another_page_keeps_its_zone(conn, order):
 @pytest.mark.parametrize("text, zone", [("2027-06-10T19:30+02:00", 7200), ("2027-06-10T19:30Z", 0), ("2027-06-10T19:30", None),
                                         ("2027-06-10", None), ("June 10, 2027", None), ("soon", None), (1812000000, None), (None, None)])
 def test_the_zone_a_text_names(text, zone):
-    from ninshubur.schemas import written_zone
     assert written_zone(text) == zone
 
 
