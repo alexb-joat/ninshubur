@@ -50,7 +50,6 @@ from .shown import (
     MAX_NAMED,
     VISITS,
     _pairs,
-    _walk as _seen,
     a_home,
     beside,
     for_a_person,
@@ -60,6 +59,9 @@ from .shown import (
     refused,
     speaks_of,
     words,
+)
+from .shown import (
+    _walk as _seen,
 )
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
@@ -785,7 +787,8 @@ _PRICE_PROPS = frozenset({"price", "lowPrice", "highPrice", "minPrice", "maxPric
 _TAKEN_BACK = frozenset({"s", "del", "strike"})
 _UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
 _APART = frozenset({"nav", "aside", "footer"})   # another thing's struck price stands here
-_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
+_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?"
+                     r"|[0-9]+(?:[.,][0-9]+)?")
 _PLAIN_AMOUNT = re.compile(r"[0-9]+(?:[.,][0-9]+)?")
 _A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:EUR|USD|GBP|CHF|PLN|SEK|NOK|DKK|CZK|RSD|HUF|RON|JPY|CNY|AUD|CAD|NZD)\b|zł|Kč|\bkr\b|\bFt\b|руб|дин")
 
@@ -886,7 +889,8 @@ def _another_year(value: str, said: str) -> bool:
 def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
                      from_data: list[set[str]], labelled: dict[str, str]) -> None:
     """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
-    a price the page shows only struck through, and a price of 0 no label of the page's own says, and, on a page about one thing, a date of another year than the one its label shows
+    a price the page shows only struck through, and a price of 0 no label of the page's own says,
+    and, on a page about one thing, a date of another year than the one its label shows
     (``labelled``, by field). A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
     if labelled:   # one record, the page's own

@@ -262,7 +262,7 @@ LOOM_ROWS = [
     ("Wren table loom", f"{CARROW}/small/wren", 310.0, "GBP", "UsedCondition", "2026-10-28", 40.0, None),   # its notes are over 200 characters
     ('Pike rigid heddle 24"', f"{CARROW}/small/pike", 95.0, "GBP", "NewCondition", "2026-11-02", 61.0, "Never warped."),
     ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, "2026-10-28", None, None),   # "SlightlyScratched", "28/10/2026"
-    ("Tapestry frame", f"{CARROW}/small/frame", 0.0, "GBP", "UsedCondition", None, 75.0, None),   # "last week"
+    ("Tapestry frame", f"{CARROW}/small/frame", None, "GBP", "UsedCondition", None, 75.0, None),   # "last week"; a 0 no label of the page says
     ("Bracken four-shaft", f"{YARD}/l/1", 540.0, "EUR", "UsedCondition", "2026-09-30", 100.0, None),
     ("Dobby loom, oak", f"{YARD}/l/2", None, "EUR", "UsedCondition", "2026-10-02", 130.0, None),   # "1.250,00 €"
     ("Folding loom", f"{YARD}/l/3", None, None, "UsedCondition", "2026-10-02", 90.0, None),   # "620 EUR"
