@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Eight rules, each a short code, one plain sentence and a start time:
+Nine rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
+``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
@@ -72,7 +73,8 @@ def _name(raw: object) -> str:
     return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
 
 
-def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = ()) -> Health:
+def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
+          settings: str = "") -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
     home = Path(home)
     rows: list[Reason] = []
@@ -82,6 +84,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         if (hit := _database_unreadable(home, now)) is not None:  # first: most rules below say nothing without it
             rows.append(hit)
+        if settings:  # from ``read``, like ``unusable``
+            rows.append(Reason("settings_unreadable", f"settings.yaml can't be used, so no command runs: {settings}.", now, "degraded"))
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
         for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
@@ -121,7 +125,8 @@ def read(home: Path, now: float) -> Health:
         broken = unusable(cfg)
     except (PolicyError, ConfigError, OSError):
         pass
-    return check(home, now, inbox_enabled=inbox, unusable=broken)
+    from .settings import read_overlay  # lazy, like the rest of what only one rule needs
+    return check(home, now, inbox_enabled=inbox, unusable=broken, settings=read_overlay(home).unreadable)
 
 
 def lines(h: Health, local=None) -> list[str]:

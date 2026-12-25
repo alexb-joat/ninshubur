@@ -165,5 +165,10 @@ running (a command was killed and left the file behind), the refusal names the f
 The file is read with the same checks as `apply`: an entry for a guardrail key, an unknown key or a value out of bounds is
 ignored with a warning and never applied (each command that loads the configuration prints it on standard error;
 `settings list` prints it once, under the list, on standard output instead); the entries that pass are used.
-`apply` and `undo` refuse to rewrite a `settings.yaml` that holds such an entry, or that is not valid YAML, until you
-have removed it, so they never drop something you wrote by accident.
+`apply` and `undo` refuse to rewrite a `settings.yaml` that holds such an entry until you have removed it, so they never
+drop something you wrote by accident.
+
+A file that can't be read at all (saved in another character set than UTF-8, broken YAML, a list, no right to read it) is
+refused by every command that loads the configuration, with exit status 3 and one line that names the file and the way
+out. Left out, a value you set to 0 would be the default again. `ninshubur health` still answers and names the file, and a
+daemon that is running keeps the settings it started with.

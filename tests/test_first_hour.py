@@ -314,12 +314,73 @@ def test_a_file_in_another_character_set_is_named_with_how_to_save_it(cli, home,
             "Save the file again as UTF-8")
 
 
-@pytest.mark.parametrize("name", ["settings.yaml", "boards.yaml"])
+UNREADABLE = {"cp1252": ("corroboration_value_usd: 0  # André\n".encode("cp1252"), "is not saved as UTF-8 (line 1 "),
+              "utf-16": ("corroboration_value_usd: 0\n".encode("utf-16"), "is not saved as UTF-8 (line 1 "),
+              "broken YAML": (b"corroboration_value_usd: 0\na: [1, 2\n", "cannot be read as YAML (line "),
+              "a list": (b"- corroboration_value_usd\n", "must be a mapping")}
+
+
+@pytest.mark.parametrize("damage", UNREADABLE)
+def test_settings_that_cannot_be_read_are_refused_and_not_replaced_by_the_defaults(cli, home, damage):
+    """With the file left out, a value the owner set to 0 would be the default 300 again."""
+    data, said = UNREADABLE[damage]
+    (home / "settings.yaml").write_bytes(data)
+    for args in (("check",), ("status",), ("run", "--replay", "x"), ("settings", "list"),
+                 ("settings", "apply", "base_value_usd.cfp_submit=900", "--yes"), ("settings", "undo")):
+        refused(cli(*args), str(home / "settings.yaml"), said, "Save the file again as UTF-8" if "UTF-8" in said else "Correct")
+    assert (home / "settings.yaml").read_bytes() == data
+    code, out = cli("health")
+    assert code == 1 and "settings_unreadable: settings.yaml " in out and said in out and "Traceback" not in out
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file rights that bind this user")
+def test_settings_this_user_may_not_read_are_refused(cli, home):
+    (home / "settings.yaml").write_text("corroboration_value_usd: 0\n", encoding="utf-8")
+    (home / "settings.yaml").chmod(0)
+    refused(cli("check"), str(home / "settings.yaml"), "Permission denied", "make the file readable")
+
+
+@pytest.mark.parametrize("empty", ["", "# nothing yet\n", "{}", "[]"])
+def test_empty_settings_are_none(cli, home, empty):
+    (home / "settings.yaml").write_text(empty, encoding="utf-8")
+    assert cli("check")[0] == 0 and cli("health")[0] == 0
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs file rights that bind this user")
+def test_an_env_file_this_user_may_not_read_gets_advice_about_that_file(cli, home, tmp_path, monkeypatch):
+    here = tmp_path / "project"
+    here.mkdir()
+    monkeypatch.chdir(here)
+    (here / ".env").write_text("SOME_KEY=1\n", encoding="utf-8")
+    (here / ".env").chmod(0)
+    got = cli("check")
+    refused(got, f"cannot read {here / '.env'}: Permission denied", "make the file readable for you, or run ninshubur from another folder")
+    assert "NINSHUBUR_HOME" not in got[1] and str(home) not in got[1]
+
+
 @pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
-def test_an_overlay_in_another_character_set_is_named_and_left_out(cli, home, name, encoding):
-    (home / name).write_bytes("# written by André\n".encode(encoding))
+def test_an_env_file_in_another_character_set_is_named_without_its_values(cli, home, encoding):
+    (home / ".env").write_bytes("SOME_KEY=hunter2é\n".encode(encoding))
+    (home / ".env").chmod(0o600)
+    got = cli("check")
+    refused(got, f"cannot read {home / '.env'}: it is not saved as UTF-8 (line 1 ", "Save the file again as UTF-8")
+    assert "hunter2" not in got[1]
+
+
+def test_a_file_outside_the_data_folder_gets_no_advice_about_the_folder(home, tmp_path):
+    from ninshubur.__main__ import cannot_open
+    assert "NINSHUBUR_HOME" in cannot_open(PermissionError(13, "Permission denied", str(home / "logs")), home)
+    assert "NINSHUBUR_HOME" in cannot_open(PermissionError(13, "Permission denied", str(home.parent)), home)
+    said = cannot_open(PermissionError(13, "Permission denied", str(tmp_path / "other" / "x")), home)
+    assert "NINSHUBUR_HOME" not in said and str(tmp_path / "other" / "x") in said and "you may read and write it" in said
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_boards_in_another_character_set_are_named_and_left_out(cli, home, encoding):
+    """Left out, they only mean fewer fetches; the commands that write the file refuse (tests/test_boards.py)."""
+    (home / "boards.yaml").write_bytes("# written by André\n".encode(encoding))
     code, out = cli("check")
-    assert code == 0 and "Traceback" not in out and name in out
+    assert code == 0 and "Traceback" not in out and "boards.yaml" in out
     assert "it is not saved as UTF-8 (line 1 holds a character in another encoding). Save the file again as UTF-8" in out
 
 

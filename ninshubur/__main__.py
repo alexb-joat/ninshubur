@@ -1783,6 +1783,9 @@ def cannot_open(e: OSError | sqlite3.Error, home: Path) -> str | None:
     """What to say, and what to do, when the data folder or its database can't be opened. None for an error that is not the
     computer's or the file's (a bug of ours), which keeps its traceback."""
     if isinstance(e, OSError):
+        at, folder = Path(e.filename or home).absolute(), home.absolute()
+        if at != folder and folder not in at.parents and at not in folder.parents and e.errno not in (errno.ENOSPC, errno.EDQUOT):
+            return f"cannot use {at}: {e.strerror or type(e).__name__}; check that it is there and that you may read and write it"
         step = ("free some space on its disk" if e.errno in (errno.ENOSPC, errno.EDQUOT)
                 else "make it a folder you can write to, or set NINSHUBUR_HOME to a folder you can write to")
         return f"cannot use {e.filename or home}: {e.strerror or type(e).__name__}. The data folder is {home}; {step}"
