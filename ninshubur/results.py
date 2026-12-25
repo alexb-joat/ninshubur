@@ -790,6 +790,8 @@ def cmd_order_results(args, app) -> int:
     if args.json:
         print(_json.dumps({k: v for k, v in table.items() if k != "fixed"}, ensure_ascii=True))
     elif args.csv:
+        if reconfigure := getattr(sys.stdout, "reconfigure", None):   # a redirect on Windows is cp1252, which has no byte-order mark
+            reconfigure(encoding="utf-8")
         sys.stdout.write(order_csv(table))
         if "left_out_by_words" in table:   # beside the file, which has no place for it
             print(left_out_line(table), file=sys.stderr)
