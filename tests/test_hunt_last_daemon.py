@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
+import threading
 
+from ninshubur.db import connect
 from tests.conftest import DEFAULT_SOURCES, SAMPLE_ROUTES, Env, load_sample, write_config
 from tests.test_schedule import hn_router
 
@@ -53,3 +56,23 @@ def test_a_source_disabled_during_a_crawl_is_not_asked(home):
     report = asyncio.run(env.scheduler.run_source("hn"))
     assert env.seen.calls == [] and env.source("hn")["enabled"] == 0
     assert report.note == "not fetchable: paused"
+
+
+def test_two_first_opens_of_a_new_data_folder_at_once_both_work(tmp_path):
+    failed = []
+
+    def open_it(home, barrier):
+        barrier.wait()
+        try:
+            connect(home).close()
+        except sqlite3.OperationalError as e:
+            failed.append(str(e))
+
+    for n in range(60):
+        barrier = threading.Barrier(2)
+        pair = [threading.Thread(target=open_it, args=(tmp_path / str(n), barrier)) for _ in range(2)]
+        for t in pair:
+            t.start()
+        for t in pair:
+            t.join()
+    assert failed == []

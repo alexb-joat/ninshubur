@@ -189,6 +189,20 @@ def _private(path: Path) -> None:
             pass
 
 
+def _write_ahead(conn: sqlite3.Connection) -> None:
+    """``journal_mode=WAL``, tried for up to 30 s: while another program makes the same new database, SQLite refuses this
+    one change at once, whatever the connection's timeout."""
+    until = time.monotonic() + 30
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or time.monotonic() > until:
+                raise
+            time.sleep(0.02)
+
+
 def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Connection:
     path = path or db_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -199,7 +213,7 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
     conn = sqlite3.connect(str(path), timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
+        _write_ahead(conn)
         conn.execute("PRAGMA synchronous=NORMAL")
         conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=30000")

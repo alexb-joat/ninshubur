@@ -84,6 +84,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.
 - A source is no longer asked sooner than the `base_interval_s` you set: not when it is above the adapter's longest wait, not just after you make it longer, and not by the random spread of run times.
 - A Greenhouse, Ashby or Lever board name that can't be asked for (a capital letter on Greenhouse, a space, a comma) is now named by `check` and `run`; before, it was skipped without a word beside a good one.
