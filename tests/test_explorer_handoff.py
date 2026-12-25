@@ -22,6 +22,7 @@ from ninshubur.db import connect, rows
 from ninshubur.explorer import handoff
 from ninshubur.explorer.handoff import Writer, check_line, out_dir, read_inbox
 from ninshubur.logs import JsonlLog, read_jsonl
+from ninshubur.schemas import parse_when
 from tests.conftest import NOW, write_config
 
 REPO = Path(__file__).parents[1]
@@ -808,3 +809,23 @@ def test_a_version_1_line_with_the_order_keys_is_still_refused_as_before(env):
     _, read, _ = env
     line = json.dumps({**rec(), "v": 1, "id": "x", "found_at": NOW, "order": "courses-ml", "fields": {}}).encode()
     assert check_line(line) == (None, "wrong_keys")
+
+
+@pytest.mark.parametrize("start,end", [("2027-05-04T00:00:00+02:00", "2027-05-06T00:00:00+02:00"),
+                                       ("2027-05-04T19:00:00-07:00", "2027-05-06T23:00:00-07:00"),
+                                       ("2027-05-04T23:30:00+00:00", "2027-05-06"),
+                                       ("Tue, 4 May 2027 00:30:00 +0200", "May 6, 2027")])
+def test_an_events_day_is_the_one_the_page_wrote(start, end):
+    """The day is shown in UTC or in the person's zone: neither may move it to the day before or after."""
+    item = handoff._item(rec(id="x", found_at=NOW, start=start, end=end), (), NOW)
+    [d] = item.dates
+    for offset in (0, 11):  # a day alone stays midnight UTC, so it is not moved west here
+        assert time.strftime("%Y-%m-%d", time.gmtime(d.at + offset * 3600)) == "2027-05-04"
+        assert time.strftime("%Y-%m-%d", time.gmtime(d.end + offset * 3600)) == "2027-05-06"
+    if "T" in start:
+        assert time.strftime("%Y-%m-%d", time.gmtime(d.at - 11 * 3600)) == "2027-05-04"
+
+
+def test_a_jobs_posted_time_stays_the_moment():
+    item = handoff._item(rec(id="x", type="hiring", found_at=NOW, start="2026-05-04T19:00:00-07:00"), (), NOW)
+    assert item.published_at == item.dates[0].at == parse_when("2026-05-05T02:00:00Z")

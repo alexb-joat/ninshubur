@@ -47,7 +47,7 @@ from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
-from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str, written_zone
+from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str, written_day, written_zone
 from .caps import OPTIONAL_KEYS, RECORD_CAPS
 from .traps import canonical
 
@@ -91,6 +91,17 @@ def published_time(value, now: float) -> float | None:
     """The time a ``published`` text names, or None when it is no text, does not parse, or is later than ``now`` plus ``SKEW``."""
     at = parse_when(value) if isinstance(value, str) and value else None
     return at if at is not None and at <= now + SKEW else None
+
+
+def event_time(value: str) -> float | None:
+    """When an event starts or ends. Its day is the one the page wrote: 19:00-07:00 on 4 May is already 5 May in UTC, and
+    midnight +02:00 is still 3 May. A day alone is stored as before (midnight UTC). A day with a time that is not that moment
+    is stored as noon UTC of the written day, which is that day in every zone from UTC-12 to UTC+11."""
+    at, day = parse_when(value), written_day(value)
+    if at is None or day is None:
+        return at
+    midnight = parse_when(day)
+    return at if at == midnight else midnight + 43200
 
 
 def record_id(r: dict) -> str:
@@ -338,8 +349,9 @@ def check_line(raw: bytes, orders=None, ran=None) -> tuple[dict | None, str]:
 
 def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     name = sanitize_str(r["name"], CAPS["name"]) or ""
-    at = parse_when(r["start"]) if r["start"] else None
-    end = parse_when(r["end"]) if r["end"] else None
+    when = event_time if r["type"] == "event" else parse_when  # a job's posted time is a moment, an event's is a day
+    at = when(r["start"]) if r["start"] else None
+    end = when(r["end"]) if r["end"] else None
     # the publication time of an event is the page's own statement, never later than the fetch (or main's clock) plus a day
     published = at if r["type"] == "hiring" else published_time(r.get("published"), min(float(r["found_at"]), now))
     dates = []
