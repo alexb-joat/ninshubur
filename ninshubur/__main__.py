@@ -892,7 +892,16 @@ def cmd_forget(args, app: App) -> int:
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
                   "out), and `gold build` will not ask for those records again")
     else:
-        print(f"nothing stored matches {t.etype} {t.query!r}" + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
+        print((f"no person record is stored under {t.query!r}; see the close matches below" if t.near
+               else f"nothing stored matches {t.etype} {t.query!r}") + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
+    if other := sorted({e["name"] for e in t.entities if t.etype == "person" and e["name"].casefold() != t.query.casefold()}):
+        print("  counted as the same person: " + ", ".join(repr(n) for n in other))
+    if t.near:
+        print(f"close matches, not deleted, because each may be another person ({len(t.near)}):")
+        for n in t.near[:20]:
+            print(f"  {n!r}")
+        print('  if one of them is the person you mean, run `ninshubur forget person "<that name>"`'
+              + (f" ({len(t.near) - 20} more not shown)" if len(t.near) > 20 else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
           + (" (a namesake is not stored either)" if t.etype == "person" else ""))
     if t.crawled_mentions:

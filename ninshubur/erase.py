@@ -32,6 +32,7 @@ from typing import Any
 from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
 from .db import j, one, rows, uj
 from .logs import JsonlLog
+from .person_forms import differ, likeness, without_address
 
 REMOVED = "[removed]"
 TYPES = ("person", "company")
@@ -252,7 +253,8 @@ class Forgotten:
 
     def marks(self, etype: str, names: Any = (), domains: Any = (), keys: Any = ()) -> list[str]:
         if etype == "person":
-            values = {f"name:{n}" for n in (person_norm(x) for x in names) if n}
+            both = [y for x in names for y in (x, without_address(x))]      # a title makes no second person
+            values = {f"name:{n}" for n in (person_norm(x) for x in both) if n}
         else:
             values = {f"name:{n}" for n in (normalise_name(x) for x in names) if n}
             values |= {f"domain:{d}" for d in (company_domain(x) for x in domains) if d}
@@ -435,6 +437,7 @@ class Target:
     query: str
     names: list[str] = field(default_factory=list)          # every stored spelling, plus the query: what your texts lose
     entities: list[dict] = field(default_factory=list)
+    near: list[str] = field(default_factory=list)           # people's names like the typed one: listed, never deleted
     keys: list[str] = field(default_factory=list)           # company keys (canonical and per entity)
     domains: list[str] = field(default_factory=list)
     item_ids: list[int] = field(default_factory=list)       # a company's hiring items
@@ -516,8 +519,12 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     fg = Forgotten(conn)
     if etype == "person":
         want = person_norm(query)
-        t.entities = [e for e in rows(conn, "SELECT * FROM entities WHERE type='person' ORDER BY id")
-                      if e["key"] == query or (want and person_norm(e["name"]) == want)]
+        bare = person_norm(without_address(query))
+        stored = rows(conn, "SELECT * FROM entities WHERE type='person' ORDER BY id")
+        t.entities = [e for e in stored if e["key"] == query or (want and person_norm(e["name"]) == want)
+                      or (bare and person_norm(without_address(e["name"])) == bare and not differ(query, e["name"]))]
+        taken = {e["id"] for e in t.entities}
+        t.near = sorted({e["name"] for e in stored if e["id"] not in taken and likeness(query, e["name"])})
         t.names = sorted({e["name"] for e in t.entities} | {query})
         t.already_forgotten = fg.has("person", name=query)
     else:
