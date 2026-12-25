@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -767,6 +768,8 @@ class Fetcher:
         self._client = httpx.AsyncClient(
             transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},
+            # A jar that accepts no domain: a Set-Cookie is neither kept nor sent back, to that site or any other.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
 
     async def aclose(self) -> None:
