@@ -261,7 +261,7 @@ LOOM_ROWS = [
     ("Tarn counterbalance", f"{CARROW}/floor/tarn", None, None, None, None, 110.0, None),
     ("Wren table loom", f"{CARROW}/small/wren", 310.0, "GBP", "UsedCondition", "2026-10-28", 40.0, None),   # its notes are over 200 characters
     ('Pike rigid heddle 24"', f"{CARROW}/small/pike", 95.0, "GBP", "NewCondition", "2026-11-02", 61.0, "Never warped."),
-    ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, None, None, None),   # "SlightlyScratched", "28/10/2026"
+    ("Inkle loom, beech", f"{CARROW}/small/inkle", 45.0, "GBP", None, "2026-10-28", None, None),   # "SlightlyScratched", "28/10/2026"
     ("Tapestry frame", f"{CARROW}/small/frame", 0.0, "GBP", "UsedCondition", None, 75.0, None),   # "last week"
     ("Bracken four-shaft", f"{YARD}/l/1", 540.0, "EUR", "UsedCondition", "2026-09-30", 100.0, None),
     ("Dobby loom, oak", f"{YARD}/l/2", None, "EUR", "UsedCondition", "2026-10-02", 130.0, None),   # "1.250,00 €"
@@ -328,9 +328,9 @@ SHEET_ROWS = [(name, f"sheets.ardley.example/sheet/{n}", n, *rest) for n, (name,
     ("Ardley, west sheet", "1921-04-11", None, TOWN, None, None, None),
     ("Ardley, east sheet", "1921-04-12", "1923-05-02", TOWN, "Quenby Press", None, None),
     ("Tolland", "1921-04-13", None, TOWN, None, None, None),
-    ("Carrow", None, None, TOWN, None, None, None),              # "14/04/1921"
+    ("Carrow", "1921-04-14", None, TOWN, None, None, None),      # "14/04/1921"
     ("Pelham Cross", "1921-04-15", None, TOWN, None, None, None),
-    ("Market Fenn", None, None, TOWN, None, None, None),         # "16.04.1921"
+    ("Market Fenn", "1921-04-16", None, TOWN, None, None, None), # "16.04.1921"
 ], 1)]
 
 
@@ -482,13 +482,14 @@ def test_the_trace_says_which_records_were_refused_and_which_fields_were_left_ou
 
 
 @needs_bwrap
-def test_a_try_says_a_date_it_cannot_read_and_a_text_over_its_size_are_left_out_and_keeps_the_record(machine):
+def test_a_try_says_a_value_it_cannot_read_and_a_text_over_its_size_are_left_out_and_keeps_the_record(machine):
     tried = machine.post("/api/order/try", {"order": LOOMS, "url": f"https://{CARROW}/small", "confirm": True})
     left = [{f["name"]: f["left_why"] for f in rec["fields"] if f["left_out"]} for rec in tried["records"]]
     assert left == [{"notes": "longer than this field takes (200 characters)"}, {},
-                    {"condition": "not one of this field's values", "listed": "not a full date (a day, a month by name or in ISO order, a year)"}]
+                    {"condition": "not one of this field's values"}]
     assert [r["handed_off"] for r in tried["records"]] == [True, True, True]
     assert [f["value"] for f in tried["records"][1]["fields"] if f["name"] == "listed"] == ["2026-11-02"]
+    assert [f["value"] for f in tried["records"][2]["fields"] if f["name"] == "listed"] == ["2026-10-28"]   # "28/10/2026"
 
 
 # -- a second rehearsal -----------------------------------------------------------------------------------------------------------

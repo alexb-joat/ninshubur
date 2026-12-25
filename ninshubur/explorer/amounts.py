@@ -4,7 +4,8 @@
 
 The strict reading (``money.read``) goes first and decides every number and currency here too; this only takes off a remark that leaves the
 amount what it was, from a closed list, or one that says what the field's own name says already. Every other word stays, so the strict
-reading refuses the rest: a price per night, plus tax, a deposit, "from" and "members only" fill no field that does not ask for them. An
+reading refuses the rest: a price per night, plus tax, a deposit, "from" and "members only" fill no field that does not ask for them. A
+second sum is left out only in brackets, with words that say it is for something more or for other people ("(with lunch: 40 €)"). An
 amount is never made from "free", as nothing says its currency."""
 from __future__ import annotations
 
@@ -51,6 +52,9 @@ _UNIT_NAMES = _WRITTEN | _names("""
     day: daily täglich
     week: weekly wöchentlich
     month: monthly monatlich mensuel mensual mensile
+    seat: seat place ticket entry participant sitz sitzplatz platz karte ticket teilnehmer teilnehmerin billet entrée participant participante entrada
+    seat: plaza biglietto posto partecipante deelnemer kaartje biljett deltagare billett billet deltaker deltager bilet miejsce uczestnik karta mesto
+    seat: место билет участник
     year: yearly annual annually jährlich annuel anual annuo
     h: hourly
 """)
@@ -65,6 +69,54 @@ _RATE = re.compile(
     rf"\s*[,;]?\s*\(?(?:(?:/|(?<![^\W\d_])(?:{_PER_WORDS})(?![^\W\d_]))\s*(?:(?:{_PER_WORDS})\s+)?(?P<unit>{_UNIT_WORDS})"
     rf"|(?<![^\W\d_])(?P<short>{'|'.join(re.escape(s) for s in sorted(_SHORT_RATES, key=len, reverse=True))}"
     r"|each|nightly|daily|weekly|monthly|yearly|annually|hourly|monatlich|täglich|wöchentlich|jährlich))(?![^\W\d_])\)?", re.I)
+
+# "£12 per person" is the sum one visitor pays where the field asks for a fee to take part; for a price it may be a share of a cabin's.
+_FEES = frozenset("entry entrance admission course class workshop tuition participation registration eintritt teilnahme".split())
+_RENTS = frozenset("rent miete loyer alquiler affitto huur hyra husleie czynsz".split())
+# What is in the sum already ("including breakfast"), to the end.
+_HOLDS = re.compile(
+    r"\s*[,;]?\s*\(?(?<![^\W\d_])(?:(?:incl?\.?|including|includes|inkl\.?|inklusive|y\s+compris|incluyendo|inclusief|включая)\s+(?P<a>[^0-9()+/]{2,40})"
+    r"|(?P<b>(?:[^\W\d_]+\s+){1,3})(?:is\s+|are\s+)?(?:included|inbegriffen|inklusive|compris|incluido|incluso|inbegrepen))\)?$", re.I)
+# The things that may be: something to eat, to use or to be shown. A tax, a fee, a deposit, an insurance or a word for a person is none, and a
+# word that is not here leaves the field empty.
+_EXTRAS = frozenset("""
+    breakfast lunch dinner supper brunch meal meals food snack snacks drink drinks coffee tea cake wine water refreshments buffet
+    material materials equipment tools towels towel linen bedding wifi guide guiding tour audio audioguide programme booklet
+    frühstück mittagessen abendessen essen imbiss getränk getränke kaffee tee kuchen wein wasser verpflegung material materialien leihgerät
+    leihgeräte ausrüstung handtücher bettwäsche führung programmheft
+    petit déjeuner déjeuner dîner repas goûter boisson boissons café thé gâteau vin matériel équipement serviettes draps visite guidée
+    desayuno almuerzo comida cena merienda bebida bebidas té vino agua materiales equipo toallas sábanas visita guiada
+    colazione pranzo pasto pasti bevanda bevande caffè tè acqua materiale materiali attrezzatura asciugamani lenzuola guidata
+    ontbijt diner maaltijd drankje drankjes koffie thee materiaal handdoeken rondleiding
+    frukost middag fika kaffe morgenmad frokost middagsmad aftensmad måltid drikke guidning
+    śniadanie śniadaniem obiad obiadem kolacja kolacją posiłek posiłkiem kawa kawą materiały materiałami
+    doručak doručkom ručak ručkom večera večerom доручак доручком ручак ручком завтрак завтраком обед обедом ужин ужином
+""".split())
+_JOINS = frozenset("and und et y e en og och i и a an the all le la les el los las il lo gli der die das".split())
+_PAID = _remark(_any("payable_on_arrival payable_in_advance payable_in_cash cash_or_card card_or_cash one-off one-time einmalig pauschal"))
+_PARTS_OF_IT = re.compile(
+    r"\s*[,;]?\s*\(?(?:for\s+)?[0-9]{1,2}\s+(?:monthly\s+)?(?:payments|instalments|installments|months|raten|monate|mensualités|cuotas|rate)\)?$", re.I)
+# A second sum in brackets is for something more, for other people, or an older one.
+_WITH = frozenset("with mit avec con met med z с".split())
+_OTHERS = frozenset("""
+    members member concessions concession reduced_rate children child kids students student seniors mitglieder ermässigt kinder studenten adhérents
+    tarif réduit enfants étudiants socios reducida niños estudiantes soci ridotto bambini studenti leden kinderen medlemmar barn was previously
+""".split())
+
+
+def _only_extras(words: set[str]) -> bool:
+    return bool(words & _EXTRAS) and words <= _EXTRAS | _JOINS
+
+
+def _without_the_second(s: str, named: set[str]) -> str:
+    """The text without a second sum in brackets behind it, when the words there say that it is not the first one's rival."""
+    m = re.fullmatch(r"([^()]*[^\s()])\s*\(([^()]*)\)", s)
+    if not m or len(re.findall(r"[0-9][0-9.,]*", m[2])) != 1:
+        return s
+    words = set(_parts(m[2])) - {"eur", "gbp", "usd", "chf", "pln", "sek", "nok", "dkk"}
+    fits = words and words <= _OTHERS or words & _WITH and _only_extras(words - _WITH)
+    return m[1] if fits and not words & named else s
+
 
 # Words of a field's name that say only that it is a price.
 _GENERIC = frozenset("price prices cost costs fee fees amount "
@@ -116,16 +168,24 @@ def amount(field: str, text: str, labels: tuple[str, ...] = ()) -> dict | None:
     for pattern, code in _CURRENCY_WORDS:
         s = pattern.sub(f" {code} ", s)
 
-    asked = {_UNIT_NAMES[w] for w in named if len(w) > 1 and w in _UNIT_NAMES} - {"in"}
+    if own <= _GENERIC and not own & (_LOW | _HIGH):
+        s = _without_the_second(s, named)
+    asked = {_UNIT_NAMES[w] for w in named if len(w) > 1 and w in _UNIT_NAMES} - {"in", "seat"}
     rates = [" ".join((m["unit"] or m["short"]).casefold().split()) for m in _RATE.finditer(s)]
     found = {_SHORT_RATES.get(r) or _UNIT_NAMES.get(r) for r in rates}
-    if found and found != asked:
+    seats = all(w in _GENERIC or _UNIT_NAMES.get(w) == "seat" for w in own)
+    alone = found == {"seat"} and seats or found == {"person"} and bool(own & _FEES) or found == {"month"} and own <= _RENTS
+    if found and found != asked and (asked or not alone):
         return None
+    if "month" in found:
+        s = _PARTS_OF_IT.sub("", s)
     s = _RATE.sub(" ", s)
 
-    s = _PLAIN.sub(" ", s)
+    s = _PLAIN.sub(" ", _PAID.sub(" ", s))
     if not named & _NOT_TAXED and not _TAX_FIRST.match(s):
         s = _WITH_TAX.sub(" ", s)
+    if (m := _HOLDS.search(s)) and _only_extras(set(_parts(m["a"] or m["b"]))):
+        s = s[:m.start()]
     if not asked and own <= _GENERIC:
         s = _TOTAL.sub(" ", s)
     says = own - _GENERIC - _LOW - _HIGH

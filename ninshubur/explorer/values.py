@@ -18,6 +18,7 @@ LONGEST = 64   # characters: a longer text says more than one value
 SEVERAL = "several numbers"
 TWO_WAYS = "a number that reads as thousands and as decimals"
 OTHER_UNIT = "a unit the field's name does not ask for"
+ANOTHER = "a word beside it that may make it the number of something else"
 NOT_WHOLE = "it is no whole number, or none in the field's unit"
 
 _WORD = re.compile(r"[^\W\d_]+")
@@ -225,6 +226,95 @@ def _converted(n: Fraction, have: str, want: str) -> Fraction | None:
     return n * size / unit if kind == other else None
 
 
+# -- the words after a value -------------------------------------------------------------------------------------------------------------
+# What a remark may say is open, so after a number or a day only words known to change nothing may stand. A place is none of them: "in Aussicht"
+# is written as "in Kassel" is, and a cancelled row can say so in its cell for the place too.
+# "Score 7" is a score of seven, where "Module 7" is the seventh of them.
+_GRADES = frozenset("score rating grade level points note".split())
+_NO_NOUN = frozenset("max maximum most limit min minimum least count number total overall no anzahl nombre numero número antal aantal liczba broj".split())
+_JOINED_BY = frozenset("in at on for of to from with by per and or im am an auf für fuer von mit und de du des en au aux à a pour par avec et del della "
+                       "di da con e y para por i och og med på til van voor met w na z dla do u "
+                       "za sa в на для с и".split())
+_COUNTED = frozenset("total altogether overall all gesamt insgesamt totale totaal totalt razem łącznie ukupno укупно всего in au".split())
+_OUTSIDE = frozenset(
+    "outside external externally exterior overall außen extérieur exterior esterno buiten utvändigt utvendig udvendig zewnątrz спаружи снаружи".split())
+# What a word speaks of, and the words of a field's name that ask for it: "640 cm wide" is no length.
+_SIDES = [(frozenset(a.split()), frozenset(b.split())) for a, b in (
+    ("long lang largo lungo longueur länge lengte", "length long loa länge longueur"),
+    ("wide across breit ancho largeur breite breedte broad", "width wide beam breadth breite largeur"),
+    ("high tall hoch hauteur höhe alto hoogte", "height high tall höhe hauteur"),
+    ("deep tief profondeur tiefe diep", "depth deep draught draft tiefe profondeur"),
+    ("thick dick", "thickness thick"), ("diameter durchmesser", "diameter"), ("old alt", "age"),
+    ("people persons guests personen personnes personas persone osób человек", "capacity people persons guests visitors"),
+    ("p pp s pages seiten", "pages"), ("stars sterne étoiles estrellas stelle", "rating score stars"))]
+
+
+def _same(a: str, b: str) -> bool:
+    """One word in the singular and the plural, where only the ending differs: cabin and cabins."""
+    a, b = sorted(("".join(c for c in unicodedata.normalize("NFKD", w) if not unicodedata.combining(c)) for w in (a, b)), key=len)
+    return a == b or len(a) >= 3 and b.startswith(a) and (b[len(a):] in ("s", "es") or b[len(a):] == "n" and a.endswith("e"))
+
+
+# "85 kg net" fills a field for a weight whose name says nothing else of it, and "gross" only one that says so.
+_NET, _GROSS = frozenset("net nett netto нетто".split()), frozenset("gross brutto lordo bruto брутто".split())
+_A_WEIGHT = frozenset("weight gewicht mass masse poids peso vikt vaegt vekt waga tezina".split())
+# "4 bedrooms (one on the ground floor)": a bracket that says of some of them where they are or what kind, and nothing else.
+_SOME_OF_THEM = {w: n for n, words in enumerate(("one ein eine eins einer eines un une uno una een en ett jeden jedna",
+                                                 "two zwei deux dos due twee två to dwa dwie",
+                                                 "three drei trois tres tre drie trzy", "four vier quatre cuatro quattro fyra fire cztery"), 1)
+                 for w in words.split()}
+_ROOM_WORDS = frozenset("""
+    on in at the floor ground first second third top upper lower level basement attic loft downstairs upstairs en suite ensuite double single twin
+    im am erdgeschoss obergeschoss dachgeschoss untergeschoss keller ersten zweiten stock etage unten oben doppelzimmer einzelzimmer
+    au à la rez de chaussée premier étage sous sol double simple bas haut
+    planta baja primera arriba abajo piano terra primo secondo
+""".split())
+_ITS_ROOMS = re.compile(r"\s*[^\W\d_]+(?: [^\W\d_]+)?\s*(\(([^\W\d_]+)((?:[ -][^\W\d_]+)+)\))\.?")
+_IS_A_ROOM = frozenset("bedroom bedrooms bathroom bathrooms room rooms shower showers toilet toilets schlafzimmer badezimmer zimmer chambre chambres "
+                       "habitación habitaciones dormitorio dormitorios camera camere".split())
+
+
+def _without_its_rooms(after: str, n: str) -> str:
+    """The words after a number of rooms, without a bracket that says where one of them is or what kind it is."""
+    m = _ITS_ROOMS.fullmatch(after.casefold())
+    if not m or not set(_words(after[:m.start(1)])) & _IS_A_ROOM or not n.isdecimal() or not _SOME_OF_THEM.get(m[2], 99) < int(n):
+        return after
+    return after[:m.start(1)] if set(_words(m[3])) <= _ROOM_WORDS else after
+
+
+def _of_the_weight(words: list[str], own: list[str], labels: tuple[str, ...]) -> frozenset[str]:
+    """Net or gross, the word that says of a weight what the field asks for."""
+    if set(own) - _A_WEIGHT - _NET - _GROSS - _ASKED.keys() - _LAST_ONLY.keys() or not set(own) & (_A_WEIGHT | _NET | _GROSS):
+        return frozenset()
+    told = set(own).union(*map(_words, labels))
+    return (_NET if not told & _GROSS else _GROSS if not told & _NET else frozenset()) if len(words) == 1 else frozenset()
+
+
+def _noun(field: str) -> str:
+    """The word of a field's name that says what is counted or measured, or "" when that is not plain. With a word such as "in" or "of" it is
+    the one before it (``students_in_class``); else the last one, if it is a measure or a plural after a word that is none (``guest_rooms``).
+    Italian and French put it first (``camere_hotel``), so such a name has none. A unit and a word for a count are left out."""
+    words = field.casefold().split("_")
+    while len(words) > 1 and words[0] in _NO_NOUN | _JOINED_BY:
+        words = words[1:]
+    words = words[:next((i for i, w in enumerate(words) if i and w in _JOINED_BY), len(words))]
+    while len(words) > 1 and (words[-1] in _NO_NOUN or words[-1] in _ASKED or words[-1] in _LAST_ONLY):
+        words = words[:-1]
+    if len(words) == 1 or words[-1] in _MEASURED or words[-1] == "people" or words[-1].endswith("s") and not words[-2].endswith("s"):
+        return words[-1]
+    return ""
+
+
+def _said_of(said: set[str], field: str, labels: tuple[str, ...]) -> set[str]:
+    """The words of a remark that a field's name or its labels cover: the name's noun in the singular or the plural, so "12 guests" is no number
+    of ``guest_rooms``, and a name or a label of several words where the text has them all."""
+    out = {w for w in said if _same(w, _noun(field))}
+    for name in (field.casefold().split("_"), *filter(None, map(_words, labels))):
+        if all(any(_same(w, n) for w in said) for n in name):
+            out |= {w for w in said if any(_same(w, n) for n in name)}
+    return out
+
+
 # -- numbers -------------------------------------------------------------------------------------------------------------------------
 _NUMBER = re.compile(r"[0-9](?:[0-9.,'’ ]*[0-9])?")
 _WHOLE = re.compile(r"0|[1-9][0-9]*")
@@ -252,6 +342,62 @@ def _spelt(text: str, kind: str, unit: bool) -> tuple[Fraction | None, bool, str
     return None, False, SEVERAL if re.search(r"[.,'’]? ", text) else "not one number"
 
 
+# What a mark before three digits means on one page. A decimal counts as a sign only with a unit, as "rooms 4,5" is a list.
+_BESIDE = r"\s?(?:km²?|[cm]?m[²2]?|kg|g|t|l|ml|ha|%|°C|ft|lbs?|mi|miles)(?![^\W\d_])"
+_A_SUM = r"\s?(?:€|£|\$|eur|euros?|kr|zł|kč|ft|lei|лв|₽|руб)(?![^\W\d_])"
+# Languages whose numbers have a point before the decimals. A page in any other is taken to write them with a comma.
+_POINT_DECIMALS = frozenset("en zh ja ko he hi th ms ta bn ur ga cy mt sw".split())
+_ONE_COMMA = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2}),([0-9]{3})(?![0-9]|[.,][0-9])")
+_ONE_GROUP = re.compile(r"(?<![\w.,])([1-9][0-9]{0,2})([.,])([0-9]{3})(?=\s?[^\W\d_])")
+
+
+def groups_with(lang: str, shown: str, text: str) -> str:
+    """The mark a page puts before each three digits of a whole number, or "" when that is not clear. Another number on it says so, with a
+    unit and one or two decimals (``12,5 km`` leaves the point), as long as none has the other mark there. No language says it alone, and no
+    price does. Only a length (``text``) is settled, no weight, area or volume: a shop's own number for 1¼ kg is ``1.250 kg`` in every country."""
+    m = _ONE_GROUP.search(text)
+    u = m and _UNIT_THERE.match(text[m.end():])
+    if not u or _UNITS[_WRITTEN.get(u[1]) or _WRITTEN[u[1].casefold()]][0] != "length":
+        return ""
+    english = _main(lang) == "en"
+    if not english and _decimals(",", shown, _BESIDE) and not _decimals(".", shown):
+        return "."
+    return "," if english and _decimals(".", shown, _BESIDE, _A_SUM) and not _decimals(",", shown) else ""
+
+
+def comma_decimals(lang: str, shown: str) -> bool:
+    """Whether a page writes decimals with a comma, by its numbers or by its language, so that ``3,418 m`` on it may be under four metres."""
+    return _decimals(",", shown, _BESIDE, _A_SUM) or bool(lang.strip()) and _main(lang) not in _POINT_DECIMALS
+
+
+def _main(lang: str) -> str:
+    """The language without its country; South African English apart, as it writes decimals with a comma."""
+    code = lang.strip().casefold().replace("_", "-")
+    return code if code == "en-za" else code.partition("-")[0]
+
+
+def _decimals(mark: str, shown: str, *beside: str) -> bool:
+    """Whether a text has a number with ``mark`` before one or two decimals; with ``beside``, one that has such a unit after it."""
+    n = rf"[0-9]+{re.escape(mark)}[0-9]{{1,2}}"
+    if beside:
+        before = rf"|[€£$]\s?{n}(?![0-9.,][0-9])" if _A_SUM in beside else ""
+        return bool(re.search(rf"(?<![\w.,]){n}(?:{'|'.join(beside)}){before}", shown, re.I))
+    return bool(re.search(rf"(?<![0-9.,/:-]){n}(?![0-9]|[.,/:-][0-9])|(?<![0-9.,])0{re.escape(mark)}[0-9]", shown))
+
+
+def ungrouped(text: str, mark: str) -> str:
+    """A text whose one number is a whole one with one ``mark`` before its last three digits and a word after it, without the mark."""
+    found = _NUMBER.findall(text)
+    m = _ONE_GROUP.search(text) if len(found) == 1 and mark else None
+    return f"{text[:m.start()]}{m[1]}{m[3]}{text[m.end():]}" if m and m[2] == mark else text
+
+
+def doubted(text: str) -> str:
+    """A text with a point for the comma of each number that has one before its last three digits, so that no field reads thousands there. A text
+    that is only the number stays as it is."""
+    return text if _NUMBER.fullmatch(text.strip()) else _ONE_COMMA.sub(r"\1.\2", text)
+
+
 def _words(text: str) -> list[str]:
     return _WORD.findall(text.casefold())
 
@@ -261,6 +407,62 @@ def _plain(n: Fraction) -> float:
     return float(n) if (n * 10 ** 6).denominator == 1 else float(f"{float(n):.6g}")
 
 
+_RANGE = re.compile(r"([0-9][0-9.,'’]*)(\s*[^\W\d_]{1,12}(?:/h)?\.?)?(\s*[-–—]\s*|\s+(?:to|bis|à|a|al|tot|till|til|do|до)\s+)([0-9][0-9.,'’]*)(.*)")
+_MOST, _LEAST = frozenset("max maximum maximal most highest upto".split()), frozenset("min minimum minimal least lowest".split())
+_STEPS = {("h", "min"): 60, ("min", "sec"): 60, ("ft", "in"): 12, ("lb", "oz"): 16, ("kg", "g"): 1000, ("m", "cm"): 100}
+_UNIT_THERE = re.compile(rf"\s?({_LONGEST_FIRST})(?![^\W\d_]|[²³]|/(?!\s?[0-9]))\.?", re.IGNORECASE)
+_AND = re.compile(r"\s*(?:(?:and|und|et|y|e|en|og|och|i|и)\s+)?")
+
+
+def _wants(name: str) -> str:
+    """"most", "least" or "" for the name of a field or a label. "min" says it only in front, as it is also minutes (``duration_min``)."""
+    said = _words(name.replace("_", " "))
+    most, least = bool(_MOST & set(said)), bool((_LEAST - {"min"}) & set(said)) or said[:1] == ["min"]
+    return "" if most == least else "most" if most else "least"
+
+
+def _measure(s: str) -> tuple[Fraction, str, str] | None:
+    """The number and the unit a text starts with, and what follows them."""
+    if not (m := re.match(r"[0-9]+(?:[.,][0-9]+)?", s)) or not (u := _UNIT_THERE.match(s[m.end():])):
+        return None
+    unit = _WRITTEN.get(u[1]) or _WRITTEN.get(u[1].casefold())
+    n = _spelt(m[0], "float", True)[0]
+    return (n, unit, s[m.end():][u.end():]) if unit and n is not None else None
+
+
+def _of_two(kind: str, field: str, s: str, labels: tuple[str, ...]) -> int | float | None:
+    """The one of two numbers that the field's name or label asks for: an end of a range for "max" or "min", the unit it names where one
+    size stands in two (``640 cm (21 ft)``), or the sum of one size said in two steps (``1 h 30 min``)."""
+    if m := _RANGE.fullmatch(s):
+        said = {_wants(label) for label in labels}
+        end = _wants(field) or (said.pop() if len(said) == 1 else "")
+        low, unit, dash, high, rest = m.groups()
+        unit = (unit or "").strip()
+        plain = not rest.strip() and (len(low) > 3 or len(high) > 3)   # a phone number
+        if not end or plain or _A_YEAR.fullmatch(low) and _A_YEAR.fullmatch(high) or unit and unit.casefold() != rest.strip().casefold():
+            return None
+        rest = rest or " " + field.casefold().split("_")[-1]
+        ends = [number(kind, field, n + rest, labels)[0] for n in (low, high)]
+        return None if None in ends or ends[0] >= ends[1] else ends[end == "most"]
+    want = asked(field, labels)
+    if not want or not (one := _measure(s)):
+        return None
+    n, unit, rest = one
+    if (m := re.match(r"\s*([(/=])\s*", rest)) and (two := _measure(rest[m.end():])):
+        same = _converted(two[0], two[1], unit)
+        if two[2].strip() != (")" if m[1] == "(" else "") or two[1] == unit or same is None or abs(same - n) > max(abs(n) * 3 / 100, unit in "cf"):
+            return None
+        total = n if unit == want else two[0] if two[1] == want else None
+    elif (two := _measure(rest[_AND.match(rest).end():])) and not two[2].strip() and n.denominator == 1 and two[0] < _STEPS.get((unit, two[1]), 0):
+        parts = _converted(n, unit, want), _converted(two[0], two[1], want)
+        total = None if None in parts else sum(parts)
+    else:
+        return None
+    if total is None or kind == "int" and total.denominator != 1:
+        return None
+    return int(total) if kind == "int" else _plain(total)
+
+
 def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[int | float | None, str]:
     """The one number a text gives an ``int`` or ``float`` field and "", or None and why. Before it may stand the field's own words and a
     word for "at most" where they ask for that; after it a unit, or a remark that does not change it."""
@@ -268,6 +470,8 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
     own = field.casefold().split("_")
     if len(s) > LONGEST or _PRICES & set(own) or not (m := _NUMBER.search(s)) or m[0] == s:
         return None, ""
+    if (value := _of_two(kind, field, s, labels)) is not None:
+        return value, ""
     lead, rest = s[:m.start()], s[m.end():]
     minus = lead == "-"
     grown = set(own) | (_AT_MOST if {"max", "maximum", "most", "limit"} & set(own) else set())
@@ -287,14 +491,31 @@ def number(kind: str, field: str, text: str, labels: tuple[str, ...] = ()) -> tu
         return None, ""
     if any(unicodedata.category(c) == "Sc" for c in s):
         return None, ""
-    if (set(_words(after)) & _CHANGES | set(_words(after)) & MONTHS.keys()) - grown:
+    after = _without_its_rooms(after, m[0])
+    said = _words(after)
+    if unit and _UNITS[unit][0] == "mass" and set(said) <= _of_the_weight(said, own, labels):
+        said, after = [], ""
+    if set(said) & (_CHANGES | MONTHS.keys()) - grown:
         return None, ""
+    a_year = bool(_YEARS & set(own))
+    if a_year:
+        about = grown.union(*map(_words, labels))
+    else:
+        about = _said_of({*said, *_words(lead)}, field, labels) | (grown - set(own))
+        if any(w in own and w not in about | _AT_MOST | _AT_LEAST for w in _words(lead)):
+            return None, ANOTHER
+    known = _COUNTED | _OUTSIDE | frozenset().union(*(words for words, asks in _SIDES if _noun(field) in asks))
+    if any(w not in known and not any(_same(w, o) for o in about) for w in said):
+        return None, ANOTHER
+    if unit is None and lead.strip() and not lead.rstrip().endswith(":") and not minus and not a_year and any(
+            w in own and not w.endswith("s") and own != [w] * (w in _GRADES) and w not in _MEASURED and w not in _AT_MOST | _AT_LEAST for w in _words(lead)):
+        return None, ANOTHER   # "Module 7" is the seventh, not seven of them
 
     n, whole, why = _spelt(m[0], kind, unit is not None)
     if n is None:
         return None, why
     want = asked(field, labels)
-    if _YEARS & set(own):
+    if a_year:
         ok = unit is None and _A_YEAR.fullmatch(m[0]) and not minus
         return (int(n), "") if ok and want is None else (None, "")
     if unit is None:
@@ -328,6 +549,8 @@ _ANSWER = re.compile(r"([^\W\d_]+)(?:\s*[.!]?$|\s*[,;:.!(]|\s+[-–—]\s)")
 _IF = _CHANGES - _YES - frozenset("en na i a o e u y m k c um ni ti ca of at и о на".split()) | _NO | frozenset("""
     but if only when unless until though however except request requested arrangement arranged appointment ask enquire inquire depends depending subject
     sometimes occasionally usually mostly partly partially partial limited limit restricted some certain selected few small extra additional charge fee fees
+    closed broken defective unusable defekt kaputt geschlossen gesperrt fermé fermée hors service cassé cerrado averiado roto chiuso guasto rotto
+    gesloten kapot stängt trasig lukket ødelagt defekte zamknięte zepsute zatvoreno pokvareno закрыто сломано не_работает затворено покварено
     paid payant payante payantes pago платно platno surcharge deposit permission approval agreement prior notice advance with for by during while
     seasonal seasonally summer winter spring autumn
     weekends weekdays weekend soon planned future yet still anymore currently temporarily once first outside outdoors own please contact see check

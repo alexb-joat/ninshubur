@@ -24,12 +24,13 @@ def read(field: str, kind: str, text: str, labels: list[str] | None = None):
 
 READ = [
     # a remark, and a thing that is counted
-    ("berths", "int", "6 berths", 6), ("berths", "int", "6 (all in the bow)", 6),
-    ("berths", "int", "Berths: 6", 6), ("zimmer", "int", "4 Zimmer", 4), ("pieces", "int", "8 pièces", 8), ("mest", "int", "12 мест", 12),
-    ("berths", "int", "6-berth", 6), ("visitors", "int", "91,450 visitors", 91450), ("berths", "int", "6 Plätze", 6),
+    ("berths", "int", "6 berths", 6), ("berths", "int", "6 in total", 6), ("score", "float", "Score 7.5", 7.5),
+    ("capacity", "int", "60 people", 60), ("pages", "int", "312 pp.", 312), ("rating", "float", "4.5 stars", 4.5),
+    ("berths", "int", "Berths: 6", 6), ("zimmer", "int", "4 Zimmer", 4), ("pieces", "int", "8 pièces", 8), ("berths", "int", "12 мест", 12, ["мест"]),
+    ("berths", "int", "6-berth", 6), ("visitors", "int", "91,450 visitors", 91450), ("berths", "int", "6 Plätze", 6, ["Plätze"]),
     # the unit the field names
     ("length_cm", "float", "640 cm", 640.0), ("length_cm", "float", "640cm", 640.0), ("length_cm", "float", "640 cm (outside)", 640.0),
-    ("weight_kg", "float", "12,5 kg", 12.5), ("weight_kg", "float", "12.5 kilograms (dry)", 12.5), ("size_m2", "float", "46 m²", 46.0),
+    ("weight_kg", "float", "12,5 kg", 12.5), ("weight_kg", "float", "12.5 kilograms (total)", 12.5), ("size_m2", "float", "46 m²", 46.0),
     ("size_m2", "float", "46,5 qm", 46.5), ("size_m2", "int", "46 м²", 46), ("miles", "int", "91,450 miles", 91450), ("km", "int", "91 450 km", 91450),
     ("km", "int", "91'450 km", 91450), ("weight_kg", "float", "1.049,90 kg", 1049.9), ("weight_kg", "float", "1,049.90 kg", 1049.9),
     ("km", "float", "1.234.567 km", 1234567.0), ("hours", "int", "36 Stunden", 36), ("length_cm", "int", "640", 640),
@@ -48,7 +49,7 @@ READ = [
     # a bound, for a field that asks for one
     ("max_people", "int", "up to 12 people", 12), ("min_age", "int", "from 16", 16), ("max_people", "int", "höchstens 12", 12),
     # a year
-    ("year", "int", "1998 (refitted)", 1998), ("year_built", "int", "1998 in Kiel", 1998), ("baujahr", "int", "Baujahr 1998", 1998),
+    ("baujahr", "int", "Baujahr 1998", 1998),
 ]
 
 
@@ -62,11 +63,12 @@ def test_one_number_with_its_unit_or_a_remark_is_read(case):
 EMPTY = [
     # two numbers, a range, a sum, a number in words
     ("berths", "int", "4-6 berths"), ("berths", "int", "4 or 5"), ("berths", "int", "4 to six"), ("berths", "int", "4 + 2"),
-    ("length_cm", "float", "640 cm (21 ft)"),
-    ("length_cm", "float", "6 ft 2 in"), ("length_cm", "float", "640 x 210 cm"), ("berths", "int", "3 oder vier"), ("berths", "int", "2 à quatre"),
+    ("length", "float", "6 ft 2 in"), ("length_cm", "float", "640 x 210 cm"), ("berths", "int", "3 oder vier"), ("berths", "int", "2 à quatre"),
     ("hours", "float", "3 ½ hours"), ("hours", "float", "3½ hours"), ("hours", "int", "3 and a half hours"), ("berths", "int", "6, was 8"),
     ("berths", "int", "12, 14"),
     ("berths", "int", "6 (two of them small)"),
+    # a remark nobody knows: it may be harmless, but nothing here can tell
+    ("berths", "int", "6 (all in the bow)"), ("berths", "int", "6 Plätze"), ("weight_kg", "float", "12.5 kg (dry)"), ("year", "int", "1998 (refitted)"),
     # a separator with two readings
     ("km", "float", "1,649 km"), ("km", "float", "1.649 km"), ("km", "int", "1.649 km"), ("weight_kg", "float", "4,625 kg"), ("size_m2", "float", "1.250 m²"),
     ("weight_kg", "float", "1,23,456 kg"), ("weight_kg", "int", "12,5 kg"), ("visitors", "int", "91 450 visitors"), ("km", "int", "0,649 km"),
