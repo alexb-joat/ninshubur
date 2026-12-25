@@ -1422,6 +1422,7 @@ could not read https://shelf.example/fees on 2026-10-15: http_503 (nothing is kn
   up again, on another page.
 - A record is told apart by its required fields. Require the name, not the value you watch: a new value of a required field makes a
   new row, and the old one stays.
+- Rows that the order's `leave_out` words take out of the table are only counted here too.
 - Old values are kept as long as their record. `forget` removes them with what it removes; it does not reach an order's rows, old or new.
 
 ## 7. Tuning before real work starts

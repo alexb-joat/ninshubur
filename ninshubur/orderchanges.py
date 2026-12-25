@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from . import detectors, money
+from . import detectors, money, orderwords
 from .db import connect_readonly, rows, uj
 from .explorer import store
 from .items import item_uid
@@ -125,8 +125,14 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
     found = rows(conn, """SELECT id, uid, title, attrs, first_seen_at, fetched_at, tainted FROM items
                           WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?
                           ORDER BY first_seen_at, id""", (order.id,))
-    items = [(it, uj(it["attrs"])) for it in found if not it["tainted"]]
-    out: dict = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": len(found) - len(items)}
+    clean = [(it, uj(it["attrs"])) for it in found if not it["tainted"]]
+
+    def shown(fields: dict) -> dict:  # as the order's table shows them: a date as a day
+        return {n: _moment(v) if order.fields.get(n, {}).get("type") in ("date", "datetime") else v for n, v in fields.items()}
+
+    items = [(it, a) for it, a in clean if not orderwords.found(order.leave_out, shown(a.get("fields") or {}))]
+    out: dict = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": len(found) - len(clean),
+                 "left_out_by_words": len(clean) - len(items)}
     pages = _pages(home, (a.get("page") for _, a in items))
     waiting = {item_uid("explorer", r["id"]): r["found_at"] for r in record_lines(home, order.id)
                if isinstance(r.get("id"), str) and isinstance(r.get("found_at"), (int, float))}
@@ -193,6 +199,8 @@ def lines(report: dict) -> list[str]:
         out.append(f"could not read {u['link']} on {u['tried_on']}: {u['why']} (nothing is known to have changed)")
     if not out:
         out = [f"order {report['order']}: no change"]
+    if report.get("left_out_by_words"):
+        out.append(f"{report['left_out_by_words']} left out by the order's words")
     if report["left_out"]:
         out.append(f"{report['left_out']} left out because a detector flagged them")
     return out
@@ -210,7 +218,7 @@ def cmd_order_changes(args, app) -> int:
         print(f"order changes: {e}", file=sys.stderr)
         return 2
     since = None if args.since is None else app.now() - args.since * 86400
-    empty = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": 0}
+    empty = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": 0, "left_out_by_words": 0}
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):

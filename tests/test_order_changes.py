@@ -175,6 +175,14 @@ def test_another_page_that_words_it_otherwise_is_not_told_as_a_change(rig):
     assert "was " not in out and "not compared" in out and "https://shelf.example/other" in out
 
 
+def test_a_row_the_orders_words_leave_out_is_counted_and_not_told(rig):
+    rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
+    rig.read()
+    rig.order = orders.parse(ORDER.replace("where:\n", "leave_out:\n  name: [fishing]\nwhere:\n"))
+    out = rig.report()
+    assert "45 EUR" not in out and "1 left out by the order's words" in out
+
+
 def test_forgetting_a_record_removes_its_old_values_too(rig):
     """SAFETY: what ``forget`` deletes goes with its history."""
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
