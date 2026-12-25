@@ -90,7 +90,7 @@ def test_record_caps_the_longest_record_the_explorer_makes_reaches_main_whole(tm
 # -- the caps table is safe to load inside the sandbox ------------------------------------------------------------------
 REPO = Path(__file__).parents[1]
 SANDBOX_OWN = {"ninshubur.parse.htmltree", "ninshubur.explorer.caps", "ninshubur.explorer.shown", "ninshubur.explorer.days",
-               "ninshubur.explorer.parts", "ninshubur.explorer.people", "ninshubur.explorer.values", "ninshubur.money", "ninshubur.redact"}
+               "ninshubur.explorer.parts", "ninshubur.explorer.people", "ninshubur.explorer.values", "ninshubur.lazyre", "ninshubur.money", "ninshubur.redact"}
 
 
 def foreign_imports(source: str, package: str = "ninshubur.explorer") -> list[str]:
@@ -126,4 +126,4 @@ def test_record_caps_a_fresh_interpreter_loads_nothing_else_of_ninshubur_for_ext
     assert out.split() == ["ninshubur", "ninshubur.explorer", "ninshubur.explorer.caps", "ninshubur.explorer.days",
                            "ninshubur.explorer.extract", "ninshubur.explorer.parts", "ninshubur.explorer.people", "ninshubur.explorer.shown",
                            "ninshubur.explorer.values",
-                           "ninshubur.money", "ninshubur.parse", "ninshubur.parse.htmltree", "ninshubur.redact"]
+                           "ninshubur.lazyre", "ninshubur.money", "ninshubur.parse", "ninshubur.parse.htmltree", "ninshubur.redact"]

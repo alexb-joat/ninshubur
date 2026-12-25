@@ -24,12 +24,14 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -89,6 +91,47 @@ def _base_python() -> str:
     return os.path.realpath(getattr(sys, "_base_executable", None) or sys.executable)
 
 
+def _hand_over(proc: subprocess.Popen, stdin: bytes, timeout: float) -> bool:
+    """Give the child its input and wait for its end; False when that takes over ``timeout`` seconds. As ``proc.communicate`` does, which hands
+    over 512 bytes at a time and then looks for the end only every 50 ms; here the pipe takes what it has room for, and the
+    process descriptor says the end when it comes. Without one (a kernel before 5.3) it is ``communicate``."""
+    try:
+        ended = os.pidfd_open(proc.pid)
+    except OSError:
+        try:
+            proc.communicate(stdin, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return False
+        return True
+    until, left, pipe = time.monotonic() + timeout, memoryview(stdin), proc.stdin.fileno()
+    try:
+        os.set_blocking(pipe, False)
+        poll = select.poll()
+        poll.register(ended, select.POLLIN)
+        poll.register(pipe, select.POLLOUT)
+        while True:
+            if not left and not proc.stdin.closed:
+                poll.unregister(pipe)
+                proc.stdin.close()
+            ready = dict(poll.poll(max(0, until - time.monotonic()) * 1000))
+            if ended in ready:
+                break
+            if not ready and time.monotonic() >= until:
+                return False
+            if pipe in ready:
+                try:
+                    left = left[os.write(pipe, left):]
+                except BrokenPipeError:  # it needs no more: its answer or its exit code says why
+                    left = left[:0]
+                except BlockingIOError:  # room for less than was asked: once more when there is some
+                    pass
+        proc.wait()
+        return True
+    finally:
+        os.close(ended)
+        proc.stdin.close()
+
+
 class Sandbox:
     def __init__(self, limits: SandboxLimits | None = None, *, bwrap: str | None = None, python: str | None = None):
         self.limits = limits or SandboxLimits()
@@ -143,9 +186,7 @@ class Sandbox:
                                         preexec_fn=self._limits, start_new_session=True, close_fds=True, env={})
             except OSError as e:
                 raise SandboxError("sandbox_unavailable", f"{self.bwrap} did not start: {e}") from e
-            try:
-                proc.communicate(stdin, timeout=self.limits.timeout_s)
-            except subprocess.TimeoutExpired:
+            if not _hand_over(proc, stdin, self.limits.timeout_s):
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
                 raise SandboxError("parser_timeout", f"no answer in {self.limits.timeout_s:g} s") from None
