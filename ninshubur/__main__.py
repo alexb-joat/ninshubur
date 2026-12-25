@@ -1473,6 +1473,9 @@ def _export(args, app: App) -> int:
     if args.profile and args.profile not in app.profiles:
         print(f"unknown profile {args.profile!r}; known: {', '.join(app.profiles) or 'none'}", file=sys.stderr)
         return 2
+    if args.what == "items" and args.profile:
+        print("export items holds everything gathered, for no one profile: leave --profile out, or use `export suggestions --profile`", file=sys.stderr)
+        return 2
     if args.what == "label-sheet":
         if not args.profile:
             print("label-sheet needs --profile (the sheet is drawn for one profile's question)", file=sys.stderr)

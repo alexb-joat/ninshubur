@@ -129,3 +129,9 @@ def test_suggestions_are_a_csv_unless_you_name_a_format(cli, home):
     assert path.read_text(encoding="utf-8-sig").startswith("id,kind,profile,status,")
     assert cli("suggestions", "--format", "md")[1].rstrip().endswith(".md")
     assert cli("digest")[1].rstrip().endswith(".md") and cli("items")[1].rstrip().endswith(".csv")
+
+
+def test_items_for_one_profile_are_refused_because_they_are_everybodys(cli, home):
+    code, out = cli("items", "--profile", "agency-eu")
+    assert code == 2 and len(out.splitlines()) == 1 and "--profile" in out and "written" not in out
+    assert not (home / "feeds").exists() or not list((home / "feeds").iterdir())
