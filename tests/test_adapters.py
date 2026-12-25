@@ -350,6 +350,11 @@ def test_hn_role_terms_param():
     ("Lead Bank | Software Engineer", "Lead Bank"),
     ("The Sales Developers | SDR", "The Sales Developers"),
     ("*Acme* | SDR", "Acme"),
+    ("Acme Inc. | SDR | Remote", "Acme Inc."),
+    ("Borealis Co. | SDR", "Borealis Co."),
+    ("Cobalt Labs Ltd. | SDR", "Cobalt Labs Ltd."),
+    ("Delta Corp. | SDR", "Delta Corp."),
+    ("We build tools for Mexico. | SDR", None),
 ])
 def test_company_of_never_gives_a_role_or_a_notice(post, company):
     from ninshubur.adapters.hn import company_of
