@@ -177,13 +177,17 @@ def cmd_score(args, app) -> int:
     """How the crawler performed over N days, each number with its n; stores today's row, one a day."""
     from . import score
     home, now = data_home(), time.time()
-    if args.losses:
-        rep = score.losses(home, now, args.days)
-        print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
-        return 0
-    if not args.no_store:
-        score.store_today(home, now)
-    s = score.summary(home, now, args.days)
+    try:
+        if args.losses:
+            rep = score.losses(home, now, args.days)
+            print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
+            return 0
+        if not args.no_store:
+            score.store_today(home, now)
+        s = score.summary(home, now, args.days)
+    except score.Unreadable as e:
+        print(f"score: {e}", file=sys.stderr)
+        return 1
     if args.json:
         print(json.dumps(s))
     else:

@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from ninshubur import heartbeat, score, stopcodes
+from ninshubur import heartbeat, score, stopcodes, uptime
 from ninshubur.__main__ import main
 from ninshubur.explorer import frontier, store
 
@@ -266,8 +266,9 @@ def test_a_daemon_pause_across_midnight_is_not_lost_on_the_new_day():
     paused = [beat(a - 20, False), beat(a + 64, False), beat(a + 94, True)]  # 84 s with no beat, nothing due after it
     out, _ = score._day_uptime(paused, a, a + 100)
     assert (out["daemon"]["lost"], out["daemon"]["worked"]) == (0, 1)
-    waited = [beat(a - 20, False), beat(a + 64, True), beat(a + 94, True)]  # work waited after the gap: its tick was lost
-    assert score._day_uptime(waited, a, a + 100)[0]["daemon"]["lost"] == 1
+    waited = [beat(a - 20, False), beat(a + 64, True), beat(a + 94, True)]  # work waited after the gap: its ticks were lost
+    lost = uptime.compute(waited, a + 100, 1).streams["daemon"].lost                       # due at a + 10 and a + 40
+    assert score._day_uptime(waited, a, a + 100)[0]["daemon"]["lost"] == lost == 2
 
 
 def test_a_day_the_heartbeats_began_on_says_so(tmp_path):

@@ -126,11 +126,11 @@ def test_web_order_list_with_no_orders_is_empty_and_reads_nothing_into_the_folde
     assert tree(home) == before
 
 
-def test_web_order_next_run_is_the_last_explorer_beat_plus_its_hourly_period(page, home):
+def test_web_order_next_run_is_the_full_hour_after_the_last_run_began(page, home):
     from ninshubur import heartbeat
-    heartbeat.explorer_beat(home, now=NOW - 600, due=True, worked=True)
+    heartbeat.explorer_beat(home, now=NOW - 600, due=True, worked=True)  # 11:50, and it is 12:00: the timer fires on the hour
     s, got = get(page, "/api/orders")
-    assert got["next_run"]["at"] == NOW - 600 + heartbeat.EXPLORER_PERIOD_S and got["next_run"]["last"] == NOW - 600
+    assert got["next_run"]["at"] == NOW and got["next_run"]["last"] == NOW - 600
 
 
 # --- one order: trace, losses, records -------------------------------------------------------------------------------------------

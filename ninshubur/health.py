@@ -17,7 +17,9 @@ Twelve rules, each a short code, one plain sentence and a start time:
                     A broken source that ``address_gone`` names is not repeated here.
 ``source_failing``  an enabled source gave no good answer in its last three runs or more, the first of them an awake
                     day ago or more, or in its last two, the first a week ago or more (``FAILING_AFTER``): ``degraded``.
-``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
+``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait that it may read
+                    now: ``degraded``. A URL held back by its site's pages a day or by its order (paused, finished, out of
+                    pages today) does not count, and a run that found nothing to read starts the time again.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``. The time counts from
                     when it could first run, if that is later than its due time: its admission, or the end of a pause or
                     a stop. A source that no run asks (a page source of ``gold build``) is never overdue.
@@ -105,6 +107,9 @@ def _names(names: list[str]) -> str:
     return ", ".join(names[:MAX_NAMED]) + more
 
 
+STARTING_S = 600.0  # how long after the machine's start a daemon may still be on its way
+
+
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
           untested: frozenset[str] = frozenset()) -> Health:
     """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
@@ -116,14 +121,18 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         rows.append(stop)
     else:
         beats = heartbeat.read(home, now - 60 * 86400, now)
-        excused = heartbeat.excused(beats, now)
+        boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so,
+        if boot is not None and now - boot > STARTING_S:  # but a daemon that stays away was perhaps gone before it
+            boot = None
+        excused = heartbeat.excused(beats, now, "daemon", boot=boot)
+        for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
         for rule in (_cannot_store, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested), _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
             try:
-                hit = rule(home, now, excused)
+                hit = rule(home, now, for_explorer if rule is _explorer_idle else excused)
             except (OSError, sqlite3.Error):
                 hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
             if hit is not None:
@@ -292,27 +301,69 @@ def _source_rows(home: Path) -> int:
             conn.close()
 
 
+def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int, float]:
+    """The queued URLs the explorer may read now, by the rules of ``Frontier.next_batch`` and ``cycle.order_batch``: how many, and
+    since when the oldest has been queued (0 and ``now`` when there is none)."""
+    from .explorer.frontier import Limits, stage_day_cap
+    from .explorer.reach import orders as reach_orders
+    today = heartbeat.utc_day(now)
+    found = conn.execute("""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
+                                   MIN(f.added_at) AS oldest, COUNT(*) AS n
+                            FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
+                            WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' GROUP BY f.site, f.order_id""").fetchall()
+    try:
+        limits = Limits.from_policy(Policy.load(home))
+        found = [r for r in found if r["day"] != today or r["pages"] < stage_day_cap(r["stage"], limits)]
+    except (PolicyError, ValueError, TypeError):
+        pass  # the explorer does not start on a broken policy either: whatever is queued waits
+    if any(r["oid"] is not None for r in found):
+        left = reach_orders.running(home, conn, now).left
+        found = [r for r in found if r["oid"] is None or left.get(r["oid"], 0) > 0]
+    return sum(r["n"] for r in found), min((float(r["oldest"]) for r in found), default=now)
+
+
+def _with_held(home: Path, conn: sqlite3.Connection, now: float, n: int, oldest: float) -> tuple[int, float, str]:
+    """``_readable_now`` with the URLs that wait although no run may read them: those only failed tries hold back, and those of an
+    order whose file is refused (``explorer.due``). The third: a sentence that names the cause, or ""."""
+    from .explorer import due
+    failure = due.last_failure(home, now)
+    held, refused = due.held_back(home, conn, now, failure), due.of_refused_orders(home, conn)
+    cause = {due.NO_ANSWER: " Its last tries got no answer.", due.SERVER_ERROR: " Its last tries got only server errors."}.get(failure, "")
+    if refused:
+        cause += " The file of an order is refused, so its pages are not read."
+    return n + len(held) + len(refused), min([*held, *refused, *([oldest] if n else [])], default=now), cause
+
+
+def _nothing_to_read_at(home: Path, since: float, now: float) -> float:
+    """When the explorer last ran after ``since`` and found nothing it may read (``since`` when it did not)."""
+    beats = heartbeat.read(home, max(since, now - heartbeat.KEEP_DAYS * 86400), now)
+    return max([since, *(float(b["at"]) for b in beats if b["who"] == "explorer" and not b.get("due"))])
+
+
 def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     conn = _explorer_conn(home)
     if conn is None:
         return None
     try:
-        waiting = conn.execute("SELECT MIN(added_at) AS oldest, COUNT(*) AS n FROM explorer_frontier WHERE status='queued'").fetchone()
-        if not waiting or not waiting["n"]:
+        last = float(conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"] or 0.0)
+        if heartbeat.awake_s(excused, last, now) <= IDLE_AWAKE_S:
             return None
-        last = conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"]
-        since = float(last if last is not None else waiting["oldest"])
+        n, oldest = _readable_now(home, conn, now)
+        n, oldest, cause = _with_held(home, conn, now, n, oldest)
+        if not n:
+            return None
+        since = _nothing_to_read_at(home, max(last, oldest), now)
         idle = heartbeat.awake_s(excused, since, now)
         if idle <= IDLE_AWAKE_S:
             return None
         try:
-            spent = _bytes_spent(home, conn, now)
+            spent = _bytes_spent(home, conn, now) or cause
         except (sqlite3.Error, PolicyError, OSError):
-            spent = ""  # the cause is an extra: without it the rule still speaks
+            spent = cause  # the cause is an extra: without it the rule still speaks
     finally:
         conn.close()
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
-                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.{spent}", since, "degraded")
+                                   f"{n} {'URL waits' if n == 1 else 'URLs wait'}.{spent}", since, "degraded")
 
 
 def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:

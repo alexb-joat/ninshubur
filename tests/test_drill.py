@@ -71,7 +71,7 @@ def test_each_uptime_check_passes_on_the_held_clock(name, fn, tmp_path):
 
 def test_the_uptime_checks_fail_when_uptime_stops_excusing_hours(tmp_path, monkeypatch, capsys):
     """Without excused hours, offline and asleep time would be counted as lost cycles: the checks must see that."""
-    monkeypatch.setattr("ninshubur.heartbeat.excused", lambda beats, now: [])
+    monkeypatch.setattr("ninshubur.heartbeat.excused", lambda beats, now, *a, **kw: [])
     assert drill.run_cases(drill.UPTIME_CASES[:2], "uptime") == 2
     out = capsys.readouterr().out
     assert "uptime 1 offline hours are excused: failed: offline hours counted wrong" in out
