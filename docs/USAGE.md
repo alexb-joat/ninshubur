@@ -1003,6 +1003,8 @@ as it is two places; under `From` the page says that it is one.
 - On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
   first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
+- `Label: value` lines that stand straight in the page, with a line break between them, are read like those in a paragraph, up to the first such line
+  that is bold as a whole, names another part of the page or tells of a person. Two labels on one line give nothing.
 - A table of plain cells, without heading cells, is read as labels and values when every row has two cells and either a colon stands behind
   every label or at least two of the labels are fields of the order. It is left out when it may be a list: a label twice, a link in a label, mostly
   prices, or headings in the first row. So is one with a phone number, an email address or a label for a person's life (`Born`, `Occupation`).

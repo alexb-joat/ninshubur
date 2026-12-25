@@ -77,3 +77,55 @@ def test_blocks_with_a_plain_table_each_give_a_record_each():
 ])
 def test_a_plain_table_that_may_be_a_list_or_about_a_person_gives_nothing(facts):
     assert page(facts) == [OWN]
+
+
+# -- lines straight in the body --------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("facts", [
+    "Hull: larch<br>Built: 1999",
+    "Hull: larch<br>A boat for two.<br>Built: 1999<p>Come and see.</p>",
+    "<b>Hull:</b> larch<br><b>Built:</b> <i>1999</i><hr>",
+    "<span>Hull:</span> larch<br><span>Built: 1999</span>",
+    "<div>Hull: larch<p>A boat for two.</p>Built: 1999</div>",
+    "<section>Hull: larch<br>Built: 1999</section>",
+    "<img src=x>Hull: larch<h2>Details</h2>Built: 1999",
+    "Hull: larch<br>Built: 1999<br>Seen it? <a href='/punt'>Punt</a>",
+    "<b>£40</b><p>Hull: larch</p><p>Built: 1999</p>",                              # a bold line ends loose lines only
+])
+def test_lines_straight_in_the_body_are_read(facts):
+    assert page(facts) == [{**OWN, "hull": "larch", "built": "1999"}]
+
+
+def test_blocks_with_loose_lines_each_give_a_record_each():
+    got = read("".join(f"<div><h2>{n}</h2>Hull: {h}<br>Built: {y}</div>" for n, h, y in (("Skiff", "larch", 1999), ("Punt", "oak", 2004))))
+    assert [(r["name"], r["hull"], r["built"]) for r in got] == [("Skiff", "larch", "1999"), ("Punt", "oak", "2004")]
+
+
+@pytest.mark.parametrize("facts", [
+    "Hull: larch<br>Hull: oak", "Hull: larch<p>Hull: oak</p>",                     # two values
+    "Hull: larch Built: 1999", "Hull: larch\nBuilt: 1999",                         # one line for a reader
+    "Hull:<br>larch", "Hull: <del>larch</del>", "Hull: <span hidden>larch</span>", '<div hidden>Hull: larch<p>x</p></div>',
+    "Hull: larch<br>" * 3,                                                         # a list's label
+    "Hull: larch <a href='/punt'>like the Punt</a>",
+    "<a href='/punt'>Punt</a><br>Hull: oak",                                       # another boat
+    "Delivery<br>Place: Oakham", "<b>Related boats</b><br>Hull: oak", "<b>Our team</b><br>Ana Novak<br>Place: Oakham",
+    "You may also like<br>Hull: oak", "<h2>Our team</h2>Place: Oakham<br>Built: 1999",
+    "Seller: Ana Novak<br>Place: Oakham", "Phone: 0777 123456<br>Place: Oakham", "Ring 0777 123456<br>Place: Oakham",
+    "Born: 1980<br>Place: Oakham", "Occupation: carpenter<br>Place: Oakham", "Sold by Ana Novak<br>Place: Oakham",
+    "Place: Oakham<br>Phone: 0777 123456", "Town: Oakham<br>Contact: Ana Novak",     # where the person is, not the thing
+    "Place: Ana Novak, a@b.example", "Place: 7 Mill Lane",
+    "<nav>Hull: larch<br>Built: 1999</nav>", "<footer>Place: Oakham<br>Built: 1999</footer>", "<aside>Hull: larch<p>x</p>Built: 1999</aside>",
+])
+def test_loose_lines_of_something_else_or_of_a_person_give_nothing(facts):
+    assert page(facts) == [OWN]
+
+
+def test_a_loose_line_before_the_heading_is_not_read():
+    data = f'<script type="application/ld+json">{json.dumps({"@type": "Product", **OWN})}</script>'
+    assert read(f"{data}Place: Oakham<br>Built: 1999<h1>Skiff</h1><p>A boat.</p>") == [OWN]
+
+
+def test_blocks_of_people_in_loose_lines_give_no_records():
+    got = read("".join(f"<div><h2>{n}</h2>Place: Oakham<br>Built: 1999<br>Phone: 0777 12345{i}</div>" for i, n in enumerate(("Ana Novak", "Tom Reed"))))
+    assert got == []
+    got = read("".join(f"<div><h2>{n}</h2>Place: Oakham<br>Built: 1999<br>Occupation: joiner</div>" for n in ("Ana Novak", "Tom Reed")))
+    assert got == []

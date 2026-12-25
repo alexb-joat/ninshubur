@@ -42,6 +42,9 @@ _STRUCK = frozenset({"s", "del", "strike"})   # what the page takes back
 _BLOCKS = frozenset({"p", "div", "li", "ul", "ol", "dl", "dt", "dd", "table", "tbody", "thead", "tr", "td", "th", "section", "article",
                      "h1", "h2", "h3", "h4", "h5", "h6", "form", "main", "header"})
 _LINES = frozenset({"li", "p", "div", "span", "dd", "td"})   # where a "Label: value" line may stand
+_LOOSE = "#line"   # the tag of a line that stands between blocks, in none of its own (``_with_loose``)
+_HOLDERS = frozenset({"#document", "html", "body", "main", "section", "article", "div", "td", "dd", "li", "form", "header", "blockquote"})
+_ENDS = _BLOCKS | _ASIDE | {"hr", "img", "input", "textarea", "fieldset", "figure", "figcaption", "blockquote", "pre", "address", "center", "details", "label"}
 _STOP = frozenset({"a", "an", "the", "of", "or", "and", "in", "for", "to", "on", "by", "is"})
 _GENERAL = frozenset({"date", "number", "type", "time", "total", "name"})   # alone, such a label does not say which one it means
 _VAGUE = _GENERAL | {"application", "item", "asking", "current"}   # a label may leave these words of a field's name out, and no others
@@ -362,16 +365,59 @@ def _hides(n: Node) -> bool:
     return "hidden" in a or a.get("aria-hidden", "").strip().lower() == "true" or bool(_HIDING_STYLE.search(a.get("style", "")))
 
 
-def _walk(root: Node, budget: list[int]) -> Iterator[Node]:
-    """The nodes a reader sees below ``root``, in page order, without menus, side boxes and footers."""
-    stack = list(reversed(root.children))
+def _within(n: Node, budget: list[int]) -> Iterator[Node]:
+    """Every node below this one, seen or not."""
+    stack = list(n.children)
+    while stack and budget[0] > 0:
+        budget[0] -= 1
+        c = stack.pop()
+        yield c
+        stack.extend(c.children)
+
+
+def _with_loose(n: Node, budget: list[int]) -> list[Node]:
+    """A node's children, and before the first part of each line that stands straight in the node, beside its blocks, one made for that line
+    (``Hull: larch<br>Built: 1999<p>...``). A node without blocks that is read as lines anyway (``_LINES``) needs none."""
+    if n.tag not in _HOLDERS or n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
+        return n.children
+    out: list[Node] = []
+    line: list[Node | str] = []
+
+    def end() -> None:
+        if any(isinstance(c, str) for c in line) or len(line) > 1 or line and line[0].tag != "a":   # a link alone is no line of facts
+            made = Node(_LOOSE, {}, n, n.depth + 1)
+            for c in line:
+                if isinstance(c, str):
+                    made.texts.append(c)
+                    made.text_at.append(len(made.children))
+                else:
+                    made.children.append(c)
+            out.append(made)
+        out.extend(c for c in line if not isinstance(c, str))
+        line.clear()
+
+    for c in in_page_order(n):
+        if isinstance(c, str) or c.tag != "br" and c.tag not in _ENDS and not any(d.tag in _ENDS for d in _within(c, budget)):
+            line.append(c)
+        else:
+            end()
+            out.append(c)
+    end()
+    return out
+
+
+def _walk(root: Node, budget: list[int], loose: bool = False) -> Iterator[Node]:
+    """The nodes a reader sees below ``root``, in page order, without menus, side boxes and footers; with ``loose`` also a node for each line
+    that stands in no block of its own."""
+    stack = list(reversed(_with_loose(root, budget) if loose else root.children))
     while stack and budget[0] > 0:
         n = stack.pop()
         budget[0] -= 1
         if n.tag in _ASIDE or _hides(n) or _SIDE & set(_WORD.findall(n.attrs.get("class", "").casefold())):
             continue
         yield n
-        stack.extend(reversed(n.children))
+        if n.tag != _LOOSE:   # its parts come after it, as its parent's
+            stack.extend(reversed(_with_loose(n, budget) if loose else n.children))
 
 
 def _lines(node: Node, budget: list[int]) -> list[str]:
@@ -452,6 +498,7 @@ def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None,
     """Each label with its value, and the node it stands in: ``dt`` and ``dd``, a row of one ``th`` and one ``td``, a "Label: value" line, and
     a row of two plain cells in a table of facts (``_of_facts_alone``), which is told by the fields the order has (``asked``)."""
     out = []
+    told: dict[int, set[tuple[str, str]]] = {}   # what a loose line said, for each ``span`` in it, so that it is not said twice
     plain: dict[int, bool] = {}   # the tables of plain cells met so far, and whether they tell facts
     for n in nodes:
         if budget[0] <= 0:
@@ -469,9 +516,10 @@ def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None,
                     plain[id(table)] = _of_facts_alone(table, asked or [], named, budget)
                 if plain[id(table)]:
                     out.append((text_of(cells[0], budget), text_of(cells[1], budget), n))
-        elif n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
+        elif n.tag == _LOOSE or n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
             if n.tag == "span" and n.parent is not None and n.parent.tag in _LINES:
                 continue   # read with the line it is a part of
+            before = len(out)
             for line in _lines(n, budget):
                 label, colon, value = line.partition(":")
                 if _HOUR.search(label) and _MINUTES.match(value):
@@ -480,6 +528,10 @@ def _pairs(nodes: list[Node], budget: list[int], asked: list[str] | None = None,
                 if (colon and 0 < len(label) <= MAX_LABEL and value and len(value) <= MAX_VALUE and not value.startswith("//")
                         and not re.search(r"\w:(\s|$)", value)):   # two labels on one line: where the first value ends is not said
                     out.append((label, "" if _FILLER.fullmatch(value) else value, n))
+            if n.tag == _LOOSE:
+                told.update((id(c), {(label, value) for label, value, _ in out[before:]}) for c in _within(n, budget) if c.tag == "span")
+            elif id(n) in told:
+                out[before:] = [p for p in out[before:] if p[:2] not in told[id(n)]]
     return [(label.rstrip(" :?"), value, n) for label, value, n in out if 0 < len(label) <= MAX_LABEL + 2]
 
 
@@ -541,6 +593,39 @@ def _leaves(n: Node) -> bool:
     return bool(href) and not _STAYS.match(href)
 
 
+def _of_someone(line: str) -> bool:
+    """Whether a line tells who offers a thing, how to reach someone or a person's own life."""
+    label, colon, _ = line.partition(":")
+    return bool(reaches_a_person(line) or _SOLD_BY.search(line) or _ASK.search(line)
+                or colon and (about_a_person(label) or (_LIFE | _PEOPLE) & set(words(label))))
+
+
+def _loose_of_the_thing(nodes: list[Node], thing: set[str], budget: list[int]) -> list[Node]:
+    """The nodes without the loose lines that may speak of something else: one with a link to another page, and all after a line that is bold
+    as a whole or names another part of the page, or that tells of a person; also a place straight before such a person. No block shows where
+    loose lines end, so they are read more strictly than others, and what stops them stops nothing else."""
+    out: list[Node] = []
+    over, last = False, None   # the place in ``out`` of the loose line straight before
+    for n in nodes:
+        if n.tag != _LOOSE:
+            last = None if n.tag in _BLOCKS else last
+            out.append(n)
+        elif not over:
+            text = " ".join(_lines(n, budget))
+            bold = len(n.children) == 1 and n.children[0].tag in ("b", "strong") and not n.texts
+            if ":" not in text and (bold and not _of_facts(text, thing) or _section(text)) or _LEADS.match(text):
+                over = True
+            elif _of_someone(text):
+                over = True
+                if last is not None and _PLACES & set(words(" ".join(_lines(out[last], budget)).partition(":")[0])):
+                    del out[last]
+                out.append(n)   # it is kept, as a block with it is not read
+            elif not any(_leaves(c) for c in _within(n, budget)):
+                last = len(out)
+                out.append(n)
+    return out
+
+
 def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
     """The nodes that surely speak of the thing a page is about: those after its ``h1``, up to the first heading that is not one for facts,
     the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
@@ -575,7 +660,7 @@ def _about_the_thing(nodes: list[Node], budget: list[int]) -> list[Node]:
             linked.add(id(n))
         if id(n) not in linked:
             out.append(n)
-    return out
+    return _loose_of_the_thing(out, thing, budget)
 
 
 def _clear(rec: dict[str, str], named: Named) -> dict[str, str]:
@@ -588,7 +673,7 @@ def beside(doc: Doc, names: list[str], budget: list[int], dated: list[str], name
     """The fields a page about one thing shows with their labels. A label counts only where it surely speaks of that thing
     (``_about_the_thing``); one that is there more than twice is a list's. A value that tells how to reach a person, or a street, is
     left out. ``asked`` are all fields of the order, also those that are filled already: their labels tell a table of facts from a list."""
-    pairs = _pairs(_about_the_thing(list(_walk(doc.root, budget)), budget), budget, asked or names, named)
+    pairs = _pairs(_about_the_thing(list(_walk(doc.root, budget, loose=True)), budget), budget, asked or names, named)
     return _beside([(label, v) for label, v, _ in pairs], names, budget, dated, named)
 
 
@@ -610,10 +695,10 @@ def speaks_of(doc: Doc, names: list[str], budget: list[int], named: Named = NONE
     that is the label alone, or a "Label: value" line. All of them when the page has a label for who offers a thing (``Seller``), as such a
     page may be a market, or when the budget does not reach for the whole page."""
     said: set[str] = set()
-    for n in _walk(doc.root, budget):
+    for n in _walk(doc.root, budget, loose=True):
         if n.tag != "a" and (not n.children or _heads(n)):
             said.add(text_of(n, budget))
-        if n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
+        if n.tag == _LOOSE or n.tag in _LINES and not any(c.tag in _BLOCKS for c in n.children):
             said.update(line.partition(":")[0] for line in _lines(n, budget) if ":" in line)
     said = {label for label in said if len(label) <= MAX_LABEL + 2}
     budget[0] -= len(said) * len(names)
@@ -719,7 +804,7 @@ def _cards(nodes: list[Node], level: str, names: list[str], link, budget: list[i
             card = card.parent
         if card is h or budget[0] <= 0 or len(out) >= MAX_ROWS:
             continue
-        inner = list(_walk(card, budget))
+        inner = _loose_of_the_thing(list(_walk(card, budget, loose=True)), set(), budget)
         cut = next((i for i, n in enumerate(inner) if n is not h and _heads(n) and not _of_facts(text_of(n, budget), set())), len(inner))
         pairs = [(label, v) for label, v, _ in _pairs(inner[:cut], budget, names, named)]
         name = "" if any(n.tag in _STRUCK for n in _walk(h, budget)) else text_of(h, budget)
