@@ -204,3 +204,16 @@ def test_minutes_an_older_version_booked_twice_are_put_right_by_the_next_correct
     assert len(booked(conn)) == 2                    # only new minutes change what is booked
     fb.done(sid, "won", 10)
     assert booked(conn) == [(NOW, 10)]
+
+
+def test_a_changed_decision_moves_the_calibration_counter_and_does_not_add_one(conn):
+    """Dismiss, dismiss, accept, dismiss, accept on one suggestion counted 2 accepted and 3 dismissed."""
+    sid, fb = suggestion(conn), Feedback(conn, [], lambda: NOW)
+    for decide in (fb.dismiss, fb.accept, fb.dismiss, fb.accept):
+        decide(sid)
+    assert stored(conn, sid)[2] == (1, 0, 0)
+    fb.done(sid, "lost")
+    fb.accept(sid)
+    assert stored(conn, sid)[2] == (1, 0, 0)
+    fb.dismiss(suggestion(conn))
+    assert stored(conn, sid)[2] == (1, 1, 0)
