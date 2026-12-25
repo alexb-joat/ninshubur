@@ -107,6 +107,31 @@ def failed_text(name: str, state: dict) -> str | None:
     return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
+def failure_text(report: RunReport) -> str:
+    """What the line of ``run`` says of the requests that failed: the first one's cause, how many more there were, and the
+    next step. Empty when none did."""
+    if not report.failed:
+        return ""
+    what, cause = report.failed[0]
+    more = f" and {len(report.failed) - 1} more" if len(report.failed) > 1 else ""
+    if what == "address":
+        then = f"sources review {report.source} --clear" if report.health == "broken" else f"sources test {report.source}"
+        step = f"if the address is wrong, correct the source in config.yaml, then `ninshubur {then}`"
+    elif what == "event":
+        step = f"`ninshubur sources review {report.source}` lists the event sites that keep failing"
+    elif what == "flagged":
+        step = f"`ninshubur sources review {report.source}` shows what was found"
+    elif report.health in ("ok", "suspect"):
+        step = "a run after the next date asks again"
+    else:
+        step = f"`ninshubur sources review {report.source}` shows why the source stopped"
+    return f"{cause}{more}; {step}"
+
+
+class SourcePaused(Exception):
+    """A run named a source that a person paused: it is refused, and nothing is asked."""
+
+
 @dataclass
 class RunReport:
     source: str
@@ -126,6 +151,7 @@ class RunReport:
     refused_status: int = 0  # the status of the last 401/403/404/410 of the run, from an address or a follow-up link
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
+    failed: list[tuple[str, str]] = field(default_factory=list)  # (what, cause) of each request behind ``errors``: see failure_text
 
     @property
     def stored(self) -> int:
@@ -856,11 +882,13 @@ class Scheduler:
                     self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
+                shown = (plan.log_url or plan.url)[:200]
                 if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
                     addrs.answer(plan, f.status)
                 if any(x.severity == "integrity" for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
+                        report.failed.append(("event", f"an answer that failed a safety check ({', '.join(codes)}) from {shown}"))
                         self.ingestor.policy_log.write({"event": "event_flagged", "source": name, "url": plan.log_url or plan.url,
                                                         "codes": list(codes), "detail": [x.detail for x in f.findings][:3]})
                         for x in f.findings:
@@ -879,12 +907,15 @@ class Scheduler:
                     break
                 if f.findings:
                     report.errors += 1
+                    report.failed.append(("flagged", f"an answer that failed a check ({', '.join(codes)}) from {shown}"))
                     if not dry_run:
                         report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
                     self._note(adapter, state, plan, ok=False, codes=codes, now=now)
                     continue
                 if f.error or f.status is None:
                     report.errors += 1
+                    report.failed.append(("event" if spec.dynamic_hosts else "later",
+                                          f"no answer from {shown} ({f.error or 'no status'})"))
                     self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
                     continue
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
@@ -893,6 +924,8 @@ class Scheduler:
                     continue
                 if f.status != 200:
                     report.errors += 1
+                    report.failed.append(("event" if spec.dynamic_hosts else "address" if own and f.status in BROKEN_STATUSES
+                                          else "later", f"HTTP {f.status} from {shown}"))
                     if f.status in BROKEN_STATUSES:
                         report.refused_status = f.status
                         if own:  # the planned address's own business (G43)
@@ -1026,7 +1059,7 @@ class Scheduler:
 
     # -- ticks ----------------------------------------------------------------------------------
     async def run_once(self, *, force: bool = False, only: str | None = None, admitted_only: bool = False) -> list[RunReport]:
-        """Fetch the due sources (or ``only``). Raises CrawlBusy while another process on this data folder crawls: the
+        """Fetch the due sources (or ``only``, which must not be paused: SourcePaused). Raises CrawlBusy while another process on this data folder crawls: the
         daemon's tick and a manual ``run`` never crawl at once. ``look`` and ``lookup`` take no lock: they fetch one page
         or one event, and the shared clock (pace.py) spaces their requests with the crawl's."""
         if control.stop_path(self.home).exists():  # fail closed: a stopped crawler plans nothing
@@ -1039,6 +1072,8 @@ class Scheduler:
         names = [only] if only else [r["name"] for r in self.due(force=force, admitted_only=admitted_only)]
         if only and only not in self.cfg.sources:
             raise KeyError(f"unknown source {only!r}")
+        if only and not self.cfg.sources[only].enabled:
+            raise SourcePaused(f"source {only} is paused; `ninshubur sources enable {only}` resumes it")
         unusable = []  # named in a person's run; the daemon says it once in policy.jsonl
         for n in ([only] if only else [] if admitted_only else list(self.cfg.sources)):
             src = self.cfg.sources[n]

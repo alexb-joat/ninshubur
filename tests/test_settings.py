@@ -402,7 +402,7 @@ def test_apply_and_undo_will_not_rewrite_an_overlay_that_holds_unusable_entries(
     assert code == 2 and tree(home) == before
     (home / "settings.yaml").write_text("base_value_usd: [1, 2\n", encoding="utf-8")        # not even YAML
     code, out, err = cli("settings", "apply", "budgets.hourly_rate_usd=70", "--yes")
-    assert code == 2 and "cannot be read as YAML" in err and (home / "settings.yaml").read_text() == "base_value_usd: [1, 2\n"
+    assert code == 3 and "cannot be read as YAML" in err and (home / "settings.yaml").read_text() == "base_value_usd: [1, 2\n"
     assert not (home / "logs" / "settings.jsonl").exists()
 
 
