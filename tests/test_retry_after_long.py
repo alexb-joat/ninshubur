@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 from email.utils import formatdate
+from pathlib import Path
 
 import httpx
 import pytest
@@ -16,6 +17,7 @@ from tests.conftest import DEFAULT_SOURCES, NOW, Env, write_config
 from tests.test_fetch import HOST, SPEC, SRC, make, run
 
 WEEK = 7 * 86400.0
+ROOT = Path(__file__).parent.parent
 OK = {"status": 200, "body": "{}", "headers": {"Content-Type": "application/json"}}
 PLAN = FetchPlan(url=f"https://{HOST}/x", key="k")
 
@@ -100,3 +102,18 @@ def test_a_source_waiting_a_week_for_its_host_is_not_failed_or_backed_off_and_ru
     env.clock.advance(86400 + 60)
     env.run_once(force=True)
     assert len(env.seen.calls) > asked
+
+
+def test_a_week_long_hold_does_not_read_as_a_crawl_that_is_waiting(home):
+    """The daemon's watchdog leaves a crawl alone while it waits out a delay; nothing sleeps for a long Retry-After."""
+    write_config(home)
+    env = Env(home, {})
+    env.fetcher.gate.note_retry_after("a.example", WEEK)
+    assert env.scheduler._progress()[1] is False
+    env.fetcher.gate.note_retry_after("b.example", 120)
+    assert env.scheduler._progress()[1] is True
+
+
+def test_the_example_config_asks_the_operator_for_their_own_contact():
+    above = (ROOT / "config.example.yaml").read_text(encoding="utf-8").split("\nuser_agent:")[0]
+    assert "your own" in above and "contact" in above
