@@ -40,7 +40,8 @@ def price_of(body: str, price, **more) -> str | None:
     ("<p>Jetzt 1.490 € <s>statt 1.890 €</s></p>", "1890.00"),
     ("<p><s>£1,890.00</s> £1,490.00</p>", 1890),
     ("<p><s>1 890,00 zł</s> 1 490,00 zł</p>", "1890"),
-    ("<p><s><span>£</span><span>11</span></s></p><p>Price on request</p>", "11.00"),
+    ("<div><p><s><span>£</span><span>11</span></s></p><p>Now only £9</p></div>", "11.00"),
+    ("<p>Was <s>£13.50</s></p><p>Now £11</p>", "13.50"),
     ("<main><p>Ancien prix <del>20,00 €</del>, nouveau 15,00 €</p></main>", "20.00"),
 ])
 def test_a_struck_price_is_left_empty(body, price):
@@ -240,3 +241,25 @@ def test_another_day_or_year_is_still_one(starts, said):
 ])
 def test_a_part_of_a_struck_amount_is_no_struck_amount(body, price):
     assert price_of(body, price) is not None
+
+
+@pytest.mark.parametrize("body", [
+    "<p><s>£11.00</s> Sold out</p>",
+    "<p><s>£11.00</s> Sold out, was £12</p>",
+    "<p><s>£11.00</s></p><p>Price on request</p>",
+    "<ul><li><s>S £11</s></li><li>L £14</li></ul>",
+    "<ul><li><s>£11</s></li><li>£14</li></ul>",
+    "<section><h2>You may also like</h2><p>Tin lamp <s>£11.00</s> £9</p></section>",
+    '<div class="related"><p>Tin lamp <s>£11.00</s> £9</p></div>',
+    '<ul><li><a href="/8">Tin lamp</a> <s>£11.00</s> £9</li></ul>',
+    "<p><s>£11.00</s> 14 €</p>",
+    "<div><p><s>£11.00</s> Small size</p></div><p>Tin lamp £9</p>",
+])
+def test_a_price_struck_for_another_reason_or_of_another_thing_stays(body):
+    assert price_of(body, "11.00") == "11.00 GBP"
+
+
+def test_in_a_list_a_struck_price_says_nothing_of_the_others():
+    body = '<div><h3>Brass lamp</h3><p><s>£8</s> £6</p></div><div><h3>Tin lamp</h3><p>Ask us</p></div>'
+    recs = read(body, lamp("8"), {"name": "Tin lamp", "offers": {"price": "8"}})
+    assert [r.get("price") for r in recs] == [None, "8"]

@@ -779,6 +779,7 @@ def _ld_blobs(doc: Doc) -> list:
 # -- what the data says against what the page shows ----------------------------------------------------------------------------------
 # A page's structured data can be older than its text, or hold a placeholder. A value from the data that the visible text speaks against
 # is left empty. Nothing is put in its place.
+MAX_STRUCK = 50   # struck prices of the data's amounts looked at on one page
 MAX_VALUE_SAID = 120   # characters of a line that may say a price
 _SAID = re.compile(r"[^\W\d_]+")
 _PRICE_PROPS = frozenset({"price", "lowPrice", "highPrice", "minPrice", "maxPrice"})
@@ -819,13 +820,13 @@ def _hides_itself(n: Node) -> bool:
     return "hidden" in a or "aria-hidden" in a and a["aria-hidden"].strip().lower() == "true" or "style" in a and bool(_HIDING_STYLE.search(a["style"]))
 
 
-def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[str]]:
+def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[tuple[Node, str]]]:
     """One walk over what a reader sees: the text that is not struck through; its lines, each with the tag of its block, without links alone,
-    carts, menus and side boxes; and the text of each struck element outside those."""
+    carts, menus and side boxes; and each struck element outside those, with its text."""
     plain: list[str] = []
     lines: list[tuple[str, str]] = []
     line: list[str] = []
-    struck: list[list[str]] = []
+    struck: list[tuple[Node, list[str]]] = []
     tag, unlinked = "", False
     stack: list[tuple[Node | str | None, list[str] | None, bool, str, bool]] = [(doc.root, None, False, "", False)]
     left = VISITS
@@ -862,14 +863,14 @@ def _read_the_page(doc: Doc) -> tuple[str, list[tuple[str, str]], list[str]]:
         if into is None and n.tag in _TAKEN_BACK:
             into = []
             if not apart:
-                struck.append(into)
+                struck.append((n, into))
         if n.tag not in _INLINE:
             block = n.tag
             stack.append((None, None, False, "", False))
         stack.extend((c, into, apart, block, linked) for c in reversed(in_page_order(n) if n.texts else n.children))
     if line and unlinked:
         lines.append((" ".join(" ".join(line).split()), tag))
-    return " ".join(" ".join(plain).split()), lines, [t for t in (" ".join(" ".join(parts).split()) for parts in struck) if t]
+    return " ".join(" ".join(plain).split()), lines, [(n, t) for n, t in ((n, " ".join(" ".join(parts).split())) for n, parts in struck) if t]
 
 
 def _whole_amounts(text: str) -> set[Decimal]:
@@ -878,12 +879,111 @@ def _whole_amounts(text: str) -> set[Decimal]:
                                                       or re.match(r"[.,][0-9]", text[m.end():m.end() + 2])) for n in _readings(m.group())}
 
 
-def _struck_prices(struck: list[str]) -> set[Decimal]:
-    """The amounts struck as prices: the struck text names a currency, or is the amount and nothing else."""
-    out: set[Decimal] = set()
-    for text in set(struck):
-        if _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text)):
-            out |= _whole_amounts(text)
+def _struck_as_prices(struck: list[tuple[Node, str]], told: set[Decimal]) -> list[tuple[Node, str, set[Decimal]]]:
+    """The struck elements that strike one of the data's amounts as a price: the text names a currency, or is the amount and nothing else."""
+    out, found = [], {}
+    for node, text in struck:
+        if text not in found:
+            priced = _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text))
+            found[text] = _whole_amounts(text) & told if priced else set()
+        if found[text]:
+            out.append((node, text, found[text]))
+    return out
+
+
+# -- whose price a struck amount is -------------------------------------------------------------------------------------------------
+_WORD_OF_A_PRICE_LINE = frozenset("""was now price only just from instead of rrp uvp statt jetzt nur ab old new sale offer our reg regular
+    previously save ancien nouveau prix au lieu de antes ahora precio prima ora было стало цена сейчас teraz cena""".split())
+_SOLD_OUT = re.compile(r"sold ?out|unavailable|out of stock|ausverkauft|épuisé|agotado|esaurito|распродано|нет в наличии|wyprzedane|uitverkocht")
+_OTHER_THINGS = re.compile(r"(?:also|might|may) like|you may|recently viewed|related|similar|bought together|customers|more (?:from|like)|other "
+                           r"|ähnliche|auch interessant|похожие")
+_ENDS_A_THING = frozenset({"li", "tr", "article", "section", "body", "ul", "ol", "table"})
+_PRICED = re.compile(rf"({_A_CURRENCY.pattern})\s?(?:{_AMOUNT.pattern})|(?:{_AMOUNT.pattern})\s?(?:,[-–]\s?)?({_A_CURRENCY.pattern})")
+_ONE_CURRENCY = {"€": "eur", "£": "gbp", "$": "usd", "zł": "pln", "kč": "czk"}
+_LINE_TEXT = 300   # characters: more is no price line
+
+
+def _currencies(found) -> set[str]:
+    return {_ONE_CURRENCY.get(c.casefold(), c.casefold()) for c in found}
+
+
+def _unstruck(nodes: list) -> str | None:
+    """The visible text of these nodes without what is struck; None when it is longer than a price line."""
+    parts, total, stack = [], 0, list(reversed(nodes))
+    while stack:
+        n = stack.pop()
+        if isinstance(n, str):
+            parts.append(n)
+            total += len(n.strip())
+        elif n.tag not in _UNSEEN and n.tag not in _TAKEN_BACK and not _hides_itself(n):
+            total += 1   # so that a page of empty elements ends the walk too
+            stack.extend(reversed(in_page_order(n)))
+        if total > _LINE_TEXT:
+            return None
+    return " ".join(" ".join(parts).split())
+
+
+def _price_line(node: Node, text: str, seen: dict) -> Node | None:
+    """The element in which another price in the same currency stands beside this struck one, unstruck: in the same line, or in the block
+    next to it. None for a price struck alone, sold out, or with other words beside it."""
+    wanted = _currencies(m.group() for m in _A_CURRENCY.finditer(text))
+    cur = node
+    for _ in range(4):
+        parent = cur.parent
+        if parent is None:
+            return None
+        if id(parent) not in seen:   # once an element: a page may strike a great number of prices in one
+            line = all(c.tag in _INLINE or c.tag == "br" for c in parent.children)
+            order = [] if line else in_page_order(parent)
+            seen[id(parent)] = line, order, {id(x): i for i, x in enumerate(order)}
+        line, order, at = seen[id(parent)]
+        if line:
+            around = _unstruck([parent])
+        else:
+            i = at[id(cur)]
+            around = _unstruck(order[max(i - 1, 0):i] + order[i + 1:i + 2])
+        if around is None or _SOLD_OUT.search(f"{text} {around}".casefold()):
+            return None
+        other = _currencies(m[1] or m[2] for m in _PRICED.finditer(around))
+        if other and (not wanted or other & wanted):
+            return parent
+        if parent.tag in _ENDS_A_THING or set(_SAID.findall(around.casefold())) - _WORD_OF_A_PRICE_LINE:
+            return None
+        cur = parent
+    return None
+
+
+def _whose(line: Node, names: list[str]) -> list[int]:
+    """Which of the records a price line speaks of. Of one record: not under a heading of other things, nor in a list's item that links
+    elsewhere. Of several: the one whose name alone stands in the nearest element with a name."""
+    for a in (line, *line.ancestors()):
+        for c in a.children:
+            if c.tag in ("h1", "h2", "h3", "h4", "h5", "h6") and _OTHER_THINGS.search((_unstruck([c]) or "").casefold()):
+                return []
+    if len(names) == 1:
+        item = next((a for a in (line, *line.ancestors()) if a.tag == "li"), line)
+        return [] if any(n.tag == "a" and n.attrs.get("href", "#")[:1] != "#" for n in iter_nodes(item)) else [0]
+    for a in (line, *line.ancestors()):
+        around = _unstruck([a])
+        if around is None:
+            break
+        found = [i for i, name in enumerate(names) if name and name in around.casefold()]
+        if found:
+            return found if len({names[i] for i in found}) == 1 else []
+    return []
+
+
+def _struck_for(struck: list[tuple[Node, str]], told: set[Decimal], text: str, names: list[str]) -> list[set[Decimal]]:
+    """For each record, the amounts of the data that the page shows struck through in its price line and nowhere unstruck."""
+    out: list[set[Decimal]] = [set() for _ in names]
+    found = _struck_as_prices(struck, told)
+    if not found:
+        return out
+    shown, seen = _amounts(text), {}
+    for node, said, amounts in [f for f in found if f[2] - shown][:MAX_STRUCK]:
+        if (line := _price_line(node, said, seen)) is not None:
+            for i in _whose(line, names):
+                out[i] |= amounts - shown
     return out
 
 
@@ -1005,7 +1105,7 @@ def _another_year(value: str, said: str) -> bool:
 def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
                      from_data: list[set[str]], own: bool) -> None:
     """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
-    a price the page shows only struck through, and a price of 0 no label of the page's own says,
+    a price the page shows only struck through beside another price, and a price of 0 no label of the page's own says,
     and, on a page about one thing, a date of another year than the one its label shows
     (``own``). A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
@@ -1022,16 +1122,16 @@ def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: f
                 del rec[n]
     told = {a for rec, had in zip(recs, from_data, strict=True) for n in prices if n in had and n in rec
             for v in (rec[n] if isinstance(rec[n], list) else [rec[n]]) for a in _price_amount(v)}
-    gone = _struck_prices(struck) & told
-    if gone:
-        gone -= _amounts(text)
+    called = _name_fields(fields)
+    names = [next((" ".join(unescape(rec[n]).casefold().split()) for n in called if isinstance(rec.get(n), str)), "") for rec in recs]
+    gone = _struck_for(struck, told, text, names)
     named = _named(how)
     free: dict[str, bool] = {}
     said_free: tuple[set[str], bool] | None = None
-    def doubt(field: str, value) -> bool:
+    def doubt(i: int, field: str, value) -> bool:
         nonlocal said_free
         amount = _price_amount(value)
-        if amount & gone:
+        if amount & gone[i]:
             return True
         if amount != {0}:
             return False
@@ -1040,10 +1140,10 @@ def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: f
             free[field] = _says_free(said_free, field, named)
         return not free[field]
 
-    for rec, had in zip(recs, from_data, strict=True):
+    for i, (rec, had) in enumerate(zip(recs, from_data, strict=True)):
         for n in [n for n in prices if n in had and n in rec]:
             values = rec[n] if isinstance(rec[n], list) else [rec[n]]
-            if all(doubt(n, v) for v in values):
+            if all(doubt(i, n, v) for v in values):
                 del rec[n]
 
 
