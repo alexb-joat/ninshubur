@@ -889,9 +889,10 @@ how:
 A named label is matched whole, whatever its small and capital letters, marks and plural `s`: `Money` doesn't fit `Money back`. It counts like
 the field's own name, so two different values still give an empty cell. For the field that holds the thing's name it means the table column with
 the names. A field takes up to 5 labels of at most 40 characters. The order is refused, with the reason, when a label is for a person or a way to
-reach one (`Seller`, `Phone`, `Contact`, `First name`), when one label is named for two fields and it isn't said which gets what (below), when
-the whole block is too large for the page reader, or with `how.recipes: on`. `In`, `On` or `To` can be named too and
-fits only that word alone; `By` can't, as a person's name mostly stands there. The order's page keeps the
+reach one (`Seller`, `Phone`, `Contact`, `First name`, `Led by`) or for a birth (`Born`), when two fields' labels mean the same to the page
+reader (`Places` and `Town`), when one label is named for two fields and it isn't said which gets what (below), when
+the whole block is too large for the page reader, or with `how.recipes: on`. `In`, `On`, `To` and `By`
+can't be named, as mostly a person's name stands there. The order's page keeps the
 labels but has no box for them: change them in the file or with `ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
 
 **One label for two fields.** Some pages write two things in one place: `Starts: North Hall, 09:40`, or `Alder - Brook` in a column `Path`. Name
@@ -906,8 +907,10 @@ the label for both fields, and under `parts` which text takes what:
 - `before` and `after`: the texts on the two sides of the one dash with spaces around it, or of an arrow. `Alder-Brook` has none and is not cut.
 - An `int`, `float` or `money` field beside a text needs no word in `parts`: `£5, Great Barn` gives the fee and the room. The amount or number must be
   a piece of its own, behind a comma, a spaced dash or in brackets.
+- A state beside it (`£450, Sold`) goes only to an `enum` field, when it is one of its values, or to a text field named for a state, such as `status`
+  or `availability`. An order whose `leave_out` waits for such a word in another field that shares its label is refused, as no row would go.
 
-When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, `until 22:00`, `Last entry 16:00`, or no time at all. So
+When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, over 120 characters, `until 22:00`, `Last entry 16:00`, or no time at all. So
 do they when a side of the dash is a day, a state or a level (`Sold - Alder`) or could be a person's name. When the rest tells another kind of thing
 or has words no place has (`Friday, 09:40, North Hall`), only the time is kept. A label that mostly has a person behind it (`Led by`, `With`, `Coach`)
 can't be shared. `ninshubur order preview` says who gets what (`Starts: doors
@@ -931,11 +934,14 @@ as it is two places; under `From` the page says that it is one.
   `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
   `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
   field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
-  organisation or a business. A plain list of people under a column called `Name` can still give rows.
+  organisation or a business. A list whose names could all be people's gives no rows when it has a label only people have (`Occupation`, `Age`,
+  `Captain`), and none at all with a label for a birth. A plain list of people with nothing but `Name` and `Town` can still give rows.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
   part of the page, so its values can be taken.
 - An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
-  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one.
+  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one. It also stays empty when a person or a household may
+  be behind it: a person as employer, seller, organiser or performer, a place such as "At Ana Novak's home", or a town that could be a person's name
+  or a street. So towns of two capitalised words, such as Los Angeles, stay empty here, unless one of the words is usual in place names (New York).
 - A field called `town`, `city`, `place` or `location` that is still empty takes the town from the page's own business data (the
   `addressLocality` of a shop, a shelter, a hostel or another business with a door, in JSON-LD); never its street. It does so only when the
   page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
@@ -949,7 +955,8 @@ as it is two places; under `From` the page says that it is one.
   `640 cm (21 ft)` gives `length_cm` 640 and `length_ft` 21, when both are the same size; `1 h 30 min` gives `duration_min` 90.
 - Any other two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
   three digits marks thousands in an `int` field (`1,649 km` is 1649), but not on a page that writes its decimals with a comma or declares a
-  language that does (`de`, `fr`, `pl`); in a `float` field that text stays empty. A number the page shows with its unit is settled by
+  language that does (`de`, `fr`, `pl`), nor in an order too large to tell the page reader which fields are numbers (many long labels) or with
+  `recipes: on`; in a `float` field that text stays empty. A number the page shows with its unit is settled by
   another number there with a unit (`3.418 m` is 3418 beside `12,5 km`), if none says the opposite. A price or the language alone does not
   settle it, and a weight, an area or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
   size, and a field with a name for a price reads no remarks. After the number only

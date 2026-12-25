@@ -237,8 +237,9 @@ def test_an_enum_value_is_one_the_order_lists_and_a_schema_org_address_is_read_b
     o = order_with(state={"type": "enum", "values": ["UsedCondition", "fixed"]})
     for text in ("UsedCondition", "https://schema.org/UsedCondition", "http://schema.org/UsedCondition"):
         assert typed_fields(o, {"name": "x", "state": text}) == {"name": "x", "state": "UsedCondition"}
-    for text in ("https://schema.org/NewCondition", "https://other.example/UsedCondition", "Fixed", "used"):
+    for text in ("https://schema.org/NewCondition", "https://other.example/UsedCondition", "used"):
         assert read_fields(o, {"name": "x", "state": text}) == ({"name": "x"}, {"state": "not one of this field's values"})
+    assert typed_fields(o, {"name": "x", "state": "Fixed"}) == {"name": "x", "state": "fixed"}   # a page's capitals are no other value
 
 
 def test_a_value_over_its_size_is_left_out_whole_when_optional_and_stays_to_be_refused_when_required():
