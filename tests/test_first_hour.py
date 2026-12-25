@@ -585,3 +585,25 @@ def test_a_profile_entry_of_the_wrong_shape_is_named_in_one_line(cli, home, shap
     line, said = SHAPES[shape]
     (home / "profiles.yaml").write_text(f"profiles:\n  me:\n    {line}\n", encoding="utf-8")
     refused(cli("profiles", "check"), "profile me: ", said)
+
+
+@pytest.mark.parametrize("value", ["lots", "-5", ".nan", "true", "[45]"])
+def test_a_daily_review_budget_that_is_no_number_of_minutes_is_refused(cli, home, value):
+    (home / "config.yaml").write_text(f"budgets: {{daily_human_minutes: {value}}}\n", encoding="utf-8")
+    refused(cli("check"), "budgets.daily_human_minutes in config.yaml must be a number of minutes, 0 or more")
+
+
+@pytest.mark.parametrize("line", ["budgets: {daily_human_minutes: '45'}", "budgets: {daily_human_minutes:}", "budgets: {daily_human_minutes: 0}"])
+def test_a_daily_review_budget_written_another_way_is_still_taken(cli, home, line):
+    (home / "config.yaml").write_text(line + "\n", encoding="utf-8")
+    code, out = cli("budget")
+    assert code == 0 and "None" not in out, out
+
+
+def test_check_names_a_key_of_config_yaml_that_nothing_reads(cli, home):
+    (home / "config.yaml").write_text("budgtes: {daily_human_minutes: 5}\nserve: {port: 8791}\nretention_months: 12\n", encoding="utf-8")
+    code, out = cli("check")
+    assert code == 0 and "  note: ignored budgtes: not a key of config.yaml\n" in out and out.count("note: ignored") == 1, out
+    example = Path(__file__).resolve().parents[1] / "config.example.yaml"
+    (home / "config.yaml").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "note: ignored" not in cli("check")[1]

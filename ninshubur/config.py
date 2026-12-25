@@ -68,6 +68,10 @@ DEFAULTS: dict[str, Any] = {
     "sources": {},
 }
 
+# The top-level keys of config.yaml that something reads. ``retention_months`` is read by nothing, but older copies of the
+# example have it, so it is not worth a note.
+TOP_KEYS = frozenset(DEFAULTS) | {"explorer", "serve", "retention_months"}
+
 # The trust fields every source must carry: the floor in code. The shipped policy's admission.required_trust_fields is
 # the same list (a test holds them equal); a user policy may add fields, never remove one.
 TRUST_FIELDS = ("tier", "owner", "owner_url", "terms_url", "licence", "legal_basis", "rate_limit",
@@ -264,6 +268,7 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     _validate_llm(cfg)
     _validate_api(cfg)
     _validate_load(cfg)
+    _validate_minutes(cfg)
     for name, s in (data.get("sources") or {}).items():
         cfg.sources[name] = _source(name, s, policy, cfg.warnings)
     return cfg
@@ -336,6 +341,23 @@ MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval
 
 def _number(v: Any) -> float | None:
     return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _validate_minutes(cfg: Config) -> None:
+    """``budgets.daily_human_minutes`` as a number: a word there passed ``check`` and ``budget`` printed it."""
+    budgets = cfg.data.get("budgets")
+    if not isinstance(budgets, dict):
+        return
+    raw = budgets.get("daily_human_minutes")
+    try:
+        minutes = float(DEFAULTS["budgets"]["daily_human_minutes"] if raw is None else raw)
+    except (TypeError, ValueError):
+        minutes = -1.0
+    if isinstance(raw, bool) or not (math.isfinite(minutes) and minutes >= 0):
+        raise ConfigError(f"budgets.daily_human_minutes in config.yaml must be a number of minutes, 0 or more, got {raw!r}; write for "
+                          "example `daily_human_minutes: 45`")
+    if not isinstance(raw, int | float):
+        budgets["daily_human_minutes"] = int(minutes) if minutes.is_integer() else minutes
 
 
 def _validate_load(cfg: Config) -> None:

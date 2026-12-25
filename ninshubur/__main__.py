@@ -28,7 +28,7 @@ from .boardcmd import add_command as add_boards_command
 from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
-from .config import ConfigError, SourceConfig, amount, load_config
+from .config import TOP_KEYS, ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, db_path, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
@@ -314,6 +314,8 @@ def cmd_check(args, app: App) -> int:
     print(f"ninshubur {__version__}")
     print(f"home      {app.home}")
     print(f"config    {app.cfg.path or '(defaults; no config.yaml found)'}")
+    for key in sorted(str(k) for k in app.cfg.data if k not in TOP_KEYS):
+        print(f"  note: ignored {key}: not a key of config.yaml")
     print(f"policy    shipped + {'user tightening' if (app.home / 'policy.yaml').is_file() else 'no user policy'}")
     for t in app.policy.tightened:
         print(f"  in effect: {t}")
