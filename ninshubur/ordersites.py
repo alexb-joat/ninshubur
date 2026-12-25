@@ -136,9 +136,9 @@ def _drop(order: Order, site: str) -> str:
     return "leave the site out: " + _edit(order, "where.sites=" + ",".join(left))
 
 
-def _next(order: Order, r: dict, pages: list[str]) -> str:
-    if r["code"] == "not_read":
-        return ""
+def _next(order: Order, site: str, r: dict, pages: list[str]) -> str:
+    if r["code"] == "not_read":     # a 4xx to every page is the site's answer; a timeout or a 5xx may pass
+        return "" if pages or "(HTTP 4" not in r["why"] else _drop(order, site)
     # a page whose address can be printed is as good an example as the newest one
     url = next((u for u in [r["_url"], *pages] if "URL`" not in _try(order, u)), r["_url"])
     look = f"see what the order reads there: {_try(order, url)}"
@@ -180,13 +180,14 @@ def _site(order: Order, site: str, rows: list[tuple], state: tuple | None, event
         return {**out, "verdict": "stopped"}
     if not read and not failed:
         if queued:
-            return {**out, "verdict": "waiting"}
-        again = "" if order.state == "stopped" else f"`ninshubur order apply {order.id} --yes` queues it"
+            again = f"`ninshubur order resume {order.id}`, as the order is {order.state}" if order.state in ("paused", "done") else ""
+            return {**out, "verdict": "waiting", "next": again}
+        again = "" if order.state == "stopped" else f"`ninshubur order apply {order.id} --yes` queues it, or says why it can't"
         return {**out, "verdict": "not_queued", "next": again}
     if len(read) + len(failed) < MIN_PAGES:
         return {**out, "verdict": "too_early"}
     if reasons:
-        out["next"] = _next(order, reasons[0], [r[0] for r in read])
+        out["next"] = _next(order, site, reasons[0], [r[0] for r in read])
     return out
 
 

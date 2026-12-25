@@ -125,6 +125,16 @@ def test_pages_that_hold_nothing_or_could_not_be_read(home, show):
     text = show()
     assert "shop.example: 7 pages read, 0 rows, 7 pages with no record; 7 pages held nothing the order's paths or labels point at" in text
     assert "kiln.example: 0 pages read, 0 rows; 6 pages could not be read (HTTP 403)" in text
+    assert "leave the site out: `ninshubur order edit kilns where.sites=shop.example --yes`" in text
+
+
+def test_a_paused_order_names_resume(home, show, capsys):
+    pages(home, "shop.example", 3, status="queued")
+    assert main(["order", "pause", "kilns"]) == 0
+    capsys.readouterr()
+    assert main(["order", "show", "kilns"]) == 0
+    assert "`ninshubur order resume kilns`, as the order is paused" in capsys.readouterr().out
+    assert main(["order", "resume", "kilns"]) == 0
 
 
 def test_a_site_with_rows_a_queued_site_and_one_never_queued(home, show):
