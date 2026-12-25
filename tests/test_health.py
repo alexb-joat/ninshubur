@@ -13,8 +13,8 @@ from ninshubur.db import connect
 from ninshubur.explorer import killswitch, store
 from ninshubur.explorer.frontier import SCHEMA as FRONTIER_SCHEMA
 from ninshubur.explorer.handoff import INBOX_SCHEMA, out_dir
-from tests.conftest import NOW as SAMPLES_NOW
 from tests.conftest import DEFAULT_SOURCES, SAMPLES, Env, write_config, write_profiles
+from tests.conftest import NOW as SAMPLES_NOW
 
 NOW = 1_800_000_000.0
 H = 3600.0
