@@ -37,6 +37,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .. import detectors, money
 from .. import orders as order_files
@@ -99,8 +100,18 @@ def record_id(r: dict) -> str:
 
 
 def _same_link(value):
+    """A record's link as what tells one record from another: ``traps.canonical``, which is made for fetching, with the two things it
+    drops that can name another thing put back. A route after ``#`` (``#/e/1``, ``#!/e/1``; an anchor such as ``#tickets`` is not one) and
+    a ``sid`` that is a short number: a session's is long and not only digits, so it stays out."""
     try:
-        return canonical(value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        said = urlsplit(value)
+        at = urlsplit(canonical(value))
+        numbered = [(k, v) for k, v in parse_qsl(said.query) if k.lower() == "sid" and v.isdigit() and len(v) <= 10]
+        query = urlencode(sorted(parse_qsl(at.query, keep_blank_values=True) + numbered))
+        route = said.fragment.removeprefix("!").rstrip("/")
+        return urlunsplit((at.scheme, at.netloc, at.path, query, route if route.startswith("/") else ""))
     except ValueError:  # not an address: the line check refuses it, so its id is never used
         return value
 

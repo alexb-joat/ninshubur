@@ -226,3 +226,59 @@ def test_a_page_that_gains_a_day_later_shows_each_day_once(hall):
     hall.read(ALL, gig(starts="2027-06-10"))
     hall.read(ALL, gig(starts="2027-06-10"), gig(starts="2027-06-17", place="Loft"))
     assert hall.rows("starts", "place") == [("2027-06-10", None), ("2027-06-17", "Loft")]
+
+
+# -- what an order requires makes a record another one ---------------------------------------------------------------------
+def needs(policy, home, *required, **types):
+    """A site for an order that requires ``required`` besides name and link."""
+    text = GIGS
+    for f in required:
+        text = text.replace(f"  {f}: {{type: {types.get(f, 'str')}}}", f"  {f}: {{type: {types.get(f, 'str')}, required: true}}")
+    return Site(home, policy, text)
+
+
+@pytest.mark.parametrize(("field", "kind", "one", "other"), [("place", "str", "Bergen", "Oslo"),
+                                                             ("closes", "date", "2027-06-20", "2027-07-20")])
+def test_two_lists_whose_required_values_differ_are_two_rows(home, policy, field, kind, one, other):
+    s = needs(policy, home, field, **{field: kind})
+    s.read(ALL, gig(**{field: one}))
+    s.read(MUSIC, gig(**{field: other}))
+    assert s.rows(field) == [(one,), (other,)]
+    s.conn.close()
+
+
+def test_a_required_value_written_in_another_way_is_still_one_row(home, policy):
+    s = needs(policy, home, "place")
+    s.read(ALL, gig(place="Main  Hall"))
+    s.read(OAK, gig(place="Main hall"))
+    assert s.rows("name") == [("Oak Trio",)]
+    s.conn.close()
+
+
+def test_a_required_second_link_spelled_in_another_way_is_still_one_row(home, policy):
+    text = GIGS.replace("  place: {type: str}", "  place: {type: str}\n  tickets: {type: url, required: true}")
+    s = Site(home, policy, text.replace("place: location.name}", "place: location.name, tickets: offers.url}"))
+    s.read(ALL, gig(tickets=f"{SITE}/buy/oak"))
+    s.read(MUSIC, gig(tickets=f"https://www.{HALL}/buy/oak/"))
+    assert s.rows("name") == [("Oak Trio",)]
+    s.conn.close()
+
+
+# -- links whose difference is in what a page's address usually drops ---------------------------------------------------------
+@pytest.mark.parametrize(("one", "other"), [("/#/e/1", "/#/e/2"), ("/app#!/show/1", "/app#!/show/2"),
+                                            ("/show?sid=101", "/show?sid=102")])
+def test_two_links_that_differ_by_a_route_or_a_numbered_sid_are_two_rows(hall, one, other):
+    hall.read(ALL, gig(url=SITE + one), gig(url=SITE + other))
+    hall.read(MUSIC, gig(url=SITE + other))
+    assert hall.rows("url") == [(SITE + one,), (SITE + other,)]
+    assert records_since(hall.home, hall.order, 0) == 2
+
+
+@pytest.mark.parametrize(("one", "other"), [("/#/e/1", "/#!/e/1/"), ("/e/oak-trio", "/e/oak-trio#tickets"),
+                                            ("/e/oak-trio", "/e/oak-trio#/"),
+                                            ("/e/oak-trio", "/e/oak-trio?sid=9f2c4a7b1e8d4c6a9b0f3e5d7a1c2b4e"),
+                                            ("/show?sid=101", "/show/?utm_source=a&sid=101")])
+def test_one_link_spelled_with_an_anchor_or_a_session_is_still_one_row(hall, one, other):
+    hall.read(ALL, gig(url=SITE + one))
+    hall.read(MUSIC, gig(url=SITE + other))
+    assert len(hall.rows("name")) == 1
