@@ -671,9 +671,26 @@ def _own_page(value: Any) -> str:
         return ""
 
 
+# What a list may add to a thing's name and still mean that thing: whether it can be had, set apart by a dash, a colon, a comma or brackets.
+_STATUS = (r"(?:sold(?: out)?|reserved|available|unavailable|in stock|out of stock|sale pending|under offer|closed|filled|expired|cancell?ed|"
+           r"postponed|fully booked|verkauft|reserviert|ausgebucht|abgesagt|vendu|réservé|vendido|reservado|venduto|prenotato|verkocht|gereserveerd|"
+           r"prodano|prodato|rezervisano|sprzedane|продано|зарезервировано)")
+_STATUS_BEFORE = re.compile(rf"(?:\[{_STATUS}\]|\({_STATUS}\)|{_STATUS}\s*[-–—:|!])\s*")
+_STATUS_AFTER = re.compile(rf"\s*(?:\[{_STATUS}\]|\({_STATUS}\)|(?:[,:|]|\s[-–—])\s*{_STATUS})$")
+
+
+def _bare_name(name: Any) -> str:
+    """A thing's name without the case, the spacing, a closing stop and a status before or after it; "" for what is no text."""
+    said = " ".join(name.split()).casefold().rstrip(".!") if isinstance(name, str) else ""
+    while (cut := _STATUS_AFTER.sub("", _STATUS_BEFORE.sub("", said, count=1) if _STATUS_BEFORE.match(said) else said)) != said:
+        said = cut
+    return said
+
+
 def _list_rows_of_pages(conn: sqlite3.Connection, order, mine: list[tuple]) -> dict[int, int]:
     """Which records a list gave of a thing whose own page gave another one, under another name: the place in ``mine`` of the list's -> that
-    of the page's. The link is the evidence, never a likeness of names: the list's record has as its own address (the field the order reads
+    of the page's. A list's row may only link to another thing's page (``Clapper for Tenor bell``), so both names must be one but for a status
+    (``_bare_name``). The link is needed too, and a likeness of names is never enough: the list's record has as its own address (the field the order reads
     from ``url``) the page the other was read on, the other has that address too, and both are of one site. Nothing is said when two
     records of either kind have that address, or when the page's record was read on that list too: the list then shows two things."""
     paths = (order.how.get("structured") or {}).get("map") or {}
@@ -685,7 +702,14 @@ def _list_rows_of_pages(conn: sqlite3.Connection, order, mine: list[tuple]) -> d
     for n, (_, a, fields, _) in enumerate(mine):
         if to := _own_page(fields.get(links[0])):
             (own if to == _own_page(a.get("page")) else listed).setdefault((a.get("site"), to), []).append(n)
-    pairs = {rows_[0]: own[at][0] for at, rows_ in listed.items() if len(rows_) == 1 and len(own.get(at, ())) == 1}
+    named = [n for n, path in paths.items() if path in ("name", "headline", "title", "legalName", "itemOffered.name")]
+
+    def one_name(n: int, m: int) -> bool:
+        said = [[_bare_name(mine[i][2].get(f)) for f in named] for i in (n, m)]
+        return bool(named) and all(said[0]) and said[0] == said[1]
+
+    pairs = {rows_[0]: own[at][0] for at, rows_ in listed.items()
+             if len(rows_) == 1 and len(own.get(at, ())) == 1 and one_name(rows_[0], own[at][0])}
     if not pairs:
         return {}
     read_on: dict[int, set] = {}    # the pages a record was read on before its latest one

@@ -1128,9 +1128,10 @@ as it is two places; under `From` the page says that it is one.
 
 Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
-A list and a thing's own page may name it differently (`Oak bench - reserved` and `Oak bench`). When the list's row links to that page, and
+A list may name a thing with its state (`Oak bench - reserved`), its own page without (`Oak bench`). When the list's row links to that page, and
 the page's record has the same address, the table shows one row: the page's values, with its empty fields filled from the list. This needs
-one field read from `url`. Names that are only alike are never joined.
+one field read from `url`. The two names may differ only in case, spacing, a closing stop and a word for whether the thing can be had (sold,
+reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other difference keeps both rows.
 
 ## 6i. Empty cells in an order's rows
 
