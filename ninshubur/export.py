@@ -6,6 +6,7 @@ is sent anywhere. Audience is internal, so formulas, held reasons and tiers stay
 from __future__ import annotations
 
 import csv
+import hashlib
 import html
 import io
 import re
@@ -16,7 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
-from .db import rows, uj
+from .db import j, rows, uj
 from .logs import write_private
 from .schedule import health_label, status_summary
 
@@ -372,9 +373,41 @@ def default_name(what: str, fmt: str, profile: str | None, now: float) -> str:
     return f"{what}-{week}{tag}.{fmt}"
 
 
+def _print_of(path: Path) -> str:
+    """A fingerprint of the file as it stands, "" when it can't be read."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
+def _write_keeping_notes(conn: sqlite3.Connection, path: Path, text: str) -> Path | None:
+    """Write an export under its usual name. A file there that is not as an export left it holds someone's notes: it is renamed to
+    ``<name>-kept-N`` first, and that path is given back. ``meta`` remembers the fingerprint of each file written."""
+    row = conn.execute("SELECT value FROM meta WHERE key='exports_written'").fetchone()
+    known = uj(row[0], {}) if row else {}
+    kept = None
+    if path.is_file() and _print_of(path) != known.get(path.name):
+        n = 1
+        while (kept := path.with_name(f"{path.stem}-kept-{n}{path.suffix}")).exists():
+            n += 1
+        path.rename(kept)
+    try:
+        write_private(path, text)
+    except BaseException:
+        if kept:
+            kept.rename(path)
+        raise
+    known = {name: v for name, v in known.items() if (path.parent / name).exists()} | {path.name: _print_of(path)}
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('exports_written', ?)", (j(known),))
+    return kept
+
+
 def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: str, fmt: str, profile: str | None,
            statuses: tuple[str, ...], since: float | None, now: float, tz: ZoneInfo, out: Path | None = None,
-           event: str | None = None) -> Path:
+           event: str | None = None, kept: list[Path] | None = None) -> Path:
+    """Write one export and give its path. ``out`` is replaced as it stands; under the usual name a file someone changed is kept
+    beside the new one, and its new path is added to ``kept``."""
     if what == "items":
         if fmt != "csv":
             raise ValueError("items export is csv only")
@@ -393,12 +426,18 @@ def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: 
             text = render_csv_suggestions(d)
         else:
             raise ValueError(f"unknown format {fmt}")
-    path = out or (home / "feeds" / default_name(what, fmt, profile, now))
-    write_private(path, text)
+    if out:
+        write_private(out, text)
+        return out
+    path = home / "feeds" / default_name(what, fmt, profile, now)
+    aside = _write_keeping_notes(conn, path, text)
+    if aside and kept is not None:
+        kept.append(aside)
     return path
 
 
-def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, profiles: list[str], now: float, tz: ZoneInfo) -> list[Path]:
+def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, profiles: list[str], now: float, tz: ZoneInfo,
+                   kept: list[Path] | None = None) -> list[Path]:
     """Called by the daemon: one Markdown digest per profile when the ISO week changes."""
     week = time.strftime("%G-W%V", time.gmtime(now))
     last = conn.execute("SELECT value FROM meta WHERE key='last_digest_week'").fetchone()
@@ -407,6 +446,6 @@ def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, p
     written = []
     for p in profiles or [None]:
         written.append(export(conn, suggester, home, what="digest", fmt="md", profile=p, statuses=("new", "accepted", "held"),
-                              since=None, now=now, tz=tz))
+                              since=None, now=now, tz=tz, kept=kept))
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_digest_week', ?)", (week,))
     return written

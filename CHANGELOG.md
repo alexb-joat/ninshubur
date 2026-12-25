@@ -78,6 +78,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur export suggestions` writes a CSV, as its help says. Without `--format` it wrote the Markdown digest; `--format md` still does.
 - `ninshubur export items --profile NAME` is refused with the reason. The file was named after the profile but held everything gathered, for every client.
 - A mistyped `--status` of `ninshubur export` is refused, with the ones there are. It wrote a file with no rows and reported success.
+- Notes you write in a digest or another export stay. A second export of the same week, or the daemon's weekly digest, replaced the file; now a file that was changed is kept beside the new one as `<name>-kept-1`, and the command says so. A file written before this version is kept that way once, as nobody can tell whether it was changed. A file you name with `-o` is replaced as before.
 
 ## 0.3.2 - 2026-12-19
 

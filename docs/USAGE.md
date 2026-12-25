@@ -146,6 +146,9 @@ for us: it shows formulas, tiers and held reasons. Do not forward it to a client
 
 The daemon writes one Markdown digest per profile automatically when the ISO week changes.
 
+You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
+`<name>-kept-1` and says so. A file you name with `-o` is replaced.
+
 ## 6. Onboarding a client
 
 One profile per client, in `~/.ninshubur/profiles.yaml`. Copy the `client-template` block from
@@ -1062,7 +1065,7 @@ the same for a company and also removes its stored postings, signals and qualify
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
-  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them. It counts crawled texts that
+  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled texts that
   mention a person and people who name a forgotten company as their employer; those stay.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
   under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are

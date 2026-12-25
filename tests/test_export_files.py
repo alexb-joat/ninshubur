@@ -6,13 +6,18 @@ from __future__ import annotations
 import json
 import os
 import stat
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from ninshubur.__main__ import main
+from ninshubur.analyze.suggest import Suggester
+from ninshubur.config import load_config
 from ninshubur.db import connect
+from ninshubur.export import weekly_digests
 from ninshubur.export_facts import export_provider_facts
 from ninshubur.logs import write_private
+from ninshubur.policy import Policy
 from tests.conftest import NOW, write_config, write_profiles
 
 
@@ -146,3 +151,74 @@ def test_a_status_that_does_not_exist_is_refused_with_the_ones_that_do(cli, home
 
 def test_every_status_there_is_can_be_asked_for(cli):
     assert cli("suggestions", "--status", "new, accepted,held,done,dismissed,expired")[0] == 0
+
+
+# -- a file someone wrote in ------------------------------------------------------------------------------------------------
+def feeds(home) -> dict[str, str]:
+    return {p.name: p.read_text(encoding="utf-8") for p in sorted((home / "feeds").iterdir())}
+
+
+@pytest.mark.parametrize("args", [("digest",), ("digest", "--format", "html"), ("suggestions",), ("items",)])
+def test_an_export_someone_wrote_notes_into_is_kept_beside_the_new_one(cli, home, args):
+    assert cli(*args)[0] == 0
+    [(name, first)] = feeds(home).items()
+    stem, ext = name.rsplit(".", 1)
+    for n in (1, 2):
+        with open(home / "feeds" / name, "a", encoding="utf-8") as f:
+            f.write(f"\nMY NOTE {n}\n")
+        code, out = cli(*args)
+        assert code == 0 and f"{stem}-kept-{n}.{ext}" in out and str(home / "feeds" / name) in out
+        now = feeds(home)
+        assert f"MY NOTE {n}" in now[f"{stem}-kept-{n}.{ext}"] and now[name] == first and len(now) == n + 1
+
+
+def test_an_export_nobody_touched_is_replaced_without_a_copy(cli, home):
+    for _ in range(3):
+        code, out = cli("digest")
+        assert code == 0 and "kept" not in out
+    assert len(feeds(home)) == 1
+
+
+def test_a_digest_of_an_earlier_version_is_kept_once_because_nobody_can_tell_whether_it_was_changed(cli, home):
+    cli("digest")
+    conn = connect(home)
+    conn.execute("DELETE FROM meta WHERE key='exports_written'")
+    conn.close()
+    [name] = feeds(home)
+    (home / "feeds" / name).write_text("# an older digest\n", encoding="utf-8")
+    assert "-kept-1.md" in cli("digest")[1] and "kept" not in cli("digest")[1]
+    assert feeds(home)[name.replace(".md", "-kept-1.md")] == "# an older digest\n"
+
+
+def test_the_daemons_weekly_digest_keeps_your_notes_too(home):
+    write_config(home, sources={})
+    conn = connect(home)
+    policy = Policy.load(home)
+    sug = Suggester(conn, policy, load_config(home, policy=policy), {}, now=lambda: NOW)
+    [path] = weekly_digests(conn, sug, home, [], NOW, ZoneInfo("UTC"))
+    path.write_text("MY NOTE", encoding="utf-8")
+    conn.execute("DELETE FROM meta WHERE key='last_digest_week'")
+    kept: list = []
+    assert weekly_digests(conn, sug, home, [], NOW, ZoneInfo("UTC"), kept=kept) == [path]
+    conn.close()
+    assert [p.read_text(encoding="utf-8") for p in kept] == ["MY NOTE"] and "digest" in path.read_text(encoding="utf-8")
+
+
+def test_your_notes_stay_under_their_name_when_the_new_file_cannot_be_written(cli, home, monkeypatch):
+    cli("digest")
+    [name] = feeds(home)
+    (home / "feeds" / name).write_text("MY NOTE", encoding="utf-8")
+
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr("ninshubur.export.write_private", full)
+    code, out = cli("digest")
+    assert code == 2 and "No space left" in out and feeds(home) == {name: "MY NOTE"}
+
+
+def test_a_file_you_name_yourself_is_replaced_as_before(cli, home, tmp_path):
+    mine = tmp_path / "mine.md"
+    mine.write_text("old", encoding="utf-8")
+    code, out = cli("digest", "-o", str(mine))
+    assert code == 0 and "kept" not in out and mine.read_text(encoding="utf-8").startswith("# Ninshubur digest")
+    assert [p.name for p in tmp_path.glob("mine*")] == ["mine.md"]

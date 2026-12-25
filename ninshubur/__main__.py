@@ -370,8 +370,11 @@ def prepare_daemon(app: App) -> None:
             HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
         for sink in app.sinks:
             sink.write_all()
-        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz):
+        kept: list[Path] = []
+        for path in weekly_digests(app.conn, app.suggester, app.home, list(app.profiles), app.now(), app.tz, kept=kept):
             print(f"weekly digest written: {path}")
+        for path in kept:
+            print(f"  the changed file that was there is kept as {path}")
     app.scheduler.after_tick = after_tick
     if app.cfg.get("relevance", "embeddings", "enabled", default=False):
         app.scheduler.before_suggest = lambda: embed_new_items(app)
@@ -1504,17 +1507,20 @@ def _export(args, app: App) -> int:
         print(f"  question: {q.question}")
         print(f"  fill the label column with one of: {', '.join(q.labels)}; note is free text; leave the other columns as they are")
         return 0
+    kept: list[Path] = []
     try:
         fmt = args.format or ("md" if args.what == "digest" else "csv")
         if args.what in ("items", "prospects") and fmt == "md":
             fmt = "csv"
         path = export_files(app.conn, app.suggester, app.home, what=args.what, fmt=fmt, profile=args.profile,
                             statuses=statuses, since=parse_since(args.since, app.now()), now=app.now(), tz=app.tz,
-                            out=Path(args.output) if args.output else None, event=args.event)
+                            out=Path(args.output) if args.output else None, event=args.event, kept=kept)
     except ValueError as e:
         print(e, file=sys.stderr)
         return 2
     print(f"written {path}")
+    for old in kept:
+        print(f"  the changed file that was there is kept as {old}")
     if args.format == "html":
         print("open it in a browser and use Print to PDF for a PDF copy")
     return 0
