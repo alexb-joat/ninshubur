@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from ..config import SourceConfig
 from ..detectors import Finding, load_json
 from ..items import Item, item_uid
-from ..schemas import Projection, get_schema, project
+from ..schemas import Projection, get_schema, project, stored_id
 
 
 @dataclass(frozen=True)
@@ -190,9 +190,9 @@ def whole_board(board: str, proj: Projection, schema: str) -> str | None:
 
 def job_board(res: ParseResult, source: str, board: str, proj: Projection, schema: str) -> None:
     """Set ``res.whole_board``. A row that was left out keeps its job open by its id, so the others still close. Nothing
-    closes when a left-out row has no id to know it by, or when as many rows were left out as were read."""
+    closes when a left-out row has no id of the kind this board's jobs are stored under, or when as many rows were left out as were read."""
     out = proj.dropped_rows
-    known = [i for i in proj.dropped_ids if type(i) in (int, str) and str(i).isascii() and str(i)]
+    known = [i for i in (stored_id(raw, schema) for raw in proj.dropped_ids) if i is not None]
     res.unlisted.update(item_uid(source, f"{board}:{i}") for i in known)
     sure = len(known) == out and (not out or out < len(proj.rows))
     if sure and not proj.findings and len(proj.rows) + out < int(get_schema(schema).get("max_items", 0)):

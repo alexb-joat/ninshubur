@@ -743,6 +743,12 @@ def _where(root: str | None, i: int | None, path: str | None) -> str:
     return out + (f".{path}" if path else "")
 
 
+def stored_id(value: Any, schema_id: str) -> str | int | None:
+    """``value`` as a row's ``id`` is stored under ``schema_id``, or None when it is not an id that schema takes."""
+    clean, ok = _coerce(value, get_schema(schema_id)["fields"]["id"], 0.0, allowlisted_hosts=(), taint_findings=[], det={})
+    return clean if ok else None
+
+
 def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg: dict | None = None,
             allowlisted_hosts: tuple[str, ...] = ()) -> Projection:
     """Keep only declared fields of each record under ``schema``.
