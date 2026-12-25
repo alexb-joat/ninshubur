@@ -361,13 +361,14 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
               "anchors_cached": len(texts) - len(new_anchors)}
     if dry_run:
         return counts
-    skipped = 0
+    skipped, size = 0, 0   # size: how long the vectors of this fill are
     for i in range(0, len(todo), batch):
         chunk = todo[i:i + batch]
         docs = [document + item_text(it) for it in chunk]
         vecs = await _embed(embedder, docs, batch)
         good = _usable(vecs)
         skipped += good.count(False)
+        size = next((len(v) for v, ok in zip(vecs, good, strict=True) if ok), size)
         with conn:
             conn.executemany("INSERT OR REPLACE INTO embeddings(item_id, model, vec, text_sha) VALUES (?, ?, ?, ?)",
                              [(int(it["id"]), model, pack(v), text_sha(d))
@@ -377,6 +378,12 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
                               for d, v in zip(docs, vecs, strict=True) if v is REFUSED])
             conn.executemany("DELETE FROM meta WHERE key=?",
                              [(f"{REFUSED_KEY}{model}:{text_sha(d)}",) for d, ok in zip(docs, good, strict=True) if ok])
+    # An anchor of another length than this fill's vectors is from another model under the same name: it scores no new item.
+    old = [t for t in texts if size and t not in new_anchors and len(base64.b64decode(conn.execute(
+        "SELECT value FROM meta WHERE key=?", (_anchor_key(model, t),)).fetchone()[0])) != size * array("f").itemsize]
+    new_anchors += old
+    counts["anchors"] += len(old)
+    counts["anchors_cached"] -= len(old)
     if new_anchors:
         vecs = await _embed(embedder, new_anchors, batch)
         good = _usable(vecs)
@@ -385,6 +392,10 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
             conn.executemany("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
                              [(_anchor_key(model, t), base64.b64encode(pack(v)).decode("ascii"))
                               for t, v, ok in zip(new_anchors, vecs, good, strict=True) if ok])
+            if any(t in old and ok and len(v) == size for t, v, ok in zip(new_anchors, vecs, good, strict=True)):
+                # Items and an anchor agree on the new size: the other size's vectors and scales are the old model's.
+                conn.execute("DELETE FROM embeddings WHERE model=? AND length(vec)!=?", (model, size * array("f").itemsize))
+                conn.executemany("DELETE FROM meta WHERE key=?", [(_scale_key(model, p),) for p in profiles.values()])
     if skipped:
         counts["skipped"] = skipped
     counts["scales"] = fit_scales(conn, model, profiles, prefixes=prefixes)
