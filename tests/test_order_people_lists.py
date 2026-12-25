@@ -67,6 +67,7 @@ KEPT = [
     ("tractors", "Name | Year | Price", "Dorn Farmer 135 | 1971 | £4,000; Dorn Farmer 2 | 1968 | £3,500"),
     ("boxes", "Box | Grower | Price", "Solo Box | Fen Farm | £14; Large Box | Fen Farm | £20; Flower Bucket | Lipa Farm | £9"),
     ("funds", "Name | Funder | Closes", "Green Roofs Fund | Lipa Council | May; Small Museums Grants | Fen Trust | June; First Steps | Fen Trust | July"),
+    ("sole traders", "Name | Town | Trade", "Tom Reed Plumbing | Lipa | plumber; Anna Kowalski Services | Fen | cleaner; J. Reed & Sons | Lipa | roofer"),
     ("courses", "Name | Ort | Beginn", "Töpfern am Abend | Lipa | März; Brot backen | Elsbeck | Mai"),
 ]
 # Nothing on the page tells these names from people's, so the lists are lost: a missing row is better than a private person's.
