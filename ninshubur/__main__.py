@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import dataclasses
 import errno
 import json
@@ -32,6 +33,7 @@ from .companies import dupes as company_dupes
 from .config import TOP_KEYS, ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, db_path, j, one, rows, uj
 from .envvars import FOLDER_VARS, load_dotenv
+from .explorer import cli as explorecli
 from .explorer.cli import add_commands as add_explore_commands
 from .export import STATUS_ORDER, calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
@@ -149,36 +151,66 @@ def _other_default(home: Path) -> Path | None:
         return None
 
 
+def _say(text: str, out=None) -> None:
+    """Tell what `stop` or `resume` did. Telling is a step of its own: a terminal that can't show a letter or a full
+    disk behind the output must not turn what was done into an error."""
+    out = out or sys.stdout
+    try:
+        try:
+            print(text, file=out, flush=True)
+        except UnicodeError:
+            encoding = getattr(out, "encoding", None) or "ascii"
+            print(text.encode(encoding, "replace").decode(encoding), file=out, flush=True)
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError, ValueError, AttributeError):  # or the flush at exit fails and changes the exit code
+            os.dup2(os.open(os.devnull, os.O_WRONLY), out.fileno())
+
+
+def _holds(home: Path) -> bool:
+    """Whether the crawlers' own check refuses to fetch for this folder."""
+    try:
+        return control.refuse_if_stopped(home) is not None
+    except (OSError, ValueError):
+        return False
+
+
 def cmd_stop(args, app) -> int:
     """Stop all fetching: the daemon, ``run``, ``lookup`` and the explorer refuse every request until ``resume``."""
     unread = getattr(args, "env_unread", None)
-    home, code = os.environ.get("NINSHUBUR_HOME") or "~/.ninshubur", 3 if unread else 0
+    home, known, was, failed = os.environ.get("NINSHUBUR_HOME") or "~/.ninshubur", False, None, None
     try:
-        home = data_home().absolute()
+        home, known = data_home().absolute(), True
         was = control.read_stop(home)
-        try:
-            note = control.stop(home, args.reason, by="alex", now=time.time())
-        except OSError:
-            if not control.stop_path(home).is_file():  # else the switch is written and only its log line failed
-                raise
-            note = control.read_stop(home)
-        if was:
-            print(control.stopped_line(home) + " (already stopped; the first note is kept)")
-        else:
-            print(f"stopped: {note['reason']}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
-        print(f"data folder: {home}")
-        if other := _other_default(home):
-            print(f"The default folder {other} was not touched, and a service may use it; to stop that one too: "
-                  f"{_with_folder('~/.ninshubur', 'stop')}")
-        print("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
+        control.stop(home, args.reason, by="alex", now=time.time())
     except (OSError, RuntimeError, ValueError) as e:  # RuntimeError: a ~name that is no user
-        print(f"NOT stopped: the STOP file could not be written in {home}: {getattr(e, 'strerror', None) or e}. Make that folder "
-              "writable for you, or name the right one in NINSHUBUR_HOME, and run `ninshubur stop` again.", file=sys.stderr)
-        code = 3
+        failed = getattr(e, "strerror", None) or e
+    stopped = known and _holds(home)
+    if known and not stopped:  # no room for the note, maybe: the file is the switch, so an empty one stops too
+        with contextlib.suppress(OSError):
+            home.mkdir(parents=True, exist_ok=True)
+            control.stop_path(home).touch(mode=0o600)
+        stopped = _holds(home)
+    if stopped:
+        note = control.read_stop(home) or {}
+        if was:
+            _say(control.stopped_line(home) + " (already stopped; the first note is kept)")
+        elif failed and not control.stop_path(home).stat().st_size:
+            _say(f"stopped, but the reason is missing: it could not be written ({failed}). The empty STOP file stops all "
+                 "fetching all the same; nothing starts until `ninshubur resume`.")
+        else:
+            _say(f"stopped: {note.get('reason')}. A running fetch halts at its next request; nothing starts until `ninshubur resume`.")
+        _say(f"data folder: {home}")
+        if other := _other_default(home):
+            _say(f"The default folder {other} was not touched, and a service may use it; to stop that one too: "
+                 f"{_with_folder('~/.ninshubur', 'stop')}")
+        _say("coarser switch, if the service is installed: systemctl --user stop ninshubur.service")
+    else:
+        _say(f"NOT stopped: the STOP file could not be written in {home}: {failed}. Make that folder writable for you, or "
+             "name the right one in NINSHUBUR_HOME, and run `ninshubur stop` again.", sys.stderr)
     if unread:
-        print(f"warning: {unread}. That file may name another data folder; this command acted only on {home}. For the other one "
-              f"type: {_with_folder('/path/to/that/folder', 'stop')}", file=sys.stderr)
-    return code
+        _say(f"warning: {unread}. That file may name another data folder; this command acted only on {home}. For the other one "
+             f"type: {_with_folder('/path/to/that/folder', 'stop')}", sys.stderr)
+    return 3 if unread or not stopped else 0
 
 
 def cmd_health(args, app) -> int:
@@ -321,13 +353,17 @@ def cmd_resume(args, app) -> int:
     home = data_home().absolute()
     note = control.read_stop(home)
     if note is None:
-        print("fetching isn't stopped; nothing to do")
+        _say("fetching isn't stopped; nothing to do")
     elif args.dry_run:
-        print(control.stopped_line(home).replace("starts it again", "would start it again"))
+        _say(control.stopped_line(home).replace("starts it again", "would start it again"))
     else:
-        control.resume(home, now=time.time())
-        print(f"resumed; fetching was stopped by {note['by']}: {note['reason']}")
-    print(f"data folder: {home}")
+        try:
+            control.resume(home, now=time.time())
+        except ValueError:  # the log line can't hold a reason that is no text; the switch is what counts
+            if control.stop_path(home).exists():
+                raise
+        _say(f"resumed; fetching was stopped by {note['by']}: {note['reason']}")
+    _say(f"data folder: {home}")
     return 0
 
 
@@ -2027,7 +2063,9 @@ def _only_reads(args) -> bool:
         return not args.no_daemon
     if args.fn is cmd_uptime_backfill:
         return not args.write
-    return args.fn in (cmd_uptime, cmd_score, ordercli.cmd_list, ordercli.cmd_show, ordercli.cmd_log, ordercli.cmd_preview,
+    if args.fn is cmd_score:
+        return args.no_store or args.losses  # else it stores today's row
+    return args.fn in (cmd_uptime, ordercli.cmd_list, ordercli.cmd_show, ordercli.cmd_log, ordercli.cmd_preview,
                        recipecli.cmd_list, recipecli.cmd_show, recipecli.cmd_check)
 
 
@@ -2043,6 +2081,8 @@ def _read_dotenv(args) -> str | None:
         load_dotenv(only=FOLDER_VARS if bare else None)
     except ConfigError as e:
         if not bare:
+            if getattr(args.fn, "__wrapped__", None) is explorecli.cmd_stop:  # explore commands are wrapped
+                return f"{e}. To stop all fetching, the explorer included, type `ninshubur stop`, which works beside this file"
             return str(e)
         why = str(e).replace(", or run ninshubur from another folder", "")
         if "NINSHUBUR_HOME" in os.environ:  # the shell wins over the file, so the folder is known

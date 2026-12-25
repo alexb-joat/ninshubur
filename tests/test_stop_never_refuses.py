@@ -2,6 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A ``.env`` that can't be read never keeps ``stop`` from stopping; ``resume`` starts no more than was asked."""
 import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -91,7 +94,7 @@ def test_resume_starts_nothing_when_the_folder_is_unsure(broken, capsys):
     assert "NINSHUBUR_HOME=" in err and "ninshubur resume" in err
 
 
-@pytest.mark.parametrize("words", ["health", "uptime", "score --no-store", "uptime-backfill", "order list", "order log", "recipe list"])
+@pytest.mark.parametrize("words", ["health", "uptime", "score --no-store", "score --losses", "uptime-backfill", "order list", "order log", "recipe list"])
 def test_reading_commands_warn_and_go_on(broken, words, capsys):
     plain_code = main(words.split())
     err = capsys.readouterr().err
@@ -99,7 +102,7 @@ def test_reading_commands_warn_and_go_on(broken, words, capsys):
     assert plain_code in (0, 1, 2)
 
 
-@pytest.mark.parametrize("words", ["serve", "health --no-daemon", "uptime-backfill --write", "order pause x", "recipe retire x"])
+@pytest.mark.parametrize("words", ["serve", "score", "health --no-daemon", "uptime-backfill --write", "order pause x", "recipe retire x"])
 def test_commands_that_change_something_still_refuse(broken, words, monkeypatch, capsys):
     monkeypatch.setattr("ninshubur.web.run", lambda port: pytest.fail("the page was started"))
     assert main(words.split()) == 3
@@ -144,3 +147,57 @@ def test_stop_in_the_default_folder_says_nothing_of_another(places, monkeypatch,
     assert main(["stop"]) == 0
     out = capsys.readouterr().out
     assert f"data folder: {default}\n" in out and "was not touched" not in out
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cli(home, *words, encoding="utf-8", **how):
+    """The command as a process of its own: its real output streams and limits."""
+    env = {**os.environ, "NINSHUBUR_HOME": str(home), "PYTHONPATH": str(ROOT), "PYTHONIOENCODING": encoding}
+    how.setdefault("stdout", subprocess.PIPE)
+    return subprocess.run([sys.executable, "-m", "ninshubur", *words], env=env, stderr=subprocess.PIPE, timeout=60, check=False, **how)
+
+
+@pytest.mark.parametrize("folder,reason", [("data", "проверка"), ("данные", "testing")], ids=["reason", "folder"])
+def test_stop_says_stopped_when_the_terminal_cannot_show_a_letter(places, tmp_path, folder, reason):
+    home = tmp_path / folder
+    for words, first in ((["stop", reason], b"stopped:"), (["stop"], b"all fetching is stopped"), (["resume"], b"resumed;")):
+        p = cli(home, *words, encoding="cp1252")
+        assert p.returncode == 0 and p.stdout.startswith(first), (words, p.stdout, p.stderr)
+        assert b"NOT stopped" not in p.stderr and b"Traceback" not in p.stderr
+        assert b"data folder: " in p.stdout
+        assert (home / "STOP").is_file() == (words[0] == "stop")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a reason that is no text reaches a program only as bytes")
+def test_a_reason_that_is_not_utf8_stops_and_resumes(places, tmp_path):
+    home = tmp_path / "data"
+    p = cli(home, "stop", os.fsdecode(b"caf\xe9"))
+    assert p.returncode == 0 and p.stdout.startswith(b"stopped: caf"), (p.stdout, p.stderr)
+    p = cli(home, "resume")
+    assert p.returncode == 0 and p.stdout.startswith(b"resumed;") and b"Traceback" not in p.stderr
+    assert not (home / "STOP").exists()
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+def test_stop_keeps_its_exit_code_when_its_output_has_no_room(places, tmp_path):
+    with open("/dev/full", "wb") as full:
+        p = cli(tmp_path / "data", "stop", stdout=full)
+    assert p.returncode == 0 and (tmp_path / "data" / "STOP").is_file(), p.stderr
+
+
+@pytest.mark.skipif(os.name != "posix", reason="needs a file size limit")
+def test_stop_on_a_full_disk_leaves_an_empty_stop_file(places, tmp_path):
+    import resource
+    home = tmp_path / "data"
+    p = cli(home, "stop", "testing", preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
+    assert p.returncode == 0, p.stderr
+    assert (home / "STOP").is_file() and (home / "STOP").stat().st_size == 0
+    assert b"reason is missing" in p.stdout and b"data folder: " in p.stdout
+    assert cli(home, "run").returncode == 2  # the crawlers' own check honours it
+
+
+def test_explore_stop_beside_a_broken_env_file_names_the_stop_that_works(broken, capsys):
+    assert main(["explore", "stop"]) == 3
+    assert "`ninshubur stop`" in capsys.readouterr().err

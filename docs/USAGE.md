@@ -38,7 +38,7 @@ too, `stop` says that it was not touched: a service installed without the variab
 
 A `.env` that can't be read may name another data folder than the one your shell does. Then, if your shell sets no
 `NINSHUBUR_HOME`, `ninshubur stop` still stops the default folder, says that the file could not be read and ends with exit
-code 3; `health`, `uptime`, `score` and the `list` and `show` commands warn and read the default folder; `resume` and
+code 3; `health`, `uptime`, `score --no-store`, `score --losses` and the `list` and `show` commands warn and read the default folder; `resume` and
 whatever else would change or start something is refused.
 
 Python 3.11 or newer is required. On Windows the time zone package is installed automatically.
