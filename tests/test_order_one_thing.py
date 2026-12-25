@@ -137,5 +137,12 @@ def test_a_value_that_may_be_a_person_s_name_stays_empty():
     assert read("<h1>Tenor bell</h1><p>Metal: Jane Roe</p><p>Weight: 9 kg</p><p>Price: £4</p>") == []
 
 
+def test_the_rest_of_a_value_two_fields_share_stays_empty():
+    how, fields = order("fee wood", "hall", labels={"fee": ["Entry"], "hall": ["Entry"]})
+    fields["fee"] = {"type": "money"}
+    got = read("<h1>Night walk</h1><p>Entry: £5, Anna</p><p>Wood: oak</p>", (how, fields))
+    assert got == [{"name": "Night walk", "url": BASE, "fee": "£5", "wood": "oak"}]
+
+
 def test_a_required_field_for_a_person_is_never_filled():
     assert read(f"{THING}<p>Curator: Jane Roe</p>", order("metal curator", "weight")) == []

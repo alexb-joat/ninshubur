@@ -144,7 +144,8 @@ _LIFE = frozenset({"born", "occupation", "profession", "nationality", "citizensh
                    "rođen", "rođena", "профессия", "родился", "родилась"})
 # Beside names that may all be people's, a label like these, or one of ``_LIFE`` or ``_PEOPLE``, tells a list of people (``_all_people``).
 _A_LIFE = frozenset({"age", "alter", "âge", "edad", "età", "leeftijd", "wiek", "возраст", "vorname", "nachname", "familienname", "prénom", "apellido",
-                     "died", "funeral", "obituary", "spouse", "married", "joined", "user", "username", "cognome", "voornaam", "achternaam", "imię", "nazwisko", "prezime", "имя", "фамилия", "отчество", "презиме"})
+                     "died", "funeral", "obituary", "spouse", "married", "joined", "user", "username",
+                     "cognome", "voornaam", "achternaam", "imię", "nazwisko", "prezime", "имя", "фамилия", "отчество", "презиме"})
 _PEOPLE = frozenset({"kapitän", "capitaine", "capitán", "capitano", "kapitein", "kapitan", "kapetan", "капитан",
                      "player", "student", "pupil", "musician", "singer", "captain", "winner", "volunteer", "candidate", "coach", "who", "tenant", "resident",
                      "patient", "client", "customer", "colleague", "doctor", "nurse", "driver", "pilot", "champion", "runner", "rider", "athlete", "judge",
@@ -158,7 +159,8 @@ _LEADS_PEOPLE = frozenset({"name", "dj", "moderator", "facilitator", "team", "me
 _PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
                     "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
                     "preise", "tarif", "precio", "prezzi", "nou", "propo", "equipo", "équipe", "agb", "datenschutz", "aktuell", "aktuelle", "news",
-                    "get", "touch", "booking", "book", "where", "place", "nama", "нама", "радно", "map", "direction", "profile", "profil", "perfil", "profilo", "basket", "cart",
+                    "get", "touch", "booking", "book", "where", "place", "nama", "нама", "радно",
+                    "map", "direction", "profile", "profil", "perfil", "profilo", "basket", "cart",
                     "memory", "remembering", "her", "his", "login", "account", "search", "result", "error"})
 _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overview", "unsere", "unser", "alle", "übersicht", "nos", "tou", "toute", "liste",
                    "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})
@@ -504,8 +506,8 @@ def _leaves(n: Node) -> bool:
 
 
 def _about_the_thing(nodes: list[Node], budget: list[int], level: str = "h1") -> list[Node]:
-    """The nodes that surely speak of the thing a page is about: those after its ``h1`` (or its one heading of another level), up to the first heading that is not one for facts,
-    the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
+    """The nodes that surely speak of the thing a page is about: those after its ``h1`` (or its one heading of another level), up to the first
+    heading that is not one for facts, the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
     start = next((i for i, n in enumerate(nodes) if n.tag == level), None)
     if start is None:
         return []
@@ -631,8 +633,9 @@ def one_thing(doc: Doc, names: list[str], needs: list[str], budget: list[int], d
     if budget[0] <= 0 or any(len(set().union(*(v for label, v in said.items() if matches(n, label, named)))) > 1 for n in names):
         return None
     facts = _pairs(_about_the_thing(nodes, budget, level), budget)
+    rests = {n for (n, _), (part, _) in named.parts.items() if part == "rest"}   # what a cut leaves may be a bare first name
     rec = {n: v for n, v in _beside([(label, v) for label, v, _ in facts], names, budget, dated, named).items()
-           if not for_a_person(n) and not _may_be_a_person(v)}   # "Cast Iron" looks like a name too, and stays empty
+           if n not in rests and not for_a_person(n) and not _may_be_a_person(v)}   # "Cast Iron" looks like a name too, and stays empty
     return (name, rec) if budget[0] > 0 and len(rec) >= 2 and all(n in rec for n in needs) else None
 
 
