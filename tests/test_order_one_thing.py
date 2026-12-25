@@ -67,6 +67,7 @@ def test_the_site_s_own_data_leaves_the_record():
     "Our team", "Contact", "Contact us", "About us", "Terms and conditions", "Opening hours", "Bell tower opening times", "Delivery", "Page not found",
     "Seite nicht gefunden", "Sign in to see more", "How to hang a bell", "Why bells cost more", "Bells for sale", "Bells", "All bells", "Bell fees and dates",
     "Before you book a course", "Sell your bell with us", "This bell has been sold", "Do bells rust?", "Über uns", "Impressum", "", "5 Mill lane",
+    "Anna 34", "Jane 1950", "Mrs. novak", "Anna sails her bell", "Remembering anna", "User profile", "Meet Anna", "Mill lane 5", "Obituary notice",
 ])
 @pytest.mark.parametrize("tag", ["h1", "h2"])
 def test_a_heading_that_may_be_a_person_s_or_a_site_part_s_gives_nothing(name, tag):
@@ -80,7 +81,8 @@ LONG = f"<p>{'The bell was cast in the old yard and hung in the tower. ' * 5}</p
 
 @pytest.mark.parametrize("body", [
     *(f"{THING}<p>{label}: x</p>" for label in ("Born", "Geboren", "Role", "Team", "Staff", "Occupation", "Age", "Seller", "Owner", "Verkäufer", "Phone",
-                                                "E-mail", "Member since", "Рођена", "Recruiter", "Led by", "Author", "Nationality")),
+                                                "E-mail", "Member since", "Рођена", "Recruiter", "Led by", "Author", "Nationality", "Died", "Funeral", "Spouse", "Username", "Joined")),
+    f"{THING}<p>Ask for Tom</p>", f"{THING}<a rel=author href=/t>Tom Reed</a>",
     f"{THING}<table><tr><td>Born</td><td>1950</td></tr></table>", f"{THING}<p><b>Born</b> 1950</p>", f"{THING}<div><span>Occupation</span><span>ringer</span></div>",
     f"{THING}<table><tr><th>Name</th><th>Phone</th></tr><tr><td>Anna Kowalski</td><td>0777 123456</td></tr></table>",
     f"{THING}<p>Name: Anna Kowalski</p>",
@@ -127,6 +129,12 @@ def test_an_order_that_requires_no_fact_or_keeps_its_pages_for_a_recipe_gets_not
     assert read(THING, order("", "metal weight")) == []
     how, fields = BELL
     assert read(THING, ({**how, "recipes": "on"}, fields)) == []
+
+
+def test_a_value_that_may_be_a_person_s_name_stays_empty():
+    page = "<h1>Tenor bell</h1><p>Metal: bronze</p><p>Weight: 9 kg</p><p>Price: Jane Roe</p>"
+    assert read(page) == [{"name": "Tenor bell", "url": BASE, "metal": "bronze", "weight": "9 kg"}]
+    assert read("<h1>Tenor bell</h1><p>Metal: Jane Roe</p><p>Weight: 9 kg</p><p>Price: £4</p>") == []
 
 
 def test_a_required_field_for_a_person_is_never_filled():

@@ -45,7 +45,7 @@ from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, p
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
 from .parts import Named, role, shared
-from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, refused, speaks_of, words
+from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, one_thing, refused, speaks_of, words
 from .shown import rows as shown_rows
 from .values import comma_decimals, doubted, groups_with, ungrouped
 
@@ -385,7 +385,8 @@ def _money(s: dict, fields: dict[str, dict]) -> dict:
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
     fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
-    which are read only where the page shows their name as a label (``shown``), and of the dates and the numbers.
+    which are read only where the page shows their name as a label (``shown``), of the dates and the numbers, and of the required fields
+    beside the name and the address, without which a page about one thing gives no record (``shown.one_thing``).
     These are left out when the block is large, so an order
     that fits the request line without them still does. An order that names labels is refused instead when it is too large (``orders.parse``).
     Without either, the order's own."""
@@ -395,7 +396,11 @@ def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     if how.get("recipes") != "on" and sent_size(how, fields) <= SHOWN_ROOM:
         sent = _with_names(how, fields)
         more = {**sent, "structured": {**sent["structured"], "numbers": [n for n, f in fields.items() if f.get("type") in ("int", "float")]}}
-        return more if more["structured"]["numbers"] and len(json.dumps(more)) <= SHOWN_ROOM else sent   # they are the first to be left out
+        sent = more if more["structured"]["numbers"] and len(json.dumps(more)) <= SHOWN_ROOM else sent   # they are the first to be left out
+        own = ("name", "url")   # what every record has: the thing's name and its page
+        needs = [n for n, f in fields.items() if f.get("required") and s["map"].get(n) not in own]
+        more = {**sent, "structured": {**sent["structured"], "needs": needs}}
+        return more if needs and len(json.dumps(more)) <= SHOWN_ROOM else sent
     return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
 
 
@@ -1122,9 +1127,49 @@ def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) ->
     return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
 
 
+# What a site's own frame says of itself on any page. Data of any other type says that the page is about something else, or has a person on it.
+_FRAME = frozenset("""WebSite WebPage ItemPage BreadcrumbList ListItem SearchAction EntryPoint ImageObject PropertyValueSpecification Organization
+                      PostalAddress""".split())
+
+
+def _only_a_frame(doc: Doc) -> bool:
+    """Whether a page's data leaves it open that the page is about one thing: no type in it but those of a site's frame, and not called an
+    article or a profile."""
+    if _meta(doc, "og:type").strip().lower() in ("article", "profile") or _meta(doc, "article:published_time", "author", "article:author"):
+        return False
+    stack: list = [None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks]
+    if None in stack or any({_bare(t) for t in _md_tokens(n)} - _FRAME for n in iter_nodes(doc.root) if "itemtype" in n.attrs):
+        return False   # a block that can't be read may name a person
+    budget = 20_000
+    while stack and budget > 0:
+        budget -= 1
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            if _types(cur) - _FRAME or cur.keys() & {"author", "creator"}:
+                return False
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+    return budget > 0
+
+
+def _the_one_thing(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], called: list[str], names: list[str]) -> list[dict]:
+    """The record of a page about one single thing (``shown.one_thing``), for an order that requires a fact beside the name and the address."""
+    needs = how["structured"].get("needs")
+    if not isinstance(needs, list) or not needs or how.get("recipes") == "on" or not _only_a_frame(doc):
+        return []
+    found = one_thing(doc, names, needs, [VISITS], _dates(how), _named(how))
+    if found is None:
+        return []
+    page = _link(base, base)
+    own = {**dict.fromkeys(called, found[0]), **{n: page for n, segs in fields.items() if segs == ("url",) and page}}
+    more = _with_room(own, found[1])
+    return [{**own, **more}] if more == found[1] else []
+
+
 def shown_records(doc: Doc, base: str, how) -> list[dict]:
-    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
-    link is its name's, else the page's own address."""
+    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``), or the
+    one thing the page is about (``_the_one_thing``). A row's link is its name's, else the page's own address."""
     spec = _spec(how)
     if spec is None:
         return []
@@ -1147,7 +1192,7 @@ def shown_records(doc: Doc, base: str, how) -> list[dict]:
         here = [r for r, own in ((r, [r[n] for n, segs in fields.items() if segs == ("url",) and n in r]) for r in out)
                 if all(urlsplit(u).netloc == urlsplit(page or "").netloc for u in own)]
         _with_town(doc, _ld_blobs(doc), base, how, here, names)
-    return out
+    return out or _the_one_thing(doc, base, how, fields, called, names)
 
 
 # What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
