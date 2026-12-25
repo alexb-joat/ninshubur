@@ -397,3 +397,13 @@ def test_what_check_would_reject_is_refused_when_the_source_is_added(cli, home, 
     monkeypatch.setattr("ninshubur.__main__._test_source", lambda *a, **k: pytest.fail("the site was asked"))
     code, out = cli(*ADD, *extra)
     assert code == 2 and said in out and not (home / "config.yaml").exists()
+
+
+def test_a_config_named_in_the_environment_that_is_not_there_is_refused(cli, home, tmp_path, monkeypatch):
+    write_config(home)
+    monkeypatch.setenv("NINSHUBUR_CONFIG", str(tmp_path / "sub" / "config.yaml"))
+    for command in (("check",), ADD):
+        refused(cli(*command), f"NINSHUBUR_CONFIG names {tmp_path / 'sub' / 'config.yaml'}, and there is no such file",
+                "correct the path, or unset NINSHUBUR_CONFIG")
+    monkeypatch.setenv("NINSHUBUR_CONFIG", "")
+    assert cli("check")[0] == 0

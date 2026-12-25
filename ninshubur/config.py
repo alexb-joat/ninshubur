@@ -219,7 +219,12 @@ def _deep_merge(base: dict, over: dict) -> dict:
 
 
 def config_path(home: Path | None = None) -> Path | None:
+    """The config.yaml in use, or None. A file named in NINSHUBUR_CONFIG that isn't there is refused: reading another one in
+    its place, or writing to it, is not what was asked."""
     env = os.environ.get("NINSHUBUR_CONFIG")
+    if env and not Path(env).expanduser().is_file():
+        raise ConfigError(f"NINSHUBUR_CONFIG names {Path(env).expanduser().absolute()}, and there is no such file; correct the path, "
+                          "or unset NINSHUBUR_CONFIG to use config.yaml in the data folder")
     candidates = [Path(env).expanduser()] if env else []
     candidates += [(home or data_home()) / "config.yaml", Path("config.yaml")]
     for c in candidates:

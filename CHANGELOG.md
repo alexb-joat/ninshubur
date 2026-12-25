@@ -72,6 +72,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A file or folder that can't be used is named in one line with what to do, where a command used to end in a Python error: `config.yaml`, `profiles.yaml`, `settings.yaml` or `boards.yaml` saved in another character set than UTF-8, a list where names belong under `sources`, `trust` or `profiles`, a data folder that is a file or can't be written, and a database that is damaged, in use, write-protected or on a full disk.
 - `ninshubur health`, `/healthz` and the page no longer say "ok" when the database can't be read: the new reason `database_unreadable` names it, and the exit code is 1.
 - `ninshubur sources add` refuses a `--schema` the adapter does not write and a `--review-every-days` below 1, before it asks the site. It wrote the first into config.yaml, where `ninshubur check` then rejected it, and turned 0 days into the default without a word.
+- A `NINSHUBUR_CONFIG` that names a file that isn't there is refused, with the path. Every command used another config.yaml or the defaults instead, and `ninshubur sources add` wrote to that other file.
 
 ## 0.3.2 - 2026-12-19
 
