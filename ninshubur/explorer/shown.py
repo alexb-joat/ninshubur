@@ -158,7 +158,7 @@ _LEADS_PEOPLE = frozenset({"name", "dj", "moderator", "facilitator", "team", "me
 _PARTS = frozenset({"visit", "visiting", "find", "faq", "help", "support", "home", "welcome", "term", "condition", "price", "pricing", "fee", "menu", "new",
                     "blog", "press", "job", "career", "sale", "how", "it", "work", "imprint", "impressum", "kontakt", "contacto", "contatti", "über", "uns",
                     "preise", "tarif", "precio", "prezzi", "nou", "propo", "equipo", "équipe", "agb", "datenschutz", "aktuell", "aktuelle", "news",
-                    "get", "touch", "booking", "book", "where", "place", "map", "direction", "profile", "profil", "perfil", "profilo", "basket", "cart",
+                    "get", "touch", "booking", "book", "where", "place", "nama", "нама", "радно", "map", "direction", "profile", "profil", "perfil", "profilo", "basket", "cart",
                     "memory", "remembering", "her", "his", "login", "account", "search", "result", "error"})
 _MANY = frozenset({"our", "all", "list", "catalogue", "catalog", "index", "overview", "unsere", "unser", "alle", "übersicht", "nos", "tou", "toute", "liste",
                    "nuestro", "nuestra", "todo", "toda", "lista", "nostri", "nostre", "naši", "naše", "svi", "sve", "наши", "все", "список"})

@@ -67,7 +67,7 @@ def test_the_site_s_own_data_leaves_the_record():
     "Our team", "Contact", "Contact us", "About us", "Terms and conditions", "Opening hours", "Bell tower opening times", "Delivery", "Page not found",
     "Seite nicht gefunden", "Sign in to see more", "How to hang a bell", "Why bells cost more", "Bells for sale", "Bells", "All bells", "Bell fees and dates",
     "Before you book a course", "Sell your bell with us", "This bell has been sold", "Do bells rust?", "Über uns", "Impressum", "", "5 Mill lane",
-    "Anna 34", "Jane 1950", "Mrs. novak", "Anna sails her bell", "Remembering anna", "User profile", "Meet Anna", "Mill lane 5", "Obituary notice",
+    "Anna 34", "Jane 1950", "Mrs. novak", "Anna sails her bell", "Remembering anna", "User profile", "О нама", "Meet Anna", "Mill lane 5", "Obituary notice",
 ])
 @pytest.mark.parametrize("tag", ["h1", "h2"])
 def test_a_heading_that_may_be_a_person_s_or_a_site_part_s_gives_nothing(name, tag):
