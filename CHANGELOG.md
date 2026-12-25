@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `sources add --replace` keeps a source paused, and its own intervals when the adapter is the same; before, it dropped them without saying so.
+
 - An empty `timezone`, or a path such as `/etc/localtime`, now gives a warning and UTC, as an unknown name does; before, `check`, `run` and `suggest` ended in an error.
 
 - A word, `.nan` or a negative number where `config.yaml` wants an amount or minutes, or a `.nan` weight in a profile, is now refused when the file is read, with the key and an example; before, `check` said `ok` and `run` could crash. A number written as text still loads, and an empty value means the default (it used to crash).
