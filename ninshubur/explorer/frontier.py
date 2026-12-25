@@ -29,7 +29,7 @@ from ..db import one, rows
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
 from . import psl, traps, yields
-from .store import MAX_ORDER_ID, encodable, explorer_home
+from .store import MAX_ORDER_ID, add_columns, encodable, explorer_home
 
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS explorer_sites (
@@ -122,14 +122,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     with conn:
         for stmt in SCHEMA:
             conn.execute(stmt)
-        have = {r["name"] for r in rows(conn, "PRAGMA table_info(explorer_sites)")}
-        for col, decl in SITE_COLUMNS.items():
-            if col not in have:
-                conn.execute(f"ALTER TABLE explorer_sites ADD COLUMN {col} {decl}")
-        have = {r["name"] for r in rows(conn, "PRAGMA table_info(explorer_frontier)")}
-        for col, decl in FRONTIER_COLUMNS.items():
-            if col not in have:
-                conn.execute(f"ALTER TABLE explorer_frontier ADD COLUMN {col} {decl}")
+    add_columns(conn, "explorer_sites", SITE_COLUMNS)
+    add_columns(conn, "explorer_frontier", FRONTIER_COLUMNS)
 
 
 def to_https(url: str) -> str:

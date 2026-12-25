@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- At the first start after an update, two programs opening the explorer database at once no longer end one of them with `duplicate column name`.
+
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.
