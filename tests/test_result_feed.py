@@ -19,6 +19,7 @@ from ninshubur.__main__ import main
 from ninshubur.db import connect, one, rows
 from ninshubur.erase import Forgotten
 from ninshubur.results import order_table
+from ninshubur.schemas import parse_when
 from tests.conftest import NOW
 from tests.test_export import built_env
 from tests.test_order_results import put
@@ -134,6 +135,21 @@ def test_a_required_value_that_changed_between_two_readings_updates_the_entry(co
     write_order(conn, home, order, now=NOW + DAY)
     [(after_id, after)] = entries(atom).items()
     assert after_id == first_id and after["link"] == "https://shelf.example/d/b"
+
+
+@pytest.mark.parametrize("old_day, entries_after", [("2026-12-01", 1), ("2026-10-12", 2)])
+def test_a_moved_date_updates_the_entry_but_the_next_occasion_after_a_past_one_is_new(conn, home, old_day, entries_after):
+    text = ORDER.replace("publisher: {type: str}", "made: {type: date}").replace("publisher: publisher.name", "made: dateCreated")
+    p = orders.path_for(home, "shelf-data")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    o = orders.parse(text)
+    put(conn, "shelf-data", {"name": "Open day", "made": parse_when(old_day)}, at=NOW, uid="old")
+    write_order(conn, home, o)
+    put(conn, "shelf-data", {"name": "Open day", "made": parse_when("2027-03-01")}, at=NOW + 3 * DAY, uid="new")
+    atom, _ = write_order(conn, home, o, now=NOW + 3 * DAY)
+    assert len(entries(atom)) == entries_after
+    assert any("made: 2027-03-01" in e["content"] for e in entries(atom).values())
 
 
 def test_two_things_of_one_name_seen_in_the_same_reading_stay_two(conn, home, order):

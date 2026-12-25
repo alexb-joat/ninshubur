@@ -128,7 +128,8 @@ def suggestion_entries(conn: sqlite3.Connection, profile: str, tz: ZoneInfo) -> 
 def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> list[dict]:
     """The rows of the order's table, one entry for each thing. The store knows a record by its required values, so a new
     value of one is a new row beside the old: two rows of one name from one page are taken for one thing when the older was
-    not read again once the newer appeared. It keeps the older one's id and shows the newer one."""
+    not read again once the newer appeared. It keeps the older one's id and shows the newer one. Not when a date of the older
+    was over by then: a past occasion followed by the next one of the same name is two things."""
     from .results import order_table
     table = order_table(conn, order, now)
     shown = {r["id"]: r for r in table["rows"]}
@@ -136,10 +137,13 @@ def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> 
     stored = {r["id"]: r for r in rows(conn, """SELECT id, uid, title, attrs, published_at, first_seen_at, last_seen_at FROM items
                                                 WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?""",
                                        (order.id,))}
+    dated = [n for n, s in order.fields.items() if s.get("type") in ("date", "datetime")]
     things: dict[tuple, list[list[dict]]] = {}   # (page, title) -> chains of one thing, oldest row first
     for it in sorted((stored[i] for i in every if i in stored), key=lambda it: (it["first_seen_at"], it["id"])):
         chains = things.setdefault((uj(it["attrs"]).get("page"), it["title"] or it["uid"]), [])
-        before = [c for c in chains if it["first_seen_at"] - c[-1]["last_seen_at"] > SAME_READING_S]
+        since = _rfc3339(it["first_seen_at"])[:10]
+        before = [c for c in chains if it["first_seen_at"] - c[-1]["last_seen_at"] > SAME_READING_S
+                  and not any(str(every[c[-1]["id"]]["fields"].get(n) or since)[:10] < since for n in dated)]
         if len(before) == 1:
             before[0].append(it)
         else:
