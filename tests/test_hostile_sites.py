@@ -3,11 +3,13 @@
 """What holds against a website that answers badly on purpose (docs/guardrails.md)."""
 from __future__ import annotations
 
+import time
 from dataclasses import replace
 
 import httpx
 import pytest
 
+from ninshubur import detectors
 from ninshubur.export import _cell
 from ninshubur.fetch import FetchPlan
 
@@ -94,3 +96,11 @@ def test_a_validator_that_cannot_be_sent_back_is_neither_stored_nor_sent(home, p
 def test_a_full_width_formula_sign_is_written_as_text(sign, lead):
     value = f"{lead}{sign}SUM(A1)"
     assert _cell(value) == "'" + value
+
+
+@pytest.mark.parametrize("head", ["powershell", "pwsh", "powershell.exe", "cmd /c", "start-process"])
+def test_the_shell_command_check_reads_a_long_run_of_blanks_quickly(head):
+    text = head + " " * 40_000
+    start = time.perf_counter()
+    detectors._SHELL.search(text)
+    assert time.perf_counter() - start < 1.0
