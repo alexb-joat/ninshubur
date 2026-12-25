@@ -54,7 +54,7 @@ from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
-from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary
+from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary, unread_feeds_text
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -1176,6 +1176,8 @@ def cmd_sources_review(args, app: App) -> int:
         print(f"  {app.local(q['ts'])}  {q['severity']:<9} {q['action']:<18} {q['detector_codes']}  "
               f"url#{q['url_hash'] or '-'} excerpt#{q['excerpt_hash'] or '-'}")
     state = uj(row["state"])
+    if text := unread_feeds_text(args.name, state):
+        print(f"  {text}")
     flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) > 0}
     if flagged:
         from .adapters.event_sites import MAX_FAILS

@@ -38,6 +38,7 @@ from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
 from .pace import SharedPace, pace_path
+from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
@@ -955,8 +956,8 @@ class Fetcher:
             if resp.status_code == 200:
                 try:
                     body.decode("utf-8")
-                except UnicodeDecodeError:
-                    utf8_ok = False
+                except UnicodeDecodeError:  # a feed that says it is Latin-1 is read by its XML parser as that
+                    utf8_ok = spec.name == "feed" and declares_latin1(body)
                 transport = detectors.check_transport(
                     request_host=host, final_host=host_of(str(resp.url)) or host, content_type=ct,
                     expected_content_type=expected, size=len(body), max_bytes=max_bytes,

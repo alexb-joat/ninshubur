@@ -109,6 +109,27 @@ def failed_text(name: str, state: dict) -> str | None:
     return f"Source {name} is not being read: {what}. `ninshubur run --source {name}` tries it again."
 
 
+# What is wrong with one feed's answer and says nothing against the others: its encoding or its size. Every other integrity
+# finding (another content type, a redirect off the site, a bomb, a bad certificate) still quarantines the whole source.
+ONE_FEED_CODES = frozenset({"invalid_utf8", "body_too_large"})
+UNREAD_FEEDS = "unread_feeds"  # state: {address: {"code", "since"}} of the feeds left out for one of those
+
+
+def unread_feeds_text(name: str, state: dict) -> str | None:
+    """The sentence ``health`` and ``sources review`` show for a source's feeds left out, or None."""
+    found = state.get(UNREAD_FEEDS)
+    if not isinstance(found, dict) or not found:
+        return None
+    named = []
+    for address, rec in sorted(found.items())[:MAX_GONE_LISTED]:
+        why = "over the size limit" if rec.get("code") == "body_too_large" else "not UTF-8 and not declared as Latin-1"
+        since = time.gmtime(rec["since"])
+        named.append(f"{str(address).split('://', 1)[-1][:200]} ({why}, {rec.get('code')}, since "
+                     f"{since.tm_mday} {time.strftime('%b', since)})")
+    more = f"; and {len(found) - MAX_GONE_LISTED} more" if len(found) > MAX_GONE_LISTED else ""
+    return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
+
+
 def failure_text(report: RunReport) -> str:
     """What the line of ``run`` says of the requests that failed: the first one's cause, how many more there were, and the
     next step. Empty when none did."""
@@ -155,6 +176,7 @@ class RunReport:
     good: int = 0  # answers that were read, or that said nothing changed
     last_bad: str = ""  # the code of the last answer that was not: ``http_500``, ``refused:robots``, a finding's code
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
+    own_flagged: int = 0  # of ``errors``: feeds left out for their own encoding or size (``ONE_FEED_CODES``)
     failed: list[tuple[str, str]] = field(default_factory=list)  # (what, cause) of each request behind ``errors``: see failure_text
 
     @property
@@ -808,6 +830,9 @@ class Scheduler:
             return report
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted, report.next_due_at = why, True, float(row["next_due_at"])
@@ -867,6 +892,10 @@ class Scheduler:
             note_floor(state, report.refused_status or addrs.standing_status(), fail, now)
             self.ingestor.set_health(name, "broken", floor_text(state))
         addrs.finish()
+        if UNREAD_FEEDS in state:  # a feed that left the config is not reported any more
+            state[UNREAD_FEEDS] = {a: r for a, r in state[UNREAD_FEEDS].items() if a in addrs.planned}
+            if not state[UNREAD_FEEDS]:
+                del state[UNREAD_FEEDS]
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
         addrs.flush()
         cur = self.ingestor.source(name)
@@ -936,7 +965,20 @@ class Scheduler:
                 shown = (plan.log_url or plan.url)[:200]
                 if addrs is not None and not f.error and not f.findings:  # a 200 with a finding is not a good answer (G43, A)
                     addrs.answer(plan, f.status)
-                if any(x.severity == "integrity" for x in f.findings):
+                address = Addresses.key(plan)
+                if spec.name == "feed" and f.findings and {x.code for x in f.findings} <= ONE_FEED_CODES:
+                    code = f.findings[0].code
+                    report.errors += 1
+                    report.own_flagged += 1
+                    report.failed.append(("flagged", f"{address.split('://', 1)[-1][:200]} not read ({code}), only that feed"))
+                    known = state.get(UNREAD_FEEDS, {}).get(address)
+                    if not dry_run and (not known or known.get("code") != code):  # one line, not one a run
+                        self.ingestor.flag_address(src, f)
+                        state.setdefault(UNREAD_FEEDS, {})[address] = {"code": code, "since": now}
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
+                    continue
+                if any(x.severity == "integrity" and not (spec.name == "feed" and x.code in ONE_FEED_CODES)
+                       for x in f.findings):
                     if spec.dynamic_hosts:
                         report.errors += 1
                         report.failed.append(("event", f"an answer that failed a safety check ({', '.join(codes)}) from {shown}"))
@@ -969,6 +1011,8 @@ class Scheduler:
                                           f"no answer from {shown} ({f.error or 'no status'})"))
                     self._bad(adapter, state, plan, report, codes=(f.error or "no_status",), now=now)
                     continue
+                if f.status in (200, 304):
+                    state.get(UNREAD_FEEDS, {}).pop(address, None)
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
                     report.unchanged += 1
                     report.good += 1
@@ -1039,6 +1083,9 @@ class Scheduler:
         state = uj(row["state"])
         if row["health"] not in ("ok", "suspect"):
             report.note = f"not fetchable: health={row['health']}"
+            if row["health"] == "quarantined":
+                report.note += (f"; `ninshubur sources review {name}` shows why, and "
+                                f"`ninshubur sources review {name} --clear` releases it")
             return report, []
         if (why := self.admission_refusal(src)) is not None:
             report.note, report.unadmitted = why, True
@@ -1101,7 +1148,7 @@ class Scheduler:
         now = self.now()
         errors = report.errors
         if report.changed + report.unchanged:  # another address answered well: an address's own refusal (G43) is not the source's
-            errors -= report.own_refusals      # failure; every other failure still is, whatever else answered
+            errors -= report.own_refusals + report.own_flagged  # failure, nor is a feed left out for its encoding or size
         if report.changed > 0 and errors == 0:
             interval, fail = base, 0
         elif errors > 0 or report.refused == report.fetched and report.fetched > 0:

@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A feed in Latin-1 that says so is read. A feed over 1 MB, in UTF-16 or with other bytes that are not UTF-8 is left out alone and named by `run`, `sources review` and `health` (`feed_unread`); before, its whole source was quarantined, and a source already quarantined stays so until `ninshubur sources review NAME --clear`.
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.

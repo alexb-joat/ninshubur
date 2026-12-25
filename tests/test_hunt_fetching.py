@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Hunt of 25 Dec, fetching: one feed's encoding or size is its own, validators belong to one address, a robots.txt in
+UTF-16 is read, and a source under a new name reads its page once."""
+from __future__ import annotations
+
+from dataclasses import replace
+
+import httpx
+import pytest
+
+from ninshubur.db import rows
+from ninshubur.health import check as health
+from tests.conftest import Env, trust, write_config
+
+GOOD = "https://blog.example/good.xml"
+BAD = "https://blog.example/bad.xml"
+RSS = ('<?xml version="1.0" encoding="{enc}"?><rss version="2.0"><channel><title>Blog</title><item><title>{title}</title>'
+       '<link>https://blog.example/{n}</link><guid>https://blog.example/{n}</guid></item></channel></rss>')
+
+
+def rss(n: int, enc: str = "utf-8", title: str = "Café opening notes", codec: str | None = None) -> bytes:
+    return RSS.format(enc=enc, n=n, title=title).encode(codec or enc)
+
+
+def served(body: bytes) -> dict:
+    return {"body": body, "headers": {"Content-Type": "application/rss+xml"}}
+
+
+def news(home, feeds: list[str], routes: dict, name: str = "news", clock=None) -> Env:
+    write_config(home, {name: {"adapter": "feed", "params": {"feeds": feeds},
+                               "trust": trust(2, "feed_entry.v1", "application/rss+xml")}})
+    env = Env(home, {("blog.example", "/robots.txt"): {"status": 404}, **routes}, clock=clock)
+    env.scheduler.sync_sources()
+    return env
+
+
+def stored(env: Env) -> list[tuple[str, str]]:
+    return sorted((r["source"], r["title"]) for r in rows(env.conn, "SELECT source, title FROM items"))
+
+
+@pytest.mark.parametrize("codec", ["ISO-8859-1", "latin-1", "latin1"])
+def test_a_feed_that_declares_latin_1_is_read(home, codec):
+    env = news(home, [BAD], {("blog.example", "/bad.xml"): served(rss(1, codec))})
+    env.run_once()
+    assert stored(env) == [("news", "Café opening notes")]
+    assert env.source("news")["health"] == "ok"
+
+
+@pytest.mark.parametrize("body, code", [
+    (rss(1, "utf-8", codec="latin-1"), "invalid_utf8"),       # a stray Latin-1 byte that says UTF-8
+    (rss(1, "UTF-16", codec="utf-16"), "invalid_utf8"),
+    (rss(1, title="x" * 1_100_000), "body_too_large"),
+], ids=["stray-byte", "utf-16", "oversize"])
+def test_one_unreadable_feed_is_flagged_alone_and_the_others_are_read(home, body, code):
+    env = news(home, [BAD, GOOD], {("blog.example", "/bad.xml"): served(body), ("blog.example", "/good.xml"): served(rss(2))})
+    [report] = env.run_once()
+    assert stored(env) == [("news", "Café opening notes")]
+    assert env.source("news")["health"] == "ok" and env.source("news")["fail_count"] == 0
+    assert "blog.example/bad.xml" in report.failed[0][1] and code in report.failed[0][1]
+    for _ in range(4):  # it stays one address's matter: no reputation lost, one quarantine line, no backing off
+        env.clock.advance(2 * 86400)
+        env.run_once(force=True)
+    row = env.source("news")
+    assert row["health"] == "ok" and row["reputation"] >= 0.5 and row["fail_count"] == 0
+    assert [r["detector_codes"] for r in rows(env.conn, "SELECT detector_codes FROM quarantine")] == [code]
+    said = [r.text for r in health(home, now=env.clock.now()).why if r.code == "feed_unread"]
+    assert len(said) == 1 and "blog.example/bad.xml" in said[0] and "news" in said[0]
+
+
+def test_a_flagged_feed_that_is_well_again_or_gone_from_the_config_is_no_longer_reported(home):
+    routes = {("blog.example", "/bad.xml"): served(rss(1, codec="latin-1")), ("blog.example", "/good.xml"): served(rss(2))}
+    env = news(home, [BAD, GOOD], routes)
+    env.run_once()
+    again = news(home, [BAD, GOOD], {**routes, ("blog.example", "/bad.xml"): served(rss(1))}, clock=env.clock)
+    again.clock.advance(86400)
+    again.run_once(force=True)
+    assert [r.code for r in health(home, now=again.clock.now()).why if r.code == "feed_unread"] == []
+    env = news(home, [BAD, GOOD], routes, clock=env.clock)
+    env.clock.advance(86400)
+    env.run_once(force=True)
+    env = news(home, [GOOD], routes, clock=env.clock)
+    env.clock.advance(86400)
+    env.run_once(force=True)
+    assert [r.code for r in health(home, now=env.clock.now()).why if r.code == "feed_unread"] == []
+
+
+def test_a_feed_answer_of_another_kind_still_quarantines_the_source(home):
+    env = news(home, [BAD, GOOD], {("blog.example", "/bad.xml"): {"body": b"<html>", "headers": {"Content-Type": "text/html"}},
+                                   ("blog.example", "/good.xml"): served(rss(2))})
+    env.run_once()
+    assert env.source("news")["health"] == "quarantined"
+
+
+def test_a_source_quarantined_before_stays_so_and_the_run_says_how_to_release_it(home):
+    env = news(home, [GOOD], {("blog.example", "/good.xml"): served(rss(2))})
+    env.ingestor.set_health("news", "quarantined", "transport integrity failure")
+    [report] = env.run_once(only="news")
+    assert env.source("news")["health"] == "quarantined" and stored(env) == []
+    assert "`ninshubur sources review news --clear`" in report.note
