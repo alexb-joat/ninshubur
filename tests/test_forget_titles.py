@@ -23,7 +23,8 @@ def people(home):
     def add(*names):
         with conn:
             for n in names:
-                conn.execute("INSERT INTO entities(type, key, name, source, legal_basis, fetched_at) VALUES ('person', ?, ?, 'test', 'public_business_info', ?)",
+                conn.execute("INSERT INTO entities(type, key, name, source, legal_basis, fetched_at)"
+                             " VALUES ('person', ?, ?, 'test', 'public_business_info', ?)",
                              (f"person:{n}", n, NOW))
 
     return conn, add
