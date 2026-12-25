@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A column added to an explorer database while another process adds it too."""
 import sqlite3
 import threading

@@ -173,6 +173,7 @@ def test_a_suggestion_does_not_expire_while_the_clock_is_unsure(env, monkeypatch
     seen = []
     monkeypatch.setattr(Suggester, "expire", lambda self, age_now=None: seen.append(age_now))
     sug = Suggester.__new__(Suggester)
+    sug._rekey, sug._retire = {}, set()  # as __init__ leaves them
     sug.conn, sug.policy, sug.now, sug.profiles = env.conn, env.policy, env.clock.now, {}
     sug.refresh_resolver = lambda: None
     monkeypatch.setattr("ninshubur.analyze.suggest.rollup", lambda *a: None)

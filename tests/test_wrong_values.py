@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Wrong values in config.yaml and profiles.yaml are refused at load; linked settings files stay links."""
 import sys
 
