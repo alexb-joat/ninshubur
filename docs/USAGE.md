@@ -959,6 +959,7 @@ stay together from the page to the file:
 | `1675.00`, with `priceCurrency: GBP` in the page's markup | 1675 GBP | `1675`, `GBP` |
 | `£1,400.00` | 1400 £ | `1400`, `£` |
 | `£13,650` | 13650 £ | `13650`, `£` |
+| `£1,100 ono` | 1100 £ | `1100`, `£` |
 | `£1,400.00`, with `priceCurrency: GBP` in the markup | 1400 GBP | `1400`, `GBP` |
 
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
@@ -966,6 +967,9 @@ stay together from the page to the file:
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
   and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
+- An English ending that says the price is open to an offer is taken off: `ono`, `obo` and `ovno`, with or without points, and `or
+  nearest offer`, `or near offer`, `or very near offer`, `or best offer`. The field holds the price asked and not that it can be bargained. Any
+  other sentence about offers (`£600 or best offer over £500`, `offers over £500`) is left out.
 - With `£` or `GBP`, a comma before exactly three digits marks thousands when the number could be read two ways (not when the page
   names another pound, such as `EGP`: that price is left out). Only pounds: petrol is priced with three decimals in euros and dollars
   (`1,649 €` a litre). Known risk: on a page that writes decimals with a comma, a price from £1 to under £1,000 with exactly three
