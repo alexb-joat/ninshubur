@@ -211,3 +211,22 @@ def test_a_year_of_a_day_or_month_counts(said):
 ])
 def test_another_number_is_no_year_of_the_event(said):
     assert day_of(f"<p>Starts: {said}</p>") == "2026-05-08"
+
+
+@pytest.mark.parametrize("starts, said", [
+    ("2026-12-31T23:30:00Z", "1 January 2027, 00:30"),
+    ("2027-01-01T01:00:00Z", "31 December 2026, 20:00"),
+    ("2026-12-31T23:30:00+00:00", "1 January 2027"),
+    ("2026-12-31T23:30:00Z", "1. Januar 2027"),
+    ("2027-01-01T01:00:00Z", "31 декабря 2026"),
+])
+def test_the_neighbouring_day_at_new_year_is_no_disagreement(starts, said):
+    assert day_of(f"<p>Starts: {said}</p>", starts) == starts
+
+
+@pytest.mark.parametrize("starts, said", [
+    ("2026-12-31T23:30:00Z", "3 January 2027"), ("2026-12-31T23:30:00Z", "1 January 2028"), ("2026-12-31", "1 January 2027"),
+    ("2027-01-01T01:00:00Z", "31 December 2025"), ("2026-06-30T23:30:00Z", "1 July 2027"),
+])
+def test_another_day_or_year_is_still_one(starts, said):
+    assert day_of(f"<p>Starts: {said}</p>", starts) is None

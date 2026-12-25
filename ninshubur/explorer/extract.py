@@ -975,6 +975,20 @@ def _years_of_dates(said: str) -> list[int]:
     return [int(next(filter(None, m.groups()))) for m in _YEAR_OF_A_DATE.finditer(_IN_BRACKETS.sub(" ", said.casefold()))]
 
 
+# A time told in UTC just before or after New Year, and the day on the other side of it.
+_AT_NEW_YEAR = re.compile(r"([0-9]{4})-(12-31|01-01)T[0-9:.]+(?:Z|\+00:?00)")
+
+
+def _across_new_year(value: str, said: str) -> bool:
+    if not (m := _AT_NEW_YEAR.fullmatch(value)):
+        return False
+    of, day, year = (1, "1", int(m[1]) + 1) if m[2] == "12-31" else (12, "31", int(m[1]) - 1)
+    month = f"(?:{'|'.join(map(re.escape, (name for name, n in MONTHS.items() if n == of)))})"
+    text = said.casefold()
+    return year in _years_of_dates(said) and bool(
+        re.search(rf"(?<![0-9]){day}(?![0-9])\.?\s*{month}|{month}\s+{day}(?![0-9])|{year}-{'01-01' if day == '1' else '12-31'}", text))
+
+
 def _another_year(value: str, said: str) -> bool:
     """Whether the page's value names days or months with their year, and none of the data's years is among them or between them."""
     years = _years_of_dates(said)
@@ -998,7 +1012,7 @@ def _without_doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], money: f
     if dates and any(_another_year(recs[0][n], year) for year in {f"May {y}" for y in _years_of_dates(text)} for n in dates):
         [rec] = recs   # the page names another year somewhere: does the label of the field say it
         for n, said in beside(doc, dates, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)})).items():
-            if _another_year(rec[n], said):
+            if _another_year(rec[n], said) and not _across_new_year(rec[n], said):
                 del rec[n]
     told = {a for rec, had in zip(recs, from_data, strict=True) for n in prices if n in had and n in rec
             for v in (rec[n] if isinstance(rec[n], list) else [rec[n]]) for a in _price_amount(v)}
