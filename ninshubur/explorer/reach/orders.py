@@ -332,13 +332,14 @@ def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
     return Running({o.id: o for o in live}, {o.id: OrderRead.of(o) for o in live}, {o.id: pages_left(conn, o, now) for o in live})
 
 
-def settle(home: Path, now: float, log) -> list[str]:
+def settle(home: Path, now: float, log, *, age_now: float | None = None) -> list[str]:
     """After a cycle: set ``done`` on the orders whose stop rule is now met (``orders.finish_met``), and log each in the explorer's log.
     The explorer's own service may write only its own folder, so the write can fail there: the log then says so, the order stays
-    running in its file, the next cycle leaves it out all the same, and the next ``ninshubur order`` command writes it."""
+    running in its file, the next cycle leaves it out all the same, and the next ``ninshubur order`` command writes it. Its days are
+    judged by ``age_now`` (``clockwatch``: the time that is believed), so a wrong clock ends no order."""
     from ... import orders as order_files
     said: list[str] = []
-    for o, why, out in order_files.finish_met(home, now):
+    for o, why, out in order_files.finish_met(home, now, age_now=age_now):
         log.write({"event": "order_done", "order": o.id, "why": why, "written": out.code == 0})
         said.append(f"order {o.id} reached its stop rule ({why})"
                     + ("" if out.code == 0 else "; the file is set done by the next `ninshubur order` command"))

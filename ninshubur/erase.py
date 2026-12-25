@@ -732,14 +732,17 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
 
 
 # --- retention sweep ---------------------------------------------------------------------------------
-def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
+def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None,
+          *, at: float | None = None) -> dict:
     """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``. With ``home``, saved
-    evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64).
+    evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64). ``now`` is the time ages are judged by,
+    ``at`` the clock's reading where that is another (the daemon's, ``clockwatch``).
 
     When the gold part meets a busy gold lock the rest is still made, but the sweep is not stamped as made: what it deleted
     is kept in ``meta`` (``sweep_pending``) and added to the report of the next sweep that is (``last_sweep``), the busy
     lock is logged once per run of busy sweeps (``sweep_busy_since``), and ``sweep_if_due`` tries again after
     ``SWEEP_BUSY_RETRY_S`` (``sweep_busy_at``), not at every daemon tick. Returns what this pass deleted."""
+    at = now if at is None else at
     snap_days = int(policy.get("retention", "snapshots_days", default=30))
     quar_days = int(policy.get("retention", "quarantine_days", default=90))
     gold_days = int(policy.get("retention", "gold_pages_days", default=90))
@@ -771,11 +774,12 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         if gold_busy:
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('sweep_pending', ?)",
                          (j({k: v for k, v in total.items() if v}),))
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('sweep_busy_at', ?)", (repr(float(now)),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('sweep_busy_at', ?)", (repr(float(at)),))
             if first_busy:
-                conn.execute("INSERT INTO meta(key, value) VALUES ('sweep_busy_since', ?)", (repr(float(now)),))
+                conn.execute("INSERT INTO meta(key, value) VALUES ('sweep_busy_since', ?)", (repr(float(at)),))
         else:
-            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(now)),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_at', ?)", (repr(float(at)),))
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep_age', ?)", (repr(float(now)),))
             conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_sweep', ?)", (j(total),))
             conn.execute("DELETE FROM meta WHERE key IN ('sweep_pending', 'sweep_busy_at', 'sweep_busy_since')")
     logged = {**report, **({"gold_unreadable_folders": len(gold_not_read)} if gold_not_read else {}),   # a count, no name
@@ -809,18 +813,27 @@ def last_sweep(conn: sqlite3.Connection) -> tuple[float | None, dict]:
         return None, {}
 
 
+def last_sweep_age(conn: sqlite3.Connection) -> float | None:
+    """The time the last sweep judged ages by."""
+    row = one(conn, "SELECT value FROM meta WHERE key='last_sweep_age'")
+    return float(row["value"]) if row else None
+
+
 def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,
-                 home: Path | None = None) -> dict | None:
+                 home: Path | None = None, *, at: float | None = None) -> dict | None:
     """Run :func:`sweep` when ``retention.sweep_every_s`` (default one hour) has passed since the last one, and, after a
     sweep that met a busy gold lock, ``SWEEP_BUSY_RETRY_S`` since that one."""
     every = float(policy.get("retention", "sweep_every_s", default=3600))
-    at, _ = last_sweep(conn)
-    if at is not None and 0 <= now - at < every:
+    clock = now if at is None else at
+    last, _ = last_sweep(conn)
+    age = last_sweep_age(conn)
+    # also due when the time ages go by has moved on that far since: a short session comes to believe a new time after its first tick
+    if last is not None and 0 <= clock - last < every and not (age is not None and at is not None and now - age >= every):
         return None
     busy = one(conn, "SELECT value FROM meta WHERE key='sweep_busy_at'")
     try:
-        if busy is not None and 0 <= now - float(busy["value"]) < SWEEP_BUSY_RETRY_S:
+        if busy is not None and 0 <= clock - float(busy["value"]) < SWEEP_BUSY_RETRY_S:
             return None
     except ValueError:
         pass
-    return sweep(conn, policy, now, log, home)
+    return sweep(conn, policy, now, log, home, at=clock)

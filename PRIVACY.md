@@ -19,10 +19,18 @@ lawful reading is the only reading the code can take.
   signed off by the operator (Alex, 2026-10-14).
 - **Retention.** Every person record carries `retention_until = fetched_at + 12 months`; a new
   sighting moves the date. A sweep runs once an hour under `ninshubur run --daemon`, and at any
-  `ninshubur run` when an hour has passed since the last one. It deletes person records past their
-  date with their page links, replaces their names in suggestion, feedback and qualify texts with
-  `[removed]`, and deletes snapshots older than 30 days (the newest of each source stays) and
-  quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
+  `ninshubur run` when an hour has passed since the last one. The daemon judges the dates by the last time
+  it is sure of, so that one wrong reading of the clock deletes nothing. After more than an hour off, it is
+  sure of the new time once it has run for one hour without a break (three hours after more than 4 days off).
+  A computer that is only ever on for less than that goes by two sessions: once it has run for two minutes
+  at least 20 hours after an earlier session, it is sure of that earlier session's time. So it deletes late. In
+  tests with an invented clock that was 2 days late for 5 minutes a day, 14 days for 30 minutes once a
+  week, and up to 15 days for 5 minutes every 5 days. A session under two minutes counts for nothing.
+  `ninshubur run` by hand does not wait for that. A clock that is wrong in two sessions a day apart, or for
+  three hours without a break, is believed, and then the sweep deletes too early.
+  The sweep deletes person records past their date with their page links, replaces their names in
+  suggestion, feedback and qualify texts with `[removed]`, and deletes snapshots older than
+  30 days (the newest of each source stays) and quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
 - **Erasure.** `ninshubur forget person "<name>"` and `ninshubur forget company "<name or domain>"`
   show what they would remove, ask, and then delete it: the record and its page links; for a
   company also its stored postings, signals, aliases and qualify answers, and its own suggestions
@@ -41,7 +49,8 @@ lawful reading is the only reading the code can take.
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
   stored data next to the database: only under `gold/` in the data folder, readable by your user only, for at
-  most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened), after which the
+  most 90 days (`retention.gold_pages_days` in `policy.yaml`, which can only be shortened; on a computer that is seldom on,
+  later: up to 15 days in tests, see Retention above), after which the
   sweep deletes them. The sweep runs once an hour in the daemon, at a `ninshubur run` when an hour has passed,
   and at the start of every `gold build` (not on its `--dry-run`); on a data folder where none of these runs,
   a page stays until one does. `ninshubur forget` deletes every saved page that shows the name, also one a
@@ -87,7 +96,8 @@ lawful reading is the only reading the code can take.
   (professional context only, no sensitive data, 12-month retention, erasure on request via `forget`,
   no automated decisions, no profiling beyond title/company matching), transparency (identifying
   User-Agent with a contact address on every request; robots.txt honoured).
-- **Retention and erasure:** `retention_until = fetched_at + 12 months`, enforced by the hourly sweep;
+- **Retention and erasure:** `retention_until = fetched_at + 12 months`, enforced by the sweep, which can come
+  late on a computer that is seldom on (see Retention above);
   `ninshubur forget person "<name>"` removes the person and every link and keeps the name from being
   stored again; the erasure is logged with a hash and counts (see Person data above).
 - **Volume:** at most 20 events a day; per event the homepage and at most four pages it links to; one request per second per host.

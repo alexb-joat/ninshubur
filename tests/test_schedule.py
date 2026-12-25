@@ -142,10 +142,17 @@ def test_clear_restores_a_quarantined_source(home):
 
 
 def one_tick(env) -> None:
-    """One pass of the daemon loop, then stop."""
+    """One pass of the daemon loop, then stop, also after a tick that ends early (``clockwatch.ClockWait``)."""
+    class OnePass(asyncio.Event):
+        asked = 0
+
+        def is_set(self) -> bool:
+            self.asked += 1
+            return self.asked > 1
+
     async def go():
-        stop = asyncio.Event()
-        env.scheduler.after_tick = stop.set
+        stop = OnePass()
+        env.scheduler.after_tick = None
         await env.scheduler.daemon(stop=stop, tick_s=0.01)
     asyncio.run(go())
 
@@ -216,6 +223,25 @@ def test_a_pause_keeps_the_quarantine_and_the_running_daemon_follows_it(home):
     assert not [p for p in pol if p["event"] == "health" and p["to"] != "quarantined"]
 
 
+def test_a_suspect_source_taken_out_of_the_config_and_put_back_is_still_suspect(home):
+    from tests.conftest import DEFAULT_SOURCES
+    confs = DEFAULT_SOURCES["confs"]
+    write_config(home, {"confs": confs})
+    env = Env(home, SAMPLE_ROUTES)
+    one_tick(env)
+    env.ingestor.set_health("confs", "suspect", "high-taint item")
+    edit_config(home, {}, 1)
+    one_tick(env)
+    row = env.source("confs")
+    assert (row["enabled"], row["health"], row["health_reason"]) == (0, "suspect", "high-taint item")
+    edit_config(home, {"confs": confs}, 2)
+    one_tick(env)
+    row = env.source("confs")
+    assert (row["enabled"], row["health"], row["health_reason"]) == (1, "suspect", "high-taint item")
+    env.run_once(force=True)
+    assert env.source("confs")["health"] == "suspect"
+
+
 def test_a_config_that_no_longer_loads_keeps_the_running_sources(home):
     from tests.conftest import DEFAULT_SOURCES
     write_config(home, {"confs": DEFAULT_SOURCES["confs"]})
@@ -228,3 +254,114 @@ def test_a_config_that_no_longer_loads_keeps_the_running_sources(home):
     assert env.scheduler.reload_sources() is True
     last = read_jsonl(home / "logs" / "policy.jsonl")[-1]
     assert last["event"] == "config_reloaded" and last["sources"] == [] and last["restart_needed_for"] == ["scheduler"]
+
+
+# -- a renewed review (H8) ---------------------------------------------------------------------------------------------
+def _reviewed(home, day, admit=True, **over):
+    """The conference source with its review dated ``day``, admitted, and an ``Env`` on it (a restart of the daemon)."""
+    from tests.conftest import DEFAULT_SOURCES
+    src = dict(DEFAULT_SOURCES["confs"], **over)
+    src["trust"] = {**src["trust"], "reviewed_at": day}
+    write_config(home, {"confs": src}, admit=admit)
+    return Env(home, SAMPLE_ROUTES, admit=admit)
+
+
+def _lapse(home):
+    env = _reviewed(home, "2026-01-01")  # 120 days passed
+    assert env.run_once(force=True) == [] and env.source("confs")["health"] == "review_overdue"
+    return env
+
+
+def test_a_source_whose_review_is_renewed_fetches_again_with_its_reputation(home):
+    _reviewed(home, "2026-10-12").run_once()
+    env = _lapse(home)
+    before = env.source("confs")["reputation"]
+    assert _reviewed(home, "2026-01-02").run_once(force=True) == []  # a new date that is overdue too renews nothing
+    env = _reviewed(home, "2026-10-12")
+    assert [r.source for r in env.run_once(force=True)] == ["confs"] and env.seen.calls
+    row = env.source("confs")
+    assert row["health"] == "ok" and row["reputation"] >= before
+
+
+def test_a_suspect_source_comes_back_suspect_when_its_review_is_renewed(home):
+    env = _reviewed(home, "2026-10-12")
+    env.run_once()
+    env.ingestor.set_health("confs", "suspect", "high-taint item")
+    _lapse(home)
+    env = _reviewed(home, "2026-10-12")
+    env.scheduler.sync_sources()
+    assert (env.source("confs")["health"], env.source("confs")["health_reason"]) == ("suspect", "high-taint item")
+
+
+def test_a_renewed_review_ends_no_other_stop(home):
+    env = _reviewed(home, "2026-10-12")
+    env.run_once()
+    for health in ("quarantined", "broken"):
+        env.ingestor.set_health("confs", health, "a reason")
+        _reviewed(home, "2026-01-01").run_once(force=True)
+        env = _reviewed(home, "2026-10-12")
+        assert env.run_once(force=True) == []
+        assert (env.source("confs")["health"], env.source("confs")["health_reason"]) == (health, "a reason")
+
+
+def test_a_clock_set_back_does_not_start_a_source_whose_review_lapsed(home):
+    """The date in the config is the one that lapsed: only a later one is a renewal, whatever the clock says."""
+    env = _reviewed(home, "2026-10-12")
+    env.run_once()
+    env.clock.advance(400 * 86400)
+    assert env.run_once(force=True) == [] and env.source("confs")["health"] == "review_overdue"
+    asked = len(env.seen.calls)
+    env.clock.advance(-390 * 86400)
+    for _ in range(2):
+        assert env.run_once(force=True) == []
+    assert env.source("confs")["health"] == "review_overdue" and len(env.seen.calls) == asked
+
+
+def test_a_later_date_that_lapsed_too_is_no_renewal_when_the_clock_goes_back(home):
+    _lapse(home)  # 2026-01-01
+    env = _reviewed(home, "2026-01-02")
+    assert env.run_once(force=True) == []
+    env.clock.advance(-250 * 86400)
+    assert env.run_once(force=True) == [] and not env.seen.calls
+    assert _reviewed(home, "2026-10-12").run_once(force=True)
+
+
+def test_a_renewed_review_starts_the_source_only_once_it_is_tested(home):
+    from ninshubur import admission
+    env = _lapse(home)
+    env.conn.execute("UPDATE admissions SET record_hash='of the old trust block'")
+    env = _reviewed(home, "2026-10-12", admit=False)
+    assert env.run_once(force=True) == [] and env.source("confs")["health"] == "review_overdue"
+    admission.write(env.conn, env.cfg.sources["confs"], [], how="test", now=env.clock.now())
+    assert env.run_once(force=True) and env.source("confs")["health"] == "ok"
+
+
+def _stopped_by_an_older_version(home, was, stopped_at, *, log=True):
+    """That version wrote only "trust review overdue (H8)"; what the source was before stands in logs/policy.jsonl."""
+    from ninshubur.logs import now_iso
+    env = _reviewed(home, "2026-05-01")
+    env.scheduler.sync_sources()
+    env.conn.execute("UPDATE sources SET health='review_overdue', health_reason='trust review overdue (H8)'")
+    if log:
+        env.ingestor.policy_log.write({"ts": now_iso(stopped_at), "event": "health", "source": "confs", "from": was,
+                                       "to": "review_overdue", "reason": "trust review overdue (H8)"})
+    return env
+
+
+@pytest.mark.parametrize(("was", "log", "health"), [("ok", True, "ok"), ("suspect", True, "suspect"), ("ok", False, "suspect")])
+def test_a_source_stopped_by_an_older_version_comes_back_as_it_was_and_suspect_when_nothing_says(home, was, log, health):
+    _stopped_by_an_older_version(home, was, NOW, log=log)
+    env = _reviewed(home, "2026-10-12")
+    env.scheduler.sync_sources()
+    assert env.source("confs")["health"] == health
+
+
+def test_a_source_stopped_by_an_older_version_needs_a_new_date_too(home):
+    day = 86400
+    env = _stopped_by_an_older_version(home, "ok", NOW)
+    env.clock.advance(-150 * day)  # back to a day on which the review had not lapsed
+    assert env.run_once(force=True) == [] and not env.seen.calls
+    env = _stopped_by_an_older_version(home, "ok", NOW - 150 * day)  # stopped before this date could lapse: renewed since
+    env.clock.advance(-100 * day)
+    env.scheduler.sync_sources()
+    assert env.source("confs")["health"] == "ok"

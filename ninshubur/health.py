@@ -2,13 +2,33 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Nine rules, each a short code, one plain sentence and a start time:
+Fifteen rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
-``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
-``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
+``cannot_store``    the disk of the data folder has less room than one tick of the daemon writes (``TICK_CRAWL_BYTES``), or a
+                    daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
+                    disk can leave no word of it.
+``daemon_stopped``  the daemon ran in this folder and has given no sign for ``STOPPED_AWAKE_S`` seconds in which the machine was
+                    awake: ``degraded``. Not for one ended with Ctrl-C, nor for one
+                    ended by SIGTERM or SIGHUP until the machine restarts, nor beside ``cannot_store``, since a daemon that
+                    can't write gives no sign either.
+``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
+                    minutes (``clockwatch``): ``degraded``.
+``clock_was_ahead`` the clock came back from a time days ahead, by which something was already deleted or stopped; for
+                    two weeks: ``degraded``.
+``source_stopped``  an enabled source is quarantined, past its review or broken, or its trust block changed and it was not
+                    tested since, so nothing is fetched from it: ``degraded``.
+                    A broken source that ``address_gone`` names is not repeated here.
+``source_failing``  an enabled source gave no good answer in its last three runs or more, the first of them an awake
+                    day ago or more, or in its last two, the first a week ago or more (``FAILING_AFTER``): ``degraded``.
+``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait that it may read
+                    now: ``degraded``. A URL held back by its site's pages a day or by its order (paused, finished, out of
+                    pages today) does not count, and a run that found nothing to read starts the time again.
+``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``. The time counts from
+                    when it could first run, if that is later than its due time: its admission, or the end of a pause or
+                    a stop. A source that no run asks (a page source of ``gold build``) is never overdue.
 ``address_gone``    an address of an enabled source answered 401/403/404/410 five times in a row and is no longer asked
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
                     five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
@@ -27,23 +47,37 @@ and the heartbeat folder. Nothing is written. A row's text holds no page text an
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
 import sqlite3
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
-from .db import connect_readonly
+from .db import connect_readonly, db_path
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
 UNREAD_AFTER_S = 15 * 60
 OVERDUE_INTERVALS = 2
+FAILING_AFTER = ((3, 86400), (2, 7 * 86400))  # (failed runs in a row, awake seconds since the first): either will do; a
+# source that is asked once a week backs off to a month, so its third failure would come too late
+# What one tick of the daemon writes, so what must be free. Each tick writes every source's row, and SQLite appends a changed
+# page to the write-ahead log as one frame: the page (4096) and its header (24). A tick that reads a source adds its fetch log,
+# items and dates: measured on the sample conference source (3 items, first read) 206,000 bytes of log and a new 12,288-byte
+# pace.db. The daemon's lines (heartbeats, logs) stay in the rest. A larger page needs more; a write that fails leaves the log
+# grown to the disk's last block, so a disk that was too small for one is below this limit from then on.
+WAL_FRAME_BYTES = 4096 + 24
+TICK_CRAWL_BYTES = 206_000 + 12_288
+MAX_NAMED = 20  # sources one line names; `ninshubur status` lists them all
 MAX_WHY = 5
 SMALL_TABLES = ("meta", "sources", "admissions")
 STATES = ("ok", "degraded", "stopped")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
+CLOCK_SAID_S = 14 * 86400.0  # how long `clock_was_ahead` is said
 
 
 @dataclass(frozen=True)
@@ -74,9 +108,23 @@ def _name(raw: object) -> str:
     return _NAME_BAD.sub("_", str(raw)).strip("_")[:40] or "?"
 
 
+def _names(names: list[str]) -> str:
+    """Source names in one row, the first ``MAX_NAMED`` of them."""
+    more = f" and {len(names) - MAX_NAMED} more (`ninshubur status` lists them)" if len(names) > MAX_NAMED else ""
+    return ", ".join(names[:MAX_NAMED]) + more
+
+
+STARTING_S = 600.0  # how long after the machine's start a daemon may still be on its way
+# How long a daemon may give no sign while the machine is awake, or since it started. It gives one every 30 s, and in a long crawl as
+# long as requests finish. One that hangs is killed after 600 s (WatchdogSec=) and back 30 s later, and after a start it waits for the
+# login: three times that is no hiccup any more, and still soon enough to lose little.
+STOPPED_AWAKE_S = 1800.0
+
+
 def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[tuple[str, str]] = (),
-          settings: str = "") -> Health:
-    """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped."""
+          settings: str = "", untested: frozenset[str] = frozenset()) -> Health:
+    """The state of the data folder at ``now``. Never raises for a missing or unreadable part: that part's rule is skipped.
+    ``unusable``, ``settings`` and ``untested`` come from the config, so ``read`` passes them in."""
     home = Path(home)
     rows: list[Reason] = []
     stop = _stop_rule(home, now)
@@ -88,17 +136,26 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         if settings:  # from ``read``, like ``unusable``
             rows.append(Reason("settings_unreadable", f"settings.yaml can't be used, so no command runs: {settings}.", now, "degraded"))
         beats = heartbeat.read(home, now - 60 * 86400, now)
-        excused = heartbeat.excused(beats, now)
-        for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
+        boot = heartbeat.boot_seen(now)  # the night before this start is excused before the daemon's first beat says so,
+        if boot is not None and now - boot > STARTING_S:  # but a daemon that stays away was perhaps gone before it
+            boot = None
+        excused = heartbeat.excused(beats, now, "daemon", boot=boot)
+        for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
+        for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
+                     _source_failing, _explorer_idle,
+                     partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
+                     _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
+            if any((rule, r.code) in ((_daemon_stopped, "cannot_store"), (_clock_jump, "daemon_stopped")) for r in rows):
+                continue  # a daemon that can't write gives no sign, and a stopped one does not "go on by itself"
             try:
-                hit = rule(home, now, excused)
+                hit = rule(home, now, for_explorer if rule is _explorer_idle else excused)
             except (OSError, sqlite3.Error):
                 hit = None  # a part that cannot be read says nothing; it does not make the whole answer fail
             if hit is not None:
                 rows.append(hit)
-        if unusable:  # from the config, so ``read`` passes it in
+        if unusable:
             from .schedule import unusable_text
             more = f" ({len(unusable) - 1} more sources can't be set up)" if len(unusable) > 1 else ""
             name, why = unusable[0]
@@ -116,18 +173,35 @@ def unusable(cfg) -> list[tuple[str, str]]:
     return [(n, found[1]) for n, s in cfg.sources.items() if s.enabled and (found := unusable_setting(s))]
 
 
+def untested(cfg, home: Path, now: float) -> frozenset[str]:
+    """Enabled sources that were tested once, but not since their trust block (a renewed review) or their hosts changed: the
+    crawler asks them nothing. One whose review is overdue is left out: renewing it comes first."""
+    from . import admission  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return frozenset()
+    try:
+        return frozenset(n for n, s in cfg.sources.items() if s.enabled and ((due := s.review_due_at()) is None or due > now)
+                         and admission.latest(conn, n) is not None and admission.current(conn, s) is None)
+    except sqlite3.Error:
+        return frozenset()
+    finally:
+        conn.close()
+
+
 def read(home: Path, now: float) -> Health:
     """``check`` for a command or the page: it also asks the config whether main reads the hand-off files at all (when
     the config cannot be read, it assumes it does)."""
-    inbox, broken = True, []
+    inbox, broken, waiting = True, [], frozenset()
     try:
         cfg = load_config(home, policy=Policy.load(home), quiet_overlay=True)
         inbox = cfg.get("explorer", "read_inbox", default=True) is not False
         broken = unusable(cfg)
+        waiting = untested(cfg, home, now)
     except (PolicyError, ConfigError, OSError):
         pass
     from .settings import read_overlay  # lazy, like the rest of what only one rule needs
-    return check(home, now, inbox_enabled=inbox, unusable=broken, settings=read_overlay(home).unreadable)
+    return check(home, now, inbox_enabled=inbox, unusable=broken, settings=read_overlay(home).unreadable, untested=waiting)
 
 
 def lines(h: Health, local=None) -> list[str]:
@@ -156,7 +230,7 @@ def _stop_rule(home: Path, now: float) -> Reason | None:
     return None
 
 
-# -- rules 2 to 5 ----------------------------------------------------------------------------------------------------
+# -- the other rules ----------------------------------------------------------------------------------------------------
 def _explorer_conn(home: Path) -> sqlite3.Connection | None:
     from .explorer.store import DB_NAME
     try:  # not explorer_home(), which makes the folder: a health check only reads
@@ -212,27 +286,206 @@ def _main_conn(home: Path) -> sqlite3.Connection | None:
         return None
 
 
+def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """No room for the daemon's next tick, or a folder it can't write to. Asks the system and writes nothing."""
+    if not home.is_dir():
+        return None
+    if not all(os.access(p, os.W_OK) for p in (home, db_path(home)) if p.exists()):
+        from .live import _answers, socket_path, supported
+        # A copy on a read-only disk, or another user's folder, is only being looked at; a daemon that answers here is stuck.
+        if not (supported() and _answers(socket_path(home))):
+            return None
+        return Reason("cannot_store", "The daemon can't write to the data folder (its rights changed, or its disk turned read-only), so "
+                                      "nothing new is stored. Make it writable again.", now, "degraded")
+    disk = shutil.disk_usage(home)
+    if not disk.total:  # a disk that doesn't tell its size
+        return None
+    need = TICK_CRAWL_BYTES + WAL_FRAME_BYTES * _source_rows(home)
+    if disk.free >= need:
+        return None
+    return Reason("cannot_store", f"The disk of the data folder is full: {disk.free // 1024} KB free, and one tick of the daemon can write "
+                                  f"{need // 1024} KB. What a site answers can't be stored, so the daemon waits longer and longer "
+                                  "before it asks again. Free some space, and it goes on by itself.", now, "degraded")
+
+
+def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    beat = control.read_heartbeat(home)
+    if beat is None or beat["ended"] == "person":
+        return None
+    if beat["ended"]:  # by a signal: a shutdown sends the same one, and a service that stays away after a restart is worth telling
+        clock = control.awake_clock(now)
+        if clock is None or not clock[0] or not beat["boot_id"] or clock[0] == beat["boot_id"]:
+            return None
+    if beat["awake_s"] is None:  # an older version's: it may have been ended with Ctrl-C, which left no mark then
+        return None
+    silent = _awake_since(beat, now, excused)
+    if silent <= max(STOPPED_AWAKE_S, 3 * (beat["tick_s"] or 0.0)):
+        return None
+    there = _daemon_there(home, beat, now)
+    span = f"{silent / 3600:.0f} hours" if silent >= 2 * 3600 else f"{silent / 60:.0f} minutes"
+    text = (f"The daemon hangs: its process is there, but gave no sign for {span} with this computer awake; end it, and " if there else
+            f"The daemon has stopped or hangs: it gave no sign for {span} with this computer awake; " if there is None else
+            f"The daemon has stopped: it gave no sign for {span} with this computer awake; ")
+    last = beat["tried"] or beat["at"]
+    # a last sign dated later than now was written under a wrong clock
+    return Reason("daemon_stopped", f"{text}`{_start_command(home)}` starts it again. If you do without it, `ninshubur health --no-daemon` ends "
+                                    "this message.", last if last <= now else now - silent, "degraded")
+
+
+def _daemon_there(home: Path, beat: dict, now: float) -> bool | None:
+    """Whether a daemon's process still exists: one answers on the socket (the first of two owns it), or the last one that gave a sign is
+    there. None where the system doesn't tell."""
+    from .live import _answers, socket_path, supported
+    if supported() and _answers(socket_path(home)):
+        return True
+    clock = control.awake_clock(now)
+    if beat["pid"] is None or clock and clock[0] and beat["boot_id"] and clock[0] != beat["boot_id"]:
+        return False  # process numbers begin anew with each start of the machine
+    return control.daemon_process(beat["pid"])
+
+
+def _awake_since(beat: dict, now: float, excused: list[tuple[float, float]]) -> float:
+    """The seconds the machine was awake since the daemon's last sign, or at least that many. The heartbeats alone can't tell
+    a suspend the daemon has not reported yet, so the machine's own count is asked (``control.awake_clock``)."""
+    clock = control.awake_clock(now)
+    if clock is None:  # asked about another time than now
+        return heartbeat.awake_s(excused, beat["at"], now)
+    boot, awake = clock
+    same = beat["boot_id"] == boot if boot and beat["boot_id"] else awake >= beat["awake_s"]
+    return awake - beat["awake_s"] if same else awake
+
+
+def _start_command(home: Path) -> str:
+    """What starts this folder's daemon: the service the installer made for it (``deploy/``), if there is one."""
+    user = Path(os.path.expanduser("~"))
+    for path, named, command in (
+            (Path(os.environ.get("XDG_CONFIG_HOME") or user / ".config") / "systemd/user/ninshubur.service",
+             f"Environment=NINSHUBUR_HOME={home}\n", "systemctl --user restart ninshubur"),
+            (user / "Library/LaunchAgents/dev.alexb-joat.ninshubur.plist",
+             f"<string>{home}</string>", "launchctl kickstart -k gui/$(id -u)/dev.alexb-joat.ninshubur")):
+        try:
+            if named in path.read_text(encoding="utf-8"):
+                return command
+        except (OSError, ValueError):
+            continue
+    return "ninshubur run --daemon"
+
+
+def _clock_jump(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """The daemon's long wait after a jump of the clock. Nothing to say once the clock is back, or when no daemon has looked for days."""
+    from . import clockwatch  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        s = clockwatch.load(conn)
+    finally:
+        conn.close()
+    if s is None or not s.hold or not -clockwatch.STEP_S <= now - s.at <= clockwatch.OFF_S:
+        return None
+    return Reason("clock_jump", f"The clock is {s.jump / 86400:.0f} days ahead of the daemon's last tick. Either the daemon was off that "
+                                "long, or this computer's clock is wrong, so it fetches nothing yet. It goes on by itself after "
+                                f"{clockwatch.FETCH_WAIT_S / 60:.0f} minutes of running (about {max(s.hold / 60, 1):.0f} left). If today's date is "
+                                "wrong here, set the clock right. `ninshubur run` fetches at once.", s.jumped_at, "degraded")
+
+
+def _clock_was_ahead(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """What a wrong clock cost, once it is right again: the daemon believed it, and a sweep went by it."""
+    from . import clockwatch
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        s = clockwatch.load(conn)
+    finally:
+        conn.close()
+    if s is None or not s.ahead or s.at - s.back_at < clockwatch.SETTLE_S or not 0 <= now - s.back_at < CLOCK_SAID_S:
+        return None
+    names = {"persons": "person records", "quarantine": "held items", "snapshots": "saved pages", "gold_pages": "saved evaluation pages"}
+    gone = ", ".join(f"{s.lost[k]} {what if s.lost[k] != 1 else what[:-1]}" for k, what in names.items() if s.lost.get(k))
+    n = s.lost.get("sources")
+    did = [f"deleted {gone} as too old"] if gone else []
+    if n:
+        did.append(f"stopped {n} source{'' if n == 1 else 's'} as past the review date")
+    return Reason("clock_was_ahead", f"This computer's clock went back by {(s.ahead - s.back_at) / 86400:.0f} days. By the later date the daemon had "
+                                     f"{' and '.join(did)}. If the later date was the right one, set the clock right.", s.back_at, "degraded")
+
+
+def _source_rows(home: Path) -> int:
+    conn = None
+    try:
+        conn = _main_conn(home)
+        return int(conn.execute("SELECT COUNT(*) FROM sources").fetchone()[0]) if conn else 0
+    except sqlite3.Error:  # a full disk can keep SQLite from opening it too
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int, float]:
+    """The queued URLs the explorer may read now, by the rules of ``Frontier.next_batch`` and ``cycle.order_batch``: how many, and
+    since when the oldest has been queued (0 and ``now`` when there is none)."""
+    from .explorer.frontier import Limits, stage_day_cap
+    from .explorer.reach import orders as reach_orders
+    today = heartbeat.utc_day(now)
+    found = conn.execute("""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
+                                   MIN(f.added_at) AS oldest, COUNT(*) AS n
+                            FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
+                            WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' GROUP BY f.site, f.order_id""").fetchall()
+    try:
+        limits = Limits.from_policy(Policy.load(home))
+        found = [r for r in found if r["day"] != today or r["pages"] < stage_day_cap(r["stage"], limits)]
+    except (PolicyError, ValueError, TypeError):
+        pass  # the explorer does not start on a broken policy either: whatever is queued waits
+    if any(r["oid"] is not None for r in found):
+        left = reach_orders.running(home, conn, now).left
+        found = [r for r in found if r["oid"] is None or left.get(r["oid"], 0) > 0]
+    return sum(r["n"] for r in found), min((float(r["oldest"]) for r in found), default=now)
+
+
+def _with_held(home: Path, conn: sqlite3.Connection, now: float, n: int, oldest: float) -> tuple[int, float, str]:
+    """``_readable_now`` with the URLs that wait although no run may read them: those only failed tries hold back, and those of an
+    order whose file is refused (``explorer.due``). The third: a sentence that names the cause, or ""."""
+    from .explorer import due
+    failure = due.last_failure(home, now)
+    held, refused = due.held_back(home, conn, now, failure), due.of_refused_orders(home, conn)
+    cause = {due.NO_ANSWER: " Its last tries got no answer.", due.SERVER_ERROR: " Its last tries got only server errors."}.get(failure, "")
+    if refused:
+        cause += " The file of an order is refused, so its pages are not read."
+    return n + len(held) + len(refused), min([*held, *refused, *([oldest] if n else [])], default=now), cause
+
+
+def _nothing_to_read_at(home: Path, since: float, now: float) -> float:
+    """When the explorer last ran after ``since`` and found nothing it may read (``since`` when it did not)."""
+    beats = heartbeat.read(home, max(since, now - heartbeat.KEEP_DAYS * 86400), now)
+    return max([since, *(float(b["at"]) for b in beats if b["who"] == "explorer" and not b.get("due"))])
+
+
 def _explorer_idle(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     conn = _explorer_conn(home)
     if conn is None:
         return None
     try:
-        waiting = conn.execute("SELECT MIN(added_at) AS oldest, COUNT(*) AS n FROM explorer_frontier WHERE status='queued'").fetchone()
-        if not waiting or not waiting["n"]:
+        last = float(conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"] or 0.0)
+        if heartbeat.awake_s(excused, last, now) <= IDLE_AWAKE_S:
             return None
-        last = conn.execute("SELECT MAX(fetched_at) AS at FROM explorer_frontier").fetchone()["at"]
-        since = float(last if last is not None else waiting["oldest"])
+        n, oldest = _readable_now(home, conn, now)
+        n, oldest, cause = _with_held(home, conn, now, n, oldest)
+        if not n:
+            return None
+        since = _nothing_to_read_at(home, max(last, oldest), now)
         idle = heartbeat.awake_s(excused, since, now)
         if idle <= IDLE_AWAKE_S:
             return None
         try:
-            spent = _bytes_spent(home, conn, now)
+            spent = _bytes_spent(home, conn, now) or cause
         except (sqlite3.Error, PolicyError, OSError):
-            spent = ""  # the cause is an extra: without it the rule still speaks
+            spent = cause  # the cause is an extra: without it the rule still speaks
     finally:
         conn.close()
     return Reason("explorer_idle", f"The explorer read no page for {idle / 3600:.0f} awake hours while "
-                                   f"{waiting['n']} {'URL waits' if waiting['n'] == 1 else 'URLs wait'}.{spent}", since, "degraded")
+                                   f"{n} {'URL waits' if n == 1 else 'URLs wait'}.{spent}", since, "degraded")
 
 
 def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
@@ -257,31 +510,181 @@ def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
     return ""
 
 
-def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]], *,
+                     untested: frozenset[str] = frozenset()) -> Reason | None:
     conn = _main_conn(home)
     if conn is None:
         return None
     try:
-        found = conn.execute("""SELECT s.name, s.next_due_at, s.interval_s, s.base_interval_s FROM sources s
-                                WHERE s.enabled=1 AND s.health IN ('ok','suspect')
-                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
-                                ORDER BY s.next_due_at""").fetchall()
+        found = conn.execute("""SELECT s.name, s.adapter, s.next_due_at, s.interval_s, s.base_interval_s, s.state,
+                                       MAX(a.admitted_at) AS admitted_at
+                                FROM sources s JOIN admissions a ON a.source = s.name
+                                WHERE s.enabled=1 AND s.health IN ('ok','suspect') GROUP BY s.name""").fetchall()
     finally:
         conn.close()
-    late = [r for r in found if heartbeat.awake_s(excused, r["next_due_at"], now)
-            > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))]
+    late = []
+    for r in found:
+        if r["name"] in untested:  # ``source_stopped`` names it, with the cure
+            continue
+        since = _could_run_since(r, now)
+        if (heartbeat.awake_s(excused, since, now) > OVERDUE_INTERVALS * max(1, int(r["interval_s"] or r["base_interval_s"] or 1))
+                and not _adapter_is(r["adapter"], "on_demand")):
+            late.append((since, r["name"]))
     if not late:
         return None
-    first = late[0]
+    since, first = min(late)
     more = f" and {len(late) - 1} more" if len(late) > 1 else ""
-    return Reason("source_overdue", f"Source {_name(first['name'])}{more} is overdue by more than "
-                                    f"{OVERDUE_INTERVALS} intervals.", float(first["next_due_at"]), "degraded")
+    return Reason("source_overdue", f"Source {_name(first)}{more} is overdue by more than "
+                                    f"{OVERDUE_INTERVALS} intervals.", since, "degraded")
+
+
+def _could_run_since(r: sqlite3.Row, now: float) -> float:
+    """The latest of a source's due time, its admission and the moment it was started again. Not ``updated_at``: the daemon
+    writes that on every tick, so a source it never gets to would never be late. A start dated later than now was written by a clock that ran
+    ahead, and says nothing."""
+    from .ingest import RESUMED  # lazy, so health stays light
+    try:
+        resumed = json.loads(r["state"] or "{}").get(RESUMED)
+    except (ValueError, AttributeError):
+        resumed = None
+    return max(float(r["next_due_at"]), float(r["admitted_at"]), float(resumed) if type(resumed) in (int, float) and resumed <= now else 0.0)
+
+
+def _adapter_is(adapter: str, trait: str) -> bool:
+    """A yes-or-no of the adapter's spec: ``on_demand`` (only a command asks its sources) or ``dynamic_hosts`` (each address
+    is another site). No for an adapter this version doesn't have: ``source_failed`` names that source."""
+    from .adapters.base import get_adapter  # lazy, so health stays light
+    try:
+        return bool(getattr(get_adapter(adapter).spec, trait))
+    except KeyError:
+        return False
+
+
+def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], *,
+                    untested: frozenset[str] = frozenset()) -> Reason | None:
+    """Enabled, admitted sources the crawler no longer asks at all. One that was never admitted never started, and a fresh
+    install's example sources are such: they raise no alarm. No run asks a page source (``gold build`` does), so nothing may
+    have marked it when its review lapsed: its dates are read here."""
+    from .ingest import _day  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("""SELECT s.name, s.adapter, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at,
+                                       s.review_every_days
+                                FROM sources s WHERE s.enabled=1 AND s.health<>'disabled'
+                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
+                                ORDER BY s.name""").fetchall()
+    finally:
+        conn.close()
+    kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "same_date": [], "untested": [], "broken": []}
+    since = []
+    for r in found:
+        kind = r["health"]
+        if kind == "broken" and _gone_line(r["state"], now) is not None:
+            continue
+        lapses = None if r["reviewed_at"] is None else r["reviewed_at"] + (r["review_every_days"] or 0) * 86400
+        if kind in ("ok", "suspect", "review_overdue") and r["name"] in untested:
+            kind = "untested"
+        elif kind in ("ok", "suspect") and lapses is not None and lapses <= now and _adapter_is(r["adapter"], "on_demand"):
+            kind = "review_overdue"
+        elif kind == "review_overdue" and lapses is not None and lapses > now:
+            kind = "same_date"  # current, and still no later than the date on record as lapsed: ``ingest._review_renewed``
+        if kind not in kinds:
+            continue
+        day = f" ({_day(r['reviewed_at'])})" if kind == "same_date" else ""
+        kinds[kind].append(_name(r["name"]) + day)
+        if kind == "untested":  # when the config changed is not on record
+            at = now
+        elif kind == "review_overdue" and lapses is not None:
+            at = lapses
+        else:  # it was stopped by a run, and has had none since
+            at = r["last_run_at"] or r["created_at"]
+        since.append(min(float(at), now))
+    if not since:
+        return None
+    said = []
+    if kinds["quarantined"]:
+        said.append(f"Quarantined: {_names(kinds['quarantined'])}; `ninshubur sources review NAME` shows why, and with "
+                    "--clear it starts again.")
+    if kinds["review_overdue"]:
+        said.append(f"Past the review date: {_names(kinds['review_overdue'])}; re-check the terms, renew reviewed_at in the "
+                    "trust block, then run `ninshubur sources test NAME`.")
+    if kinds["same_date"]:
+        said.append(f"Stopped by a review that lapsed, with no later date since: {_names(kinds['same_date'])}; re-check the terms, set "
+                    "reviewed_at to a day later than the one shown and run `ninshubur sources test NAME`, or start it with "
+                    "`ninshubur sources review NAME --clear`, which costs reputation.")
+    if kinds["untested"]:
+        said.append(f"Changed in the config (a renewed review, for one) and not tested since: {_names(kinds['untested'])}; "
+                    "run `ninshubur sources test NAME`.")
+    if kinds["broken"]:
+        said.append(f"Broken: {_names(kinds['broken'])}; `ninshubur sources review NAME` shows why, and with --clear it "
+                    "starts again.")
+    return Reason("source_stopped", f"Nothing is fetched from {len(since)} source{'' if len(since) == 1 else 's'}. "
+                                    f"{' '.join(said)} `ninshubur sources disable NAME` pauses one you don't need.",
+                  min(since), "degraded")
+
+
+def _source_failing(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """Enabled sources that are asked and bring nothing (``schedule.note_no_answer``). One whose last run raised is in
+    ``source_failed``, and one no longer asked is in ``source_stopped`` or ``address_gone``."""
+    from .schedule import FAILED, no_answer  # lazy, so health stays light
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    hits, sites, one_host = [], [], False
+    try:
+        for r in conn.execute("SELECT name, adapter, state FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY name").fetchall():
+            try:
+                state = json.loads(r["state"] or "{}")
+            except ValueError:
+                continue
+            rec = no_answer(state)
+            if rec is None or FAILED in state:
+                continue
+            awake = heartbeat.awake_s(excused, rec["since"], now)
+            if not any(rec["n"] >= runs and awake >= seconds for runs, seconds in FAILING_AFTER):
+                continue
+            hits.append((float(rec["since"]), f"{_name(r['name'])} ({rec['n']} runs, the last: {_name(rec.get('last') or 'no code')})"))
+            if _adapter_is(r["adapter"], "dynamic_hosts"):
+                sites.append(_name(r["name"]))
+            else:
+                one_host = True
+    finally:
+        conn.close()
+    if not hits:
+        return None
+    said = [f"No good answer for a day or longer: {_names([text for _, text in hits])}."]
+    if one_host:
+        said.append("`ninshubur look NAME` asks once and shows what comes back; if it is well again, `ninshubur run --source NAME` "
+                    "reads it and ends this line.")
+    for n in sites[:1]:  # a site that failed three times is not asked again, so a run alone would ask nothing
+        said.append(f"`ninshubur sources review {n}` lists its sites; for one that is well again, `ninshubur sources review {n} "
+                    f"--clear-event UID` and then `ninshubur run --source {n}` read it and end this line.")
+    said.append("`ninshubur sources disable NAME` pauses a source.")
+    return Reason("source_failing", " ".join(said),
+                  min(at for at, _ in hits), "degraded")
+
+
+def _gone_line(raw: str | None, now: float) -> tuple[float, str] | None:
+    """(since, text) when a source's state holds an address gone, a streak of refused follow-up links or the floor's mark."""
+    from .schedule import FLOOR, floor_text, followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; lazy, so health stays light
+    try:
+        state = json.loads(raw or "{}")
+        if line := gone_text(state):
+            return min((g["since"] or now) for g in gone_addresses(state)[1]), line
+        if line := followups_text(state):  # the source is broken for it: five runs in a row with a refused follow-up link
+            return float(followups(state)["since"]), line
+        if line := floor_text(state):  # broken by the floor: ``main``'s rule, five runs failing with a 401/403/404/410 in the run
+            return float(state[FLOOR]["since"]), line
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return None
 
 
 def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     """An enabled source has an address the crawler stopped asking (five answers of 401/403/404/410 in a row, G43). The
     text is the one ``status`` prints for it; the address is shown without its scheme, as the fetch log holds it."""
-    from .schedule import FLOOR, floor_text, followups, followups_text, gone_addresses, gone_text  # the crawler's own counting; lazy, so health stays light
     conn = _main_conn(home)
     if conn is None:
         return None
@@ -289,25 +692,11 @@ def _address_gone(home: Path, now: float, excused: list[tuple[float, float]]) ->
         found = conn.execute("SELECT name, state FROM sources WHERE enabled=1 ORDER BY name").fetchall()
     finally:
         conn.close()
-    hits = []
-    for r in found:
-        try:
-            state = json.loads(r["state"] or "{}")
-            line = gone_text(state)
-            follow = None if line else followups_text(state)
-            floor = None if line or follow else floor_text(state)
-        except (ValueError, TypeError, AttributeError):
-            continue
-        if line:
-            hits.append((min((g["since"] or now) for g in gone_addresses(state)[1]), _name(r["name"]), line))
-        elif follow:  # the source is broken for it: five runs in a row with a refused follow-up link
-            hits.append((float(followups(state)["since"]), _name(r["name"]), follow))
-        elif floor:  # the source is broken by the floor: ``main``'s rule, five runs failing with a 401/403/404/410 in the run
-            hits.append((float(state[FLOOR]["since"]), _name(r["name"]), floor))
+    hits = [(gone[0], _name(r["name"]), gone[1]) for r in found if (gone := _gone_line(r["state"], now)) is not None]
     if not hits:
         return None
-    since, name, line = min(hits)
-    more = f" ({len(hits) - 1} more sources have addresses gone)" if len(hits) > 1 else ""
+    (since, name, line), *rest = sorted(hits)
+    more = f" ({len(rest)} more sources have addresses gone: {_names([n for _, n, _ in rest])})" if rest else ""
     return Reason("address_gone", f"Source {name}: {_plain(line)}{more}", float(since), "degraded")
 
 
@@ -328,13 +717,13 @@ def _source_failed(home: Path, now: float, excused: list[tuple[float, float]]) -
             state = json.loads(r["state"] or "{}")
             text = failed_text(_name(r["name"]), state)
             if text:
-                hits.append((float(state[FAILED]["at"]), text))
+                hits.append((float(state[FAILED]["at"]), text, _name(r["name"])))
         except (ValueError, TypeError, KeyError, AttributeError):
             continue
     if not hits:
         return None
-    since, text = min(hits)
-    more = f" ({len(hits) - 1} more sources failed too)" if len(hits) > 1 else ""
+    (since, text, _), *rest = sorted(hits)
+    more = f" ({len(rest)} more sources failed too: {_names([n for _, _, n in rest])})" if rest else ""
     return Reason("source_failed", text + more, since, "degraded")
 
 

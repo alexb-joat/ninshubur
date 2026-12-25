@@ -143,7 +143,8 @@ def source_route(site: Site, body: dict) -> tuple[int, dict]:
     lines = [first,
              f"Writes `enabled: {'true' if enable else 'false'}` for {name} in config.yaml and logs a line in logs/policy.jsonl."]
     if enable and row and row["health"] not in ("ok", "suspect", "disabled"):
-        until = "its trust block's reviewed_at is renewed" if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`"
+        until = (f"its trust block's reviewed_at is renewed and `ninshubur sources test {name}` has passed"
+                 if row["health"] == "review_overdue" else f"`ninshubur sources review {name} --clear`")
         lines.append(f"A quarantine stays: {name} is still {row['health']} ({clean(row['health_reason'] or '-', 120)}), so it fetches nothing until {until}.")
     elif not enable:
         lines.append("Its health and any quarantine stay on record.")

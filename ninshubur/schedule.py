@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import errno
 import hashlib
 import json
 import math
@@ -29,7 +30,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 
-from . import admission, control, heartbeat, lockfile, sdnotify
+from . import admission, clockwatch, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
@@ -47,6 +48,7 @@ ADDRESSES = "addresses"  # the key in a source's ``state`` that holds the per-ad
 FOLLOWUPS = "followups"  # the key that holds the source's streak of runs with a refused follow-up link (``note_followups``)
 OTHER_RUNS = "other_failed_runs"  # how many runs of the current streak of failed runs had a failure that is no refusal (``note_other_run``)
 FAILED = "failed"  # the key that says a source's last run raised, and in which setting if one can be told (``_source_failed``)
+NO_ANSWER = "no_answer"  # the key that holds the source's streak of runs without one good answer (``note_no_answer``)
 FLOOR = "floor"  # the key that says the source was made broken by the floor (``note_floor``), so ``health`` can say why
 
 
@@ -150,6 +152,8 @@ class RunReport:
     followup_status: int = 0  # the status of the last of those
     refused_status: int = 0  # the status of the last 401/403/404/410 of the run, from an address or a follow-up link
     stopped: bool = False  # the global STOP file refused the fetch: not a failure of the source, so it is not backed off
+    good: int = 0  # answers that were read, or that said nothing changed
+    last_bad: str = ""  # the code of the last answer that was not: ``http_500``, ``refused:robots``, a finding's code
     unadmitted: bool = False  # no current admission record (admission.py): nothing was asked, the source is left as it was
     failed: list[tuple[str, str]] = field(default_factory=list)  # (what, cause) of each request behind ``errors``: see failure_text
 
@@ -389,6 +393,26 @@ def note_followups(state: dict, report: RunReport, now: float, *, integrity: boo
         state.pop(FOLLOWUPS, None)
 
 
+def note_no_answer(state: dict, report: RunReport, now: float, *, others_answer: bool = False) -> None:
+    """The source's streak of runs that asked and got nothing usable (errors, refusals, answers we could not read), kept in
+    ``state["no_answer"]`` as ``{"n", "since", "last"}`` (``last`` is a code) so ``health`` can say so. One good answer ends
+    it: ``fail_count`` also counts a run where one of many addresses failed, and that source still brings something in.
+    ``others_answer``: the adapter knows that this run says nothing against the source (``still_answers`` of ``event_sites``)."""
+    if report.good or others_answer:
+        state.pop(NO_ANSWER, None)
+    elif report.errors or report.refused:
+        rec = no_answer(state) or {"n": 0, "since": now}
+        state[NO_ANSWER] = {"n": rec["n"] + 1, "since": rec["since"], "last": report.last_bad}
+
+
+def no_answer(state) -> dict | None:
+    """The streak ``note_no_answer`` keeps (``n``, ``since``, ``last``), or None (also for a record that makes no sense)."""
+    rec = state.get(NO_ANSWER) if isinstance(state, dict) else None
+    if not isinstance(rec, dict) or type(rec.get("n")) is not int or type(rec.get("since")) not in (int, float) or rec["n"] < 1:
+        return None
+    return rec
+
+
 def note_other_run(state: dict, fail_count: int, other: bool) -> None:
     """How many of the runs in the source's current streak of failed runs (``fail_count``) had a failure that is not a
     401/403/404/410 (a network error, another status, a finding), kept in ``state["other_failed_runs"]`` while the streak
@@ -437,8 +461,20 @@ def followups(state) -> dict | None:
 # nothing, and systemd kills it (SIGABRT; PYTHONFAULTHANDLER prints each thread's stack) and Restart=on-failure starts it.
 WATCHDOG_LOST_TICKS = 20
 # Due and not worked, but not the daemon's fault, so a restart would not help: the machine is offline, or another
-# process holds the crawl (a manual `run`). ``uptime`` counts crawl_busy as lost; the watchdog does not.
-WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy"})
+# process holds the crawl (a manual `run`), or the disk is full. ``uptime`` counts the last two as lost; the watchdog
+# does not. After another storage error (``store_error``) it does: a new process opens the database anew.
+WATCHDOG_EXCUSED = frozenset({"offline", "crawl_busy", "disk_full"})
+
+
+STORE_WAIT_S = 300.0       # after a crawl that this computer could not store: 5 minutes, then twice as long each time,
+STORE_WAIT_MAX_S = 3600.0  # up to an hour. What a page answered is lost each time, so each try downloads it whole again
+
+
+def storage_code(e: Exception) -> str:
+    """``disk_full`` for a database or a file that can't grow (no space, a quota), else ``store_error``."""
+    full = (getattr(e, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_FULL if isinstance(e, sqlite3.Error)
+            else getattr(e, "errno", None) in (errno.ENOSPC, errno.EDQUOT))
+    return "disk_full" if full else "store_error"
 
 
 def feeds_watchdog(*, due: bool, worked: bool, why: str) -> bool:
@@ -507,8 +543,12 @@ class Scheduler:
         self.adapters: dict[str, Adapter] = {}
         self.readers = {n: reader_version(n) for n in all_adapters()}  # taken now: the code this process loaded
         self.after_tick = None  # optional callable run after each successful tick (digests, sinks)
+        self.machine = clockwatch.machine
+        self.ended: str | None = None  # "person": nobody misses this daemon when it is gone (the demo's)
+        self.watch_clock = True  # the demo's daemon turns it off: its data is invented
         self.before_suggest = None  # optional coroutine function awaited just before after_tick (new items' embeddings)
         self.crawl_busy = False  # the last tick found another process crawling (said once per wait in policy.jsonl)
+        self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._unusable: set[str] = set()  # sources already said to be impossible to set up
         self._config_stamp = self._stamp()
@@ -638,7 +678,7 @@ class Scheduler:
                 continue
             if row["name"] not in self.cfg.sources:
                 self.ingestor.set_enabled(row["name"], False, "removed from config")
-                if row["health"] in ("ok", "suspect"):  # a quarantine or a lapsed review stays on record
+                if row["health"] == "ok":  # a suspicion, a quarantine or a lapsed review stays on record
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
         return names
 
@@ -660,11 +700,14 @@ class Scheduler:
         out = []
         for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
-            if src is None or not self._usable(src) or self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
+            if src is None or not self._usable(src):
                 continue
             due_at = src.review_due_at()
             if due_at is not None and due_at <= now:
-                self.ingestor.set_health(row["name"], "review_overdue", "trust review overdue (H8)")
+                if due_at <= self.ingestor.age_now():  # else not asked, and not stopped either: the clock may be wrong
+                    self.ingestor.review_lapsed(row["name"])
+                continue
+            if self.adapter(src.adapter).spec.on_demand:   # asked by a command (gold build), never by a run
                 continue
             if admitted_only and self.admission_refusal(src) is not None:  # said once in policy.jsonl, then quiet
                 continue
@@ -774,7 +817,7 @@ class Scheduler:
             extra_hosts = {host_of(ev["url"]) for ev in state.get("events", []) if ev.get("url")}
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
-        state.pop("events", None)  # not persisted
+        events = state.pop("events", [])  # not persisted
         state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:
@@ -804,6 +847,11 @@ class Scheduler:
             report.note = "all fetching is stopped"
             return report
         note_followups(state, report, now, integrity=integrity)
+        still_answers = getattr(adapter, "still_answers", None)
+        others_answer = bool(still_answers) and still_answers(src, state, events, now, asked=bool(queue))
+        note_no_answer(state, report, now, others_answer=others_answer)
+        if still_answers and not queue and not others_answer and no_answer(state) is None and (rec := adapter.given_up(state, events, now)):
+            state[NO_ANSWER] = rec
         self._reschedule(src, spec, report)
         self._wait_for_addresses(name, addrs)
         note_other_run(state, int(self.ingestor.source(name)["fail_count"]), report.errors > report.own_refusals + report.followup_refusals)
@@ -879,7 +927,7 @@ class Scheduler:
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
-                    self._note(adapter, state, plan, ok=False, codes=(f.error,), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
                 shown = (plan.log_url or plan.url)[:200]
@@ -899,7 +947,7 @@ class Scheduler:
                                     (x.detail.lower(), plan.url, name, "event site moved to another host", now, now))
                         if not dry_run:
                             report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                        self._bad(adapter, state, plan, report, codes=codes, now=now)
                         continue
                     if not dry_run:
                         report.ingests.append(self.ingestor.integrity_event(src, f))
@@ -910,16 +958,17 @@ class Scheduler:
                     report.failed.append(("flagged", f"an answer that failed a check ({', '.join(codes)}) from {shown}"))
                     if not dry_run:
                         report.ingests.append(self.ingestor.ingest(src, spec, _flagged(f), f))
-                    self._note(adapter, state, plan, ok=False, codes=codes, now=now)
+                    self._bad(adapter, state, plan, report, codes=codes, now=now)
                     continue
                 if f.error or f.status is None:
                     report.errors += 1
                     report.failed.append(("event" if spec.dynamic_hosts else "later",
                                           f"no answer from {shown} ({f.error or 'no status'})"))
-                    self._note(adapter, state, plan, ok=False, codes=(f.error or "no_status",), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f.error or "no_status",), now=now)
                     continue
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
                     report.unchanged += 1
+                    report.good += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
                     continue
                 if f.status != 200:
@@ -933,7 +982,7 @@ class Scheduler:
                         else:  # a follow-up link: counts against the source, as before
                             report.followup_refusals += 1
                             report.followup_status = f.status
-                    self._note(adapter, state, plan, ok=False, codes=(f"http_{f.status}",), now=now)
+                    self._bad(adapter, state, plan, report, codes=(f"http_{f.status}",), now=now)
                     continue
                 if f.changed or dry_run:
                     report.changed += 1
@@ -961,8 +1010,9 @@ class Scheduler:
                     # The answer stays unread, so the next visit reads it. The error's own text can quote the page: not logged.
                     self.ingestor.policy_log.write({"event": "read_error", "source": name, "url": plan.log_url or plan.url,
                                                     "error": type(e).__name__, "where": raised_at(e)})
-                    self._note(adapter, state, plan, ok=False, codes=("read_error",), now=now)
+                    self._bad(adapter, state, plan, report, codes=("read_error",), now=now)
                     continue
+                report.good += 1
                 self._note(adapter, state, plan, ok=True, codes=codes_after, now=now)
                 if round_no < MAX_FOLLOWUP_ROUNDS:
                     for fp in parsed.followups:
@@ -1012,6 +1062,10 @@ class Scheduler:
         cur = self.ingestor.source(name)
         report.health = cur["health"] if cur else "ok"
         return report, collected
+
+    def _bad(self, adapter, state: dict, plan: FetchPlan, report: RunReport, *, codes: tuple, now: float) -> None:
+        report.last_bad = str(codes[0]) if codes else ""
+        self._note(adapter, state, plan, ok=False, codes=codes, now=now)
 
     @staticmethod
     def _note(adapter, state: dict, plan: FetchPlan, *, ok: bool, codes: tuple, now: float) -> None:
@@ -1126,10 +1180,24 @@ class Scheduler:
             self.ingestor.policy_log.write({"event": "explorer_inbox_error", "error": type(e).__name__, "detail": str(e)[:200]})
             return None
 
+    def look_at_clock(self, tick: float) -> None:
+        """The daemon's, before anything that goes by age (``clockwatch``). The sweep, lapsing reviews and expiring
+        suggestions go by the time it believes; right after a long gap the tick ends (``ClockWait``)."""
+        if not self.watch_clock:
+            return
+        state, said = clockwatch.look(self.conn, self.now(), tick, self.machine())
+        self.ingestor.known_time = state.known
+        if said:
+            self.ingestor.policy_log.write({"event": f"clock_{said}", **({"days": round(state.jump / 86400, 1)} if state.hold else {})})
+        if state.hold:
+            raise clockwatch.ClockWait
+
     def retention_sweep(self) -> dict | None:
         """Policy ``retention``, enforced once per ``sweep_every_s`` (an hour): see erase.sweep. None when not due."""
         from .erase import sweep_if_due
-        return sweep_if_due(self.conn, self.policy, self.now(), self.ingestor.policy_log, self.home)
+        gone = sweep_if_due(self.conn, self.policy, self.ingestor.age_now(), self.ingestor.policy_log, self.home, at=self.now())
+        clockwatch.went(self.conn, gone or {})
+        return gone
 
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""
@@ -1183,10 +1251,19 @@ class Scheduler:
                                why="" if moved else "crawl_stalled", online=online, slept_s=sleep.lap(), period_s=tick,
                                boot=heartbeat.boot_time(self.now()))
                 if moved:
+                    control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # a long crawl is a daemon that is there; a hung one is not
                     sdnotify.notify("WATCHDOG=1")
         finally:
             if not crawl.done():
                 crawl.cancel()
+
+    def _store_wait(self) -> str:
+        """The code of a storage error the daemon still waits out before it asks a site again, or "". A clock set back
+        ends the wait early rather than stretching it."""
+        if self._store_failed is None:
+            return ""
+        n, code, at = self._store_failed
+        return code if 0 <= self.now() - at < min(STORE_WAIT_MAX_S, STORE_WAIT_S * 2 ** min(n - 1, 10)) else ""
 
     async def _daemon(self, *, stop: asyncio.Event | None = None, tick_s: float | None = None) -> None:
         tick = float(tick_s or self.cfg.get("scheduler", "tick_s", default=30))
@@ -1199,8 +1276,9 @@ class Scheduler:
             due = online = worked = None  # what this tick's heartbeat records; None: not asked
             why = ""
             steps = heartbeat.StepClock()  # the beat names the tick's slowest step, so a long gap between beats has a cause
-            control.write_heartbeat(self.home, tick, now=self.now())  # the page tells "running" from "not running" by this
+            control.write_heartbeat(self.home, tick, now=self.now(), ended=self.ended)  # the page tells "running" from "not running" by this
             try:
+                self.look_at_clock(tick)
                 self.reload_sources()
                 self.reload_profiles()
                 self.sync_sources()
@@ -1212,26 +1290,34 @@ class Scheduler:
                 # While the global STOP file exists the tick fetches nothing and does not even ask whether the network is
                 # up (that check opens connections); the local work after it (decay, hand-off, sweep, sinks) goes on.
                 due = not stopped and bool(self.due(admitted_only=True))
-                why = "stop_file" if stopped else ""
+                why = "stop_file" if stopped else self._store_wait() if due else ""
                 steps.mark("due")
-                if not stopped and (not due or (online := await self.network_ready())):
+                if not why and (not due or (online := await self.network_ready())):
+                    self.look_at_clock(tick)  # asking for the network can take seconds
                     try:
                         await self._crawl_with_beats(tick, sleep, online,
                                                      None if beat_at is None else time.monotonic() - beat_at)
                         self.crawl_busy = False
                         worked = due
+                        if due:
+                            self._store_failed = None
                     except CrawlBusy as e:  # a manual `run` (or a second daemon) is crawling: this tick's sources wait
                         if not self.crawl_busy:  # one line per wait, not one per tick
                             self.ingestor.policy_log.write({"event": "daemon_tick_waits_for_crawl", "holder": e.holder()})
                         self.crawl_busy = True
                         why = "crawl_busy"
+                    except (sqlite3.Error, OSError) as e:  # not the source's fault, so it stays due: the daemon waits instead
+                        self._store_failed = ((self._store_failed[0] if self._store_failed else 0) + 1, storage_code(e), self.now())
+                        raise
                 elif online is False:
                     why = "offline"
                 steps.mark("crawl")
+                self.look_at_clock(tick)  # the crawl can take minutes
                 self.ingestor.decay()
                 steps.mark("decay")
                 self.read_explorer_inbox()
                 steps.mark("explorer_inbox")
+                self.look_at_clock(tick)
                 self.retention_sweep()
                 steps.mark("sweep")
                 if self.before_suggest:
@@ -1240,8 +1326,15 @@ class Scheduler:
                 if self.after_tick:
                     self.after_tick()
                     steps.mark("suggest")
+            except clockwatch.ClockWait:
+                why = why or "clock_jump"
+                steps.mark("clock")
             except Exception as e:  # noqa: BLE001 - a daemon must survive a bad tick
                 self.ingestor.policy_log.write({"event": "tick_error", "error": type(e).__name__, "detail": str(e)[:200]})
+                if isinstance(e, (sqlite3.Error, OSError)) and storage_code(e) == "disk_full":
+                    # Whichever write failed. With nothing free it is the first one (the sources' rows), so no site is asked.
+                    why = "disk_full"
+                    due = bool(due) or self._store_failed is not None  # the crawl that could not be stored is still due
                 why = why or "tick_error:" + type(e).__name__
                 steps.mark("error")
             heartbeat.beat(self.home, "daemon", now=self.now(), due=bool(due), worked=bool(worked), why=why,

@@ -66,8 +66,10 @@ REPO_FILES = "https://github.com/alexb-joat/ninshubur/blob/main"  # the example 
 class App:
     """Everything a command needs, built once. Fails closed on policy, config or schema errors."""
 
-    def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False):
+    def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False, starts_daemon: bool = False):
         load_dotenv()
+        if starts_daemon:  # first, so that a start one of the next lines refuses is not taken for a stop on purpose
+            control.daemon_starts(data_home())
         self.home = ensure_home(data_home())
         self.policy = Policy.load(self.home)
         self.cfg = load_config(self.home, policy=self.policy, quiet_overlay=quiet_overlay)
@@ -151,6 +153,14 @@ def cmd_stop(args, app) -> int:
 def cmd_health(args, app) -> int:
     """ok, degraded or stopped, each with its reasons and since when. Exit code 0, 1 or 2."""
     from . import health
+    if args.no_daemon:
+        known = control.read_heartbeat(data_home()) is not None
+        if known and not control.end_heartbeat(data_home(), anyone=True):
+            print("health: the data folder can't be written, so nothing was changed", file=sys.stderr)
+            return 1
+        print("health: a daemon that doesn't run is no longer reported, until one runs again" if known else
+              "health: no daemon ever ran in this data folder, so none is missed")
+        return 0
     now = time.time()
     h = health.read(data_home(), now)
     if args.json:
@@ -395,7 +405,7 @@ async def embed_new_items(app: App) -> None:
 def prepare_daemon(app: App) -> None:
     """What the daemon does after each tick (rebuild suggestions, write the sinks and weekly digests) and its profile watch."""
     def after_tick() -> None:
-        built = app.suggester.build_all()
+        built = app.suggester.build_all(age_now=app.scheduler.ingestor.age_now())
         if HUB.on:
             HUB.emit("suggestion", verdict="built", reason=f"{len(built)} suggestions rebuilt after the tick", count=len(built))
         for sink in app.sinks:
@@ -418,9 +428,10 @@ def cmd_run(args, app: App) -> int:
         prepare_daemon(app)
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
         try:
-            asyncio.run(app.scheduler.daemon())
+            with control.mark_stop_signals(app.home):
+                asyncio.run(app.scheduler.daemon())
         except KeyboardInterrupt:
-            pass
+            control.end_heartbeat(app.home)
         return 0
     try:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
@@ -901,6 +912,9 @@ def _test_source(app: App, src: SourceConfig, how: str = "sources test") -> tupl
     checks, test = _probe_source(app, src)
     if Policy.admitted(checks):
         admission.write(app.conn, src, checks, how=how, now=app.now())
+        row = app.ingestor.source(src.name)
+        if row is not None:  # a renewed review holds from now on, not from the next run
+            app.ingestor.ensure_source(src, get_adapter(src.adapter).spec)
     return checks, test
 
 
@@ -1141,12 +1155,16 @@ def cmd_sources_review(args, app: App) -> int:
         print(f"  {app.local(q['ts'])}  {q['severity']:<9} {q['action']:<18} {q['detector_codes']}  "
               f"url#{q['url_hash'] or '-'} excerpt#{q['excerpt_hash'] or '-'}")
     state = uj(row["state"])
-    flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) >= 3}
+    flagged = {uid: st for uid, st in (state.get("per_event") or {}).items() if st.get("flagged") or int(st.get("fails", 0)) > 0}
     if flagged:
+        from .adapters.event_sites import MAX_FAILS
         print(f"  per-event flags ({len(flagged)}):")
         for uid, st in list(flagged.items())[:30]:
-            ev = one(app.conn, "SELECT title FROM items WHERE uid=?", (uid,))
-            print(f"    {uid}  {(ev or {}).get('title', '?')[:50]:<50} fails {st.get('fails', 0)} {','.join(st.get('flagged', []))}")
+            ev = one(app.conn, "SELECT title, url FROM items WHERE uid=?", (uid,)) or {}
+            codes = ",".join(st.get("flagged") or [st.get("code") or ""])
+            ends = "no longer asked" if st.get("flagged") or int(st.get("fails", 0)) >= MAX_FAILS else "may be asked again"
+            print(f"    {uid}  {ev.get('title', '?')[:50]:<50} {host_of(ev.get('url') or '') or '-'}  fails {st.get('fails', 0)} "
+                  f"{codes}  {ends}")
     if args.clear_event:
         pe = state.setdefault("per_event", {})
         if args.clear_event in pe:
@@ -1609,9 +1627,11 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
     rs.set_defaults(fn=cmd_resume, bare=True)
     he = sub.add_parser("health", help="ok, degraded or stopped, with the reasons and since when (exit code 0, 1, 2)",
-                        description="Five stand-still rules: a STOP file; no explorer page for 3 awake hours with URLs "
-                                    "waiting; a source overdue by two intervals; hand-off files unread; a lock past its "
-                                    "lease. Reads only; works when the config is broken.")
+                        description="Is anything standing still: a STOP file, a full disk, a daemon that has stopped, a source "
+                                    "that brings nothing, an idle explorer and more (docs/USAGE.md, section 8e). Reads only, "
+                                    "except with --no-daemon; works when the config is broken.")
+    he.add_argument("--no-daemon", action="store_true",
+                    help="stop reporting a daemon that doesn't run (you stopped it for good); one that runs again is watched again")
     he.add_argument("--json", action="store_true", help="the same answer as /healthz's state, since and why")
     he.set_defaults(fn=cmd_health, bare=True)
     up = sub.add_parser("uptime", help="share of awake-and-online due cycles that worked, n, and the excused hours",
@@ -1906,7 +1926,8 @@ def _main(argv: list[str] | None) -> int:
     if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken
         return int(args.fn(args, None) or 0)
     try:
-        app = App(verbose=args.verbose, quiet_overlay=getattr(args, "quiet_overlay", False))
+        app = App(verbose=args.verbose, quiet_overlay=getattr(args, "quiet_overlay", False),
+                  starts_daemon=getattr(args, "daemon", False) is True)
         if getattr(args, "main_db", True) and getattr(args, "what", None) != "run-report":  # opened up front, so a schema error refuses before any work
             _ = app.conn
     except (PolicyError, ConfigError, ProfileError, SchemaError) as e:

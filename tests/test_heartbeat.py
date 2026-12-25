@@ -44,9 +44,11 @@ def test_each_utc_day_has_its_own_file_and_a_window_reads_across_them(tmp_path):
 def test_files_older_than_the_keep_window_are_removed_when_a_new_day_starts(tmp_path):
     heartbeat.beat(tmp_path, "daemon", now=T0, due=False, worked=False, period_s=30)
     later = T0 + (heartbeat.KEEP_DAYS + 2) * 86400
-    heartbeat.beat(tmp_path, "daemon", now=later, due=False, worked=False, period_s=30)
+    days = [later + n * 86400 for n in range(3)]  # not on the first: one reading may be a wrong clock (tests/test_clock_jump.py)
+    for at in days:
+        heartbeat.beat(tmp_path, "daemon", now=at, due=False, worked=False, period_s=30)
     names = sorted(p.name for p in (tmp_path / "logs" / "beats").glob("*.jsonl"))
-    assert names == [heartbeat.day_file(tmp_path, later).name]
+    assert names == [heartbeat.day_file(tmp_path, at).name for at in days]
 
 
 @pytest.mark.skipif(os.name != "posix", reason="file modes are a POSIX notion")

@@ -925,8 +925,9 @@ def unread_by_main(home: Path, order_id: str) -> bool:
     return False
 
 
-def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
+def finish_met(home: Path, now: float, *, age_now: float | None = None) -> list[tuple[Order, str, Outcome]]:
     """Set ``done`` on every running order whose stop rule is met (``stop_met``), one write and one audit line each (note: the rule).
+    ``age_now``: the time its days are judged by, when that is not ``now`` (``clockwatch``).
     Returns each order, the rule and the write's outcome; an outcome with code 1 means the file could not be written (the explorer's
     service may write only its own folder), and the order stays running in its file: ``cycle`` readers skip it all the same
     (``running_unmet``), and the next command a person runs writes it. An order with a record main has not read yet stays running until
@@ -937,7 +938,7 @@ def finish_met(home: Path, now: float) -> list[tuple[Order, str, Outcome]]:
             o, seen = load_with_sha(home, listed.id)  # the bytes the rule is judged on are the bytes the write may replace
         except OrderError:
             continue
-        why = stop_met(o, home, now) if o.state == "running" else None
+        why = stop_met(o, home, now if age_now is None else age_now) if o.state == "running" else None
         if why and not unread_by_main(home, o.id):
             try:
                 res = apply(with_state(o, "done"), home=home, expect=seen, now=now, note=f"stop rule met, {why}")

@@ -12,14 +12,16 @@ F6 recovery: clean documents become the source's last-good snapshot.
 from __future__ import annotations
 
 import hashlib
+import re
 import sqlite3
 import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
-from . import detectors, eventlist
+from . import admission, detectors, eventlist
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
@@ -27,9 +29,12 @@ from .db import j, one, rows, uj
 from .erase import Forgotten
 from .items import Item
 from .live import HUB
-from .logs import JsonlLog
+from .logs import JsonlLog, read_jsonl
 from .policy import Policy
 
+REVIEW_LAPSED = "trust review overdue (H8)"  # how the reason of ``review_overdue`` begins; the health it had follows
+_LAPSED = re.compile(re.escape(REVIEW_LAPSED) + r"; reviewed_at (\S+); it was (ok|suspect)(?:: (.*))?", re.S)
+RESUMED = "resumed_at"  # the key in a source's ``state`` that says when it was last started again
 INTEGRITY_CODES = frozenset({"cert_error", "off_host_redirect", "content_type_mismatch", "body_too_large",
                              "decompression_bomb", "invalid_utf8"})
 
@@ -56,6 +61,11 @@ def _h(s: str | None) -> str | None:
     return hashlib.sha256(s.encode("utf-8")).hexdigest()[:32] if s else None
 
 
+def _day(ts: float | None) -> str:
+    """A review date as it is compared and kept: ``2026-10-12``, or ``-`` for none, which sorts before any date."""
+    return "-" if ts is None else time.strftime("%Y-%m-%d", time.gmtime(ts))
+
+
 class Ingestor:
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, home: Path,
                  now: Callable[[], float] = time.time):
@@ -64,6 +74,7 @@ class Ingestor:
         self.cfg = cfg
         self.now = now
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
+        self.known_time: float | None = None  # the daemon's: the time ages are judged by (``clockwatch``)
         self.forgotten = Forgotten(conn)  # names `ninshubur forget` erased: never stored again
         self.rep = {k: float(v) for k, v in policy.get("reputation", default={}).items()}
 
@@ -97,7 +108,13 @@ class Ingestor:
                  t.get("licence"), src.legal_basis, t.get("rate_limit"), src.expected_content_type, src.schema_id,
                  t.get("reviewed_by"), src.reviewed_at_ts(), int(t.get("review_every_days", 0)), base, mx, now, src.name))
             self.set_enabled(src.name, src.enabled, "re-enabled from config" if src.enabled else "disabled in config")
+            if row["health"] == "review_overdue":
+                self._review_renewed(row, src)
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (src.name,))  # type: ignore[return-value]
+
+    def age_now(self) -> float:
+        """The time by which something may be deleted or stopped for its age: in the daemon the last one believed, else now."""
+        return self.now() if self.known_time is None else min(self.known_time, self.now())
 
     def source(self, name: str) -> dict | None:
         return one(self.conn, "SELECT * FROM sources WHERE name=?", (name,))
@@ -110,6 +127,63 @@ class Ingestor:
             self.policy_log.write({"event": "health", "source": name, "from": row["health"], "to": health, "reason": reason})
         self.conn.execute("UPDATE sources SET health=?, health_reason=?, updated_at=? WHERE name=?",
                           (health, reason, self.now(), name))
+        if health in ("ok", "suspect") and row["health"] not in ("ok", "suspect"):
+            self._note_resumed(name)
+
+    def _note_resumed(self, name: str) -> None:
+        """When a source that was stopped or paused may fetch again. Its due time can lie far back and is left alone;
+        ``health`` counts its lateness from here, and its streak of runs without a good answer anew."""
+        from .schedule import NO_ANSWER  # schedule imports this module
+        state = uj(self.source(name)["state"])
+        state.pop(NO_ANSWER, None)
+        state[RESUMED] = self.now()
+        self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), name))
+
+    def review_lapsed(self, name: str) -> None:
+        """Stop a source whose trust review is overdue. The reason keeps the date that lapsed and the health the source had,
+        for ``_review_renewed``."""
+        row = self.source(name)
+        if row is not None and row["health"] != "review_overdue":
+            self._stop_for_review(name, _day(row["reviewed_at"]), row["health"], row["health_reason"])
+
+    def _stop_for_review(self, name: str, lapsed: str, health: str, why: str | None) -> None:
+        from . import clockwatch
+        clockwatch.went(self.conn, {"sources": 1})
+        was = f"it was suspect: {why or '-'}" if health == "suspect" else "it was ok"
+        self.set_health(name, "review_overdue", f"{REVIEW_LAPSED}; reviewed_at {lapsed}; {was}")
+
+    def _review_renewed(self, row: dict, src: SourceConfig) -> None:
+        """End ``review_overdue``, and nothing else, once the config holds a later ``reviewed_at`` than the one that lapsed
+        and the source is tested with it. A clock set back changes no date, so it starts nothing. The source gets back the
+        health it had, so one that was suspect still has its items held, and its reputation is left alone."""
+        name = row["name"]
+        m = _LAPSED.fullmatch(row["health_reason"] or "")
+        lapsed, health, why = m.groups() if m else self._lapse_of_an_older_version(row)
+        day, due_at = _day(src.reviewed_at_ts()), src.review_due_at()
+        renewed = day > lapsed and due_at is not None
+        if renewed and due_at > self.now():
+            if admission.current(self.conn, src) is not None:
+                self.set_health(name, health, why or "review renewed")
+                return
+        elif renewed and due_at <= self.age_now():  # the later date has lapsed too
+            lapsed = day
+        if not m or lapsed != m[1]:
+            self._stop_for_review(name, lapsed, health, why)
+
+    def _lapse_of_an_older_version(self, row: dict) -> tuple[str, str, str | None]:
+        """(the date that lapsed, the health before, its reason) for a source stopped by a version whose reason kept neither.
+        ``logs/policy.jsonl`` says when it was stopped and what it was; with nothing there it counts as suspect."""
+        stops = [e for e in read_jsonl(self.policy_log.path) if isinstance(e, dict) and e.get("event") == "health"
+                 and e.get("source") == row["name"] and e.get("to") == "review_overdue"]
+        was = stops[-1].get("from") if stops else None
+        lapsed = _day(row["reviewed_at"])
+        try:
+            at = datetime.strptime(stops[-1]["ts"], "%Y-%m-%dT%H:%M:%S%z").timestamp() if stops else None
+        except (KeyError, TypeError, ValueError):
+            at = None
+        if at is not None and row["reviewed_at"] is not None and row["reviewed_at"] + (row["review_every_days"] or 0) * 86400 > at:
+            lapsed = "-"  # this date was not overdue at the stop, so it was renewed since: any date is later than "-"
+        return lapsed, "ok" if was == "ok" else "suspect", None if was == "ok" else "review renewed; it may have been suspect before"
 
     def set_enabled(self, name: str, enabled: bool, reason: str) -> None:
         """Pause or resume a source. Its health is left alone, so a quarantine outlasts a pause: only
@@ -120,6 +194,8 @@ class Ingestor:
         if bool(row["enabled"]) != enabled:
             self.policy_log.write({"event": "enabled" if enabled else "paused", "source": name, "reason": reason})
         self.conn.execute("UPDATE sources SET enabled=?, updated_at=? WHERE name=?", (int(enabled), self.now(), name))
+        if enabled and not row["enabled"]:
+            self._note_resumed(name)
         if enabled and row["health"] == "disabled":  # removed from config earlier, or paused by a version that used health
             self.set_health(name, "ok", reason)
 
@@ -506,10 +582,7 @@ class Ingestor:
                     "dates": [{"kind": d.kind, "at": d.at, "end": d.end} for d in i.dates], "attrs": i.attrs} for i in items]
         now = self.now()
         self.conn.execute("INSERT INTO snapshots(source, taken_at, items_json, good) VALUES (?,?,?,1)", (source, now, j(payload)))
-        keep_days = int(self.policy.get("retention", "snapshots_days", default=30))
-        self.conn.execute("DELETE FROM snapshots WHERE source=? AND taken_at<? "
-                          "AND id NOT IN (SELECT id FROM snapshots WHERE source=? ORDER BY taken_at DESC LIMIT 1)",
-                          (source, now - keep_days * 86400, source))
+        # the old ones go in the hourly sweep (``erase.sweep``), which waits when the clock jumped
 
     def last_good_snapshot(self, source: str) -> dict | None:
         return one(self.conn, "SELECT * FROM snapshots WHERE source=? AND good=1 ORDER BY taken_at DESC LIMIT 1", (source,))
@@ -525,21 +598,23 @@ class Ingestor:
         self.conn.execute("DELETE FROM taint_events WHERE source=?", (name,))
         self.set_health(name, "ok", "cleared by review")
         self.conn.execute("UPDATE items SET held=0 WHERE source=? AND tainted=0", (name,))
-        self._forget_addresses(row)
+        self._forget_addresses(self.source(name))
         self.policy_log.write({"event": "review_clear", "source": name, "reputation": new})
         return self.source(name)
 
     def _forget_addresses(self, row: dict) -> None:
-        """A review clears the per-address streaks, the streak of refused follow-up links and the floor's mark too (schedule): every address is
-        asked again, and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
-        from .schedule import ADDRESSES, FLOOR, FOLLOWUPS, gone_addresses  # schedule imports this module
+        """A review clears the per-address streaks, the streak of refused follow-up links, the streak of runs
+        without a good answer and the floor's mark too (schedule): every address is asked again,
+        and one ``address_gone`` line (change ``cleared``) is written for each that had been gone."""
+        from .schedule import ADDRESSES, FLOOR, FOLLOWUPS, NO_ANSWER, gone_addresses  # schedule imports this module
         state = uj(row["state"])
-        if ADDRESSES not in state and FOLLOWUPS not in state and FLOOR not in state:
+        if not {ADDRESSES, FOLLOWUPS, FLOOR, NO_ANSWER} & state.keys():
             return
         _, gone = gone_addresses(state)
         state.pop(ADDRESSES, None)
         state.pop(FOLLOWUPS, None)
         state.pop(FLOOR, None)
+        state.pop(NO_ANSWER, None)
         self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(state), row["name"]))
         for g in gone:
             self.policy_log.write({"event": "address_gone", "change": "cleared", "source": row["name"], "address": g["address"],
@@ -548,7 +623,7 @@ class Ingestor:
     def decay(self) -> int:
         """Weekly: reputation moves 10 % toward the tier default. Returns sources touched."""
         n = 0
-        now = self.now()
+        now = self.age_now()
         last = one(self.conn, "SELECT value FROM meta WHERE key='last_decay_at'")
         if last and now - float(last["value"]) < 7 * 86400:
             return 0
