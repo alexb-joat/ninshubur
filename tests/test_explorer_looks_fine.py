@@ -61,6 +61,9 @@ FINE = {
     "captcha on a form": html("Ask us", NAV + "<h1>Ask</h1><form><textarea></textarea><p>Complete the captcha to send.</p></form>"),
     "an event beside the words": html("Sign in", "<h1>Sign in</h1>", {"@type": "Event", "name": "Count", "startDate": "2028-05-01"}),
     "call for talks": html("Talks", NAV + "<p>Talks are open until May. You must be logged in to submit one.</p>"),
+    "a short page with a script": html("Reserved", "<p>This name is set aside for use in documentation examples without needing "
+                                       "permission. It is not a service; do not rely on it for testing or monitoring.</p>"
+                                       "<script src='/s.js'></script>"),
     "links only": html("Archive", "<h1>Archive</h1>" + NAV),
 }
 

@@ -19,7 +19,7 @@ EARLIEST = 31_536_000      # 1971-01-01: an older date is a placeholder (1970-01
 
 
 SHORT = 1500   # a failure sentence counts only on a page with less visible text than this
-EMPTY = 200    # less than this, no record, few links and a script that was not run: nothing was there to read
+EMPTY = 100    # less than this, no record, few links and a script that was not run: nothing was there to read
 FEW_LINKS = 5
 _PARTS = re.compile(r"\s+[|\-–—·]\s+")
 SAID = {  # what the person is told, by code
