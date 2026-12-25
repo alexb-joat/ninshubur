@@ -11,6 +11,7 @@ import pytest
 
 from ninshubur import erase, orders
 from ninshubur.__main__ import main
+from ninshubur.companies import Resolver
 from ninshubur.db import connect
 from ninshubur.explorer.cycle import OrderRead
 from ninshubur.explorer.handoff import Inbox, Writer
@@ -18,6 +19,8 @@ from ninshubur.explorer.reach.orders import Running
 from ninshubur.ingest import Ingestor
 from ninshubur.logs import JsonlLog
 from ninshubur.orderchanges import changes, lines
+from tests.conftest import NOW
+from tests.test_erase import env  # noqa: F401 (a fixture: invented postings, signals and a suggestion)
 from tests.test_explorer_ladder import HTML, Env, InProcess, site
 
 URL = "https://shelf.example/fees"
@@ -193,3 +196,16 @@ def test_the_command_prints_the_report_and_json(rig, capsys):
     got = json.loads(capsys.readouterr().out)
     [c] = got["changes"]
     assert (c["field"], c["was"], c["now"], c["link"]) == ("price", "40 EUR", "45 EUR", URL)
+
+
+def test_forget_company_as_typed_removes_the_old_values_of_what_it_removes(env, home):
+    """SAFETY: the real ``find`` and ``forget``, on postings that have history."""
+    ids = [r["id"] for r in env.conn.execute("SELECT id FROM items WHERE kind='hiring'")]
+    with env.conn:
+        env.conn.executemany("INSERT INTO item_changes(item_id, at, field, old, new) VALUES (?, 1, 'title', 'Acme old words', 'new')",
+                             [(i,) for i in ids])
+    t = erase.find(env.conn, "company", "Acme", Resolver.load(env.cfg, env.profiles, home))
+    assert t.item_ids
+    erase.forget(env.conn, t, NOW)
+    left = {r["item_id"] for r in env.conn.execute("SELECT item_id FROM item_changes WHERE old='Acme old words'")}
+    assert not left & set(t.item_ids) and len(left) == len(ids) - len(t.item_ids)
