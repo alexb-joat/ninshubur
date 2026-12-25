@@ -175,6 +175,24 @@ def test_another_page_that_words_it_otherwise_is_not_told_as_a_change(rig):
     assert "was " not in out and "not compared" in out and "https://shelf.example/other" in out
 
 
+def test_a_long_value_is_shown_around_the_place_that_differs(home, policy):
+    long = "You can apply online. " * 5 + "It costs {} to renew. " + "Keep the receipt. " * 3
+    r = Rig(home, policy, {"/fees": copy({**FIRST, "size": long.format("40 EUR")})})
+    r.read()
+    r.pages["/fees"] = copy({**FIRST, "size": long.format("45 EUR")})
+    r.read()
+    [line] = [x for x in r.report().splitlines() if "price:" in x]
+    assert "40 EUR" in line and "45 EUR" in line and len(line) < 320 and "…" in line
+    r.conn.close()
+
+
+def test_an_order_without_a_record_says_so_and_not_no_change(home, policy):
+    r = Rig(home, policy, {"/fees": copy()})
+    r.read()
+    assert r.report() == "order fees: no records yet"
+    r.conn.close()
+
+
 def test_a_row_the_orders_words_leave_out_is_counted_and_not_told(rig):
     rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
     rig.read()

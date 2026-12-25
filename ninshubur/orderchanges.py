@@ -24,6 +24,7 @@ from .orders import Order, record_lines
 from .results import _moment
 
 HIDDEN = "(left out: a detector flags this text)"
+CUT = 100  # characters of a value that a terminal line shows
 ONE_RUN_S = 600.0  # values stored this close together come from one run, so their order says nothing about time
 # frontier outcomes of a read that went through (``not_modified`` is what a re-read of an unchanged page would say)
 READ_FINE = ("ok", "not_modified")
@@ -132,7 +133,7 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
 
     items = [(it, a) for it, a in clean if not orderwords.found(order.leave_out, shown(a.get("fields") or {}))]
     out: dict = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": len(found) - len(clean),
-                 "left_out_by_words": len(clean) - len(items)}
+                 "left_out_by_words": len(clean) - len(items), "records": len(items)}
     pages = _pages(home, (a.get("page") for _, a in items))
     waiting = {item_uid("explorer", r["id"]): r["found_at"] for r in record_lines(home, order.id)
                if isinstance(r.get("id"), str) and isinstance(r.get("found_at"), (int, float))}
@@ -180,15 +181,25 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
     return out
 
 
+def _cut(value: str, other: str) -> str:
+    """A long value as the part around the first character it differs from ``other`` in; ``--json`` has it whole."""
+    if len(value) <= CUT:
+        return value
+    same = next((i for i, (a, b) in enumerate(zip(value, other, strict=False)) if a != b), min(len(value), len(other)))
+    start = max(0, min(same - CUT // 3, len(value) - CUT))
+    return ("…" if start else "") + value[start:start + CUT] + ("…" if start + CUT < len(value) else "")
+
+
 def lines(report: dict) -> list[str]:
     """The report for a terminal."""
     out: list[str] = []
     for c in report["changes"]:
+        was, now = _cut(c["was"] or "", c["now"] or ""), _cut(c["now"] or "", c["was"] or "")
         if c["now"] is None:
-            told = f"not found any more (was {c['was']}"
+            told = f"not found any more (was {was}"
             told += f"; first seen {c['first_seen']}, gone on {c['changed_on']})"
         else:
-            told = f"was {c['was'] or 'not given'}, now {c['now']} (first seen {c['first_seen']}, changed on {c['changed_on']})"
+            told = f"was {was or 'not given'}, now {now} (first seen {c['first_seen']}, changed on {c['changed_on']})"
         out += [f"{c['title']}  {c['link']}", f"  {c['field']}: {told}"]
     for u in report["unsure"]:
         out += [f"{u['title']}  {' '.join(u['links'])}", f"  {u['field']}: not compared, {u['why']}"]
@@ -198,7 +209,7 @@ def lines(report: dict) -> list[str]:
     for u in report["unread"]:
         out.append(f"could not read {u['link']} on {u['tried_on']}: {u['why']} (nothing is known to have changed)")
     if not out:
-        out = [f"order {report['order']}: no change"]
+        out = [f"order {report['order']}: {'no change' if report['records'] else 'no records yet'}"]
     if report.get("left_out_by_words"):
         out.append(f"{report['left_out_by_words']} left out by the order's words")
     if report["left_out"]:
@@ -218,7 +229,7 @@ def cmd_order_changes(args, app) -> int:
         print(f"order changes: {e}", file=sys.stderr)
         return 2
     since = None if args.since is None else app.now() - args.since * 86400
-    empty = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": 0, "left_out_by_words": 0}
+    empty = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": 0, "left_out_by_words": 0, "records": 0}
     try:
         conn = connect_readonly(app.home)
     except (FileNotFoundError, sqlite3.Error):
