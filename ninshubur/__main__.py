@@ -423,6 +423,17 @@ def prepare_daemon(app: App) -> None:
     app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
 
 
+def _listing(app: App, name: str) -> list[str]:
+    from .adapters.base import get_adapter, listing
+
+    src = app.cfg.sources[name]
+    adapter = get_adapter(src.adapter)
+    if not hasattr(adapter, "listing"):
+        return []
+    found = rows(app.conn, "SELECT kind, title, url, text, published_at, attrs FROM items WHERE source=? AND tainted=0 AND held=0", (name,))
+    return listing(adapter, src, [{**r, "attrs": uj(r["attrs"])} for r in found])
+
+
 def cmd_run(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
@@ -458,6 +469,9 @@ def cmd_run(args, app: App) -> int:
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
               + "".join(f" | {text}" for text in (r.note, failure_text(r)) if text))
+    for r in reports:
+        for line in _listing(app, r.source):
+            print(line)
     swept = app.scheduler.retention_sweep() or {}
     if swept.pop("gold_busy", None):      # row G64: not stamped, so the next sweep makes it again
         from .gold import pages

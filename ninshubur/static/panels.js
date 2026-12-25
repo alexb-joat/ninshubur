@@ -173,6 +173,17 @@
       h('td', { 'data-label': 'found' }, r.found_at || '—')));
     return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
   }
+  /* The rows an order's words keep out of its table: how many, by which word, and the rows themselves behind a button, the words first. */
+  function leftOutRows(table, types) {
+    const l = table.left_out_by_words;
+    if (!l) return null;
+    const by = 'left out by', rows = l.rows.map((r) => ({ ...r, fields: { [by]: r.by.map((x) => x.field + ': ' + x.word).join(', '), ...r.fields } }));
+    const box = h('div', { hidden: true }, rows.length ? orderTable({ columns: [by, ...table.columns], rows }, types) : null,
+      l.total > rows.length ? h('p', { class: 'dim small' }, 'The first ' + rows.length + ' of ' + l.total + ' are shown.') : null);
+    const btn = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false' }, 'Show them');
+    btn.addEventListener('click', () => { box.hidden = !box.hidden; btn.textContent = box.hidden ? 'Show them' : 'Hide them'; btn.setAttribute('aria-expanded', String(!box.hidden)); });
+    return h('div', null, h('p', { class: 'dim small' }, l.line + '. ', rows.length ? btn : null), box);
+  }
   /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
      shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
   async function showOrderFile(id, format) {
@@ -237,7 +248,7 @@
     return wrap;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, showOrderFile, menu };
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, showOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

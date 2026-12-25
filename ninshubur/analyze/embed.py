@@ -33,6 +33,7 @@ from collections.abc import Awaitable, Callable, Sequence
 
 from ..config import Config
 from ..db import rows, uj
+from ..items import NO_MODEL_KINDS
 from ..llm import LLMError
 from ..profiles import Profile
 
@@ -43,6 +44,7 @@ PROBE_TEXT = "a short test text"
 REFUSED_KEY = "embed_refused:"  # meta: when the server last refused the text with this hash
 REFUSED_WAIT_S = 86400          # a capped fill leaves such a text alone this long
 REFUSED: list[float] = []       # stands for "the server refused this text" among a batch's vectors
+_FOR_MODELS = f"kind NOT IN ({','.join('?' * len(NO_MODEL_KINDS))})"  # items shown in their source's words only are not embedded
 ANCHOR_KEY = "embed_anchor:"
 SCALE_KEY = "embed_scale:"
 MIN_SCALE_ITEMS = 50  # fewer stored vectors than this fit no scale
@@ -240,7 +242,7 @@ def fit_scales(conn: sqlite3.Connection, model: str, profiles: dict[str, Profile
             due.append(p)
     if not due:
         return 0
-    items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0")]
+    items = [dict(r) for r in rows(conn, f"SELECT id, title, text, attrs FROM items WHERE tainted=0 AND {_FOR_MODELS}", NO_MODEL_KINDS)]  # noqa: S608 - code constant
     vecs = list(cached(conn, model, items, prefix=document).values())
     unit = [_unit(v) for v in vecs]
     fitted = 0
@@ -341,7 +343,7 @@ async def fill(conn: sqlite3.Connection, embedder: Embedder, model: str, profile
     there are some); a later fill asks again.
     ``dry_run`` counts only and fits nothing (no ``scales``)."""
     query, document = prefixes
-    items = [dict(r) for r in rows(conn, "SELECT id, title, text, attrs FROM items WHERE tainted=0 ORDER BY id DESC")]
+    items = [dict(r) for r in rows(conn, f"SELECT id, title, text, attrs FROM items WHERE tainted=0 AND {_FOR_MODELS} ORDER BY id DESC", NO_MODEL_KINDS)]  # noqa: S608 - code constant
     have = cached(conn, model, items, prefix=document)
     todo = [it for it in items if int(it["id"]) not in have]
     # Texts the server refused go last, and under a limit not at all for a day: else the newest ones fill every fill.

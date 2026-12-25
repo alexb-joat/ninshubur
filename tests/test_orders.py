@@ -130,7 +130,7 @@ def test_a_map_may_only_name_declared_fields():
     assert refusal(lambda d: d["how"]["structured"]["map"].update(salary="offers.price")) == (
         "how.structured.map: 'salary' is not a declared field (fields: name, provider, starts, price, language, url)")
     assert refusal(lambda d: d.update(required=["name"])) == (
-        "the order: unknown key 'required' (allowed: id, title, question, state, fields, where, how, much)")
+        "the order: unknown key 'required' (allowed: id, title, question, state, fields, leave_out, where, how, much)")
     assert refusal(lambda d: d["fields"]["name"].update(required="yes")) == "field name: required must be true or false, got 'yes'"
 
 
@@ -204,13 +204,13 @@ def test_all_five_states_pass_and_no_state_means_draft():
 # --- the rest of the shape ----------------------------------------------------------------------------------------
 def test_an_unknown_key_is_refused_wherever_it_is():
     assert refusal(lambda d: d.update(colour="red")) == (
-        "the order: unknown key 'colour' (allowed: id, title, question, state, fields, where, how, much)")
+        "the order: unknown key 'colour' (allowed: id, title, question, state, fields, leave_out, where, how, much)")
     assert refusal(lambda d: d["much"].update(burst=5)) == (
         "much: unknown key 'burst' (allowed: pages_per_day, budget_share, stop, look_again)")
     assert refusal(lambda d: d["where"].update(proxy="x")) == "where: unknown key 'proxy' (allowed: sites, search, sources)"
     assert refusal(lambda d: d["how"].update(code="x")) == "how: unknown key 'code' (allowed: structured, recipes, person_fields)"
     assert refusal(lambda d: d["fields"]["name"].update(path="x")) == (
-        "field name: unknown key 'path' (allowed: type, required, values, max, max_items)")
+        "field name: unknown key 'path' (allowed: type, required, values, max, max_items, means_yes, means_no)")
 
 
 def test_string_and_list_sizes_are_capped_by_what_the_order_may_ask():

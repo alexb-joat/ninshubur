@@ -131,6 +131,13 @@ class Adapter(Protocol):
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult: ...
 
 
+def listing(adapter: Adapter, src: SourceConfig, rows: list[dict]) -> list[str]:
+    """The lines `ninshubur run` prints of a source's stored items, for an adapter whose records are read as they are rather than
+    turned into suggestions (a ``listing`` hook). ``rows``: its items that are neither tainted nor held, ``attrs`` as a dict."""
+    hook = getattr(adapter, "listing", None)
+    return hook(src, rows) if hook else []
+
+
 def board_names(params: dict) -> list[str]:
     """``boards`` (a list, or one name) or ``board``, as text; a bare name is one board, not a list of its letters."""
     raw = params.get("boards") or params.get("board") or []

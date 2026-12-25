@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """The strict typed read of an order's mapped values (explorer/reach/orders.py::typed_fields): a page gives text, so an int, float or
 bool field is filled only from a string that reads cleanly; anything else is left out, never guessed. The hand-off reader (G57) still
-coerces nothing."""
+coerces nothing. A number with a unit or a remark has its own tests (test_order_value_numbers.py)."""
 from __future__ import annotations
 
 import json
@@ -48,26 +48,27 @@ def test_a_float_field_drops_what_is_not_a_plain_decimal(text):
 
 
 @pytest.mark.parametrize("text, value", [("12", 12), ("0", 0), ("-7", -7), ("9007199254740992", 2 ** 53),
-                                         ("91,450", 91450), ("1,200", 1200), ("1,234,567", 1234567), ("-1,200", -1200), ("9,007,199,254,740,992", 2 ** 53)])
+                                         ("91,450", 91450), ("1,200", 1200), ("1,234,567", 1234567), ("-1,200", -1200), ("1,", 1), ("1,234,", 1234),
+                                         ("9,007,199,254,740,992", 2 ** 53)])
 def test_an_int_field_reads_whole_digits(text, value):
     got = one(seats=text)["seats"]
     assert got == value and type(got) is int
 
 
-@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "+12", "012", " 12", "12 seats", "1e3", "twelve", "9007199254740993",
+@pytest.mark.parametrize("text", ["", "12.0", "12.5", "49.90", "+12", "012", " 12", "1e3", "twelve", "9007199254740993",
                                   "-9007199254740993", "9,007,199,254,740,993", "91,45", "9,1450", "1,23,456", "1234,567", "0,123", "012,345", "000,123",
-                                  ",123", "1,", "1,234,", "1,,234", "1, 234", "1,234.0", "1,234,56", "1.234", "1 234", "1'234", "91,450 miles", "1,٢٣٤",
+                                  ",123", "1,,234", "1, 234", "1,234.0", "1,234,56", "1.234", "1 234", "1'234", "91,450 miles", "1,٢٣٤",
                                   "1,234\n"])
 def test_an_int_field_drops_what_is_not_whole_digits(text):
     assert "seats" not in one(seats=text, name="x")
 
 
-def test_a_bool_field_reads_true_or_false_in_any_case_and_no_other_word():
+def test_a_bool_field_reads_true_or_false_in_any_case():   # and a leading yes or no: test_order_value_answers.py
     for text in ("true", "True", "TRUE", "tRuE"):
         assert one(free=text)["free"] is True
     for text in ("false", "False", "FALSE"):
         assert one(free=text)["free"] is False
-    for text in ("t", "f", "True.", "https://schema.org/True", "yes", "no", "1", "0", "", " true", "true ", "on"):
+    for text in ("t", "f", "True.", "https://schema.org/True", "1", "0", "", " true", "true ", "on"):
         assert "free" not in one(free=text, name="x")
 
 
@@ -191,7 +192,7 @@ def test_a_record_whose_every_value_does_not_read_is_not_written_empty(home):
     o = orders.parse(yaml.safe_dump(d, sort_keys=False))
     writer = Writer(home, Log(), now=lambda: NOW)
     reach_orders.Running({o.id: o}, {}, {o.id: 5}).on_records(writer)(
-        [{"order": "loose", "fields": {"price": "1,20", "free": "yes"}, "site": "shelf.example", "page": "https://shelf.example/e",
+        [{"order": "loose", "fields": {"price": "1,20", "free": "perhaps"}, "site": "shelf.example", "page": "https://shelf.example/e",
           "stage": "trial", "taint": []}])
     assert (writer.written, writer.refused, writer.reasons) == (0, 1, {"no_field_read": 1})
     assert not (home / "explorer" / "out").exists() or not any((home / "explorer" / "out").glob("*.jsonl"))
@@ -245,8 +246,9 @@ def test_an_enum_value_is_one_the_order_lists_and_a_schema_org_address_is_read_b
     o = order_with(state={"type": "enum", "values": ["UsedCondition", "fixed"]})
     for text in ("UsedCondition", "https://schema.org/UsedCondition", "http://schema.org/UsedCondition"):
         assert typed_fields(o, {"name": "x", "state": text}) == {"name": "x", "state": "UsedCondition"}
-    for text in ("https://schema.org/NewCondition", "https://other.example/UsedCondition", "Fixed", "used"):
+    for text in ("https://schema.org/NewCondition", "https://other.example/UsedCondition", "used"):
         assert read_fields(o, {"name": "x", "state": text}) == ({"name": "x"}, {"state": "not one of this field's values"})
+    assert typed_fields(o, {"name": "x", "state": "Fixed"}) == {"name": "x", "state": "fixed"}   # a page's capitals are no other value
 
 
 def test_a_value_over_its_size_is_left_out_whole_when_optional_and_stays_to_be_refused_when_required():

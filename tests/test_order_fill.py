@@ -59,7 +59,7 @@ def test_a_field_whose_path_no_page_gives_says_so(machine, request):  # noqa: F8
     by, fill = fill_of(m, LOOMS["id"])
     assert fill["of"] == 10 and by["width_cm"]["filled"] == 0
     assert by["width_cm"]["others"] == "no page read so far has a value at size.width: try one of its pages and check the path"
-    assert by["notes"]["others"] == "no \u201cread from\u201d path is set for it"
+    assert by["notes"]["others"] == "no \u201cread from\u201d path is set for it, and its name was not beside a value on the page"
 
 
 def test_an_order_without_rows_has_no_fill_to_show(machine, request):  # noqa: F811 — the fixture

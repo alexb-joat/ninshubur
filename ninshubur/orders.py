@@ -24,14 +24,15 @@ import os
 import re
 import sqlite3
 import stat
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from . import lockfile, money
+from . import lockfile, money, orderwords
+from .explorer import yesno
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -46,6 +47,7 @@ LOCK = "orders.lock"
 ID = ORDER_ID
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")
 TYPE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
+LABEL_MAX = 40                              # characters of a label an order names for a field (shown.MAX_LABEL; a test keeps the two equal)
 PATH_PART = re.compile(r"^[A-Za-z_@][A-Za-z0-9_@-]{0,59}$")
 SOURCE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,59}$")
 LOOK_AGAIN = re.compile(r"^([1-9][0-9]{0,2})([dh])$")
@@ -56,8 +58,8 @@ MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
 MAX_PAGES_PER_DAY = PAGES_PER_RUN * 24      # the most the explorer can read in a day: an order's quota lives under it
-TOP_KEYS = ("id", "title", "question", "state", "fields", "where", "how", "much")
-FIELD_KEYS = ("type", "required", "values", "max", "max_items")
+TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "where", "how", "much")
+FIELD_KEYS = ("type", "required", "values", "max", "max_items", *yesno.KEYS)
 
 
 class OrderError(ValueError):
@@ -67,7 +69,8 @@ class OrderError(ValueError):
 @dataclass(frozen=True)
 class Order:
     """A checked order. ``fields`` keeps each field as written (a spec with ``type`` and, only when given, ``required``,
-    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out."""
+    ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out. ``leave_out`` holds the words that keep
+    a row out of the table, by field (``orderwords``), and only the fields that have some."""
     id: str
     title: str
     question: str
@@ -76,15 +79,26 @@ class Order:
     where: dict[str, list[str]]
     how: dict[str, Any]
     much: dict[str, Any]
+    leave_out: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def required(self) -> list[str]:
         return [n for n, spec in self.fields.items() if spec.get("required")]
 
+    def words_beside(self, name: str) -> str:
+        """The field that keeps the page's words when a ``date`` field finds words such as "Rolling": an optional ``str``
+        field called ``<name>_text`` that the order reads from no path and no label of its own; "" when there is none."""
+        beside = f"{name}_text"
+        spec, block = self.fields.get(beside), self.how.get("structured") or {}
+        if self.fields.get(name, {}).get("type") != "date" or not spec or spec["type"] != "str" or spec.get("required"):
+            return ""
+        return "" if beside in (block.get("map") or {}) or beside in (block.get("labels") or {}) else beside
+
     def to_data(self) -> dict:
         """The order as the plain mapping the file holds (what ``render`` writes and ``parse`` reads back)."""
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,
                 "fields": {n: dict(s) for n, s in self.fields.items()},
+                **({"leave_out": {n: list(w) for n, w in self.leave_out.items()}} if self.leave_out else {}),
                 "where": {k: list(v) for k, v in self.where.items()},
                 "how": {"structured": self.how["structured"], "recipes": self.how["recipes"], "person_fields": "off"}
                 if self.how["structured"] else {"recipes": self.how["recipes"], "person_fields": "off"},
@@ -208,6 +222,35 @@ def _field(name: Any, spec: Any) -> dict:
         if not _whole(spec["max_items"]) or not 1 <= spec["max_items"] <= lim["list_max"]:
             raise OrderError(f"{where}: max_items must be a whole number from 1 to {lim['list_max']}, got {spec['max_items']!r}")
         out["max_items"] = spec["max_items"]
+    words, why = yesno.order_words(spec)
+    if why:
+        raise OrderError(f"{where}: {why}")
+    return {**out, **words}
+
+
+def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
+    """``leave_out``: for a field of the order, the words that keep a row out of the table (``orderwords``). Only a declared field with
+    words in it: a record keeps nothing else, and the person can see in the table's own column why a row went."""
+    out: dict[str, list[str]] = {}
+    block = _map({} if v is None else v, "leave_out")
+    for name in block:
+        if name not in declared:
+            raise OrderError(f"leave_out: {name!r} is not a field of the order (fields: {', '.join(declared)})")
+        if (t := declared[name]["type"]) not in orderwords.FIELD_TYPES:
+            raise OrderError(f"leave_out: {name} is a {t}, and words are looked for in fields of type {', '.join(orderwords.FIELD_TYPES)} only")
+        seen: set[tuple[str, ...]] = set()
+        words = _list(block, name, "leave_out", orderwords.MAX_WORDS)
+        for word in words:
+            if why := orderwords.refusal(word):
+                raise OrderError(f"leave_out.{name}: {why}")
+            if t == "enum" and not any(orderwords.stands_in(word, v) for v in declared[name]["values"]):
+                raise OrderError(f"leave_out.{name}: no value of {name} has {word.strip()!r}, so it would never leave out a row "
+                                 f"(values: {', '.join(declared[name]['values'])[:200]})")
+            if (said := orderwords.same(word)) in seen:
+                raise OrderError(f"leave_out.{name}: {word.strip()!r} is there twice (capitals, accents and punctuation don't matter)")
+            seen.add(said)
+        if words:
+            out[name] = [w.strip() for w in words]
     return out
 
 
@@ -226,11 +269,12 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
     if v is None:
         return None
     s = _map(v, "how.structured")
-    _only(s, ("types", "map"), "how.structured")
+    _only(s, ("types", "map", "labels", "parts"), "how.structured")
     types = _list(s, "types", "how.structured", 10)
     if not types or not all(isinstance(t, str) and TYPE_NAME.match(t) for t in types):
         raise OrderError("how.structured.types must list 1 to 10 type names such as Course (letters and digits)")
     mapping = _map(s.get("map", {}) if s.get("map") is not None else {}, "how.structured.map")
+    from .explorer.shown import of_birth
     out_map: dict[str, str] = {}
     for fname, path in mapping.items():
         if fname not in declared:
@@ -239,8 +283,106 @@ def _structured(v: Any, declared: dict[str, dict]) -> dict | None:
         if not parts or len(parts) > MAX_PATH_PARTS or not all(PATH_PART.match(p) for p in parts):
             raise OrderError(f"how.structured.map.{fname}: {path!r} must be a dotted name of 1 to {MAX_PATH_PARTS} parts "
                              "such as offers.price")
+        if of_birth(fname) or any(map(of_birth, parts)):
+            raise OrderError(f"how.structured.map.{fname}: {fname if of_birth(fname) else path!r} is for a birth, and an order never reads when or where "
+                             "someone was born; leave it out")
         out_map[fname] = path
-    return {"types": list(types), "map": out_map}
+    labels = _labels(s.get("labels"), declared, out_map)
+    parts = _parts(s.get("parts"), declared, labels, out_map)
+    return {"types": list(types), "map": out_map, **({"labels": labels} if labels else {}), **({"parts": parts} if parts else {})}
+
+
+def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], paths: dict[str, str]) -> dict[str, str]:
+    """``how.structured.parts``: which part of a shared value a field takes (``explorer/parts.py``), and the check of every label named for
+    two fields: only when it is sure who gets what."""
+    from .explorer.extract import _name_fields
+    from .explorer.parts import TEXTS, WORDS, fit, role, shared
+    from .explorer.shown import words
+    where = "how.structured.parts"
+    out: dict[str, str] = {}
+    two = shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()})
+    for fname, part in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if not isinstance(part, str) or part not in WORDS:
+            raise OrderError(f"{where}.{fname} must be one of {', '.join(WORDS)}, got {part!r}")
+        if declared[fname]["type"] not in TEXTS:
+            raise OrderError(f"{where}: {fname} is a {declared[fname]['type']}, and only a field of type {' or '.join(sorted(TEXTS))} takes a part named here")
+        if not any(fname in names for names in two.values()):
+            raise OrderError(f"{where}: {fname} shares no label with another field; name the same label for both under how.structured.labels")
+        out[fname] = part
+    for said, names in two.items():
+        plain = [{words(x, False) for x in labels[n] if words(x) == said} for n in names]
+        if not set.intersection(*plain):
+            a, b = (next(x for x in labels[n] if words(x) == said) for n in names[:2])
+            raise OrderError(f"how.structured.labels: {a!r} for {names[0]} and {b!r} for {names[1]} mean the same to the page reader, so it can't tell "
+                             "the two apart; name another label for one of them, or the same label for both when the site has the two in one")
+    called = _name_fields({n: tuple(p.split(".")) for n, p in paths.items()})
+    for said, names in two.items():
+        label = next(x for x in labels[names[-1]] if words(x) == said)
+        both = f"how.structured.labels: {label!r} is named for {'both ' if len(names) == 2 else ''}{' and '.join(names)}"
+        if len(names) > 2:
+            raise OrderError(f"{both}; a label can fill two fields at most")
+        if name := next((n for n in names if n in called), None):
+            raise OrderError(f"{both}; {name} holds the thing's name, and a name is never cut")
+        from .explorer.shown import said_of_people
+        if said_of_people(label):
+            raise OrderError(f"{both}; what stands there is mostly a person's name, and none is cut out of a value")
+        if fit(*(role(declared[n]["type"], None) for n in names)) and (told := next((n for n in names if n in out), None)):
+            other = names[1 - names.index(told)]
+            raise OrderError(f"{where}: {told} shares {label!r} with {other}, {'an' if declared[other]['type'] == 'int' else 'a'} {declared[other]['type']}, "
+                             f"and gets the text beside it by itself; take {told} out of parts")
+        if not fit(*(role(declared[n]["type"], out.get(n)) for n in names)):
+            raise OrderError(f"{both}; a label can fill two fields only when one is a text and the other an int, a float or a money, or when "
+                             f"{where} says which text takes the time, or what stands before and after the dash: "
+                             f"{{{names[0]}: time}} or {{{names[0]}: before, {names[1]}: after}}")
+    return out
+
+
+def _labels(v: Any, declared: dict[str, dict], paths: dict[str, str]) -> dict[str, list[str]]:
+    """``how.structured.labels``: for a field, the labels a site itself writes beside its value (``fee: [Money]``). Each is matched whole,
+    small and capital letters alike (``shown.words``); none may be for a person or a way to reach one (``shown.refused``)."""
+    from .explorer.extract import _URL_PROPS
+    from .explorer.shown import MAX_NAMED, about_a_person, of_birth, refused, words
+    where, none_of_these = "how.structured.labels", "an address or a way to reach someone, and an order reads none of these"
+    no_birth = "and an order never reads when or where someone was born"
+    out: dict[str, list[str]] = {}
+    for fname, labels in _map({} if v is None else v, where).items():
+        if fname not in declared:
+            raise OrderError(f"{where}: {fname!r} is not a declared field (fields: {', '.join(declared)})")
+        if of_birth(fname):
+            raise OrderError(f"{where}: the field {fname!r} is for a birth, {no_birth}")
+        if about_a_person(fname.replace("_", " ")):
+            raise OrderError(f"{where}: the field {fname!r} is for a person, {none_of_these}")
+        if declared[fname]["type"] == "url" or paths.get(fname, "").split(".")[-1] in _URL_PROPS:
+            raise OrderError(f"{where}: {fname!r} is a link, and links are not read from a label")
+        if not isinstance(labels, list) or not 1 <= len(labels) <= MAX_NAMED:
+            raise OrderError(f"{where}.{fname} must list 1 to {MAX_NAMED} labels as the page writes them, such as [Money]")
+        out[fname] = []
+        for label in labels:
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= LABEL_MAX or not label.strip().isprintable():
+                raise OrderError(f"{where}.{fname}: {label!r} must be text of 1 to {LABEL_MAX} characters on one line; put quotes around it")
+            label = label.strip()
+            if of_birth(label):
+                raise OrderError(f"{where}.{fname}: {label!r} tells a birth, {no_birth}; leave it out")
+            if refused(label):
+                raise OrderError(f"{where}.{fname}: {label!r} names a person, {none_of_these}; leave it out")
+            if not words(label):
+                raise OrderError(f"{where}.{fname}: {label!r} has no word that tells it from another label")
+            out[fname].append(label)
+    return out
+
+
+def who_gets_what(order: Order) -> list[str]:
+    """For each label two fields share, a line for ``order preview``: ``Starts: doors takes the time, hall the rest``."""
+    from .explorer.parts import SAID, role, shared
+    from .explorer.shown import words
+    s = order.how.get("structured") or {}
+    labels, told, out = s.get("labels", {}), s.get("parts", {}), []
+    for said, (one, two) in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in labels.items()}).items():
+        a, b = (SAID[role(order.fields[n]["type"], told.get(n))] for n in (one, two))
+        out.append(f"{next(x for x in labels[one] if words(x) == said)}: {one} takes {a}, {two} {b}")
+    return out
 
 
 def _switch(how: dict, key: str) -> None:
@@ -362,6 +504,30 @@ def request_fit(how: dict) -> str | None:
             f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
 
 
+def _never_left_out(leave_out: dict[str, list[str]], structured: dict, fields: dict[str, dict]) -> str | None:
+    """One plain line when ``leave_out`` waits for a word that a field never gets from a label it shares ("Sold" beside a price), so that the
+    order would keep the rows it is meant to leave out; else None."""
+    from .explorer.parts import never_read, role, shared
+    from .explorer.shown import words
+    for names in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in structured.get("labels", {}).items()}).values():
+        for name in names:
+            part = role(fields[name]["type"], structured.get("parts", {}).get(name))
+            if word := next((w for w in leave_out.get(name, ()) if never_read(name, part, w)), None):
+                return (f"leave_out: {word!r} is never read for {name}, which takes only a part of a label it shares, so no row would be left out; use a "
+                        "field for the state, such as status, or one of type enum with its values")
+    return None
+
+
+def labels_fit(how: dict, fields: dict[str, dict]) -> str | None:
+    """None when an order that names labels is sent to the page reader with them and all its fields' names (``extract.sent_how`` leaves the
+    names out of a larger block, and most labels would then fill nothing), else one plain line."""
+    from .explorer.extract import SHOWN_ROOM, sent_size
+    if "labels" not in how["structured"] or (n := sent_size(how, fields)) <= SHOWN_ROOM:
+        return None
+    return (f"how.structured with its labels takes {n:,} characters, {n - SHOWN_ROOM:,} over the {SHOWN_ROOM:,} the page reader is sent "
+            "(a letter outside ASCII counts as 6); name fewer or shorter labels, or map fewer fields")
+
+
 def parse(text: str, *, file_id: str | None = None) -> Order:
     """The order in ``text``, checked. ``file_id`` is the id the file is named for; the file must say the same. Raises OrderError."""
     if len(text.encode("utf-8", "replace")) > MAX_BYTES:
@@ -387,6 +553,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
         raise OrderError(f"fields must list 1 to {MAX_FIELDS} fields, got "
                          f"{len(raw_fields) if isinstance(raw_fields, dict) else _kind(raw_fields)}")
     fields = {n: _field(n, s) for n, s in raw_fields.items()}
+    leave_out = _leave_out(data.get("leave_out"), fields)
 
     where = _map(data.get("where", {}) if data.get("where") is not None else {}, "where")
     _only(where, ("sites", "search", "sources"), "where")
@@ -402,11 +569,15 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     _only(how, ("structured", "recipes", "person_fields"), "how")
     structured = _structured(how.get("structured"), fields)
     switch = _recipes(how)
+    if structured and "labels" in structured and switch == "on":
+        raise OrderError("how.structured.labels is not read with how.recipes: on; leave one of them out")
     _switch(how, "person_fields")
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
     how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, request_fit(_sent_how(how_block, fields)) if structured else None):
+    for refusal in (_never_left_out(leave_out, structured, fields) if structured else None,
+                    line_fit(fields) if ENFORCE_LINE_FIT else None, labels_fit(how_block, fields) if structured else None,
+                    request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)
 
@@ -436,7 +607,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     return Order(id=oid, title=title, question=question, state=state, fields=fields,
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
                  how=how_block,
-                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look})
+                 much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look},
+                 leave_out=leave_out)
 
 
 def path_for(home: Path, order_id: str) -> Path:
@@ -536,7 +708,7 @@ def copy_of(source: Order, order_id: str) -> Order:
 def with_state(order: Order, state: str) -> Order:
     if state not in STATES:
         raise OrderError(f"state {state!r} must be one of {', '.join(STATES)}")
-    return Order(order.id, order.title, order.question, state, order.fields, order.where, order.how, order.much)
+    return replace(order, state=state)
 
 
 def _value(text: str) -> Any:
@@ -551,8 +723,8 @@ def _value(text: str) -> Any:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
-    state are not editable. Raises OrderError, and nothing is changed in that case."""
+    three lists in ``where``, the words of ``leave_out.FIELD`` and a field's ``means_yes`` and ``means_no`` a plain ``a,b`` is split at the
+    commas. An empty VALUE removes the key. The id and the state are not editable. Raises OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
     data = {**order.to_data()}
@@ -564,13 +736,13 @@ def edited(order: Order, assignments: list[str]) -> Order:
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
         val = _value(raw)
-        if key in LIST_KEYS and isinstance(val, str):
+        if (key in LIST_KEYS or key.startswith("leave_out.") or key.rpartition(".")[2] in yesno.KEYS) and isinstance(val, str):
             val = [x.strip() for x in val.split(",") if x.strip()]
         parts = key.split(".")
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "stop") and val is not None:
+                if isinstance(node, dict) and p in ("structured", "labels", "parts", "stop", "leave_out") and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")

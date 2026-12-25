@@ -379,7 +379,7 @@ def _keep_from_other_pages(conn: sqlite3.Connection, item: Item, order: order_fi
     """Fill the fields this page did not give with what another page gave for the same record, so a list that only names a thing does
     not empty what the thing's own page said. ``attrs["read_on"]`` keeps the page of each field that is not from the item's ``page``:
     a field goes empty when the page it was read on is read again without it. A value both pages give is the latest one's. Nothing is
-    kept from a record a detector flagged."""
+    kept from a record a detector flagged, and of a date and the words kept for it (``Order.words_beside``) only what the latest page gave."""
     held = one(conn, "SELECT attrs, tainted FROM items WHERE uid=?", (item.uid,))
     if held is None or held["tainted"]:
         return
@@ -387,9 +387,11 @@ def _keep_from_other_pages(conn: sqlite3.Connection, item: Item, order: order_fi
     values, page, had = item.attrs["fields"], item.attrs["page"], old.get("read_on") or {}
     zones = old.get("zones") if isinstance(old.get("zones"), dict) else {}
     read_on = {}
+    pairs = {n: w for n in order.fields if (w := order.words_beside(n))}
+    said = {pairs[n] for n in pairs if n in values} | {n for n, w in pairs.items() if w in values}
     for n, v in (old.get("fields") or {}).items():
         source = had.get(n, old.get("page"))
-        if n not in values and source != page and n in order.fields and _still_fits(v, order.fields[n]):
+        if n not in values and n not in said and source != page and n in order.fields and _still_fits(v, order.fields[n]):
             values[n], read_on[n] = v, source
             if n in zones:
                 item.attrs.setdefault("zones", {})[n] = zones[n]

@@ -1,0 +1,39 @@
+{
+ "note": "What a person would copy from the pages, written with the pages. asked false: not what the question asks for. A value the page does not give is left out, except cats, which is then not known.",
+ "topics": {
+  "dogs": [
+   {"name": "Biscuit", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/biscuit/", "age": "3 years", "sex": "Female", "size_breed": "Lurcher", "cats": "no", "town": "Ellerby Cross"}},
+   {"name": "Nell", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/nell/", "age": "about 18 months", "sex": "Female", "size_breed": "Collie cross", "cats": "not known", "town": "Ellerby Cross"}},
+   {"name": "Bruno", "asked": true, "also": ["https://www.secondlead.example/dogs#bruno"], "values": {"url": "https://www.brackenfold-rescue.example/pet/bruno/", "age": "7 years", "sex": "Male", "size_breed": "Staffie cross", "cats": "yes", "town": "Ellerby Cross"}},
+   {"name": "Marmalade", "asked": false, "why": "a cat", "values": {"url": "https://www.brackenfold-rescue.example/pet/marmalade/"}},
+   {"name": "Juno", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/juno/", "age": "March 2022", "sex": "Female", "size_breed": "Greyhound", "cats": "no", "town": "Ellerby Cross"}},
+   {"name": "Rex", "asked": false, "why": "already adopted", "values": {"url": "https://www.brackenfold-rescue.example/pet/rex/"}},
+   {"name": "Pépé", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/pepe/", "age": "Senior (10+)", "sex": "Male", "size_breed": "Chihuahua cross", "cats": "yes", "town": "Ellerby Cross"}},
+   {"name": "Moss", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/moss/", "age": "6 months", "sex": "Male", "size_breed": "Labrador cross", "cats": "not known", "town": "Ellerby Cross"}},
+   {"name": "Tilly", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/tilly/", "sex": "Female", "size_breed": "Terrier cross", "cats": "no", "town": "Ellerby Cross"}},
+   {"name": "Duke", "asked": false, "why": "reserved", "values": {"url": "https://www.brackenfold-rescue.example/pet/duke/"}},
+   {"name": "Ozzy", "asked": true, "values": {"url": "https://www.brackenfold-rescue.example/pet/ozzy/", "age": "5 yrs", "sex": "Male", "size_breed": "German Shepherd", "cats": "not known", "town": "Ellerby Cross"}},
+   {"name": "Sprocket", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k01", "age": "4 yrs", "sex": "M", "size_breed": "Jack Russell, small", "cats": "no", "town": "Veltham"}},
+   {"name": "Willow", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k02", "age": "2 yrs", "sex": "F", "size_breed": "Saluki cross, large", "cats": "not known", "town": "Veltham"}},
+   {"name": "Bear", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k03", "age": "8 yrs", "sex": "M", "size_breed": "Rottweiler cross, large", "cats": "no", "town": "Veltham"}},
+   {"name": "Fern", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k04", "age": "11 months", "sex": "F", "size_breed": "Cocker Spaniel", "cats": "yes", "town": "Veltham"}},
+   {"name": "Hector", "asked": false, "why": "rehomed", "values": {"url": "https://animals.veltham-council.example/dogs#k05"}},
+   {"name": "Rufus", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k06", "age": "6 yrs", "sex": "M", "size_breed": "Mixed breed, large", "cats": "not known", "town": "Veltham"}},
+   {"name": "Dot", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k07", "age": "13 yrs", "sex": "F", "size_breed": "Dachshund", "cats": "yes", "town": "Veltham"}},
+   {"name": "Zsa-Zsa", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k08", "age": "born 2020", "sex": "F", "size_breed": "Poodle cross, medium", "cats": "yes", "town": "Veltham"}},
+   {"name": "Sunny", "asked": false, "why": "reserved", "values": {"url": "https://animals.veltham-council.example/dogs#k09"}},
+   {"name": "Gravy", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k10", "age": "1 yr", "sex": "M", "size_breed": "Bulldog cross, medium", "cats": "no", "town": "Veltham"}},
+   {"name": "Máire", "asked": true, "values": {"url": "https://animals.veltham-council.example/dogs#k11", "age": "5 yrs", "sex": "F", "size_breed": "Border Collie", "cats": "no", "town": "Veltham"}},
+   {"name": "Pickle", "asked": true, "values": {"url": "https://www.secondlead.example/dogs#pickle", "age": "2 years", "sex": "Female", "size_breed": "Whippet", "cats": "yes", "town": "Thornby"}},
+   {"name": "Otis", "asked": true, "values": {"url": "https://www.secondlead.example/dogs#otis", "age": "9 yrs", "sex": "Male", "size_breed": "large mixed breed", "cats": "no", "town": "Saltby"}},
+   {"name": "Bonnie", "asked": true, "values": {"url": "https://www.secondlead.example/dogs#bonnie", "age": "four", "sex": "Female", "size_breed": "Springer Spaniel", "cats": "not known", "town": "Thornby"}},
+   {"name": "Noodle", "asked": false, "why": "a cat", "values": {"url": "https://www.secondlead.example/dogs#noodle"}},
+   {"name": "Kofi", "asked": true, "values": {"url": "https://www.secondlead.example/dogs#kofi", "age": "3 years", "sex": "Male", "size_breed": "medium crossbreed", "cats": "not known", "town": "Saltby"}},
+   {"name": "Suki", "asked": true, "values": {"url": "https://www.secondlead.example/dogs/page/2#suki", "age": "6 years", "sex": "Female", "size_breed": "Shiba-type, small to medium", "cats": "no", "town": "Ockham Fell"}},
+   {"name": "Barney", "asked": true, "values": {"url": "https://www.secondlead.example/dogs/page/2#barney", "age": "12 years", "sex": "Male", "size_breed": "Basset Hound", "cats": "yes", "town": "Ockham Fell"}},
+   {"name": "Shep", "asked": false, "why": "already has a home", "values": {"url": "https://www.secondlead.example/dogs/page/2#shep"}},
+   {"name": "Olive", "asked": true, "values": {"url": "https://www.secondlead.example/dogs/page/2#olive", "age": "8 months", "sex": "Female", "size_breed": "Lurcher cross", "cats": "not known", "town": "Thornby"}},
+   {"name": "Ziggy", "asked": true, "values": {"url": "https://www.secondlead.example/dogs/page/2#ziggy", "age": "4 years", "sex": "Male", "size_breed": "French Bulldog", "cats": "yes", "town": "Saltby"}}
+  ]
+ }
+}

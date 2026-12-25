@@ -239,6 +239,27 @@ sources:
   #     reviewed_at: 2026-11-30
   #     review_every_days: 90
 
+  # US drug labels and recalls from openFDA, in their own words, for up to 10 active ingredients (not brand names).
+  # openFDA says: "Do not rely on openFDA to make decisions regarding medical care." Switched off: remove the leading "# " to
+  # use it, after opening both links and reading the terms (they were not opened when this example was written).
+  # docs/USAGE.md, section 6, says what is read and what "not mentioned in these labels" means.
+  # us-drug-labels:
+  #   adapter: openfda
+  #   params: {ingredients: [ibuprofen, warfarin]}
+  #   trust:
+  #     tier: 0
+  #     owner: "openFDA (US Food and Drug Administration)"
+  #     owner_url: https://open.fda.gov
+  #     terms_url: https://open.fda.gov/terms/
+  #     licence: "CC0, except GMDN device terms"
+  #     legal_basis: public_business_info
+  #     rate_limit: "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day"
+  #     expected_content_type: application/json
+  #     schema: fda_label.v1
+  #     reviewed_by: alex
+  #     reviewed_at: 2026-12-24
+  #     review_every_days: 90
+
   # Example Lever site (the site name is the last part of jobs.lever.co/<site>). Read in pages of 200;
   # max_postings (default 400, at most 2000) sets how many pages. No robots exception is needed.
   # acme-lever:

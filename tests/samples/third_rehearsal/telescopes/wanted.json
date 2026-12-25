@@ -1,0 +1,37 @@
+{
+ "note": "What a person would copy from the pages, written with the pages and before any count. asked false: the record is not what the question asks for. Empty string: the page does not say.",
+ "topics": {
+  "telescopes": [
+   {"name": "Calder 80ED refractor", "asked": true, "values": {"aperture": "80 mm", "price": "£385.00", "condition": "Very good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/calder-80ed-refractor"}},
+   {"name": "Orrin 8\" Dobsonian", "asked": true, "values": {"aperture": "203 mm", "price": "£295.00", "condition": "Good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/orrin-8-dobsonian"}},
+   {"name": "Vesper 127 Maksutov-Cassegrain", "asked": true, "values": {"aperture": "127 mm", "price": "£240.00", "condition": "Excellent", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/vesper-127-maksutov"}},
+   {"name": "Calder 102 f/7 ED doublet", "asked": true, "values": {"aperture": "102 mm", "price": "£1,150.00", "condition": "Like new", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/calder-102-ed-doublet"}},
+   {"name": "Harrier 9.25\" Schmidt-Cassegrain", "asked": true, "values": {"aperture": "235 mm", "price": "£1,395.00", "condition": "Very good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/harrier-925-sct"}},
+   {"name": "Orrin 10\" truss Dobsonian", "asked": true, "values": {"aperture": "254 mm", "price": "£875.00", "condition": "Good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/orrin-10-truss-dobsonian"}},
+   {"name": "Petrel 60 H-alpha solar telescope", "asked": true, "values": {"aperture": "60 mm", "price": "£620.00", "condition": "Very good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/petrel-60-h-alpha-solar"}},
+   {"name": "Marlin 150 Newtonian (tube only)", "asked": true, "values": {"aperture": "150 mm", "price": "£130.00", "condition": "Fair", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/marlin-150-newtonian-ota"}},
+   {"name": "Vesper 90 travel refractor", "asked": true, "values": {"aperture": "90 mm", "price": "£165.00", "condition": "", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/vesper-90-travel-refractor"}},
+   {"name": "Calder 130 APO triplet", "asked": true, "values": {"aperture": "130 mm", "price": "Price on request", "condition": "Excellent", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/calder-130-apo-triplet"}},
+   {"name": "Orrin 6\" Dobsonian", "asked": false, "why": "sold", "values": {"aperture": "150 mm", "price": "£180.00", "condition": "Good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/orrin-6-dobsonian"}},
+   {"name": "Plössl eyepiece set (5 pieces, cased)", "asked": false, "why": "eyepieces, not a telescope", "values": {"aperture": "", "price": "£85.00", "condition": "Very good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/plossl-eyepiece-set"}},
+   {"name": "Equatorial GoTo mount with steel tripod", "asked": false, "why": "mount only", "values": {"aperture": "", "price": "£450.00", "condition": "Good", "place": "Marlbury", "url": "https://www.fernhollowoptics.example/products/eq5-style-equatorial-mount"}},
+
+   {"name": "Harrier 80 refractor on alt-az mount", "asked": true, "values": {"aperture": "80 mm", "price": "£120", "condition": "Good", "place": "Otterby", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Orrin 12\" Dobsonian", "asked": true, "values": {"aperture": "305 mm", "price": "£1,100", "condition": "Very good", "place": "Saltreach", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Vesper 150 Maksutov", "asked": true, "values": {"aperture": "150 mm", "price": "€650", "condition": "Excellent", "place": "Veldhaven (NL)", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Marlin 114 reflector, beginner's set", "asked": true, "values": {"aperture": "114 mm", "price": "£60", "condition": "Fair", "place": "Tarnbrook", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Petrel 72ED refractor", "asked": true, "values": {"aperture": "72 mm", "price": "£340", "condition": "As new", "place": "Coldmere", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Home-built 6\" Newtonian on a plywood mount", "asked": true, "values": {"aperture": "150 mm", "price": "£90–£120", "condition": "Used", "place": "Tarnbrook", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Harrier 8\" Schmidt-Cassegrain with fork mount", "asked": true, "values": {"aperture": "203 mm", "price": "£675", "condition": "Good", "place": "Otterby", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Orrin 6\" tabletop Dobsonian", "asked": true, "values": {"aperture": "150 mm", "price": "£110", "condition": "Good", "place": "Coldmere", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "Vesper 70 travel scope", "asked": true, "values": {"aperture": "70 mm", "price": "£45", "condition": "", "place": "Saltreach", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "Marlin 200 f/5 Newtonian", "asked": true, "values": {"aperture": "200 mm", "price": "offers", "condition": "Good", "place": "Tarnbrook", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "Grandad's brass refractor, for restoration", "asked": true, "values": {"aperture": "", "price": "£220", "condition": "Needs work", "place": "Ellerby", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "Harrier 130 reflector", "asked": true, "values": {"aperture": "130 mm", "price": "£95", "condition": "Good", "place": "Otterby", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "Vesper 105 Maksutov with diagonal", "asked": true, "values": {"aperture": "105 mm", "price": "£210", "condition": "Excellent", "place": "Saltreach", "url": "https://tarnbrookastro.example/sales/page-2"}},
+   {"name": "WANTED: small refractor for a ten-year-old", "asked": false, "why": "someone looking to buy", "values": {"aperture": "60-80 mm", "price": "up to £75", "condition": "", "place": "Coldmere", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Equatorial mount and tripod (no telescope)", "asked": false, "why": "mount only", "values": {"aperture": "", "price": "£200", "condition": "Good", "place": "Otterby", "url": "https://tarnbrookastro.example/sales"}},
+   {"name": "Calder 102 achromat", "asked": false, "why": "sold", "values": {"aperture": "102 mm", "price": "£160", "condition": "Good", "place": "Ellerby", "url": "https://tarnbrookastro.example/sales"}}
+  ]
+ }
+}

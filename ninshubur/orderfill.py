@@ -72,6 +72,13 @@ def what_to_do(spec: dict, why: str) -> str:
     return ""
 
 
+def fill_of(home: Path, order, table: dict) -> dict:
+    """``fill`` over every stored row of a ``results.order_table``, also those the order's words left out (``left_out_rows`` says how many,
+    when there are any): a path is no worse because the rows it filled are not wanted."""
+    gone = table.get("left_out_by_words", {}).get("rows", [])
+    return {**fill(home, order, [*table["rows"], *gone]), **({"left_out_rows": len(gone)} if gone else {})}
+
+
 def fill(home: Path, order, rows: list[dict]) -> dict:
     """``{"of", "fields", "refused"}``: ``of`` rows; for each field how many are ``filled``, its ``path``, what was ``left_out`` and why
     (with ``do``: ``what_to_do``) and, for empty cells with no such reason, what holds for ``others``; and the records ``refused``."""
@@ -98,7 +105,7 @@ def fill(home: Path, order, rows: list[dict]) -> dict:
         if filled + sum(whys.values()) < len(rows):
             path = paths.get(name)
             if not path and by_path:
-                others = "no “read from” path is set for it"
+                others = "no “read from” path is set for it, and its name was not beside a value on the page"
             elif not filled and not whys and by_path:
                 others = f"no page read so far has a value at {path}: try one of its pages and check the path"
             else:   # the page may still show the value to a reader: the order looks only where its path points
@@ -133,5 +140,7 @@ def lines(got: dict) -> list[str]:
         out += [f"  {f['name']:<{wide}}  {f['filled']:>{num}} of {got['of']}  {reasons(f)}" for f in gaps]
     else:
         out.append("every field has a value in every row")
+    if gone := got.get("left_out_rows"):
+        out.append(f"counted over all {got['of']} stored rows, also the {gone} the order's words left out")
     out += [f"{_records(x['records'])} {'is' if x['records'] == 1 else 'are'} not in the table: {x['why']}" for x in got["refused"]]
     return [re.sub(r"[\x00-\x1f\x7f]", " ", x) for x in out]

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What the explorer reads from a page. This module runs *inside* the bwrap sandbox (``sandbox.py``), so it imports
-only the standard library, the bounded HTML parser and the record caps table (``caps.py``, plain constants): no
-network client, no policy file, no database, no YAML.
+only the standard library, the bounded HTML parser, the record caps table (``caps.py``, plain constants) and the reader
+of labels (``shown.py``, held to the same rule): no network client, no policy file, no database, no YAML.
 
 It returns links and a few declared fields, nothing else:
 
@@ -36,13 +36,18 @@ import math
 import re
 import sys
 from bisect import bisect_left, bisect_right, insort
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
+from .days import day_first, finished, in_figures, year_of
+from .parts import Named, role, shared
+from .shown import MAX_NAMED, VISITS, a_home, beside, for_a_person, is_a_town, may_be_private, refused, speaks_of, words
+from .shown import rows as shown_rows
+from .values import comma_decimals, doubted, groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value"}
@@ -349,12 +354,47 @@ def _bare(name) -> str:
     return re.split(r"[/#:]", name.strip().rstrip("/"))[-1] if isinstance(name, str) else ""
 
 
+SHOWN_ROOM = 1200   # characters the block may have with the names of the unmapped fields in it (a request line leaves about 1,900)
+
+
+def sent_size(how: dict, fields: dict[str, dict]) -> int:
+    """The characters an order's ``how`` block takes with the names of its unmapped fields and its dates in it (``sent_how``)."""
+    return len(json.dumps(_with_names(how, fields)))
+
+
+def _with_names(how: dict, fields: dict[str, dict]) -> dict:
+    s = how["structured"]
+    said = {"shown": [n for n in fields if n not in s["map"]], "dates": [n for n, f in fields.items() if f.get("type") == "date"]}
+    two = shared({n: {words(x) for x in labels} for n, labels in s.get("labels", {}).items()})
+    said["parts"] = {n: role(fields.get(n, {}).get("type", ""), s.get("parts", {}).get(n)) for names in two.values() for n in names}
+    return {**how, "structured": {**s, **_money(s, fields), **{k: v for k, v in said.items() if v}}}
+
+
+def _money(s: dict, fields: dict[str, dict]) -> dict:
+    names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"]
+    return {"money": names} if names else {}
+
+
 def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     """An order's ``how`` block as the parser is asked with it: the order's own, and in ``structured`` the names of its mapped ``money``
-    fields, so the currency the page's markup names beside such a price is read with it (``_read``). Without one, the order's own."""
+    fields, so the currency the page's markup names beside such a price is read with it (``_read``), and of the fields that have no path,
+    which are read only where the page shows their name as a label (``shown``), and of the dates and the numbers.
+    These are left out when the block is large, so an order
+    that fits the request line without them still does. An order that names labels is refused instead when it is too large (``orders.parse``).
+    Without either, the order's own."""
     s = how.get("structured")
-    names = [n for n in s["map"] if fields.get(n, {}).get("type") == "money"] if s else []
-    return {**how, "structured": {**s, "money": names}} if names else how
+    if not s:
+        return how
+    if how.get("recipes") != "on" and sent_size(how, fields) <= SHOWN_ROOM:
+        sent = _with_names(how, fields)
+        more = {**sent, "structured": {**sent["structured"], "numbers": [n for n, f in fields.items() if f.get("type") in ("int", "float")]}}
+        return more if more["structured"]["numbers"] and len(json.dumps(more)) <= SHOWN_ROOM else sent   # they are the first to be left out
+    return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
+
+
+def says_its_numbers(how: dict, fields: dict[str, dict]) -> bool:
+    """Whether the page reader is told which fields are numbers (``sent_how``), so that it can say what a comma means on the page."""
+    return "numbers" in (sent_how(how, fields).get("structured") or {})
 
 
 def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]], frozenset[str]] | None:
@@ -649,8 +689,35 @@ def _page_of(obj: dict, base: str, heading: str) -> str:
     if isinstance(v, str) and v.strip():
         said = _link(base, v)
         return said if said and len(said) <= MAX_URL else ""
-    name = _scalar(obj.get("name"))
-    return _link(base, base) or "" if name and unescape(name).casefold() == heading else ""
+    return _link(base, base) or "" if _is_named(obj, heading) else ""
+
+
+_ENDING = re.compile(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
+
+
+def _without_ending(name: str, heading: str) -> str:
+    """The page's heading when the name is that heading with an ending after a dash or a bar (``Oak loom | Used``, ``Oak loom - The Loom
+    Shop``), as sites write into their markup; else the name as it is."""
+    if heading and len(name) > len(heading) and name.casefold().startswith(heading.casefold()) and _ENDING.match(name, len(heading)):
+        return heading
+    return name
+
+
+_NAME_PROPS = ("name", "headline", "title", "legalName")   # where schema.org's types keep a thing's name: an article has a ``headline``, a job a ``title``
+
+
+def _name_fields(fields: dict[str, tuple[str, ...]]) -> dict[str, tuple[str, ...]]:
+    """The order's fields for the thing's name: those read from ``name``, else from the first other property for one, else a field called
+    ``name`` or ``title`` wherever it is read from (``itemOffered.name``)."""
+    for prop in _NAME_PROPS:
+        if found := {n: segs for n, segs in fields.items() if segs == (prop,)}:
+            return found
+    return {n: segs for n, segs in fields.items() if n in ("name", "title") and segs[-1] not in _URL_PROPS}
+
+
+def _is_named(obj: dict, heading: str) -> bool:
+    name = unescape(_scalar(obj.get("name")))
+    return bool(name) and _without_ending(name, heading).casefold() == heading.casefold()
 
 
 def _one_thing(told: list[tuple[dict, str]]) -> bool:
@@ -664,9 +731,13 @@ def _one_thing(told: list[tuple[dict, str]]) -> bool:
 
 
 def _heading(doc: Doc) -> str:
-    """The text of the page's one visible ``h1``, small letters; "" when it has none or several."""
+    """The text of the page's one visible ``h1``; "" when it has none or several."""
     found = [n for n in doc.find_all("h1") if not _hidden(n)][:2]
-    return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]).casefold() if len(found) == 1 else ""
+    return _clip(_md_value(found[0], [1000]), MAPPED_CAPS["value"]) if len(found) == 1 else ""
+
+
+def _ld_blobs(doc: Doc) -> list:
+    return [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
 
 
 def mapped(doc: Doc, base: str, how) -> list[dict]:
@@ -682,10 +753,13 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         return []
     wanted, fields, money = spec
     addresses = [name for name, segs in fields.items() if segs == ("url",)]
-    blobs = [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
+    called = _name_fields(fields)
+    towns = [n for n in _labelled(how, fields) if n in _TOWN_FIELDS and n not in fields]
+    blobs = _ld_blobs(doc)
     nodes: dict[str, dict] | None = None
     wholes: dict[int, dict] | None = None
     heading: str | None = None
+    people: set[str] = set()   # the fields whose path meets a Person: left empty, so the page's text does not fill them either
     out: list[tuple[dict, str, str]] = []   # each record, and for one without its ``url`` the page it is the main thing of, and its name
 
     def find(ref: str) -> dict | None:
@@ -709,6 +783,11 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
             if heading is None:
                 heading = _heading(doc)
             page = _page_of(obj, base, heading)
+        if rec and towns and (town := _own_town(obj, find)):
+            rec.update({n: town for n in towns if n not in rec})
+        for n in [n for n, segs in fields.items() if n in rec and _may_name_a_person(obj, n, segs, find)]:
+            del rec[n]
+        people.update(n for n, segs in fields.items() if n not in rec and _person_at(obj, segs, find))
         entry = (rec, page, unescape(_scalar(obj.get("name"))) if page else "")
         if rec and entry not in out:
             out.append(entry)
@@ -732,7 +811,327 @@ def mapped(doc: Doc, base: str, how) -> list[dict]:
         if _one_thing(told):   # two things can't both be the main thing of one page: neither gets its address
             for rec, _ in told:
                 rec.update({n: page for n in addresses if n not in rec})
-    return [rec for rec, _, _ in out]
+    recs = [rec for rec, _, _ in out]
+    if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
+        [rec] = recs
+        heading = _heading(doc) if heading is None else heading
+        rec.update({n: _without_ending(unescape(rec[n]), heading) for n in called if isinstance(rec.get(n), str)})
+        labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
+        if labelled and _is_the_pages(rec, called, addresses, heading, base):
+            told = beside(doc, labelled, [VISITS], _dates(how), _named(how))
+            rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
+            _with_town(doc, blobs, base, how, recs, labelled)
+            return recs
+    if recs and called and how.get("recipes") != "on":
+        _filled_from_rows(doc, base, how, fields, recs, people)
+    return recs
+
+
+def _filled_from_rows(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], recs: list[dict], people: set[str]) -> None:
+    """Fills the fields a page's structured records leave empty from its rows and blocks (``shown.rows``): from the row with the same name, when
+    both have that name once and their addresses don't differ. Adds no record, name or address."""
+    called, addresses = _name_fields(fields), [n for n, segs in fields.items() if segs == ("url",)]
+    names = [n for n in _labelled(how, fields) if n not in people]
+    if not names or all(n in rec for rec in recs for n in names):
+        return
+    said = [next((unescape(rec[n]) for n in called if isinstance(rec.get(n), str)), "") for rec in recs]
+    rows = _shown(doc, base, how, called, names)
+    for name, url, more in rows:
+        same = [i for i, x in enumerate(said) if x and _same_name(x, name)]
+        if len(same) == 1 and sum(_same_name(said[same[0]], x) for x, _, _ in rows) == 1:
+            rec = recs[same[0]]
+            if not url or all(rec.get(n, url).partition("#")[0].rstrip("/") == url.partition("#")[0].rstrip("/") for n in addresses):
+                rec.update(_with_room(rec, {n: v for n, v in more.items() if n not in rec and not for_a_person(n)}))
+
+
+def _same_name(a: str, b: str) -> bool:
+    """The same but for spaces and capitals. "Oak desk - large" is not "Oak desk": the ending may tell two sizes apart."""
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+# -- the town of the business a page is of -----------------------------------------------------------------------------------
+#
+# A shop's or a shelter's page often says only in its business data which town it is in, and what it offers is there. So a field for a town
+# that is still empty takes that town, when the page leaves no doubt about it. Only the town is taken from an address, never its street.
+_TOWN_FIELDS = frozenset({"town", "city", "place", "location"})
+# schema.org's LocalBusiness and the kinds of it whose things are where the business is. Left out are the agents, movers, trades and
+# lawyers: what they offer is elsewhere, or they are often one person.
+_BUSINESSES = frozenset("""
+    LocalBusiness AnimalShelter ArchiveOrganization ChildCare DryCleaningOrLaundry InternetCafe Library RecyclingCenter ShoppingCenter
+    AutomotiveBusiness AutoBodyShop AutoDealer AutoPartsStore AutoRental AutoRepair AutoWash GasStation MotorcycleDealer MotorcycleRepair
+    EntertainmentBusiness AmusementPark ArtGallery Casino ComedyClub MovieTheater NightClub
+    FoodEstablishment Bakery BarOrPub Brewery CafeOrCoffeeShop Distillery FastFoodRestaurant IceCreamShop Restaurant Winery
+    HealthAndBeautyBusiness BeautySalon DaySpa HairSalon HealthClub NailSalon TattooParlor
+    LodgingBusiness BedAndBreakfast Campground Hostel Hotel Motel Resort SkiResort VacationRental
+    SportsActivityLocation BowlingAlley ExerciseGym GolfCourse PublicSwimmingPool SportsClub StadiumOrArena TennisComplex
+    Store BikeStore BookStore ClothingStore ComputerStore ConvenienceStore DepartmentStore ElectronicsStore Florist FurnitureStore GardenStore
+    GroceryStore HardwareStore HobbyShop HomeGoodsStore JewelryStore LiquorStore MensClothingStore MobilePhoneStore MovieRentalStore MusicStore
+    OfficeEquipmentStore OutletStore PawnShop PetStore ShoeStore SportingGoodsStore TireShop ToyStore WholesaleStore""".split())
+_WHOSE = ("seller", "offeredBy", "vendor", "merchant", "provider", "soldBy", "broker")                        # who offers a thing
+_WHERE = ("location", "availableAtOrFrom", "itemLocation", "contentLocation", "jobLocation")                 # where a thing is
+
+
+def _town(blobs: list, base: str, budget: int = 20_000) -> str:
+    """The town of the one business this page is of, by its JSON-LD; "" when there is any doubt: no such business or two, two towns on the
+    page, an address in one text, someone else who offers a thing or another place where one is, a business that is a person, an event or a
+    job that doesn't say where, or more data than the budget reaches."""
+    nodes = _nodes_by_id(blobs, base)
+    found: list[dict] = []
+    towns: set[str] = set()
+    others: list[tuple[str, object]] = []
+    stack = list(blobs)
+    while stack:
+        budget -= 1
+        if budget < 0:
+            return ""
+        cur = stack.pop()
+        if isinstance(cur, list):
+            stack.extend(cur)
+        if not isinstance(cur, dict) or _is_person(cur):
+            continue
+        types = _types(cur)
+        if types & _BUSINESSES and cur.keys() - {"@id", "@type"}:
+            found.append(cur)
+        if cur.get("addressLocality") is not None:
+            towns.add(_town_name(cur))
+        if (any(t.endswith("Event") for t in types) or types & _EXTRA_EVENT_TYPES) and not cur.get("location"):
+            return ""
+        if "JobPosting" in types and not cur.get("jobLocation"):
+            return ""
+        others += [(key, x) for key in (*_WHOSE, *_WHERE) if cur.get(key) for x in (cur[key] if isinstance(cur[key], list) else [cur[key]])]
+        stack.extend(v for v in cur.values() if isinstance(v, (dict, list)))
+    ids = {_node_id(x["@id"], base) for x in found if isinstance(x.get("@id"), str)}
+    names = {_scalar(x.get("name")).casefold() for x in found} - {""}
+    if not found or len(ids) > 1 or len(names) > 1 or len({t.casefold() for t in towns}) != 1 or "" in towns or ids - nodes.keys():
+        return ""
+    told = [a for x in found if (a := _told(x.get("address"), lambda ref: nodes.get(_node_id(ref, base)))) is not None]
+    if not told or not all(isinstance(a, dict) and a.get("addressLocality") for a in told):
+        return ""
+    for key, x in others:
+        if isinstance(x, dict):
+            same = not _is_person(x) and (_scalar(x.get("name")).casefold() in names
+                                          or isinstance(x.get("@id"), str) and _node_id(x["@id"], base) in ids
+                                          or key in _WHERE and isinstance(a := x.get("address"), dict) and bool(a.get("addressLocality")))
+        else:
+            same = isinstance(x, str) and (x.casefold() in names or _node_id(x, base) in ids)
+        if not same:
+            return ""
+    return _town_name(told[0])
+
+
+def _town_name(address: dict) -> str:
+    v = address.get("addressLocality")
+    text = _WS.sub(" ", unescape(v)).strip() if isinstance(v, str) else ""
+    return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
+
+
+_ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
+
+
+_PARTICLE = re.compile(r"\s(?:(?:de|der|den|di|da|del|della|dos|du|la|le|ten|ter|van|von|zu)\s)+")   # "Jan de Vries"
+_BEHIND = (*_WHOSE, "hiringOrganization", "employer", "organizer", "organiser", "performer", "performers", "author", "host")   # who may have a thing at home
+
+
+def _from_a_home(obj: dict, find: Callable[[str], dict | None]) -> bool:
+    """Whether a private person or a household may be behind a thing or an offer of it: a Person, a text or a name like one, or a pointer to
+    something the page doesn't tell (``_nodes_by_id`` leaves people out)."""
+    offers = obj.get("offers")
+    for of in (obj, *(o for o in (offers if isinstance(offers, list) else [offers])[: MAPPED_CAPS["scan"]] if isinstance(o, dict))):
+        for key in _BEHIND:
+            for who in (of[key] if isinstance(of.get(key), list) else [of.get(key)])[: MAPPED_CAPS["scan"]]:
+                who = _told(who, find)
+                if isinstance(who, dict) and not _types(who) and isinstance(who.get("name"), str):
+                    who = who["name"]   # nothing says it is an organisation
+                if isinstance(who, str) and a_home(_PARTICLE.sub(" ", who)):
+                    return True
+                if isinstance(who, dict) and (_is_person(who) or not who.keys() - {"@id", "@type"} or _named_as_a_home(who, whole=False)):
+                    return True
+    return False
+
+
+def _named_as_a_home(thing: dict, whole: bool = True) -> bool:
+    """Whether a place's name is a person's or a home's; for an organisation (not ``whole``) only a household's, as "Fen Walks" has the
+    capitals of a person's name too."""
+    name = thing.get("name")
+    return any(isinstance(n, str) and a_home(n if whole else n.lower()) for n in (name if isinstance(name, list) else [name]))
+
+
+def _own_town(obj: dict, find: Callable[[str], dict | None]) -> str:
+    """The town a thing's own data puts it in (its ``location`` or ``jobLocation``); "" without one, with two, when a place has none, or when
+    it may be a private person's home, a person's name or a street."""
+    if _from_a_home(obj, find):
+        return ""
+    places = [p for key in ("location", "jobLocation") for p in (obj.get(key) if isinstance(obj.get(key), list) else [obj.get(key)]) if p]
+    towns = []
+    for p in places[:20]:
+        p = _told(p, find)
+        a = _told(p.get("address"), find) if isinstance(p, dict) and not _is_person(p) and not _named_as_a_home(p) else None
+        towns.append(_town_name(a) if isinstance(a, dict) else "")
+    return towns[0] if towns and not may_be_private(towns[0]) and len(places) <= 20 and len({t.casefold() for t in towns}) == 1 else ""
+
+
+def _md_doubt(doc: Doc, town: str) -> bool:
+    """Whether the page's microdata names who offers a thing, where one is, or another town."""
+    for n in doc.find_all(pred=lambda x: "itemprop" in x.attrs):
+        props = set(n.attrs["itemprop"].split())
+        if props & {*_WHOSE, *_WHERE} or "addressLocality" in props and _clip(_md_value(n, [100]), 100).casefold() != town.casefold():
+            return True
+    return False
+
+
+def _with_town(doc: Doc, blobs: list, base: str, how, recs: list[dict], names: list[str]) -> None:
+    """Fills the empty fields for a town in ``recs`` (``_town``). A page that has a label for the field, with a value or not, says itself where
+    its things are: what it says was read, or left out for a reason."""
+    empty = [n for n in names if n in _TOWN_FIELDS and any(n not in rec for rec in recs)]
+    if not empty or not (town := _town(blobs, base)) or _md_doubt(doc, town):
+        return
+    said = speaks_of(doc, empty, [VISITS], _named(how))
+    for rec in recs:
+        rec.update(_with_room(rec, {n: town for n in empty if n not in rec and n not in said}))
+
+
+def _person_at(obj: dict, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
+    """Whether a field's path meets a Person, at its end or on the way."""
+    cur = [obj]
+    for seg in segs:
+        told = [_told(x.get(seg), find) for x in cur]
+        cur = [x for v in told for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)][: MAPPED_CAPS["scan"]]
+        if any(_is_person(x) for x in cur):
+            return True
+    return False
+
+
+def _may_name_a_person(obj: dict, field: str, segs: tuple[str, ...], find: Callable[[str], dict | None] | None) -> bool:
+    """Whether a field for a person (by its own name or a property on its path) gets a text that no organisation on the path vouches for."""
+    if segs[-1] in _URL_PROPS or not (for_a_person(field) or any(map(for_a_person, segs))):
+        return False
+    cur = [obj]
+    for seg in segs:
+        told = [_told(x.get(seg), find) for x in cur]
+        named = [x for v in told for x in (v if isinstance(v, list) else [v]) if x and not _is_person(x)][: MAPPED_CAPS["scan"]]
+        if named and isinstance(named[0], dict) and _ORGANISED.search(" ".join(_types(named[0]))):
+            return False   # the value is the first one's that is no Person
+        cur = [x for x in named if isinstance(x, dict)]
+    return True
+
+
+def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
+    """The fields that may be read where the page shows their name as a label: those without a path (``sent_how`` names them) and the
+    mapped ones, but not a record's name and links, which have places of their own."""
+    s = how.get("structured")
+    unmapped = s.get("shown") if isinstance(s.get("shown"), list) else []
+    called = _name_fields(fields)
+    names = [n for n, segs in fields.items() if n not in called and segs[-1] not in _URL_PROPS]
+    names += [n for n in unmapped if isinstance(n, str) and 0 < len(n) <= MAPPED_CAPS["name"] and n not in fields]
+    return names[: MAPPED_CAPS["fields"]]
+
+
+_MARKED = re.compile(r"[0-9][.,][0-9]{3}(?![0-9])")
+_FIGURE = re.compile(r"[0-9][/.-] ?[0-9]{1,2}[/.-] ?[0-9]")
+
+
+def _dates(how) -> list[str]:
+    named = how["structured"].get("dates")
+    return [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+
+
+def _with_the_years(doc: Doc, recs: list[dict], how) -> None:
+    """A day without its year in a date field gets the one year of the page's heading ("Concerts 2027"), when its weekday agrees."""
+    if not recs or (year := year_of(_heading(doc))) is None:
+        return
+    for name in _dates(how):
+        for r in recs:
+            if isinstance(r.get(name), str):
+                r[name] = finished(name, r[name], year)
+
+
+def _with_the_figures(doc: Doc, recs: list[dict], how, lang: str) -> None:
+    """A date field's day in figures (``07.03.2027``) as year-month-day, where it has one reading. The page's order counts only for a text the
+    page shows: markup may be written by a plugin with another country's order."""
+    if not any(isinstance(v := r.get(name), str) and _FIGURE.search(v) for name in _dates(how) for r in recs):
+        return
+    shown = " ".join(doc.text(MAX_TEXT).split())
+    first = day_first(lang, shown)
+    for name in _dates(how):
+        for r in recs:
+            if isinstance(v := r.get(name), str):
+                r[name] = in_figures(name, v, first if " ".join(v.split()) in shown else None, shown)
+
+
+def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
+    """A number field's whole number in groups of three (``3.418 m``) without the mark, where the page settles what the mark means. Only
+    a text the page shows is settled: markup writes decimals with a point in every language. An ``int`` field takes a comma there for thousands, so
+    on a page that writes its decimals with one the text is changed (``values.doubted``), which leaves the field empty."""
+    named = how["structured"].get("numbers")
+    names = [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+    if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
+        return
+    shown = " ".join(doc.text(MAX_TEXT).split())
+    for name in names:
+        for r in recs:
+            if isinstance(v := r.get(name), str) and _MARKED.search(v):
+                told = ungrouped(v, groups_with(lang, shown, v)) if " ".join(v.split()) in shown else v
+                r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
+
+
+def _named(how) -> Named:
+    """The labels the order names for its fields (``how.structured.labels``), each as its words. One the order's own check refuses is left out
+    here too."""
+    told, roles = how["structured"].get("labels"), how["structured"].get("parts")
+    return Named({n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := words(x)) and not refused(x))
+                  for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {},
+                 roles if isinstance(roles, dict) else None)
+
+
+def _with_room(rec: dict, more: dict[str, str]) -> dict[str, str]:
+    """The values read by their labels, without the longest ones when the record would not fit its hand-off line with them: a record over
+    the line's size is dropped whole (``fit_mapped``), and it had a place without them."""
+    kept = dict(more)
+    while kept and _json_bytes({**rec, **kept}, ascii_only=False) > MAPPED_RECORD_BYTES:
+        del kept[max(kept, key=lambda n: len(kept[n]))]
+    return kept
+
+
+def _is_the_pages(rec: dict, called: Iterable[str], addresses: list[str], heading: str, base: str) -> bool:
+    """Whether a record is what its page is about: it has the page's one heading as its name, and no address of another page."""
+    here = _link(base, base)
+    return bool(heading) and any(str(rec.get(n, "")).casefold() == heading.casefold() for n in called) and all(
+        rec.get(n, here) == here for n in addresses)
+
+
+def _shown(doc: Doc, base: str, how, called: Iterable[str], names: list[str]) -> list[tuple[str, str | None, dict[str, str]]]:
+    """The rows and blocks a page shows with labels, each with its name, its own link and its values."""
+    named = _named(how)
+    heads = frozenset(label for n in called for label in named.get(n, ()))
+    return shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads)
+
+
+def shown_records(doc: Doc, base: str, how) -> list[dict]:
+    """The records of a page without structured data: the rows of its tables and its blocks, read by their labels (``shown.rows``). A row's
+    link is its name's, else the page's own address."""
+    spec = _spec(how)
+    if spec is None:
+        return []
+    fields = spec[1]
+    called = [n for n, segs in fields.items() if segs == ("name",)]
+    names = _labelled(how, fields)
+    if not called or not names:
+        return []
+    page = _link(base, base)
+    named = _named(how)
+    heads = frozenset(label for n in called for label in named.get(n, ()))
+    out: list[dict] = []
+    for name, url, rec in shown_rows(doc, names, lambda href: _link(base, href), [VISITS], _dates(how), named, heads):
+        address = url or page
+        own = {**dict.fromkeys(called, name), **{n: address for n, segs in fields.items() if segs == ("url",) and address}}
+        rec = {**own, **_with_room(own, rec)}
+        if rec not in out:
+            out.append(rec)
+    if out and _TOWN_FIELDS & set(names):
+        here = [r for r, own in ((r, [r[n] for n, segs in fields.items() if segs == ("url",) and n in r]) for r in out)
+                if all(urlsplit(u).netloc == urlsplit(page or "").netloc for u in own)]
+        _with_town(doc, _ld_blobs(doc), base, how, here, names)
+    return out
 
 
 # What fits. Each mapped record must go out on one hand-off line (``handoff.MAX_LINE`` bytes, the line written with
@@ -1303,6 +1702,12 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         recs, info, notes = mapped(doc, url, how), None, []
         if isinstance(how, dict) and "recipe" in how:
             recs, info, notes = _by_recipe(doc, url, how, recs)
+        if not recs and not (info and info["used"]):
+            recs = shown_records(doc, url, how)
+        if _spec(how) is not None:
+            _with_the_years(doc, recs, how)
+            _with_the_figures(doc, recs, how, out["lang"])
+            _without_the_marks(doc, recs, how, out["lang"])
         out["mapped"], fit_notes = fit_mapped(recs, out)
         out["mapped_notes"] = (fit_notes + notes)[:4]
         if info is not None:

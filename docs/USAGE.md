@@ -295,6 +295,46 @@ A name that already exists is refused unless you pass `--replace`; either way `c
 A distributed team: profiles are per client *and* per person who works them. If two people in
 different countries cover the same client, make two profiles with different home bases.
 
+### US drug labels and recalls
+
+The `openfda` adapter reads what the newest US label of a medicine says about interactions, and the medicine's US recalls, for
+up to 10 active ingredients you list. openFDA itself says: "Do not rely on openFDA to make decisions regarding medical care."
+That sentence stands under every label and recall Ninshubur prints. It needs no key; no example or default turns it on.
+
+```bash
+ninshubur sources add us-drug-labels --adapter openfda --param 'ingredients=[ibuprofen, warfarin]' --tier 0 \
+    --owner "openFDA (US Food and Drug Administration)" --owner-url https://open.fda.gov \
+    --terms-url https://open.fda.gov/terms/ --licence "CC0, except GMDN device terms" \
+    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day" --reviewed-by <your name>
+ninshubur run
+```
+
+Open both links and read the terms before you add it: they were not opened when this example was written, and the adapter has so
+far run on invented samples only, never against the live service. `sources add` tests only the label of the first ingredient: if
+openFDA has none for it, the source is refused.
+
+What it reads and how it reads:
+
+- **Names.** The active ingredient, not the brand: plain letters, digits, spaces and hyphens. Any other name is left out, and
+  `sources add` and `run` say so.
+- **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
+  combines several ingredients; the active ingredients on it are printed. Kept: the names, the date, and the sections on drug
+  interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
+  whole label on DailyMed.
+- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
+- **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
+  around a listed name. No model writes, sums up, scores or embeds these texts.
+- **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked
+  for both ways and in the whole sections, also past a cut: one label can name a medicine whose own label says nothing back, so
+  Ninshubur says which one does and which one doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
+- **"not mentioned in these labels"** means that neither name was found in those sections of those two labels, and nothing more. It
+  doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
+- **No match is an error here.** openFDA answers 404 when it finds nothing, so an ingredient without a recall counts under `errors`
+  in the run line. Such an address is asked less and less often, and after five such answers in a row not at all (`health` then says
+  that an address is gone). A recall published after that isn't seen until `ninshubur sources review us-drug-labels --clear`.
+- **Dropped labels.** The detectors flag a word that mixes Latin and Greek letters, such as TNFα, and a label with one is dropped
+  whole. The run line counts it under `dropped`.
+
 ## 6a. Companies
 
 Every hiring item (a Greenhouse posting, a "Who is hiring?" comment) gets one company key. The
@@ -827,7 +867,8 @@ inside a transient unit with those same limits, and installs nothing if the sand
 An **order** is one file that tells the explorer what to collect, where to look and how much to spend: `ninshubur order --help`
 lists its commands, and section 1 of [docs/design/orders/SPEC.md](design/orders/SPEC.md) shows the file.
 
-An order reads the fields it maps from a page's JSON-LD or microdata. A page that has neither can be read with a **recipe**: a
+An order reads the fields it maps from a page's JSON-LD or microdata, and the rest where the page shows a field's name as a label
+([section 6h](#6h-fields-for-an-order-from-one-page)). A page that neither can read can be read with a **recipe**: a
 small data file that says where each of the order's fields sits on one site's pages of one URL shape
 ([docs/design/recipes/SPEC.md](design/recipes/SPEC.md) has the format and its limits). The bench's two recipes are in
 `tests/samples/bench/recipes/`. A recipe holds no page text and names no URL; it runs only inside the parser sandbox, and only
@@ -899,6 +940,156 @@ page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` w
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
+**Values the page only shows.** Many pages keep a value in the text alone: `Condition | Good` in a table, `Deadline: 1 March 2027` in a
+list. An order reads such a value when the label has the words of the field's name, so name a field as the pages do. It needs no "read
+from", and what the structured data gives always comes first. The label may leave out a vague word: `Deadline` fits
+`application_deadline`, but `Cost` does not fit `delivery_cost`. Either word of `fee_or_stipend` fits it. A few words count as one: `place`, `location`, `where`, `town`, `city` and
+`venue`; `price` and `cost`; `licence` and `license`; `deadline`, `apply by`, `closes` and `closing date`; `length` and `duration`.
+
+When a site uses another word, name its label in the order file:
+
+```yaml
+how:
+  structured:
+    types: [Product]
+    map: {name: name, url: url}
+    labels: {fee_or_stipend: [Money], cats: ["OK with cats?"], name: [Family]}
+```
+
+A named label is matched whole, whatever its small and capital letters, marks and plural `s`: `Money` doesn't fit `Money back`. It counts like
+the field's own name, so two different values still give an empty cell. For the field that holds the thing's name it means the table column with
+the names. A field takes up to 5 labels of at most 40 characters. The order is refused, with the reason, when a label is for a person or a way to
+reach one (`Seller`, `Phone`, `Contact`, `First name`, `Led by`) or for a birth (`Born`), when two fields' labels mean the same to the page
+reader (`Places` and `Town`), when one label is named for two fields and it isn't said which gets what (below), when
+the whole block is too large for the page reader, or with `how.recipes: on`. `In`, `On`, `To` and `By`
+can't be named, as mostly a person's name stands there. The order's page keeps the
+labels but has no box for them: change them in the file or with `ninshubur order edit ID 'how.structured.labels.cats=["OK with cats?"]'`.
+
+**One label for two fields.** Some pages write two things in one place: `Starts: North Hall, 09:40`, or `Alder - Brook` in a column `Path`. Name
+the label for both fields, and under `parts` which text takes what:
+
+```yaml
+    labels: {doors: [Starts], hall: [Starts], from: [Path], to: [Path], fee: [Entry], room: [Entry]}
+    parts: {doors: time, from: before, to: after}
+```
+
+- `time`: this field gets the one time of day (`09:40`), the other the rest (`North Hall`).
+- `before` and `after`: the texts on the two sides of the one dash with spaces around it, or of an arrow. `Alder-Brook` has none and is not cut.
+- An `int`, `float` or `money` field beside a text needs no word in `parts`: `£5, Great Barn` gives the fee and the room. The amount or number must be
+  a piece of its own, behind a comma, a spaced dash or in brackets.
+- A state beside it (`£450, Sold`) goes only to an `enum` field, when it is one of its values, or to a text field named for a state, such as `status`
+  or `availability`. An order whose `leave_out` waits for such a word in another field that shares its label is refused, as no row would go.
+
+When a value can't be cut in one sure way, both fields stay empty: two times, two dashes, over 120 characters, `until 22:00`, `Last entry 16:00`, or no time at all. So
+do they when a side of the dash is a day, a state or a level (`Sold - Alder`) or could be a person's name. When the rest tells another kind of thing
+or has words no place has (`Friday, 09:40, North Hall`), only the time is kept. A label that mostly has a person behind it (`Led by`, `With`, `Coach`)
+can't be shared. `ninshubur order preview` says who gets what (`Starts: doors
+takes the time, hall the rest`). To change it, give the labels and the parts in one `ninshubur order edit ID 'how.structured.labels={...}'
+'how.structured.parts={...}'`. The field for the thing's name can't share a label. Without `parts`, `Alder - Brook` under `Path` leaves a field called `from`, `to`, `origin` or `destination` empty,
+as it is two places; under `From` the page says that it is one.
+
+- On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
+  first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
+  about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
+- A page without structured data gives a record for each row of a table with a row of headings, or for each block with a heading of its
+  own. It needs a name (a column called `Name`, `Item` or `Title` or named in `labels`, or the block's heading) and at least half of the order's other fields.
+  A row whose name has no link of its own gets the page's address, so the same thing on two list pages is two rows.
+- A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
+  and capitals: `Oak desk - large` is not `Oak desk`), when that name
+  is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
+- For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
+- Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
+  and a table under a heading such as `Cookies` or `Our team`.
+- Details of a person are left out by known words and patterns, mostly English, so some can get through: labels such as `Seller`, `Owner`,
+  `Author`, `Designer` or `Contact`; a value that looks like an email address, a phone number or a street with its number (a place such as `Pier Road 7`,
+  `Dublin 4` or `Route 66 Museum` stays empty too); a name after a word such as `ask`, `call` or `sold by`; and a whole row or block that shows an email address or a phone number. Where the structured data has a person for a
+  field, the field stays empty; and a field for a person, such as `recruiter`, `coach` or `author`, takes only the name of something the data calls an
+  organisation or a business. A list with a known label for a birth gives no rows. Nor does one with a label mostly
+  people have (`Occupation`, `Age`, `Captain`), when every name in it is two to four words with capitals and none usual in place names. One other
+  name (`Jan de Vries`, `Jane Hill`, `Anna`) lets the whole list through. A plain list of people with nothing but `Name` and `Town` can still give rows.
+- Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a
+  part of the page, so its values can be taken.
+- An empty field called `town`, `city`, `place` or `location` without a "read from" takes the town of the thing's own `location` or
+  `jobLocation` in the structured data; never the street, and nothing when it has two towns or a place without one. It also stays empty when the data shows a
+  person or a household as employer, seller, organiser, performer, author or host, when the place's name looks like a person's or has a known word
+  for a home ("At Ana Novak's home"), and when the town looks like a first and last name or ends in a known street word. So towns of two
+  capitalised words, such as Los Angeles, stay empty here, unless one of the words is usual in place names (New York).
+  Known limit: a home told in another way still gives its town, such as a place called "Casa Novak" or a person named only as `contactPoint`, and
+  so does a first name alone, or `Jan de Vries`, where the town should stand.
+- A field called `town`, `city`, `place` or `location` that is still empty takes the town from the page's own business data (the
+  `addressLocality` of a shop, a shelter, a hostel or another business with a door, in JSON-LD); never its street. It does so only when the
+  page leaves no doubt: one business, one town, nobody else who offers the thing, and no label on the page that says where the thing is. A
+  page that says it only in a sentence ("she is in our Leeds yard") still gets the business's town, which can be wrong. A town in a footer is
+  not read, because there a town and a person's name look the same.
+- An `int` or `float` field reads the one number in a text with a unit or a remark: `6 berths`, `640 cm (outside)`, `12,5 kg`. Say the unit
+  in the field's name (`length_cm`, `weight_kg`, `age_months`, `miles`) or in a label you name (`Beam (cm)`): `6.4 m` then gives 640, and
+  `85 kg` gives nothing. Without it a length, a weight or an area is kept as the page writes it, so one page's metres and another's
+  centimetres would stand in one column; a time such as `2 weeks` stays empty. An `int` field takes a converted number only when it is whole.
+- Two numbers fill a field only when its name or label says which one it wants: `2–6 guests` gives `min_guests` 2 and `max_guests` 6;
+  `640 cm (21 ft)` gives `length_cm` 640 and `length_ft` 21, when both are the same size; `1 h 30 min` gives `duration_min` 90.
+- Any other two numbers, `about 6`, `up to 6`, `6 or more`, `12 per day`, `6?` stay empty: they say more, or can be read in two ways. A comma before
+  three digits marks thousands in an `int` field (`1,649 km` is 1649), but not on a page that writes its decimals with a comma or declares a
+  language that does (`de`, `fr`, `pl`), nor in an order too large to tell the page reader which fields are numbers (many long labels) or with
+  `recipes: on`; in a `float` field that text stays empty. A number the page shows with its unit is settled by
+  another number there with a unit (`3.418 m` is 3418 beside `12,5 km`), if none says the opposite. A price or the language alone does not
+  settle it, and a weight, an area or a volume is never settled: `1.250 kg` may be a shop's way to write 1¼ kg. A phone number, an order number or a year beside words fills no
+  size, and a field with a name for a price reads no remarks. After the number only
+  a unit, the noun of the field's name in the singular or the plural, your labels for it and a few harmless words may stand (`in total`,
+  `outside`). The noun is the last word (`guest_rooms`) or the one before `in`, `of` and the like (`students_in_class`). Any other word leaves
+  the field empty, as it may be another thing's number: `6 berths` for `cabins`, `12 guests` for `guest_rooms`, `30 min break`. So harmless remarks are lost too, such as
+  `6 berths, freshly painted`. Two remarks are known: `net` after a weight, when the field's name does not ask for another one (`gross` needs
+  that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`).
+  If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
+- A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
+  maison`, `Yes, 20 spaces`, `Yes, until 09:00`, `No, staff only`. A word that goes on is no answer (`No charge`, `No smoking`), and an
+  answer with a condition stays empty (`Yes, but only on weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type
+  `str` to the same place.
+- A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:
+  `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
+  `Included`, `Not included`, `Extra`. A plain thing such as `parking`, where neither the name nor a label asks a question, reads only `Available`,
+  `Not available` and `None` (`None` only when its labels add no word to its name; `Not available` also under a label that shares a word with the
+  name). `Included` or `Allowed`
+  beside it can be about a price or a ban, so name them for the field if you want them: `projector: {type: bool, means_yes: [Included], means_no: [Not included]}`.
+  The word stands alone, or after the field's own words (`Booking
+  required`); a remark behind it leaves the field empty, except a few such as `(all year)` or `(20 spaces)`. A field whose name or
+  label has a word for a ban, an absence, "not" or "free of" (`fee_free`, `no_dogs`, `Rauchverbot`, `Zakaz palenia`) gets none of these
+  words, and a field about a price, a fee or a deposit, or about restrictions, reads only `None`. Those words are closed lists in the twelve
+  languages; one they do not have can get through.
+  On a field whose name is no price, `None` and `Not available` do not count under a label that adds to the name without sharing a
+  word with it (`Parkgebühr: Keine` for `parking`), so a label in the page's language leaves them empty too.
+- Where a topic has words of its own, name them for the field, whole words or short phrases, up to 20 for each answer:
+
+  ```yaml
+  fields:
+    parking: {type: bool, means_yes: [Garage, Own car park], means_no: [Street only]}
+  ```
+
+  Capitals don't matter. A cell counts when it is the phrase, or starts with it before a comma, a bracket or a dash and one of the
+  same few remarks. An order is refused when one phrase is in both lists. From the command line:
+  `ninshubur order edit ID 'fields.parking.means_no=Street only, No car park'` (an empty value takes the words away).
+  The order's page has no box for them and keeps them as they are.
+- A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` or `05.01.2027` only when
+  something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
+  reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which
+  many a template says). `14.05.27` also needs the year in full somewhere on the page. A date only the page's markup writes this way is
+  not settled by the page. With a time or a weekday around it the day is read too, in the twelve languages:
+  `Fri 15 January 2027, 7 pm`, `15 de enero de 2027`. The field stays empty when any other
+  word stands after the day (`postponed`, `results announced`), also a place (`15. Januar 2027, Kassel`), as a cancelled day is
+  written the same way (`Entfällt`), when there is a second date, or when the weekday is another day's.
+- `Fri 12 March` under a page heading `Concerts 2027` is read as 12 March 2027, when the page has one main heading (`h1`) with one year in
+  it. The text must have a weekday, and it must be the day's in that year. Without a weekday the date stays empty, as scholarships for
+  2027 often open in 2026; `Season 2027` and `2026/27` give no year.
+- `5–9 March 2027` fills a `date` field only when its name says which day it wants: `start`, `start_date`, `opens` or `first_day` take the
+  5th, `end`, `end_date`, `closes` or `last_day` the 9th. If the name says neither, a label you name can
+  (`Starts`). `from 5 March 2027` fills only the first kind, `until 9 March 2027` the second
+  and a `deadline`.
+- A page may say `Rolling`, `Open all year` or `15 January` without a year where the order asks for a `date`. The date stays empty, because it is none. To keep
+  the page's words too, add a `str` field with the same name and `_text` after it, without `read from` and without a label: `deadline_text`
+  for `deadline`. It is filled only when the date is empty, and only with a text made of words about time, up to 60 characters; most of the
+  words it knows are English. `Rolling, ask Jane Roe` leaves both cells empty. Dates sort, export and compare as before.
+
+Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
+
 ## 6i. Empty cells in an order's rows
 
 Above the rows on the order's page, and under the table of `ninshubur order results ID`, each field that is not full has one line: how
@@ -967,8 +1158,20 @@ stay together from the page to the file:
 - A sign that several currencies share stays a sign: `$` can be 29 currencies, `£` seven, `kr` four. Ninshubur stores the code only
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
-  and a quarter in one country, one and a quarter in another), a range or `from £5`, a price with other words, two currencies, a minus
+  and a quarter in one country, one and a quarter in another), a range or `from £5` (but see below), a price with other words, two currencies, a minus
   sign, and a number with no currency anywhere.
+- A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
+  The words are a closed list in the twelve languages.
+- `€40 per seat` or `per ticket`, `£40 including breakfast`, and `£12 per person` in a field for an entry or course fee give the amount.
+  Beside "including" or "with" only something to eat, to use or to be shown may stand (breakfast, tools, a guide); any other word, such as
+  `with VAT`, `with insurance` or `children lunch included`, leaves the field empty.
+  A second sum in brackets is left out when its words say that it is for something more, for other people, or an older price:
+  `25 € (with lunch: 40 €)`, `£12 (members £8)`, `£40 (was £60)`. `£60 (now £40)` stays empty.
+- A remark that says what the price is for counts only when the field's name says the same: `£45 per night` fills `price_per_night` and
+  not `price`, `£200 deposit` fills `deposit`, `£40 ex VAT` fills `price_ex_vat`. `from £45` fills `price_from` or `min_price`, and a
+  range such as `£45–£60` gives its lower end to `price_min` and its upper end to `price_max`. In every other field these stay empty: `£40 plus VAT`,
+  `£12 members`, `£5 each`, `£12 per person` (a cabin's price may be four of those), `from £45`, `£12, £8 children`. To keep the page's words, map a second field of type `str` to the same place. `Free` fills no `money`
+  field, as it names no currency.
 - An English ending that says the price is open to an offer is taken off: `ono`, `obo` and `ovno`, with or without points, and `or
   nearest offer`, `or near offer`, `or very near offer`, `or best offer`. The field holds the price asked and not that it can be bargained. Any
   other sentence about offers (`£600 or best offer over £500`, `offers over £500`) is left out.
@@ -980,20 +1183,70 @@ stay together from the page to the file:
   JSON (`ninshubur order results ID --json`) the field is `{"amount": "1400", "currency": "EUR"}`, the amount as text so that nothing is rounded.
 - A `money` field can't be required: an order that says so is refused, because one price written two ways (`£1,400.00`, `1400 GBP`)
   would make two rows of one record.
-- The type `float` still takes a bare number only, and Try says so when a price has a currency with it.
+- The type `float` takes no currency, and Try says so when a price has a currency with it.
 - In an `int` field a comma before every group of exactly three digits marks thousands: `91,450` is 91450. `91,45`, `1,23,456` and
   `1,049.90` are left out. A `float` field takes no comma, because `1,649` is 1.649 on some pages. For the same reason Try on a page suggests
   text (`str`) for a number with a comma; choose `int` when you know it is a whole number. Known risk: in an `int` field a page's `1,649`
-  that means 1.649 is read 1,000 times too high.
+  that means 1.649 is read 1,000 times too high, when neither the page's language nor its other numbers show that it writes decimals
+  with a comma; when they do, the field stays empty.
 
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.
 
-**When an order stops.** *Stop at records* counts different records, the rows you will see in the table: a record on two pages of a site,
-or read again, counts once. The Orders list counts the same way. Two records are the same when their site and the values of their
+**When an order stops.** *Stop at records* counts different records: a record on two pages of a site,
+or read again, counts once. The Orders list counts the same way. Rows that the order's own words leave out of the table (6l) are
+counted too, because their records are stored. Two records are the same when their site and the values of their
 required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
 hold whatever the count says.
+
+## 6l. Orders: rows you don't want
+
+Say which words in which field mean "not this one", and those rows leave the table. In the order file:
+
+```yaml
+leave_out:
+  status: [sold, reserved]
+  name: [wanted]
+```
+
+On the page, write them in the field's "leave out" box in What, with commas between them. From the command line:
+
+```
+ninshubur order edit used-vans 'leave_out.status=sold, reserved'   # an empty value takes the words away again; add --yes when the order runs
+ninshubur order results used-vans                                  # the table, and how many rows each word left out
+ninshubur order results used-vans --left-out                       # the rows that were left out, each with its field and word
+```
+
+**What counts as the word.** The whole word or phrase, anywhere in that field; capitals, accents and punctuation make no difference.
+`sold` leaves out "Sold", "SOLD!" and "sold, collected on Friday", but not "unsold" or "soldier". Write each form of a word you mean, because another form is another word: `sold, sells`; `venduto, venduti`.
+A few cases to know:
+
+- A row stays when its field says no to the word: "not sold", "no longer reserved", "nicht mehr reserviert", "keine Reservierung", "sans caution",
+  "ya no está reservado", "not sold or reserved" (for both words), "Sold: no". Ninshubur knows a fixed list of such words in several languages; a "not" further away or in another
+  language is not noticed. "No. 5 sold" and "no reserve, sold" do go. Where it could be read both ways the row stays.
+- Everything else with the word goes, also "sold separately" and a name that holds it ("Wanted: a van", but "The Most Wanted Van" too).
+  So prefer a field that says one thing, such as `status`, and look at the rows left out once.
+- In Chinese, Japanese, Thai and other scripts written without spaces, the word counts wherever its letters stand together.
+- An empty field never leaves a row out, and a word looks only at its own field.
+- Words are taken literally: `*` or `.` is not a pattern. A `+` or `#` straight after a letter belongs to the word, so `C++` is not `C`. Because
+  accents make no difference, Vietnamese `bán` finds `bàn` too.
+
+**Nothing is lost.** The records stay stored. The preview, the table and `order sheet` say how many rows were left out and by
+which word, and both pages with the table have a button that shows those rows (at most 200; the command shows them all). Take a word away and its
+rows are back at once, without a new crawl. The CSV and the sheet hold only the rows that stayed.
+
+The Orders list, the order's page and `order list` say it too, for example "20 stored rows: 12 in the table, 8 left out by the order's words".
+That is every row stored for the order, less those a detector flagged. The number of records beside it is another count: the records of the
+last 14 days (6k), and on the order's page those since it was last started. So an older order can show "0 records" beside 20 stored rows, and
+nothing is lost.
+
+"How many rows have a value" (6i) counts the left-out rows too, so a "read from" path is not called wrong because the rows it filled are not wanted. A sheet you drew before you set
+the words may hold rows that have left the table; `order score` says so.
+
+**Limits.** Only fields of the order can be named, because nothing else on a page is stored: to leave out by status, give the order a `status`
+field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so a word that stands in none of them is refused. A field takes 20 words of at most
+60 characters, each with two letters or digits or more (or one letter with its sign, like `C#`) and no comma. Anything else is refused with the reason.
 
 ## 7. Tuning before real work starts
 

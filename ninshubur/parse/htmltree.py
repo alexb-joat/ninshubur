@@ -18,6 +18,14 @@ from html.parser import HTMLParser
 DROP = frozenset({"script", "style", "template", "iframe", "object", "embed", "svg", "noscript", "canvas", "audio", "video", "math"})
 VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"})
 KEEP_ATTRS = frozenset({"href", "alt", "title", "itemprop", "itemtype", "itemscope", "class", "content", "datetime", "name", "property", "type", "rel"})
+# HTML lets a page leave out these closing tags. A tag here closes the open ones it names, up to the nearest tag of the second set.
+_ROW, _GROUP = frozenset({"td", "th", "tr"}), frozenset({"td", "th", "tr", "tbody", "thead", "tfoot", "caption"})
+_TABLE = frozenset({"table"})
+_LIST = frozenset({"ul", "ol", "menu", "dl", "table", "td", "th", "section", "article", "nav", "header", "footer", "main", "aside",
+                   "blockquote", "form", "figure", "fieldset", "details"})
+CLOSES = {"td": (frozenset({"td", "th"}), _TABLE | {"tr"}), "th": (frozenset({"td", "th"}), _TABLE | {"tr"}), "tr": (_ROW, _TABLE),
+          **{t: (_GROUP, _TABLE) for t in ("tbody", "thead", "tfoot")},
+          "li": (frozenset({"li"}), _LIST), "dt": (frozenset({"dt", "dd"}), _LIST), "dd": (frozenset({"dt", "dd"}), _LIST)}
 MAX_ATTR = 2048
 MAX_TEXT = 4096
 MAX_LD_BLOCK = 200_000
@@ -148,6 +156,16 @@ class _Parser(HTMLParser):
         self.stopped = False
 
     # -- helpers
+    def _close(self, left_open: frozenset[str], within: frozenset[str]) -> None:
+        cut = 0
+        for i in range(len(self.stack) - 1, 0, -1):
+            if self.stack[i].tag in within:
+                break
+            if self.stack[i].tag in left_open:
+                cut = i
+        if cut:
+            del self.stack[cut:]
+
     def _attrs(self, attrs) -> dict[str, str]:
         out: dict[str, str] = {}
         for k, v in attrs:
@@ -177,6 +195,8 @@ class _Parser(HTMLParser):
             self.doc.dropped += 1
             self.drop_depth = 1
             return
+        if tag in CLOSES:
+            self._close(*CLOSES[tag])
         parent = self.stack[-1]
         if parent.depth + 1 > self.max_depth or self.doc.count >= self.max_nodes:
             self.doc.limited = True
