@@ -271,7 +271,8 @@ def lines(s: Score, order, now_rows: int, left_out: str = "") -> list[str]:
         out.append(f"{s.repeats} {'line repeats' if s.repeats == 1 else 'lines repeat'} a row and its answer, so "
                    f"{'it was' if s.repeats == 1 else 'they were'} not counted again")
     if left_out:
-        out.append(f"{left_out}. A sheet drawn before the {'words or conditions' if order.keep else 'words'} were set may hold such rows; `ninshubur order sheet {order.id}` draws a new one")
+        what = "words or conditions" if order.keep else "words"
+        out.append(f"{left_out}. A sheet drawn before the {what} were set may hold such rows; `ninshubur order sheet {order.id}` draws a new one")
     out += [f"  what was asked for        {_share(s.fit, s.answered, whole)}",
             f"  nothing wrong or missing  {_share(s.clean, s.fit, whole)}, of the rows that fit"]
     if gone:

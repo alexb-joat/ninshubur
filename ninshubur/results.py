@@ -905,7 +905,8 @@ def cmd_order_results(args, app) -> int:
         if not order.leave_out and not order.keep:
             print(f"order results: order {order.id} has no leave_out words, so they leave no row out", file=sys.stderr)
             return 2
-        said = [(key, words) for key, words, there in (("left_out_by_words", "words", order.leave_out), ("left_out_by_keep", "conditions", order.keep)) if there]
+        ask = (("left_out_by_words", "words", order.leave_out), ("left_out_by_keep", "conditions", order.keep))
+        said = [(key, words) for key, words, there in ask if there]
         line = "\n".join(table.get(key, {}).get("line", f"0 rows left out by the order's {words}") for key, words in said)   # no database yet: no row
         table = left_out_table(table)
     if args.json:
