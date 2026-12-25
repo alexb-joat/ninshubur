@@ -32,6 +32,7 @@ from typing import Any
 import yaml
 
 from . import lockfile, money, orderwords
+from .explorer import yesno
 from .home import data_home
 from .logs import now_iso, read_jsonl
 from .policy import check_url
@@ -58,7 +59,7 @@ MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
 MAX_PAGES_PER_DAY = PAGES_PER_RUN * 24      # the most the explorer can read in a day: an order's quota lives under it
 TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "where", "how", "much")
-FIELD_KEYS = ("type", "required", "values", "max", "max_items")
+FIELD_KEYS = ("type", "required", "values", "max", "max_items", *yesno.KEYS)
 
 
 class OrderError(ValueError):
@@ -221,7 +222,10 @@ def _field(name: Any, spec: Any) -> dict:
         if not _whole(spec["max_items"]) or not 1 <= spec["max_items"] <= lim["list_max"]:
             raise OrderError(f"{where}: max_items must be a whole number from 1 to {lim['list_max']}, got {spec['max_items']!r}")
         out["max_items"] = spec["max_items"]
-    return out
+    words, why = yesno.order_words(spec)
+    if why:
+        raise OrderError(f"{where}: {why}")
+    return {**out, **words}
 
 
 def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
@@ -635,7 +639,8 @@ def _value(text: str) -> Any:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where`` and the words of ``leave_out.FIELD`` a plain ``a.example,b.example`` is split at the commas. An empty VALUE removes the key. The id and the
+    three lists in ``where``, the words of ``leave_out.FIELD`` and a field's ``means_yes`` and
+    ``means_no`` a plain ``a,b`` is split at the commas. An empty VALUE removes the key. The id and the
     state are not editable. Raises OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
@@ -648,7 +653,7 @@ def edited(order: Order, assignments: list[str]) -> Order:
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
         val = _value(raw)
-        if (key in LIST_KEYS or key.startswith("leave_out.")) and isinstance(val, str):
+        if (key in LIST_KEYS or key.startswith("leave_out.") or key.rpartition(".")[2] in yesno.KEYS) and isinstance(val, str):
             val = [x.strip() for x in val.split(",") if x.strip()]
         parts = key.split(".")
         node: Any = data

@@ -8,6 +8,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A `bool` field reads a yes or a no said by meaning, where the field's name fits: `Required` or `Optional` for `permit_required`, `Forbidden` for `dogs_allowed`, `Not included` for `breakfast_included`, only `Available`, `Not available` or `None` for a plain `parking` (not under a label about something else, such as `Parking fee`); also `Yes, 20 spaces` and `No, staff only`. An order can name its own words for a field (`means_yes`, `means_no`). A sentence or a condition stays empty, and so does a field that asks the opposite (`fee_free`, `Rauchverbot`) or an included price (`Admission`) when its word is on a closed list; one that is not can get through.
+
 - An empty field called `town`, `city`, `place` or `location` takes the town of a thing's own `location` or `jobLocation` in the structured data, also when the order names no path for it. Never the street, and nothing when there are two towns or a place without one.
 
 - A field for a person (`recruiter`, `contact`, `coach`, `author`) is filled from structured data only with the name of something the data calls an organisation or a business. A name without a type, which could be a person's, now leaves it empty.

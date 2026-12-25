@@ -938,8 +938,32 @@ reader, or with `how.recipes: on`. The order's page keeps the labels but has no 
   that word in the name), and a bracket that only says where one of the rooms is (`4 bedrooms (one on the ground floor)`).
   If a site counts in other words (`6 Plätze` for `berths`), name them as a label.
 - A `bool` field reads `true` and `false`, and a yes or a no in twelve languages at the start of the text: `Yes`, `Nein`, `Oui, derrière la
-  maison`. A word that goes on is no answer (`No charge`, `No smoking`), and an answer with a condition stays empty (`Yes, but only on
-  weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type `str` to the same place.
+  maison`, `Yes, 20 spaces`, `Yes, until 09:00`, `No, staff only`. A word that goes on is no answer (`No charge`, `No smoking`), and an
+  answer with a condition stays empty (`Yes, but only on weekdays`, `Ja, auf Anfrage`); to keep those words, map a second field of type
+  `str` to the same place.
+- A `bool` field also reads a few words of meaning, in the same languages, when they fit what its name or label asks. `permit_required`:
+  `Required`, `Mandatory`, or `Not required`, `Optional`. `dogs_allowed`: `Allowed`, `Not permitted`, `Forbidden`. `breakfast_included`:
+  `Included`, `Not included`, `Extra`. A plain thing such as `parking`, where neither the name nor a label asks a question, reads only `Available`,
+  `Not available` and `None` (`None` only when its labels add no word to its name; `Not available` also under a label that shares a word with the
+  name). `Included` or `Allowed`
+  beside it can be about a price or a ban, so name them for the field if you want them: `projector: {type: bool, means_yes: [Included], means_no: [Not included]}`.
+  The word stands alone, or after the field's own words (`Booking
+  required`); a remark behind it leaves the field empty, except a few such as `(all year)` or `(20 spaces)`. A field whose name or
+  label has a word for a ban, an absence, "not" or "free of" (`fee_free`, `no_dogs`, `Rauchverbot`, `Zakaz palenia`) gets none of these
+  words, and a field about a price, a fee or a deposit, or about restrictions, reads only `None`. Those words are closed lists in the twelve
+  languages; one they do not have can get through.
+  On a field whose name is no price, `None` and `Not available` do not count under a label that adds to the name without sharing a
+  word with it (`Parkgebühr: Keine` for `parking`), so a label in the page's language leaves them empty too.
+- Where a topic has words of its own, name them for the field, whole words or short phrases, up to 20 for each answer:
+
+  ```yaml
+  fields:
+    parking: {type: bool, means_yes: [Garage, Own car park], means_no: [Street only]}
+  ```
+
+  Capitals don't matter. A cell counts when it is the phrase, or starts with it before a comma, a bracket or a dash and one of the
+  same few remarks. An order is refused when one phrase is in both lists. From the command line:
+  `ninshubur order edit ID 'fields.parking.means_no=Street only, No car park'` (an empty value takes the words away).
 - A `date` field reads `15 January 2027` and `January 15, 2027`. It reads `05/01/2027` or `05.01.2027` only when
   something settles which number is the day: another date in the list or elsewhere on the page (`14/01/2027`), a weekday that fits one
   reading only, or the page's declared language, where all its writers put the day first (`de`, `fr`, `en-GB`; not `en` or `en-US`, which

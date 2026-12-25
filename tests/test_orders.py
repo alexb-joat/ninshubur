@@ -210,7 +210,7 @@ def test_an_unknown_key_is_refused_wherever_it_is():
     assert refusal(lambda d: d["where"].update(proxy="x")) == "where: unknown key 'proxy' (allowed: sites, search, sources)"
     assert refusal(lambda d: d["how"].update(code="x")) == "how: unknown key 'code' (allowed: structured, recipes, person_fields)"
     assert refusal(lambda d: d["fields"]["name"].update(path="x")) == (
-        "field name: unknown key 'path' (allowed: type, required, values, max, max_items)")
+        "field name: unknown key 'path' (allowed: type, required, values, max, max_items, means_yes, means_no)")
 
 
 def test_string_and_list_sizes_are_capped_by_what_the_order_may_ask():
