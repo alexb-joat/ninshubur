@@ -306,7 +306,9 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
         room -= 1
         yield row
     waits = {i: o.again for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead) and o.again}
-    for row in fr.due_again(waits, max(room, 0) if waits else 0, skip_sites=sites):
+    if not waits or room <= 0:  # also the forecast's planner, which knows new pages only
+        return
+    for row in fr.due_again(waits, room, skip_sites=sites):
         oid = row["order_id"]
         if oid in left:
             if left[oid] <= 0:
