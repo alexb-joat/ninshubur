@@ -70,6 +70,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The line `ninshubur run` prints for a source says why a request failed, such as `HTTP 404 from https://blog.example.com/feed.xml`, and what to do next. It only counted the errors, beside `health ok`, so a mistyped feed address looked fine.
 - `scheduler.tick_s` in config.yaml must be 1 second or more. With 0 or a negative number the daemon went round without a pause and kept a processor core busy, and a word there ended it in a Python error; now `ninshubur check` and every other command refuse the value and say what to write.
 - A file or folder that can't be used is named in one line with what to do, where a command used to end in a Python error: `config.yaml`, `profiles.yaml`, `settings.yaml` or `boards.yaml` saved in another character set than UTF-8, a list where names belong under `sources`, `trust` or `profiles`, a data folder that is a file or can't be written, and a database that is damaged, in use, write-protected or on a full disk.
+- `ninshubur health`, `/healthz` and the page no longer say "ok" when the database can't be read: the new reason `database_unreadable` names it, and the exit code is 1.
 
 ## 0.3.2 - 2026-12-19
 

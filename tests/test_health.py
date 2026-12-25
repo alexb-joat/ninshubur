@@ -337,7 +337,7 @@ def test_a_part_that_cannot_be_read_skips_its_rule_and_does_not_fail(home):
     (home / "ninshubur.db").write_bytes(b"not a database")
     (home / "explorer").mkdir()
     (home / "explorer" / "explorer.db").write_bytes(b"not a database either")
-    assert health.check(home, NOW).state == "ok"
+    assert codes(health.check(home, NOW)) == ["database_unreadable"]  # main's own is named; the explorer's is skipped
 
 
 def test_the_check_writes_nothing(home):
@@ -376,3 +376,18 @@ def test_the_command_works_when_the_config_is_broken(home, capsys, monkeypatch):
     (home / "config.yaml").write_text("sources: [unclosed")
     assert main(["health"]) == 0
     assert "health: ok" in capsys.readouterr().out
+
+
+# -- the database itself ----------------------------------------------------------------------------------------------
+def test_a_database_that_cannot_be_read_is_degraded_and_named(home, capsys):
+    (home / "ninshubur.db").write_text("not a database at all, sorry", encoding="utf-8")
+    h = health.check(home, 1000.0)
+    assert codes(h) == ["database_unreadable"] and h.state == "degraded" and h.since == 1000
+    assert "ninshubur.db" in h.why[0].text and "`ninshubur status`" in h.why[0].text
+    assert main(["health", "--json"]) == 1 and '"database_unreadable"' in capsys.readouterr().out
+
+
+def test_an_empty_or_a_missing_database_is_no_reason(home):
+    assert health.check(home, 1000.0).state == "ok"
+    (home / "ninshubur.db").write_bytes(b"")
+    assert health.check(home, 1000.0).state == "ok"

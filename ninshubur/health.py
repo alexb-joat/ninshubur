@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Seven rules, each a short code, one plain sentence and a start time:
+Eight rules, each a short code, one plain sentence and a start time:
 
+``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``stop_file``       a STOP file is present (the global one, or the explorer's own): ``stopped``.
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait: ``degraded``.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``.
@@ -79,6 +80,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     if stop is not None:
         rows.append(stop)
     else:
+        if (hit := _database_unreadable(home, now)) is not None:  # first: most rules below say nothing without it
+            rows.append(hit)
         beats = heartbeat.read(home, now - 60 * 86400, now)
         excused = heartbeat.excused(beats, now)
         for rule in (_explorer_idle, _sources_overdue, _address_gone, _source_failed, _handoff_unread, _lock_expired):
@@ -154,6 +157,25 @@ def _explorer_conn(home: Path) -> sqlite3.Connection | None:
         return connect_readonly(path=Path(home) / "explorer" / DB_NAME)
     except (FileNotFoundError, sqlite3.Error):
         return None
+
+
+def _database_unreadable(home: Path, now: float) -> Reason | None:
+    """A database that is missing is a new folder, and one that is locked for a moment is in use: neither is a reason."""
+    conn = None
+    try:
+        conn = connect_readonly(home)
+        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    except FileNotFoundError:
+        return None
+    except sqlite3.Error as e:
+        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return None
+        return Reason("database_unreadable", "The database ninshubur.db can't be read, so nothing is stored and the sources can't "
+                                             "be checked. `ninshubur status` says why and what to do.", now, "degraded")
+    finally:
+        if conn is not None:
+            conn.close()
+    return None
 
 
 def _main_conn(home: Path) -> sqlite3.Connection | None:
