@@ -35,3 +35,70 @@ def test_the_cli_csv_is_utf_8_whatever_the_console_uses(home, monkeypatch, encod
     sys.stdout.flush()
     out = raw.getvalue().decode("utf-8")
     assert out.startswith("\ufeff") and NAME + "?[2J" in out  # still through the terminal guard
+
+
+# -- the Orders tab, its own functions run in node -----------------------------------------------------------------------------------
+FORM = {"id": "open-days", "title": "t", "question": "q",
+        "fields": {"name": {"type": "str", "required": True}, "date": {"type": "str"}, "place": {"type": "str"}},
+        "where": {"sites": ["a.example"]},
+        "how": {"structured": {"types": ["Event"], "map": {"date": "startDate", "place": "location.name"},
+                               "labels": {"date": ["When"], "place": ["When"]},
+                               "parts": {"place": "after", "date": "before"}}},
+        "much": {"pages_per_day": 20, "budget_share": 0.1}}
+
+# a page of objects: enough of h(), put() and the form's widgets to type in the field table and read what it shows
+DOM = """
+const flat = (a) => a.flat(9).filter(Boolean);
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: flat(kids), on: {}, value: '', addEventListener(t, f) { this.on[t] = f; }, querySelectorAll: () => [] });
+const put = (box, ...kids) => { box.kids = flat(kids); };
+const saveFlow = () => 0, bind = () => h('input'), X = { menu: () => h('button') }, edited = () => {}, kbd = () => null, st = (a, b) => b;
+const all = (n, label, out = []) => {
+  if (n && n.props) { if (String(n.props['aria-label'] || '').startsWith(label)) out.push(n); n.kids.forEach((k) => all(k, label, out)); }
+  return out;
+};
+const type = (el, text) => { el.value = ''; el.on.input(); for (const c of text) { el.value += c; el.on.input(); } };
+"""
+
+
+def page(script: str):
+    if (node := shutil.which("node")) is None:
+        pytest.skip("node is not installed: the form was not run")
+    js = (Path(orders.__file__).parent / "static" / "orders.js").read_text(encoding="utf-8")
+    start = js.index("  function fieldsTable(types)")
+    table = js[start:js.index("\n  }\n", start) + 4]
+    preview = js[js.index("  function drawPreview()"):js.index("  /* ---- Try on a page ---- */")]
+    code = (DOM + "const split = (s) => String(s).split(',').map((x) => x.trim()).filter(Boolean), "
+            "lines = (s) => String(s).split('\\n').filter(Boolean), num = Number;\n"
+            + js[js.index("  function formFrom(o)"):js.index("  const dirty = ")] + table + preview
+            + f"const S = {{ form: formFrom({json.dumps(FORM)}), isNew: true }}, dirty = () => true;\n"
+            + "const box = fieldsTable([]); const names = () => all(box, 'Field ').filter((e) => e.tag === 'input'), "
+            "reads = () => all(box, 'Read ').map((e) => e.value), body = () => toBody(S.form);\n" + script)
+    out = subprocess.run([node, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert out.returncode == 0, out.stderr[-600:]
+    return json.loads(out.stdout)
+
+
+def test_typing_a_name_that_passes_through_another_field_s_name_takes_nothing_from_it():
+    how = page("type(names()[2], 'date_end'); console.log(JSON.stringify(body().how.structured));")
+    assert how["map"] == {"date": "startDate", "date_end": "location.name"}
+    assert how["labels"] == {"date": ["When"], "date_end": ["When"]}
+    assert how["parts"] == {"date_end": "after", "date": "before"}
+
+
+def test_a_new_field_named_like_a_renamed_one_starts_empty():
+    got = page("""type(names()[1], 'start');
+all(box, 'Read ');
+const add = flat(box.kids).at(-1).kids[0]; add.on.click(); type(names()[3], 'date');
+console.log(JSON.stringify([body().how.structured.map, reads()]));""")
+    assert got == [{"start": "startDate", "place": "location.name"}, ["", "startDate", "location.name", ""]]
+
+
+def test_two_fields_of_one_name_cannot_be_saved():
+    got = page("""type(names()[2], 'date');
+const els = { preview: h('div') }; S.preview = { ok: true, body: { ok: true } };
+drawPreview();
+const texts = (n) => typeof n === 'string' ? n : (n.kids || []).map(texts).join(' ');
+const buttons = els.preview.kids.at(-1).kids.filter((e) => e.tag === 'button');
+console.log(JSON.stringify([texts(els.preview), buttons.slice(1).map((b) => b.props.disabled), reads()]));""")
+    assert "two fields are called date" in got[0] and got[1] == [True, True]
+    assert got[2] == ["", "startDate", "location.name"]  # each row still shows its own

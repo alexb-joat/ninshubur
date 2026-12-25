@@ -347,6 +347,15 @@
     };
   }
   const WORDY = ['str', 'list_str', 'enum'];   // the types whose rows a word can leave out (orderwords.FIELD_TYPES)
+  /* A field's mappings stay under the key its row had when the form was built, so typing a name moves nothing and takes nothing
+     from the field whose name it passes through. byName reads them under the names the rows have now. */
+  const keyOf = (r) => r.key === undefined ? r.name : r.key;
+  const byName = (f, m) => {
+    const now = new Map(f.fields.map((r) => [keyOf(r), r.name.trim()]));
+    return Object.fromEntries(Object.entries(m).filter(([k]) => now.get(k)).map(([k, v]) => [now.get(k), v]));
+  };
+  const twice = (f) => f.fields.map((r) => r.name.trim()).find((n, i, all) => n && all.indexOf(n) !== i);
+  let added = 0;   // a row added by hand gets a key no field name can be
   function toBody(f) {
     const fields = {}, leave = {};
     for (const r of f.fields) {
@@ -365,11 +374,11 @@
     const how = { recipes: 'off', person_fields: 'off' };
     if (types.length) {
       const map = {};
-      for (const [k, v] of Object.entries(f.map)) if (String(v).trim() && fields[k]) map[k] = String(v).trim();
+      for (const [k, v] of Object.entries(byName(f, f.map))) if (String(v).trim()) map[k] = String(v).trim();
       how.structured = { types, map };
-      const labels = Object.fromEntries(Object.entries(f.labels).filter(([k]) => fields[k]));
+      const labels = byName(f, f.labels);
       if (Object.keys(labels).length) how.structured.labels = labels;
-      const parts = Object.fromEntries(Object.entries(f.parts).filter(([k]) => labels[k]));   // the server drops the part of a field that shares no label any more
+      const parts = Object.fromEntries(Object.entries(byName(f, f.parts)).filter(([k]) => labels[k]));   // the server drops the part of a field that shares no label any more
       if (Object.keys(parts).length) how.structured.parts = parts;
     }
     const much = { pages_per_day: num(f.ppd), budget_share: typeof num(f.share) === 'number' ? Math.round(num(f.share) * 100) / 10000 : num(f.share), look_again: f.look.trim() };
@@ -427,14 +436,14 @@
       const rowsEl = f.fields.map((r, i) => {
         const nm = h('input', { class: 'inp mono', type: 'text', maxlength: 32, 'aria-label': 'Field ' + (i + 1) + ' name', placeholder: 'name' });
         nm.value = r.name;
-        nm.addEventListener('input', () => { const old = r.name; r.name = nm.value; for (const m of [f.map, f.labels, f.parts]) if (m[old] !== undefined && old !== r.name) { m[r.name] = m[old]; delete m[old]; } edited(); });
+        nm.addEventListener('input', () => { r.key = keyOf(r); r.name = nm.value; edited(); });
         const type = X.menu('Type of ' + (r.name || 'field ' + (i + 1)), types, r.type, (v) => { r.type = v; fill(i); edited(); });
         const req = h('input', { type: 'checkbox', 'aria-label': (r.name || 'field ' + (i + 1)) + ' is required' });
         req.checked = r.required;
         req.addEventListener('change', () => { r.required = req.checked; edited(); });
         const map = h('input', { class: 'inp mono', type: 'text', maxlength: 80, disabled: !mapOn, placeholder: mapOn ? 'for example provider.name' : 'set a type in How', 'aria-label': 'Read ' + (r.name || 'field ' + (i + 1)) + ' from' });
-        map.value = f.map[r.name] || '';
-        map.addEventListener('input', () => { f.map[r.name] = map.value; edited(); });
+        map.value = f.map[keyOf(r)] || '';
+        map.addEventListener('input', () => { f.map[keyOf(r)] = map.value; edited(); });
         const x = h('button', { class: 'pp-x', type: 'button', 'aria-label': 'Remove field ' + (r.name || i + 1) }, '✕');
         x.addEventListener('click', () => { f.fields.splice(i, 1); fill(-1); edited(); });
         const extra = [];
@@ -446,7 +455,7 @@
         return h('div', { class: 'or-fr' }, nm, h('span', { class: 'or-ft' }, type, extra), h('span', { class: 'or-fq' }, req), map, x);
       });
       const add = h('button', { class: 'btn sm', type: 'button' }, '+ field');
-      add.addEventListener('click', () => { if (f.fields.length < 30) { f.fields.push({ name: '', type: 'str', required: false, max: '', max_items: '', values: '', leave: '' }); fill(f.fields.length - 1); edited(); } });
+      add.addEventListener('click', () => { if (f.fields.length < 30) { f.fields.push({ key: '#' + ++added, name: '', type: 'str', required: false, max: '', max_items: '', values: '', leave: '' }); fill(f.fields.length - 1); edited(); } });
       put(box, head, rowsEl, h('div', null, add));
       if (typeof focus === 'number' && focus >= 0) { const e = box.querySelectorAll('.or-fr')[focus]; if (e) e.querySelector('button').focus(); } else if (focus === -1) add.focus();
     };
@@ -511,8 +520,8 @@
     return {
       what: (f.title || 'untitled') + ' · ' + plural(fields.length, 'field', 'fields'),
       where: lines(f.sites).length + ' sites' + (lines(f.search).length ? ' · ' + plural(lines(f.search).length, 'search term', 'search terms') : '') + (f.sources.length ? ' · ' + f.sources.length + ' sources' : ''),
-      how: (split(f.types).length ? split(f.types).join(', ') + ' data (JSON-LD, then microdata)' : 'no structured types yet') + (Object.keys(f.labels).length ? ' · labels named for ' + Object.keys(f.labels).join(', ') : '')
-        + (Object.keys(f.parts).length ? ' · parts: ' + Object.entries(f.parts).map(([n, p]) => `${n} ${p}`).join(', ') : '') + ' · recipes not built yet · person fields off',
+      how: (split(f.types).length ? split(f.types).join(', ') + ' data (JSON-LD, then microdata)' : 'no structured types yet') + (Object.keys(byName(f, f.labels)).length ? ' · labels named for ' + Object.keys(byName(f, f.labels)).join(', ') : '')
+        + (Object.keys(byName(f, f.parts)).length ? ' · parts: ' + Object.entries(byName(f, f.parts)).map(([n, p]) => `${n} ${p}`).join(', ') : '') + ' · recipes not built yet · person fields off',
       much: f.ppd + ' pages a day of ' + n0(((S.list || {}).explorer || {}).pages_cap) + ' · ' + f.share + '% of the byte budget' + (f.stopRecords !== '' || f.stopDays !== '' ? ' · stop at ' + [f.stopRecords !== '' ? f.stopRecords + ' records' : '', f.stopDays !== '' ? f.stopDays + ' days' : ''].filter(Boolean).join(' or ') : '') + ' · look again ' + f.look,
     };
   }
@@ -550,7 +559,8 @@
   }
   function drawPreview() {
     if (!els.preview) return;
-    const res = S.preview, b = res && res.body;
+    const dup = S.form && twice(S.form);   // one object cannot hold both, so the second would silently replace the first
+    const res = dup ? { ok: false, body: { error: 'two fields are called ' + dup + '; give one another name' } } : S.preview, b = res && res.body;
     let body;
     if (!res) body = h('p', { class: 'empty' }, S.previewing ? 'Reading the preview…' : '—');
     else if (!res.ok) body = h('div', null, h('p', null, st('stop', 'Not valid yet')), h('p', { class: 'or-why' }, b.error || 'The order could not be checked.'));
@@ -602,21 +612,21 @@
      yet when one has that name, else a new field; the type goes into How. */
   function usedAs(type, p) {
     if (!split(S.form.types).includes(type)) return '';
-    const hit = Object.entries(S.form.map).find(([name, path]) => String(path).trim() === p.path && S.form.fields.some((r) => r.name.trim() === name));
+    const hit = Object.entries(byName(S.form, S.form.map)).find(([name, path]) => String(path).trim() === p.path && S.form.fields.some((r) => r.name.trim() === name));
     return hit ? hit[0] : '';
   }
   function addPath(type, p) {
     const f = S.form;
-    let row = f.fields.find((r) => r.name.trim() === p.field && !String(f.map[p.field] || '').trim());
+    let row = f.fields.find((r) => r.name.trim() === p.field && !String(f.map[keyOf(r)] || '').trim());
     if (!row) {
       if (f.fields.length >= 30) return;
       let name = p.field;
       for (let n = 2; f.fields.some((r) => r.name.trim() === name); n++) name = p.field + '_' + n;
-      row = { name, required: false, values: '', leave: '' };
+      row = { key: '#' + ++added, name, required: false, values: '', leave: '' };
       f.fields.push(row);
     }
     Object.assign(row, { type: p.type, max: p.max ? String(p.max) : '', max_items: p.max_items ? String(p.max_items) : '' });
-    f.map[row.name] = p.path;
+    f.map[keyOf(row)] = p.path;
     if (!split(f.types).includes(type)) f.types = split(f.types).concat(type).join(', ');
     S.open.what = true;
     drawEdit();
@@ -628,7 +638,7 @@
   const readSig = (f) => { const b = toBody(f); return JSON.stringify([b.fields, b.how.structured || null]); };
   function sinceTry(t) {
     const types = split(S.form.types), has = new Set(types.flatMap((n) => ((t.paths || {})[n] || []).map((p) => p.path)));
-    const names = S.form.fields.map((r) => r.name.trim()).filter(Boolean), none = names.filter((n) => !has.has(String(S.form.map[n] || '').trim()));
+    const names = S.form.fields.map((r) => r.name.trim()).filter(Boolean), map = byName(S.form, S.form.map), none = names.filter((n) => !has.has(String(map[n] || '').trim()));
     return h('p', { class: 'or-since' }, 'The order changed since this page was read. The page has a value for ', h('b', null, (names.length - none.length) + ' of ' + names.length + ' fields'),
       none.length ? '; it has none for ' + none.join(', ') : '', '.', t.next_try_at ? ' Try it again after ' + P.hhmm(t.next_try_at) + ' to see the whole record.' : '');
   }

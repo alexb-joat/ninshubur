@@ -258,6 +258,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Small repairs in the reports: `export run-report --days N` ends now, so a row written while the clock was ahead is left out; the run report lists redirects the gate would not follow, not fetches "refused before any request"; `score` says "1 day", and "no item with a usable publication time"; `evaluate --prices` gives no price to a short model name that two providers price differently, and says to write provider/name.
 - Changing your mind about a suggestion moves it from one calibration count to the other; dismiss, accept, dismiss, accept counted it several times in both. Counts already stored stay as they are, and no value uses them yet.
 - `ninshubur order results ID --csv` writes the file as UTF-8 also when the output is redirected under another character set, as on Windows. It stopped with a `UnicodeEncodeError` and left an empty file.
+- Renaming a field on the Orders tab no longer deletes another field's "Read from" or label while the typed name passes through that field's name, and two fields of one name cannot be saved.
 
 ## 0.3.2 - 2026-12-19
 
