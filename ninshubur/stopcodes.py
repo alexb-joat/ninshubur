@@ -76,6 +76,9 @@ _ROWS = (
     _s("robots_crawl_delay", "fetch",
        "robots.txt asks for a Crawl-delay over 600 s, more than Ninshubur waits between two requests: the site's own answer, "
        "like a Disallow, so each request is refused and a site the explorer stopped for it is not reopened by itself."),
+    _s("retry_after", "fetch",
+       "the host's Retry-After asks to be left alone for more than 600 s: its requests are refused until that time, and no site is "
+       "stopped or loses a try for it."),
     _s("resume_cap", "stopcodes", "a site was reopened up to its cap and stopped again for the same reason: Alex decides."),
     _s("ssrf_connect", "explorer/gate", "a site's name resolved to a private or reserved address at connect time."),
     _s("ssrf_redirect", "explorer/gate", "a redirect pointed at a private address or a port other than 443."),

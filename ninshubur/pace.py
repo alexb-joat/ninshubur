@@ -19,7 +19,8 @@ the clock now was made before the clock went back, and is ignored; how far ahead
 queue of bookings for a long gap (a Crawl-delay of ten minutes, several processes waiting) is kept whole. A file from
 before ``made_at`` existed gets the column on first use; its old rows are judged by their start, as they were.
 
-What is shared is the start of each request. Retry-After answers and the error breaker stay with the process that saw them.
+What is shared is the start of each request and the time a host's Retry-After asked to be left alone until (table
+``holds``, so it outlasts a restart). The error breaker stays with the process that saw the errors.
 When the file can't be used (a read-only folder, or a lock held past the timeout), the process keeps its own pace, as
 before, and reports the error once."""
 from __future__ import annotations
@@ -58,6 +59,7 @@ class SharedPace:
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         conn = sqlite3.connect(self.path, timeout=BUSY_S, isolation_level=None)
         conn.execute("CREATE TABLE IF NOT EXISTS pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL, made_at REAL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
         if not self._upgraded:
             if "made_at" not in [r[1] for r in conn.execute("PRAGMA table_info(pace)")]:
                 try:
@@ -68,6 +70,28 @@ class SharedPace:
                         raise
             self._upgraded = True
         return conn
+
+    def hold(self, host: str, until: float) -> None:
+        """Keep the time ``host`` asked (Retry-After) to be left alone until. The later of two answers is kept."""
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                conn.execute("DELETE FROM holds WHERE until <= ?", (self.now(),))
+                conn.execute("INSERT INTO holds(host, until) VALUES (?,?) ON CONFLICT(host) DO UPDATE SET "
+                             "until=max(holds.until, excluded.until)", (host, until))
+        except (sqlite3.Error, OSError) as e:
+            self._failed(e)
+
+    def held_until(self, host: str) -> float:
+        """The time kept for ``host``, 0.0 when there is none or the file can't be read."""
+        if not self.path.exists():
+            return 0.0
+        try:
+            with contextlib.closing(self._connect()) as conn:
+                row = conn.execute("SELECT until FROM holds WHERE host=?", (host,)).fetchone()
+        except (sqlite3.Error, OSError) as e:
+            self._failed(e)
+            return 0.0
+        return float(row[0]) if row else 0.0
 
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
         """Book the first start for ``host`` that is no sooner than ``not_before`` and at least ``gap`` seconds after the

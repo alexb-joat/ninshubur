@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""A long Retry-After: the host is not asked before the time it gave, across runs and processes, and nothing sleeps for it.
+It was cut to one hour, kept in one process only, and ignored on robots.txt."""
+from __future__ import annotations
+
+import asyncio
+from email.utils import formatdate
+
+import httpx
+import pytest
+
+from ninshubur.adapters.base import FetchPlan
+from ninshubur.fetch import RETRY_AFTER_MAX_S, HostGate, HostHeld
+from tests.conftest import NOW
+from tests.test_fetch import HOST, SPEC, SRC, make, run
+
+WEEK = 7 * 86400.0
+OK = {"status": 200, "body": "{}", "headers": {"Content-Type": "application/json"}}
+PLAN = FetchPlan(url=f"https://{HOST}/x", key="k")
+
+
+def busy(status, value):
+    return lambda req: httpx.Response(status, headers={"Retry-After": value, "Content-Type": "application/json"},
+                                      content=b"{}")
+
+
+@pytest.mark.parametrize("value", [str(int(WEEK)), formatdate(NOW + WEEK, usegmt=True)])
+def test_a_week_is_honoured_without_sleeping_also_by_the_next_process(home, policy, value):
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""}, (HOST, "/x"): busy(429, value)}
+    f, conn, seen, clock = make(home, policy, routes)
+    run(f.fetch(PLAN, SRC, SPEC))
+    asked = len(seen.calls)
+    clock.t += 2 * 3600
+    again = run(f.fetch(PLAN, SRC, SPEC))
+    assert again.error == "refused:retry_after" and len(seen.calls) == asked
+    other, _, seen2, _ = make(home, policy, routes, clock=clock)  # a restart, or the explorer beside the daemon
+    assert run(other.fetch(PLAN, SRC, SPEC)).error == "refused:retry_after" and not seen2.calls
+    assert not [s for s in clock.sleeps if s > 600]
+    clock.t = NOW + WEEK + 5
+    assert run(other.fetch(PLAN, SRC, SPEC)).status == 429 and seen2.calls
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_retry_after_on_robots_txt_is_honoured(home, policy, status):
+    answer = {"now": busy(status, "7200")}
+    routes = {(HOST, "/robots.txt"): lambda req: answer["now"](req), (HOST, "/x"): OK}
+    f, conn, seen, clock = make(home, policy, routes)
+    assert run(f.fetch(PLAN, SRC, SPEC)).error == "refused:retry_after"
+    asked = len(seen.calls)
+    clock.t += 3600  # past the ten minutes an unreadable robots.txt is kept
+    assert run(f.fetch(PLAN, SRC, SPEC)).error == "refused:retry_after" and len(seen.calls) == asked
+    answer["now"] = lambda req: httpx.Response(404)
+    clock.t += 3601
+    assert run(f.fetch(PLAN, SRC, SPEC)).status == 200
+
+
+def test_an_absurd_retry_after_is_kept_thirty_days(home, policy):
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""}, (HOST, "/x"): busy(429, "9999999999999999999")}
+    f, conn, seen, clock = make(home, policy, routes)
+    run(f.fetch(PLAN, SRC, SPEC))
+    assert f.gate.held(HOST) == pytest.approx(RETRY_AFTER_MAX_S, abs=5) and RETRY_AFTER_MAX_S == 30 * 86400
+    clock.t += RETRY_AFTER_MAX_S + 5
+    assert run(f.fetch(PLAN, SRC, SPEC)).status == 429
+
+
+def test_a_request_already_waiting_its_turn_does_not_sleep_a_week(home):
+    """The host is asked to wait after this request passed the first check: the gate itself refuses, and does not sleep."""
+    slept: list[float] = []
+
+    async def sleep(s):
+        slept.append(s)
+
+    gate = HostGate(1.0, sleep, lambda: NOW)
+    gate.note_retry_after(HOST, WEEK)
+
+    async def go():
+        with pytest.raises(HostHeld):
+            async with gate.slot(HOST, 0.0, None):
+                pass
+
+    asyncio.run(go())
+    assert not slept
