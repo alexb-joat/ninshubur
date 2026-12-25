@@ -192,6 +192,14 @@ class FetchStopped(httpx.TransportError):
     """The global STOP file exists: no request is sent."""
 
 
+def redirect_target(base: str, location: str) -> str | None:
+    """The address a ``Location`` header points at, or None when it cannot be read as one."""
+    try:
+        return urljoin(base, location)
+    except ValueError:
+        return None
+
+
 class StopFileTransport(httpx.AsyncBaseTransport):
     """Refuses every request while the global STOP file exists. It is the outermost transport, so it is asked right
     before each request (robots.txt and redirect hops included), not once per run."""
@@ -914,7 +922,13 @@ class Fetcher:
             if resp.status_code in REDIRECT_CODES:
                 hops += 1
                 loc = resp.headers.get("location", "")
-                target = urljoin(url, loc)
+                target = redirect_target(url, loc)
+                if target is None:  # an address nothing can read: this page fails; it says nothing about the source
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": loc[:300],
+                                           "code": "url_unparseable", "reason": "redirect to a URL the rules refuse",
+                                           **({"look": True} if self.look else {})})
+                    result.error = "refused:url_unparseable"
+                    break
                 bad_url = check_url(target)
                 if bad_url in MALFORMED_URL_CODES and hops <= self.max_hops and same_site(host_of(target), host):
                     # The site's own page points at a malformed URL on its own host (a Location with raw '<' and '>' from
@@ -1186,9 +1200,9 @@ class Fetcher:
             except (httpx.HTTPError, httpx.InvalidURL, OSError):
                 return "", None
             if resp.status_code in REDIRECT_CODES:
-                target = urljoin(url, resp.headers.get("location", ""))
-                thost = host_of(target)
-                if check_url(target) or not same_site(thost, host) or self.policy.host_denied(thost):
+                target = redirect_target(url, resp.headers.get("location", ""))
+                thost = host_of(target) if target else ""
+                if target is None or check_url(target) or not same_site(thost, host) or self.policy.host_denied(thost):
                     self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": thost or "?",
                                            "reason": "robots.txt redirects to another site; read as unreachable"})
                     return "", None
