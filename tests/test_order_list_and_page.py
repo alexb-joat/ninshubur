@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """One thing named differently in a list and on its own page is one row of the order's table, joined by the list's link to that page and
-never by a likeness of names alone (``results._list_rows_of_pages``). Records are invented and go through the real hand-off and inbox."""
+never by a likeness of names alone (``results._records_of_one_thing``). Records are invented and go through the real hand-off and inbox."""
 from __future__ import annotations
 
 import pytest

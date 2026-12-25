@@ -637,7 +637,7 @@ def _moment(value: Any, zone: Any = 0) -> Any:
 def _order_records(conn: sqlite3.Connection, order) -> tuple[list[tuple[Any, dict, dict, str]], int]:
     """The order's stored records, newest first: (the item, its attrs, its fields as ``order_table`` shows them, its required values as one
     text) of each, and how many a detector flagged, which are not among them."""
-    found = db_rows(conn, """SELECT id, attrs, first_seen_at, tainted FROM items
+    found = db_rows(conn, """SELECT id, attrs, first_seen_at, last_seen_at, tainted FROM items
                              WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?
                              ORDER BY first_seen_at DESC, id DESC""", (order.id,))
     names = list(order.fields)
@@ -671,6 +671,21 @@ def _own_page(value: Any) -> str:
         return ""
 
 
+_INDEX_FILE = re.compile(r"/(?:index\.(?:html?|php)|default\.aspx?)$", re.I)    # what a server gives for the folder's own address
+
+
+def _address(value: Any) -> str:
+    """``_own_page`` without what sites spell in two ways for one page: ``www.``, a slash at the end, the name of an index file. Only good for
+    comparing two records that have the same name too: a server may give two pages for two such addresses, which is rare."""
+    if not (u := _own_page(value)):
+        return ""
+    at = urlsplit(u)
+    path = _INDEX_FILE.sub("/", at.path).rstrip("/")
+    return f"{at.netloc.removeprefix('www.')}{path}?{at.query}" if path or at.query else ""
+
+
+# One sign in the shapes a site's list and its page may write it in.
+_SIGNS = str.maketrans({**dict.fromkeys("‘’ʼ′", "'"), **dict.fromkeys("“”″", '"'), **dict.fromkeys("‐‑–—−", "-")})
 # What a list may add to a thing's name and still mean that thing: whether it can be had, set apart by a dash, a colon, a comma or brackets.
 _STATUS = (r"(?:sold(?: out)?|reserved|available|unavailable|in stock|out of stock|sale pending|under offer|closed|filled|expired|cancell?ed|"
            r"postponed|fully booked|verkauft|reserviert|ausgebucht|abgesagt|vendu|réservé|vendido|reservado|venduto|prenotato|verkocht|gereserveerd|"
@@ -680,59 +695,89 @@ _STATUS_AFTER = re.compile(rf"\s*(?:\[{_STATUS}\]|\({_STATUS}\)|(?:[,:|]|\s[-–
 
 
 def _bare_name(name: Any) -> str:
-    """A thing's name without the case, the spacing, a closing stop and a status before or after it; "" for what is no text."""
-    said = " ".join(name.split()).casefold().rstrip(".!") if isinstance(name, str) else ""
+    """A thing's name without the case, the spacing, a closing stop, the shape of quotes and dashes, and a status before or after it; ""
+    for what is no text."""
+    said = " ".join(name.translate(_SIGNS).split()).casefold().rstrip(".!") if isinstance(name, str) else ""
     while (cut := _STATUS_AFTER.sub("", _STATUS_BEFORE.sub("", said, count=1) if _STATUS_BEFORE.match(said) else said)) != said:
         said = cut
     return said
 
 
-def _list_rows_of_pages(conn: sqlite3.Connection, order, mine: list[tuple]) -> dict[int, int]:
-    """Which records a list gave of a thing whose own page gave another one, under another name: the place in ``mine`` of the list's -> that
-    of the page's. A list's row may only link to another thing's page (``Clapper for Tenor bell``), so both names must be one but for a status
-    (``_bare_name``). The link is needed too, and a likeness of names is never enough: the list's record has as its own address (the field the order reads
-    from ``url``) the page the other was read on, the other has that address too, and both are of one site. Nothing is said when two
-    records of either kind have that address, or when the page's record was read on that list too: the list then shows two things."""
+def _same_day(a: Any, b: Any) -> bool:
+    """Whether two starts, as ``_moment`` writes them, may be one: the same, or the same day when one of them has no time."""
+    return a == b or isinstance(a, str) and isinstance(b, str) and a[:10] == b[:10] and 10 in (len(a), len(b))
+
+
+def _records_of_one_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list[list[int]]:
+    """The records that are one thing under two names or two spellings of its link, as places in ``mine``, each group with the record to keep
+    first: the one read on the thing's own page, else the one read last. All of this is needed: one site; one address (``_address``) in
+    the field the order reads from ``url``; one name (``_bare_name``), and nothing of another name at that address, as a list's row may only
+    link to another thing's page (``Clapper for Tenor bell``); no two that start on different days; and no page that gave two of them, as that
+    page then shows two things. A record that gives no start joins those of one day, and none when there are two."""
     paths = (order.how.get("structured") or {}).get("map") or {}
     links = [n for n, path in paths.items() if path == "url" and order.fields.get(n, {}).get("type") == "url"]
-    if len(links) != 1:
-        return {}
-    own: dict[tuple, list[int]] = {}
-    listed: dict[tuple, list[int]] = {}
-    for n, (_, a, fields, _) in enumerate(mine):
-        if to := _own_page(fields.get(links[0])):
-            (own if to == _own_page(a.get("page")) else listed).setdefault((a.get("site"), to), []).append(n)
     named = [n for n, path in paths.items() if path in ("name", "headline", "title", "legalName", "itemOffered.name")]
+    starts = [n for n, path in paths.items() if path.split(".")[-1] == "startDate" and order.fields.get(n, {}).get("type") in ("date", "datetime")]
+    if len(links) != 1 or not named:
+        return []
+    there: dict[tuple, list[int]] = {}
+    for n, (_, a, fields, _) in enumerate(mine):
+        if to := _address(fields.get(links[0])):
+            there.setdefault((a.get("site"), to), []).append(n)
+    groups = []
+    for those in there.values():
+        names = {tuple(_bare_name(mine[n][2].get(f)) for f in named) for n in those}
+        if len(those) < 2 or len(names) > 1 or not all(names.pop()):
+            continue
+        days: list[list[int]] = []
+        undated = []
 
-    def one_name(n: int, m: int) -> bool:
-        said = [[_bare_name(mine[i][2].get(f)) for f in named] for i in (n, m)]
-        return bool(named) and all(said[0]) and said[0] == said[1]
-
-    pairs = {rows_[0]: own[at][0] for at, rows_ in listed.items()
-             if len(rows_) == 1 and len(own.get(at, ())) == 1 and one_name(rows_[0], own[at][0])}
-    if not pairs:
-        return {}
+        def when(n: int) -> list:
+            return [mine[n][2].get(f) for f in starts]
+        for n in sorted(those, key=lambda n: -len(str(when(n)))):    # those with a time first: a day without one may be any of its times
+            fits = [d for d in days if all(_same_day(x, y) for m in d for x, y in zip(when(n), when(m), strict=True))]
+            if not any(when(n)):
+                undated.append(n)
+            elif len(fits) == 1:
+                fits[0].append(n)
+            else:
+                days.append([n])
+        groups += [days[0] + undated] if len(days) == 1 else [*days, undated]
+    if not (groups := [g for g in groups if len(g) > 1]):
+        return []
     read_on: dict[int, set] = {}    # the pages a record was read on before its latest one
     for i, old in conn.execute("""SELECT c.item_id, c.old FROM item_changes c JOIN items i ON i.id = c.item_id
                                   WHERE c.field='page' AND i.source='explorer' AND i.kind='discovery'"""):
         read_on.setdefault(i, set()).add(uj(old, None))
-    return {n: m for n, m in pairs.items() if mine[n][1].get("page") not in read_on.get(mine[m][0]["id"], ())}
+
+    def keep_first(n: int) -> tuple:
+        it, a, fields, _ = mine[n]
+        return _address(a.get("page")) != _address(fields.get(links[0])), -it["last_seen_at"], -it["id"]
+    out = []
+    for g in groups:
+        pages = [{mine[n][1].get("page"), *read_on.get(mine[n][0]["id"], ())} for n in g]
+        if len(set().union(*pages)) == sum(map(len, pages)):
+            out.append(sorted(g, key=keep_first))
+    return out
 
 
 def _one_row_a_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list[tuple]:
-    """The records with each one of ``_list_rows_of_pages`` joined into its page's: the page's values stay, and only the fields it left
-    empty are filled, as the hand-off does for two pages that name a thing alike (``handoff._keep_from_other_pages``): of a date and the
-    words kept for it, only what the page gave. ``read_on`` in the attrs names the page of each value so filled. Nothing stored changes."""
-    joined = _list_rows_of_pages(conn, order, mine)
+    """The records with each group of ``_records_of_one_thing`` joined into its first: that one's values stay, and only the fields it left
+    empty are filled from the others, as the hand-off does for two pages that name a thing alike (``handoff._keep_from_other_pages``): of a
+    date and the words kept for it, only what the first gave. ``read_on`` in the attrs names the page of each value so filled. Nothing stored
+    changes."""
     pairs = {n: w for n in order.fields if (w := order.words_beside(n))}
     beside = {**pairs, **{w: n for n, w in pairs.items()}}
-    for n, m in joined.items():
-        it, a, fields, same = mine[m]
-        _, la, more, _ = mine[n]
-        there = la.get("read_on") or {}
-        new = {f: v for f, v in more.items() if v is not None and fields.get(f) is None and fields.get(beside.get(f, "")) is None}
-        read_on = {**(a.get("read_on") or {}), **{f: there.get(f, la.get("page")) for f in new}}
-        mine[m] = (it, {**a, "read_on": read_on}, {**fields, **new}, same)
+    joined = set()
+    for m, *others in _records_of_one_thing(conn, order, mine):
+        for n in others:
+            it, a, fields, same = mine[m]
+            _, la, more, _ = mine[n]
+            there = la.get("read_on") or {}
+            new = {f: v for f, v in more.items() if v is not None and fields.get(f) is None and fields.get(beside.get(f, "")) is None}
+            read_on = {**(a.get("read_on") or {}), **{f: there.get(f, la.get("page")) for f in new}}
+            mine[m] = (it, {**a, "read_on": read_on}, {**fields, **new}, same)
+            joined.add(n)
     return [r for n, r in enumerate(mine) if n not in joined]
 
 

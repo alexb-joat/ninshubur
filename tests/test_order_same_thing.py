@@ -141,3 +141,81 @@ def test_another_sites_row_joins_nothing(hall):
     hall.read(ALL, gig("Oak Trio"))
     hall.read("https://tickets.example/x", gig("OAK TRIO"), site="tickets.example")
     assert len(hall.rows("name")) == 2
+
+
+# -- one thing that must not be two ------------------------------------------------------------------------------------------
+def test_a_page_with_one_of_the_days_adds_no_row(hall):
+    hall.read(ALL, gig(starts="2027-06-10"), gig(starts="2027-06-17"))
+    hall.read(OAK, gig(starts="2027-06-17", place="Loft"))
+    assert hall.rows("starts", "place") == [("2027-06-10", None), ("2027-06-17", "Loft")]
+
+
+def test_a_list_row_of_another_day_is_not_the_pages(hall):
+    hall.read(ALL, gig("Pilates", starts="2027-06-10"))
+    hall.read(OAK, gig("PILATES", starts="2027-07-08"))
+    assert hall.rows("starts") == [("2027-06-10",), ("2027-07-08",)]
+
+
+def test_a_row_without_a_day_is_none_of_two_days(hall):
+    hall.read(ALL, gig("Clay", starts="2027-06-10"), gig("Clay", starts="2027-06-17"))
+    hall.read(MUSIC, gig("CLAY", place="Shed"))
+    assert ("CLAY", None) in hall.rows("name", "starts") and ("Clay", "2027-06-10") in hall.rows("name", "starts")
+    assert not [r for r in hall.rows("name", "place") if r == ("Clay", "Shed")]
+
+
+@pytest.mark.parametrize("link", [f"{OAK}/", f"https://www.{HALL}/e/oak-trio", f"https://www.{HALL}/e/oak-trio/", f"{OAK}/index.html",
+                                  f"{OAK}/index.php", f"{OAK}/?utm_source=list"])
+def test_a_link_spelled_in_another_way_is_the_same_page(hall, link):
+    hall.read(ALL, gig(url=link, place="Main hall"))
+    hall.read(OAK, gig(starts="2027-06-10"))
+    assert hall.rows("name", "url", "starts", "place") == [("Oak Trio", OAK, "2027-06-10", "Main hall")]
+
+
+@pytest.mark.parametrize("name", ["OAK  TRIO", "Oak Trio - sold out", "Oak Trio (cancelled)"])
+def test_two_lists_name_one_thing(hall, name):
+    hall.read(ALL, gig("Oak Trio", starts="2027-06-10"))
+    hall.read(MUSIC, gig(name, place="Main hall"))
+    assert hall.rows("starts", "place") == [("2027-06-10", "Main hall")]
+
+
+@pytest.mark.parametrize("one, other", [("Jo's Quiz", "Jo’s Quiz"), ("Bach - Mass in B", "Bach – Mass in B"), ('The "Green" Talk', "The “Green” Talk")])
+def test_quotes_and_dashes_of_another_shape_are_the_same_name(hall, one, other):
+    hall.read(ALL, gig(one))
+    hall.read(OAK, gig(other))
+    assert hall.rows("name") == [(other,)]
+
+
+def test_the_things_own_page_wins_over_every_list(hall):
+    hall.read(OAK, gig("Oak trio", place="Main hall"))
+    hall.read(ALL, gig("OAK TRIO", place="Hall", starts="2027-06-10"))
+    hall.read(MUSIC, gig("Oak Trio", place="Bar"))
+    assert hall.rows("name", "place", "starts") == [("Oak trio", "Main hall", "2027-06-10")]
+    row = order_table(hall.conn, hall.order, hall.at)["rows"][0]
+    assert row["read_on"] == {"starts": ALL}
+
+
+def test_of_two_lists_the_one_read_last_wins(hall):
+    hall.read(ALL, gig("Oak Trio", place="Hall"))
+    hall.read(MUSIC, gig("OAK TRIO", place="Bar"))
+    assert hall.rows("place") == [("Bar",)]
+    hall.read(ALL, gig("Oak Trio", place="Loft"))
+    assert hall.rows("place") == [("Loft",)]
+
+
+@pytest.mark.parametrize("when", [("2027-06-10", "2027-06-10T14:00:00+02:00", "2027-06-10T19:30:00+02:00"),
+                                  ("2027-06-10T14:00:00+02:00", "2027-06-10", "2027-06-10T19:30:00+02:00"),
+                                  ("2027-06-10T14:00:00+02:00", "2027-06-10T19:30:00+02:00", "2027-06-10")])
+def test_a_day_without_a_time_is_none_of_two_times(home, policy, when):
+    s = Site(home, policy, GIGS.replace("starts: {type: date}", "starts: {type: datetime}"))
+    for page, name, starts in zip((ALL, MUSIC, OAK), ("Oak Trio", "OAK TRIO", "oak trio"), when, strict=True):
+        s.read(page, gig(name, starts=starts))
+    assert len(s.rows("starts")) == 3
+    s.conn.close()
+
+
+def test_a_day_without_a_time_joins_the_only_time_of_that_day(home, policy):
+    s = Site(home, policy, GIGS.replace("starts: {type: date}", "starts: {type: datetime}"))
+    s.read(ALL, gig("Oak Trio", starts="2027-06-10", place="Main hall"))
+    s.read(OAK, gig("OAK TRIO", starts="2027-06-10T19:30:00Z"))
+    assert s.rows("starts", "place") == [("2027-06-10 19:30 UTC", "Main hall")]
+    s.conn.close()

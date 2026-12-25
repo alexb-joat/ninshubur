@@ -1202,10 +1202,16 @@ as it is two places; under `From` the page says that it is one.
 
 Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
-A list may name a thing with its state (`Oak bench - reserved`), its own page without (`Oak bench`). When the list's row links to that page, and
-the page's record has the same address, the table shows one row: the page's values, with its empty fields filled from the list. This needs
-one field read from `url`. The two names may differ only in case, spacing, a closing stop and a word for whether the thing can be had (sold,
-reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other difference keeps both rows.
+A list may name a thing with its state (`Oak bench - reserved`), its own page without (`Oak bench`), and two lists may write one name with
+other capitals. The table shows one row for them: the values of the thing's own page, else of the list read last, with its empty fields filled from
+the others. This needs one field read from `url`, and all of the following: one site; the same address, where `www.`, a slash at the end and
+`index.html` do not count; the same name, which may differ only in case, spacing, a closing stop, the shape of quotes and dashes and a word for
+whether the thing can be had (sold, reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other
+difference keeps both rows, and so does a page that shows both, another name at that address, or another day in the field read from `startDate`.
+
+A play or a class is often on one page several times, with one name, one link and another day each. Each day is a row of its own when the order
+reads a field from `startDate`, and each counts for `stop: {records: ...}`. Two that differ in another field only, such as the price, are one
+row with the values of the last.
 
 ## 6i. Empty cells in an order's rows
 
