@@ -41,6 +41,7 @@ IDLE_AWAKE_S = 3 * 3600
 UNREAD_AFTER_S = 15 * 60
 OVERDUE_INTERVALS = 2
 MAX_WHY = 5
+SMALL_TABLES = ("meta", "sources", "admissions")
 STATES = ("ok", "degraded", "stopped")
 _NAME_BAD = re.compile(r"[^A-Za-z0-9_.\-]+")
 
@@ -164,22 +165,43 @@ def _explorer_conn(home: Path) -> sqlite3.Connection | None:
         return None
 
 
+def _try_database(home: Path) -> None:
+    """Read what ``ninshubur status`` reads, and the first rows of every table. Raises sqlite3.Error for what is damaged there.
+
+    Damage deep in a big table (old items, their text) is not seen: that takes a reading of the whole file."""
+    from .schedule import status_summary  # lazy, so health stays light
+    conn = connect_readonly(home)
+    try:
+        tables = [r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        for name in tables:
+            conn.execute(f'SELECT * FROM "{name}" LIMIT 1').fetchone()  # noqa: S608 - names from the database's own schema
+        for name in SMALL_TABLES:  # whole, with their indexes: opening the database writes to the first and reads the others
+            if name in tables and (found := conn.execute(f"PRAGMA quick_check({name})").fetchone()[0]) != "ok":
+                raise sqlite3.DatabaseError(found)
+        if "sources" in tables:  # an empty file is a new database
+            status_summary(conn, 0.0)
+    finally:
+        conn.close()
+
+
 def _database_unreadable(home: Path, now: float) -> Reason | None:
     """A database that is missing is a new folder, and one that is locked for a moment is in use: neither is a reason."""
-    conn = None
-    try:
-        conn = connect_readonly(home)
-        conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
-    except FileNotFoundError:
-        return None
-    except sqlite3.Error as e:
-        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+    for last in (False, True):
+        try:
+            _try_database(home)
             return None
-        return Reason("database_unreadable", "The database ninshubur.db can't be read, so nothing is stored and the sources can't "
-                                             "be checked. `ninshubur status` says why and what to do.", now, "degraded")
-    finally:
-        if conn is not None:
-            conn.close()
+        except FileNotFoundError:
+            return None
+        except sqlite3.Error as e:
+            kind = (getattr(e, "sqlite_errorcode", None) or sqlite3.SQLITE_CORRUPT) & 0xFF  # none: ``quick_check`` found it
+            if kind in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                return None
+            if last:  # a program that started to write during the first reading can look like damage (``connect_readonly``)
+                if kind in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+                    return Reason("database_unreadable", "The database ninshubur.db is damaged. Put a good copy back, or move the file "
+                                                         "away and the next command starts an empty one.", now, "degraded")
+                return Reason("database_unreadable", "The database ninshubur.db can't be read, so nothing is stored and the sources can't "
+                                                     "be checked. `ninshubur status` says why and what to do.", now, "degraded")
     return None
 
 

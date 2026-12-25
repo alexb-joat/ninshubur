@@ -5,14 +5,16 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 
-from ninshubur import control, health, heartbeat
+from ninshubur import control, db, health, heartbeat
 from ninshubur.__main__ import main
 from ninshubur.db import connect
 from ninshubur.explorer import killswitch, store
 from ninshubur.explorer.frontier import SCHEMA as FRONTIER_SCHEMA
 from ninshubur.explorer.handoff import INBOX_SCHEMA, out_dir
-from tests.conftest import DEFAULT_SOURCES, Env, write_config
+from tests.conftest import NOW as SAMPLES_NOW
+from tests.conftest import DEFAULT_SOURCES, SAMPLES, Env, write_config, write_profiles
 
 NOW = 1_800_000_000.0
 H = 3600.0
@@ -383,8 +385,52 @@ def test_a_database_that_cannot_be_read_is_degraded_and_named(home, capsys):
     (home / "ninshubur.db").write_text("not a database at all, sorry", encoding="utf-8")
     h = health.check(home, 1000.0)
     assert codes(h) == ["database_unreadable"] and h.state == "degraded" and h.since == 1000
-    assert "ninshubur.db" in h.why[0].text and "`ninshubur status`" in h.why[0].text
+    assert h.why[0].text.startswith("The database ninshubur.db is damaged. Put a good copy back, or move the file away")
     assert main(["health", "--json"]) == 1 and '"database_unreadable"' in capsys.readouterr().out
+
+
+def test_health_names_every_damage_that_stops_status(home, capsys, monkeypatch):
+    """One page of a used database overwritten at a time: where ``status`` fails, ``health`` never says ok."""
+    monkeypatch.setattr("ninshubur.__main__.time.time", lambda: SAMPLES_NOW)
+    write_config(home)
+    write_profiles(home)
+    assert main(["run", "--replay", str(SAMPLES)]) == 0
+    path = home / "ninshubur.db"
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    size = conn.execute("PRAGMA page_size").fetchone()[0]
+    conn.close()
+    whole = path.read_bytes()
+    assert "database_unreadable" not in codes(health.check(home, NOW))
+    failed, missed = 0, []
+    for page in range(1, len(whole) // size):
+        damaged = whole[:page * size] + b"\xff" * size + whole[(page + 1) * size:]
+        for f in home.glob("ninshubur.db*"):
+            f.unlink()
+        path.write_bytes(damaged)
+        capsys.readouterr()
+        said = codes(health.check(home, NOW))
+        code = main(["status"])
+        if code != 0:
+            failed += 1
+            err = capsys.readouterr().err
+            assert code == 3 and err.startswith("refusing to run: cannot read the database ") and "Put a good copy back" in err
+            if "database_unreadable" not in said:
+                missed.append(page)
+    assert failed > 5 and not missed
+
+
+def test_a_database_that_is_being_written_is_read_again_before_it_is_called_damaged(home, monkeypatch):
+    db.connect(home).close()
+    real, calls = health._try_database, []
+
+    def torn_once(folder):
+        calls.append(folder)
+        if len(calls) == 1:
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        return real(folder)
+    monkeypatch.setattr(health, "_try_database", torn_once)
+    assert health.check(home, 1000.0).state == "ok" and len(calls) == 2
 
 
 def test_an_empty_or_a_missing_database_is_no_reason(home):

@@ -1826,6 +1826,11 @@ def _main(argv: list[str] | None) -> int:
         return 3
     try:
         return int(args.fn(args, app) or 0)
+    except sqlite3.DatabaseError as e:  # damage that opening the database did not meet; any other error keeps its traceback
+        if (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF not in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            raise
+        print(f"refusing to run: {cannot_open(e, app.home)}", file=sys.stderr)
+        return 3
     finally:
         if "fetcher" in app.__dict__:
             try:
