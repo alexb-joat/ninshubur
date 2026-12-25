@@ -1052,6 +1052,8 @@ as it is two places; under `From` the page says that it is one.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
   and capitals: `Oak desk - large` is not `Oak desk`), when that name
   is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
+- A price from the structured data is left empty when the page shows its amount only struck through (`<s>`, `<del>`, `<strike>`): the data
+  still holds the old price. The cell stays empty; the other price on the page is not put in its place. A line struck by style alone is not seen.
 - For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.

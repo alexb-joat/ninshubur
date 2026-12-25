@@ -38,6 +38,7 @@ import sys
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from decimal import Decimal
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -775,6 +776,92 @@ def _ld_blobs(doc: Doc) -> list:
     return [b for b in (None if _too_deep(raw) else _load(raw) for raw in doc.ld_blocks) if b is not None]
 
 
+# -- what the data says against what the page shows ----------------------------------------------------------------------------------
+# A page's structured data can be older than its text, or hold a placeholder. A value from the data that the visible text speaks against
+# is left empty. Nothing is put in its place.
+_PRICE_PROPS = frozenset({"price", "lowPrice", "highPrice", "minPrice", "maxPrice"})
+_TAKEN_BACK = frozenset({"s", "del", "strike"})
+_UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
+_APART = frozenset({"nav", "aside", "footer"})   # another thing's struck price stands here
+_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
+_PLAIN_AMOUNT = re.compile(r"[0-9]+(?:[.,][0-9]+)?")
+_A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:EUR|USD|GBP|CHF|PLN|SEK|NOK|DKK|CZK|RSD|HUF|RON|JPY|CNY|AUD|CAD|NZD)\b|zł|Kč|\bkr\b|\bFt\b|руб|дин")
+
+
+def _readings(amount: str) -> set[Decimal]:
+    """The numbers an amount may stand for: ``1.890`` is 1890 or 1.89, ``1,890.00`` is 1890 only."""
+    s = re.sub(r"[^0-9.,]", "", amount)
+    marks = [c for c in s if c in ".,"]
+    if not marks:
+        return {Decimal(s)}
+    if len(set(marks)) == 2:   # the last mark is the decimal one
+        cut = max(s.rfind("."), s.rfind(","))
+        return {Decimal(re.sub(r"[.,]", "", s[:cut]) + "." + s[cut + 1:])}
+    whole, tail = re.sub(r"[.,]", "", s), len(s) - s.rfind(marks[0]) - 1
+    if len(marks) > 1:
+        return {Decimal(whole)}
+    point = Decimal(s.replace(",", "."))
+    return {point, Decimal(whole)} if tail == 3 else {point}
+
+
+def _amounts(text: str) -> set[Decimal]:
+    return {n for form in (_AMOUNT, _PLAIN_AMOUNT) for m in form.finditer(text) for n in _readings(m.group())}
+
+
+def _text_and_struck(doc: Doc) -> tuple[str, list[str]]:
+    """The page's visible text that is not struck through, and the text of each struck element outside menus, side boxes and footers."""
+    plain: list[str] = []
+    struck: list[list[str]] = []
+    stack: list[tuple[Node | str, list[str] | None, bool]] = [(doc.root, None, False)]
+    left = VISITS
+    while stack and left > 0:
+        n, into, apart = stack.pop()
+        if isinstance(n, str):
+            (plain if into is None else into).append(n)
+            continue
+        left -= 1
+        if n.tag in _UNSEEN or _hidden(n):
+            continue
+        apart = apart or n.tag in _APART
+        if into is None and n.tag in _TAKEN_BACK:
+            into = []
+            if not apart:
+                struck.append(into)
+        stack.extend((c, into, apart) for c in reversed(in_page_order(n)))
+    return " ".join(" ".join(plain).split()), [t for t in (" ".join(" ".join(parts).split()) for parts in struck) if t]
+
+
+def _struck_prices(struck: list[str]) -> set[Decimal]:
+    """The amounts struck as prices: the struck text names a currency, or is the amount and nothing else."""
+    out: set[Decimal] = set()
+    for text in struck:
+        if _A_CURRENCY.search(text) or not any(c.isalnum() for c in _AMOUNT.sub("", text)):
+            out |= _amounts(text)
+    return out
+
+
+def _price_amount(value) -> set[Decimal]:
+    """The readings of the one amount in a price from the data; none when it holds no amount or several."""
+    found = _AMOUNT.findall(value) if isinstance(value, str) else []
+    return _readings(found[0]) if len(found) == 1 else set()
+
+
+def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
+                     from_data: list[set[str]]) -> None:
+    """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
+    a price the page shows only struck through."""
+    prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
+    if not any(n in had for had in from_data for n in prices):
+        return
+    text, struck = _text_and_struck(doc)
+    gone = _struck_prices(struck) - _amounts(text)
+    for rec, had in zip(recs, from_data, strict=True):
+        for n in [n for n in prices if n in had and n in rec]:
+            values = rec[n] if isinstance(rec[n], list) else [rec[n]]
+            if all(_price_amount(v) & gone for v in values):
+                del rec[n]
+
+
 def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict]:
     """The records an order's ``how.structured`` block reads from a page: for each JSON-LD object of a listed type, then
     each microdata item whose itemtype ends in a listed type, a dict of the mapped fields that have a value (raw strings
@@ -856,6 +943,7 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
             for rec, _ in told:
                 rec.update({n: page for n in addresses if n not in rec})
     recs = [rec for rec, _, _ in out]
+    from_data = [set(rec) for rec in recs]   # what the page's text fills below is not doubted
     if len(recs) == 1:   # of several, an ending may be what tells them apart ("Oak loom - 60 cm", "Oak loom - 90 cm")
         [rec] = recs
         heading = _heading(doc) if heading is None else heading
@@ -865,9 +953,11 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))
             _with_town(doc, blobs, base, how, recs, labelled)
+            _without_doubted(doc, base, how, fields, money, recs, from_data)
             return recs
     if recs and called and how.get("recipes") != "on":
         _filled_from_rows(doc, base, how, fields, recs, people)
+    _without_doubted(doc, base, how, fields, money, recs, from_data)
     return recs
 
 
