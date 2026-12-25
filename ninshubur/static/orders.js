@@ -337,7 +337,7 @@
     return {
       id: o.id || '', title: o.title || '', question: o.question || '',
       fields: Object.entries(o.fields || {}).map(([name, s]) => ({ name, type: s.type, required: !!s.required, max: s.max === undefined ? '' : String(s.max),
-        max_items: s.max_items === undefined ? '' : String(s.max_items), values: (s.values || []).join(', '),
+        max_items: s.max_items === undefined ? '' : String(s.max_items), values: showList(s.values || []),
         own: Object.fromEntries(['means_yes', 'means_no'].filter((k) => s[k]).map((k) => [k, s[k]])),   // named in the file only, kept here as they are
         leave: ((o.leave_out || {})[name] || []).join(', ') })),
       sites: ((o.where && o.where.sites) || []).join('\n'), search: ((o.where && o.where.search) || []).join('\n'), sources: [...((o.where && o.where.sources) || [])],
@@ -356,6 +356,11 @@
   };
   const twice = (f) => f.fields.map((r) => r.name.trim()).find((n, i, all) => n && all.indexOf(n) !== i);
   let added = 0;   // a row added by hand gets a key no field name can be
+  /* An enum's choices stand in one box, commas between them. A choice that a plain list would change (a comma or a line break in
+     it, a space at an end, a quote at its start) stands in double quotes and is read back as it was. */
+  const showList = (a) => a.map((v) => (/[,\r\n]|^"|^\s|\s$/.test(v) ? JSON.stringify(v) : v)).join(', ');
+  const unquote = (t) => { if (/^"(?:[^"\\]|\\.)*"$/.test(t)) { try { return JSON.parse(t); } catch (e) { /* kept as typed */ } } return t; };
+  const readList = (t) => (String(t).match(/\s*"(?:[^"\\]|\\.)*"\s*(?=,|$)|[^,]+/g) || []).map((x) => unquote(x.trim())).filter(Boolean);
   function toBody(f) {
     const fields = {}, leave = {};
     for (const r of f.fields) {
@@ -363,7 +368,7 @@
       if (!name) continue;
       const s = { type: r.type };
       if (r.required) s.required = true;
-      if (r.type === 'enum') s.values = split(r.values);
+      if (r.type === 'enum') s.values = readList(r.values);
       if ((r.type === 'str' || r.type === 'list_str') && String(r.max).trim() !== '') s.max = num(r.max);
       if (r.type === 'list_str' && String(r.max_items).trim() !== '') s.max_items = num(r.max_items);
       if (r.type === 'bool') Object.assign(s, r.own);
@@ -447,7 +452,7 @@
         const x = h('button', { class: 'pp-x', type: 'button', 'aria-label': 'Remove field ' + (r.name || i + 1) }, '✕');
         x.addEventListener('click', () => { f.fields.splice(i, 1); fill(-1); edited(); });
         const extra = [];
-        if (r.type === 'enum') extra.push(h('label', { class: 'or-x' }, 'values ', bind(r, 'values', { maxlength: 300, placeholder: 'a, b, c', 'aria-label': r.name + ' values' })));
+        if (r.type === 'enum') extra.push(h('label', { class: 'or-x' }, 'values ', bind(r, 'values', { maxlength: 2000, placeholder: 'a, b, c', title: 'Commas between values. A value with a comma in it goes in double quotes.', 'aria-label': r.name + ' values' })));
         if (r.type === 'str' || r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max', { maxlength: 4, inputmode: 'numeric', placeholder: 'max 200', 'aria-label': r.name + ' longest text, default 200' })));
         if (r.type === 'list_str') extra.push(h('label', { class: 'or-x' }, bind(r, 'max_items', { maxlength: 3, inputmode: 'numeric', placeholder: 'max items 10', 'aria-label': r.name + ' most items, default 10' })));
         if (WORDY.includes(r.type)) extra.push(h('label', { class: 'or-x', title: 'A row with one of these words in this field stays out of the table. Commas between words.' },

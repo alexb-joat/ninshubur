@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- Saving an order on the page keeps every value of an `enum` field as the file holds it; before, a value with a comma in it was cut in two and spaces at its ends were lost. The values box shows such a value in double quotes, and reads double quotes around a value as that, not as part of it.
+
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.
