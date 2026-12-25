@@ -1030,6 +1030,26 @@ policy    shipped + user tightening
   note: ignored retention.months: 24 would loosen 12
   note: ignored explorer.trial_days: 3 would loosen 7
   note: ignored reputation.taint_high: a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below
+  a running daemon read policy.yaml when it started: after a change, stop it and start it again
+```
+
+The daemon reads `policy.yaml` only when it starts, so it goes on asking a site you have just denied until you restart
+it. Run `ninshubur check` first, because a daemon can't start on a policy it refuses. Then, with the Linux
+service, type `systemctl --user restart ninshubur`. Without it, end the running `ninshubur run --daemon` (Ctrl+C in its terminal, or end its process or scheduled task) and start it again.
+`ninshubur stop` and `resume` are not a restart: they only pause the fetching.
+
+An entry in `fetch.denied_hosts` blocks that site and everything under it: `bad.example` also blocks
+`jobs.bad.example`. `.bad.example`, `*.bad.example` and a pasted `https://bad.example/jobs` (or one with a port) are read
+as `bad.example`; capitals, spaces around the name and a dot at its end don't matter. The host is taken as pasted:
+`https://www.bad.example/` blocks `www.bad.example` and not `bad.example`. A name in other letters is
+shown in its `xn--` form. A single word such as `badsite` blocks only names that end in `.badsite`, and
+`ninshubur check` says so. An entry that names no one site (`bad.*`, two names in one entry, a mistyped
+`https//bad.example`, `- bad.example:` with one colon too many, a network such as `192.0.2.0/24`) is refused: the crawler doesn't start, and commands that need the
+policy, such as `check` and `run`, end with exit code 3 and a line that names it. `stop`, `resume`, `health`, `uptime`
+and `score` still work:
+
+```
+refusing to run: fetch.denied_hosts: 'bad.*' in ~/.ninshubur/policy.yaml is not the name of one site. Write the bare name, such as bad.example, which blocks that site and everything under it, or delete the entry
 ```
 
 Each number your policy can tighten has a range: the values its code reads as a limit. Most counts, sizes,
@@ -1050,7 +1070,7 @@ site or quarantines the source for it; the refusal line gives each key's reason:
 | `explorer.min_delay_s` | 0 to 86400 (a day) |
 | `explorer.year_min`, `explorer.years_ahead` | any whole number |
 
-A value outside its range stops `ninshubur check` and every other command, with exit code 3 and one line
+A value outside its range is refused in the same way, with exit code 3 and one line
 that names the key, the file, the range and the fix (the real line shows the full path of your file):
 
 ```

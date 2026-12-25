@@ -42,12 +42,22 @@ from ninshubur.detectors import (
     ("spam! " * 100, "repetition", "medium"),
     ("see https://93.184.216.34/x", "url_ip_literal", "high"),
     ("see https://xn--80ak6aa92e.com/", "url_punycode", "high"),
+    ("see http://xn--80ak6aa92e.com/", "url_punycode", "high"),
+    ("see HTTP://XN--80ak6aa92e.com/", "url_punycode", "high"),
+    ("see HTTPS://Shop.Xn--80ak6aa92e.com/", "url_punycode", "high"),
+    ("see http://xn--80ak6aa92e.com:8080/", "url_punycode", "high"),
     ("see https://user:pw@h.example/", "url_userinfo", "high"),
 ])
 def test_scan_text_detects(text, code, severity):
     f = scan_text(text)
     assert code in codes(f), f
     assert any(x.code == code and x.severity == severity for x in f)
+
+
+@pytest.mark.parametrize("rest", ["xn--80ak6aa92e.com/a", "user:pw@xn--80ak6aa92e.com/", "h.example/xn--80ak6aa92e",
+                                  "93.184.216.34/xn--a", "h.example/?u=xn--80ak6aa92e.com"])
+def test_a_link_gets_the_same_findings_over_http_and_https(rest):
+    assert codes(scan_text(f"see http://{rest}")) == codes(scan_text(f"see https://{rest}"))
 
 
 @pytest.mark.parametrize("text", [
