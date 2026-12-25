@@ -419,7 +419,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         ids = [record_id({**r, "site": site}) for r in page.records]
         past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
-    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new)
+    stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
+                     retry_after=out.retry_after)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
                       "recipe": recipe.id, "version": recipe.version})

@@ -441,13 +441,14 @@ def _source_rows(home: Path) -> int:
 def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int, float]:
     """The queued URLs the explorer may read now, by the rules of ``Frontier.next_batch`` and ``cycle.order_batch``: how many, and
     since when the oldest has been queued (0 and ``now`` when there is none)."""
-    from .explorer.frontier import Limits, stage_day_cap
+    from .explorer.frontier import NOT_WAITING, Limits, stage_day_cap
     from .explorer.reach import orders as reach_orders
     today = heartbeat.utc_day(now)
-    found = conn.execute("""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
+    found = conn.execute(f"""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
                                    MIN(f.added_at) AS oldest, COUNT(*) AS n
                             FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
-                            WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' GROUP BY f.site, f.order_id""").fetchall()
+                            WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' AND {NOT_WAITING}
+                            GROUP BY f.site, f.order_id""", (now,)).fetchall()  # noqa: S608 — a constant
     try:
         limits = Limits.from_policy(Policy.load(home))
         found = [r for r in found if r["day"] != today or r["pages"] < stage_day_cap(r["stage"], limits)]

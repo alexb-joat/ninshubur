@@ -790,7 +790,9 @@ memory, crash, bad output) stops it. A link that turns out to be a PDF, an image
 never read, and it counts as a page that yielded nothing. (A certificate that fails while `robots.txt` is being read
 shows as `robots_unreachable` instead: nothing is fetched from the site, and the probe and no-yield rules stop it.) A
 site that doesn't answer the probe (it's down, its robots.txt says no, or it answers 429 or 503) is asked again once a
-day and stopped after three tries (`probe_tries`), so it can't hold up the queue.
+day and stopped after three tries (`probe_tries`), so it can't hold up the queue. A page that answers 429 or 5xx stays
+queued: it counts as one of that day's pages, is asked again on a later day (UTC), not before the site's `Retry-After`,
+and is marked failed with that status after three tries.
 
 **Offline.** A laptop's timer fires the moment it wakes, often before the network is back. When a request gets no
 answer, `explore run` first asks whether this machine is online (a fixed host of an enabled source resolves and has a

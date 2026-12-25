@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The explorer no longer loses a page to one 429 or 5xx answer: it asks again on a later day, not before the site's `Retry-After`, at most three times in all; pages an older version marked failed stay failed.
 - A feed whose links are relative, or whose RSS entries give their address only in a permalink `guid`, is now read; before, it stored nothing.
 - Two commands that open a new data folder at the same moment now both work; one could end with "database is locked".
 - `sources disable` during a crawl now also stops a source that crawl had not started yet; before, it was still asked and switched back on until the next tick.

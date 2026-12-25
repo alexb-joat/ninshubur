@@ -28,7 +28,7 @@ import httpx
 
 from ..adapters.base import AdapterSpec, FetchPlan
 from ..config import Config, SourceConfig
-from ..fetch import Fetcher, resolve_host
+from ..fetch import Fetcher, resolve_host, retry_after_s
 from ..policy import Policy, host_of, is_ip_literal
 from . import psl, tripwire
 from .frontier import SSRF_CODES, Frontier
@@ -76,6 +76,7 @@ class Outcome:
     content_type: str = ""
     final_url: str = ""
     addrs: tuple[str, ...] = ()  # what the host resolved to when the fetcher pinned it (the ladder's network check)
+    retry_after: float = 0.0  # seconds a busy answer asked for
 
 
 THROTTLED = (429, 503)
@@ -154,6 +155,8 @@ class ExplorerGate:
         f = await self.fetcher.fetch(plan, SOURCE, self.spec, extra_hosts=(host,))
         out = Outcome(url=url, status=f.status, code="ok", bytes=len(f.body), content_type=f.headers.get("content-type", ""),
                       final_url=f.final_url or url, addrs=self.resolved.get(host, ()))
+        if f.headers.get("retry-after"):
+            out.retry_after = retry_after_s(f.headers["retry-after"], self.frontier.now())
         if f.error:
             out.code = _error_code(f)
             if f.error in ("Stopped", "stopped") or self.stopped:
@@ -177,7 +180,8 @@ class ExplorerGate:
         if out.code in SSRF_CODES:
             self._attempt(url, out.code, "connect", f.error_detail or "")
         if record:
-            out.stopped_site = self.frontier.record(url, status=f.status, body=out.body, outcome=out.code)
+            out.stopped_site = self.frontier.record(url, status=f.status, body=out.body, outcome=out.code,
+                                                  retry_after=out.retry_after)
         return out
 
     def _attempt(self, url: str, code: str, via: str, detail: str) -> None:
