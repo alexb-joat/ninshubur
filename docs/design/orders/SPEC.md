@@ -39,6 +39,7 @@ much:
   stop: {records: 200, days: 30}   # different records, or days: whichever comes first; both optional
   look_again: 7d              # how often a page that gave records is read again
 leave_out: {name: [waitlist, "sold out"]}   # optional: words that keep a stored row out of the table (docs/USAGE.md, 6l)
+keep: {starts: {from: today}, price: {at_most: 50}}   # optional: conditions a stored row has to pass to be in the table (docs/USAGE.md, 6m)
 ```
 
 A map path is dotted property names; a list takes its first item that has the property. No expressions, no code.
