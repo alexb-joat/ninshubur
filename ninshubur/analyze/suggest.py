@@ -790,11 +790,14 @@ class Suggester:
                    AND EXISTS (SELECT 1 FROM items i JOIN json_each(suggestions.item_ids) k ON i.id=k.value WHERE i.published_at IS NULL)
                    AND NOT EXISTS (SELECT 1 FROM items i JOIN json_each(suggestions.item_ids) k ON i.id=k.value
                                    WHERE COALESCE(i.published_at, i.first_seen_at)>=?)""", (now, kind, aged - days * DAY)).rowcount
-        # a company whose every named job has left its board is not hiring for them any more; a new job brings it back
+        # a company whose named jobs have left their board, or aged out beside one that has, is not hiring for them any more;
+        # a new job brings it back
         gone = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE gone_at IS NOT NULL")}
+        old = {int(r["id"]) for r in rows(self.conn, "SELECT id FROM items WHERE COALESCE(published_at, first_seen_at)<?",
+                                          (aged - OPEN_DAYS["hiring_signal_outreach"] * DAY,))}
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='hiring_signal_outreach' AND status IN ('new','held')"):
             ids = {int(i) for i in uj(s["item_ids"], [])}
-            if ids and ids <= gone:
+            if ids & gone and ids - gone <= old:  # closed, or still there and too old to count: no job qualifies
                 n += self.conn.execute("UPDATE suggestions SET status='expired', updated_at=? WHERE id=? AND status IN ('new','held')", (now, s["id"])).rowcount
         # outages resolve themselves
         for s in rows(self.conn, "SELECT id, item_ids FROM suggestions WHERE kind='tool_outage' AND status IN ('new','held','accepted')"):

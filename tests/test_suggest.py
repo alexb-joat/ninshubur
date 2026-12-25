@@ -1257,3 +1257,16 @@ def test_a_conference_is_not_held_on_the_morning_of_its_last_day(home):
     env.clock.advance(DAY / 2)
     held = Suggester(env.conn, env.policy, env.cfg, sug.profiles, now=env.clock.now).build_conference_prospecting(p)
     assert any(s.title.startswith("Follow up") and "PyCon" in s.title for s in held)
+
+
+def test_a_suggestion_ends_when_the_jobs_still_open_are_too_old_to_count(home):
+    """One job closed and the other aged past 30 days: no job qualified, and "2 open postings" stayed."""
+    from tests.test_companies import add_item
+    env, sug = company_env(home, {"agency-eu": TWO_PROFILES["agency-eu"]})
+    ids = [add_item(env.conn, "acme-jobs", "Acme Inc", board="acme", title=f"Account Executive {i}", at=NOW - age * DAY)
+           for i, age in enumerate((29, 5))]
+    sug.build_all()
+    env.clock.advance(2 * DAY)
+    env.conn.execute("UPDATE items SET gone_at=? WHERE id=?", (env.clock.now(), ids[1]))
+    sug.build_all()
+    assert live_hiring(env.conn) == []

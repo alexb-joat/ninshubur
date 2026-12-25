@@ -254,6 +254,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur evaluate` refuses two raters with one name, and a rater called `row`, `subject` or `truth`. Two were shown as one column, so one rater's misses were lost, and `truth` replaced your own labels in the report.
 - In `ninshubur evaluate`, the cost per company is left empty, with the count, when only some answered rows have token counts; the cost of 2 rows was divided by every answer. The `--json` report is valid JSON again: a number that cannot be computed is `null`, not `NaN`.
 - `ninshubur check` refuses a `budgets.daily_human_minutes` that is not a number of 0 or more (`lots` passed, and `budget` printed it), and names a top-level key of config.yaml that nothing reads, such as `budgtes`, in a note.
+- A hiring suggestion also ends when one of its jobs has closed and the others are older than 30 days. It stayed, still saying "2 open postings", when no job qualified any more.
 
 ## 0.3.2 - 2026-12-19
 
