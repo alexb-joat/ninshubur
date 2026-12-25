@@ -130,6 +130,18 @@ def unread_feeds_text(name: str, state: dict) -> str | None:
     return f"Source {name} leaves out {'a feed' if len(found) == 1 else 'feeds'}: {'; '.join(named)}{more}."
 
 
+def read_marks(value: str | None) -> dict | None:
+    """``fetch_state.read_by`` as {source: reader}: a source reads an unchanged answer once, whoever else read it. None
+    for what an older version wrote (the reader alone) and for an answer nobody has read."""
+    if not value or not value.startswith("{"):
+        return None
+    try:
+        marks = json.loads(value)
+    except ValueError:
+        return None
+    return marks if isinstance(marks, dict) else None
+
+
 def failure_text(report: RunReport) -> str:
     """What the line of ``run`` says of the requests that failed: the first one's cause, how many more there were, and the
     next step. Empty when none did."""
@@ -584,6 +596,14 @@ class Scheduler:
             return code
         return f"{code}+{hashlib.sha256(json.dumps(given, sort_keys=True, default=str).encode()).hexdigest()[:8]}"
 
+    def _mark_read(self, plan: FetchPlan, name: str, adapter: Adapter, src: SourceConfig) -> None:
+        row = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
+        if row is None:
+            return
+        marks = read_marks(row["read_by"]) or {}
+        marks[name] = self._reader(adapter, src)
+        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (json.dumps(marks, sort_keys=True), plan.key))
+
     def adapter(self, name: str) -> Adapter:
         if name not in self.adapters:
             self.adapters[name] = get_adapter(name)
@@ -949,7 +969,8 @@ class Scheduler:
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
                 seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
-                unread = seen is not None and seen["read_by"] != self._reader(adapter, src)
+                marks = read_marks(seen["read_by"]) if seen is not None else None
+                unread = seen is not None and (marks.get(name) if marks is not None else seen["read_by"]) != self._reader(adapter, src)
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
                                              extra_hosts=extra_hosts, unconditional=unread)  # a 304 would bring nothing to read
                 if f.error == STOPPED or (f.error and self.fetcher.stopped):
@@ -1014,6 +1035,8 @@ class Scheduler:
                 if f.status in (200, 304):
                     state.get(UNREAD_FEEDS, {}).pop(address, None)
                 if f.status == 304 or (f.status == 200 and not f.changed and not dry_run and not unread):
+                    if seen is not None and marks is None and not unread and not dry_run:  # an older version's mark
+                        self._mark_read(plan, name, adapter, src)
                     report.unchanged += 1
                     report.good += 1
                     self._note(adapter, state, plan, ok=True, codes=(), now=now)
@@ -1050,7 +1073,7 @@ class Scheduler:
                         ing = self.ingestor.ingest(src, spec, parsed, f)
                         report.ingests.append(ing)
                         codes_after = tuple(ing.codes)
-                        self.conn.execute("UPDATE fetch_state SET read_by=? WHERE key=?", (self._reader(adapter, src), plan.key))
+                        self._mark_read(plan, name, adapter, src)
                 except sqlite3.Error:  # the database, not this answer: the tick reports it
                     raise
                 except Exception as e:  # noqa: BLE001 - a bug of ours on one answer: the source backs off, the others go on

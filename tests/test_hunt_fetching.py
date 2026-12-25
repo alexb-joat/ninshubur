@@ -128,3 +128,51 @@ def test_a_robots_txt_in_utf_16_or_32_is_not_read_as_no_rules(home, codec):
                               ("blog.example", "/good.xml"): served(rss(2))})
     env.run_once()
     assert stored(env) == [] and [c[1] for c in env.seen.calls] == ["/robots.txt"]
+
+
+def renamed(env: Env, new: str) -> None:
+    [(old, src)] = env.cfg.sources.items()
+    from ninshubur import admission
+    env.cfg.sources = {new: replace(src, name=new)}
+    admission.write(env.conn, env.cfg.sources[new], [], how="test fixture", now=env.clock.now())
+
+
+def test_a_renamed_source_reads_its_unchanged_page_once(home):
+    env = news(home, [GOOD], {("blog.example", "/good.xml"): {**served(rss(2)), "etag": '"v1"'}}, name="old-name")
+    env.run_once()
+    renamed(env, "new-name")
+    reports = []
+    for _ in range(3):
+        env.clock.advance(86400)
+        reports += env.run_once(force=True)
+    assert [s for s, _ in stored(env)] == ["new-name", "old-name"]
+    assert [r.reread for r in reports] == [1, 0, 0]
+
+
+def test_two_sources_of_one_address_do_not_read_it_again_on_every_run(home):
+    env = news(home, [GOOD], {("blog.example", "/good.xml"): {**served(rss(2)), "etag": '"v1"'}}, name="one")
+    from ninshubur import admission
+    two = replace(env.cfg.sources["one"], name="two")
+    env.cfg.sources = {**env.cfg.sources, "two": two}
+    admission.write(env.conn, two, [], how="test fixture", now=env.clock.now())
+    env.run_once()
+    reports = []
+    for _ in range(3):
+        env.clock.advance(86400)
+        reports += env.run_once(force=True)
+    assert sum(r.reread for r in reports) == 0
+    assert [s for s, _ in stored(env)] == ["one", "two"]
+
+
+def test_a_read_mark_from_an_older_version_is_not_read_again_and_then_follows_a_rename(home):
+    env = news(home, [GOOD], {("blog.example", "/good.xml"): {**served(rss(2)), "etag": '"v1"'}}, name="old-name")
+    env.run_once()
+    mark = env.scheduler._reader(env.scheduler.adapter("feed"), env.cfg.sources["old-name"])
+    env.conn.execute("UPDATE fetch_state SET read_by=?", (mark,))  # as 0.3.x wrote it: no source in it
+    env.clock.advance(86400)
+    [report] = env.run_once(force=True)
+    assert report.reread == 0
+    renamed(env, "new-name")
+    env.clock.advance(86400)
+    [report] = env.run_once(force=True)
+    assert report.reread == 1

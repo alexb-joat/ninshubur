@@ -83,6 +83,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A source you rename reads each of its pages once under the new name, so it no longer stays empty until the page changes; what the old name stored stays under it. A rename made before this update is not noticed.
 - A `robots.txt` saved in UTF-16 or UTF-32 is obeyed; before, it was read as having no rules.
 - A page is no longer asked "not modified since" with the date of another page that stood in its place (event sites), so it is read instead of counted unchanged.
 - A feed in Latin-1 that says so is read. A feed over 1 MB, in UTF-16 or with other bytes that are not UTF-8 is left out alone and named by `run`, `sources review` and `health` (`feed_unread`); before, its whole source was quarantined, and a source already quarantined stays so until `ninshubur sources review NAME --clear`.
