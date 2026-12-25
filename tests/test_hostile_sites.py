@@ -8,6 +8,7 @@ from dataclasses import replace
 import httpx
 import pytest
 
+from ninshubur.export import _cell
 from ninshubur.fetch import FetchPlan
 
 from test_fetch import HOST, SPEC, SRC, make, run
@@ -86,3 +87,10 @@ def test_a_validator_that_cannot_be_sent_back_is_neither_stored_nor_sent(home, p
     conn.execute("UPDATE fetch_state SET etag=?, last_modified=? WHERE key='k'", ("v\u00e9", "a" * 60_000))
     assert _fetch(f, f"https://{HOST}/x").status == 200
     assert all("if-none-match" not in h and "if-modified-since" not in h for h in sent)
+
+
+@pytest.mark.parametrize("sign", ["\uff1d", "\uff0b", "\uff0d", "\uff20"])
+@pytest.mark.parametrize("lead", ["", "  ", "\u3000"])
+def test_a_full_width_formula_sign_is_written_as_text(sign, lead):
+    value = f"{lead}{sign}SUM(A1)"
+    assert _cell(value) == "'" + value
