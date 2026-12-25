@@ -262,6 +262,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur order edit` refuses a value whose text after a `#` would be dropped as a comment, and says to quote it; it stored `Grants` for `title=Grants # 2027 round`.
 - `ninshubur recipe undo` of a change that a later one of the same recipe has replaced names that later change to undo first, instead of blaming an edit by hand.
 - `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used.
+- The Google careers example in `config.example.yaml` loads when uncommented and filled in; it lacked `review_every_days`, so every command refused to run.
 
 ## 0.3.2 - 2026-12-19
 
