@@ -18,6 +18,7 @@ import re
 import xml.etree.ElementTree as ET  # noqa: S405 - nothing reaches the parser before refuse_before_parsing() has passed it
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from urllib.parse import urljoin, urlsplit
 
 from ..detectors import Finding
 from .htmltree import DROP, VOID
@@ -174,10 +175,35 @@ def _text(el: ET.Element | None) -> str | None:
     return t or None
 
 
-def _rss_rows(root: ET.Element) -> list[dict]:
+XML_BASE = "{http://www.w3.org/XML/1998/namespace}base"
+
+
+def _full(link: str | None, url: str, *elements: ET.Element | None) -> str | None:
+    """``link`` as a whole address: a relative one is read against the feed's own, or an ``xml:base`` on the way down to it.
+    No link stays no link, never the feed's address."""
+    if not link or not link.strip():
+        return None
+    try:
+        if urlsplit(link.strip()).scheme:  # whole already: as written, so an entry stored before is the same entry
+            return link
+        for el in elements:
+            if el is not None and el.get(XML_BASE):
+                url = urljoin(url, el.get(XML_BASE, "").strip())
+        return urljoin(url, link.strip())
+    except ValueError:  # not an address at all: the schema says so
+        return link
+
+
+def _rss_rows(root: ET.Element, url: str) -> list[dict]:
     rows: list[dict] = []
+    channel = root.find("channel")
     for item in root.findall("./channel/item")[:MAX_ENTRIES_READ]:
-        link = _text(item.find("link"))
+        link = _full(_text(item.find("link")), url, root, channel, item, item.find("link"))
+        guid = item.find("guid")
+        # A guid is a permalink unless it says otherwise (RSS 2.0), and then it is the entry's address when no link is.
+        if link is None and guid is not None and guid.get("isPermaLink", "true") != "false":
+            permalink = (_text(guid) or "").strip()
+            link = permalink if permalink.startswith("https://") else None
         rows.append({
             "id": _text(item.find("guid")) or link,
             "title": _text(item.find("title")),
@@ -188,14 +214,14 @@ def _rss_rows(root: ET.Element) -> list[dict]:
     return rows
 
 
-def _atom_link(entry: ET.Element) -> str | None:
+def _atom_link(entry: ET.Element, url: str, root: ET.Element) -> str | None:
     for el in entry.findall(f"{ATOM}link"):
         if el.get("rel", "alternate") == "alternate" and el.get("href"):
-            return el.get("href", "").strip()
+            return _full(el.get("href", ""), url, root, entry, el)
     return None
 
 
-def _atom_rows(root: ET.Element) -> list[dict]:
+def _atom_rows(root: ET.Element, url: str) -> list[dict]:
     rows: list[dict] = []
     for e in root.findall(f"{ATOM}entry")[:MAX_ENTRIES_READ]:
         body = e.find(f"{ATOM}summary")
@@ -204,7 +230,7 @@ def _atom_rows(root: ET.Element) -> list[dict]:
         rows.append({
             "id": _text(e.find(f"{ATOM}id")),
             "title": _text(e.find(f"{ATOM}title")),
-            "link": _atom_link(e),
+            "link": _atom_link(e, url, root),
             "published": _text(e.find(f"{ATOM}published")),
             "updated": _text(e.find(f"{ATOM}updated")),
             "summary": html_to_text(_text(body) or "") or None,
@@ -212,7 +238,7 @@ def _atom_rows(root: ET.Element) -> list[dict]:
     return rows
 
 
-def read_feed(body: bytes, max_bytes: int) -> FeedRead:
+def read_feed(body: bytes, max_bytes: int, url: str = "") -> FeedRead:
     """Rows (plain strings, nothing validated yet) from an RSS 2.0 or Atom 1.0 body, or a finding saying why not.
     Only these fields are read: id, title, link, published, updated, summary. No author, no person field."""
     out = FeedRead()
@@ -221,9 +247,9 @@ def read_feed(body: bytes, max_bytes: int) -> FeedRead:
         out.findings.append(finding)
         return out
     if root.tag == "rss":
-        out.format, out.rows = "rss", _rss_rows(root)
+        out.format, out.rows = "rss", _rss_rows(root, url)
     elif root.tag == f"{ATOM}feed":
-        out.format, out.rows = "atom", _atom_rows(root)
+        out.format, out.rows = "atom", _atom_rows(root, url)
     else:
         out.findings.append(Finding("high", "xml_not_a_feed", f"root element {root.tag[:60]!r}"))
     out.rows = [{k: v for k, v in r.items() if v is not None} for r in out.rows]
