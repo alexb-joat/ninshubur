@@ -121,18 +121,21 @@ def write_heartbeat(home: Path, tick_s: float, *, now: float | None = None) -> N
     _put_heartbeat(p, beat)
 
 
-def end_heartbeat(home: Path) -> None:
-    """A person ended this process's daemon with Ctrl-C: its last heartbeat says so, and ``health`` doesn't miss it."""
+def end_heartbeat(home: Path, how: str = "person", *, anyone: bool = False) -> bool:
+    """This process's daemon ends on purpose: its last heartbeat says so, and ``health`` doesn't miss it. ``how`` is ``person`` (Ctrl-C,
+    or ``health --no-daemon``, which marks ``anyone``'s: not missed until a daemon runs again) or ``signal`` (SIGTERM, SIGHUP: not
+    missed until the machine restarts, since a service should come back then). The next daemon's first heartbeat drops the mark."""
     p = heartbeat_path(home)
     try:
         beat = json.loads(p.read_bytes()[:4096])
     except (OSError, ValueError):
-        return
-    if isinstance(beat, dict) and beat.get("pid") == os.getpid():  # not another daemon's
-        _put_heartbeat(p, {**beat, "ended": True})
+        return False
+    if not isinstance(beat, dict) or not (anyone or beat.get("pid") == os.getpid()):
+        return False
+    return _put_heartbeat(p, {**beat, "ended": how})
 
 
-def _put_heartbeat(p: Path, beat: dict) -> None:
+def _put_heartbeat(p: Path, beat: dict) -> bool:
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f".daemon.{os.getpid()}.tmp")
@@ -141,12 +144,13 @@ def _put_heartbeat(p: Path, beat: dict) -> None:
             json.dump(beat, f)
         os.replace(tmp, p)
     except OSError:
-        pass
+        return False
+    return True
 
 
 def read_heartbeat(home: Path) -> dict | None:
     """The daemon's last heartbeat, or None if it never wrote one or it is unreadable. ``boot_id`` and ``awake_s`` are ``awake_clock``'s
-    (None from an older version), ``ended`` is whether a person ended the daemon with Ctrl-C."""
+    (None from an older version), ``ended`` is how it was ended on purpose (``end_heartbeat``), else None."""
     try:
         beat = json.loads(heartbeat_path(home).read_bytes()[:4096])
     except (OSError, ValueError):
@@ -158,4 +162,4 @@ def read_heartbeat(home: Path) -> dict | None:
             "pid": beat.get("pid") if type(beat.get("pid")) is int else None,
             "boot_id": beat.get("boot_id") if isinstance(beat.get("boot_id"), str) else "",
             "awake_s": float(beat["awake_s"]) if type(beat.get("awake_s")) in (int, float) else None,
-            "ended": beat.get("ended") is True}
+            "ended": beat.get("ended") if beat.get("ended") in ("person", "signal") else None}

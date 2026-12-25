@@ -7,7 +7,9 @@ import argparse
 import asyncio
 import dataclasses
 import json
+import os
 import random
+import signal
 import sqlite3
 import sys
 import time
@@ -150,6 +152,14 @@ def cmd_stop(args, app) -> int:
 def cmd_health(args, app) -> int:
     """ok, degraded or stopped, each with its reasons and since when. Exit code 0, 1 or 2."""
     from . import health
+    if args.no_daemon:
+        known = control.read_heartbeat(data_home()) is not None
+        if known and not control.end_heartbeat(data_home(), anyone=True):
+            print("health: the data folder can't be written, so nothing was changed", file=sys.stderr)
+            return 1
+        print("health: a daemon that doesn't run is no longer reported, until one runs again" if known else
+              "health: no daemon ever ran in this data folder, so none is missed")
+        return 0
     now = time.time()
     h = health.read(data_home(), now)
     if args.json:
@@ -382,6 +392,17 @@ def prepare_daemon(app: App) -> None:
     app.scheduler.watch_profiles(app.profiles, on_change=lambda: setattr(app.suggester, "resolver", app.suggester._load_resolver()))
 
 
+def _mark_stop_signals(home: Path) -> dict:
+    """SIGTERM (``systemctl stop``) and SIGHUP (a closed terminal) still end the daemon at once and with the same status, and first
+    mark its heartbeat as ended on purpose. An ignored signal (``nohup``) stays ignored. Returns the handlers that were there."""
+    def end(sig, _frame):
+        control.end_heartbeat(home, "signal")
+        signal.signal(sig, signal.SIG_DFL)
+        os.kill(os.getpid(), sig)
+    found = [s for name in ("SIGTERM", "SIGHUP") if (s := getattr(signal, name, None)) is not None and signal.getsignal(s) == signal.SIG_DFL]
+    return {s: signal.signal(s, end) for s in found}
+
+
 def cmd_run(args, app: App) -> int:
     if (code := refused_while_stopped(app)) is not None:
         return code
@@ -391,10 +412,14 @@ def cmd_run(args, app: App) -> int:
     if args.daemon:
         prepare_daemon(app)
         print(f"daemon: tick every {app.cfg.get('scheduler', 'tick_s')}s; Ctrl-C to stop")
+        before = _mark_stop_signals(app.home)
         try:
             asyncio.run(app.scheduler.daemon())
         except KeyboardInterrupt:
             control.end_heartbeat(app.home)
+        finally:
+            for sig, handler in before.items():
+                signal.signal(sig, handler)
         return 0
     try:
         reports = asyncio.run(app.scheduler.run_once(force=args.force, only=args.source))
@@ -1527,9 +1552,11 @@ def build_parser() -> argparse.ArgumentParser:
     rs.add_argument("--dry-run", action="store_true", help="show who stopped it and why; change nothing")
     rs.set_defaults(fn=cmd_resume, bare=True)
     he = sub.add_parser("health", help="ok, degraded or stopped, with the reasons and since when (exit code 0, 1, 2)",
-                        description="Five stand-still rules: a STOP file; no explorer page for 3 awake hours with URLs "
-                                    "waiting; a source overdue by two intervals; hand-off files unread; a lock past its "
-                                    "lease. Reads only; works when the config is broken.")
+                        description="Is anything standing still: a STOP file, a full disk, a daemon that has stopped, a source "
+                                    "that brings nothing, an idle explorer and more (docs/USAGE.md, section 8e). Reads only, "
+                                    "except with --no-daemon; works when the config is broken.")
+    he.add_argument("--no-daemon", action="store_true",
+                    help="stop reporting a daemon that doesn't run (you stopped it for good); one that runs again is watched again")
     he.add_argument("--json", action="store_true", help="the same answer as /healthz's state, since and why")
     he.set_defaults(fn=cmd_health, bare=True)
     up = sub.add_parser("uptime", help="share of awake-and-online due cycles that worked, n, and the excused hours",

@@ -9,7 +9,8 @@ Thirteen rules, each a short code, one plain sentence and a start time:
                     daemon works in the folder and can't write to it: ``degraded``. Looked up when asked: a daemon on a full
                     disk can leave no word of it.
 ``daemon_stopped``  the daemon ran in this folder and has given no sign for ``STOPPED_AWAKE_S`` seconds in which the machine was
-                    awake: ``degraded``. Not for one a person ended with Ctrl-C, nor beside ``cannot_store``, since a daemon that
+                    awake: ``degraded``. Not for one ended with Ctrl-C, nor for one
+                    ended by SIGTERM or SIGHUP until the machine restarts, nor beside ``cannot_store``, since a daemon that
                     can't write gives no sign either.
 ``clock_jump``      the daemon found the clock days ahead of the last time it ran and fetches nothing for its first
                     minutes (``clockwatch``): ``degraded``.
@@ -261,8 +262,12 @@ def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) ->
 
 def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
     beat = control.read_heartbeat(home)
-    if beat is None or beat["ended"]:
+    if beat is None or beat["ended"] == "person":
         return None
+    if beat["ended"]:  # by a signal: a shutdown sends the same one, and a service that stays away after a restart is worth telling
+        clock = control.awake_clock(now)
+        if clock is None or not clock[0] or not beat["boot_id"] or clock[0] == beat["boot_id"]:
+            return None
     silent = _awake_since(beat, now, excused)
     if silent <= max(STOPPED_AWAKE_S, 3 * (beat["tick_s"] or 0.0)):
         return None
@@ -272,7 +277,8 @@ def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) 
     text = (f"The daemon hangs: its process is there, but gave no sign for {span} with this computer awake; end it, and " if there else
             f"The daemon has stopped: it gave no sign for {span} with this computer awake; ")
     # a last sign dated later than now was written under a wrong clock
-    return Reason("daemon_stopped", f"{text}`{_start_command(home)}` starts it again.", beat["at"] if beat["at"] <= now else now - silent, "degraded")
+    return Reason("daemon_stopped", f"{text}`{_start_command(home)}` starts it again. If you do without it, `ninshubur health --no-daemon` ends "
+                                    "this message.", beat["at"] if beat["at"] <= now else now - silent, "degraded")
 
 
 def _awake_since(beat: dict, now: float, excused: list[tuple[float, float]]) -> float:

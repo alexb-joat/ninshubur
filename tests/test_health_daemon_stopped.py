@@ -5,6 +5,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import signal
+import subprocess
+import sys
 import time
 
 import pytest
@@ -137,7 +141,7 @@ def test_ending_one_daemon_leaves_the_word_of_another(home, pc):
     path = control.heartbeat_path(home)
     path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "pid": 1}), encoding="utf-8")
     control.end_heartbeat(home)
-    assert control.read_heartbeat(home)["ended"] is False
+    assert control.read_heartbeat(home)["ended"] is None
 
 
 def test_a_heartbeat_of_an_older_version_is_judged_by_the_beats(home, monkeypatch):
@@ -211,3 +215,78 @@ def test_the_real_clock_and_the_real_daemon_leave_what_the_rule_reads(home):
     assert beat["boot_id"] == boot and 0 <= awake - beat["awake_s"] < 60
     assert control.awake_clock(NOW - 10 * 365 * 24 * H) is None
     assert said(home, time.time()) == []
+
+
+# -- stopped on purpose ------------------------------------------------------------------------------------------------
+def test_a_stop_on_purpose_is_quiet_until_the_computer_starts_again(home, pc):
+    pc.tick(home)
+    control.end_heartbeat(home, "signal")
+    pc.runs(48 * H)
+    assert said(home, pc.now) == []
+    pc.restarts(off=H)
+    pc.runs(health.STOPPED_AWAKE_S)
+    assert said(home, pc.now) == []  # the service may still be on its way
+    pc.runs(60)
+    assert [r.since for r in said(home, pc.now)] == [NOW]
+    pc.tick(home)  # and back
+    assert said(home, pc.now) == []
+
+
+def test_a_stop_on_purpose_stays_quiet_where_two_starts_look_the_same(home, pc):
+    pc.boot = ""
+    pc.tick(home)
+    control.end_heartbeat(home, "signal")
+    pc.now, pc.awake = pc.now + 48 * H, 2 * H
+    assert said(home, pc.now) == []
+
+
+def test_a_new_daemon_takes_the_mark_away(home, pc):
+    """`systemctl restart`, or the unit's own Restart=: the old daemon was stopped by a signal, the new one beats, then dies."""
+    pc.tick(home)
+    control.end_heartbeat(home, "signal")
+    pc.tick(home)
+    assert control.read_heartbeat(home)["ended"] is None
+    pc.runs(H)
+    assert len(said(home, pc.now)) == 1
+
+
+def test_the_message_names_the_command_that_ends_it(home, pc, capsys):
+    pc.tick(home)
+    pc.runs(H)
+    assert "`ninshubur health --no-daemon`" in said(home, pc.now)[0].text
+    assert main(["health", "--no-daemon"]) == 0
+    assert "daemon" in capsys.readouterr().out
+    pc.restarts(off=H)
+    pc.runs(48 * H)
+    assert said(home, pc.now) == []
+    pc.tick(home)  # a daemon that runs again is watched again
+    pc.runs(H)
+    assert len(said(home, pc.now)) == 1
+
+
+def test_no_daemon_in_a_folder_without_one_writes_nothing(home, capsys):
+    assert main(["health", "--no-daemon"]) == 0
+    assert not control.heartbeat_path(home).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process without telling it")
+@pytest.mark.parametrize(("name", "mark"), [("SIGTERM", "signal"), ("SIGHUP", "signal"), ("SIGINT", "person"), ("SIGKILL", None)])
+def test_the_real_daemon_leaves_the_mark_of_its_signal(home, name, mark):
+    from tests.conftest import write_config
+    write_config(home, {})
+    sig = getattr(signal, name)
+    if name != "SIGKILL" and signal.getsignal(sig) == signal.SIG_IGN:
+        pytest.skip(f"{name} is ignored here (nohup, a background job), and the daemon would inherit that")
+    proc = subprocess.Popen([sys.executable, "-m", "ninshubur", "run", "--daemon"], env={**os.environ, "NINSHUBUR_HOME": str(home)},
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        end = time.time() + 30
+        while (control.read_heartbeat(home) or {}).get("pid") != proc.pid and time.time() < end:
+            time.sleep(0.05)
+        proc.send_signal(sig)
+        code = proc.wait(timeout=20)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert code == (0 if name == "SIGINT" else -sig)  # systemd sees the same end as before
+    assert control.read_heartbeat(home)["ended"] == mark
