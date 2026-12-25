@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from ninshubur.__main__ import main
+from ninshubur.db import connect
 
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="modes are a POSIX matter")
 
@@ -101,3 +102,16 @@ def test_a_data_folder_that_holds_your_home_is_left_alone(umask, tmp_path, monke
     monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path / "me"))
     assert main(["export", "provider-facts"]) == 0
     assert mode(mine) == 0o644
+
+
+def test_the_database_and_its_side_files(umask, home):
+    def files() -> list[int]:
+        return [mode(home / f"ninshubur.db{s}") for s in ("", "-wal", "-shm")]
+
+    conn = connect(home)
+    assert files() == [0o600] * 3
+    conn.close()
+    (home / "ninshubur.db").chmod(0o644)  # loosened by hand: SQLite makes -wal and -shm with this file's mode
+    conn = connect(home)
+    assert files() == [0o600] * 3
+    conn.close()
