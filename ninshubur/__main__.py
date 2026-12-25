@@ -31,7 +31,7 @@ from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import TOP_KEYS, ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, db_path, j, one, rows, uj
-from .envvars import load_dotenv
+from .envvars import FOLDER_VARS, load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
 from .export import STATUS_ORDER, calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
@@ -54,6 +54,7 @@ from .ordertry import add_verbs as add_order_try_verbs
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
+from .replay import NoReplayFolder
 from .runreport import run as run_report
 from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary, unread_feeds_text
 from .schemas import SchemaError, check_registry
@@ -65,10 +66,10 @@ REPO_FILES = "https://github.com/alexb-joat/ninshubur/blob/main"  # the example 
 
 
 class App:
-    """Everything a command needs, built once. Fails closed on policy, config or schema errors."""
+    """Everything a command needs, built once. Fails closed on policy, config or schema errors. ``_main`` has read the
+    ``.env`` before; the demo, which must not, builds this by itself."""
 
     def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False, starts_daemon: bool = False):
-        load_dotenv()
         if starts_daemon:  # first, so that a start one of the next lines refuses is not taken for a stop on purpose
             control.daemon_starts(data_home())
         self.home = ensure_home(data_home())
@@ -366,10 +367,12 @@ async def _no_pause(_seconds: float) -> None:
 def use_replay(app: App, transport, resolve, *, pace: bool = False) -> None:
     """Fetch from fixtures instead of the network. The daemon's "is the network back?" check is skipped too: it resolves
     real host names, and a replay needs no network. ``pace``: keep the per-host pause and book the shared clock, as the
-    demo does so its Crawler screen shows the pause; otherwise a replay neither waits nor books."""
+    demo does so its Crawler screen shows the pause; otherwise a replay neither waits nor books, and leaves the live
+    crawl's dates, page marks and stored items as they were."""
     app.fetcher = Fetcher(app.conn, app.policy, app.cfg, app.home, transport=transport, resolve=resolve,
                           **({} if pace else {"sleep": _no_pause}))
     if not pace:
+        app.scheduler.replayed, app.scheduler.ingestor.replaying = {}, True
         app.fetcher.gate.shared = None  # no request leaves this fetcher, so it takes no turn on the real hosts' clock
     app.fetcher.offline = True  # no connection can leave this fetcher, so the admission gate lets its runs through
     app.scheduler.fetcher = app.fetcher
@@ -467,10 +470,11 @@ def cmd_run(args, app: App) -> int:
         return 2
     if not reports:
         print(_why_nothing_ran(app, forced=args.force))
+    when = lambda r: "next: not moved by a replay" if args.replay else f"next {app.local(r.next_due_at)}"  # noqa: E731
     for r in reports:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
-              f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
+              f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | {when(r)}"
               + "".join(f" | {text}" for text in (r.note, failure_text(r)) if text))
     for r in reports:
         for line in _listing(app, r.source):
@@ -611,7 +615,7 @@ def _why_no_suggestions(args, app: App) -> str:
     if waiting := [n for n, c in app.cfg.sources.items() if c.enabled and admission.current(app.conn, c) is None]:
         return (f"no suggestions yet; not admitted, so not fetched: {', '.join(waiting)}. Run `ninshubur sources test --all`, "
                 "then `ninshubur run`")
-    if one(app.conn, "SELECT 1 FROM sources WHERE last_run_at IS NOT NULL LIMIT 1") is None:
+    if one(app.conn, "SELECT 1 FROM sources WHERE last_run_at IS NOT NULL UNION ALL SELECT 1 FROM fetches LIMIT 1") is None:
         return "no suggestions yet; run `ninshubur run` first"
     return "no suggestions: nothing fetched so far matches a profile; `ninshubur profiles check` says what each profile can feed"
 
@@ -1717,7 +1721,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "score that is worse, else print 'no score worse'")
     be.add_argument("--write-baseline", action="store_true", help="record this run as the baseline (by hand only)")
     be.add_argument("--samples", metavar="DIR", help="a copy of the sample folder to run instead of the checkout's own")
-    be.set_defaults(fn=cmd_bench, bare=True)
+    be.set_defaults(fn=cmd_bench, bare=True, own_home=True)
     ub = sub.add_parser("uptime-backfill", help="one-off: rebuild the explorer's hourly uptime before the first heartbeat "
                                                 "from the pages it read (preview; --write keeps it)",
                         description="Reads explorer_frontier.fetched_at (read only) and makes one reconstructed beat per whole "
@@ -1740,13 +1744,14 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("--dir", type=Path, help="keep the demo in DIR instead of a temp folder; a DIR that holds one is reused")
     dm.add_argument("--no-open", action="store_true", help="print the address; don't open a browser")
     dm.add_argument("--check", action="store_true", help="build the demo, report, remove it and exit (no page)")
-    dm.set_defaults(fn=cmd_demo, bare=True)
+    dm.set_defaults(fn=cmd_demo, bare=True, own_home=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
-    r.add_argument("--daemon", action="store_true")
+    how = r.add_mutually_exclusive_group()
+    how.add_argument("--daemon", action="store_true")
     r.add_argument("--force", action="store_true", help="ignore schedules")
     r.add_argument("--source", help="only this source")
-    r.add_argument("--replay", metavar="DIR", help="serve samples from DIR instead of the network")
+    how.add_argument("--replay", metavar="DIR", help="serve samples from DIR instead of the network")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("sources", help="trust registry")
     ss = s.add_subparsers(dest="scmd", required=True)
@@ -1975,13 +1980,31 @@ def _is_damage(e: sqlite3.Error) -> bool:
     return (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, dotenv: bool = True) -> int:
+    """``dotenv=False``: leave the current folder's ``.env`` alone (the demo runs its commands in a folder of its own)."""
     with guarded_output():
-        return _main(argv)
+        return _main(argv, dotenv)
 
 
-def _main(argv: list[str] | None) -> int:
+def _read_dotenv(bare: bool) -> str | None:
+    """The current folder's ``.env``, read before any command asks for the data folder: `stop` must stop the folder `run`
+    uses. A ``bare`` command takes only the names that choose files, never a key. Returns why the command can't go on."""
+    try:
+        load_dotenv(only=FOLDER_VARS if bare else None)
+    except ConfigError as e:
+        if not bare:
+            return str(e)
+        if "NINSHUBUR_HOME" not in os.environ:
+            return f"{e}. It may name the data folder; set NINSHUBUR_HOME yourself to go on without the file"
+        print(f"warning: {e}", file=sys.stderr)  # the folder is known, and `stop` must work beside a broken file
+    return None
+
+
+def _main(argv: list[str] | None, dotenv: bool) -> int:
     args = build_parser().parse_args(argv)
+    if dotenv and not getattr(args, "own_home", False) and (why := _read_dotenv(getattr(args, "bare", False))) is not None:
+        print(f"refusing to run: {why}", file=sys.stderr)
+        return 3
     if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken
         return int(args.fn(args, None) or 0)
     try:
@@ -1999,6 +2022,9 @@ def _main(argv: list[str] | None) -> int:
         return 3
     try:
         return int(args.fn(args, app) or 0)
+    except NoReplayFolder as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     except sqlite3.DatabaseError as e:  # damage met after ninshubur.db was opened, there or in the explorer's database
         if not _is_damage(e) or not (damaged := damaged_databases(app.home)):
             raise

@@ -74,6 +74,7 @@ class Ingestor:
         self.cfg = cfg
         self.now = now
         self.policy_log = JsonlLog(home / "logs" / "policy.jsonl")
+        self.replaying = False  # `run --replay`: saved answers add rows, and never change, close or renew one that is stored
         self.known_time: float | None = None  # the daemon's: the time ages are judged by (``clockwatch``)
         self.forgotten = Forgotten(conn)  # names `ninshubur forget` erased: never stored again
         self.rep = {k: float(v) for k, v in policy.get("reputation", default={}).items()}
@@ -374,6 +375,9 @@ class Ingestor:
                 self.conn.execute("UPDATE items SET last_seen_at=? WHERE uid=?", (now, it.uid))
                 rep.updated += 1
                 continue
+            if self.replaying and one(self.conn, "SELECT 1 FROM items WHERE uid=?", (it.uid,)) is not None:
+                rep.updated += 1
+                continue
             held = hold_all or it.taint_severity == "medium"
             if live:
                 HUB.emit("item", source=name, verdict="held" if held else "kept", title=it.title[:200], uid=it.uid,
@@ -384,11 +388,12 @@ class Ingestor:
             rep.updated += int(not created)
             rep.tainted += int(bool(it.tainted))
             rep.held += int(held)
-        if clean_doc and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
+        whole = clean_doc and not self.replaying  # what a saved answer leaves out may well be open today
+        if whole and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
-        if parsed.event_list and clean_doc and parsed.event_list_whole:
+        if parsed.event_list and whole and parsed.event_list_whole:
             eventlist.leave(self.conn, settled.gone, parsed.event_list, now, empty=not parsed.items)
-        if clean_doc and parsed.all_open_incidents:
+        if whole and parsed.all_open_incidents:
             self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})

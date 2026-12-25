@@ -26,6 +26,12 @@ ninshubur check
 `check` must end with `ok`. If it says "refusing to run", a config file is malformed; the
 message names the line.
 
+Settings can also stand as `NAME=value` lines in a file named `.env`. The one that counts is in the folder you type the
+command in (for an installed service, the folder you cloned), every command but `demo` and `bench` reads it, and a variable
+your shell already sets wins. A `NINSHUBUR_HOME` in it names the data folder for `run` and `stop` alike, but not for a
+service: export it before you run an installer, which otherwise sets `~/.ninshubur` for the service. `export NAME=value`
+works too, and a space and `#` start a comment; put a value that holds them in quotes.
+
 Python 3.11 or newer is required. On Windows the time zone package is installed automatically.
 
 ## 2. First run
@@ -54,7 +60,10 @@ A source with no current record is not fetched by the daemon, `run`, `lookup` or
 
 Two cases work differently. A replay (`run --replay DIR`, `lookup --replay DIR`) needs no record: it reads saved
 responses from DIR and opens no connection, so the README's offline lines work in a fresh data folder. A replay
-also stores no record, so the next live run still waits for `sources test`. An `event_sites` source names no
+also stores no record, so the next live run still waits for `sources test`. `run --replay DIR` adds the rows of the
+samples to the data folder and leaves the rest as it was: a source's dates, health and progress, and every row that is
+already stored, so no real job is closed or changed. Its sample rows stay, so try samples in a folder of their own
+(`export NINSHUBUR_HOME=$(mktemp -d)`). An `event_sites` source names no
 host of its own (it reads the homepages of events other sources stored), so `sources test` for it fetches the one
 event page its next run would ask first, through the same gate a run uses. With no stored event yet it is
 refused and says so: run the conference source first.

@@ -502,6 +502,10 @@ def followups(state) -> dict | None:
 # the watchdog after every tick that is not a lost cycle. This many lost ticks in a row, or a daemon that hangs and beats
 # nothing, and systemd kills it (SIGABRT; PYTHONFAULTHANDLER prints each thread's stack) and Restart=on-failure starts it.
 WATCHDOG_LOST_TICKS = 20
+# What a crawl writes about its source in ``sources``; a replay puts each of them back.
+CRAWL_COLUMNS = ("interval_s", "next_due_at", "last_run_at", "last_change_at", "fail_count", "reputation", "health", "health_reason",
+                 "state")
+
 # Due and not worked, but not the daemon's fault, so a restart would not help: the machine is offline, or another
 # process holds the crawl (a manual `run`), or the disk is full. ``uptime`` counts the last two as lost; the watchdog
 # does not. After another storage error (``store_error``) it does: a new process opens the database anew.
@@ -580,6 +584,7 @@ class Scheduler:
         self.rng = rng or random.Random()  # noqa: S311 — scheduling jitter / resampling, not security
         self.reachable = reachable
         self.offline_since: float | None = None
+        self.replayed: dict[str, dict | None] | None = None  # `run --replay`: each page's row of fetch_state before it
         self.jitter = float(cfg.get("scheduler", "jitter", default=0.10))
         self.max_concurrent = int(cfg.get("scheduler", "max_concurrent_sources", default=4))
         self.adapters: dict[str, Adapter] = {}
@@ -983,7 +988,9 @@ class Scheduler:
                         report.refused += 1
                         continue
                     followed[plan.derived_from] = followed.get(plan.derived_from, 0) + 1
-                seen = one(self.conn, "SELECT read_by FROM fetch_state WHERE key=?", (plan.key,))
+                seen = one(self.conn, "SELECT * FROM fetch_state WHERE key=?", (plan.key,))
+                if self.replayed is not None:
+                    self.replayed.setdefault(plan.key, seen)
                 marks = read_marks(seen["read_by"]) if seen is not None else None
                 unread = seen is not None and (marks.get(name) if marks is not None else seen["read_by"]) != self._reader(adapter, src)
                 f = await self.fetcher.fetch(plan, src, spec, health=health, boosted=boosted, review_due_at=src.review_due_at(),
@@ -1233,11 +1240,30 @@ class Scheduler:
 
         # Sources whose adapter needs data from other sources (event_sites needs the events) run after the rest,
         # so a first run already has something to plan from.
+        before = {n: self.ingestor.source(n) for n in names} if self.replayed is not None else {}
         dependent = [n for n in names if self.adapter(self.cfg.sources[n].adapter).spec.needs]
         primary = [n for n in names if n not in dependent]
-        reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
-        reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
+        try:
+            reports = list(await asyncio.gather(*(one_source(n) for n in primary)))
+            reports += list(await asyncio.gather(*(one_source(n) for n in dependent)))
+        finally:
+            self._forget_replay(before)
         return unusable + reports
+
+    def _forget_replay(self, before: dict[str, dict | None]) -> None:
+        """Put back what the replay wrote about its sources and pages: saved answers say nothing about when the live site
+        is due, whether it answers, or what it last served. Pausing stays as it is now, a person may have changed it."""
+        for name, row in before.items():
+            if row is not None:
+                self.conn.execute(f"UPDATE sources SET {', '.join(f'{c}=?' for c in CRAWL_COLUMNS)} WHERE name=?",  # noqa: S608 - constants
+                                  (*(row[c] for c in CRAWL_COLUMNS), name))
+        for key, row in (self.replayed or {}).items():
+            self.conn.execute("DELETE FROM fetch_state WHERE key=?", (key,))
+            if row is not None:
+                self.conn.execute(f"INSERT INTO fetch_state({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",  # noqa: S608 - its own columns
+                                  tuple(row.values()))
+        if self.replayed:
+            self.replayed.clear()
 
     async def network_ready(self) -> bool:
         """Whether a fixed host of any enabled source, or a host its params name (feed), is reachable. A laptop that

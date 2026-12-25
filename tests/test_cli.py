@@ -32,9 +32,9 @@ def test_check_and_replay_round_trip(cli, home):
     code, out = cli("check")
     assert code == 0 and "ok" in out.splitlines()[-1] and "confs" in out
     code, out = cli("run", "--replay", str(SAMPLES))
-    assert code == 0 and "suggestions:" in out and "hn" in out
+    assert code == 0 and "suggestions:" in out and "hn" in out and "health suspect" in out
     code, out = cli("status")
-    assert code == 0 and "suspect" in out and "quarantine rows" in out
+    assert code == 0 and "suspect" not in out and "quarantine rows" in out
     code, out = cli("suggest", "--top", "3")
     assert code == 0 and out.startswith("#") and "[" in out
     sid = out.split()[0][1:]
