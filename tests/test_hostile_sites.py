@@ -67,3 +67,22 @@ def test_a_malformed_robots_redirect_leaves_the_site_unreachable_and_others_read
     bad = _fetch(f, f"https://{HOST}/x", spec, key="bad")
     assert bad.status != 200 and (HOST, "/x", "GET", False) not in seen.calls
     assert _fetch(f, f"https://{other}/x", spec, key="good").status == 200
+
+
+@pytest.mark.parametrize("header", [b"ETag", b"Last-Modified"])
+@pytest.mark.parametrize("value", [b'"v\xc3\xa9"', b'"' + b"a" * 60_000 + b'"', b'"a\x7fb"'])
+def test_a_validator_that_cannot_be_sent_back_is_neither_stored_nor_sent(home, policy, header, value):
+    sent: list[httpx.Headers] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(request.headers)
+        return httpx.Response(200, content=b"[]", headers=[(b"Content-Type", b"application/json"), (header, value)])
+
+    f, conn, seen, clock = make(home, policy, {(HOST, "/robots.txt"): ALLOW, (HOST, "/x"): answer})
+    assert _fetch(f, f"https://{HOST}/x").status == 200
+    assert tuple(conn.execute("SELECT etag, last_modified FROM fetch_state WHERE key='k'").fetchone()) == (None, None)
+    assert _fetch(f, f"https://{HOST}/x").status == 200
+    # a row written by an earlier version
+    conn.execute("UPDATE fetch_state SET etag=?, last_modified=? WHERE key='k'", ("v\u00e9", "a" * 60_000))
+    assert _fetch(f, f"https://{HOST}/x").status == 200
+    assert all("if-none-match" not in h and "if-modified-since" not in h for h in sent)

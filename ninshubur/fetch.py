@@ -43,6 +43,7 @@ from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
+MAX_VALIDATOR = 1024  # characters of an ETag or Last-Modified kept and sent back
 ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB; this is exactly that
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
@@ -190,6 +191,14 @@ STOPPED = "stopped"  # Fetched.error when the global STOP file (control.py) refu
 
 class FetchStopped(httpx.TransportError):
     """The global STOP file exists: no request is sent."""
+
+
+def validator(value: str | None) -> str | None:
+    """``value`` (an ETag or Last-Modified) when it can be sent back as it came: printable ASCII, at most
+    ``MAX_VALIDATOR`` characters. Otherwise None: it is neither stored nor sent, and the next request asks for the page."""
+    if value and len(value) <= MAX_VALIDATOR and all(" " <= c <= "~" for c in value):
+        return value
+    return None
 
 
 def redirect_target(base: str, location: str) -> str | None:
@@ -864,11 +873,11 @@ class Fetcher:
         conditional = False
         # A key can come to stand for another address (event_sites keys a page by its link's rank): that one has no validators.
         if state and plan.method == "GET" and not unconditional and state["url"] in ("", plan.log_url or plan.url):
-            if state["etag"]:
-                headers["If-None-Match"] = state["etag"]
+            if etag := validator(state["etag"]):
+                headers["If-None-Match"] = etag
                 conditional = True
-            if state["last_modified"]:
-                headers["If-Modified-Since"] = state["last_modified"]
+            if last_modified := validator(state["last_modified"]):
+                headers["If-Modified-Since"] = last_modified
                 conditional = True
 
         url = plan.url
@@ -1251,7 +1260,7 @@ class Fetcher:
                      read_by=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN NULL ELSE fetch_state.read_by END,
                      last_changed_at=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN excluded.last_changed_at
                                           ELSE fetch_state.last_changed_at END, size=excluded.size""",
-                (plan.key, plan.log_url or plan.url, r.headers.get("etag"), r.headers.get("last-modified"), digest,
+                (plan.key, plan.log_url or plan.url, validator(r.headers.get("etag")), validator(r.headers.get("last-modified")), digest,
                  r.fetched_at, r.fetched_at, len(r.body)))
         elif r.status == 304 and state:
             self.conn.execute("UPDATE fetch_state SET last_fetched_at=? WHERE key=?", (r.fetched_at, plan.key))
