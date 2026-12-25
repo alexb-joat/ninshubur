@@ -82,7 +82,7 @@ class App:
         tz_name = str(self.cfg.get("timezone", default="UTC"))
         try:
             self.tz = ZoneInfo(tz_name)
-        except ZoneInfoNotFoundError:
+        except (ZoneInfoNotFoundError, ValueError):  # "" or a path is a ValueError
             print(f"warning: time zone {tz_name!r} not found (on Windows: pip install tzdata); using UTC", file=sys.stderr)
             self.tz = ZoneInfo("UTC")
         self.verbose = verbose
