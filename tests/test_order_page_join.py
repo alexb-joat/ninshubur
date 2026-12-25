@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""Ways of reading a page that were built apart, together on one page: a page about one single thing (``shown.one_thing``) for an order whose
+name is a title, with loose lines and plain tables, and with a price in whole euros."""
+from __future__ import annotations
+
+import pytest
+
+from ninshubur.explorer import extract
+
+BASE = "https://yard.example/things/7"
+STR, MUST = {"type": "str"}, {"type": "str", "required": True}
+
+
+def read(body: str, prop: str = "name", **more) -> list[dict]:
+    fields = {"name": MUST, "url": {"type": "url", "required": True}, "metal": MUST, "weight": STR, **more}
+    how = {"recipes": "off", "person_fields": "off", "structured": {"types": ["Product"], "map": {"name": prop, "url": "url"}}}
+    return extract.extract(f"<html lang=de><body>{body}</body></html>".encode(), BASE, "text/html", extract.sent_how(how, fields))["mapped"]
+
+
+WANT = {"name": "Tenor bell", "url": BASE, "metal": "bronze", "weight": "412 kg"}
+FACTS = "<ul><li>Metal: bronze</li><li>Weight: 412 kg</li></ul>"
+
+
+@pytest.mark.parametrize("prop", ["name", "title", "headline", "legalName"])
+def test_a_page_about_one_thing_gives_its_record_whatever_property_names_it(prop):
+    assert read(f"<h1>Tenor bell</h1>{FACTS}", prop) == [WANT]
