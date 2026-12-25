@@ -131,6 +131,8 @@ def _ld_orgs(data, out: list[dict]) -> None:
                     out.append({"name": name, "domain": domain, "role": role, "layer": "jsonld"})
 
 
+# A card's label over the name ("Keynote Speaker") is shaped like a name
+_LABEL = re.compile(r"\b(?:keynote|speakers?|sessions?|workshop|moderator|panell?ist|featured)\b", re.I)
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5"})
 HEADING_CHARS = 80  # how much of a heading is read for the word that names a section
 
@@ -198,7 +200,7 @@ def _cards_persons(doc: Doc, out: list[dict], notes: list[str]) -> None:
             lines = card.lines(max_lines=6)
             if not lines:
                 continue
-            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln)), None)
+            name_i = next((i for i, ln in enumerate(lines) if looks_like_name(ln) and not _LABEL.search(ln)), None)
             if name_i is None:
                 continue
             handle = None

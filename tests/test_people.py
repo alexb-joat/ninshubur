@@ -212,3 +212,10 @@ def test_speakers_with_a_name_only_are_not_traded_for_a_smaller_team():
     page = (f"<h2>Our speakers</h2>{_cards('card', _TRACKS, '')}"
             f"<h2>Team</h2>{_cards('crew', _SPEAKERS, 'Event Manager')}")
     assert _person_names(page) == _TRACKS
+
+
+@pytest.mark.parametrize("label", ["Keynote Speaker", "Featured Speaker", "Workshop Session"])
+def test_a_label_above_the_name_is_not_stored_as_the_person(label):
+    page = "".join(f"<div class='c'><span>{label}</span><img src='x.jpg'><h3>{n}</h3><p>CTO at Acme</p></div>" for n in _SPEAKERS)
+    persons = extract(parse_html(f"<div>{page}</div>"), "https://summit.example/").persons
+    assert [(p["name"], p["title"], p["company"]) for p in persons] == [(n, "CTO", "Acme") for n in _SPEAKERS]
