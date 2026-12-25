@@ -350,6 +350,19 @@ evidence, the total in the reasons). A new posting updates that suggestion inste
 A dismissal (or accept, or done) sticks until the company posts a role Ninshubur had not seen
 when you decided; then a new suggestion starts.
 
+Calls for papers, conferences, service requests and outages get one suggestion per event and profile, for as long as
+the event qualifies. What you decide sticks, and the suggestion keeps the text and the dates it had when you decided:
+later builds don't move them on, and text that turns tainted or held afterwards doesn't get in. The one exception is
+a call for papers you accepted whose deadline moves. The suggestion and its calendar entry then follow, up to the day
+you accepted it for, as long as the new deadline is at least three days away, and the title, steps and link are brought
+up to date with it. While the deadline stays, a changed link or place of an accepted call isn't shown. When the source
+or the record is on hold, only an earlier deadline gets in, no text; a later one doesn't. `ninshubur suggest --held`
+then lists the call with the day the source gives now, and the text follows once the hold ends. A deadline later than the day you decided on starts a new
+suggestion. A conference whose start day changes counts as another event, so it and its call
+for papers are suggested again. A conference has two suggestions, one before it and one after it. A renamed profile
+starts without decisions. Databases from before this change hold a copy per week: the next `run` keeps one, sets the
+other undecided copies to `expired` and deletes none.
+
 Databases from before this change hold one hiring suggestion per posting. The next `run` expires
 the ones a company suggestion now covers (never the ones you already decided). To see the numbers
 first:
@@ -425,7 +438,7 @@ that one event and never reaches the others. Everything extracted is marked **un
 planted fake speaker can at worst produce a suggestion that says "verify before contact".
 
 ```bash
-ninshubur suggest --kind conference_prospecting          # one suggestion per crawled event
+ninshubur suggest --kind conference_prospecting          # per crawled event and profile
 ninshubur show 12                                         # ... with the prospect table
 ninshubur export prospects --format csv --event 2026-saastock   # or --profile <client>, --since 30d
 ninshubur lookup "SaaStock" --dry-run                     # crawl one event now, store nothing, print what was found
