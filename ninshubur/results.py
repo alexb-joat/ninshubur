@@ -536,6 +536,7 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
     """Accept or dismiss one suggestion. First call: what it would do and which scorecards it feeds; with ``confirm`` and
     ``expect`` (the status the preview saw) it is recorded through ``feedback.Feedback``, as the CLI records it."""
     from .feedback import Feedback, FeedbackError
+    from .resultfeed import FeedSink, zone
     from .sinks.ics import IcsSink
     from .webwrites import _confirmed, _ok, _refuse
     sid, decision = body.get("suggestion"), body.get("decision")
@@ -571,7 +572,8 @@ def decide_route(site, body: dict) -> tuple[int, dict]:
     cfg = load_config(site.home, policy=policy, quiet_overlay=True)
     conn = connect(site.home)
     try:
-        sinks = [IcsSink(conn, site.home, str(cfg.get("sinks", "ics", "path", default="feeds/timings.ics")), now=site.now)]
+        sinks = [IcsSink(conn, site.home, str(cfg.get("sinks", "ics", "path", default="feeds/timings.ics")), now=site.now),
+                 FeedSink(conn, site.home, zone(cfg), site.now)]
         fb = Feedback(conn, sinks, now=site.now)
         feed = None
         try:

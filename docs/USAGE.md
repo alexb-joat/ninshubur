@@ -173,6 +173,47 @@ You can write notes in a file there. The next export of the same week, also the 
 `~/.ninshubur/exports.json` holds a fingerprint of each file as it was written; without it the next export keeps one copy too many.
 When that list can't be saved, an export over a file that may hold notes stops with one line and leaves the file; `-o` still works.
 
+### A feed of the results
+
+```bash
+ninshubur export feed                     # every profile and every order
+ninshubur export feed --profile <client>  # one profile
+```
+
+Each gets two files under `feeds/`: `results-<profile>.atom` and `.jsonl` (the new and accepted suggestions), and
+`order-<id>.atom` and `.jsonl` (the rows of the order's table). Once a file is there, `run`, the daemon, `accept`,
+`dismiss`, `done`, a decision on the page and `forget` keep it up to date; deleting both files stops that.
+
+- **Following it.** These are files: nothing is served. A reader on this computer that opens `file://` addresses can
+  follow one (Newsboat does: put `file:///home/you/.ninshubur/feeds/order-<id>.atom` in its `urls` file). A hosted
+  reader needs you to put the file somewhere it can fetch, and whoever can fetch it reads it.
+- **What is in it.** At most 100 entries, the last changed first. An entry keeps its id; a new value updates it. A
+  record whose required value changed is taken for the same thing when it has the same title and page and the old row
+  was not read again after the new one appeared (the table still lists both). The date a source gives is never
+  replaced by the day Ninshubur read the page.
+- **What is not.** Held, dismissed, done and expired suggestions, flagged records, rows your `leave_out` words leave
+  out, anything naming someone you asked to forget, and the digest's lists of people. A reader that already took an
+  entry keeps its copy: a file cannot take it back.
+- **Your edits are not kept.** Unlike the other exports, a feed file is replaced in place.
+- **Order changes** (`order edit`) reach the feed at the next `run` or `export feed`.
+
+One line of a `.jsonl` file is one entry, with these fields (`version` 1; a new field may be added under it, a change
+of meaning or a removal raises the number):
+
+| Field | What it holds |
+|---|---|
+| `version` | 1 |
+| `id` | the Atom entry's id |
+| `type` | `suggestion` or `order_record` |
+| `feed` | the file's name without its ending |
+| `kind` | the suggestion's kind, or the order's id |
+| `title`, `source` | plain text |
+| `link` | an http or https address, or null |
+| `due` | a suggestion's due day, `YYYY-MM-DD`, or null |
+| `published` | the day the source gives, or null |
+| `first_seen`, `updated` | when Ninshubur first had it, and when what the entry shows last changed (UTC) |
+| `fields` | an order record's fields as the order's table has them; `{}` for a suggestion |
+
 ## 6. Onboarding a client
 
 One profile per client, in `~/.ninshubur/profiles.yaml`. Copy the `client-template` block from
