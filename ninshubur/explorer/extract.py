@@ -38,7 +38,6 @@ import sys
 from bisect import bisect_left, bisect_right, insort
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import date
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -60,7 +59,7 @@ from .shown import (
     words,
 )
 from .shown import rows as shown_rows
-from .values import MONTHS, comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
+from .values import comma_decimals, doubted, euros_ungrouped, groups_with, ungrouped
 
 VERSION = 1
 KEEP = KEEP_ATTRS | {"hidden", "aria-hidden", "style", "aria-label", "lang", "src", "value", "id"}
@@ -777,13 +776,14 @@ def _ld_blobs(doc: Doc) -> list:
 
 
 # -- what the data says against what the page shows ----------------------------------------------------------------------------------
-# A page's structured data can be older than its text, or hold a placeholder. A value is left empty only in the three shapes below, where the
-# page surely speaks against it; whatever they don't match keeps it. Only the page's own thing is judged, by the lines between its name (the
+# A page's structured data can be older than its text, or hold a placeholder. A price is left empty only in the two shapes below, where the
+# page speaks against it; whatever they don't match keeps it. Only the page's own thing is judged, by the lines between its name (the
 # ``h1``) and the next heading.
 MAX_DOUBT_VISITS = 50_000   # elements: a larger page raises no doubt
 MAX_DOUBT_TEXT = 200_000   # characters of its visible text, the same
 MAX_OWN_LINES = 500   # and the lines under its name
 _PRICE_PATH = re.compile(r"(?:(?:offers|priceSpecification) )*(?:price|lowPrice|highPrice|minPrice|maxPrice)")
+_LIST_PRICES = frozenset({"highPrice", "maxPrice"})   # meant to be the old one
 _UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
 _APART = frozenset({"nav", "aside", "header", "footer", "button", "select"})
 _APART_NAMES = re.compile(r"relat|recommend|similar|sell|cart|basket", re.I)
@@ -800,11 +800,8 @@ _ON_REQUEST = re.compile(r"price\s?:?\s(?:is\s)?(?:up)?on (?:request|application
 _FREE_EXTRA = re.compile(r"\bfree (?:pick-?\s?up|deliver\w+|shipping|postage|returns?|parking|wi-?fi)\b")
 _SAYS_FREE = re.compile(r"(?<![0-9])(?<![0-9][.,])0(?:[.,]0+)?(?![.,]?[0-9])|free|no charge|gratis|gratuit|libre|libero|kostenlos|kostenfrei|frei"
                         r"|\bfri\s(?:entr|adgang)|vapaa|ilmai|bezpłat|darmo|wolny|zdarma|zadarmo|ingyen|besplat|slobod|бесплат|безплат|безкошт"
-                        r"|свободн|вільн|слобод")
-_ONE_DATE = (rf"(?:(?P<d>[0-9]{{1,2}})(?:st|nd|rd|th|er|\.)?\s(?:de\s)?(?P<m>{'|'.join(MONTHS)})\.?,?\s(?:de\s)?(?P<y>[0-9]{{4}})(?:\sг\.?)?"
-             rf"|(?P<m2>{'|'.join(MONTHS)})\.?\s(?P<d2>[0-9]{{1,2}})(?:st|nd|rd|th)?,?\s(?P<y2>[0-9]{{4}})"
-             r"|(?P<y3>[0-9]{4})[-./](?P<m3>[0-9]{1,2})[-./](?P<d3>[0-9]{1,2})|(?P<d4>[0-9]{1,2})[-./](?P<m4>[0-9]{1,2})[-./](?P<y4>[0-9]{4}))")
-_LABELLED_DATE = re.compile(rf"(?:(?P<label>[^0-9:]{{1,40}}?)(?:\s?:\s?|\s))?{_ONE_DATE}(?:,?\s[0-9]{{1,2}}:[0-9]{{2}})?")
+                        r"|свободн|вільн|слобод"
+                        r"|pay what|nothing to pay|no entry fee|complimentary|vrije|liberă|ücretsiz|無料")
 
 
 @dataclass(frozen=True, slots=True)
@@ -879,58 +876,32 @@ def _one_price(said: str) -> tuple[set[float], set[str]] | None:
     return _readings(amounts[0]), set(_A_CURRENCY.findall(said))
 
 
-def _is_the_old_price(price: set[float], text: str, lines: list[_Line]) -> bool:
-    """Whether the first price under the thing's name is this one struck through beside a lower one, and the page shows it nowhere else."""
+def _old_price(lines: list[_Line]) -> set[float]:
+    """The readings of the first price under the thing's name when that is struck through beside a lower one; else none."""
     line = next((x for x in lines if _AMOUNT.search(x.struck) or _A_CURRENCY.search(x.said) and _AMOUNT.search(x.said)), None)
     if line is None or line.listed or not (old := _one_price(line.struck)) or not (new := _one_price(line.said)):
-        return False
-    return bool(price & old[0] and new[1] and old[1] <= new[1] and max(old[0]) > max(new[0])) and not any(
-        price & _readings(m.group()) for m in _AMOUNT.finditer(text))
+        return set()
+    return old[0] if new[1] and old[1] <= new[1] and max(old[0]) > max(new[0]) else set()
 
 
 def _is_a_placeholder(text: str, lines: list[_Line]) -> bool:
-    """Whether the thing's price is on request, and the page says 0 or free of nothing but delivery and the like."""
+    """Whether a price of 0 stands for one on request: a line under the thing's name says so, and no known word for free nor a 0 is in the text
+    but for delivery and the like."""
     return any(not x.listed and not x.struck and _ON_REQUEST.fullmatch(x.said) for x in lines) and not _SAYS_FREE.search(_FREE_EXTRA.sub(" ", text))
 
 
-def _is_of_another_year(day: str, field: str, named: Named, text: str, lines: list[_Line]) -> bool:
-    """Whether the field's own label has one whole date and nothing else, one or two years off and not the neighbouring day, and the page
-    does not name the data's year. A year further off may be a clock time (``8 May 2000``) or another calendar's."""
-    if day[:4] in text:
-        return False
-    labels = {words(field.replace("_", " ")), *named.get(field, ())}
-    for before, line in zip(["", *(x.said for x in lines)], lines, strict=False):
-        m = None if line.struck else _LABELLED_DATE.fullmatch(line.said)
-        if not m or words((m["label"] or before).rstrip(" :")) not in labels:
-            continue
-        y, a, b = next((m[f"y{i}"], m[f"m{i}"], m[f"d{i}"]) for i in ("", "2", "3", "4") if m[f"y{i}"])
-        if abs(int(y) - int(day[:4])) > 2:
-            continue
-        month = MONTHS.get(a) or int(a)
-        read = {_day(int(y), month, int(b)), _day(int(y), int(b), month) if m["y4"] else None} - {None}   # 5/1/2027: in January or in May
-        if read and all(abs((d - date.fromisoformat(day)).days) > 1 for d in read):
-            return True
-    return False
-
-
-def _day(year: int, month: int, day: int) -> date | None:
-    try:
-        return date(year, month, day)
-    except ValueError:
-        return None
-
-
-def _doubted(doc: Doc, how, fields: dict[str, tuple[str, ...]], rec: dict) -> list[str]:
-    """The fields of a page's own thing whose value from the data the page surely speaks against. Nothing is put in their place."""
-    told = {n: v for n, v in rec.items() if isinstance(v, str) and len(v) <= 64}
-    prices = {n: _readings(found[0]) for n, segs in fields.items() if n in told and _PRICE_PATH.fullmatch(" ".join(segs))
-              and len(found := _AMOUNT.findall(told[n])) == 1}
-    days = {n: m[0] for n in _dates(how) if n in told and (m := re.match(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?![0-9])", told[n]))
-            and _day(*map(int, m[0].split("-")))}
-    if not (prices or days) or (page := _own_lines(doc)) is None:
+def _doubted(doc: Doc, fields: dict[str, tuple[str, ...]], rec: dict) -> list[str]:
+    """The price fields of a page's own thing whose value from the data the page speaks against. Nothing is put in their place."""
+    prices = {n: _readings(found[0]) for n, segs in fields.items() if _PRICE_PATH.fullmatch(" ".join(segs)) and isinstance(v := rec.get(n), str)
+              and len(v) <= 64 and len(found := _AMOUNT.findall(v)) == 1}
+    if not prices or (page := _own_lines(doc)) is None:
         return []
-    return [n for n, price in prices.items() if (_is_a_placeholder(*page) if price == {0} else _is_the_old_price(price, *page))] + [
-        n for n, day in days.items() if _is_of_another_year(day, n, _named(how), *page)]
+    text, lines = page
+    zero = [n for n, price in prices.items() if price == {0}]
+    old = _old_price(lines)
+    struck = [n for n, price in prices.items() if price & old and fields[n][-1] not in _LIST_PRICES]
+    shown = {x for m in _AMOUNT.finditer(text) for x in _readings(m.group())} if struck else set()   # once, whatever the number of fields
+    return (zero if zero and _is_a_placeholder(text, lines) else []) + [n for n in struck if not prices[n] & shown]
 
 
 def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict]:
@@ -1022,7 +993,7 @@ def mapped(doc: Doc, base: str, how, left: list[int] | None = None) -> list[dict
         labelled = [n for n in _labelled(how, fields) if n not in rec and n not in people]
         own = _is_the_pages(rec, called, addresses, heading, base)
         if own:
-            doubted_fields = _doubted(doc, how, fields, rec)
+            doubted_fields = _doubted(doc, fields, rec)
         if labelled and own:
             told = beside(doc, labelled, [VISITS], _dates(how), _named(how), sorted({*fields, *_labelled(how, fields)} - people))
             rec.update(_with_room(rec, {n: v for n, v in told.items() if not for_a_person(n)}))

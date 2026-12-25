@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""A value from a page's structured data is left empty only where the visible text surely speaks against it (``extract``): invented pages with a
-struck old price, a placeholder price of 0 and a date left from another year. A doubt only ever empties a cell, never fills one, and a page that
+"""A value from a page's structured data is left empty only where the visible text speaks against it in one of two shapes (``extract``): invented
+pages with a struck old price and a placeholder price of 0. A doubt only ever empties a cell, never fills one, and a page that
 leaves room for the data's value keeps it."""
 from __future__ import annotations
 
@@ -12,23 +12,25 @@ import pytest
 from ninshubur.explorer import extract
 
 BASE = "https://shop.example/items/7"
-FIELDS = {"name": {"type": "str", "required": True}, "url": {"type": "url"}, "price": {"type": "money"}, "starts": {"type": "date"}}
+FIELDS = {"name": {"type": "str", "required": True}, "url": {"type": "url"}, "price": {"type": "money"}}
 HOW = {"recipes": "off", "person_fields": "off", "structured": {"types": ["Product"], "map": {
-    "name": "name", "url": "url", "price": "offers.price", "starts": "startDate"}}}
+    "name": "name", "url": "url", "price": "offers.price"}}}
 
 
-def read(body: str, *things: dict) -> list[dict]:
+def read(body: str, *things: dict, more: dict[str, str] | None = None) -> list[dict]:
+    """``more``: further money fields of the order, each with its path."""
     blob = json.dumps([{"@context": "https://schema.org", "@type": "Product", **t} for t in things])
+    how = {**HOW, "structured": {**HOW["structured"], "map": {**HOW["structured"]["map"], **(more or {})}}}
     page = f'<html><head><script type="application/ld+json">{blob}</script></head><body>{body}</body></html>'.encode()
-    return extract.extract(page, BASE, "text/html", extract.sent_how(HOW, FIELDS))["mapped"]
+    return extract.extract(page, BASE, "text/html", extract.sent_how(how, {**FIELDS, **{n: {"type": "money"} for n in more or {}}}))["mapped"]
 
 
-def lamp(price=None, **more) -> dict:
-    return {"name": "Brass lamp", **({} if price is None else {"offers": {"price": price, "priceCurrency": "GBP"}}), **more}
+def lamp(price) -> dict:
+    return {"name": "Brass lamp", "offers": {"price": price, "priceCurrency": "GBP"}}
 
 
-def price_of(body: str, price, **more) -> str | None:
-    [rec] = read(f"<h1>Brass lamp</h1>{body}", lamp(price, **more))
+def price_of(body: str, price) -> str | None:
+    [rec] = read(f"<h1>Brass lamp</h1>{body}", lamp(price))
     return rec.get("price")
 
 
@@ -117,9 +119,16 @@ def test_an_emptied_price_is_not_filled_from_the_page():
     assert price_of("<p><s>£13.50</s> £11</p><ul><li>Price: £11.00</li></ul>", "13.50") is None
 
 
+@pytest.mark.parametrize("name", ["highPrice", "maxPrice"])
+def test_a_list_price_is_meant_to_be_the_struck_one(name):
+    offer = {"price": "13.50", name: "13.50", "priceCurrency": "GBP"}
+    [rec] = read("<h1>Brass lamp</h1><p><s>£13.50</s> £11.00</p>", {"name": "Brass lamp", "offers": offer}, more={"list_price": f"offers.{name}"})
+    assert "price" not in rec and rec["list_price"].startswith("13.50")
+
+
 def test_a_list_of_things_is_not_doubted():
     body = '<div><h3>Brass lamp</h3><p><s>£8</s> £6</p></div><div><h3>Tin lamp</h3><p>Price on request</p></div>'
-    recs = read(body, lamp("8", startDate="2026-05-08"), {"name": "Tin lamp", "offers": {"price": "0"}})
+    recs = read(body, lamp("8"), {"name": "Tin lamp", "offers": {"price": "0"}})
     assert [r.get("price") for r in recs] == ["8 GBP", "0"]
 
 
@@ -144,7 +153,8 @@ def test_a_price_of_0_is_left_empty_where_the_page_gives_its_price_on_request(bo
     "Belépés: ingyenes", "Ulaz: besplatan", "Tickets: £0–£10", "Tickets: £0 – £10", "£0 - £10", "Price: from £0", "Registration: free",
     "Free, drop in", "Free entry, donations welcome", "Eintritt frei, Spenden erbeten", "Entrée libre sur réservation", "Tickets are free",
     "Gratis entré", "Fri adgang", "Vapaa pääsy", "Acceso libre", "Вхід вільний", "Улаз слободан", "Admission to the yard is free",
-    "Admission: free for members",
+    "Admission: free for members", "Pay what you can", "No entry fee", "Complimentary", "Nothing to pay", "Vrije toegang", "Intrare liberă",
+    "Giriş ücretsiz", "入場無料",
 ])
 @pytest.mark.parametrize("shape", ["<p>{}</p>", "<p>{}</p><p>Price on request</p>", "<p>Price on request</p><h2>Visit</h2><p>{}</p>",
                                    "<table><tr><th>What</th><th>Price</th></tr><tr><td>Entry</td><td>{}</td></tr></table>"])
@@ -171,90 +181,17 @@ def test_a_price_that_is_not_0_needs_no_word():
     assert price_of("<p>Price on request</p>", "0.50") == "0.50 GBP"
 
 
-# -- a date of another year -----------------------------------------------------------------------------------------------------------
-def day_of(body: str, starts: str = "2026-05-08") -> str | None:
-    [rec] = read(f"<h1>Brass lamp</h1>{body}", lamp(startDate=starts))
-    return rec.get("starts")
-
-
-@pytest.mark.parametrize("body", [
-    "<ul><li>Starts: 7 May 2027</li></ul>",
-    "<dl><dt>Starts</dt><dd>7 May 2027</dd></dl>",
-    "<table><tr><th>Starts</th><td>07.05.2027</td></tr></table>",
-    "<p>Starts: 2027-05-07</p>",
-    "<p>Starts: 7. Mai 2027</p>",
-    "<p><b>Starts</b> May 7th, 2027</p>",
-    "<p>Starts: 7 de mayo de 2027</p>",
-    "<p>Starts: 7 мая 2027 г.</p>",
-    "<p>Starts: 7 May 2027, 19:00</p>",
-    "<p>Starts: 7 May 2027</p><footer>© 2026 Lamps</footer>",
-])
-def test_a_date_of_another_year_than_the_pages_label_is_left_empty(body):
-    assert day_of(body) is None
-
-
-@pytest.mark.parametrize("said", [
-    "8 May 2026", "9 May 2026", "7 May", "07.05.27", "2027", "Season 2027", "May 2027", "Spring 2027",
-    "2025–2027", "2025/27", "2027–28", "7–9 May 2027", "May 7–9, 2027", "May 2025 – June 2027", "31 December 2025 to 1 January 2027",
-    "7 May 2027 to 9 May 2027", "until 7 May 2027", "from 7 May 2027",
-    "8 May, updated 3 December 2025", "8 May - last updated 03.12.2025", "8 May, booking opens 1 December 2025", "8 May, moved from 9 May 2025",
-    "8 May, last held May 2025", "8 May [updated 3 December 2025]", "8 May (updated 3 December 2025)", "updated 3 December 2025",
-    "8 May, 2000 till late", "8 May 2000-2200", "8 May, 1930 doors", "8 May, 2000 hrs", "Fri 8 May 1930h", "8 May, 2000 Uhr",
-    "8 May, 19:00, Room 2012", "8 May (yearly since 1987)", "7 May 2027, last held May 2025", "35 May 2027",
-    "8 May 2000", "8 May 1930", "8 May 2030", "8 May 2569",            # clock times, and the year of another calendar
-])
-def test_a_label_that_holds_more_or_less_than_one_whole_date_says_nothing(said):
-    assert day_of(f"<p>Starts: {said}</p>") == "2026-05-08"
-
-
-@pytest.mark.parametrize("starts, said", [
-    ("2026-11-28", "28 November – 6 January 2027"), ("2026-12-20", "20 Dec to 3 Jan 2027"), ("2026-12-20", "20.12. – 03.01.2027"),
-    ("2026-12-20", "20. Dezember bis 3. Januar 2027"), ("2026-12-20", "20 December 2026 to 3 January 2027"),
-    ("2027-01-08", "Winter 2026/27"), ("2027-01-08", "Winter 2026-27"), ("2027-01-08", "Hiver 2026/2027"),
-])
-def test_a_span_over_new_year_says_nothing(starts, said):
-    assert day_of(f"<p>Starts: {said}</p>", starts) == starts
-
-
-@pytest.mark.parametrize("starts", ["2026-12-31T23:00:00Z", "2026-12-31 23:30:00Z", "2026-12-31"])
-@pytest.mark.parametrize("said", ["01.01.2027", "1/1/2027", "2027/1/1", "2027-01-01", "1er janvier 2027", "1 January 2027, 00:30", "1. Januar 2027"])
-def test_the_neighbouring_day_at_new_year_is_no_disagreement(starts, said):
-    assert day_of(f"<p>Starts: {said}</p>", starts)[:10] == "2026-12-31"
-
-
-@pytest.mark.parametrize("said", ["31 December 2026", "31.12.2026", "12/31/2026", "31 декабря 2026"])
-def test_nor_is_the_day_before(said):
-    assert day_of(f"<p>Starts: {said}</p>", "2027-01-01T01:00:00Z") is not None
-
-
-@pytest.mark.parametrize("starts, said", [
-    ("2026-12-31T23:30:00Z", "3 January 2027"), ("2026-12-31T23:30:00Z", "1 January 2028"), ("2027-01-01T01:00:00Z", "31 December 2025"),
-])
-def test_another_day_of_another_year_is_one(starts, said):
-    assert day_of(f"<p>Starts: {said}</p>", starts) is None
-
-
-@pytest.mark.parametrize("body", [
-    "<p>Starts: 7 May 2027</p><p>Starts: 8 May 2026</p>",
-    "<dl><dt>Starts</dt><dd>7 May 2027</dd><dd>8 May 2026</dd></dl>",
-    "<p>Starts: 7 May 2027</p><h2>Dates</h2><p>8 May 2026</p>",        # the page names the data's year too
-    "<p>Opened: 7 May 2027</p>",                                       # another field's label
-    "<p>7 May 2027</p>",
-    "<h2>The next one</h2><p>Starts: 7 May 2027</p>",
-    "<aside><p>Starts: 7 May 2027</p></aside>",
-    '<div id="app"></div><script>draw("Starts: 7 May 2027")</script>',
-])
-def test_a_date_the_page_does_not_speak_against_stays(body):
-    assert day_of(body) == "2026-05-08"
-
-
-def test_of_two_things_a_label_speaks_against_neither():
-    recs = read("<p>Starts: 7 May 2027</p>", lamp(startDate="2026-05-08"), {"name": "Tin lamp", "startDate": "2026-05-08"})
-    assert [r.get("starts") for r in recs] == ["2026-05-08", "2026-05-08"]
-
-
 # -- the work ------------------------------------------------------------------------------------------------------------------------------
 def test_a_page_of_too_many_elements_raises_no_doubt(monkeypatch):
     assert price_of("<p><s>£13.50</s> £11</p>" + "<h2>a</h2>" * 50, "13.50") is None
     monkeypatch.setattr(extract, "MAX_DOUBT_VISITS", 20)
     assert price_of("<p><s>£13.50</s> £11</p>" + "<h2>a</h2>" * 50, "13.50") == "13.50 GBP"
+
+
+def test_the_amounts_of_a_page_are_read_once_for_all_price_fields(monkeypatch):
+    calls, real = [], extract._readings
+    monkeypatch.setattr(extract, "_readings", lambda amount: calls.append(amount) or real(amount))
+    more = {f"price_{i}": "offers.price" for i in range(26)}
+    [rec] = read("<h1>Brass lamp</h1><p><s>£13.50</s> £11</p><h2>Sizes</h2>" + "<p>7 7</p>" * 100, lamp("13.50"), more=more)
+    assert not {"price", *more} & rec.keys()
+    assert len(calls) < 300   # 200 on the page, and one for each field
