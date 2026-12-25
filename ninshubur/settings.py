@@ -31,7 +31,8 @@ from typing import Any
 import yaml
 
 from . import lockfile
-from .config import DEFAULTS, config_path, user_agent_problem
+from .config import DEFAULTS, ConfigError, config_path, user_agent_problem
+from .home import not_a_mapping, not_utf8
 from .logs import append_line, now_iso, read_jsonl
 
 OVERLAY = "settings.yaml"
@@ -128,7 +129,7 @@ def _read_yaml(path: Path | None) -> Any:
         return None
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return MISSING   # present but unreadable: reported by the caller, never guessed at
 
 
@@ -150,6 +151,11 @@ class Overlay:
     values: dict[str, Any]       # the learnable, valid entries, dotted key -> value
     problems: list[str]          # one line per entry that cannot be used (key names only, never values of other keys)
     text: str | None             # the file as read, or None when there is none
+    unreadable: str = ""         # what is wrong with the file as a whole, and the way out; no value of it is known then
+
+
+def _unreadable(why: str) -> Overlay:
+    return Overlay({}, [why], None, why)
 
 
 def read_overlay(home: Path) -> Overlay:
@@ -159,12 +165,17 @@ def read_overlay(home: Path) -> Overlay:
     try:
         text = path.read_text(encoding="utf-8")
         raw = yaml.safe_load(text)
-    except (OSError, yaml.YAMLError):
-        return Overlay({}, [f"{OVERLAY} cannot be read as YAML"], None)
-    if raw is None:
+    except UnicodeDecodeError as e:
+        return _unreadable(not_utf8(e))
+    except OSError as e:
+        return _unreadable(f"{e.strerror or type(e).__name__}; make the file readable for you")
+    except yaml.YAMLError as e:
+        mark = getattr(e, "problem_mark", None)
+        return _unreadable("it cannot be read as YAML" + (f" (line {mark.line + 1})" if mark else "") + ". Correct it, or undo your last edit")
+    if (why := not_a_mapping(raw)) is not None:
+        return _unreadable(f"it {why}. Correct it, or undo your last edit")
+    if not raw:
         return Overlay({}, [], text)
-    if not isinstance(raw, dict):
-        return Overlay({}, [f"{OVERLAY} is not a mapping"], text)
     values: dict[str, Any] = {}
     problems: list[str] = []
     for key, value in flatten(raw).items():
@@ -204,8 +215,12 @@ def read_layers(home: Path) -> Layers:
 
 def merge_overlay(data: dict, home: Path, *, announce: bool = True) -> tuple[dict, list[str]]:
     """``config.load_config``'s hook: ``data`` with the overlay's learnable, valid entries set, and the warnings for
-    every entry that is not (a guardrail, an unknown key, a value out of range), which are ignored and never applied."""
+    every entry that is not (a guardrail, an unknown key, a value out of range), which are ignored and never applied.
+    Raises ConfigError for a file that cannot be read at all: a value its owner set, a limit of 0 for one, would be the
+    default again without a word."""
     overlay = read_overlay(home)
+    if overlay.unreadable:
+        raise ConfigError(f"cannot load {Path(home) / OVERLAY}: {overlay.unreadable}")
     warnings = [f"{OVERLAY}: {p}; ignored" for p in overlay.problems]
     for w in warnings if announce else ():
         print(f"warning: {w}", file=sys.stderr)

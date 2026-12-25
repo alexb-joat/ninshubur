@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import dataclasses
+import errno
 import json
 import random
 import sqlite3
@@ -28,7 +29,7 @@ from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import ConfigError, SourceConfig, load_config
-from .db import connect, connect_readonly, j, one, rows, uj
+from .db import connect, connect_readonly, db_path, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
 from .export import export as export_files
@@ -53,7 +54,7 @@ from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
-from .schedule import CrawlBusy, Scheduler, budgets, health_label, per_source_stats, status_summary
+from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -181,14 +182,23 @@ def cmd_score(args, app) -> int:
         rep = score.losses(home, now, args.days)
         print(json.dumps(rep) if args.json else "\n".join(score.loss_lines(rep)))
         return 0
+    code = 0
     if not args.no_store:
-        score.store_today(home, now)
+        try:
+            score.store_today(home, now)
+        except OSError as e:
+            print(f"today's row was not stored: cannot use {e.filename or score.store_path(home)}: {e.strerror or type(e).__name__}; "
+                  "make the file and its folder readable and writable for you", file=sys.stderr)
+            code = 1
+        except score.HistoryUnreadable as e:
+            print(f"today's row was not stored: cannot use {score.store_path(home)}: {e}", file=sys.stderr)
+            code = 1
     s = score.summary(home, now, args.days)
     if args.json:
         print(json.dumps(s))
     else:
         print("\n".join(score.lines(s) + [""] + score.table(s)))
-    return 0
+    return code
 
 
 def cmd_bench(args, app) -> int:
@@ -397,18 +407,21 @@ def cmd_run(args, app: App) -> int:
     except KeyError as e:
         print(e.args[0], file=sys.stderr)  # a KeyError prints its message in quotes
         return 2
+    except SourcePaused as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     except CrawlBusy as e:
         who = e.holder() or "a process"
         print(f"refused: another crawl is running on this data folder ({who} holds {e.args[0]}); run again when it ends",
               file=sys.stderr)
         return 2
     if not reports:
-        print("nothing due (use --force to run anyway)" if app.cfg.sources else _no_sources(app))
+        print(_why_nothing_ran(app, forced=args.force))
     for r in reports:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
-              + (f" | {r.note}" if r.note else ""))
+              + "".join(f" | {text}" for text in (r.note, failure_text(r)) if text))
     swept = app.scheduler.retention_sweep() or {}
     if swept.pop("gold_busy", None):      # row G64: not stamped, so the next sweep makes it again
         from .gold import pages
@@ -495,6 +508,17 @@ def _one_or_more(text: str) -> int:
 def _no_sources(app: App) -> str:
     return (f"no sources configured: list them under `sources:` in {app.home / 'config.yaml'} (examples: {REPO_FILES}/config.example.yaml) "
             "or add one with `ninshubur sources add`")
+
+
+def _why_nothing_ran(app: App, *, forced: bool) -> str:
+    """One line for a ``run`` that asked no source: the reason that holds, and the next step."""
+    if not app.cfg.sources:
+        return _no_sources(app)
+    if not any(src.enabled for src in app.cfg.sources.values()):
+        return "nothing to run: every source is paused; `ninshubur sources enable NAME` resumes one"
+    if forced:
+        return "nothing to run: no source can run now; `ninshubur status` says why for each"
+    return "nothing due (use --force to run anyway)"
 
 
 def _why_no_suggestions(args, app: App) -> str:
@@ -1005,12 +1029,21 @@ def cmd_sources_add(args, app: App) -> int:
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
         return 2
+    if args.schema and args.schema != spec.schema and args.schema not in spec.schemas:  # `check` rejects it, so it is never written
+        print(f"--schema {args.schema} is not one adapter {args.adapter} writes; use {' or '.join(spec.schemas or (spec.schema,))}, "
+              "or leave --schema out", file=sys.stderr)
+        return 2
     tier = int(args.tier)
+    tier_days = int(app.policy.tier(tier)["review_every_days"])
+    if args.review_every_days is not None and args.review_every_days < 1:
+        print(f"--review-every-days must be 1 or more, got {args.review_every_days}; leave it out for the tier's own {tier_days} days",
+              file=sys.stderr)
+        return 2
     trust = {"tier": tier, "owner": args.owner, "owner_url": args.owner_url, "terms_url": args.terms_url, "licence": args.licence,
              "legal_basis": args.legal_basis, "rate_limit": args.rate_limit,
              "expected_content_type": args.content_type or spec.expected_content_type,
              "schema": args.schema or spec.schema, "reviewed_by": args.reviewed_by, "reviewed_at": time.strftime("%Y-%m-%d"),
-             "review_every_days": args.review_every_days or int(app.policy.tier(tier)["review_every_days"])}
+             "review_every_days": args.review_every_days or tier_days}
     if args.robots_reviewed_status is not None:
         trust["robots_reviewed_status"] = args.robots_reviewed_status
     if args.robots_reviewed_path:  # the loader's own check (1 to 3 prefixes, both fields, https) judges them
@@ -1046,7 +1079,7 @@ def cmd_sources_add(args, app: App) -> int:
             n += 1
             backup = path.with_name(f"{path.name}.bak-{stamp}-{n}")
         write_private(backup, path.read_text(encoding="utf-8"))
-    data.setdefault("sources", {})[args.name] = {"adapter": args.adapter, "params": params, "trust": trust}
+    data["sources"] = {**(data.get("sources") or {}), args.name: {"adapter": args.adapter, "params": params, "trust": trust}}
     write_private(path, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
     if args.from_candidate:
         app.conn.execute("UPDATE candidates SET status='admitted' WHERE id=?", (args.from_candidate,))
@@ -1749,6 +1782,60 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def cannot_open(e: OSError | sqlite3.Error, home: Path, db: Path | None = None) -> str | None:
+    """What to say, and what to do, when the data folder or a database (``db``, else ninshubur.db) can't be opened. None for an error that is not the
+    computer's or the file's (a bug of ours), which keeps its traceback."""
+    if isinstance(e, OSError):
+        at, folder = Path(e.filename or home).absolute(), home.absolute()
+        if at != folder and folder not in at.parents and at not in folder.parents and e.errno not in (errno.ENOSPC, errno.EDQUOT):
+            return f"cannot use {at}: {e.strerror or type(e).__name__}; check that it is there and that you may read and write it"
+        step = ("free some space on its disk" if e.errno in (errno.ENOSPC, errno.EDQUOT)
+                else "make it a folder you can write to, or set NINSHUBUR_HOME to a folder you can write to")
+        return f"cannot use {e.filename or home}: {e.strerror or type(e).__name__}. The data folder is {home}; {step}"
+    db = db or db_path(home)
+    match (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF:  # the low byte is the kind, the rest a detail of it
+        case sqlite3.SQLITE_NOTADB | sqlite3.SQLITE_CORRUPT:
+            return (f"cannot read the database {db}: {e}. Put a good copy back, or move the file away and the next command "
+                    "starts an empty one")
+        case sqlite3.SQLITE_READONLY | sqlite3.SQLITE_CANTOPEN | sqlite3.SQLITE_PERM:
+            return f"cannot write to the database {db}: {e}; make the file and its folder writable"
+        case sqlite3.SQLITE_BUSY | sqlite3.SQLITE_LOCKED:
+            return f"another program is using the database {db}: {e}; try again when it has finished"
+        case sqlite3.SQLITE_FULL | sqlite3.SQLITE_IOERR:
+            return f"cannot write to the database {db}: {e}; check that the disk has room"
+    return None
+
+
+def damaged_databases(home: Path) -> list[tuple[Path, sqlite3.DatabaseError]]:
+    """Each of the two databases that can't be read, with SQLite's own reason, found by reading both: an error does not say
+    which file it comes from, and advice to move a file away must never name a healthy one."""
+    from .explorer.store import DB_NAME as EXPLORER_DB
+    out = []
+    for path in (db_path(home), home / "explorer" / EXPLORER_DB):
+        try:
+            conn = connect_readonly(path=path)
+        except (FileNotFoundError, sqlite3.OperationalError):
+            continue
+        except sqlite3.DatabaseError as e:
+            out.append((path, e))
+            continue
+        try:
+            if (found := conn.execute("PRAGMA quick_check(1)").fetchone()[0]) != "ok":
+                e = sqlite3.DatabaseError(" ".join(str(found).split()))
+                e.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+                out.append((path, e))
+        except sqlite3.DatabaseError as e:
+            if _is_damage(e):
+                out.append((path, e))
+        finally:
+            conn.close()
+    return out
+
+
+def _is_damage(e: sqlite3.Error) -> bool:
+    return (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
 def main(argv: list[str] | None = None) -> int:
     with guarded_output():
         return _main(argv)
@@ -1765,8 +1852,19 @@ def _main(argv: list[str] | None) -> int:
     except (PolicyError, ConfigError, ProfileError, SchemaError) as e:
         print(f"refusing to run: {e}", file=sys.stderr)
         return 3
+    except (OSError, sqlite3.Error) as e:
+        if (why := cannot_open(e, data_home())) is None:
+            raise
+        print(f"refusing to run: {why}", file=sys.stderr)
+        return 3
     try:
         return int(args.fn(args, app) or 0)
+    except sqlite3.DatabaseError as e:  # damage met after ninshubur.db was opened, there or in the explorer's database
+        if not _is_damage(e) or not (damaged := damaged_databases(app.home)):
+            raise
+        for path, why in damaged:
+            print(f"refusing to run: {cannot_open(why, app.home, path)}", file=sys.stderr)
+        return 3
     finally:
         if "fetcher" in app.__dict__:
             try:

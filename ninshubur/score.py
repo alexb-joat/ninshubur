@@ -51,6 +51,7 @@ from . import heartbeat, stopcodes, uptime
 from .db import connect_readonly
 from .explorer.handoff import KEEP_DAYS as RECORD_KEEP_DAYS
 from .explorer.store import DB_NAME as EXPLORER_DB
+from .home import not_utf8
 from .logs import read_jsonl
 from .stats import wilson
 
@@ -448,13 +449,54 @@ def _write_whole(path: Path, text: str) -> None:
         raise
 
 
+class HistoryUnreadable(Exception):
+    """The stored rows are in another encoding; the message says what is wrong and the way out."""
+
+
+def _read_whole(path: Path) -> bytes:
+    """The file's bytes, none when there is no file; tried again as in ``_replace`` while Windows refuses to open a file that
+    another writer is replacing."""
+    for left in range(REPLACE_TRIES - 1, -1, -1):
+        try:
+            return path.read_bytes()
+        except FileNotFoundError:
+            return b""
+        except PermissionError:
+            if not left:
+                raise
+            time.sleep(0.02)
+    return b""
+
+
+def _history(path: Path) -> dict[str, dict]:
+    """``stored`` for the writer, which keeps only what it read. So a file that cannot be read, is not plain UTF-8, or in
+    which no line is a row, raises instead of reading as empty; a line that was cut off is still skipped."""
+    data = _read_whole(path)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise HistoryUnreadable(not_utf8(e)) from None
+    if text.startswith("\ufeff"):
+        raise HistoryUnreadable("it starts with a byte order mark. Save the file again as UTF-8 without one")
+    rows = {}
+    for line in text.split("\n"):
+        with contextlib.suppress(ValueError):
+            r = json.loads(line)
+            if isinstance(r, dict) and isinstance(r.get("day"), str):
+                rows[r["day"]] = r
+    if text.strip() and not rows:
+        raise HistoryUnreadable("no line of it can be read. Save the file again as UTF-8, or move it away")
+    return rows
+
+
 def store_today(home: Path, now: float) -> dict:
-    """Write (or replace) today's row: one row a day, whatever the number of runs."""
+    """Write (or replace) today's row: one row a day, whatever the number of runs. Raises OSError or HistoryUnreadable when
+    the stored rows are there and cannot be read: writing then would replace them with this one."""
     row = daily_row(home, day_of(now), now, current=True)
     row["at"] = now
     path = store_path(home)
     with _locked(path):
-        rows = stored(home)
+        rows = _history(path)
         rows[row["day"]] = row
         keep = [rows[d] for d in sorted(rows)][-KEEP_ROWS:]
         _write_whole(path, "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in keep))

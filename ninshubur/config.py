@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 
 from . import __version__
-from .home import data_home
+from .home import data_home, not_a_mapping, not_utf8
 from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 
 # Every request names the crawler: the User-Agent starts with this, whatever config.yaml says, and robots.txt is read for
@@ -219,7 +219,12 @@ def _deep_merge(base: dict, over: dict) -> dict:
 
 
 def config_path(home: Path | None = None) -> Path | None:
+    """The config.yaml in use, or None. A file named in NINSHUBUR_CONFIG that isn't there is refused: reading another one in
+    its place, or writing to it, is not what was asked."""
     env = os.environ.get("NINSHUBUR_CONFIG")
+    if env and not Path(env).expanduser().is_file():
+        raise ConfigError(f"NINSHUBUR_CONFIG names {Path(env).expanduser().absolute()}, and there is no such file; correct the path, "
+                          "or unset NINSHUBUR_CONFIG to use config.yaml in the data folder")
     candidates = [Path(env).expanduser()] if env else []
     candidates += [(home or data_home()) / "config.yaml", Path("config.yaml")]
     for c in candidates:
@@ -237,10 +242,14 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     if path is not None:
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except UnicodeDecodeError as e:
+            raise ConfigError(f"cannot load {path}: {not_utf8(e)}") from e
         except (OSError, yaml.YAMLError) as e:
             raise ConfigError(f"cannot load {path}: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError(f"{path} is not a mapping")
+        if (why := not_a_mapping(raw.get("sources"))) is not None:
+            raise ConfigError(f"{path}: sources {why}")
     data = _deep_merge(copy.deepcopy(DEFAULTS), raw)   # a copy: a caller that changes its config never changes the defaults
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
@@ -295,6 +304,7 @@ def _validate_llm(cfg: Config) -> None:
 DAILY_BYTES_MAX = 2_000_000_000  # ten times the shipped 200 MB; above it the budget no longer bounds anything
 JITTER_MAX = 0.5                 # at 1 or more a source's next run can land on the next tick, whatever its interval
 PER_HOST_RPS_MAX = 1.0           # the shipped policy's fetch.per_host_rps_max, which a user policy can only lower
+TICK_MIN_S = 1                   # the daemon's wait between two rounds; at 0 or below it would go round without a pause
 MIN_INTERVAL_S = 300             # a source's own base_interval_s / max_interval_s; half the shortest shipped adapter's (600 s)
 
 
@@ -319,6 +329,19 @@ def _validate_load(cfg: Config) -> None:
         raise ConfigError(f"scheduler.per_host_rps must be a number above 0 and at most {PER_HOST_RPS_MAX}, got "
                           f"{cfg.get('scheduler', 'per_host_rps')!r}: one request a second to one host is the most "
                           "Ninshubur sends")
+    tick = cfg.get("scheduler", "tick_s")
+    if isinstance(tick, str):  # `tick_s: "30"` is taken, as it always was
+        try:
+            tick = cfg.data["scheduler"]["tick_s"] = float(tick)
+        except ValueError:
+            pass
+    elif tick is None:  # a blank `tick_s:` is the default
+        tick = cfg.data["scheduler"]["tick_s"] = DEFAULTS["scheduler"]["tick_s"]
+    tick = _number(tick)
+    if tick is None or not TICK_MIN_S <= tick < float("inf"):
+        raise ConfigError(f"scheduler.tick_s in config.yaml must be a number of seconds, {TICK_MIN_S} or more, got "
+                          f"{cfg.get('scheduler', 'tick_s')!r}: the daemon waits that long between its rounds; write for "
+                          "example `tick_s: 30`")
 
 
 def _validate_interval(name: str, s: dict) -> None:
@@ -350,6 +373,8 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
         raise ConfigError(f"source name {name!r}: letters, digits, - and _ only")
     _validate_interval(name, s)
     trust = s.get("trust") or {}
+    if (why := not_a_mapping(trust)) is not None:
+        raise ConfigError(f"source {name!r}: trust {why}")
     added = [] if policy is None else [k for k in policy.get("admission", "required_trust_fields", default=[])
                                        if isinstance(k, str) and k not in TRUST_FIELDS]
     missing = [k for k in (*TRUST_FIELDS, *added) if trust.get(k) in (None, "")]

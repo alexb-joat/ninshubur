@@ -20,6 +20,7 @@ from typing import Any
 import yaml
 
 from .adapters import ashby, greenhouse, lever
+from .home import not_utf8
 from .logs import JsonlLog, now_iso, write_private
 
 OVERLAY = "boards.yaml"
@@ -113,6 +114,8 @@ def read_watched(home: Path) -> Watched:
         return Watched({}, [])
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except UnicodeDecodeError as e:
+        return Watched({}, [f"cannot read {OVERLAY}: {not_utf8(e)}"])
     except (OSError, yaml.YAMLError) as e:
         return Watched({}, [f"cannot read {OVERLAY}: {str(e)[:160]}"])
     if not isinstance(raw, dict):

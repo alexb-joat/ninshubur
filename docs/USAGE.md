@@ -66,7 +66,7 @@ last source ends. On 23 December 2026 the first `run` took 35 s with four of the
 to read `event-sites` (53 event pages), 1 min 32 s: one measurement each. That day's tests and runs downloaded about 4 MB.
 Later runs ask only what is due. A second `run` right away says
 "nothing due": each source has its own cadence (conference data daily, up to weekly while it does not change, Hacker News every 2 to 12
-hours). `run --force` fetches anyway.
+hours). `run --force` fetches anyway, and `run --source NAME` runs one source only; both leave a paused source alone.
 
 ## 3. Reading a suggestion
 
@@ -387,6 +387,8 @@ number of open postings and the first titles; nothing from it is stored. On `y` 
 `~/.ninshubur/boards.yaml` and one line into `logs/boards.jsonl`. `config.yaml` is not rewritten: the boards in
 `boards.yaml` join the source's `params.boards` when the config loads, `sources list` and `check` say how many,
 and the daemon picks the file up at its next tick. Without a terminal, `--watch` needs `--yes`. A STOP refuses it.
+When part of `boards.yaml` can't be read (another character set, broken YAML, an entry that is no board name),
+`--watch` and `--unwatch` refuse, name the line's fault and leave the file as it is.
 
 Only `boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com` and `jobs.lever.co` links count. EU
 Greenhouse boards (`job-boards.eu.greenhouse.io`) are left out, since the adapter's API host may not serve them,
@@ -914,7 +916,7 @@ The load settings below have limits in code ([guardrails.md](guardrails.md), G38
 | `base_value_usd.<kind>` | expected value before scaling | prospecting 600, cfp 800, request 400, hiring 250, outage 50 |
 | `corroboration_value_usd` | above this, single T2/T3 evidence is held | 300 |
 | `budgets.daily_bytes` | download cap per day (a whole number from 1 to 2,000,000,000; 0 is refused, not read as no cap) | 200 MB |
-| `scheduler.tick_s`, `scheduler.per_host_rps` | daemon cadence, politeness (`per_host_rps` above 0 and at most 1) | 30 s, 1 request/s |
+| `scheduler.tick_s`, `scheduler.per_host_rps` | daemon cadence (`tick_s` 1 or more), politeness (`per_host_rps` above 0 and at most 1) | 30 s, 1 request/s |
 | `scheduler.jitter` | spreads each source's next run by this share of its interval (0 to 0.5) | 0.10 |
 | `sources.<name>.base_interval_s`, `max_interval_s` | how often a source is asked again (300 s or more; max not below base) | per adapter |
 | `sources.<name>.params` | what a source looks for (e.g. HN `show_hn_queries`) | per source |
@@ -1123,8 +1125,10 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 
 **Heartbeats.** The daemon writes one line per tick and `ninshubur explore run` one per run (not `--dry-run`), in the data folder: the daemon to `logs/beats/YYYY-MM-DD.jsonl`, the explorer to `explorer/logs/beats/YYYY-MM-DD.jsonl` (its unit may write only `explorer/`): whether a source or a queued URL was due, whether the work happened, and a short code for why not (`stop_file`, `offline`, `crawl_busy`, `crawl_stalled`, `tripwire`, `disk_quota`, `sandbox`, `byte_budget`, `too_many_errors`, `tick_error:<Type>`). While a crawl runs longer than a tick the daemon also beats once per tick: the first beat comes 0.4 tick after the crawl starts and says it worked, each later one says `worked` only if a request finished since the one before (the newest row of the `fetches` table moved) or a wait the crawl can name is on (a host's Retry-After or its pacing gap), and otherwise `crawl_stalled`; a Crawl-delay longer than a tick that the crawl is sitting out shows as `crawl_stalled`. The daemon's line also carries how long the machine was suspended since its last tick (on Linux the boot clock's advance minus the monotonic clock's, exact from one second up; elsewhere the wall clock's advance minus the monotonic clock's, counted from one minute up because a shorter gain may be a time correction) and, on Linux, when the machine last started. Files are mode 0600, append-only, and removed after 35 days. A line holds no page text and no URL.
 
-**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped. Seven rules:
+**`ninshubur health`** prints `ok`, `degraded` or `stopped`, then one line per reason with since when. It exits 0, 1 or 2 for the three states; `--json` prints the same `state`, `since` and `why` that `/healthz` carries. It only reads (the STOP files, both databases opened read only, the hand-off folder, the lock files' ages, the heartbeats), so it works while the config or a database is broken; a part it cannot read is skipped, except main's own database, which is a reason of its own. Nine rules:
 
+- `database_unreadable` (degraded): `ninshubur.db` is there and can't be read, because it is damaged or belongs to another user; the line says what to do. It reads what `ninshubur status` reads and the first rows of every table. Damage deep in a big table, such as the text of old items, is not seen.
+- `settings_unreadable` (degraded): `settings.yaml` can't be read, so every command that loads the configuration refuses. The line says what is wrong with the file and how to save it.
 - `stop_file` (stopped): the global STOP file or the explorer's own exists.
 - `explorer_idle` (degraded): the explorer read no page for more than 3 awake hours while URLs wait.
 - `source_overdue` (degraded): an enabled, admitted source is overdue by more than two of its intervals, awake time only.

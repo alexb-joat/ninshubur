@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from .home import data_home
+from .home import data_home, not_a_mapping, not_utf8
 
 
 class ProfileError(Exception):
@@ -160,8 +160,14 @@ def load_profiles(home: Path | None = None, path: Path | None = None) -> dict[st
         return {}
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except UnicodeDecodeError as e:
+        raise ProfileError(f"cannot load {path}: {not_utf8(e)}") from e
     except (OSError, yaml.YAMLError) as e:
         raise ProfileError(f"cannot load {path}: {e}") from e
+    if (why := not_a_mapping(raw)) is not None:
+        raise ProfileError(f"{path} {why}")
+    if (why := not_a_mapping(raw.get("profiles"))) is not None:
+        raise ProfileError(f"{path}: profiles {why}")
     out: dict[str, Profile] = {}
     for name, p in (raw.get("profiles") or {}).items():
         out[str(name)] = _profile(str(name), p or {})
