@@ -49,6 +49,8 @@ from .parts import Named, role, shared
 from .shown import (
     MAX_NAMED,
     VISITS,
+    _pairs,
+    _walk as _seen,
     a_home,
     beside,
     for_a_person,
@@ -846,19 +848,56 @@ def _price_amount(value) -> set[Decimal]:
     return _readings(found[0]) if len(found) == 1 else set()
 
 
+_PRICE_WORDS = frozenset(w for p in ("price", "cost", "fee", "admission", "entry", "entrance", "ticket", "tickets", "preis", "eintritt", "kosten",
+                                     "prix", "tarif", "entrée", "precio", "entrada", "prezzo", "ingresso", "prijs", "toegang", "cena", "wstęp",
+                                     "цена", "стоимость", "вход") for w in words(p))
+_FREE = (r"(?:free(?:\s+(?:of\s+charge|entry|admission|entrance))?|gratis|gratuite?|gratuit[oa]|kostenlos|kostenfrei|frei|libre|za\s?darmo|bezpłatn[yae]"
+         r"|darmow[ayoe]|бесплатно|besplatno|ingyenes|zdarma)")
+_ZERO = r"(?:[$€£¥₹]|eur|gbp|usd|chf|pln)?\s?0(?:[.,](?:00?|-|–))?\s?(?:[$€£¥₹]|eur|gbp|usd|chf|pln|zł|kč|kr|rsd|din)?"
+_SAYS_NOTHING_TO_PAY = re.compile(rf"(?:{_FREE}|{_ZERO})\s*(?:$|[.!,;(]|[-–—]\s)")
+
+
+def _says_free(doc: Doc, field: str, named: Named) -> bool:
+    """Whether a label for this price, or for admission, says there is nothing to pay: ``Admission: free``, ``Price: £0``. The word "free"
+    anywhere else on the page says nothing about the price."""
+    own = set(words(field.replace("_", " ")))
+    pairs = _pairs(list(_seen(doc.root, [VISITS], loose=True)), [VISITS], [field], named)
+    for label, value, _ in pairs:
+        said = set(words(label))
+        ours = words(label) in named.get(field, ()) or (said <= _PRICE_WORDS | own and said & (_PRICE_WORDS | own)
+                                                         and own - _PRICE_WORDS <= said)   # "Admission" is not the delivery fee
+        if ours and _SAYS_NOTHING_TO_PAY.match(value.casefold()):
+            return True
+    return False
+
+
 def _without_doubted(doc: Doc, base: str, how, fields: dict[str, tuple[str, ...]], money: frozenset[str], recs: list[dict],
                      from_data: list[set[str]]) -> None:
     """Takes out of the records the values from the data (``from_data`` names them, record by record) that the page speaks against:
-    a price the page shows only struck through."""
+    a price the page shows only struck through, and a price of 0 no label of the page's own says. A page with no visible text raises no doubt."""
     prices = [n for n, segs in fields.items() if n in money or segs[-1] in _PRICE_PROPS]
     if not any(n in had for had in from_data for n in prices):
         return
     text, struck = _text_and_struck(doc)
+    if not text and not struck:
+        return
     gone = _struck_prices(struck) - _amounts(text)
+    named = _named(how)
+    free: dict[str, bool] = {}
+    def doubt(field: str, value) -> bool:
+        amount = _price_amount(value)
+        if amount & gone:
+            return True
+        if amount != {0}:
+            return False
+        if field not in free:
+            free[field] = _says_free(doc, field, named)
+        return not free[field]
+
     for rec, had in zip(recs, from_data, strict=True):
         for n in [n for n in prices if n in had and n in rec]:
             values = rec[n] if isinstance(rec[n], list) else [rec[n]]
-            if all(_price_amount(v) & gone for v in values):
+            if all(doubt(n, v) for v in values):
                 del rec[n]
 
 

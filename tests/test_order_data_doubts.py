@@ -74,3 +74,39 @@ def test_of_two_things_only_the_struck_one_loses_its_price():
 
 def test_an_emptied_price_is_not_filled_from_the_page():
     assert price_of("<p><s>£13.50</s></p><ul><li>Price: £11.00</li></ul>", "13.50") is None
+
+
+# -- a price of 0 ---------------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("body", [
+    "<p>Price on request</p><p>Free pick-up</p>",
+    "<p>Admission to the yard is free</p>",
+    "<ul><li>Delivery: free</li><li>Delivery cost: £0</li></ul>",
+    "<ul><li>Price: free shipping</li></ul>",
+    "<ul><li>Admission: free for members</li></ul>",
+    "<ul><li>Deposit: £0</li></ul>",
+    "<p>Price: £12</p>",
+    "<aside><p>Price: free</p></aside><p>A lamp</p>",
+])
+@pytest.mark.parametrize("zero", ["0", 0, "0.00"])
+def test_a_price_of_0_needs_the_pages_own_word(body, zero):
+    assert price_of(body, zero) is None
+
+
+@pytest.mark.parametrize("body", [
+    "<ul><li>Admission: free</li></ul>",
+    "<p>Price: £0</p>",
+    "<p><strong>Entry fee:</strong> Free of charge.</p>",
+    "<dl><dt>Price</dt><dd>0,00 €</dd></dl>",
+    "<table><tr><th>Tickets</th><td>Free, booking needed</td></tr></table>",
+    "<p>Eintritt: kostenlos</p>",
+    "<p>Prix : gratuit</p>",
+    "<p>Цена: бесплатно</p>",
+    '<div id="app"></div><script>draw()</script>',   # nothing visible
+])
+def test_a_price_of_0_stays_where_the_page_says_so(body):
+    [rec] = read(body, lamp("0"))
+    assert rec.get("price") == "0 GBP"
+
+
+def test_a_price_that_is_not_0_needs_no_word():
+    assert price_of("<p>A lamp</p>", "0.50") == "0.50 GBP"
