@@ -957,7 +957,7 @@ differently, so try a second page of another site before you apply the order. Wh
 other names, such as a seller's, are.
 
 Some things a page leaves out are read from where the page itself says them. A value that only points to a thing told elsewhere on the
-page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed), and so does a plain text there (`"funder": "Quay relief fund"`), when it holds a word of an organisation or a legal form (`fund`, `works`, `Ltd`; the lists are short) and is no address or street, so `Abc` alone stays empty (a `category`, `brand`, `manufacturer` or organisation property is read as written, a plain `location` never); the list shows such a path as `funder.@id`, so write
+page (`"funder": {"@id": "#trust"}`) is followed, so "read from" `funder.name` works (a pointer to a person is not followed); the list shows such a path as `funder.@id`, so write
 the name yourself. A record with no `url` of its own gets the page it names as `mainEntityOfPage`, or the page's own address when the
 page's one heading is the record's name. When different records name one page as their own, none of them gets it. An image given as an object is its file's address. A thing listed inside another as a part of it (an episode in its series' list) has that other one for a path such as `partOfSeries.name` or `isPartOf.name`, when it names none itself; the list doesn't show such a path, so write the name yourself. An offer whose price is only in its `priceSpecification` has that price as `offers.price`, when there is one such price and it has no special type. `-`, `N/A`, `null` and `undefined` count as no value.
 
@@ -1020,11 +1020,11 @@ as it is two places; under `From` the page says that it is one.
 - On a page about one thing, the labels fill what its structured data leaves out. They are read from the page's main heading down to the
   first heading that isn't one for facts (`Details`, `Specifications`, `About ...`) or the first link to another page. What comes after may be
   about delivery, reviews or another thing, so it is left out, and a cell can stay empty although the page shows its value.
-- `Label: value` lines that stand straight in the page, with a line break between them, are read like those in a paragraph, up to the first line after
-  them that is not itself a label and its value. Before the first of them, a line ends the reading unless it is a sentence of four words or more,
-  a heading for facts or the thing's name. So does a line that is bold as a whole, names another part of the page or tells of a person. A heading
-  written as such a sentence before the first label, as `Label: value` or in a paragraph of its own still passes. Two labels on one line give
-  nothing.
+- `Label: value` lines that stand straight in the page, with a line break between them, are read like those in a paragraph, all or nothing: only when
+  every such line of that part of the page is a label and its value. One other line (a note, a separator, a heading, a label that points elsewhere
+  such as `See also`, `Next lot` or `Related`) and none of them is read. A line that tells of a person keeps a block from giving a row wherever it
+  stands, and on a page about one thing no line after it is read. Two labels on one line give nothing. What stands in a paragraph or a box of its
+  own is read as before, also when it is about another thing.
 - A table of plain cells, without heading cells, is read as labels and values when every row has two cells and either a colon stands behind
   every label or at least two of the labels are fields of the order. It is left out when it may be a list: a label twice, a link in a label, mostly
   prices, or headings in the first row. So is one with a phone number, an email address or a label for a person's life (`Born`, `Occupation`).
