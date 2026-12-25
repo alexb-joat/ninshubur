@@ -198,3 +198,11 @@ def test_an_edit_is_kept_when_the_queue_cannot_be_read(home, run, monkeypatch):
     code, out, _ = run("edit", "courses-ml", "title=Other", "--yes")
     assert code == 0 and "ninshubur order apply courses-ml --yes" in out and "disk I/O" not in out
     assert orders.load(home, "courses-ml").title == "Other"
+
+
+def test_an_unreadable_queue_is_never_reported_as_not_queued(home, run):
+    put(home, COURSES)
+    run("apply", "courses-ml", "--yes")
+    (home / "explorer" / store.DB_NAME).write_bytes(b"not a database at all" * 400)
+    j = json.loads(run("edit", "courses-ml", "title=Other", "--yes", "--json")[1])
+    assert j["written"] is True and "needs_apply" not in j and j["queue_unchecked"] == "DatabaseError"

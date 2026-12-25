@@ -21,6 +21,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import forecast, orders
+from .db import connect_readonly
 from .explorer import store
 from .explorer.frontier import Frontier
 from .explorer.reach import orders as reach_orders
@@ -243,9 +244,13 @@ def _needs_apply(order: Order, home: Path) -> tuple[dict, list[str]]:
         return {}, []
     again = f"`ninshubur order apply {order.id} --yes`"
     try:
+        db = home / "explorer" / store.DB_NAME
+        if db.exists():  # ``plan`` takes a database it can't read for an empty one, and would call every site not queued
+            with contextlib.closing(connect_readonly(path=db)) as conn:
+                conn.execute("SELECT 1 FROM explorer_frontier LIMIT 1").fetchone()
         urls = [o.url for o in reach_orders.plan(order, home, _policy(home), _now()).queued]
     except (PolicyError, OSError, sqlite3.Error) as e:
-        return {}, [f"  could not check whether its sites are queued ({type(e).__name__}); {again} queues any that are not"]
+        return {"queue_unchecked": type(e).__name__}, [f"  could not check whether its sites are queued ({type(e).__name__}); {again} queues any that are not"]
     if not urls:
         return {}, []
     shown = ", ".join(urls[:5]) + (f" and {len(urls) - 5} more" if len(urls) > 5 else "")
