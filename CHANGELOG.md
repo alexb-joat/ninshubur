@@ -67,6 +67,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An event the explorer finds on a second page or site is no longer stored again when its address, name and start are the same, such as an Eventbrite event listed on two of its country sites. `ninshubur explore inbox` and the `explorer_inbox` log line count these as copies. Copies stored before stay.
 - `ninshubur uptime` and `ninshubur score` no longer count a short pause as lost cycles: a stretch of at most 10 minutes with no daemon beat, after which the next beat found nothing due. Such pauses get their own `paused` line with their cause, and stay out of the share. On 15 to 20 Dec, five pauses of 48 to 89 s had been counted as 8 lost due cycles (91.3%) while every tick with work waiting ran (100%). Lost cycles from a stretch with no beat now carry the reason `no_beat`.
 - `ninshubur run --source NAME` refuses a source you paused, and says that `ninshubur sources enable NAME` resumes it. It used to fetch it anyway.
+- The line `ninshubur run` prints for a source says why a request failed, such as `HTTP 404 from https://blog.example.com/feed.xml`, and what to do next. It only counted the errors, beside `health ok`, so a mistyped feed address looked fine.
 
 ## 0.3.2 - 2026-12-19
 

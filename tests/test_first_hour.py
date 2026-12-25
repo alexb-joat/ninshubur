@@ -10,11 +10,13 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import httpx
 import pytest
 
 from ninshubur import score
 from ninshubur.__main__ import build_parser, main
 from ninshubur.config import DEFAULTS
+from ninshubur.schedule import BROKEN_AFTER
 from tests.conftest import NOW, SAMPLES, Seen, make_transport, public_resolver, trust, write_config, write_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -235,3 +237,44 @@ def test_a_paused_source_named_in_a_run_is_refused_and_nothing_is_asked(cli, hom
     assert code == 2 and out == ("refused: source studio-notes is paused; `ninshubur sources enable studio-notes` "
                                  "resumes it\n")
     assert served[1].calls == []
+
+
+@pytest.mark.parametrize("answer, cause, step", [
+    ({"status": 404, "body": ""}, "HTTP 404 from https://blog.example.com/feed.xml",
+     "if the address is wrong, correct the source in config.yaml, then `ninshubur sources test x7`"),
+    ({"status": 500, "body": ""}, "HTTP 500 from https://blog.example.com/feed.xml", "a run after the next date asks again")])
+def test_the_run_line_names_the_answer_that_failed_and_the_next_step(cli, home, served, answer, cause, step):
+    write_config(home, sources={"x7": feed_source()})
+    served[0][("blog.example.com", "/feed.xml")] = answer
+    code, out = cli("run", "--replay", "x")
+    line = next(x for x in out.splitlines() if x.startswith("x7 "))
+    assert code == 0 and "errors 1" in line and line.endswith(f" | {cause}; {step}")
+
+
+def test_the_run_line_names_an_address_that_gave_no_answer(cli, home, served):
+    def cut(request):
+        raise httpx.ConnectError("no route")
+    write_config(home, sources={"x7": feed_source()})
+    served[0][("blog.example.com", "/feed.xml")] = cut
+    line = next(x for x in cli("run", "--replay", "x")[1].splitlines() if x.startswith("x7 "))
+    assert line.endswith(" | no answer from https://blog.example.com/feed.xml (ConnectError); a run after the next date asks again")
+
+
+def test_an_address_that_failed_until_the_source_stopped_names_the_command_that_starts_it(cli, home, served, monkeypatch):
+    write_config(home, sources={"x7": feed_source()})
+    served[0][("blog.example.com", "/feed.xml")] = {"status": 404, "body": ""}
+    lines = []
+    for n in range(BROKEN_AFTER):  # each run after the address's own wait has ended
+        monkeypatch.setattr("ninshubur.__main__.time.time", lambda n=n: NOW + n * 8 * 86400)
+        lines.append(cli("run", "--replay", "x", "--force")[1])
+    assert "`ninshubur sources test x7`" in lines[0] and "health broken" in lines[-1]
+    assert "then `ninshubur sources review x7 --clear`" in lines[-1]
+
+
+def test_the_run_line_counts_the_failures_it_does_not_name(cli, home, served):
+    source = feed_source()
+    source["params"]["feeds"].append("https://blog.example.com/two.xml")
+    write_config(home, sources={"x7": source})
+    served[0][("blog.example.com", "*")] = {"status": 404, "body": ""}
+    line = next(x for x in cli("run", "--replay", "x")[1].splitlines() if x.startswith("x7 "))
+    assert "errors 2" in line and " | HTTP 404 from https://blog.example.com/feed.xml and 1 more; " in line

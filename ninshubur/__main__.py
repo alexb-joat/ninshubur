@@ -53,7 +53,7 @@ from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
 from .runreport import run as run_report
-from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, health_label, per_source_stats, status_summary
+from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary
 from .schemas import SchemaError, check_registry
 from .settings import add_commands as add_settings_commands
 from .sinks.ics import IcsSink
@@ -411,7 +411,7 @@ def cmd_run(args, app: App) -> int:
         again = f" ({r.reread} read again)" if r.reread else ""
         print(f"{r.source:<20} fetched {r.fetched} changed {r.changed} unchanged {r.unchanged}{again} refused {r.refused} errors {r.errors} "
               f"| stored {r.stored} dropped {r.dropped} held {r.held} | health {r.health} | next {app.local(r.next_due_at)}"
-              + (f" | {r.note}" if r.note else ""))
+              + "".join(f" | {text}" for text in (r.note, failure_text(r)) if text))
     swept = app.scheduler.retention_sweep() or {}
     if swept.pop("gold_busy", None):      # row G64: not stamped, so the next sweep makes it again
         from .gold import pages
