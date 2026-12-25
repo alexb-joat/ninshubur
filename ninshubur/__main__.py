@@ -54,6 +54,7 @@ from .ordertry import add_verbs as add_order_try_verbs
 from .policy import Policy, PolicyError, host_of
 from .profiles import PROFILE_KEYS, ProfileError, load_profiles, load_qualify_file
 from .recipecli import add_commands as add_recipe_commands
+from .replay import NoReplayFolder
 from .runreport import run as run_report
 from .schedule import CrawlBusy, Scheduler, SourcePaused, budgets, failure_text, health_label, per_source_stats, status_summary, unread_feeds_text
 from .schemas import SchemaError, check_registry
@@ -2017,6 +2018,9 @@ def _main(argv: list[str] | None, dotenv: bool) -> int:
         return 3
     try:
         return int(args.fn(args, app) or 0)
+    except NoReplayFolder as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
     except sqlite3.DatabaseError as e:  # damage met after ninshubur.db was opened, there or in the explorer's database
         if not _is_damage(e) or not (damaged := damaged_databases(app.home)):
             raise

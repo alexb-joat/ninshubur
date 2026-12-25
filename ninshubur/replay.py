@@ -15,6 +15,10 @@ from pathlib import Path
 import httpx
 
 
+class NoReplayFolder(Exception):
+    """The folder named by ``--replay`` is not there, or is a file: every address would count as a failed one."""
+
+
 def _first(d: Path, pattern: str) -> bytes | None:
     for p in sorted(d.glob(pattern)):
         return p.read_bytes()
@@ -42,6 +46,8 @@ def mock_transport(handler) -> httpx.MockTransport:
 
 def replay_transport(root: Path) -> httpx.MockTransport:
     root = Path(root)
+    if not root.is_dir():
+        raise NoReplayFolder(f"--replay {root} is not a folder; name the folder that holds the saved answers")
 
     def handler(req: httpx.Request) -> httpx.Response:
         host, path = req.extensions.get("sni_hostname") or req.url.host, req.url.path  # the URL holds the pinned IP
