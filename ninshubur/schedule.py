@@ -991,6 +991,8 @@ class Scheduler:
                     report.reread += 1
                 try:
                     parsed = adapter.parse(src, f, now)
+                    if parsed.left_out:
+                        report.note = "; ".join(filter(None, [report.note, parsed.left_out]))[:300]
                     if HUB.on:
                         emit_parse(src.name, plan, parsed)
                     if collect is not None:

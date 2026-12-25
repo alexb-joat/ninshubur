@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from ..config import SourceConfig
 from ..detectors import Finding, load_json
-from ..items import Item
+from ..items import Item, item_uid
 from ..schemas import Projection, get_schema, project
 
 
@@ -104,9 +104,11 @@ class ParseResult:
     dropped_rows: list[tuple[str, tuple[str, ...], str]] = field(default_factory=list)  # (url, codes, excerpt) -> quarantine
     boards: list[tuple[str, str, str, str | None]] = field(default_factory=list)  # (platform, board, found at, company) -> board candidates, never fetched
 
-    whole_board: str | None = None  # the board (``attrs.board``) whose every open job is in ``items``: one that is missing has closed
+    whole_board: str | None = None  # the board (``attrs.board``) read in full (``items`` and ``unlisted``): a job in neither has closed
 
-    unlisted: set[str] = field(default_factory=set)  # uids the board names but hides from its list: not known to be closed
+    left_out: str = ""  # rows of a job board that could not be read, said in the run's note
+
+    unlisted: set[str] = field(default_factory=set)  # uids the board names but hides or that could not be read: not known to be closed
 
     all_open_incidents: bool = False  # a status page read in full: a stored open incident that is missing has left the page
 
@@ -177,6 +179,21 @@ def whole_board(board: str, proj: Projection, schema: str) -> str | None:
     """``board`` when its answer named every open job: no row was dropped, and the list is below the schema's cap."""
     full = proj.dropped_rows == 0 and not proj.findings and len(proj.rows) < int(get_schema(schema).get("max_items", 0))
     return board if full else None
+
+
+def job_board(res: ParseResult, source: str, board: str, proj: Projection, schema: str) -> None:
+    """Set ``res.whole_board``. A row that was left out keeps its job open by its id, so the others still close. Nothing
+    closes when a left-out row has no id to know it by, or when as many rows were left out as were read."""
+    out = proj.dropped_rows
+    known = [i for i in proj.dropped_ids if type(i) in (int, str) and str(i).isascii() and str(i)]
+    res.unlisted.update(item_uid(source, f"{board}:{i}") for i in known)
+    sure = len(known) == out and (not out or out < len(proj.rows))
+    if sure and not proj.findings and len(proj.rows) + out < int(get_schema(schema).get("max_items", 0)):
+        res.whole_board = board
+    if out:
+        res.left_out = (f"{board}: {out} {'job' if out == 1 else 'jobs'} left out: the id, title or link is missing or not readable"
+                        + ("" if sure else "; no job was marked as closed"))
+        res.notes.append(res.left_out)
 
 
 def register(cls: type) -> type:

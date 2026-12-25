@@ -597,6 +597,7 @@ class Projection:
     checked: int = 0
     violations: int = 0
     dropped_rows: int = 0
+    dropped_ids: list = field(default_factory=list)  # each dropped row's ``id`` as the site sent it, else None
     findings: list[detectors.Finding] = field(default_factory=list)  # document-level (structure)
 
     @property
@@ -777,6 +778,7 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
         at = None if single else i
         if not isinstance(rec, dict):
             p.dropped_rows += 1
+            p.dropped_ids.append(None)
             p.violations += 1
             p.checked += 1
             if live:
@@ -829,6 +831,7 @@ def project(data: Any, schema: dict, now: float | None = None, *, detectors_cfg:
                      codes=list(detectors.codes(taint)), where=_where(root, at, None))
         if bad_required:
             p.dropped_rows += 1
+            p.dropped_ids.append(rec.get("id"))
             if live:
                 missing = [n for n in required if n not in row]
                 HUB.emit("item", verdict="dropped", reason="required field missing or invalid: " + ", ".join(missing),

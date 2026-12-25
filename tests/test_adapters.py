@@ -142,7 +142,7 @@ def test_lever_plan_and_parse():
                                       "https://api.lever.co/v0/postings/acme?mode=json&skip=200&limit=200"]
     assert [p.key for p in plans] == ["lever:acme:0", "lever:acme:200"] and plans[0].max_bytes == 8_000_000
     res = a.parse(src, fetched(plans[0], load_sample("lever/postings.json")), NOW)
-    assert res.notes == []
+    assert res.notes == [res.left_out] and "1 job left out" in res.left_out
     # the posting with a path-like id is dropped at projection
     assert [i.title for i in res.items] == ["Sales Development Representative", "Head of Growth", "Senior Backend Engineer", "Data Analyst"]
     assert res.projection.dropped_rows == 1
