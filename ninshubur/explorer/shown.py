@@ -573,9 +573,9 @@ def _all_people(names: list[str], labels: set[str]) -> bool:
 _IN_NAMES = frozenset("""de del della di da do dos das du la le las los der den dem ten ter te zu zum zur van von vom af av al el bin ben ibn y e i und et and
     en och mr mrs ms miss dr prof professor rev sir dame lord lady cllr herr frau mgr inż ing dipl dipl.-ing pan pani don doña sr sra mme mlle
     др проф г-н г-жа""".split())
-# A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's or a fund's. Words that are surnames too ("Grant", "Bell") can't be here.
-_NOBODY = frozenset("""ltd limited llc llp inc plc gmbh mbh ag ohg bv srl sarl sas doo d.o.o ооо fc afc fk sv tsv bank trust fund foundation stiftung fondation
-    fondazione fundación fundacja council association society verein festival grants
+# A name with one of these is a firm's (a sole trader's too: "Tom Reed Plumbing"), a club's or a fund's. Surnames ("Grant", "Bell") can't be here.
+_NOBODY = frozenset("""ltd limited llc llp inc plc gmbh mbh ag ohg bv srl sarl sas doo d.o.o ооо fc afc fk sv tsv bank trust fund foundation stiftung
+    fondation fondazione fundación fundacja council association society verein festival grants
     service services sons daughter daughters bros brothers plumbing heating roofing joinery carpentry electrical electrics tiling plastering decorating
     landscaping gardening builders removals cleaning catering consulting usługi usluge услуги""".split())
 _BESIDE_A_NAME = re.compile(r"\([^()]*\)|^\W*\d{1,3}[.):]?\s+|\W*\b\d{4}\s?[–—-]\s?\d{4}\s*$")   # "(chair)", "1. ", "1891–1916"

@@ -1063,7 +1063,8 @@ as it is two places; under `From` the page says that it is one.
 - A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them: when more than half of the names are two to
   four words with a capital each (`Anna Kowalski`, `Jan de Vries`, `Hill, Jane`, `Dr. A. Reed`). Nothing on the page tells such names from a thing's, so a
   list of things written that way (`Tenor Bell`, `Bench Plane`) is lost too, also with prices. Names with a number, a small-letter word of their own or a
-  word such as `Ltd`, `Plumbing`, `Fund` or `Festival` don't count as people's, nor do those with the word their column is headed with (`Solo Box` under `Box`); nor do names in a column headed `Title` or `Item`. The list still fills empty fields of
+  word such as `Ltd`, `Plumbing`, `Fund` or `Festival` don't count as people's, nor do those with the word their column is headed with
+  (`Solo Box` under `Box`); nor do names in a column headed `Title` or `Item`. The list still fills empty fields of
   records the page's structured data has. What can get through: a list where people are half of the names or fewer, first names alone (`Anna`), names
   in small letters, longer ones, and a list where every such name ends in a place's word (`Jane Hill`, `Mary Church`).
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a

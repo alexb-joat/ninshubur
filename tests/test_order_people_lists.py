@@ -27,9 +27,12 @@ PEOPLE = [
     ("class, initials", "Name | Grade | House", "A. Kowalski | 5 | Red; T. Reed | 4 | Blue; Z. Hall | 5 | Red"),
     ("results", "Name | Grade | Result", "ANNA KOWALSKI | A | pass; TOM REED | B | pass; ZOE LUND | A | pass"),
     ("artists", "Name | Medium | Studio", "Anna Kowalski | oil | 4; Bo Lindqvist | clay | 7; Mary Reed | print | 2"),
-    ("artists, one odd", "Name | Medium | Studio", "Anna Kowalski | oil | 4; Bo Lindqvist | clay | 7; Mary Reed | print | 2; Tom Moss | wood | 1; Zorka | ink | 3"),
-    ("memorial roll", "Name | Regiment | Village", "Albert Moss | Fen Rifles | Lipa; Ernest Hill | Fen Rifles | Lipa; William John Reed | Lipa Guards | Elsbeck"),
-    ("memorial roll, years", "Name | Regiment | Village", "Albert Moss (1891–1916) | Fen Rifles | Lipa; Ernest Dorn (1893–1917) | Fen Rifles | Lipa; William Reed (1890–1918) | Lipa Guards | Elsbeck"),
+    ("artists, one odd", "Name | Medium | Studio", "Anna Kowalski | oil | 4; Bo Lindqvist | clay | 7; Mary Reed | print | 2; Tom Moss | wood | 1; "
+     "Zorka | ink | 3"),
+    ("memorial roll", "Name | Regiment | Village", "Albert Moss | Fen Rifles | Lipa; Ernest Hill | Fen Rifles | Lipa; "
+     "William John Reed | Lipa Guards | Elsbeck"),
+    ("memorial roll, years", "Name | Regiment | Village", "Albert Moss (1891–1916) | Fen Rifles | Lipa; Ernest Dorn (1893–1917) | Fen Rifles | Lipa; "
+     "William Reed (1890–1918) | Lipa Guards | Elsbeck"),
     ("a family's graves", "Name | Plot | Row", "Anna Novak | 12 | C; Jan Novak | 13 | C; Ida Novak | 14 | C"),
     ("members, places in the names", "Name | Town | Section", "Jane Hill | Lipa | A; Mary Church | Elsbeck | B; Tom Field | Lipa | A; Anna Kowalski | Fen | B"),
     ("members, role in brackets", "Name | Town | Section", "Anna Kowalski (chair) | Lipa | A; Tom Reed (clerk) | Elsbeck | B; Ida Lund | Lipa | A"),
@@ -39,7 +42,8 @@ PEOPLE = [
     ("guides", "Name | Language | Region", "Anna Kowalski | Polish | North; Per af Lund | Swedish | South; Mary Reed | English | North"),
     ("councillors", "Name | Ward | Party", "Cllr Anna Kowalski | East | Green; Cllr Tom Reed | West | Independent"),
     ("tenants", "Name | Unit | Floor", "Anna Kowalski | 4 | 1; Tom Reed | 5 | 1; Ida Lund | 6 | 2"),
-    ("people and a firm", "Name | Town | Trade", "Anna Kowalski | Lipa | tiler; Tom Reed | Fen | roofer; Mary Lund | Lipa | joiner; Ida Moss | Fen | tiler; Fen Joinery Ltd | Lipa | joiner"),
+    ("people and a firm", "Name | Town | Trade", "Anna Kowalski | Lipa | tiler; Tom Reed | Fen | roofer; Mary Lund | Lipa | joiner; "
+     "Ida Moss | Fen | tiler; Fen Joinery Ltd | Lipa | joiner"),
     ("couples", "Name | Town | Table", "Anna Kowalski | Lipa | 1; Tom and Ida Reed | Fen | 2; Mary Lund | Lipa | 1; Per Moss | Fen | 3; Ola Dorn | Fen | 3"),
     ("Polish, staff", "Imię i nazwisko | Dział | Pokój", "Anna Kowalska | Księgowość | 12; Jan Wiśniewski | Kadry | 14; Łucja Żak | Biblioteka | 3"),
     ("Polish, teachers", "Nazwa | Przedmiot | Klasa", "Anna Kowalska | Fizyka | 7a; mgr Jan Wiśniewski | Chemia | 8b; Łucja Żak | Biologia | 7b"),
