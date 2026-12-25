@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""``ninshubur order changes ID``: per changed field "was X, now Y" with the link and both dates; "not found any more" and "could not
+read", never mixed up. Two saved copies of one invented page go through the explorer's cycle, the hand-off and main's inbox. Nothing
+reads a page a second time by itself yet (``much.look_again``), so the test puts the URL back in the queue, which stands for that."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ninshubur import erase, orders
+from ninshubur.__main__ import main
+from ninshubur.db import connect
+from ninshubur.explorer.cycle import OrderRead
+from ninshubur.explorer.handoff import Inbox, Writer
+from ninshubur.explorer.reach.orders import Running
+from ninshubur.ingest import Ingestor
+from ninshubur.logs import JsonlLog
+from ninshubur.orderchanges import changes, lines
+from tests.test_explorer_ladder import HTML, Env, InProcess, site
+
+URL = "https://shelf.example/fees"
+ORDER = """\
+id: fees
+state: running
+title: Permit fees
+question: What does the permit cost?
+fields:
+  name: {type: str, required: true}
+  price: {type: str}
+  closes: {type: str}
+where:
+  sites: [shelf.example]
+how:
+  structured:
+    types: [Dataset]
+    map: {name: name, price: size, closes: version}
+  recipes: off
+  person_fields: off
+much:
+  pages_per_day: 10
+  budget_share: 0.1
+"""
+
+
+def copy(*things: dict, side: str = "Read by 100 people") -> dict:
+    """One saved copy of the invented page: its records, and a sidebar, counter and date that are no record's."""
+    ld = json.dumps({"@context": "https://schema.org", "@graph": [{"@type": "Dataset", **t} for t in things]})
+    return {"body": f"<html><head><title>Fees</title><script type='application/ld+json'>{ld}</script></head>"
+                    f"<body><p>{side}</p><aside>Updated {side}</aside></body></html>", "headers": HTML}
+
+
+FIRST = {"name": "Fishing permit", "size": "40 EUR", "version": "1 March"}
+OTHER = {"name": "Boat permit", "size": "90 EUR"}
+
+
+class Rig:
+    def __init__(self, home, policy, pages: dict):
+        (home / "orders").mkdir(parents=True, exist_ok=True)
+        (home / "orders" / "fees.yaml").write_text(ORDER, encoding="utf-8")
+        self.home, self.order = home, orders.load(home, "fees")
+        self.pages = pages
+        self.env = Env(home, policy, {("shelf.example", "*"): site(pages)})
+        self.conn = connect(home)
+        self.policy = policy
+        self.writer = Writer(home, JsonlLog(home / "explorer" / "log.jsonl"), now=self.env.clock.now)
+        self.env.fr.offer(URL, order_id="fees")
+
+    def read(self, *, ingest: bool = True) -> None:
+        """One read of the page, a day after the last."""
+        self.env.clock.t += 86400
+        with self.env.fr.conn:
+            self.env.fr.conn.execute("UPDATE explorer_frontier SET status='queued' WHERE url=?", (URL,))
+        how = OrderRead(self.order.how, frozenset())
+        run = Running(by_id={"fees": self.order})
+        from ninshubur.explorer.cycle import run_cycle
+        import asyncio
+        asyncio.run(run_cycle(self.env.gate, InProcess_(), 10, on_records=run.on_records(self.writer), orders={"fees": how}))
+        if ingest:
+            from ninshubur.config import load_config
+            Inbox(self.conn, self.policy, self.home, ingestor=Ingestor(self.conn, self.policy, load_config(self.home, policy=self.policy),
+                                                                       self.home, now=self.env.clock.now),
+                  now=self.env.clock.now).read(load_config(self.home, policy=self.policy))
+
+    def report(self) -> str:
+        return "\n".join(lines(changes(self.conn, self.order, self.home)))
+
+
+class InProcess_(InProcess):
+    def parse(self, body, url, content_type, how=None):
+        from ninshubur.explorer.extract import extract
+        from ninshubur.explorer.sandbox import check_output
+        return check_output(json.dumps(extract(body, url, content_type, how)).encode(), 2_000_000, mapped=how is not None)
+
+
+@pytest.fixture
+def rig(home, policy):
+    pages = {"/fees": copy(FIRST, OTHER)}
+    r = Rig(home, policy, pages)
+    r.read()
+    yield r
+    r.conn.close()
+
+
+def test_a_changed_value_is_told_as_was_and_now_with_link_and_dates(rig):
+    rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
+    rig.read()
+    out = rig.report()
+    assert "Fishing permit" in out and "price: was 40 EUR, now 45 EUR" in out
+    assert URL in out and "first seen 2026-10-13, changed on 2026-10-14" in out
+    assert "Boat permit" not in out and "closes" not in out and "not found" not in out and "could not read" not in out
+
+
+def test_a_moved_sidebar_counter_or_page_date_is_no_change(rig):
+    rig.pages["/fees"] = copy(FIRST, OTHER, side="Read by 512 people, 3 March")
+    rig.read()
+    assert rig.report() == "order fees: no change"
+
+
+def test_a_value_that_vanished_is_not_found_any_more(rig):
+    rig.pages["/fees"] = copy({k: v for k, v in FIRST.items() if k != "version"}, OTHER)
+    rig.read()
+    out = rig.report()
+    assert "closes: not found any more (was 1 March" in out and "could not read" not in out
+
+
+def test_a_record_that_vanished_from_a_page_that_still_gives_others_is_not_found_any_more(rig):
+    rig.pages["/fees"] = copy(OTHER)
+    rig.read()
+    out = rig.report()
+    assert "Fishing permit" in out and "not found any more" in out and "could not read" not in out
+
+
+@pytest.mark.parametrize("page", [(401, "no"), (403, "no"), (503, "down"),
+                                  {"body": "<html><title>Just a moment...</title><body>Checking your browser</body></html>",
+                                   "headers": HTML},
+                                  copy()])
+def test_a_refused_failed_or_empty_read_is_could_not_read_and_never_a_change(rig, page):
+    if isinstance(page, tuple):
+        page = {"status": page[0], "body": page[1], "headers": HTML}
+    rig.pages["/fees"] = page
+    rig.read()
+    out = rig.report()
+    assert f"could not read {URL}" in out
+    assert "not found any more" not in out and "was " not in out and "no change" not in out
+
+
+def test_a_read_that_main_has_not_taken_in_yet_says_nothing(rig):
+    rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
+    rig.read(ingest=False)
+    assert rig.report() == "order fees: no change"
+
+
+def test_forgetting_a_record_removes_its_old_values_too(rig):
+    """SAFETY: what ``forget`` deletes goes with its history."""
+    rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
+    rig.read()
+    [item] = [r["id"] for r in rig.conn.execute("SELECT id FROM items WHERE title='Fishing permit'")]
+    assert rig.conn.execute("SELECT COUNT(*) FROM item_changes WHERE item_id=?", (item,)).fetchone()[0]
+    target = erase.Target(etype="company", query="x", item_ids=[item], sources=["explorer"], keys=["x"])
+    erase.forget(rig.conn, target, rig.env.clock.now(), home=rig.home)
+    assert rig.conn.execute("SELECT COUNT(*) FROM item_changes WHERE item_id=?", (item,)).fetchone()[0] == 0
+    assert "40 EUR" not in "\n".join(str(tuple(r)) for r in rig.conn.execute("SELECT * FROM items")) and "40 EUR" not in rig.report()
+
+
+def test_the_command_prints_the_report_and_json(rig, capsys):
+    rig.pages["/fees"] = copy({**FIRST, "size": "45 EUR"}, OTHER)
+    rig.read()
+    assert main(["order", "changes", "fees"]) == 0
+    assert "price: was 40 EUR, now 45 EUR" in capsys.readouterr().out
+    assert main(["order", "changes", "fees", "--json"]) == 0
+    got = json.loads(capsys.readouterr().out)
+    [c] = got["changes"]
+    assert (c["field"], c["was"], c["now"], c["link"]) == ("price", "40 EUR", "45 EUR", URL)

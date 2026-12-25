@@ -717,8 +717,13 @@ def cmd_results(args, app) -> int:
     return results.cmd_order_results(args, app)
 
 
+def cmd_changes(args, app) -> int:
+    from . import orderchanges
+    return orderchanges.cmd_order_changes(args, app)
+
+
 def add_verbs(osub) -> None:
-    """``order try`` and ``order results`` beside the other order verbs (``ordercli.add_commands`` returns ``osub``).
+    """``order try``, ``order results`` and ``order changes`` beside the other order verbs (``ordercli.add_commands`` returns ``osub``).
     Neither opens ninshubur.db for writing."""
     t = osub.add_parser("try", help="show what an order reads from one page (one page per host per 10 minutes; nothing stored)",
                         description="Fetches one page in memory through the explorer's fetcher (robots.txt, pinned public "
@@ -736,3 +741,8 @@ def add_verbs(osub) -> None:
     fmt.add_argument("--csv", action="store_true", help="CSV, through the export formula guard")
     fmt.add_argument("--json", action="store_true", help="the rows as one JSON document")
     r.set_defaults(fn=cmd_results, main_db=False)
+    c = osub.add_parser("changes", help="what changed in an order's records: was X, now Y, with the link and both dates")
+    c.add_argument("id", help="an order id")
+    c.add_argument("--since", type=float, metavar="DAYS", help="only changes seen in the last DAYS days")
+    c.add_argument("--json", action="store_true", help="the report as one JSON document")
+    c.set_defaults(fn=cmd_changes, main_db=False)
