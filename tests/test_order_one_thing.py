@@ -81,9 +81,11 @@ LONG = f"<p>{'The bell was cast in the old yard and hung in the tower. ' * 5}</p
 
 @pytest.mark.parametrize("body", [
     *(f"{THING}<p>{label}: x</p>" for label in ("Born", "Geboren", "Role", "Team", "Staff", "Occupation", "Age", "Seller", "Owner", "Verkäufer", "Phone",
-                                                "E-mail", "Member since", "Рођена", "Recruiter", "Led by", "Author", "Nationality", "Died", "Funeral", "Spouse", "Username", "Joined")),
+                                                "E-mail", "Member since", "Рођена", "Recruiter",
+                                                "Led by", "Author", "Nationality", "Died", "Funeral", "Spouse", "Username", "Joined")),
     f"{THING}<p>Ask for Tom</p>", f"{THING}<a rel=author href=/t>Tom Reed</a>",
-    f"{THING}<table><tr><td>Born</td><td>1950</td></tr></table>", f"{THING}<p><b>Born</b> 1950</p>", f"{THING}<div><span>Occupation</span><span>ringer</span></div>",
+    f"{THING}<table><tr><td>Born</td><td>1950</td></tr></table>", f"{THING}<p><b>Born</b> 1950</p>",
+    f"{THING}<div><span>Occupation</span><span>ringer</span></div>",
     f"{THING}<table><tr><th>Name</th><th>Phone</th></tr><tr><td>Anna Kowalski</td><td>0777 123456</td></tr></table>",
     f"{THING}<p>Name: Anna Kowalski</p>",
     f"<h1>Tenor bell</h1><p>By Jane Roe</p>{FACTS}", f"{THING}<p>Posted by Jane Roe</p>", f"<h1>Tenor bell</h1><p class='byline'>Jane Roe</p>{FACTS}",

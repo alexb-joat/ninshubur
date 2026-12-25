@@ -507,7 +507,8 @@ def _leaves(n: Node) -> bool:
 
 def _about_the_thing(nodes: list[Node], budget: list[int], level: str = "h1") -> list[Node]:
     """The nodes that surely speak of the thing a page is about: those after its ``h1`` (or its one heading of another level), up to the first
-    heading that is not one for facts, the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
+    heading that is not one for facts,
+    the first line that names another part of the page or the first link to another page, and none in a block with such a link."""
     start = next((i for i, n in enumerate(nodes) if n.tag == level), None)
     if start is None:
         return []
