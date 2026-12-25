@@ -11,15 +11,17 @@ from pathlib import Path
 from .config import ConfigError
 from .home import not_utf8
 
+FOLDER_VARS = frozenset({"NINSHUBUR_HOME", "NINSHUBUR_CONFIG", "NINSHUBUR_PROFILES"})  # which files are used; none of them is a secret
+
 
 def env(name: str, default: str | None = None) -> str | None:
     v = os.environ.get(name)
     return v if v not in (None, "") else default
 
 
-def load_dotenv(path: Path = Path(".env")) -> int:
-    """Load KEY=VALUE lines; never override variables already set. Returns count loaded. Raises ConfigError, which never
-    quotes a line, for a file that is there and cannot be read."""
+def load_dotenv(path: Path = Path(".env"), only: frozenset[str] | None = None) -> int:
+    """Load KEY=VALUE lines; never override variables already set. Returns count loaded. ``only``: leave every other name
+    in the file. Raises ConfigError, which never quotes a line, for a file that is there and cannot be read."""
     if not path.is_file():
         return 0
     if os.name == "posix":
@@ -41,7 +43,7 @@ def load_dotenv(path: Path = Path(".env")) -> int:
         key, _, value = line.partition("=")
         key = key.strip()
         value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
+        if key and key not in os.environ and (only is None or key in only):
             os.environ[key] = value
             n += 1
     return n

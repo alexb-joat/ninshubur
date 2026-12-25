@@ -26,6 +26,11 @@ ninshubur check
 `check` must end with `ok`. If it says "refusing to run", a config file is malformed; the
 message names the line.
 
+Settings can also stand as `NAME=value` lines in a file named `.env`. The one that counts is in the folder you type the
+command in (for an installed service, the folder you cloned), every command but `demo` and `bench` reads it, and a variable
+your shell already sets wins. A `NINSHUBUR_HOME` in it names the data folder for `run` and `stop` alike, but not for a
+service: export it before you run an installer, which otherwise sets `~/.ninshubur` for the service.
+
 Python 3.11 or newer is required. On Windows the time zone package is installed automatically.
 
 ## 2. First run

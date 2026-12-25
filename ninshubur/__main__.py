@@ -31,7 +31,7 @@ from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import TOP_KEYS, ConfigError, SourceConfig, amount, load_config
 from .db import connect, connect_readonly, db_path, j, one, rows, uj
-from .envvars import load_dotenv
+from .envvars import FOLDER_VARS, load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
 from .export import STATUS_ORDER, calendar_day, parse_since, prospects_for_event, stored_day, weekly_digests
 from .export import export as export_files
@@ -65,10 +65,10 @@ REPO_FILES = "https://github.com/alexb-joat/ninshubur/blob/main"  # the example 
 
 
 class App:
-    """Everything a command needs, built once. Fails closed on policy, config or schema errors."""
+    """Everything a command needs, built once. Fails closed on policy, config or schema errors. ``_main`` has read the
+    ``.env`` before; the demo, which must not, builds this by itself."""
 
     def __init__(self, *, transport=None, verbose: bool = False, quiet_overlay: bool = False, starts_daemon: bool = False):
-        load_dotenv()
         if starts_daemon:  # first, so that a start one of the next lines refuses is not taken for a stop on purpose
             control.daemon_starts(data_home())
         self.home = ensure_home(data_home())
@@ -1717,7 +1717,7 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "score that is worse, else print 'no score worse'")
     be.add_argument("--write-baseline", action="store_true", help="record this run as the baseline (by hand only)")
     be.add_argument("--samples", metavar="DIR", help="a copy of the sample folder to run instead of the checkout's own")
-    be.set_defaults(fn=cmd_bench, bare=True)
+    be.set_defaults(fn=cmd_bench, bare=True, own_home=True)
     ub = sub.add_parser("uptime-backfill", help="one-off: rebuild the explorer's hourly uptime before the first heartbeat "
                                                 "from the pages it read (preview; --write keeps it)",
                         description="Reads explorer_frontier.fetched_at (read only) and makes one reconstructed beat per whole "
@@ -1740,7 +1740,7 @@ def build_parser() -> argparse.ArgumentParser:
     dm.add_argument("--dir", type=Path, help="keep the demo in DIR instead of a temp folder; a DIR that holds one is reused")
     dm.add_argument("--no-open", action="store_true", help="print the address; don't open a browser")
     dm.add_argument("--check", action="store_true", help="build the demo, report, remove it and exit (no page)")
-    dm.set_defaults(fn=cmd_demo, bare=True)
+    dm.set_defaults(fn=cmd_demo, bare=True, own_home=True)
     r = sub.add_parser("run", help="fetch due sources once (or --daemon) and rebuild suggestions")
     r.add_argument("--once", action="store_true", help="(default)")
     r.add_argument("--daemon", action="store_true")
@@ -1975,13 +1975,31 @@ def _is_damage(e: sqlite3.Error) -> bool:
     return (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, dotenv: bool = True) -> int:
+    """``dotenv=False``: leave the current folder's ``.env`` alone (the demo runs its commands in a folder of its own)."""
     with guarded_output():
-        return _main(argv)
+        return _main(argv, dotenv)
 
 
-def _main(argv: list[str] | None) -> int:
+def _read_dotenv(bare: bool) -> str | None:
+    """The current folder's ``.env``, read before any command asks for the data folder: `stop` must stop the folder `run`
+    uses. A ``bare`` command takes only the names that choose files, never a key. Returns why the command can't go on."""
+    try:
+        load_dotenv(only=FOLDER_VARS if bare else None)
+    except ConfigError as e:
+        if not bare:
+            return str(e)
+        if "NINSHUBUR_HOME" not in os.environ:
+            return f"{e}. It may name the data folder; set NINSHUBUR_HOME yourself to go on without the file"
+        print(f"warning: {e}", file=sys.stderr)  # the folder is known, and `stop` must work beside a broken file
+    return None
+
+
+def _main(argv: list[str] | None, dotenv: bool) -> int:
     args = build_parser().parse_args(argv)
+    if dotenv and not getattr(args, "own_home", False) and (why := _read_dotenv(getattr(args, "bare", False))) is not None:
+        print(f"refusing to run: {why}", file=sys.stderr)
+        return 3
     if getattr(args, "bare", False):  # `stop` and `resume` must work even when the config, policy or database is broken
         return int(args.fn(args, None) or 0)
     try:

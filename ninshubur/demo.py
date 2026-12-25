@@ -260,7 +260,7 @@ def _cli(home: Path, *argv: str) -> int:
     from ninshubur.__main__ import main
 
     _point_at(home)
-    return main(list(argv))
+    return main(list(argv), dotenv=False)
 
 
 def admit(home: Path, now: float) -> None:
