@@ -129,3 +129,13 @@ def test_blocks_of_people_in_loose_lines_give_no_records():
     assert got == []
     got = read("".join(f"<div><h2>{n}</h2>Place: Oakham<br>Built: 1999<br>Occupation: joiner</div>" for n in ("Ana Novak", "Tom Reed")))
     assert got == []
+
+
+@pytest.mark.parametrize("head", ["<b>Punt:</b><br>", "<strong>Punt :</strong><br>", "Related products:<br>Punt<br>", "<b>Similar items:</b><br>",
+                                  "You may also like:<br>"])
+def test_a_colon_after_a_bold_line_or_the_name_of_a_part_still_ends_the_loose_lines(head):
+    assert page(f"{head}Price: 900 €<br>Hull: oak<br>") == [OWN]
+
+
+def test_a_bold_label_with_its_value_on_the_same_line_is_still_read():
+    assert page("<b>Hull:</b> larch<br><b>Built: 1999</b><br>") == [{**OWN, "hull": "larch", "built": "1999"}]

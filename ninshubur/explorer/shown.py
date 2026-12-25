@@ -616,7 +616,8 @@ def _loose_of_the_thing(nodes: list[Node], thing: set[str], budget: list[int]) -
         elif not over:
             text = " ".join(_lines(n, budget))
             bold = len(n.children) == 1 and n.children[0].tag in ("b", "strong") and not n.texts
-            if ":" not in text and (bold and not _of_facts(text, thing) or _section(text)) or _LEADS.match(text):
+            head = text[:-1].rstrip() if text.endswith(":") else text   # "Related products:" heads a part too; "Metal: bronze" doesn't
+            if ":" not in head and (bold and not _of_facts(head, thing) or _section(head)) or _LEADS.match(text):
                 over = True
             elif _of_someone(text):
                 over = True
