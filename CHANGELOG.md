@@ -259,6 +259,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Changing your mind about a suggestion moves it from one calibration count to the other; dismiss, accept, dismiss, accept counted it several times in both. Counts already stored stay as they are, and no value uses them yet.
 - `ninshubur order results ID --csv` writes the file as UTF-8 also when the output is redirected under another character set, as on Windows. It stopped with a `UnicodeEncodeError` and left an empty file.
 - Renaming a field on the Orders tab no longer deletes another field's "Read from" or label while the typed name passes through that field's name, and two fields of one name cannot be saved.
+- `ninshubur order edit` refuses a value whose text after a `#` would be dropped as a comment, and says to quote it; it stored `Grants` for `title=Grants # 2027 round`.
 
 ## 0.3.2 - 2026-12-19
 

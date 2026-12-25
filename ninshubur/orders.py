@@ -720,6 +720,12 @@ def _value(text: str) -> Any:
         raise OrderError(f"{text!r} is not a value that can be read") from None
 
 
+def _has_comment(text: str) -> bool:
+    """Whether YAML would drop part of ``text`` as a comment: a ``#`` at its start or after a space, outside every value."""
+    kept = [(t.start_mark.index, t.end_mark.index) for t in yaml.scan(text, Loader=yaml.SafeLoader) if isinstance(t, yaml.ScalarToken)]
+    return any(not any(a <= m.end() - 1 < b for a, b in kept) for m in re.finditer(r"(?<!\S)#", text))
+
+
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
@@ -736,6 +742,9 @@ def edited(order: Order, assignments: list[str]) -> Order:
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
         val = _value(raw)
+        if _has_comment(raw):
+            raise OrderError(f"{key}: the text from '#' would be dropped, as a comment; put the value in quotes, for example "
+                             f"'{key}=\"text # more\"' (in a list, each such item: [a, \"#b\"])")
         if (key in LIST_KEYS or key.startswith("leave_out.") or key.rpartition(".")[2] in yesno.KEYS) and isinstance(val, str):
             val = [x.strip() for x in val.split(",") if x.strip()]
         parts = key.split(".")

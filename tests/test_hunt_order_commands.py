@@ -37,6 +37,18 @@ def test_the_cli_csv_is_utf_8_whatever_the_console_uses(home, monkeypatch, encod
     assert out.startswith("\ufeff") and NAME + "?[2J" in out  # still through the terminal guard
 
 
+@pytest.mark.parametrize("assignment", ["title=Grants # 2027 round", "where.search=open day, #stem fair", "title=#1 grants"])
+def test_an_edit_that_would_drop_text_after_a_hash_is_refused(assignment):
+    with pytest.raises(orders.OrderError, match="put the value in quotes"):
+        orders.edited(orders.parse(ORDER), [assignment])
+
+
+@pytest.mark.parametrize(("assignment", "title"), [('title="Grants # 2027 round"', "Grants # 2027 round"),
+                                                   ("title='A #1 \"best\" list'", 'A #1 "best" list'), ("title=C# jobs", "C# jobs")])
+def test_a_hash_that_is_kept_is_still_taken(assignment, title):
+    assert orders.edited(orders.parse(ORDER), [assignment]).title == title
+
+
 # -- the Orders tab, its own functions run in node -----------------------------------------------------------------------------------
 FORM = {"id": "open-days", "title": "t", "question": "q",
         "fields": {"name": {"type": "str", "required": True}, "date": {"type": "str"}, "place": {"type": "str"}},
