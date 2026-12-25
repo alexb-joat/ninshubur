@@ -845,6 +845,14 @@ ours starts the count again; an offline, byte-budget or empty-queue cycle keeps 
 exits 1 (2 stays for the explorer's own stops: STOP file, no sandbox; a spent byte budget is waiting and exits 0). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
 
+**A page that answered 200 and held nothing usable is named**: `page_bot_check`, `page_login_wall`,
+`page_consent_wall`, `page_not_found`, `page_closed`, `page_maintenance` or `page_empty` (no text without its scripts).
+The code is the page's line in `explore run` (with a sentence saying what it means), its row in the frontier and a
+`page_unusable` line in the log. Such a page hands off nothing, does not count as a clean read of its site and stops
+nothing by itself; no link is followed off a bot check, a sign-in or a consent wall, and none is ever worked around. The
+check uses no model: fixed English phrases (`explorer/phrases.py`) on the title, the first heading and short pages. A
+page with a live record is not judged. It misses other languages, lists with no results and pages that loaded half.
+
 **Only what is still live is handed off.** A job whose `validThrough` has passed, an event that has ended and an event
 the page calls cancelled are counted (`records_lapsed` in `explorer/logs/explorer.jsonl`) and not handed off. In doubt
 the record goes: a day counts as over 36 hours after it began in UTC, so it has ended everywhere; an event that names no

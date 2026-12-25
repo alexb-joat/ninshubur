@@ -1934,7 +1934,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
     it is exactly what it has always been, so a caller that never asks gets the shape it already checks. A ``how`` block with a
     ``recipe`` in it adds the ``recipe`` key (``_by_recipe``); one without stays as it was."""
     out = {"v": VERSION, "title": "", "description": "", "lang": "", "links": [], "hidden_links": 0, "records": [],
-           "attr_texts": [], "text": "", "limited": False, "nodes": 0}
+           "attr_texts": [], "text": "", "limited": False, "nodes": 0, "heading": "", "scripted": False}
     if how is not None:
         out["mapped"], out["mapped_notes"] = [], []
     if "json" in content_type.lower():
@@ -1952,7 +1952,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         title=_clip(titles[0].own_text(), 300) if titles else "",
         description=_clip(_meta(doc, "description", "og:description"), 500),
         lang=_clip(html[0].attrs.get("lang", ""), 20) if html else "",
-        records=records(blobs, url, left := []),
+        records=records(blobs, url, left := []), heading=next((_clip(n.text(300), 300) for n in (*doc.find_all("h1"), *doc.find_all("h2"))), ""),
+        scripted=doc.scripts > 0,
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
     events = [r for r in out["records"] if r["type"] == "event"]

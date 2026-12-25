@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
+"""A page that answers 200 and holds nothing usable is named (in the run's line and log) and is no clean read of its site.
+An ordinary page that only resembles one is left alone: hiding a good page is worse than missing a bad one."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from ninshubur.explorer import looks
+from ninshubur.explorer.cli import run_line
+from ninshubur.explorer.extract import extract
+from ninshubur.explorer.sandbox import check_output, read_page
+from tests.test_explorer_ladder import HTML, Env, site
+
+NAV = "".join(f"<a href='/{p}'>{p}</a> " for p in ("a", "b", "c", "d", "e", "f"))
+PROSE = "The reef society counts fish every spring and publishes what it finds. " * 40
+
+
+def html(title: str, body: str, ld: dict | None = None) -> str:
+    head = f"<script type='application/ld+json'>{json.dumps(ld)}</script>" if ld else ""
+    return f"<html><head><title>{title}</title>{head}</head><body>{body}</body></html>"
+
+
+def judged(page: str, records_live: int | None = None) -> str:
+    p = read_page(check_output(json.dumps(extract(page.encode(), "https://reef.example/x", "text/html")).encode(), 2_000_000))
+    return looks.judge(p, 1_800_000_000)
+
+
+FAILED = {
+    "bot check": ("page_bot_check", html("Just a moment...", "<p>Checking your browser before accessing reef.example.</p>")),
+    "human": ("page_bot_check", html("Reef", "<h1>Verify you are human</h1><p>Complete the check to go on.</p>")),
+    "login title": ("page_login_wall", html("Sign in to Reef · Reef", "<form><input type='password'></form>")),
+    "login text": ("page_login_wall", html("Reef", "<h1>Members</h1><p>You must be logged in to view this page.</p>")),
+    "consent": ("page_consent_wall", html("Before you continue", "<p>We use cookies.</p><button>Accept all</button>")),
+    "soft 404": ("page_not_found", html("Page not found | Reef", NAV + "<h1>Page not found</h1><p>Try the menu.</p>")),
+    "404 heading": ("page_not_found", html("Reef", NAV + "<h1>404 Not Found</h1>")),
+    "soft 404 text": ("page_not_found", html("Reef", NAV + "<h2>Oh</h2><p>The page you are looking for does not exist.</p>")),
+    "closed": ("page_closed", html("Diver - Reef", NAV + "<h1>Diver</h1><p>This position has been filled.</p>")),
+    "closed by date": ("page_closed", html("Diver", "<h1>Diver</h1><p>" + PROSE + "</p>",
+                                           {"@type": "JobPosting", "title": "Diver", "datePosted": "2026-01-01",
+                                            "validThrough": "2026-02-01"})),
+    "maintenance": ("page_maintenance", html("Reef", "<h1>Down for maintenance</h1><p>Back soon.</p>")),
+    "cannot find that": ("page_not_found", html("Oops | Reef", NAV + "<h1>We can't find that</h1>")),
+    "unavailable": ("page_maintenance", html("Reef", NAV + "<h2>Temporarily unavailable</h2>")),
+    "pay or agree": ("page_consent_wall", html("Reef News", "<p>Agree and continue reading with advertising, or subscribe.</p>")),
+    "no such item": ("page_not_found", "<html><body>No such item.</body></html>"),
+    "logged in": ("page_login_wall", "<html><body>You have to be logged in to submit.</body></html>"),
+    "shell": ("page_empty", html("Reef", "<div id='root'></div><script src='/m.js'></script>")),
+}
+FINE = {
+    "contact": html("Contact", "<h1>Contact</h1><p>Write to us at the harbour.</p><a href='/'>Home</a>"),
+    "bare and tiny": html("Reserved", "<h1>Reserved name</h1><p>This name is set aside for examples in documents and is not a "
+                          "service. Do not rely on it for testing.</p><a href='https://reef.example/'>More</a>"),
+    "article about 404": html("Page not found: why our old links broke", NAV + "<h1>Page not found: why our old links broke</h1><p>"
+                              "We moved the archive.</p>"),
+    "long article with the words": html("Reef news", NAV + "<p>You must be logged in to comment.</p><p>" + PROSE + "</p>"),
+    "login help": html("Sign in problems and how we fixed them", NAV + "<p>Some members could not get in.</p>"),
+    "maintenance notice": html("Reef", NAV + "<p>The site will be down for maintenance on Sunday.</p><p>" + PROSE + "</p>"),
+    "captcha on a form": html("Ask us", NAV + "<h1>Ask</h1><form><textarea></textarea><p>Complete the captcha to send.</p></form>"),
+    "an event beside the words": html("Sign in", "<h1>Sign in</h1>", {"@type": "Event", "name": "Count", "startDate": "2028-05-01"}),
+    "call for talks": html("Talks", NAV + "<p>Talks are open until May. You must be logged in to submit one.</p>"),
+    "links only": html("Archive", "<h1>Archive</h1>" + NAV),
+}
+
+
+@pytest.mark.parametrize("name", FAILED)
+def test_a_failed_page_is_named(name):
+    code, page = FAILED[name]
+    assert judged(page) == code
+
+
+@pytest.mark.parametrize("name", FINE)
+def test_an_ordinary_page_is_left_alone(name):
+    assert judged(FINE[name]) == ""
+
+
+def cycle_of(home, policy, page: str):
+    e = Env(home, policy, {("reef.example", "*"): site({"/": {"body": page, "headers": HTML}})})
+    assert e.fr.offer("https://reef.example/").queued
+    got = []
+    return e, e.cycle(on_records=got.extend).lines[0], got
+
+
+@pytest.mark.parametrize("name", FAILED)
+def test_a_failed_page_is_no_clean_read_and_the_run_says_why(home, policy, name):
+    code, page = FAILED[name]
+    e, line, got = cycle_of(home, policy, page)
+    assert (line.code, line.records, got, line.stopped) == (code, 0, [], None)
+    assert e.stage("reef.example") == "probed"
+    assert looks.SAID[code] in run_line(line)
+    assert e.fr.conn.execute("SELECT outcome FROM explorer_frontier").fetchone()[0] == code
+    log = (home / "explorer" / "logs" / "explorer.jsonl").read_text()
+    assert "\"page_unusable\"" in log and code in log
+
+
+@pytest.mark.parametrize("name, follows", [("bot check", False), ("login title", False), ("consent", False), ("soft 404", True)])
+def test_no_link_is_followed_off_a_wall(home, policy, name, follows):
+    _, line, _ = cycle_of(home, policy, FAILED[name][1].replace("</body>", NAV + "</body>"))
+    assert (line.links_offered > 0) is follows
+
+
+def test_an_ordinary_page_is_a_clean_read_as_before(home, policy):
+    e, line, _ = cycle_of(home, policy, FINE["contact"])
+    assert (line.code, e.stage("reef.example")) == ("ok", "trial")

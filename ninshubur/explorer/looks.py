@@ -5,7 +5,10 @@
 On doubt the record is kept: a live job or event that goes missing costs more than a dead one that slips through."""
 from __future__ import annotations
 
+import re
+
 from ..schemas import parse_when
+from .phrases import BODIES, HEADS
 
 DAY = 86400
 # A date is over once it has ended everywhere: a day alone parses as midnight UTC, and that day still runs at UTC-12 until
@@ -13,6 +16,52 @@ DAY = 86400
 ENDED_EVERYWHERE = 36 * 3600
 NO_END = 30 * DAY          # an event that names no end may be a season or an exhibition: its start has to be this old
 EARLIEST = 31_536_000      # 1971-01-01: an older date is a placeholder (1970-01-01, 1900-01-01), not one anyone meant
+
+
+SHORT = 1500   # a failure sentence counts only on a page with less visible text than this
+EMPTY = 200    # less than this, no record, few links and a script that was not run: nothing was there to read
+FEW_LINKS = 5
+_PARTS = re.compile(r"\s+[|\-–—·]\s+")
+SAID = {  # what the person is told, by code
+    "page_bot_check": "the page asks to prove a human is there; it is left alone",
+    "page_login_wall": "the page asks for a sign-in; it is left alone",
+    "page_consent_wall": "the page asks for consent before it shows anything; it is left alone",
+    "page_not_found": "the page says it was not found, though it answered 200",
+    "page_closed": "the page says the job is closed",
+    "page_maintenance": "the site says it is down for maintenance",
+    "page_empty": "the page holds no text without its scripts",
+}
+WALLS = frozenset({"page_bot_check", "page_login_wall", "page_consent_wall"})  # no link is followed off one
+
+
+def judge(page, at: float) -> str:
+    """The code of a parsed page that holds nothing usable, or "". A page with a live record is not judged: it gave what it
+    was read for. A page cut off by the parser is not judged either."""
+    if page.limited:
+        return ""
+    if page.records:
+        only = page.records[0] if len(page.records) == 1 else None
+        if only is None or only.get("type") != "hiring":
+            return ""
+        if lapsed(only, at) == "closed":
+            return "page_closed"
+    text = page.text.strip()
+    if len(text) < SHORT:
+        heads = [part.strip() for h in (page.title, page.heading) for part in _PARTS.split(h) if part.strip()]
+        for code, pattern in BODIES:
+            if code == "page_closed" and pattern.search(text):
+                return code
+        if page.records:
+            return ""
+        for code, pattern in HEADS:
+            if any(pattern.fullmatch(h) for h in heads):
+                return code
+        for code, pattern in BODIES:
+            if pattern.search(text):
+                return code
+    if not page.records and page.scripted and len(text) < EMPTY and len(page.links) < FEW_LINKS:
+        return "page_empty"
+    return ""
 
 
 def lapsed(r: dict, at: float) -> str:

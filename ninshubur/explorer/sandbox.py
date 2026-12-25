@@ -52,7 +52,7 @@ BOOT = (f"import sys; sys.path.insert(0, {INSIDE!r}); "
 # Set by bwrap (PWD) and by Python's locale coercion (LC_CTYPE, PEP 538); everything else is cleared.
 HARMLESS_ENV = frozenset({"PWD", "LC_CTYPE"})
 RECORD_KEYS = frozenset({"type", "name", "url", "start", "end", "place", "org"})  # and, when the page states one, "published"
-TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000}
+TEXT_CAPS = {"title": 300, "description": 500, "lang": 20, "text": 20_000, "heading": 300}
 # What an order's mapped records may be (the answer's ``mapped`` key, asked for only with a ``how`` block). The numbers
 # are the sandbox's own (``extract.MAPPED_CAPS``); this side checks them again and a test keeps the two equal.
 RECIPE_KEYS = frozenset({"id", "v", "used", "roots", "records"})
@@ -337,7 +337,7 @@ def check_output(raw: bytes, max_output: int, *, mapped: bool = False, recipe: b
         o = json.loads(raw)
     except (ValueError, RecursionError) as e:
         raise SandboxError("parser_output_invalid", f"not JSON: {type(e).__name__}") from None
-    want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes"}
+    want = {"v", "title", "description", "lang", "links", "hidden_links", "records", "attr_texts", "text", "limited", "nodes", "heading", "scripted"}
     if mapped:
         want |= {"mapped", "mapped_notes"}
     if mapped and recipe:
@@ -403,6 +403,9 @@ class Page:
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
     recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
     left_out: int = 0  # records the page lists past the most one page may give (not read)
+    text: str = ""          # the visible text, the first heading and whether the page has scripts: read by ``looks.judge`` in
+    heading: str = ""       # this run only, never stored or sent on
+    scripted: bool = False
 
 
 def record_url(url: str) -> str:
@@ -490,7 +493,8 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
                 limited=o["limited"],
-                useful=useful, texts_scanned=len(texts), mapped=mapped,
+                useful=useful, texts_scanned=len(texts), mapped=mapped, text=o["text"], heading=o["heading"],
+                scripted=o["scripted"] is True,
                 left_out=o.get("left_out", 0),
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
                 recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)
