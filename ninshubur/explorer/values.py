@@ -136,7 +136,8 @@ _WRITTEN = _names("""
     h: h hr hrs hour hours std stunde stunden heure heures hora horas ora ore uur timmar timer tim godzin godziny godz sati ч час часа часов
     day: day days tag tage tagen jour jours día días dia dias giorno giorni dag dagen dagar dage dni dana дней дня
     week: week weeks wk wks woche wochen semaine semaines semana semanas settimana settimane weken veckor uger uker tygodni tyg nedelja недель недели нед
-    month: month months mth mths mo mos monat monate monaten mois mes meses mese mesi maand maanden mnd månader mån måneder mdr miesiąc miesiące miesięcy mies meseci месяц месяца месяцев мес
+    month: month months mth mths mo mos monat monate monaten mois mes meses mese mesi maand maanden mnd månader mån måneder mdr miesiąc miesiące
+    month: miesięcy mies meseci месяц месяца месяцев мес
     year: year years yr yrs jahr jahre jahren an ans année années año años jaar jaren år lat lata godina лет год года
     kmh: km/h kmh kph км/ч
     mph: mph
@@ -175,7 +176,8 @@ _ASKED = {**{n: u for n, u in _WRITTEN.items() if n.isascii() and n.isalnum() an
     "in", "min", "an", "go", "gr", "ton", "tons", "gal", "kn", "kt", "pk", "cv", "ora", "ore", "lat", "tum", "mes", "std", "sec", "kilo", "metro", "meter",
     "foot", "pied", "second",
     "minute", "hour", "stunde", "heure", "hora", "day", "tag", "jour", "dia", "dag", "week", "woche", "semaine", "semana", "month", "monat",
-    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "tim", "mth", "mo", "mos", "mies", "uur", "dni", "pound", "mile", "inch", "acre", "yard", "volt", "watt"}},
+    "mois", "maand", "year", "jahr", "jaar", "minuta", "minut", "timer", "tim", "mth", "mo", "mos", "mies", "uur", "dni", "pound", "mile", "inch",
+    "acre", "yard", "volt", "watt"}},
     "inch": "in", "mois": "month"}
 _LAST_ONLY = {"m": "m", "g": "g", "l": "l", "h": "h", "t": "t", "min": "min", "sec": "sec", "w": "w", "v": "v"}   # width_m, but not m_type or min_age
 _MEASURED = {word: frozenset(kinds.split()) for kinds, line in {
@@ -203,7 +205,8 @@ def _unit_of_label(label: str) -> str | None:
 
 def asked(field: str, labels: tuple[str, ...] = ()) -> str | None:
     """The unit a field is to be in: the one its name says (``width_cm``), else the one the order's own labels for it say in brackets
-    (``Width (cm)``) or as all they ask (``Weeks``, ``Length in weeks``). None when neither does; "" when the name asks for a unit made of two (``price_per_kg``) or names two."""
+    (``Width (cm)``) or as all they ask (``Weeks``, ``Length in weeks``). None when neither does; "" when the name asks for a unit made of two
+    (``price_per_kg``) or names two."""
     name = field.casefold().replace("sq_ft", "ft2").replace("sq_m", "m2").replace("km_h", "kmh")
     parts = name.split("_")
     if {"per", "pro", "par", "por"} & set(parts):

@@ -16,6 +16,7 @@ one exception here, see ``POUNDS``; the page reader may settle ``1.250 €`` bef
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any
 
 # ISO 4217's codes in use (the list of Debian's iso-codes, Dec 2026), without those that are no money a price is in: metals, bond units,
@@ -59,6 +60,18 @@ _PARTS = re.compile(r"[.,'’ ]")
 _OFFER_WORDS = r"(?:ono\.?|o\.n\.o\.?|obo\.?|o\.b\.o\.?|ovno\.?|o\.v\.n\.o\.?|or (?:nearest|near|very near|best) offer)"
 _OFFER = re.compile(rf",? ?(?<![^\W\d_])(?:{_OFFER_WORDS}|\({_OFFER_WORDS}\))(?![^\W\d_])", re.IGNORECASE)
 
+# A currency in the head of a column or in a label: "Price (£)", "Fee in EUR", "Price £". A code counts only from this list, as others are words
+# in a head written in capitals ("PRICE (ALL)", "TOP", "TRY"); "pounds" is left out, as it is also a weight.
+_HEAD_CODES = "EUR GBP USD CHF PLN SEK NOK DKK CZK HUF RSD RUB UAH ISK CAD AUD NZD SGD HKD JPY CNY INR ZAR BRL MXN".split()
+_HEAD_WORDS = {"euro": "EUR", "euros": "EUR", "Euro": "EUR", "Euros": "EUR"}
+_HEAD_MARK = "|".join(re.escape(m) for m in sorted([*_HEAD_CODES, *_HEAD_WORDS, *SIGNS, *SHARED, *_ALSO], key=len, reverse=True))
+_HEAD = re.compile(rf"(?P<rest>.*?[^\W\d_][.)]?)(?:\s*[(\[]\s*(?:(?:in|en|i|w|u|в)\s+)?(?P<a>{_HEAD_MARK})\s*[)\]]"
+                   rf"|,?\s+(?:in|en|i|w|u|в)\s+(?P<b>{_HEAD_MARK})|,?\s+(?P<c>{_HEAD_MARK}))\s*:?")
+_MANY = re.compile(r"(?<![^\W\d_])(?:thousands?|millions?|tausend|tsd|mio|mln|milliers|miles|millones|"
+                   r"migliaia|milioni|duizend|tusen|tusind|tys|tysięcy|hiljada|тыс|млн)"
+                   r"(?![^\W\d_])|[0-9]", re.I)
+_PLAIN_CELL = re.compile(r"[0-9]+(?:[.,'’ ][0-9]+)*(?:[.,][-–—]{1,2})?")
+
 
 def problem(value: Any) -> str:
     """Why ``value`` is not a money value in its one spelling ("" when it is). Nothing is read, cut or changed."""
@@ -82,6 +95,24 @@ def same(a: Any, b: Any) -> dict | None:
     if a["currency"] == b["currency"] or a["currency"] in SHARED.get(b["currency"], ()):
         return a
     return b if b["currency"] in SHARED.get(a["currency"], ()) else None
+
+
+def head(label: str) -> tuple[str, str]:
+    """A label without the one currency it ends with, and that currency as it is written; the label and "" when it has none, names two, or
+    says that the amounts are in thousands."""
+    m = _HEAD.fullmatch(" ".join(label.split())) if len(label) <= LONGEST else None
+    if not m or _MANY.search(m["rest"]) or any(unicodedata.category(c) == "Sc" for c in m["rest"]) or set(_HEAD_CODES) & set(re.findall(r"\w+", m["rest"])):
+        return label, ""
+    mark = m["a"] or m["b"] or m["c"]
+    return m["rest"], _HEAD_WORDS.get(mark, mark)
+
+
+def under(label: str, cell: str) -> str:
+    """A cell that is a plain number, with the currency of the label or the column head it stands under. Any other cell as it came: it may
+    have a currency of its own, or a word that changes the amount."""
+    number = " ".join(cell.split())
+    mark = head(label)[1] if _PLAIN_CELL.fullmatch(number) else ""
+    return f"{number} {mark}" if mark else cell
 
 
 def _marks(part: str) -> list[str] | None:

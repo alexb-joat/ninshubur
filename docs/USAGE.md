@@ -1252,7 +1252,10 @@ stay together from the page to the file:
   when the page gives it, or when one currency alone has the sign (`€`, `₹`, `zł`).
 - Left out, with the reason in Try on a page and in the order's trace: a number that reads two ways (`1.250 €` and `€1,250` are a thousand
   and a quarter in one country, one and a quarter in another; the page may settle `1.250 €`, see below), a range or `from £5` (but see below), a price with other words, two currencies, a minus
-  sign, and a number with no currency anywhere.
+  sign, and a number with no currency beside it or in its label or column head.
+- A plain number takes the currency of its column head or label: `45` under `Price (£)`, `Fee in EUR` or `Price £` is 45 with that currency. The head
+  has to end with one currency; `Price (£/€)`, `Price (£000)` and a currency in another column or elsewhere on the page give none, and a cell with a word
+  (`from 45`, `45 per night`) stays empty.
 - A remark that leaves the amount what it was is taken off: `25 euro`, `25,- €`, `£40 cash`, `119 € inkl. MwSt.`, `450 € VB`, `Festpreis`.
   The words are a closed list in the twelve languages.
 - `€40 per seat` or `per ticket`, `£40 including breakfast`, and `£12 per person` in a field for an entry or course fee give the amount.

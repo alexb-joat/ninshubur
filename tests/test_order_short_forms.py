@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from ninshubur import orders
+from ninshubur.explorer import extract
 from ninshubur.explorer.reach.orders import read_fields
 
 
@@ -119,3 +120,83 @@ def test_a_price_per_short_month_fits_only_a_field_for_a_month():
     assert read("price_per_month", "money", "£30 per mth") == {"amount": "30", "currency": "£"}
     assert read("price_per_hour", "money", "200 SEK/tim") == {"amount": "200", "currency": "SEK"}
     assert read("price", "money", "£30 per mth") is None and read("price_per_week", "money", "£30 per mth") is None
+
+
+# -- a price whose currency stands in the head of its column -----------------------------------------------------------------------------
+def rows(head, cells, field="price", kind="money", label="", other=("Pier", "East"), extra=""):
+    """What an order reads of a page's table with the columns Name, ``head`` and ``other``: one value or None for each cell."""
+    structured = {"types": ["Product"], "map": {"name": "name", "url": "url"}, **({"labels": {field: [label]}} if label else {})}
+    o = orders.parse(yaml.safe_dump({
+        "id": "boats", "title": "Boats", "question": "What does it cost?", "state": "running",
+        "fields": {"name": {"type": "str", "required": True}, "url": {"type": "url"}, field: {"type": kind}}, "where": {"sites": ["boats.example"]},
+        "how": {"recipes": "off", "person_fields": "off", "structured": structured}, "much": {"pages_per_day": 5, "budget_share": 0.1}}))
+    names = ["Tern", "Gannet", "Petrel", "Plover"]
+    body = "".join(f'<tr><td><a href="/{n}">{n}</a></td><td>{c}</td><td>{other[1]}</td></tr>' for n, c in zip(names, cells, strict=False))
+    page = f"<html lang=en><body><h1>Boats</h1><table><tr><th>Name</th><th>{head}</th><th>{other[0]}</th></tr>{body}</table><p>{extra}</p></body></html>"
+    found = extract.extract(page.encode(), "https://boats.example/list", "text/html", extract.sent_how(o.how, o.fields))["mapped"]
+    assert [r["name"] for r in found] == names[:len(cells)] or not any(field in r for r in found)
+    return [read_fields(o, r)[0].get(field) for r in found]
+
+
+def money(*amounts, currency="£"):
+    return [a and {"amount": a, "currency": currency} for a in amounts]
+
+
+@pytest.mark.parametrize("head, currency", [
+    ("Price (£)", "£"), ("Price £", "£"), ("Price in £", "£"), ("Price [£]", "£"), ("Price (in £)", "£"), ("Price (GBP)", "GBP"), ("Price in GBP", "GBP"),
+    ("Price (€)", "EUR"), ("Price in EUR", "EUR"), ("Price (EUR)", "EUR"), ("Price (euros)", "EUR"), ("Price in euro", "EUR"), ("PRICE (US$)", "USD"),
+    ("Price ($)", "$"), ("Price (kr)", "kr"), ("Price (zł)", "PLN"), ("Price, €", "EUR"), ("Price (£):", "£")])
+def test_a_plain_price_takes_the_currency_of_its_column_head(head, currency):
+    assert rows(head, ["45", "12.50", "1200"]) == money("45", "12.50", "1200", currency=currency)
+
+
+def test_the_label_an_order_names_may_have_the_currency_or_not():
+    assert rows("Hire fee in EUR", ["45"], label="Hire fee") == rows("Hire fee in EUR", ["45"], label="Hire fee in EUR") == money("45", currency="EUR")
+
+
+@pytest.mark.parametrize("head, field, currency", [("Cena w zł", "cena", "PLN"), ("Pris i kr", "pris", "kr"), ("Preis in €", "preis", "EUR"),
+    ("Цена в ₽", "cena", "RUB")])
+def test_the_word_before_the_currency_is_known_in_other_languages(head, field, currency):
+    assert rows(head, ["45"], field=field, label=head.split()[0]) == money("45", currency=currency)
+
+
+def test_a_cell_with_its_own_currency_keeps_it():
+    assert rows("Price (£)", ["€45", "45 EUR", "£45", "45"]) == money("45", "45", currency="EUR") + money("45", "45")
+
+
+def test_pounds_have_a_comma_for_thousands_under_a_head_too():
+    assert rows("Price (£)", ["1,250", "45,-"]) == money("1250", "45")
+
+
+@pytest.mark.parametrize("cell", ["45 per night", "from 45", "45–60", "45 / 60", "free", "-45", "about 45", "45 + 5 deposit", "n/a", "45%", "2 for 45",
+    "45k", "POA"])
+def test_a_cell_with_more_than_a_number_gets_no_currency(cell):
+    assert rows("Price (£)", [cell]) == [None]
+
+
+@pytest.mark.parametrize("head, cell", [
+    ("Price", "45"), ("Price (€)", "1.250"), ("Price (€)", "1,250"), ("Price (£/€)", "45"), ("Price (£ or €)", "45"), ("Price £ (€)", "45"),
+    ("Price (£k)", "45"),
+    ("Price (£000)", "45"), ("Price in thousands (£)", "45"), ("Price (£ per kg)", "45"), ("Price (from)", "45"), ("Price (ALL)", "45"), ("Price (TOP)", "45"),
+    ("Price (all)", "45"), ("Price per kg (£)", "45"), ("Deposit (£)", "45"), ("Price (pounds)", "45"), ("Price (GBP m)", "45"), ("Price (£) 2027", "45")])
+def test_a_head_that_leaves_a_doubt_gives_no_currency(head, cell):
+    assert not any(rows(head, [cell]))
+
+
+def test_no_other_column_and_nothing_else_on_the_page_gives_a_currency():
+    assert rows("Price", ["45"], other=("Deposit (£)", "10")) == [None]
+    assert rows("Price", ["45"], other=("Deposit", "£10"), extra="All prices in £. Price (£)") == [None]
+
+
+def test_two_columns_that_could_be_the_price_fill_nothing_and_a_plain_head_goes_first():
+    assert not any(rows("Price (£)", ["45"], other=("Price (€)", "50")))
+    assert not any(rows("Price in GBP", ["45"], other=("Price in EUR", "50")))
+    assert rows("Price", ["£45"], other=("Price (EUR)", "50")) == money("45")
+
+
+def test_only_a_money_field_gets_the_currency():
+    assert rows("Price (£)", ["45"], kind="float") == [45.0] and rows("Price (£)", ["45"], kind="str") == ["45"]
+
+
+def test_a_tick_in_a_table_is_a_yes():
+    assert rows("Parking", ["✓", "✗", "–", "Y"], field="parking", kind="bool") == [True, False, None, None]

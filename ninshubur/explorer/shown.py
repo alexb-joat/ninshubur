@@ -21,6 +21,8 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import date
 from functools import lru_cache
 
+from ..money import head as without_currency
+from ..money import under
 from ..parse.htmltree import Doc, Node, in_page_order
 from ..redact import redact
 from .parts import _PLACE, _SMALL, Named, _may_be_a_person, both_ends, cut
@@ -345,6 +347,11 @@ def _said_in_full(field: str, label: str, named: Named = NONE) -> bool:
     return matches(field, label, named) and (words(label) in named.get(field, ()) or set(words(label)) == set(words(field.replace("_", " "))))
 
 
+def _but_for_its_currency(field: str, label: str, named: Named) -> bool:
+    """Whether a label names a price's field once the currency it ends with is taken off ("Fee in EUR"). Asked only when no label does as it is."""
+    return field in named.prices and matches(field, without_currency(label)[0], named)
+
+
 def _as_a_place(field: str, named: Named) -> str:
     """A field's name with the labels named for it, so a value read under "Location" has the checks for a place in a field of any name."""
     said = [w for label in sorted(named.get(field, ())) for w in label]
@@ -356,7 +363,7 @@ def _own(field: str, label: str, value: str, named: Named) -> str:
     ends of a way to one, and, of a shared one, when the whole tells how to reach a person or gives a street, or the label is said of people."""
     part = named.parts.get((field, words(label)))
     if part is None:
-        return "" if both_ends(field, label, value) else value
+        return "" if both_ends(field, label, value) else under(label, value) if field in named.prices else value
     place = _as_a_place(field, named) + (" place" if words(label)[0] == "at" else "")
     if not value or said_of_people(label) or reaches_a_person(value, place) or _gives_a_street(value, place):
         return ""
@@ -551,7 +558,7 @@ def _taken(pairs: list[tuple[str, str]], names: list[str], budget: list[int], na
         return {}
     out: dict[str, str] = {}
     for name in names:
-        fits = [label for label in said if matches(name, label, named)]
+        fits = [label for label in said if matches(name, label, named)] or [label for label in said if _but_for_its_currency(name, label, named)]
         full = [label for label in fits if _said_in_full(name, label, named)]
         found = set().union(*(said[label] if len(said[label]) > 1 else {_own(name, label, v, named) for v in said[label]} - {""} for label in full or fits))
         if len(found) == 1:
@@ -907,6 +914,7 @@ def _table(rows: list[Node], names: list[str], link, budget: list[int], named: N
     for name in names:
         exact = [i for i, label in enumerate(labels) if _said_in_full(name, label, named)]
         found = exact or [i for i, label in enumerate(labels) if matches(name, label, named)]
+        found = found or [i for i, label in enumerate(labels) if _but_for_its_currency(name, label, named)]
         if len(found) > 1 and name in numbers:
             found = _of_numbers(name, found, labels, [cells for row in rows[1:MAX_ROWS + 1] if len(cells := _cells(row)) == len(head)], budget)
         if len(found) == 1:

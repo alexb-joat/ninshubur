@@ -10,7 +10,7 @@ Read inside the parser sandbox: no network client, no file, no database."""
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 
 from ..money import CODES, SHARED, SIGNS
 from .days import WEEKDAYS
@@ -26,10 +26,11 @@ _SIDES = frozenset({"before", "after"})
 
 class Named(dict[str, frozenset[tuple[str, ...]]]):
     """The labels an order names for its fields, each as its words, and in ``parts`` what a field takes under a label it shares:
-    {(field, label): (its part, the other field's part)}."""
+    {(field, label): (its part, the other field's part)}. ``prices`` are the order's fields of type ``money``."""
 
-    def __init__(self, labels: Mapping = {}, roles: Mapping[str, str] | None = None) -> None:  # noqa: B006
+    def __init__(self, labels: Mapping = {}, roles: Mapping[str, str] | None = None, prices: Iterable[str] = ()) -> None:  # noqa: B006
         super().__init__(labels)
+        self.prices = frozenset(prices)
         self.parts: dict[tuple[str, tuple[str, ...]], tuple[str, str]] = {}
         for said, names in shared(self).items():
             for name in names:

@@ -1122,9 +1122,13 @@ def _without_the_marks(doc: Doc, recs: list[dict], how, lang: str) -> None:
                 r[name] = doubted(v) if told == v and comma_decimals(lang, shown) else told
 
 
+def _prices(how) -> list[str]:
+    return [n for key in ("money", "prices") if isinstance(said := how["structured"].get(key), list) for n in said if isinstance(n, str)]
+
+
 def _with_whole_euros(doc: Doc, recs: list[dict], how, lang: str) -> None:
     """A ``money`` field's ``7.350 €`` without the point, where the page shows it so and its other prices say that a point marks thousands."""
-    names = [n for key in ("money", "prices") if isinstance(said := how["structured"].get(key), list) for n in said if isinstance(n, str)]
+    names = _prices(how)
     if not any(isinstance(v := r.get(name), str) and _MARKED.search(v) for name in names for r in recs):
         return
     shown = " ".join(doc.text(MAX_TEXT).split())
@@ -1142,7 +1146,7 @@ def _named(how) -> Named:
     told, roles = how["structured"].get("labels"), how["structured"].get("parts")
     return Named({n: frozenset(said for x in labels[:MAX_NAMED] if isinstance(x, str) and (said := words(x)) and not refused(x))
                   for n, labels in told.items() if isinstance(labels, list)} if isinstance(told, dict) else {},
-                 roles if isinstance(roles, dict) else None)
+                 roles if isinstance(roles, dict) else None, _prices(how))
 
 
 def _with_room(rec: dict, more: dict[str, str]) -> dict[str, str]:

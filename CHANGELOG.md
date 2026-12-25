@@ -8,6 +8,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Added
 
+- A `money` field reads a plain number under a column head or a label that ends with its currency: `45` under `Price (£)`, `Fee in EUR` or `Price £`. Only that head counts, never another column or the page, and a head with two currencies or with thousands (`Price (£000)`) gives none.
 - A number field reads more short words for a unit: `6 mths`, `6 mos`, `3 tim`, `9 tyg.`, and `10 k` as ten kilometres where the field asks for a distance. A label that is only a unit (`Weeks`, `Length in weeks`) now says the unit of its field, as `Length (weeks)` did. A warranty of `8 wks` is a yes.
 - A yes/no field reads `✓`, `✔` and `•` as yes and `✗`, `✘` and `×` as no when the sign is the whole cell or stands before the same answer in words (`✓ Yes`). A single letter (`Y`, `N`, `x`) and a dash stay empty; an order can name the letters a site uses.
 - A number field reads a count with a general word for people or places where its name or label asks for that: `12 people` for `participants`, `12 places` for `max_participants`, `12 riders` for `group_size` or under the label `Max riders`, `40 seats` for `capacity`. `12 boats` or `12 people` for `cabins` stays empty.
