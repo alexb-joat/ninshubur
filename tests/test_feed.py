@@ -657,3 +657,19 @@ def test_a_big_clean_feed_keeps_its_reputation_across_new_posts(home):
     s = env.source("big")
     assert s["health"] == "ok" and s["reputation"] >= start
     assert rows(env.conn, "SELECT id FROM quarantine WHERE source='big'") == []
+
+
+def _items(body: bytes):
+    from ninshubur.adapters.base import Fetched, get_adapter
+    from tests.conftest import NOW
+    a = get_adapter("feed")
+    src = _src([FEED])
+    plan = a.plan(src, {}, NOW)[0]
+    return a.parse(src, Fetched(plan=plan, status=200, body=body, headers=RSS_TYPE, changed=True, fetched_at=NOW), NOW).items
+
+
+def test_entries_that_share_one_guid_are_each_kept():
+    body = "".join(f"<item><title>Post {n}</title><link>https://blog.example.com/{n}</link>"
+                   "<guid>https://blog.example.com/</guid></item>" for n in (1, 2, 3))
+    items = _items(f"<rss version='2.0'><channel>{body}</channel></rss>".encode())
+    assert [i.title for i in items] == ["Post 1", "Post 2", "Post 3"] and len({i.uid for i in items}) == 3
