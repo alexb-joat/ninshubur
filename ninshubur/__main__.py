@@ -887,6 +887,9 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
             print(f"  the name in {t.texts} suggestion, feedback or qualify text(s): replaced with {erase.REMOVED}")
+        if t.robots:
+            print(f"  {len(t.robots)} stored robots.txt answer(s) that name it or are its own host's: deleted, and asked for "
+                  f"again when the host is next fetched ({', '.join(t.robots[:5])}{', ...' if len(t.robots) > 5 else ''})")
         if t.gold_pages or t.gold_lines:
             print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it, or whose record's address or values "
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
@@ -928,7 +931,7 @@ def cmd_forget(args, app: App) -> int:
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
+             "snapshots": "snapshot(s) trimmed", "robots": "stored robots.txt answer(s)", "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")

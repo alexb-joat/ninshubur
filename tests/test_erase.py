@@ -251,3 +251,36 @@ def test_cli_forget_company_names_what_stays(cli, home):
     assert "Acme" not in (home / "feeds" / "timings.ics").read_text(encoding="utf-8")  # the calendar feed was rebuilt
     assert "person record(s) that name it as their employer" in out
     assert set(grep_home(home, "Acme")) == {"config.yaml", "profiles.yaml", "ninshubur.db"}
+
+
+# --- stored robots.txt answers ---------------------------------------------------------------------------
+def _robots(conn, host, body):
+    conn.execute("INSERT OR REPLACE INTO robots(host, body, fetched_at, status, crawl_delay) VALUES (?,?,?,200,NULL)",
+                 (host, body, NOW))
+
+
+def _hosts(conn):
+    return {r["host"] for r in rows(conn, "SELECT host FROM robots")}
+
+
+@pytest.mark.parametrize("etype, name, body", [
+    ("person", "Jane Doe", "# questions to Jane Doe\nUser-agent: *\nAllow: /\n"),
+    ("person", "Jane Doe", "User-agent: *\nDisallow: /people/jane-doe\n"),
+    ("company", "Quillfeather", "# Quillfeather crawl rules\nUser-agent: *\nAllow: /\n")])
+def test_forget_deletes_a_stored_robots_txt_that_names_it(env, home, capsys, etype, name, body):
+    """A cache of what a site said: deleted, and asked for again when the host is next fetched."""
+    _robots(env.conn, "naming.example", body)
+    _robots(env.conn, "plain.example", "User-agent: *\nDisallow: /private/\n")
+    t = erase.find(env.conn, etype, name)
+    assert t.robots == ["naming.example"] and t.stored
+    done = erase.forget(env.conn, t, NOW, env.ingestor.policy_log)
+    assert done["robots"] == 1 and "naming.example" not in _hosts(env.conn) and "plain.example" in _hosts(env.conn)
+
+
+def test_forget_deletes_the_stored_robots_txt_of_the_companys_own_hosts(env, home):
+    for host in ("quillfeather.example", "careers.quillfeather.example", "notquillfeather.example"):
+        _robots(env.conn, host, "User-agent: *\nAllow: /\n")
+    t = erase.find(env.conn, "company", "quillfeather.example")
+    assert t.robots == ["careers.quillfeather.example", "quillfeather.example"]
+    erase.forget(env.conn, t, NOW, env.ingestor.policy_log)
+    assert "notquillfeather.example" in _hosts(env.conn) and "quillfeather.example" not in _hosts(env.conn)
