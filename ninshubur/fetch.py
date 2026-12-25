@@ -741,6 +741,7 @@ class Fetcher:
         self.now = now
         self.robots = RobotsCache(conn, float(policy.get("fetch", "robots", "cache_s", default=86400)), now, persist=not look)
         self.fetch_log = JsonlLog(home / "logs" / "fetch.jsonl")
+        self.request_log = JsonlLog(home / "logs" / "requests.jsonl")
         self.looks = LookLedger(home / "logs" / "fetch.jsonl")
         self.look_logged = False  # a look's one fetch-log line is written (by _record, or by log_look when it ended early)
         self.received = 0         # page bytes received so far: what a look stopped mid-body is counted with
@@ -866,6 +867,7 @@ class Fetcher:
         t0 = self.now()
         result = Fetched(plan=plan, status=None, fetched_at=now, final_url=url)
         shown = plan.log_url or url  # what events show: never a licensed API's person id
+        followed: tuple[str, int] | None = None  # a redirect just followed: its line is written when the next request goes out
         while True:
             if HUB.on:
                 HUB.emit("request", source=src.name, url=shown, verdict="sent", method=plan.method, conditional=conditional,
@@ -876,6 +878,9 @@ class Fetcher:
                 async with self.gate.slot(host, spec.min_delay_s, crawl_delay):
                     if HUB.on:  # the screen splits the time: the polite pause before sending, then the server's part
                         t_sent = self.now()
+                    if followed:
+                        self._log_request("redirect", src.name, *followed)
+                        followed = None
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected, into=result)
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
@@ -942,6 +947,7 @@ class Fetcher:
                                                "code": rr.code, "reason": rr.reason, **({"look": True} if self.look else {})})
                         result.error = f"refused:{rr.code}"
                         break
+                followed = (shown, resp.status_code)
                 url = target
                 shown = plan.log_url or url
                 result.final_url = url
@@ -1105,7 +1111,7 @@ class Fetcher:
                               followed: bool = False) -> tuple[Refusal | None, float | None, str | None]:
         """(the refusal, or None to go ahead; the host's crawl delay; when a reviewed exception let the URL through, the
         sentence that says which one, else None)."""
-        allowed, crawl_delay, robots_status = await self._robots_allow(host, url, spec)
+        allowed, crawl_delay, robots_status = await self._robots_allow(host, url, spec, src.name)
         if (not allowed and robots_status in (401, 403) and robots_status == src.robots_reviewed_status
                 and host in spec.hosts):  # fixed adapter hosts only: never a host handed over at run time
             # A person read this host's terms and recorded the exact answer its robots.txt gives (an API
@@ -1156,17 +1162,18 @@ class Fetcher:
                                "reason": "robots.txt disallows this path for every crawler; the source's trust block records "
                                          "it as reviewed against the site's terms", **({"look": True} if self.look else {})})
 
-    async def _robots_allow(self, host: str, url: str, spec: AdapterSpec) -> tuple[bool, float | None, int | None]:
+    async def _robots_allow(self, host: str, url: str, spec: AdapterSpec,
+                            source: str) -> tuple[bool, float | None, int | None]:
         rec = self.robots.cached(host)
         if rec is None:
-            body, status = await self._read_robots(host, spec)
+            body, status = await self._read_robots(host, spec, source)
             _, delay = RobotsCache.evaluate(body, status, url)
             self.robots.store(host, body, status, delay)
             rec = {"body": body, "status": status, "crawl_delay": delay}
         allowed, delay = RobotsCache.evaluate(rec["body"], rec["status"], url)
         return allowed, delay, rec["status"]
 
-    async def _read_robots(self, host: str, spec: AdapterSpec) -> tuple[str, int | None]:
+    async def _read_robots(self, host: str, spec: AdapterSpec, source: str) -> tuple[str, int | None]:
         """Fetch robots.txt the way RFC 9309 asks, on the safe side wherever it leaves a choice. Returns (body, status);
         status None means unreachable, which disallows the whole host for ten minutes.
 
@@ -1180,8 +1187,11 @@ class Fetcher:
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
                     resp, raw, _, finding = await self._request("GET", url, {}, None, ROBOTS_CAP, truncate=True)
-            except (httpx.HTTPError, httpx.InvalidURL, OSError):
+            except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
+                if not isinstance(e, FetchStopped):  # stopped: nothing was sent
+                    self._log_request("robots", source, url, None, type(e).__name__)
                 return "", None
+            self._log_request("robots", source, url, resp.status_code)
             if resp.status_code in REDIRECT_CODES:
                 target = urljoin(url, resp.headers.get("location", ""))
                 thost = host_of(target)
@@ -1211,6 +1221,12 @@ class Fetcher:
         self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": host_of(url),
                                "reason": f"more than {ROBOTS_MAX_HOPS} redirects; read as unreachable"})
         return "", None
+
+    def _log_request(self, kind: str, source: str, url: str, status: int | None, error: str | None = None) -> None:
+        """One line in ``logs/requests.jsonl`` for a request that has no line of its own in ``logs/fetch.jsonl``: a
+        robots.txt read, or a redirect that was followed. ``fetch.jsonl`` stays one line per page fetch."""
+        self.request_log.write({"ts": now_iso(self.now()), "kind": kind, "source": source, "url": url, "status": status,
+                                **({"error": error} if error else {}), **({"look": True} if self.look else {})})
 
     def _record(self, r: Fetched, src: SourceConfig, state, conditional: bool, boosted: bool) -> None:
         plan = r.plan
