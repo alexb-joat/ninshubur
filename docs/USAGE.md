@@ -1052,14 +1052,22 @@ as it is two places; under `From` the page says that it is one.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
   and capitals: `Oak desk - large` is not `Oak desk`), when that name
   is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
-- A price from the structured data is left empty when the page shows its amount only struck through (`<s>`, `<del>`, `<strike>`): the data
-  still holds the old price. The cell stays empty; the other price on the page is not put in its place. A line struck by style alone is not seen.
-- A price of 0 from the structured data is kept only when a label for the price or for admission says there is nothing to pay
-  (`Admission: free`, `Price: £0`, or the same without the colon or in two cells of a row). Sites write 0 for "ask us", so "free" elsewhere on the page (`Free pick-up`) does not count, and a thing
-  that is free but says so only in a sentence or in its data has an empty price.
-- On a page about one thing, a date from the structured data is left empty when the page's label for that field names a year and it is
-  another one: the data was not updated. A label without a year, or a span of years that holds the data's year, is no disagreement. The day
-  and month are not compared.
+- A price from the structured data is left empty when the page shows its amount only struck through (`<s>`, `<del>`, `<strike>`) and another
+  price in the same currency stands beside it: the data still holds the old price. The other price is not put in its place. A price struck
+  alone or marked sold out stays, and so does one whose number stands unstruck anywhere on the page, such as a count or a house number. A
+  line struck by style alone is not seen.
+- A price of 0 from the structured data is kept only when the page says there is nothing to pay: a price or admission label with it
+  (`Admission: free`, `Price: £0`, or in two cells of a row), or a line that is nothing else (`Free`, `Free entry`, `£0.00`, and the like in
+  some other languages). Sites write 0 for "ask us", so `Free pick-up`, `Free delivery` or `£0 - ask us` do not count, and a thing that is
+  free but says so only in a sentence or in its data has an empty price. In a list, one `Price: free` keeps every 0 of that page.
+- These two rules hold for every field of type `money`, also a shipping cost, a fee or a deposit. A bare `Free` speaks only for a price or
+  an admission; another cost needs its own label.
+- On a page about one thing, a date from the structured data is left empty when the page's label for that field names a day or month of
+  another year: the data was not updated. A year that belongs to no day or month (a clock time, a room, `since 1987`, `2027` alone) and a
+  year in brackets are not read, and a time in UTC on the neighbouring day at New Year is no disagreement. The day and month are not compared.
+- Such a cell is empty as the page gives it. When a list on the same site still has the old price or the 0, the table fills the cell from the
+  list. When the order requires the field, a row whose value was left out is refused whole, so a free event that does not say so is missing
+  from the order.
 - For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
