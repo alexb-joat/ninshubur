@@ -83,6 +83,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `demo` no longer reads your own `config.yaml` or profiles named in a `.env` file of the current folder.
+
 - One board written as text (`boards: name`, as `--param boards=name` writes it) now counts as watched in `sources boards` and in company lists; it was fetched but listed as `new`.
 
 - `example_texts` written as one text is read as one example, not as its single letters; a number there is refused with a sentence instead of a traceback.

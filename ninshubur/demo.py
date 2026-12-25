@@ -253,7 +253,7 @@ def slow_replay(root: Path):
 def _point_at(home: Path) -> None:
     os.environ["NINSHUBUR_HOME"] = str(home)
     for k in ("NINSHUBUR_CONFIG", "NINSHUBUR_PROFILES"):
-        os.environ.pop(k, None)
+        os.environ[k] = ""  # empty, not unset: a .env in the current folder never overrides a variable that is there
 
 
 def _cli(home: Path, *argv: str) -> int:
