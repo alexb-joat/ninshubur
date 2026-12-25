@@ -243,6 +243,8 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - The map no longer cuts the first digit of the source counts when it was drawn while another tab was open. A line that is too long now loses its last count and ends in "…".
 - Undo on the Orders tab says so when it drops an edit on the page, and words typed after you press it stay and can be saved.
 - When the same order was changed again, a refused undo names the newer change instead of telling you to edit the file by hand.
+- On Windows the local page answers a write it refuses, such as one with an old token, every time. It closed the connection before it had read the request, and Windows then sometimes dropped the answer.
+- A command that finds a database damaged closes it. The file stayed open while the program ran, and Windows doesn't move or delete a file that is open.
 
 ## 0.3.2 - 2026-12-19
 

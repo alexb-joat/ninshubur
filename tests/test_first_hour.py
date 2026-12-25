@@ -18,7 +18,7 @@ from ninshubur import score
 from ninshubur.__main__ import build_parser, main
 from ninshubur.config import DEFAULTS, load_config
 from ninshubur.schedule import BROKEN_AFTER
-from tests.conftest import NOW, SAMPLES, Seen, make_transport, public_resolver, trust, write_config, write_profiles
+from tests.conftest import NOW, SAMPLES, Seen, make_transport, needs_linux, public_resolver, trust, write_config, write_profiles
 
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
@@ -456,6 +456,7 @@ def damage(path: Path) -> None:
     path.write_bytes(b"not a database, sorry " * 300)
 
 
+@needs_linux
 @pytest.mark.parametrize("command", EXPLORE)
 def test_a_damaged_explorer_database_is_named_and_the_healthy_one_is_not(ran, home, command):
     from ninshubur.explorer import store
@@ -467,6 +468,18 @@ def test_a_damaged_explorer_database_is_named_and_the_healthy_one_is_not(ran, ho
     assert ran("status")[0] == 0
 
 
+@pytest.mark.parametrize("command", [("status",), ("suggest",), ("sources", "list")])
+def test_a_damaged_main_database_is_named_beside_a_damaged_explorer_one(ran, home, command):
+    (home / "explorer").mkdir(exist_ok=True)
+    damage(home / "explorer" / "explorer.db")
+    assert ran("status")[0] == 0  # the explorer's file is no concern of these commands
+    damage(home / "ninshubur.db")
+    got = ran(*command)
+    refused(got, f"cannot read the database {home / 'ninshubur.db'}: file is not a database", "move the file away")
+    assert "explorer.db" not in got[1]
+
+
+@needs_linux
 def test_with_both_databases_damaged_each_is_named(ran, home):
     from ninshubur.explorer import store
     store.connect(home).close()

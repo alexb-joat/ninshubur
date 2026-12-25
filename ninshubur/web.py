@@ -327,7 +327,28 @@ class _Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     # -- POST: Host, Origin, token, JSON, size; only then the route ---------------------------
+    def _drop_body(self) -> None:
+        """Take the body of a request that was refused before it was read, for at most a second. A connection closed on an
+        unread body is reset, and Windows then drops the answer that was already sent."""
+        length = self.headers.get("Content-Length", "")
+        left = min(int(length), MAX_POST) if length.isascii() and length.isdigit() else 0
+        until = time.monotonic() + 1
+        try:
+            while left > 0 and (wait := until - time.monotonic()) > 0:
+                self.connection.settimeout(wait)
+                got = len(self.rfile.read1(left))
+                left = left - got if got else 0
+        except OSError:  # it sent less than it said, or it is gone
+            pass
+        self.close_connection = True
+
     def do_POST(self) -> None:
+        self._body_read = False
+        self._post()
+        if not self._body_read:
+            self._drop_body()
+
+    def _post(self) -> None:
         site = self.server
         if self._foreign_host():
             return
@@ -340,6 +361,7 @@ class _Handler(BaseHTTPRequestHandler):
         length = self.headers.get("Content-Length", "")
         if not (length.isascii() and length.isdigit()) or int(length) > MAX_POST:  # "²".isdigit() is True and int("²") raises
             return self._json({"error": "body missing or too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+        self._body_read = True
         try:
             body = _whole_text(json.loads(self.rfile.read(int(length)) or b"{}"))
         except (ValueError, RecursionError):  # a deeply nested body is not JSON this page will read
@@ -354,9 +376,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(out, status)
 
     def _not_allowed(self) -> None:
-        if self._foreign_host():
-            return
-        self._json({"error": "method not allowed"}, HTTPStatus.METHOD_NOT_ALLOWED)
+        if not self._foreign_host():
+            self._json({"error": "method not allowed"}, HTTPStatus.METHOD_NOT_ALLOWED)
+        self._drop_body()
 
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = _not_allowed
 
