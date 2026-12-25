@@ -21,8 +21,9 @@ WALK = {"@type": "Event", "name": "Night walk", "url": PAGE}
 def order(fields, types=("Event",), mapped=None, **structured):
     asked = {"types": list(types), "map": {"name": "name", "url": "url", **(mapped or {})}, **structured}
     how = {"structured": asked, "recipes": "off", "person_fields": "off"}
+    fields = {"name": {"type": "str"}, "url": {"type": "url"}, **{n: dict(f) for n, f in fields.items()}}
     return parse(yaml.safe_dump({
-        "id": "walks", "title": "Walks", "question": "Which?", "fields": {"name": {"type": "str"}, "url": {"type": "url"}, **fields},
+        "id": "walks", "title": "Walks", "question": "Which?", "fields": fields,
         "where": {"sites": ["walks.example"], "search": [], "sources": []}, "how": how, "much": {"pages_per_day": 5, "budget_share": 0.1}},
         sort_keys=False, allow_unicode=True))
 

@@ -581,3 +581,45 @@ def answer(text: str) -> tuple[bool | None, str]:
     if set(_words(rest)) & (_IF | _YES) or any(c.isnumeric() or unicodedata.category(c) == "Sc" for c in rest) or re.search(r"[?*/+%@]", rest):
         return None, DEPENDS
     return m[1] in _YES, ""
+
+
+# -- words of meaning, for a yes or no (``yesno``) and for what is no place (``parts``) -------------------------------------------------
+# kind: (what says yes, what says no). Phrases are separated by "|".
+SAYS = {kind: tuple(frozenset(p.strip() for p in side.split("|")) for side in pair) for kind, pair in {
+    "required": (
+        """required|compulsory|mandatory|obligatory|erforderlich|pflicht|verpflichtend|obligatoire|requis|requise|obligatorio|obligatoria|
+        obbligatorio|obbligatoria|verplicht|obligatorisk|obligatoriskt|krävs|påkrævet|påkrevd|wymagane|wymagany|wymagana|obowiązkowe|
+        obowiązkowy|obowiązkowa|obavezno|obavezan|obavezna|обязательно|обязательна|обязателен|требуется""",
+        """not required|not needed|not necessary|not compulsory|not mandatory|not obligatory|optional|nicht erforderlich|nicht nötig|
+        nicht notwendig|keine pflicht|freiwillig|non obligatoire|pas obligatoire|non requis|non requise|facultatif|facultative|
+        no obligatorio|no obligatoria|no es obligatorio|no es obligatoria|no requerido|no necesario|opcional|non obbligatorio|
+        non obbligatoria|non richiesto|non necessario|facoltativo|facoltativa|niet verplicht|niet nodig|optioneel|inte obligatoriskt|
+        inte obligatorisk|krävs inte|frivilligt|frivillig|ikke påkrævet|ikke påkrevd|ikke obligatorisk|ikke nødvendigt|ikke nødvendig|
+        valgfrit|valgfritt|nie wymagane|nie wymagany|nie wymagana|nieobowiązkowe|opcjonalnie|nije obavezno|nije potrebno|opciono|
+        не обязательно|не обязательна|не обязателен|необязательно|не требуется|по желанию|није обавезно|није потребно"""),
+    "allowed": (
+        """allowed|permitted|erlaubt|gestattet|autorisé|autorisée|autorisés|autorisées|permis|permitido|permitida|permitidos|permitidas|
+        permesso|consentito|ammesso|ammessa|ammessi|ammesse|toegestaan|tillåtet|tillåten|tillåtna|tilladt|tilladte|tillatt|tillatte|
+        dozwolone|dozwolony|dozwolona|dozvoljeno|dozvoljen|dozvoljena|dozvoljeni|разрешено|разрешены|разрешен|разрешён|дозвољено""",
+        """not allowed|not permitted|forbidden|prohibited|nicht erlaubt|nicht gestattet|verboten|interdit|interdite|interdits|interdites|
+        non autorisé|non autorisés|no permitido|no permitida|no permitidos|no se permite|no se permiten|prohibido|prohibida|prohibidos|
+        non ammesso|non ammessi|non consentito|non permesso|vietato|niet toegestaan|verboden|inte tillåtet|inte tillåtna|ej tillåtet|
+        förbjudet|ikke tilladt|forbudt|ikke tillatt|niedozwolone|zabronione|zakazane|nije dozvoljeno|zabranjeno|не разрешено|
+        не разрешены|запрещено|запрещены|није дозвољено|забрањено"""),
+    "included": (
+        """included|inbegriffen|inklusive|enthalten|inclus|incluse|compris|comprise|incluido|incluida|incluso|inclusa|compreso|compresa|
+        inbegrepen|inclusief|ingår|inkluderat|inkluderad|inkluderet|inkluderet i prisen|inkludert|wliczone|wliczony|wliczona|w cenie|
+        uključeno|uključen|uključena|включено|включен|включён|включена|укључено""",
+        """not included|excluded|extra|nicht inbegriffen|nicht inklusive|nicht enthalten|non inclus|non incluse|non compris|no incluido|
+        no incluida|non incluso|non inclusa|non compreso|niet inbegrepen|niet inclusief|ingår ej|ingår inte|inte inkluderat|
+        ikke inkluderet|ikke inkludert|niewliczone|nie wliczone|nije uključeno|не включено|не включён|не включен|није укључено"""),
+    "available": (
+        """available|verfügbar|vorhanden|disponible|disponibles|disponibile|disponibili|beschikbaar|tillgänglig|tillgängligt|
+        tilgængelig|tilgængeligt|tilgjengelig|dostępne|dostępny|dostępna|dostupno|dostupan|dostupna|доступно|доступен|доступна|
+        имеется|доступно""",
+        """not available|unavailable|nicht verfügbar|nicht vorhanden|non disponible|pas disponible|indisponible|no disponible|
+        non disponibile|niet beschikbaar|inte tillgänglig|inte tillgängligt|ej tillgänglig|ikke tilgængelig|ikke tilgjengelig|
+        niedostępne|niedostępny|niedostępna|nie dostępne|nije dostupno|nedostupno|недоступно|недоступен|недоступна|не доступно|
+        није доступно"""),
+}.items()}
+NONE = frozenset("none|keine|keiner|keines|aucun|aucune|ninguno|ninguna|nessuno|nessuna|geen|ingen|inga|brak|nema|отсутствует|нема".split("|"))

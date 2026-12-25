@@ -392,6 +392,11 @@ def sent_how(how: dict, fields: dict[str, dict]) -> dict:
     return {**how, "structured": {**s, **money}} if (money := _money(s, fields)) else how
 
 
+def says_its_numbers(how: dict, fields: dict[str, dict]) -> bool:
+    """Whether the page reader is told which fields are numbers (``sent_how``), so that it can say what a comma means on the page."""
+    return "numbers" in (sent_how(how, fields).get("structured") or {})
+
+
 def _spec(how) -> tuple[frozenset[str], dict[str, tuple[str, ...]], frozenset[str]] | None:
     """The order's ``how.structured`` block as (types, {field: path segments}, the fields of type ``money``); None when it asks for
     nothing. Entries that are not what a map holds (not a string, too long, an empty segment) are left out, and Person is never a type

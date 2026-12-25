@@ -25,6 +25,7 @@ from ...orders import Order
 from ...policy import Policy
 from ...schemas import _MONTH_WORDS, _WEEKDAYS, ORDER_LIMITS, parse_when, written_day
 from .. import amounts, days, store, values, yesno
+from ..extract import says_its_numbers
 from ..frontier import Frontier, Limits, Offer
 from ..shown import _gives_a_street, reaches_a_person
 
@@ -179,6 +180,8 @@ def _number(order: Order, name: str, kind: str, text) -> tuple[int | float | Non
     person, or a street with its number, is none."""
     if not isinstance(text, str) or reaches_a_person(text) or _gives_a_street(text, ""):
         return None, ""
+    if kind == "int" and values.doubted(text) != text and not says_its_numbers(order.how, order.fields):
+        text = values.doubted(text)   # nobody looked at the page's own way to write numbers
     return values.number(kind, name, text, _labels(order, name))
 
 
@@ -215,10 +218,14 @@ def words_about_time(value: str) -> str:
 
 
 def _member(value: str, values: list[str]):
-    """An ``enum`` value the order lists, or ``_NOT_TYPED``. schema.org writes the members of its own lists as addresses
+    """An ``enum`` value the order lists, small and capital letters alike when only one of its values fits ("Sold" for ``sold``), or
+    ``_NOT_TYPED``. schema.org writes the members of its own lists as addresses
     (``https://schema.org/UsedCondition``): one of those is read by its name."""
     if value in values:
         return value
+    alike = [v for v in values if v.casefold() == value.strip().casefold()]
+    if len(alike) == 1:
+        return alike[0]
     m = _SCHEMA_ORG.fullmatch(value)
     return m[1] if m and m[1] in values else _NOT_TYPED
 

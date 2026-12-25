@@ -14,13 +14,13 @@ from collections.abc import Mapping
 
 from ..money import CODES, SHARED, SIGNS
 from .days import WEEKDAYS
-from .values import MONTHS
+from .values import _NO, _YES, MONTHS, NONE, SAYS
 
 WORDS = ("time", "before", "after")          # what an order may say in ``how.structured.parts``
 TEXTS = frozenset({"str", "enum"})           # the types that take a text's part
 SAID = {"time": "the time", "before": "what stands before the dash", "after": "what stands after it", "amount": "the amount", "number": "the number",
-        "rest": "the rest"}
-_KINDS = {"money": "amount", "int": "number", "float": "number"}
+        "rest": "the rest", "choice": "the rest"}
+_KINDS = {"money": "amount", "int": "number", "float": "number", "str": "rest", "enum": "choice"}   # a choice is a rest the order lists
 _SIDES = frozenset({"before", "after"})
 
 
@@ -48,11 +48,12 @@ def shared(labels: Mapping[str, object]) -> dict[tuple[str, ...], list[str]]:
 
 def role(kind: str, told: str | None) -> str:
     """What a field takes of a shared value: what the order says, else what its type says ("rest" for a text, "" for a type that takes none)."""
-    return told or _KINDS.get(kind) or ("rest" if kind in TEXTS else "")
+    return told or _KINDS.get(kind, "")
 
 
 def fit(one: str, other: str) -> bool:
     """Whether two parts make up one value."""
+    one, other = ("rest" if x == "choice" else x for x in (one, other))
     return {one, other} == _SIDES or {one, other} in ({"time", "rest"}, {"amount", "rest"}, {"number", "rest"})
 
 
@@ -98,6 +99,11 @@ _NO_PLACE = frozenset("""sold out reserved available open full new easy moderate
     morning afternoon evening night outward inward outbound inbound bronze silver gold
     leicht mittel schwer rundweg verkauft reserviert sommer frühling herbst facile moyen difficile vendu été hiver boucle fácil moderado difícil vendido
     verano invierno medio lako srednje teško prodato leto zima легко средне сложно продано лето зима""".split())
+# A field for the state of a thing takes these from beside a price ("£450, Sold"); any other text leaves them out (``never_read``).
+_STATES = frozenset("status state availability available stock sold situation zustand verfügbarkeit statut disponibilité estado disponibilidad stato "
+                    "disponibilità beschikbaarheid dostępność dostupnost статус состояние наличие".split())
+_YES_NO = frozenset(p for pair in SAYS.values() for side in pair for p in side) | NONE | _YES | _NO
+LONGEST = 120   # characters of a shared value: patterns for numbers get slow on hundreds of digits, and no label's value of two parts is as long
 _FROM = frozenset({"from", "origin", "departure", "departs", "departing", "start", "starts", "von", "ab"})
 _TO = frozenset({"to", "destination", "arrival", "arrives", "arriving", "end", "ends", "nach", "bis"})
 _ENDS = re.compile(r"(?:from|to|origin|destination)(?:_(?:place|town|city|station|stop|port|airport|harbour|harbor|location|point|village))?")
@@ -125,8 +131,42 @@ def _may_be_a_person(text: str) -> bool:
     return 2 <= len(said) <= 4 and all(w[0].isupper() for w in said) and not _PLACE & {w.casefold() for w in said}
 
 
+def _yes_or_no(text: str) -> bool:
+    """Whether a text says a yes or no (``Not included``) or has a word that does (``Dogs allowed``)."""
+    said = _WORD.findall(text.casefold())
+    return " ".join(said) in _YES_NO or not _PLACE & set(said) and any(w in _YES_NO and w not in _SMALL for w in said)
+
+
+def _is_a_state(text: str) -> bool:
+    said = set(_WORD.findall(text.casefold()))
+    return bool(said) and (said <= _NO_PLACE or bool(_SAYS_NOTHING.fullmatch(text.strip())) or _yes_or_no(text))
+
+
+def never_read(field: str, part: str, text: str) -> bool:
+    """Whether a field that takes this part of a shared value never gets this text, as it tells a state and no place (``Sold``)."""
+    return _is_a_state(text) and (part in _SIDES or part == "rest" and not _for_a_state(field))
+
+
+def _for_a_state(field: str) -> bool:
+    return bool(_STATES & set(_WORD.findall(field.casefold().replace("_", " "))))
+
+
 def _no_place(text: str) -> bool:
-    return _days(text) or _may_be_a_person(text) or set(_WORD.findall(text.casefold())) <= _NO_PLACE
+    return _days(text) or _may_be_a_person(text) or _yes_or_no(text) or set(_WORD.findall(text.casefold())) <= _NO_PLACE
+
+
+def _state(value: str, part: str, kind: str) -> str:
+    """The state beside the one amount, number or time of a value, or alone in it; "" when there is none. An order's own list settles for an
+    ``enum`` whether the text is one of its values."""
+    pattern = {"time": _CLOCK, "amount": _PRICE, "number": _COUNT}[kind]
+    found = list(pattern.finditer(value))
+    if len(found) > 1:
+        return ""
+    pieces = _pieces(pattern.sub(" ; ", value))
+    pieces = [x for x in (x.strip(" ;,()-–—") for x in pieces) if x]
+    if not pieces or any(c.isdigit() for x in pieces for c in x) or not (part == "choice" and len(pieces) == 1 or all(map(_is_a_state, pieces))):
+        return ""
+    return ", ".join(pieces)
 
 
 def _pieces(value: str) -> list[str]:
@@ -196,11 +236,16 @@ def _side(value: str, which: str) -> str:
 
 def cut(value: str, field: str, part: str, other: str) -> str:
     """The part of a shared value one field takes; "" when it isn't sure. ``field`` is the one the part is for."""
+    if len(value) > LONGEST:
+        return ""
     if part in _SIDES:
         return _side(value, part)
-    kind = other if part == "rest" else part
+    rest = part in ("rest", "choice")
+    kind = other if rest else part
+    if rest and kind in ("time", "amount", "number") and (part == "choice" or _for_a_state(field)) and (state := _state(value, part, kind)):
+        return state
     got = _at_a_time(value, field) if kind == "time" else _with_a_value(value, kind, field) if kind in ("amount", "number") else None
-    return "" if got is None else (got[part == "rest"] or "")
+    return "" if got is None else (got[rest] or "")
 
 
 def both_ends(field: str, label: str, value: str) -> bool:

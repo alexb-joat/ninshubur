@@ -311,6 +311,12 @@ def _parts(v: Any, declared: dict[str, dict], labels: dict[str, list[str]], path
         if not any(fname in names for names in two.values()):
             raise OrderError(f"{where}: {fname} shares no label with another field; name the same label for both under how.structured.labels")
         out[fname] = part
+    for said, names in two.items():
+        plain = [{words(x, False) for x in labels[n] if words(x) == said} for n in names]
+        if not set.intersection(*plain):
+            a, b = (next(x for x in labels[n] if words(x) == said) for n in names[:2])
+            raise OrderError(f"how.structured.labels: {a!r} for {names[0]} and {b!r} for {names[1]} mean the same to the page reader, so it can't tell "
+                             "the two apart; name another label for one of them, or the same label for both when the site has the two in one")
     called = _name_fields({n: tuple(p.split(".")) for n, p in paths.items()})
     for said, names in two.items():
         label = next(x for x in labels[names[-1]] if words(x) == said)
@@ -498,6 +504,20 @@ def request_fit(how: dict) -> str | None:
             f"(with a 2,048-character URL); shrink how: fewer types or mapped fields, or shorter paths")
 
 
+def _never_left_out(leave_out: dict[str, list[str]], structured: dict, fields: dict[str, dict]) -> str | None:
+    """One plain line when ``leave_out`` waits for a word that a field never gets from a label it shares ("Sold" beside a price), so that the
+    order would keep the rows it is meant to leave out; else None."""
+    from .explorer.parts import never_read, role, shared
+    from .explorer.shown import words
+    for names in shared({n: dict.fromkeys(words(x) for x in xs) for n, xs in structured.get("labels", {}).items()}).values():
+        for name in names:
+            part = role(fields[name]["type"], structured.get("parts", {}).get(name))
+            if word := next((w for w in leave_out.get(name, ()) if never_read(name, part, w)), None):
+                return (f"leave_out: {word!r} is never read for {name}, which takes only a part of a label it shares, so no row would be left out; use a "
+                        "field for the state, such as status, or one of type enum with its values")
+    return None
+
+
 def labels_fit(how: dict, fields: dict[str, dict]) -> str | None:
     """None when an order that names labels is sent to the page reader with them and all its fields' names (``extract.sent_how`` leaves the
     names out of a larger block, and most labels would then fill nothing), else one plain line."""
@@ -555,7 +575,8 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
     # an order that could never be handed off, or never asked of the sandbox, is refused here and not left to run and give nothing;
     # the request line is measured with the whole how block the cycle sends (OrderRead.of(order).how), not its structured part only
     how_block = {"structured": structured, "recipes": switch, "person_fields": "off"}
-    for refusal in (line_fit(fields) if ENFORCE_LINE_FIT else None, labels_fit(how_block, fields) if structured else None,
+    for refusal in (_never_left_out(leave_out, structured, fields) if structured else None,
+                    line_fit(fields) if ENFORCE_LINE_FIT else None, labels_fit(how_block, fields) if structured else None,
                     request_fit(_sent_how(how_block, fields)) if structured else None):
         if refusal:
             raise OrderError(refusal)

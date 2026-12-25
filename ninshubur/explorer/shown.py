@@ -209,15 +209,16 @@ def _dated(recs: list[dict[str, str]], names: list[str]) -> None:
 
 
 @lru_cache(maxsize=4096)
-def words(label: str) -> tuple[str, ...]:
-    """The words that say what a label means, in order: small letters, one form for words that mean the same, no filler words."""
+def words(label: str, one_form: bool = True) -> tuple[str, ...]:
+    """The words that say what a label means, in order: small letters, one form for words that mean the same (unless ``one_form`` is off), no
+    filler words."""
     text = " ".join(_WORD.findall(label.casefold()))
-    for phrase, word in _PHRASES:
+    for phrase, word in _PHRASES if one_form else ():
         text = re.sub(rf"\b{phrase}\b", word, text)
     out = []
     for w in text.split():
         if w not in _STOP:
-            w = _SAME.get(w, w)
+            w = _SAME.get(w, w) if one_form else w
             out.append(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w)
     return tuple(out)
 
