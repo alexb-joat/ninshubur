@@ -32,6 +32,7 @@ import yaml
 
 from . import lockfile
 from .config import DEFAULTS, config_path, user_agent_problem
+from .home import not_utf8
 from .logs import append_line, now_iso, read_jsonl
 
 OVERLAY = "settings.yaml"
@@ -128,7 +129,7 @@ def _read_yaml(path: Path | None) -> Any:
         return None
     try:
         return yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, yaml.YAMLError, UnicodeDecodeError):
         return MISSING   # present but unreadable: reported by the caller, never guessed at
 
 
@@ -159,6 +160,8 @@ def read_overlay(home: Path) -> Overlay:
     try:
         text = path.read_text(encoding="utf-8")
         raw = yaml.safe_load(text)
+    except UnicodeDecodeError as e:
+        return Overlay({}, [not_utf8(e)], None)
     except (OSError, yaml.YAMLError):
         return Overlay({}, [f"{OVERLAY} cannot be read as YAML"], None)
     if raw is None:

@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -294,3 +295,89 @@ def test_a_tick_that_is_no_length_of_time_is_refused_in_one_line(cli, home, valu
 def test_a_tick_of_a_second_or_more_is_taken(cli, home, value):
     write_config(home, extra={"scheduler": {"tick_s": value}})
     assert cli("check")[0] == 0
+
+
+# --- files and folders that can't be used ------------------------------------------------------------------------------
+def refused(got: tuple[int, str], *parts: str) -> None:
+    """One plain line, exit code 3, and never a Python traceback."""
+    code, out = got
+    assert code == 3 and out.startswith("refusing to run: ") and out.count("\n") == 1 and "Traceback" not in out, out
+    assert all(p in out for p in parts), out
+
+
+@pytest.mark.parametrize("name", ["config.yaml", "profiles.yaml"])
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_a_file_in_another_character_set_is_named_with_how_to_save_it(cli, home, name, encoding):
+    (home / name).write_bytes("# written by André\n".encode(encoding))
+    refused(cli("check"), str(home / name), "is not saved as UTF-8 (line 1 holds a character in another encoding)",
+            "Save the file again as UTF-8")
+
+
+@pytest.mark.parametrize("name", ["settings.yaml", "boards.yaml"])
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_an_overlay_in_another_character_set_is_named_and_left_out(cli, home, name, encoding):
+    (home / name).write_bytes("# written by André\n".encode(encoding))
+    code, out = cli("check")
+    assert code == 0 and "Traceback" not in out and name in out
+    assert "it is not saved as UTF-8 (line 1 holds a character in another encoding). Save the file again as UTF-8" in out
+
+
+@pytest.mark.parametrize("text, said", [
+    ("sources: [a]", "sources must be a mapping (names with their settings under them), not a list"),
+    ("sources: feed", "sources must be a mapping (names with their settings under them), not a line of text"),
+    ("sources: {x7: {adapter: feed, trust: [a]}}", "source 'x7': trust must be a mapping (names with their settings under them), not a list")])
+def test_a_list_where_names_belong_is_refused_in_config(cli, home, text, said):
+    (home / "config.yaml").write_text(text, encoding="utf-8")
+    refused(cli("check"), said)
+
+
+@pytest.mark.parametrize("text", ["[a]", "profiles: [a]"])
+def test_a_list_where_names_belong_is_refused_in_profiles(cli, home, text):
+    (home / "profiles.yaml").write_text(text, encoding="utf-8")
+    refused(cli("check"), "must be a mapping (names with their settings under them), not a list")
+
+
+@pytest.mark.parametrize("where", ["taken", "taken/below"])
+def test_a_data_folder_that_is_a_file_is_named(cli, tmp_path, monkeypatch, where):
+    (tmp_path / "taken").write_text("a file", encoding="utf-8")
+    monkeypatch.setenv("NINSHUBUR_HOME", str(tmp_path / where))
+    refused(cli("check"), str(tmp_path / where), "set NINSHUBUR_HOME to a folder you can write to")
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0, reason="needs folder rights that bind this user")
+def test_a_data_folder_that_cannot_be_made_or_written_is_named(cli, home, tmp_path, monkeypatch):
+    shut = tmp_path / "shut"
+    shut.mkdir(mode=0o500)
+    monkeypatch.setenv("NINSHUBUR_HOME", str(shut / "data"))
+    refused(cli("check"), str(shut / "data"), "set NINSHUBUR_HOME to a folder you can write to")
+    monkeypatch.setenv("NINSHUBUR_HOME", str(home))
+    assert cli("status")[0] == 0
+    (home / "ninshubur.db").chmod(0o400)
+    home.chmod(0o500)
+    try:
+        refused(cli("status"), str(home / "ninshubur.db"), "make the file and its folder writable")
+    finally:
+        home.chmod(0o700)
+
+
+def test_a_file_that_is_no_database_is_named(cli, home):
+    (home / "ninshubur.db").write_text("not a database at all, sorry", encoding="utf-8")
+    refused(cli("status"), str(home / "ninshubur.db"), "file is not a database", "move the file away")
+
+
+@pytest.mark.parametrize("code, step", [("SQLITE_FULL", "check that the disk has room"), ("SQLITE_BUSY", "try again when it has finished")])
+def test_a_full_disk_or_a_busy_database_is_named(cli, home, monkeypatch, code, step):
+    def fails(folder):
+        e = sqlite3.OperationalError("no")
+        e.sqlite_errorcode = getattr(sqlite3, code)
+        raise e
+    monkeypatch.setattr("ninshubur.__main__.connect", fails)
+    refused(cli("status"), str(home / "ninshubur.db"), step)
+
+
+def test_a_bug_in_opening_the_database_still_shows_where_it_is(cli, home, monkeypatch):
+    def fails(folder):
+        raise sqlite3.OperationalError("no such column: x")
+    monkeypatch.setattr("ninshubur.__main__.connect", fails)
+    with pytest.raises(sqlite3.OperationalError):
+        cli("status")

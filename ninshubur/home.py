@@ -24,3 +24,18 @@ def ensure_home(home: Path | None = None) -> Path:
             except OSError:
                 pass
     return home
+
+
+def not_utf8(e: UnicodeDecodeError) -> str:
+    """What to say of a file a person wrote in another character set (an older Windows editor does): where, and the way out."""
+    line = e.object.count(b"\n", 0, e.start) + 1
+    return (f"it is not saved as UTF-8 (line {line} holds a character in another encoding). "
+            "Save the file again as UTF-8")
+
+
+def not_a_mapping(value: object) -> str | None:
+    """What to say when a list or a line of text stands where names with settings belong; None when ``value`` is right or empty."""
+    if value is None or isinstance(value, dict):
+        return None
+    got = "a list" if isinstance(value, list) else "a line of text" if isinstance(value, str) else repr(value)[:40]
+    return f"must be a mapping (names with their settings under them), not {got}"

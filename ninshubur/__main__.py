@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import dataclasses
+import errno
 import json
 import random
 import sqlite3
@@ -28,7 +29,7 @@ from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import ConfigError, SourceConfig, load_config
-from .db import connect, connect_readonly, j, one, rows, uj
+from .db import connect, connect_readonly, db_path, j, one, rows, uj
 from .envvars import load_dotenv
 from .explorer.cli import add_commands as add_explore_commands
 from .export import export as export_files
@@ -1752,6 +1753,27 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def cannot_open(e: OSError | sqlite3.Error, home: Path) -> str | None:
+    """What to say, and what to do, when the data folder or its database can't be opened. None for an error that is not the
+    computer's or the file's (a bug of ours), which keeps its traceback."""
+    if isinstance(e, OSError):
+        step = ("free some space on its disk" if e.errno in (errno.ENOSPC, errno.EDQUOT)
+                else "make it a folder you can write to, or set NINSHUBUR_HOME to a folder you can write to")
+        return f"cannot use {e.filename or home}: {e.strerror or type(e).__name__}. The data folder is {home}; {step}"
+    db = db_path(home)
+    match (getattr(e, "sqlite_errorcode", None) or 0) & 0xFF:  # the low byte is the kind, the rest a detail of it
+        case sqlite3.SQLITE_NOTADB | sqlite3.SQLITE_CORRUPT:
+            return (f"cannot read the database {db}: {e}. Put a good copy back, or move the file away and the next command "
+                    "starts an empty one")
+        case sqlite3.SQLITE_READONLY | sqlite3.SQLITE_CANTOPEN | sqlite3.SQLITE_PERM:
+            return f"cannot write to the database {db}: {e}; make the file and its folder writable"
+        case sqlite3.SQLITE_BUSY | sqlite3.SQLITE_LOCKED:
+            return f"another program is using the database {db}: {e}; try again when it has finished"
+        case sqlite3.SQLITE_FULL | sqlite3.SQLITE_IOERR:
+            return f"cannot write to the database {db}: {e}; check that the disk has room"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     with guarded_output():
         return _main(argv)
@@ -1767,6 +1789,11 @@ def _main(argv: list[str] | None) -> int:
             _ = app.conn
     except (PolicyError, ConfigError, ProfileError, SchemaError) as e:
         print(f"refusing to run: {e}", file=sys.stderr)
+        return 3
+    except (OSError, sqlite3.Error) as e:
+        if (why := cannot_open(e, data_home())) is None:
+            raise
+        print(f"refusing to run: {why}", file=sys.stderr)
         return 3
     try:
         return int(args.fn(args, app) or 0)

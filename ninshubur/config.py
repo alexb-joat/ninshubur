@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 
 from . import __version__
-from .home import data_home
+from .home import data_home, not_a_mapping, not_utf8
 from .policy import SECONDS_PER_DAY, Policy, _parse_day, check_url, host_of
 
 # Every request names the crawler: the User-Agent starts with this, whatever config.yaml says, and robots.txt is read for
@@ -237,10 +237,14 @@ def load_config(home: Path | None = None, path: Path | None = None, policy: Poli
     if path is not None:
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        except UnicodeDecodeError as e:
+            raise ConfigError(f"cannot load {path}: {not_utf8(e)}") from e
         except (OSError, yaml.YAMLError) as e:
             raise ConfigError(f"cannot load {path}: {e}") from e
         if not isinstance(raw, dict):
             raise ConfigError(f"{path} is not a mapping")
+        if (why := not_a_mapping(raw.get("sources"))) is not None:
+            raise ConfigError(f"{path}: sources {why}")
     data = _deep_merge(copy.deepcopy(DEFAULTS), raw)   # a copy: a caller that changes its config never changes the defaults
     from .settings import merge_overlay  # settings.yaml: the learnable keys `ninshubur settings apply` wrote (imported here: settings imports config)
     data, overlay_warnings = merge_overlay(data, home or data_home(), announce=not quiet_overlay)
@@ -356,6 +360,8 @@ def _source(name: str, s: Any, policy: Policy | None, warnings: list[str]) -> So
         raise ConfigError(f"source name {name!r}: letters, digits, - and _ only")
     _validate_interval(name, s)
     trust = s.get("trust") or {}
+    if (why := not_a_mapping(trust)) is not None:
+        raise ConfigError(f"source {name!r}: trust {why}")
     added = [] if policy is None else [k for k in policy.get("admission", "required_trust_fields", default=[])
                                        if isinstance(k, str) and k not in TRUST_FIELDS]
     missing = [k for k in (*TRUST_FIELDS, *added) if trust.get(k) in (None, "")]
