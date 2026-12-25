@@ -16,7 +16,7 @@ from ninshubur.config import load_config
 from ninshubur.db import connect
 from ninshubur.export import weekly_digests
 from ninshubur.export_facts import export_provider_facts
-from ninshubur.logs import write_private
+from ninshubur.logs import write_keeping_notes, write_private
 from ninshubur.policy import Policy
 from tests.conftest import NOW, write_config, write_profiles
 
@@ -209,8 +209,10 @@ def test_your_notes_stay_under_their_name_when_the_new_file_cannot_be_written(cl
     [name] = feeds(home)
     (home / "feeds" / name).write_text("MY NOTE", encoding="utf-8")
 
-    def full(*_a, **_k):
-        raise OSError(28, "No space left on device")
+    def full(path, *a, **k):
+        if path.parent.name == "feeds":
+            raise OSError(28, "No space left on device")
+        write_private(path, *a, **k)
     monkeypatch.setattr("ninshubur.logs.write_private", full)
     code, out = cli("digest")
     assert code == 2 and "No space left" in out and feeds(home) == {name: "MY NOTE"}
@@ -224,7 +226,61 @@ def test_a_file_you_name_yourself_is_replaced_as_before(cli, home, tmp_path):
     assert [p.name for p in tmp_path.glob("mine*")] == ["mine.md"]
 
 
-@pytest.mark.parametrize("damaged", ["", "[1]", "{\"digest", "null"])
+@pytest.mark.parametrize("other", ["exports", "only moves the file"])
+def test_a_second_export_at_the_same_instant_neither_stops_the_first_nor_costs_the_note(home, monkeypatch, other):
+    path = write_keeping_notes(home, "d.md", "old")
+    path.write_text("MY NOTE", encoding="utf-8")
+    moves, met = {"rename": os.rename, "replace": os.replace}, []
+
+    def meet(real):
+        def move(src, dst, **k):   # the other program comes just before the first one moves the file with the note
+            if os.fspath(src) == str(path) and not met:
+                met.append(dst)
+                if other == "exports":
+                    write_keeping_notes(home, "d.md", "second")
+                else:
+                    moves["rename"](path, path.with_name("elsewhere.md"))
+            return real(src, dst, **k)
+        return move
+    for name, real in moves.items():
+        monkeypatch.setattr(os, name, meet(real))
+    kept: list = []
+    assert write_keeping_notes(home, "d.md", "first", kept) == path and met
+    files = feeds(home)
+    assert files["d.md"] == "first" and list(files.values()).count("MY NOTE") == 1 and "" not in files.values()
+    assert all(p.exists() for p in kept)
+
+
+def test_a_list_that_cannot_be_written_gets_one_line_and_no_copy_with_every_export(cli, home):
+    (home / "exports.json").mkdir()
+    assert cli("digest")[0] == 0
+    [name] = feeds(home)
+    (home / "feeds" / name).write_text("MY NOTE", encoding="utf-8")
+    for _ in range(3):
+        code, out = cli("digest")
+        assert code == 2 and "exports.json" in out and name in out and out.count("\n") == 1
+    assert feeds(home) == {name: "MY NOTE"}
+
+
+def test_the_daemon_leaves_a_digest_it_cannot_judge_and_says_so_once(home, capsys):
+    write_config(home, sources={})
+    conn = connect(home)
+    policy = Policy.load(home)
+    sug = Suggester(conn, policy, load_config(home, policy=policy), {}, now=lambda: NOW)
+    (home / "exports.json").mkdir()
+    [path] = weekly_digests(conn, sug, home, [], NOW, ZoneInfo("UTC"))
+    path.write_text("MY NOTE", encoding="utf-8")
+    conn.execute("DELETE FROM meta WHERE key='last_digest_week'")
+    for _ in range(2):
+        assert weekly_digests(conn, sug, home, [], NOW, ZoneInfo("UTC")) == []
+    conn.close()
+    err = capsys.readouterr().err
+    assert "exports.json" in err and err.count("\n") == 1 and feeds(home) == {path.name: "MY NOTE"}
+
+
+@pytest.mark.parametrize("damaged", ["", "[1]", "{\"digest", "null", "[" * 200_000, "{\"a\":" * 200_000, "{\"digest\": {\"a\": [1]}}",
+                                     "{\"" + "x" * 5000 + "\": \"1\", \"\\u0000\": \"1\", \"\\ud83d\": \"1\"}"],
+                         ids=["empty", "list", "cut", "null", "nested lists", "nested tables", "a table inside", "odd names"])
 def test_a_damaged_list_of_written_exports_costs_a_copy_and_nothing_else(cli, home, damaged):
     cli("digest")
     (home / "exports.json").write_text(damaged, encoding="utf-8")

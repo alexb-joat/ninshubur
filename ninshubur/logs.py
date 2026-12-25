@@ -86,6 +86,31 @@ def _print_of(path: Path) -> str:
         return ""
 
 
+class CannotJudge(OSError):
+    """An export that is there may hold notes, and the list that would tell can't be written: nothing was changed."""
+
+
+def _move_aside(path: Path) -> Path | None:
+    """Move the file to the first free ``<name>-kept-N``, or None when another program has moved it already. The name is taken by
+    making an empty file, which only one program can do, on every system and also where a disk has no links."""
+    n = 1
+    while True:
+        aside = path.with_name(f"{path.stem}-kept-{n}{path.suffix}")
+        try:
+            os.close(os.open(aside, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            break
+        except FileExistsError:
+            n += 1
+    try:
+        os.replace(path, aside)
+    except BaseException as e:
+        aside.unlink(missing_ok=True)
+        if isinstance(e, FileNotFoundError):
+            return None
+        raise
+    return aside
+
+
 def write_keeping_notes(home: Path, name: str, text: str, kept: list[Path] | None = None) -> Path:
     """Write an export to ``<home>/feeds/<name>`` and give its path. A file there that is not as an export left it holds someone's
     notes: it is renamed to ``<name>-kept-N`` first, and that path is added to ``kept``. ``<home>/exports.json`` remembers the
@@ -95,24 +120,29 @@ def write_keeping_notes(home: Path, name: str, text: str, kept: list[Path] | Non
     def known() -> dict:
         try:
             d = json.loads(store.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return {}
-        return d if isinstance(d, dict) else {}
+        return {k: v for k, v in d.items() if isinstance(v, str)} if isinstance(d, dict) else {}
+
+    def remember(prints: dict) -> None:
+        write_private(store, json.dumps(prints, indent=1, sort_keys=True) + "\n")
     aside = None
-    if path.is_file() and _print_of(path) != known().get(name):
-        n = 1
-        while (aside := path.with_name(f"{path.stem}-kept-{n}{path.suffix}")).exists():
-            n += 1
-        path.rename(aside)
+    if path.is_file() and _print_of(path) != (prints := known()).get(name):
+        try:
+            remember(prints)   # when the list can't be written, every export would look changed and leave another copy
+        except OSError as e:
+            raise CannotJudge(e.errno, f"{store} can't be written ({e.strerror or e}), so nobody can tell whether {name} holds "
+                                       "your notes; it is left as it is") from e
+        aside = _move_aside(path)
     try:
         write_private(path, text)
     except BaseException:
-        if aside:
+        if aside and not path.exists():   # there again: another program's export, and the notes stay under the kept name
             aside.rename(path)
         raise
-    prints = {k: v for k, v in known().items() if (path.parent / k).exists()} | {name: _print_of(path)}
-    with contextlib.suppress(OSError):   # the export is written; without its fingerprint the next one only keeps a copy too many
-        write_private(store, json.dumps(prints, indent=1, sort_keys=True) + "\n")
+    prints = {k: v for k, v in known().items() if os.path.exists(path.parent / k)} | {name: _print_of(path)}
+    with contextlib.suppress(OSError):   # the export is written; the next one says that the list can't be
+        remember(prints)
     if aside and kept is not None:
         kept.append(aside)
     return path

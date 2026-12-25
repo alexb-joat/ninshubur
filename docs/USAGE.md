@@ -150,6 +150,7 @@ The daemon writes one Markdown digest per profile automatically when the ISO wee
 You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
 `<name>-kept-1` and says so. That holds for every export, `run-report` and `provider-facts` too. A file you name with `-o` is replaced.
 `~/.ninshubur/exports.json` holds a fingerprint of each file as it was written; without it the next export keeps one copy too many.
+When that list can't be saved, an export over a file that may hold notes stops with one line and leaves the file; `-o` still works.
 
 ## 6. Onboarding a client
 

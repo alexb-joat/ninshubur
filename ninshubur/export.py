@@ -10,6 +10,7 @@ import html
 import io
 import re
 import sqlite3
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
 from .db import rows, uj
-from .logs import write_keeping_notes, write_private
+from .logs import CannotJudge, write_keeping_notes, write_private
 from .schedule import health_label, status_summary
 
 KIND_LABELS = {
@@ -412,7 +413,10 @@ def weekly_digests(conn: sqlite3.Connection, suggester: Suggester, home: Path, p
         return []
     written = []
     for p in profiles or [None]:
-        written.append(export(conn, suggester, home, what="digest", fmt="md", profile=p, statuses=("new", "accepted", "held"),
-                              since=None, now=now, tz=tz, kept=kept))
+        try:
+            written.append(export(conn, suggester, home, what="digest", fmt="md", profile=p, statuses=("new", "accepted", "held"),
+                                  since=None, now=now, tz=tz, kept=kept))
+        except CannotJudge as e:   # this week's digest is there already: the others still get theirs
+            print(f"weekly digest not written: {e.strerror}", file=sys.stderr)
     conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('last_digest_week', ?)", (week,))
     return written
