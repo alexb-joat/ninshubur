@@ -1009,12 +1009,21 @@ def cmd_sources_add(args, app: App) -> int:
     except KeyError as e:
         print(e.args[0], file=sys.stderr)
         return 2
+    if args.schema and args.schema != spec.schema and args.schema not in spec.schemas:  # `check` rejects it, so it is never written
+        print(f"--schema {args.schema} is not one adapter {args.adapter} writes; use {' or '.join(spec.schemas or (spec.schema,))}, "
+              "or leave --schema out", file=sys.stderr)
+        return 2
     tier = int(args.tier)
+    tier_days = int(app.policy.tier(tier)["review_every_days"])
+    if args.review_every_days is not None and args.review_every_days < 1:
+        print(f"--review-every-days must be 1 or more, got {args.review_every_days}; leave it out for the tier's own {tier_days} days",
+              file=sys.stderr)
+        return 2
     trust = {"tier": tier, "owner": args.owner, "owner_url": args.owner_url, "terms_url": args.terms_url, "licence": args.licence,
              "legal_basis": args.legal_basis, "rate_limit": args.rate_limit,
              "expected_content_type": args.content_type or spec.expected_content_type,
              "schema": args.schema or spec.schema, "reviewed_by": args.reviewed_by, "reviewed_at": time.strftime("%Y-%m-%d"),
-             "review_every_days": args.review_every_days or int(app.policy.tier(tier)["review_every_days"])}
+             "review_every_days": args.review_every_days or tier_days}
     if args.robots_reviewed_status is not None:
         trust["robots_reviewed_status"] = args.robots_reviewed_status
     if args.robots_reviewed_path:  # the loader's own check (1 to 3 prefixes, both fields, https) judges them

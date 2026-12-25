@@ -381,3 +381,19 @@ def test_a_bug_in_opening_the_database_still_shows_where_it_is(cli, home, monkey
     monkeypatch.setattr("ninshubur.__main__.connect", fails)
     with pytest.raises(sqlite3.OperationalError):
         cli("status")
+
+
+# --- sources add and the config's place --------------------------------------------------------------------------------
+ADD = ("sources", "add", "x7", "--adapter", "feed", "--tier", "2", "--owner", "Studio Notes", "--owner-url", "https://blog.example.com/about",
+       "--terms-url", "https://blog.example.com/terms", "--licence", "MIT", "--rate-limit", "1 req/s", "--reviewed-by", "sam",
+       "--param", "feeds=[https://blog.example.com/feed.xml]")
+
+
+@pytest.mark.parametrize("extra, said", [
+    (("--schema", "nope"), "--schema nope is not one adapter feed writes; use feed_entry.v1, or leave --schema out"),
+    (("--review-every-days", "0"), "--review-every-days must be 1 or more, got 0; leave it out for the tier's own 90 days"),
+    (("--review-every-days", "-3"), "--review-every-days must be 1 or more, got -3")])
+def test_what_check_would_reject_is_refused_when_the_source_is_added(cli, home, monkeypatch, extra, said):
+    monkeypatch.setattr("ninshubur.__main__._test_source", lambda *a, **k: pytest.fail("the site was asked"))
+    code, out = cli(*ADD, *extra)
+    assert code == 2 and said in out and not (home / "config.yaml").exists()
