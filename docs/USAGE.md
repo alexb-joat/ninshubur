@@ -1052,22 +1052,22 @@ as it is two places; under `From` the page says that it is one.
 - A page with structured data for several things fills what they leave empty from the table row or the block with the same name (but for spaces
   and capitals: `Oak desk - large` is not `Oak desk`), when that name
   is there once on both sides and the addresses don't differ. It adds no records, names or addresses.
-- A price from the structured data is left empty when the page shows its amount only struck through (`<s>`, `<del>`, `<strike>`) and another
-  price in the same currency stands beside it: the data still holds the old price. The other price is not put in its place. A price struck
-  alone or marked sold out stays, and so does one whose number stands unstruck anywhere on the page, such as a count or a house number. A
-  line struck by style alone is not seen.
-- A price of 0 from the structured data is kept only when the page says there is nothing to pay: a price or admission label with it
-  (`Admission: free`, `Price: £0`, or in two cells of a row), or a line that is nothing else (`Free`, `Free entry`, `£0.00`, and the like in
-  some other languages). Sites write 0 for "ask us", so `Free pick-up`, `Free delivery` or `£0 - ask us` do not count, and a thing that is
-  free but says so only in a sentence or in its data has an empty price. In a list, one `Price: free` keeps every 0 of that page.
-- These two rules hold for every field of type `money`, also a shipping cost, a fee or a deposit. A bare `Free` speaks only for a price or
-  an admission; another cost needs its own label.
-- On a page about one thing, a date from the structured data is left empty when the page's label for that field names a day or month of
-  another year: the data was not updated. A year that belongs to no day or month (a clock time, a room, `since 1987`, `2027` alone) and a
-  year in brackets are not read, and a time in UTC on the neighbouring day at New Year is no disagreement. The day and month are not compared.
+- On a page about one thing, a value from the structured data is left empty in three cases where the page surely speaks against it. Nothing is
+  put in its place, and in every other case the value stays, also when it is wrong. Only the lines between the page's name (its `h1`) and the
+  next heading are read for this, without menus, side boxes and links.
+  - **An old price.** The first price under the name is the data's amount struck through (`<s>`, `<del>`, `<strike>`), with one lower price in the
+    same line and the same currency sign, no words but a few such as `was`, `now` or `statt`, and the amount stands unstruck nowhere on the page.
+    A price in a list or table, a new price in the next line, and a line with other words (`Pay in 3`, `sold out`) raise no doubt.
+  - **A price of 0.** The line `Price on request` (or `POA`, `Preis auf Anfrage` and the like in some other languages) stands under the name,
+    and the page says 0 or free nowhere, but for `Free delivery`, `Free pick-up`, `Free parking` and the like. A 0 on a page that says nothing of
+    its price stays, and so does one beside an empty cart's `£0.00` or a `Free` said of something else.
+  - **A date of another year.** The field's own label has one whole date with day, month and year and nothing else but a clock time
+    (`Starts: 7 May 2027`), one or two years from the data's and not the neighbouring day, and the page names the data's year nowhere outside its
+    footer. A span (`7–9 May 2027`), a date without its day or year, and a date with more words say nothing. A label `Date` that the order names
+    for the field is taken at its word, also when the page means the day it was written.
+  - A page of over 50,000 elements, 200,000 characters of text or 500 lines under its name is not judged.
 - Such a cell is empty as the page gives it. When a list on the same site still has the old price or the 0, the table fills the cell from the
-  list. When the order requires the field, a row whose value was left out is refused whole, so a free event that does not say so is missing
-  from the order.
+  list. When the order requires the field, a row whose value was left out is refused whole.
 - For these two the name of a structured record is what the order reads from `name`, or else from `headline`, `title` or `legalName`.
 - Left out: a label with two different values on the page, a name that is struck through, hidden text, menus, side boxes and footers,
   and a table under a heading such as `Cookies` or `Our team`.
