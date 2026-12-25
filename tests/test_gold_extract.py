@@ -183,3 +183,8 @@ def test_extractor_makes_no_network_or_model_call():
     for word in ("httpx", "requests", "urllib", "socket", "anthropic", "ollama", "subprocess"):
         assert f"import {word}" not in src and f"from {word}" not in src
 
+
+
+def test_an_embed_does_not_hide_the_rest_of_the_page():
+    from ninshubur.gold.extract import page_lines
+    assert page_lines("<p>a</p><embed src=x><p>b</p><object><embed></embed>no</object><svg/><p>c</p>") == ["a", "b", "c"]

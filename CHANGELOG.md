@@ -269,6 +269,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used. The refusal names the command that brings it back once that one is retired.
 - The Google careers example in `config.example.yaml` loads when uncommented and filled in; it lacked `review_every_days`, so every command refused to run.
 - `ninshubur explore reach` while everything is stopped counts no request and says once that fetching is stopped; it reported requests that never went out.
+- A page with an `<embed>`, or a self-closing `<svg/>` or `<math/>`, is read to its end; before, everything after it was silently left out.
 
 ## 0.3.2 - 2026-12-19
 
