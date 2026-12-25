@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import pytest
 
-from ninshubur import orders
+from ninshubur import orders, results
 from ninshubur.config import load_config
 from ninshubur.db import connect
+from ninshubur.explorer import handoff
 from ninshubur.explorer.handoff import Writer, read_inbox
+from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach.orders import Running
 from ninshubur.logs import JsonlLog
 from ninshubur.orders import records_since
@@ -282,3 +284,69 @@ def test_one_link_spelled_with_an_anchor_or_a_session_is_still_one_row(hall, one
     hall.read(ALL, gig(url=SITE + one))
     hall.read(MUSIC, gig(url=SITE + other))
     assert len(hall.rows("name")) == 1
+
+
+# -- what the manual says about days, records an older version kept, and going back to one -------------------------------------
+JUNE = ("2027-06-10", "2027-06-17")
+
+
+def stored(hall):
+    """Main's explorer records as they stand: id, attrs, last read."""
+    return [tuple(r) for r in hall.conn.execute("SELECT id, attrs, last_seen_at FROM items WHERE source='explorer' ORDER BY id")]
+
+
+def test_a_day_that_moves_on_a_page_with_several_is_added_and_the_old_one_stays(hall):
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    hall.read(ALL, gig(starts=JUNE[0]), gig(starts="2027-06-24"))
+    assert hall.rows("starts") == [(JUNE[0],), (JUNE[1],), ("2027-06-24",)]
+    assert records_since(hall.home, hall.order, 0) == 3
+
+
+def test_two_pages_with_another_day_each_make_one_record(hall):
+    hall.read(ALL, gig(starts=JUNE[0]))
+    hall.read(MUSIC, gig(starts=JUNE[1]))
+    assert hall.rows("starts") == [(JUNE[1],)]
+
+
+def test_the_record_an_older_version_kept_for_several_days_is_folded_into_its_day(hall, monkeypatch):
+    with monkeypatch.context() as old:   # before each day was a record of its own, the last day of a page replaced the others
+        old.setattr(reach_orders, "starts_apart", lambda order, records, site: [""] * len(records))
+        hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert hall.rows("starts") == [(JUNE[1],)]
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert len(stored(hall)) == 3 and hall.rows("starts") == [(d,) for d in JUNE]
+    assert records_since(hall.home, hall.order, 0) == 3   # one more than the rows, while the old hand-off line is kept
+
+
+@pytest.mark.parametrize("path", ["/#/e/1", "/show?sid=101"])
+def test_a_record_kept_under_a_link_without_its_route_or_sid_shows_once_after_the_next_read(hall, monkeypatch, path):
+    with monkeypatch.context() as old:   # the id an older version gave: the link without them
+        old.setattr(handoff, "_same_link", handoff.canonical)
+        hall.read(ALL, gig(url=SITE + path))
+    hall.read(ALL, gig(url=SITE + path))
+    assert len(stored(hall)) == 2 and hall.rows("url") == [(SITE + path,)]
+
+
+def test_the_join_changes_nothing_stored_so_taking_it_away_shows_every_record_again(hall, monkeypatch):
+    hall.read(ALL, gig())
+    hall.read(MUSIC, gig(url=OAK + "/", place="Main hall"))
+    before = stored(hall)
+    assert hall.rows("name") == [("Oak Trio",)] and stored(hall) == before
+    monkeypatch.setattr(results, "_one_row_a_thing", lambda conn, order, mine: mine)
+    assert hall.rows("name") == [("Oak Trio",)] * 2 and stored(hall) == before
+
+
+def test_an_older_version_reads_on_beside_the_days_already_kept(hall, monkeypatch):
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    monkeypatch.setattr(reach_orders, "starts_apart", lambda order, records, site: [""] * len(records))
+    monkeypatch.setattr(results, "_one_row_a_thing", lambda conn, order, mine: mine)
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert hall.rows("starts") == [(JUNE[0],), (JUNE[1],), (JUNE[1],)]   # both days stay, and the last one is there twice
+
+
+def test_branches_on_one_careers_page_stay_apart_when_the_order_requires_the_town(home, policy):
+    s = needs(policy, home, "place")
+    s.read(ALL, gig("Line cook", f"{SITE}/careers", place="Oslo"))
+    s.read(MUSIC, gig("Line cook", f"{SITE}/careers/", place="Bergen"))
+    assert s.rows("place") == [("Bergen",), ("Oslo",)]
+    s.conn.close()

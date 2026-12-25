@@ -1207,11 +1207,16 @@ other capitals. The table shows one row for them: the values of the thing's own 
 the others. This needs one field read from `url`, and all of the following: one site; the same address, where `www.`, a slash at the end and
 `index.html` do not count; the same name, which may differ only in case, spacing, a closing stop, the shape of quotes and dashes and a word for
 whether the thing can be had (sold, reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other
-difference keeps both rows, and so does a page that shows both, another name at that address, or another day in the field read from `startDate`.
+difference keeps both rows, and so does a page that shows both, another name at that address, another day in the field read from `startDate`, or
+another value in a field the order requires. A route after `#` (`#/shows/1`) and a `sid` of up to ten digits are part of an address.
+
+If two branches can share a name and a careers or locations page, require the field that tells them apart, such as the town. Without that,
+`/careers` for one and `/careers/` for the other are one row.
 
 A play or a class is often on one page several times, with one name, one link and another day each. Each day is a row of its own when the order
-reads a field from `startDate`, and each counts for `stop: {records: ...}`. Two that differ in another field only, such as the price, are one
-row with the values of the last.
+reads a field from `startDate`, and each counts for `stop: {records: ...}`. Two that differ only in a field the order does not require, such as the price, are one
+row with the values of the last. This looks at one page at a time: two pages that give one name and the same link, each with another day, make
+one record with the day read last.
 
 ## 6i. Empty cells in an order's rows
 
@@ -1352,7 +1357,9 @@ the change stay in the table, with an empty currency.
 **When an order stops.** *Stop at records* counts different records: a record on two pages of a site,
 or read again, counts once. The Orders list counts the same way. Rows that the order's own words leave out of the table (6l) are
 counted too, because their records are stored. Two records are the same when their site and the values of their
-required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
+required fields are. When one page shows them with different days in the field read from `startDate`, each day is a record of its own, so a play
+with 30 performances counts 30. A day that moves on such a page is added, and the old day stays. The count can then be higher than the number
+of rows. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
 hold whatever the count says.
 
