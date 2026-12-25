@@ -120,3 +120,12 @@ def test_an_output_that_cannot_be_written_is_named_in_one_line(cli, tmp_path, wh
         code, out = cli(what, "-o", str(target))
         assert code == 2 and len(out.splitlines()) == 1 and str(target) in out and "cannot write" in out, out
     assert [p for p in sorted(tmp_path.rglob("*")) if p.name.endswith(".tmp")] == [] and set(before) <= set(tmp_path.rglob("*"))
+
+
+def test_suggestions_are_a_csv_unless_you_name_a_format(cli, home):
+    code, out = cli("suggestions")
+    [path] = (home / "feeds").iterdir()
+    assert code == 0 and path.suffix == ".csv" and str(path) in out
+    assert path.read_text(encoding="utf-8-sig").startswith("id,kind,profile,status,")
+    assert cli("suggestions", "--format", "md")[1].rstrip().endswith(".md")
+    assert cli("digest")[1].rstrip().endswith(".md") and cli("items")[1].rstrip().endswith(".csv")

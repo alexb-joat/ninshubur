@@ -75,6 +75,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - A full disk, or a stop half way, no longer leaves `provider-facts.json` cut off with the good copy gone: the old file stays until the new one is whole, as with every other export. The file is now readable by you only, like the rest of `feeds/`; a program that reads it under another account needs its own copy.
 - Two programs that write the same file at once, such as the daemon and `accept` with the calendar, no longer stop each other with `FileNotFoundError` or mix their texts. A write that fails leaves no `.tmp` file behind.
 - `ninshubur export` with an `-o` that can't be written, such as a folder, says so in one line that names the path and ends with exit code 2. It ended in a traceback.
+- `ninshubur export suggestions` writes the CSV its help promises. Without `--format` it wrote the Markdown digest; `--format md` still does.
 
 ## 0.3.2 - 2026-12-19
 

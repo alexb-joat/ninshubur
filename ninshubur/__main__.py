@@ -1461,7 +1461,9 @@ def cmd_export(args, app: App) -> int:
 
 
 def _export(args, app: App) -> int:
-    if args.what == "run-report":  # main_db is off for it (see _main): it reads the database read-only
+    if args.what == "run-report":
+        args.format = args.format or "md"
+        # main_db is off for it (see _main): it reads the database read-only
         return run_report(args, app.home, app.now())
     if args.what == "provider-facts":
         path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None)
@@ -1496,7 +1498,9 @@ def _export(args, app: App) -> int:
         print(f"  fill the label column with one of: {', '.join(q.labels)}; note is free text; leave the other columns as they are")
         return 0
     try:
-        fmt = "csv" if args.what in ("items", "prospects") and args.format == "md" else args.format
+        fmt = args.format or ("md" if args.what == "digest" else "csv")
+        if args.what in ("items", "prospects") and fmt == "md":
+            fmt = "csv"
         path = export_files(app.conn, app.suggester, app.home, what=args.what, fmt=fmt, profile=args.profile,
                             statuses=statuses, since=parse_since(args.since, app.now()), now=app.now(), tz=app.tz,
                             out=Path(args.output) if args.output else None, event=args.event)
@@ -1728,7 +1732,8 @@ def build_parser() -> argparse.ArgumentParser:
     ex.add_argument("--exclude", action="append", default=[], metavar="SHEET",
                     help="label-sheet: leave out every subject already on this earlier sheet (repeatable)")
     ex.add_argument("--event", help="prospects: one event (item id or uid)")
-    ex.add_argument("--format", choices=["md", "html", "csv", "json"], default="md", help="json: run-report only")
+    ex.add_argument("--format", choices=["md", "html", "csv", "json"],
+                    help="default: md for the digest and run-report, csv for the rest; json: run-report only")
     ex.add_argument("--profile")
     ex.add_argument("--status", default="new,accepted,held", help="comma list; default new,accepted,held")
     ex.add_argument("--since", metavar="7d", help="only suggestions/items updated in the last N d/w/h")
