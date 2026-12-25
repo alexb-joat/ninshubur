@@ -134,7 +134,7 @@ New in 0.3.0. `ninshubur serve` opens Ninshubur's own web page on `127.0.0.1` (t
 
 <sub>The Crawler screen (new in 0.3.0) after a Look now, from a demo data home with invented companies (`ninshubur demo`), not from live data.</sub>
 
-Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c). One command does keep pages: `ninshubur gold build` saves the pages of an evaluation set you ask for, only under `gold/` in your data folder, readable by your user only, for at most 90 days, and `ninshubur forget NAME` deletes the ones that show the name (docs/USAGE.md, section 8g).
+Every step of a fetch can be watched live, page text included, and `ninshubur look SOURCE` fetches one source now to watch it, storing nothing; the page text exists only in memory and on an owner-only local socket, never on disk (docs/USAGE.md, section 8c). One command does keep pages: `ninshubur gold build` saves the pages of an evaluation set you ask for, only under `gold/` in your data folder, readable by your user only, for at most 90 days, and `ninshubur forget person|company NAME` deletes the ones that show the name (docs/USAGE.md, section 8g).
 
 The page has six tabs, Overview · Crawler · Prompts · Results · Orders · Performance, picked at the top or by the address (`#overview`, `#crawler`, `#prompts`, `#results`, `#orders`, `#performance`):
 

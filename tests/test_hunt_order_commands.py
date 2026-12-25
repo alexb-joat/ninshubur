@@ -61,7 +61,8 @@ FORM = {"id": "open-days", "title": "t", "question": "q",
 # a page of objects: enough of h(), put() and the form's widgets to type in the field table and read what it shows
 DOM = """
 const flat = (a) => a.flat(9).filter(Boolean);
-const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: flat(kids), on: {}, value: '', addEventListener(t, f) { this.on[t] = f; }, querySelectorAll: () => [] });
+const h = (tag, props, ...kids) => ({ tag, props: props || {}, kids: flat(kids), on: {}, value: '', querySelectorAll: () => [],
+  addEventListener(t, f) { this.on[t] = f; } });
 const put = (box, ...kids) => { box.kids = flat(kids); };
 const saveFlow = () => 0, bind = () => h('input'), X = { menu: () => h('button') }, edited = () => {}, kbd = () => null, st = (a, b) => b;
 const all = (n, label, out = []) => {
