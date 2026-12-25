@@ -131,3 +131,9 @@ def test_a_term_that_always_fails_takes_its_turn_like_the_others(home):
         reach(c, only="mastodon")
         clock.t += 86400
     assert asked == ["bada", "badb", "tides", "herons", "bada", "badb"]
+
+
+def test_an_accented_term_is_asked_as_its_plain_letters():
+    assert "topic:zurich-grants&" in search.plan_for("github", "Zürich grants").url
+    assert search.plan_for("mastodon", "Požarevac").url.split("?")[0].endswith("/tag/pozarevac")
+    assert search.plan_for("mastodon", "médiation").key == "explorer:mastodon:mediation"
