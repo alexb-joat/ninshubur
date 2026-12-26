@@ -8,13 +8,12 @@ from dataclasses import replace
 
 import httpx
 import pytest
+from test_fetch import HOST, SPEC, SRC, make, read_jsonl, run
 
 from ninshubur import detectors
 from ninshubur.export import _cell
 from ninshubur.fetch import FetchPlan
 from ninshubur.parse.htmltree import parse_html
-
-from test_fetch import HOST, SPEC, SRC, make, run
 
 TEXT = {"Content-Type": "text/plain"}
 ALLOW = {"body": "User-agent: *\nAllow: /\n", "headers": TEXT}
@@ -122,3 +121,45 @@ def test_nested_links_over_many_empty_elements_are_listed_quickly():
     links = doc.links()
     assert time.perf_counter() - start < 1.5
     assert len(links) == 190 and {(href, text) for href, text, _ in links} == {("/a", "tail")}
+
+
+def _gate(path_from: str, path_to: str, set_cookie: bool = True):
+    headers = [("Location", f"https://{HOST}{path_to}")] + ([("Set-Cookie", "seen=1; Path=/")] if set_cookie else [])
+    return {(HOST, path_from): lambda r: httpx.Response(302, headers=headers)}
+
+
+# A site that wants its cookie back: the page redirects to itself, or to a second address that sets the cookie and sends
+# the reader back, so the last answer of the chain need not be the one that sets it.
+COOKIE_GATES = [_gate("/page", "/page"), {**_gate("/page", "/set"), **_gate("/set", "/page", set_cookie=False)},
+                {**_gate("/page", "/set", set_cookie=False), **_gate("/set", "/page")}]
+
+
+@pytest.mark.parametrize("gate", COOKIE_GATES)
+def test_a_cookie_gate_is_a_page_that_cannot_be_read_not_an_integrity_finding(home, policy, gate):
+    f, conn, seen, clock = make(home, policy, {(HOST, "/robots.txt"): ALLOW, **gate})
+    got = _fetch(f, f"https://{HOST}/page")
+    assert got.error == "refused:needs_cookie" and got.findings == []
+    assert any(e.get("code") == "needs_cookie" for e in read_jsonl(home / "logs" / "policy.jsonl"))
+
+
+@pytest.mark.parametrize("gate,hops", [
+    ({**_gate("/page", "/set", set_cookie=False), **_gate("/set", "/page", set_cookie=False)}, None),  # no cookie asked
+    ({(HOST, "/page"): lambda r: httpx.Response(302, headers=[("Location", "https://elsewhere.example/"),
+                                                              ("Set-Cookie", "seen=1")])}, None),     # leaves the site
+    (_gate("/page", "/page"), 0),                                  # a caller that follows nothing learns nothing about gates
+])
+def test_other_redirects_past_the_limit_stay_integrity_findings(home, policy, gate, hops):
+    f, conn, seen, clock = make(home, policy, {(HOST, "/robots.txt"): ALLOW, **gate})
+    if hops is not None:
+        f.max_hops = hops
+    got = _fetch(f, f"https://{HOST}/page")
+    assert [(x.severity, x.code) for x in got.findings] == [("integrity", "off_host_redirect")]
+
+
+def test_a_cookie_gated_robots_txt_leaves_the_site_unread_and_says_why(home, policy):
+    routes = {**_gate("/robots.txt", "/robots.txt"), (HOST, "/page"): {"body": [{"a": 1}]}}
+    f, conn, seen, clock = make(home, policy, routes)
+    got = _fetch(f, f"https://{HOST}/page")
+    assert got.error == "refused:robots_unreachable" and (HOST, "/page", "GET", False) not in seen.calls
+    assert any(e["event"] == "robots_redirect_refused" and "cookie" in e["reason"]
+               for e in read_jsonl(home / "logs" / "policy.jsonl"))

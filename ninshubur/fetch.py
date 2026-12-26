@@ -882,6 +882,7 @@ class Fetcher:
 
         url = plan.url
         hops = 0
+        cookie_asked = False  # whether any redirect of this chain set one
         expected = plan.expected_content_type or src.expected_content_type or spec.expected_content_type
         t0 = self.now()
         result = Fetched(plan=plan, status=None, fetched_at=now, final_url=url)
@@ -930,6 +931,7 @@ class Fetcher:
             result.headers = {k.lower(): v for k, v in resp.headers.items()}
             if resp.status_code in REDIRECT_CODES:
                 hops += 1
+                cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 loc = resp.headers.get("location", "")
                 target = redirect_target(url, loc)
                 if target is None:  # an address nothing can read: this page fails; it says nothing about the source
@@ -948,6 +950,17 @@ class Fetcher:
                                            "code": bad_url, "reason": "redirect to a URL the rules refuse",
                                            **({"look": True} if self.look else {})})
                     result.error = f"refused:{bad_url}"
+                    break
+                if (cookie_asked and self.max_hops and hops > self.max_hops and not bad_url
+                        and same_site(host_of(target), host)):
+                    # No cookie is kept, so a site that redirects until its cookie comes back never ends: a page that
+                    # can't be read, not an integrity finding that would quarantine the source. The answer that sets the
+                    # cookie need not be the last one of the chain.
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target[:300],
+                                           "code": "needs_cookie",
+                                           "reason": "redirects past the limit after setting a cookie, and none is sent back",
+                                           **({"look": True} if self.look else {})})
+                    result.error = "refused:needs_cookie"
                     break
                 if hops > self.max_hops or bad_url or not same_site(host_of(target), host):
                     result.findings.append(detectors.Finding("integrity", "off_host_redirect", host_of(target) or loc[:60]))
@@ -1199,9 +1212,12 @@ class Fetcher:
         - Redirects: followed up to five hops (2.3.1.2) within the same site (the host or its www twin). A redirect to
           another site is not followed, because this fetcher contacts allowlisted hosts only; it and a sixth hop both
           leave robots.txt unreachable (the RFC would allow everything after five hops).
+        - A cookie gate (redirects until a cookie comes back) is such a sixth hop: no cookie is kept, the rules are never
+          seen, so the host is left alone.
         - Size: the first 500 KiB are parsed, cut at the last full line (2.5); more is never read.
         - A bomb, a corrupt or unrequested encoding, or a deadline overrun: unreachable, never "no rules"."""
         url = f"https://{host}/robots.txt"
+        cookie_asked = False
         for _ in range(ROBOTS_MAX_HOPS + 1):
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
@@ -1215,6 +1231,7 @@ class Fetcher:
                     self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": thost or "?",
                                            "reason": "robots.txt redirects to another site; read as unreachable"})
                     return "", None
+                cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 url = target
                 continue
             if resp.status_code != 200:
@@ -1235,7 +1252,9 @@ class Fetcher:
                 text = text[:cut + 1]
             return text, 200
         self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": host_of(url),
-                               "reason": f"more than {ROBOTS_MAX_HOPS} redirects; read as unreachable"})
+                               "reason": f"more than {ROBOTS_MAX_HOPS} redirects"
+                                         f"{' after setting a cookie, and none is sent back' if cookie_asked else ''}"
+                                         f"; read as unreachable"})
         return "", None
 
     def _record(self, r: Fetched, src: SourceConfig, state, conditional: bool, boosted: bool) -> None:
