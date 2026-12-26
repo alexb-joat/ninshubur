@@ -2046,9 +2046,10 @@ def build_parser() -> argparse.ArgumentParser:
     fg.add_argument("--lift", action="store_true", help="take the name off the forgotten list (restores nothing)")
     fg.set_defaults(fn=cmd_forget)
     sw = sub.add_parser("sweep", help="run the retention sweep now, after showing what it would delete",
-                        description="Deletes what is past its date, and stored comments in which a person offers their own work. "
-                                    "`ninshubur run` deletes only what is past its date, never those comments. Says how many "
-                                    "rows go and asks first. Cannot be undone.")
+                        description="Deletes what is past its date, and stored comments recognised as a person offering their "
+                                    "own work (the filter misses many). The sweep made by `ninshubur run` never deletes those "
+                                    "comments. Says how many database rows go (saved gold pages are not counted) and asks "
+                                    "first. Cannot be undone.")
     sw.add_argument("--dry-run", action="store_true", help="show what would be removed; change nothing")
     sw.add_argument("--yes", action="store_true", help="delete without asking (needed when not typed at a terminal)")
     sw.set_defaults(fn=cmd_sweep)
