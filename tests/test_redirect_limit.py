@@ -7,6 +7,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from ninshubur import health
 from ninshubur.db import one
 from tests.conftest import Env, write_config
 
@@ -66,6 +67,14 @@ def test_a_long_chain_on_the_same_site_is_a_failed_request_and_heals_by_itself(e
     env.site.hops = 1
     visit(env)
     assert env.source("blog")["health"] == "ok" and items(env) == 1
+
+
+def test_a_chain_that_stays_too_long_is_said_by_health_after_some_days(env):
+    env.site.hops = 3
+    for _ in range(4):
+        visit(env)
+    said = {r.code: r.text for r in health.check(env.home, env.clock.now()).why}
+    assert "redirect_limit" in said["source_failing"]
 
 
 @pytest.mark.parametrize("to", ["https://elsewhere.example.net/feed.xml", f"http://{HOST}/feed.xml",
