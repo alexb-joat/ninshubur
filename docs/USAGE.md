@@ -1558,7 +1558,9 @@ or a timer must pass it). It cannot be undone. `ninshubur forget company "Radium
 the same for a company and also removes its stored postings, signals and qualify answers.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
-  both removed and both kept out. A company is matched by any stored spelling, its domain or its key.
+  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. Where a
+  word before the legal form may be part of the name ("Nordic Spa Ltd" for "Nordic"), the company is only listed
+  under "close matches, not deleted".
 - **Kept out.** The forgotten list holds salted hashes, never names. `ninshubur status` counts them.
   `--lift` takes a name off the list after a typing mistake; it restores nothing. For a company it
   matches with the legal form taken off on both sides (lifting "Radium Labs" also lifts a forgotten
