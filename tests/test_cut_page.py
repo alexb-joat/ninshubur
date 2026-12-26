@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import httpx
 import pytest
+import yaml
 
 from ninshubur import cutpage, health
 from ninshubur.db import one, rows
@@ -256,3 +257,59 @@ def test_a_medium_edit_of_a_shown_item_during_recovery_counts_once(env):
     assert held(env) == 1
     assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE held=1 AND tainted=1")["n"] == 1
     assert one(env.conn, "SELECT COUNT(*) AS n FROM taint_events")["n"] == 2  # the cut page and the edit
+
+
+def test_after_a_day_health_names_the_way_out_for_an_address_that_never_answers_whole(env):
+    visit(env)
+    visit(env, CUT)
+    env.site.body = rss(*[entry(i) for i in range(8)])
+    env.clock.advance(3600)
+    env.run_once(force=True)
+    assert "--clear" not in said(env)["source_suspect"]
+    env.clock.advance(2 * DAY)
+    assert "`ninshubur sources review blog --clear`" in said(env)["source_suspect"]
+
+
+def two_feeds(env, site, *names: str) -> Env:
+    """The same source with these feeds in its config, read as a new start reads it."""
+    cfg = yaml.safe_load((env.home / "config.yaml").read_text())
+    cfg["sources"]["blog"]["params"]["feeds"] = [f"https://{HOST}/{n}" for n in names]
+    write_config(env.home, cfg["sources"])
+    e = Env(env.home, {(HOST, "*"): site}, clock=env.clock)
+    e.site = site
+    return e
+
+
+class TwoFeeds(Site):
+    other = rss(*[entry(i) for i in range(10, 13)])
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/other.xml":
+            return httpx.Response(200, content=self.other, headers={"Content-Type": "application/rss+xml"})
+        return super().__call__(request)
+
+
+def test_a_cut_feed_taken_out_of_the_config_does_not_keep_the_source_suspect(env):
+    site = TwoFeeds()
+    env = two_feeds(env, site, "feed.xml", "other.xml")
+    visit(env)
+    visit(env, CUT)
+    site.other = rss(*[entry(i) for i in range(10, 14)])
+    env = two_feeds(env, site, "other.xml")
+    visit(env)
+    visit(env)
+    assert src(env)[0] == "suspect" and held(env) == 1  # still three whole reads of what is left
+    visit(env)
+    assert (src(env)[0], held(env)) == ("ok", 0)
+
+
+def test_a_second_cut_feed_still_has_to_be_read_whole_when_one_is_taken_out(env):
+    site = TwoFeeds()
+    env = two_feeds(env, site, "feed.xml", "other.xml")
+    visit(env)
+    site.other = CUT
+    visit(env, CUT)
+    env = two_feeds(env, site, "other.xml")
+    for _ in range(4):
+        visit(env)
+    assert src(env) == ("suspect", cutpage.REASON)

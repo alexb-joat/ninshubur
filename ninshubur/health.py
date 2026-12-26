@@ -401,9 +401,11 @@ def _source_suspect(home: Path, now: float, excused: list[tuple[float, float]], 
     name, held, since = cut[0]
     more = f" and {len(cut) - 1} more" if len(cut) > 1 else ""
     wait = f", {held} new item{'s wait' if held != 1 else ' waits'}" if held else ""
+    stuck = (f" If it has not after a day, `ninshubur sources review {_name(name)}` shows why, and with --clear it releases the "
+             "items.") if now - since > 86400 else ""
     return Reason("source_suspect", f"A page from {_name(name)}{more} was cut off: what it gave before still shows{wait}. It goes "
                                     f"on by itself after {cutpage.CLEAN_READS} whole reads; `ninshubur run --source {_name(name)}` "
-                                    "reads it now.", since or now, "degraded")
+                                    f"reads it now.{stuck}", since or now, "degraded")
 
 
 def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:

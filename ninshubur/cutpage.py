@@ -10,6 +10,7 @@ cleared it. Now the source recovers by itself after ``CLEAN_READS`` whole reads 
 - the text that did arrive must trip no high content detector;
 - while recovering, new items are held and items already shown keep their last good text; one edited to text a detector
   doubts is stored and held, as on any source;
+- an address taken out of the config is no longer waited for;
 - any high finding, schema drift or low reputation ends the recovery, and a person has to look;
 - an address that stays cut, with no whole read between, is one fault; a new cut after a whole read counts again toward
   quarantine as before, and more than ``CUTS_A_WEEK`` faults in seven days need a person.
@@ -17,6 +18,7 @@ cleared it. Now the source recovers by itself after ``CLEAN_READS`` whole reads 
 from __future__ import annotations
 
 import codecs
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -37,6 +39,11 @@ _AT_THE_END = frozenset(expat.errors.codes[m] for m in (
     expat.errors.XML_ERROR_UNCLOSED_CDATA_SECTION))  # expat says these only when the input has run out
 _FEED = re.compile(r"<(?:rss|feed|rdf:RDF)(?:[\s>/]|$)")
 _DECLARATION = re.compile(r"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+
+
+def config_mark(params: dict | None) -> str:
+    """Tells whether a source's params are still those it had when its page was cut."""
+    return hashlib.sha256(json.dumps(params or {}, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def _text(body: bytes) -> str | None:

@@ -298,7 +298,7 @@ class Ingestor:
         if (not self.replaying and doc_high and not drift and not parsed.items and rep.health_before in ("ok", "suspect")
                 and (recovering or rep.health_before == "ok") and {f.code for f in doc_findings} <= cutpage.CODES
                 and cutpage.looks_cut(fetched.body, allowlisted_hosts=tuple(sorted(spec.hosts)))):
-            return self._cut_page(rep, fetched, probe, recovering)
+            return self._cut_page(rep, fetched, probe, recovering, cutpage.config_mark(src.params))
         if doc_high:
             codes = detectors.codes(doc_high)
             rep.codes.extend(codes)
@@ -513,7 +513,7 @@ class Ingestor:
     def _set_cut(self, name: str, probe: dict) -> None:
         self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (cutpage.STATE + name, j(probe)))
 
-    def _cut_page(self, rep: IngestReport, fetched: Fetched, probe: dict, recovering: bool) -> IngestReport:
+    def _cut_page(self, rep: IngestReport, fetched: Fetched, probe: dict, recovering: bool, config: str) -> IngestReport:
         name, key, now = rep.source, fetched.plan.key, self.now()
         cuts = [t for t in probe.get("cuts", []) if now - t < cutpage.WEEK_S]
         pages = probe.get("pages", {}) if recovering else {}
@@ -526,7 +526,7 @@ class Ingestor:
             spent += before - self.adjust_reputation(name, self.rep.get("taint_high", -0.25))
             cuts.append(now)
         pages[key] = {"good": 0}
-        self._set_cut(name, {"since": since, "cuts": cuts, "spent": spent, "pages": pages})
+        self._set_cut(name, {"since": since, "cuts": cuts, "spent": spent, "pages": pages, "config": config})
         self._ask_in_full(key)
         self.conn.execute("UPDATE source_stats SET parse_fail=parse_fail+1 WHERE source=?", (name,))
         health = self._reevaluate_health(name, cut=True, credit=spent)
@@ -536,6 +536,21 @@ class Ingestor:
         rep.health_after = health
         rep.reputation = float(self.source(name)["reputation"])
         return rep
+
+    def drop_cut_addresses(self, name: str, params: dict | None, planned: list[str]) -> None:
+        """Stop waiting for a cut address that the source no longer plans, or it stays ``suspect`` for good. With none
+        left, every planned address has to be read whole before the source is ``ok`` again."""
+        probe = self._cut_of(name)
+        pages = probe.get("pages")
+        # only after a change of params: some adapters plan other addresses from one run to the next
+        if not pages or not planned or set(pages) <= set(planned) or probe.get("config") == cutpage.config_mark(params):
+            return
+        kept = {k: v for k, v in pages.items() if k in planned}
+        if not kept:
+            kept = {k: {"good": 0} for k in planned}
+            for k in planned:
+                self._ask_in_full(k)  # a 304 would never count as a whole read
+        self._set_cut(name, {**probe, "pages": kept})
 
     def _recovered(self, name: str, key: str) -> bool:
         """Count a whole read of a cut address. After ``CLEAN_READS`` of each, the source is ``ok`` again, gets back what
