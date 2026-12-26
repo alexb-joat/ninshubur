@@ -83,11 +83,15 @@ def person_norm(name: object) -> str:
     return " ".join(s.translate(_SEPARATORS).split())
 
 
+# Forms ``forget`` also takes off. Kept here: adding them to ``LEGAL_FORMS`` would change how crawled companies are joined.
+_MORE_FORMS = frozenset({"kgaa", "mbh", "ohg", "gbr"})
+
+
 def _form_kind(word: str) -> str | None:
     """"sure" for a legal form ("Inc", "Ltd.", "S.A."), "maybe" for a word that is one only beside a sure one ("Co", "KG",
     "AG", and the "&" of "GmbH & Co. KG"), else None."""
     w = unicodedata.normalize("NFKC", word).casefold().strip(",;")
-    if _clean(w) in LEGAL_FORMS or _DOTTED_FORM.match(w):
+    if _clean(w) in LEGAL_FORMS or _clean(w) in _MORE_FORMS or _DOTTED_FORM.match(w):
         return "sure"
     if _clean(w) in AMBIGUOUS_FORMS or w == "&":
         return "maybe"
@@ -104,9 +108,18 @@ def without_legal_form(name: str) -> str:
     while start > 1 and (kind := _form_kind(words[start - 1])) is not None:
         start -= 1
         sure = sure or kind == "sure"
+    # "AG & Co. KG": a form, then "& Co KG", is one compound form. "Sam & Co. KG" has a name before the "&" and stays.
+    run = [_clean(unicodedata.normalize("NFKC", w).casefold().strip(",;")) for w in words[start:]]
+    sure = sure or (len(run) >= 4 and run[-2:] == ["co", "kg"])
     if sure:
         words = words[:start]
     return " ".join(words).rstrip(",;")
+
+
+def company_norms(name: object) -> set[str]:
+    """What a company's name is compared by: ``normalise_name``, also of the name without a compound legal form, so "Acme
+    Rockets GmbH & Co. KG" and "Acme Rockets" are one company. "Acme Rockets Bank" and "Acme & Co" are others."""
+    return {normalise_name(name), normalise_name(without_legal_form(name))} - {""}
 
 
 def match_norm(text: object) -> str:
@@ -258,7 +271,7 @@ class Forgotten:
             both = [y for x in names for y in (x, without_address(x), without_address(x, capitals=met))]      # a title makes no second person
             values = {f"name:{n}" for n in (person_norm(x) for x in both) if n}
         else:
-            values = {f"name:{n}" for n in (normalise_name(x) for x in names) if n}
+            values = {f"name:{n}" for x in names for n in company_norms(x)}
             values |= {f"domain:{d}" for d in (company_domain(x) for x in domains) if d}
             values |= {f"key:{k}" for k in keys if k}
         return sorted(self._mark(etype, v) for v in values)
@@ -530,7 +543,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.names = sorted({e["name"] for e in t.entities} | {query})
         t.already_forgotten = fg.has("person", name=query)
     else:
-        qnorm, qdomain = normalise_name(query), company_domain(query)
+        qnorm, qnorms, qdomain = normalise_name(query), company_norms(query), company_domain(query)
         keys = {k for k in (name_key(qnorm) if qnorm else None, domain_key(qdomain) if qdomain else None, query) if k}
         names, domains = {query}, {qdomain} if qdomain else set()
         resolved = []
@@ -545,7 +558,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         for _ in range(3):  # a spelling can lead to a domain and the domain to more spellings: settle in a few rounds
             before = (len(hit_items), len(hit_ents), len(keys))
             for it, r in resolved:
-                if r.key in keys or (qnorm and r.norm == qnorm) or (r.domain and r.domain in domains):
+                if r.key in keys or r.norm in qnorms or company_norms(r.name) & qnorms or (r.domain and r.domain in domains):
                     hit_items[int(it["id"])] = it
                     keys.add(r.key)
                     names.add(r.name)
@@ -555,7 +568,7 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
                     if raw:
                         names.add(raw)
             for e in ents:
-                if e["key"] in keys or (qnorm and normalise_name(e["name"]) == qnorm) or (e["domain"] and e["domain"] in domains):
+                if e["key"] in keys or company_norms(e["name"]) & qnorms or (e["domain"] and e["domain"] in domains):
                     hit_ents[int(e["id"])] = e
                     keys.add(e["key"])
                     names.add(e["name"])
@@ -575,9 +588,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.suggestions = [int(s["id"]) for s in rows(conn, "SELECT id, entity_keys FROM suggestions WHERE status != 'redacted'")
                          if keyset & {str(k) for k in uj(s["entity_keys"], [])}]
         t.already_forgotten = fg.has("company", name=query, domain=qdomain)
-        norms = {normalise_name(n) for n in t.names} - {""}
+        norms = {x for n in t.names for x in company_norms(n)}
         t.staff_rows = sum(1 for p in rows(conn, "SELECT company FROM entities WHERE type='person' AND company IS NOT NULL")
-                          if normalise_name(p["company"]) in norms)
+                          if company_norms(p["company"]) & norms)
     ids = [int(e["id"]) for e in t.entities]
     if ids:
         t.links = int(one(conn, f"SELECT COUNT(*) AS n FROM item_entities WHERE entity_id IN ({','.join('?' * len(ids))})", ids)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
