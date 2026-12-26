@@ -1443,14 +1443,16 @@ and the `unclear` column of the table, the CSV and the sheet says why:
 - **`today`, when the page gives no time zone.** `today` is worked out each time the table is made. A deadline from yesterday is unclear while
   it is still yesterday somewhere on Earth, and leaves the table after that. When the cell has a zone, the clock of that zone decides.
 - **A word with "not" straight beside it**, or a text cut at its `max` before the word was found.
+- **A word the text may shut out**, in English: "outside Serbia", "all except Serbia", "anywhere but Serbia", "Serbia excluded",
+  "not in Serbia". One place in the text that says the word plainly is enough for a "yes".
 
 **Look at the counts once.** The preview, the table and the sheet say how many rows each condition left out and how many are unclear, for example "3 rows left
 out by the order's conditions: “deadline from today” 2, “fee at most 5000 EUR” 1". A condition that leaves out every row, or none, is often a wrong one.
 The records stay stored: change the condition and the rows are back at once, without a new crawl. `leave_out` is looked at first, so a row is counted once.
 
 **Limits.** A condition on a field the order doesn't have, a misspelt condition, an amount without its currency, a day that doesn't exist or a
-`from` after its `until` is refused with the reason when the order is checked. `bool` and `url` fields take no condition. A "not" further from the word is
-not noticed: "not in Belgrade" passes `any_of: [Belgrade]`.
+`from` after its `until` is refused with the reason when the order is checked. `bool` and `url` fields take no condition. A "not" further from the word, and an
+exclusion in other words or another language, are not noticed: "Serbia need not apply" passes `any_of: [Serbia]`.
 
 ## 7. Tuning before real work starts
 
