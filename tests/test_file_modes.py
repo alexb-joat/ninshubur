@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import stat
 from pathlib import Path
 
@@ -104,7 +105,7 @@ def test_a_data_folder_that_holds_your_home_is_left_alone(umask, tmp_path, monke
     assert mode(mine) == 0o644
 
 
-def test_the_database_and_its_side_files(umask, home):
+def test_the_database_and_its_side_files(umask, home, monkeypatch):
     def files() -> list[int]:
         return [mode(home / f"ninshubur.db{s}") for s in ("", "-wal", "-shm")]
 
@@ -112,6 +113,9 @@ def test_the_database_and_its_side_files(umask, home):
     assert files() == [0o600] * 3
     conn.close()
     (home / "ninshubur.db").chmod(0o644)  # loosened by hand: SQLite makes -wal and -shm with this file's mode
+    opened, real = [], sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda p, *a, **kw: opened.append(mode(Path(p))) or real(p, *a, **kw))
     conn = connect(home)
+    assert opened == [0o600]  # private before SQLite reads it, not only afterwards
     assert files() == [0o600] * 3
     conn.close()
