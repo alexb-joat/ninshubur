@@ -64,8 +64,11 @@ class Line:
     taint_codes: tuple[str, ...] = ()   # the detectors the page tripped, those of its worst severity first
     error_step: str = ""                # the step an unexpected exception came from (code is cycle_error:<Type>)
     left_out: int = 0                   # records the page lists past ``MAX_RECORDS``: not read
+    said: str = ""                      # what a person reads in place of ``code``, when the code's words are not enough
 
 
+DETECTED = {"active_html": "active HTML", "hidden_unicode": "hidden characters", "prompt_injection": "instructions aimed at an AI",
+            "shell_fragment": "shell commands", "private_key": "a private key", "api_key_like": "what looks like an API key"}
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
 TAINT_LOST = "taint_high"  # a frontier row's word for a page a high finding kept out, with the count and the codes after it
 HOW_TOO_LARGE = "how_too_large"       # the order's ``how`` block does not fit the request line: its URLs are read as plain pages
@@ -81,6 +84,7 @@ class OrderRead:
     how: dict
     links: frozenset[str] = frozenset()
     required: tuple[str, ...] = ()
+    stored: Callable[[list[dict]], int] | None = None  # how many of one page's records the order would store (``reach/orders.py``)
 
     @classmethod
     def of(cls, order) -> OrderRead:
@@ -133,13 +137,13 @@ def _parse(sandbox: Sandbox, out, url: str, spec: OrderRead | None, recipe: tupl
     with_recipe, r = recipe
     if with_recipe is not None and r is not None:
         try:
-            return read_page(sandbox.parse(out.body, final, out.content_type, how=with_recipe), spec.links), False
+            return read_page(sandbox.parse(out.body, final, out.content_type, how=with_recipe), spec.links, spec.stored), False
         except SandboxError as e:
             if e.code != HOW_TOO_LARGE:
                 raise
         r.sent = False
     try:
-        return read_page(sandbox.parse(out.body, final, out.content_type, how=spec.how), spec.links), False
+        return read_page(sandbox.parse(out.body, final, out.content_type, how=spec.how), spec.links, spec.stored), False
     except SandboxError as e:
         if e.code != HOW_TOO_LARGE:
             raise
@@ -323,7 +327,8 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
     url, kind = row["url"], _type_name(e)
     reason = f"cycle_error:{kind}"
     with fr.conn:
-        fr.conn.execute("UPDATE explorer_frontier SET status='failed', outcome=? WHERE url=?", (reason, url))
+        fr.conn.execute("""UPDATE explorer_frontier SET status='failed', outcome=? || CASE WHEN instr(outcome, 'taint_high lost=')
+                           THEN ' | ' || substr(outcome, instr(outcome, 'taint_high lost=')) ELSE '' END WHERE url=?""", (reason, url))
     fr.log.write({"event": "cycle_error", "url": url[:300], "site": row["site"], "step": at.step, "type": kind,
                   "at": round(fr.now(), 3)})
     rep.lines.append(Line(url, reason, at.status, at.bytes, stage=row.get("stage") or "candidate", error_step=at.step))
@@ -444,7 +449,11 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     at.step = "ladder"
     step = ladder.after_fetch(site, url, code=code, clean=clean, taint=page.taint if page else None,
                               taint_codes=worst, fingerprint=fp, addrs=out.addrs)
-    line = Line(url, outcome if not page or not page.taint else f"{outcome},taint_{page.taint}", out.status, out.bytes,
+    words = ""
+    if outcome.startswith(f"{TAINT_LOST} "):  # the row's word is for the views; a person reads this line
+        found = ", ".join(DETECTED.get(c, c.replace("_", " ")) for c in page.taint_worst) or "high-severity content"
+        words, outcome = f"a detector found {found}, {lost} record{'' if lost == 1 else 's'} not kept", code
+    line = Line(url, outcome if not page or not page.taint else f"{outcome},taint_{page.taint}", out.status, out.bytes, said=words,
                 stage=step.after, moved=f"{step.before} -> {step.after}" if step.before != step.after else "",
                 stopped=step.stopped or stop, hidden_links=page.hidden_links if page else 0, taint_codes=tainted)
     # after_fetch also reports a stop fr.record has just made, so "by the frontier" is the frontier's own answer,

@@ -30,6 +30,7 @@ import socket
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -453,7 +454,7 @@ NOT_KEPT_MEDIUM = frozenset({"active_html", "prompt_injection", "c1_control"})
 DETAIL_LINES = 8  # lines of ``Page.taint_detail`` kept for the log
 
 
-def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
+def read_page(o: dict, link_fields: frozenset[str] = frozenset(), stored: Callable[[list[dict]], int] | None = None) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
     record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text and
     the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names
@@ -490,7 +491,8 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
     lost_events, lost_mapped = 0, 0
     if taint == "high":
         lost_events = sum(1 for r in o["records"] if sanitize_str(r.get("name"), RECORD_CAPS.get("name", 200)))
-        lost_mapped = sum(1 for r in mapped_in if _clean_mapped(r, link_fields))
+        cleaned = [f for r in mapped_in if (f := {k: v for k, v in _clean_mapped(r, link_fields).items() if v})]
+        lost_mapped = stored(cleaned) if stored else len(cleaned)
     return Page(title=sanitize_str(o["title"], 300) or "", description=sanitize_str(o["description"], 500) or "",
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),

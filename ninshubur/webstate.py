@@ -440,7 +440,7 @@ _BUSY = re.compile(r"busy (http_\d+) try \d+ after \d+")
 def _said(outcome: str | None) -> tuple[str, bool]:
     """A frontier row's outcome as the page names it, and whether the page waits to be asked again: the note a busy answer leaves
     (``explorer/frontier.py``) holds the try and the second, which would make every busy page a cause of its own."""
-    said = str(outcome or "unknown").partition(" | busy ")[0]
+    said = str(outcome or "unknown").partition(" | taint_high ")[0].partition(" | busy ")[0]  # a loss carried past a failed read
     if said.startswith("taint_high "):  # its count and codes are for ``results.stopped_sites``
         return "taint_high", False
     busy = _BUSY.fullmatch(said)

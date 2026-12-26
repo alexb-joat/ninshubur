@@ -16,7 +16,8 @@ import re
 import sqlite3
 import tempfile
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 
 from ... import money
@@ -416,7 +417,15 @@ def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
     from ... import orders as order_files
     from ..cycle import OrderRead
     live = order_files.running_unmet(home, now)
-    return Running({o.id: o for o in live}, {o.id: OrderRead.of(o) for o in live}, {o.id: pages_left(conn, o, now) for o in live})
+    return Running({o.id: o for o in live}, {o.id: replace(OrderRead.of(o), stored=partial(stored_count, o)) for o in live},
+                   {o.id: pages_left(conn, o, now) for o in live})
+
+
+def stored_count(order: Order, records: list[dict]) -> int:
+    """How many records one page's mapped records would be: read as the hand-off reads them, told twice made one, and with
+    every required field. For a page whose records are not kept: only the number leaves."""
+    good = [fields for r in records if (fields := typed_fields(order, r))]
+    return sum(1 for fields in one_page_records(order, good, "") if not _missing(order, fields))
 
 
 def settle(home: Path, now: float, log, *, age_now: float | None = None) -> list[str]:

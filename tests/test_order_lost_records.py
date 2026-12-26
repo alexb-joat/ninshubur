@@ -2,13 +2,58 @@
 from __future__ import annotations
 
 import json
+import shutil
+
+import pytest
 
 import tests.test_order_any_topic as t
-from ninshubur import ordercli, webstate
+from ninshubur import ordercli, results, webstate
 from ninshubur.__main__ import main
 from ninshubur.explorer import frontier, store
 from tests.test_order_any_topic import machine  # noqa: F401
 from tests.test_order_hostile_names import LEFT_OUT, SITE, STOPPED, printed, ran
+
+
+def test_entries_that_would_not_be_records_are_not_counted(tmp_path, monkeypatch, request, capsys):
+    samples = tmp_path / "samples"
+    shutil.copytree(t.SAMPLES, samples)
+    page = samples / "looms.carrow.example" / "floor.html"
+    names = ",".join(json.dumps({"@type": "Product", "name": f"Menu entry {n}"}) for n in range(5))
+    text = page.read_text(encoding="utf-8")
+    end = text.rindex("]</script>")
+    page.write_text(text[:end] + "," + names + text[end:], encoding="utf-8")
+    monkeypatch.setattr(t, "SAMPLES", samples)
+    run = tmp_path / "run"
+    run.mkdir()
+    m = ran(run, monkeypatch, request, STOPPED["markup"][0])
+    out = capsys.readouterr().out
+    assert m.get(f"/api/order?id={t.LOOMS['id']}")["losses"]["lost"]["records"] == 6
+    (line,) = [x for x in out.splitlines() if "detector found" in x and "/floor;" in x]
+    assert "6 records not kept" in line and "active HTML" in line
+    assert "taint_high" not in line and "codes=" not in line
+
+
+@pytest.mark.parametrize("status", [404, 429])
+def test_the_count_stays_when_the_next_reading_fails(tmp_path, status):
+    url = "https://carrow.example/a"
+    conn = store.connect(tmp_path)
+    fr = frontier.Frontier(conn, ordercli._policy(tmp_path), tmp_path)
+    conn.execute("""INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, order_id, status, outcome, fetched_at)
+                    VALUES (?, 'carrow.example', 'carrow.example', '/', 0, 1000, 'looms', 'queued',
+                            'taint_high lost=6 codes=active_html', 1000)""", (url,))
+    conn.commit()
+    for _ in range(2):
+        fr.record(url, status=status, body=b"", outcome=f"http_{status}", useful=False)
+    fr.stop_site("carrow.example", "no_yield: nothing new")
+    (site,) = results.stopped_sites(tmp_path, "looms")
+    assert site["records"] == 6
+    (step,) = webstate.order_trace(tmp_path, "looms", 2000.0)["steps"]
+    assert "lost=" not in json.dumps(step)
+    conn.execute("UPDATE explorer_frontier SET status='queued' WHERE url=?", (url,))
+    conn.commit()
+    fr.record(url, status=200, body=b"<p>new</p>", outcome="ok", useful=True)
+    assert results.stopped_sites(tmp_path, "looms") == []
+    conn.close()
 
 
 def agree(m, capsys, tmp_path) -> tuple[int, list[str]]:

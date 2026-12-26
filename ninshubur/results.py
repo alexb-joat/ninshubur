@@ -809,7 +809,7 @@ def stopped_sites(home: Path, order_id: str) -> list[dict]:
     try:
         stopped = forecast._rows(conn, """SELECT site, status_reason FROM explorer_sites WHERE status='stopped' AND status_reason LIKE 'taint:%'
                                           AND site IN (SELECT site FROM explorer_frontier WHERE order_id=?)""", (order_id,))
-        pages = forecast._rows(conn, "SELECT site, outcome FROM explorer_frontier WHERE order_id=? AND outcome LIKE 'taint_high %'", (order_id,))
+        pages = forecast._rows(conn, "SELECT site, outcome FROM explorer_frontier WHERE order_id=? AND outcome LIKE '%taint_high lost=%'", (order_id,))
     finally:
         if conn is not None:
             conn.close()
@@ -823,7 +823,7 @@ def stopped_sites(home: Path, order_id: str) -> list[dict]:
         s["stopped"] = True
         s["codes"] += [c for c in m[1].split(", ") if c] if m else []
     for site, outcome in pages:
-        if m := _LOST_PAGE.match(str(outcome)):
+        if m := _LOST_PAGE.search(str(outcome)):
             s = at(site)
             s["pages"] += 1
             s["records"] = (s["records"] or 0) + int(m[1])

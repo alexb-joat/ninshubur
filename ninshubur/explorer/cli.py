@@ -270,7 +270,7 @@ def run_line(x) -> str:
     from .extract import MAX_RECORDS
 
     more = f"; {x.left_out:,} more records left out (at most {MAX_RECORDS} a page)" if x.left_out else ""
-    return (f"{x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
+    return (f"{x.said or x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
             f"  records {x.records}  {x.url[:80]}{stop}{more}")
 
 
