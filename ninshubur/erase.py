@@ -24,7 +24,7 @@ import re
 import secrets
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -99,28 +99,54 @@ def _form_kind(word: str) -> str | None:
     return None
 
 
-def without_legal_form(name: str) -> str:
-    """The name as typed with its trailing legal form taken off ("Quillfeather Works, Inc." gives "Quillfeather Works"); the
-    name itself when it has none, and never empty. The form is the run of last words that are each a legal form, "&", or a
-    word that is one only beside a sure one, when the run holds a sure one: "GmbH & Co. KG" and "Co., Ltd." go, while
-    "Quillfeather & Co" keeps its "& Co", as "Co" alone is no sure legal form."""
+def _in_compound(words: list[str], i: int) -> bool:
+    """Whether ``words[i]`` is surely part of a legal form and not of the name. "Spa", "AS" or "SA" before a form may be
+    the name's own word, "GBR" is a country, and "& Co" after a name is the name's: none of these is."""
+    kind = _form_kind(words[i])
+    w = _clean(unicodedata.normalize("NFKC", words[i]).casefold().strip(",;"))
+    if words[i] == "&":
+        return _form_kind(words[i - 1]) is not None  # "GmbH &"
+    if w in ("gbr", "mbh"):
+        return words[i].strip(".,;") in ("GbR", "mbH")
+    if kind == "sure" or w == "kg":
+        return True
+    if w == "co":
+        return not (words[i - 1] == "&" and _form_kind(words[i - 2]) is None)
+    return w in ("ag", "se") and words[i + 1 : i + 2] == ["&"]
+
+
+def _cut_form(name: str, takes: Callable[[list[str], int], bool]) -> str:
     words = str(name or "").split()
     start, sure = len(words), False
-    while start > 1 and (kind := _form_kind(words[start - 1])) is not None:
+    while start > 1 and takes(words, start - 1):
         start -= 1
-        sure = sure or kind == "sure"
+        sure = sure or _form_kind(words[start]) == "sure"
     # "AG & Co. KG": a form, then "& Co KG", is one compound form. "Sam & Co. KG" has a name before the "&" and stays.
     run = [_clean(unicodedata.normalize("NFKC", w).casefold().strip(",;")) for w in words[start:]]
     sure = sure or (len(run) >= 4 and run[-2:] == ["co", "kg"])
-    if sure:
+    # A name that is itself a form word ("Ab Co Ltd") is left whole.
+    if sure and not (takes is _in_compound and start == 1 and _form_kind(words[0]) is not None):
         words = words[:start]
     return " ".join(words).rstrip(",;")
+
+
+def without_legal_form(name: str) -> str:
+    """The name as typed with its trailing legal form taken off ("Quillfeather Works, Inc." gives "Quillfeather Works"); the
+    name itself when it has none, and never empty. Only words that are surely the form go (``_in_compound``): "GmbH & Co.
+    KG" and "Co., Ltd." do, while "Quillfeather & Co" and the "Spa" of "Quillfeather Spa Ltd" stay."""
+    return _cut_form(name, _in_compound)
 
 
 def company_norms(name: object) -> set[str]:
     """What a company's name is compared by: ``normalise_name``, also of the name without a compound legal form, so "Acme
     Rockets GmbH & Co. KG" and "Acme Rockets" are one company. "Acme Rockets Bank" and "Acme & Co" are others."""
     return {normalise_name(name), normalise_name(without_legal_form(split_name(name)[0]))} - {""}
+
+
+def _maybe_norms(name: object) -> set[str]:
+    """``company_norms`` with every word that could be a legal form taken off: for listing a company that may be the typed
+    one, never for deleting it or keeping it out."""
+    return company_norms(name) | {normalise_name(_cut_form(str(name or ""), lambda words, i: _form_kind(words[i]) is not None))} - {""}
 
 
 def match_norm(text: object) -> str:
@@ -496,7 +522,7 @@ class Target:
     query: str
     names: list[str] = field(default_factory=list)          # every stored spelling, plus the query: what your texts lose
     entities: list[dict] = field(default_factory=list)
-    near: list[str] = field(default_factory=list)           # people's names like the typed one: listed, never deleted
+    near: list[str] = field(default_factory=list)           # names like the typed one: listed, never deleted
     keys: list[str] = field(default_factory=list)           # company keys (canonical and per entity)
     domains: list[str] = field(default_factory=list)
     item_ids: list[int] = field(default_factory=list)       # a company's hiring items
@@ -734,6 +760,10 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
                         domains.add(company_domain(e["domain"]))
             if (len(hit_items), len(hit_ents), len(keys)) == before:
                 break
+        unhit = [r.name for it, r in resolved if int(it["id"]) not in hit_items]
+        unhit += [e["name"] for e in ents if int(e["id"]) not in hit_ents]
+        maybe = _maybe_norms(query)
+        t.near = sorted({n for n in unhit if n and n not in names and _maybe_norms(n) & maybe})
         t.entities = list(hit_ents.values())
         t.item_ids = sorted(hit_items)
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})

@@ -1565,7 +1565,9 @@ company goes when its address is the name (`radium-labs`); one that shows anothe
 address. A board that shows a forgotten person's name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
-  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. A later posting of another
+  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. Where a
+  word before the legal form may be part of the name ("Nordic Spa Ltd" for "Nordic"), the company is only listed
+  under "close matches, not deleted". A later posting of another
   company with the same name is kept out too. The domain reaches every company on it
   (`a.example.com` and `b.example.com` are one), so the preview names each other company that would go: read that
   line before you answer.
