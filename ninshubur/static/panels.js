@@ -174,6 +174,14 @@
     return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
   }
   /* The rows an order's words keep out of its table: how many, by which word, and the rows themselves behind a button, the words first. */
+  /* what the detectors keep out of an order's table: flagged records by site, and sites stopped for what a page sent */
+  function detectorNotes(table) {
+    const by = Object.entries(table.left_out_sites || {}).map(([site, n]) => site + ': ' + n).join(', ');
+    const lines = [table.left_out ? table.left_out + ' records are left out because a detector flagged them or the page they were read on' + (by ? ' (' + by + ')' : '') + '.' : null,
+      ...(table.stopped_sites || []).map((x) => x.line + '.')].filter(Boolean);
+    return lines.length ? h('div', null, lines.map((x) => h('p', { class: 'dim small' }, x))) : null;
+  }
+
   function leftOutRows(table, types) {
     const l = table.left_out_by_words;
     if (!l) return null;
@@ -248,7 +256,7 @@
     return wrap;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, showOrderFile, menu };
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, detectorNotes, showOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

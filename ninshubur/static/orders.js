@@ -789,7 +789,7 @@
             : h('p', { class: 'empty' }, o.state === 'draft' ? 'Nothing to trace: apply the order and the explorer\'s next run reads its pages.' : 'The explorer has not read a page for this order yet.')),
         h('section', { class: 'panel', 'aria-labelledby': 'or-d2' }, h('h2', { id: 'or-d2' }, h('span', { class: 'code' }, '02'), 'Losses · this order · ' + losses.days + ' days'),
           losses.causes.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'Cause'), h('th', { class: 'n' }, 'Pages'), h('th', { class: 'n' }, 'Share · 95%'))), h('tbody', null, lossBody))))
-            : h('p', { class: 'empty' }, losses.pages ? 'Nothing lost in ' + n0(losses.pages) + ' pages.' : 'No page read in this window (n=0).'),
+            : h('p', { class: 'empty' }, losses.pages ? (t.stopped_sites ? 'No other cause in ' + n0(losses.pages) + ' pages; a detector stopped a site, see Records.' : 'Nothing lost in ' + n0(losses.pages) + ' pages.') : 'No page read in this window (n=0).'),
           h('p', { class: 'dim small' }, 'n = ' + n0(losses.pages) + ' pages. A share of fewer than ' + losses.min_n + ' pages has no interval. The same causes as ', h('span', { class: 'mono' }, 'ninshubur score --losses'), '.'))),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d3' },
         h('h2', { id: 'or-d3', class: 'or-h2' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
@@ -797,7 +797,7 @@
         t.rows.length ? X.orderTable({ ...t, rows: S.recAll ? t.rows : t.rows.slice(0, REC_SHOWN) }, types) : h('p', { class: 'empty' }, t.left_out_by_words && t.left_out_by_words.total ? 'Every record is left out by the order\'s words.' : 'No record yet. Records from this order appear here and in Results, under the order picker.'),
         t.rows.length > REC_SHOWN ? more : null,
         t.total > t.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.rows.length) + ' of ' + n0(t.total) + ' can be shown here; CSV and JSON hold them all.') : null,
-        t.left_out ? h('p', { class: 'dim small' }, n0(t.left_out) + ' records are left out because a detector flagged them.') : null,
+        X.detectorNotes(t),
         X.leftOutRows(t, types)),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d4' }, h('h2', { id: 'or-d4' }, h('span', { class: 'code' }, '04'), 'Changes · from the audit log'),
         audit.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['#', 'When', 'What', 'State', 'Note'].map((x, i) => h('th', { class: i ? '' : 'n' }, x)))), h('tbody', null, audit))))

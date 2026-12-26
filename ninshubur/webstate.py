@@ -635,9 +635,10 @@ def order_table_raw(home: Path, order, now: float) -> dict:
     try:
         conn = connect_readonly(home)
     except (FileNotFoundError, sqlite3.Error):
-        return {"order": order.id, "columns": list(order.fields), "money": results.money_columns(order), "rows": [], "left_out": 0}
+        return results.with_stopped(home, {"order": order.id, "columns": list(order.fields), "money": results.money_columns(order),
+                                           "rows": [], "left_out": 0})
     try:
-        return results.order_table(conn, order, now)
+        return results.with_stopped(home, results.order_table(conn, order, now))
     finally:
         conn.close()
 
