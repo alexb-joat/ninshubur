@@ -251,9 +251,11 @@ class Forgotten:
             self._salt = str(row["value"])
         return hashlib.sha256(f"{self._salt}|{etype}|{value}".encode()).hexdigest()[:32]
 
-    def marks(self, etype: str, names: Any = (), domains: Any = (), keys: Any = ()) -> list[str]:
+    def marks(self, etype: str, names: Any = (), domains: Any = (), keys: Any = (), *, met: bool = False) -> list[str]:
+        """``met``: the name is one a crawl has just met, so "DR MAX WEBER" is also looked up as "MAX WEBER". Never so for
+        what goes on the list, where "MS" may be a person's initials."""
         if etype == "person":
-            both = [y for x in names for y in (x, without_address(x))]      # a title makes no second person
+            both = [y for x in names for y in (x, without_address(x), without_address(x, capitals=met))]      # a title makes no second person
             values = {f"name:{n}" for n in (person_norm(x) for x in both) if n}
         else:
             values = {f"name:{n}" for n in (normalise_name(x) for x in names) if n}
@@ -267,7 +269,7 @@ class Forgotten:
     def has(self, etype: str, *, name: object = None, domain: object = None, key: object = None) -> bool:
         if not self.any():  # the usual case: one cheap read, no hashing
             return False
-        marks = self.marks(etype, [name] if name else (), [domain] if domain else (), [key] if key else ())
+        marks = self.marks(etype, [name] if name else (), [domain] if domain else (), [key] if key else (), met=True)
         if not marks:
             return False
         return one(self.conn, f"SELECT 1 AS x FROM forgotten WHERE mark IN ({','.join('?' * len(marks))}) LIMIT 1", marks) is not None  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
