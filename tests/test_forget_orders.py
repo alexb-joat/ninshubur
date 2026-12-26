@@ -129,3 +129,31 @@ def test_one_name_in_a_list_of_two_keeps_the_row(home, read, order):  # noqa: F8
     fields = {"name": "Duo evening", "speakers": ["Ottilie Vanterpool", "Bramwell Quist"]}
     assert not p.about(fields)
     assert p.scrub_all(fields)["speakers"] == ["[removed]", "Bramwell Quist"]
+
+
+def test_every_row_is_shown_with_what_matched_before_the_yes(home, read, order, capsys):  # noqa: F811
+    for n in range(25):
+        read(LIST, thing(f"Recital {n}", publisher="Ottilie Vanterpool", price=1.0))
+    assert main(["forget", "person", "Ottilie Vanterpool", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    shown = [ln for ln in out.splitlines() if "delete: " in ln]
+    assert len(shown) == 25 and all("shelf-data" in ln and "publisher='Ottilie Vanterpool'" in ln for ln in shown)
+    assert all(f"'Recital {n}'" in out for n in range(25))
+
+
+def test_a_one_word_name_lists_order_rows_and_deletes_and_blocks_none(home, read, order, capsys):  # noqa: F811
+    read(LIST, thing("Guide to bridges", publisher="Paris", price=1.0))
+    read(LIST, thing("Guide to bridges", publisher="Paris", price=2.0))
+    read(LIST, thing("Paris", publisher="Harbour Joinery", price=1.0))
+    (home / "feeds").mkdir(exist_ok=True)
+    (home / "feeds" / "order-sheet-shelf-data-seed1.csv").write_text(render(order, rows_of(read.conn, order, NOW)))
+    before = _everything(read.conn, home)
+    assert main(["forget", "person", "Paris", "--yes"]) == 0
+    out = capsys.readouterr().out
+    left = [ln for ln in out.splitlines() if "left: " in ln]
+    assert any("'Guide to bridges'" in ln and "publisher='Paris'" in ln for ln in left)
+    assert any("title='Paris'" in ln for ln in left)
+    assert "one word" in out and "nothing stored matches" not in out
+    assert _everything(read.conn, home) == before
+    read(LIST, thing("Walks by the river", publisher="Paris", price=3.0))
+    assert "Walks by the river" in [r["title"] for r in _state(read.conn)]

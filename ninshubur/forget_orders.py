@@ -5,7 +5,10 @@ lines and the order sheets and item lists under ``feeds/`` in the data folder.
 
 A row where a field IS the person (the rule the command deletes a person record by) is deleted. Where the name only stands
 inside a longer text ("Recital by ..."), the name is replaced with ``[removed]`` and the row stays. A value that is only
-close to the name (another surname joined on, "Jr", a middle name) is left as it is and listed."""
+close to the name (another surname joined on, "Jr", a middle name) is left as it is and listed.
+
+A name of one word ("Paris") is a city or a month as often as a person, so for it nothing here is changed: the rows that hold
+exactly that word are only listed."""
 from __future__ import annotations
 
 import csv
@@ -77,6 +80,16 @@ class Person:
     def names_in(self, value: Any) -> bool:
         return self.scrub_all(value) != value
 
+    def one_word(self) -> bool:
+        return not any(" " in w for w in self.full)
+
+    def matched(self, fields: dict, title: str) -> list[tuple[str, str]]:
+        """What in a row holds the name: the fields, and the title."""
+        found = [(str(k), str(v)) for k, v in fields.items() if self.scrub_all(v) != v]
+        if self.scrub(title) != title:
+            found.append(("title", title))
+        return found
+
     def about(self, fields: dict) -> bool:
         """A field is the person (a list: all of it), so the row is a record about them."""
         for v in fields.values():
@@ -97,6 +110,8 @@ class OrderPlan:
     files: dict[Path, tuple] = field(default_factory=dict)      # path -> (size read, new text, ends of lines, lines touched)
     unread: list[str] = field(default_factory=list)             # files that could not be checked
     per_order: dict[str, Counter] = field(default_factory=dict)
+    one_word: bool = False                                      # list only: nothing of orders is changed
+    shown: list[tuple] = field(default_factory=list)            # (order id, what happens, title, [(field, value)])
 
     def count(self, order: str, what: str) -> None:
         self.per_order.setdefault(order, Counter())[what] += 1
@@ -104,7 +119,7 @@ class OrderPlan:
 
 def plan(conn: sqlite3.Connection, person: Person, home: Path | None) -> OrderPlan:
     """What there is to do. Reads only."""
-    p = OrderPlan()
+    p = OrderPlan(one_word=person.one_word())
     orders: dict[int, str] = {}
     for it in rows(conn, "SELECT id, uid, title, url, attrs FROM items WHERE source='explorer' AND kind='discovery' ORDER BY id"):
         attrs = uj(it["attrs"], {})
@@ -112,24 +127,35 @@ def plan(conn: sqlite3.Connection, person: Person, home: Path | None) -> OrderPl
         orders[it["id"]] = order
         fields = attrs.get("fields") if isinstance(attrs.get("fields"), dict) else {}
         p.close |= {v for v in fields.values() if isinstance(v, str) and person.close(v)}
+        matched = person.matched(fields, it["title"])
+        if matched and p.one_word:
+            p.shown.append((order, "left", it["title"], matched))
+            continue
         if person.about(fields) or person.is_them(it["title"]):
+            p.shown.append((order, "delete", it["title"], matched))
             p.drop[it["id"]] = order
             p.dropped_uids.add(it["uid"])
             p.dropped_addresses.add((it["title"], it["url"] or ""))
             p.count(order, "deleted")
         elif (new := person.scrub_all(fields)) != fields or person.scrub(it["title"]) != it["title"]:
+            p.shown.append((order, "replace the name", it["title"], matched))
             p.edit[it["id"]] = (order, person.scrub(it["title"]), {**attrs, "fields": new} if fields else attrs)
             p.count(order, "edited")
+    titles = {r["id"]: r["title"] for r in rows(conn, "SELECT id, title FROM items WHERE source='explorer'")}
     for c in rows(conn, "SELECT id, item_id, old, new FROM item_changes ORDER BY id"):
         if (order := orders.get(c["item_id"])) is None:
             continue
         if c["item_id"] in p.drop:      # every older value of a deleted row goes with it
             p.changes.append(c["id"])
             continue
-        if any(person.names_in(uj(v, v)) for v in (c["old"], c["new"]) if v is not None):
+        if named := [str(v) for v in (c["old"], c["new"]) if v is not None and person.names_in(uj(v, v))]:
+            p.shown.append((order, "left" if p.one_word else "remove an older value of", titles[c["item_id"]],
+                            [("older value", str(uj(v, v))) for v in named]))
+            if p.one_word:
+                continue
             p.changes.append(c["id"])
             p.count(order, "older")
-    if home is not None:
+    if home is not None and not p.one_word:
         _plan_lines(p, person, Path(home))
         _plan_tables(p, person, Path(home))
     return p

@@ -43,8 +43,8 @@ from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
 from ..db import one
+from ..erase import Forgotten, person_norm
 from ..ingest import Ingestor
-from ..erase import Forgotten
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
@@ -462,13 +462,15 @@ class Inbox:
         return sorted(out, key=lambda x: x[0])
 
     def _forgotten(self, fields: dict) -> bool:
-        """Whether a field of an order's record is a forgotten person, so the next crawl does not store the row again."""
+        """Whether a field of an order's record is a forgotten person, so the next crawl does not store the row again. A value
+        of one word is not counted: "Paris" forgotten as a person must not block every row about the city."""
         fg = Forgotten(self.conn)
         if not fg.any():
             return False
         for v in fields.values():
             many = v if isinstance(v, list) else [v]
-            if many and all(isinstance(x, str) and fg.has("person", name=x) for x in many):
+            if many and all(isinstance(x, str) and " " in person_norm(x) and fg.has("person", name=x)
+                            for x in many):
                 return True
         return False
 

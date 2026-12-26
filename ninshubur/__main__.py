@@ -848,6 +848,15 @@ def _say_orders(o) -> None:
     """The preview's lines about what orders hold."""
     words = (("deleted", "row(s) deleted, with their older values"), ("edited", "row(s) kept with the name replaced"),
              ("older", "older value(s) removed"))
+    def short(text: str) -> str:
+        return repr(text if len(text) <= 120 else text[:117] + "...")
+
+    if o.one_word and o.shown:
+        print("  the name is one word, which may as well be a place or a month: no order row, hand-off line or order file is "
+              "deleted, changed or blocked. Rows that hold it, to check yourself:")
+    for order, what, title, matched in o.shown:      # every row, not a sample: the yes that follows cannot be undone
+        print(f"  order {order}, {what}: {short(title)} ("
+              + ", ".join(f"{k}={short(v)}" for k, v in matched) + ")")
     for order, n in sorted(o.per_order.items()):
         print(f"  order {order}: " + "; ".join(f"{n[k]} {w}" for k, w in words if n[k]))
     for path, f in sorted(o.files.items()):
@@ -908,7 +917,7 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it, or whose record's address or values "
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
                   "out), and `gold build` will not ask for those records again")
-    elif not (t.orders and t.orders.per_order):
+    elif not (t.orders and (t.orders.per_order or t.orders.shown)):
         print((f"no person record is stored under {t.query!r}; see the close matches below" if t.near
                else f"nothing stored matches {t.etype} {t.query!r}") + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     if t.orders is not None:
@@ -961,7 +970,8 @@ def cmd_forget(args, app: App) -> int:
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
              "snapshots": "snapshot(s) trimmed", "order_rows": "order row(s) deleted", "order_edits": "order row(s) with the name replaced",
-             "order_changes": "older value(s) of order rows removed", "order_file_lines": "line(s) of order files changed", "gold_pages": "saved evaluation page(s) deleted"}
+             "order_changes": "older value(s) of order rows removed", "order_file_lines": "line(s) of order files changed",
+             "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")

@@ -124,7 +124,11 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   employer keep their records until you forget them by name. **The explorer's folder is not searched**, and
   nor are the log files.
 - **Erasure in orders.** `forget person` also goes through the rows your orders collected, and says before it
-  asks how many rows of which order it touches. A row is deleted, with its older values, when a field is the
+  asks every row it deletes or edits, with what matched in it, and how many of each order. **A name of one word**
+  ("Paris") is a place or a month as often as a person, so for it nothing of orders is deleted, changed or blocked:
+  the rows where a field or the title is that word are listed for you to check, and the hand-off files, order
+  sheets and item lists are not touched. A name written without spaces counts as one word. For a name of two words
+  or more, a row is deleted, with its older values, when a field is the
   person by the rule above (a list field: every entry of it), or its title is. Where the name, of two words or
   more, only stands inside a longer text, or is one entry of a list with others, it is replaced with `[removed]`
   and the row stays. The older value of a kept row is removed when it names the person. A short value that reads
