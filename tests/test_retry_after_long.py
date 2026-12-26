@@ -5,6 +5,8 @@ It was cut to one hour, kept in one process only, and ignored on robots.txt."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import sqlite3
 from email.utils import formatdate
 from pathlib import Path
 
@@ -13,8 +15,10 @@ import pytest
 
 from ninshubur.adapters.base import FetchPlan
 from ninshubur.fetch import RETRY_AFTER_MAX_S, HostGate, HostHeld
+from ninshubur.logs import read_jsonl
+from ninshubur.pace import SharedPace, pace_path
 from tests.conftest import DEFAULT_SOURCES, NOW, Env, write_config
-from tests.test_fetch import HOST, SPEC, SRC, make, run
+from tests.test_fetch import HOST, SPEC, SRC, Clock, make, run
 
 WEEK = 7 * 86400.0
 ROOT = Path(__file__).parent.parent
@@ -117,3 +121,98 @@ def test_a_week_long_hold_does_not_read_as_a_crawl_that_is_waiting(home):
 def test_the_example_config_asks_the_operator_for_their_own_contact():
     above = (ROOT / "config.example.yaml").read_text(encoding="utf-8").split("\nuser_agent:")[0]
     assert "your own" in above and "contact" in above
+
+
+def gate_on(home, clock):
+    return HostGate(1.0, clock.sleep, clock.now, SharedPace(pace_path(home), clock.now))
+
+
+async def turn(gate):
+    async with gate.slot(HOST, 0.0, None):
+        pass
+
+
+def stored(home, until):
+    with contextlib.closing(sqlite3.connect(pace_path(home))) as conn, conn:
+        conn.execute("UPDATE holds SET until = ? WHERE host = ?", (until, HOST))
+
+
+def test_a_clock_that_jumps_back_does_not_shorten_a_stored_wait(home):
+    clock = Clock()
+    gate_on(home, clock).note_retry_after(HOST, 1200)
+    clock.t -= 86400
+    with pytest.raises(HostHeld):
+        run(turn(gate_on(home, clock)))
+    assert not clock.sleeps
+
+
+def test_a_clock_that_jumps_back_while_a_run_waits_keeps_it_from_sending(home):
+    clock = Clock()
+
+    async def jump(s):
+        clock.t += s - 3600
+
+    gate = HostGate(1.0, jump, clock.now, SharedPace(pace_path(home), clock.now))
+    gate.note_retry_after(HOST, 120)
+    with pytest.raises(HostHeld):
+        run(turn(gate))
+
+
+def test_a_clock_that_jumps_back_does_not_sleep_the_jump_out(home):
+    clock = Clock()
+    gate = HostGate(1.0, clock.sleep, clock.now)
+    run(turn(gate))
+    clock.t -= 7 * 86400
+    run(turn(gate))
+    assert clock.sleeps == [1.0]
+
+
+@pytest.mark.parametrize("damage", ["not a database", "not a number", "locked"])
+def test_a_stored_wait_that_cannot_be_read_sends_nothing(home, policy, damage, monkeypatch):
+    monkeypatch.setattr("ninshubur.pace.BUSY_S", 0.05)
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""}, (HOST, "/x"): busy(429, "1200")}
+    f, _, _, clock = make(home, policy, routes)
+    run(f.fetch(PLAN, SRC, SPEC))
+    other, _, seen, _ = make(home, policy, routes, clock=clock)
+    lock = None
+    if damage == "not a database":
+        pace_path(home).write_bytes(b"this is no database, " * 500)
+    elif damage == "not a number":
+        stored(home, "soon")
+    else:
+        lock = sqlite3.connect(pace_path(home), isolation_level=None)
+        lock.execute("BEGIN EXCLUSIVE")
+    try:
+        r = run(other.fetch(PLAN, SRC, SPEC))
+    finally:
+        if lock:
+            lock.close()
+    assert r.error == "refused:retry_after" and not seen.calls
+    why = [e["reason"] for e in read_jsonl(home / "logs" / "policy.jsonl") if e.get("code") == "retry_after"][-1]
+    assert "can't be read" in why and "pace.db" in why
+
+
+def test_no_file_is_no_stored_wait(home):
+    run(turn(gate_on(home, Clock())))
+
+
+def test_a_wait_stored_absurdly_far_ahead_is_waited_30_days_and_no_longer(home):
+    clock = Clock()
+    gate_on(home, clock).note_retry_after(HOST, 1200)
+    stored(home, 1e18)
+    assert gate_on(home, clock).held(HOST) == pytest.approx(RETRY_AFTER_MAX_S)
+    clock.t += RETRY_AFTER_MAX_S - 60
+    assert gate_on(home, clock).held(HOST) == pytest.approx(60, abs=1)  # counted from the first reading, not from each
+    clock.t += 120
+    assert gate_on(home, clock).held(HOST) == 0 and HOST not in gate_on(home, clock).held_hosts()
+    gate_on(home, clock).note_retry_after(HOST, 1200)  # and a new answer is kept, not lost under the absurd one
+    assert gate_on(home, clock).held(HOST) == pytest.approx(1200)
+
+
+def test_a_clock_back_by_months_and_then_right_again_keeps_the_wait_it_was_given(home):
+    clock = Clock()
+    gate_on(home, clock).note_retry_after(HOST, WEEK)
+    clock.t = NOW - 90 * 86400
+    assert gate_on(home, clock).held(HOST) == pytest.approx(RETRY_AFTER_MAX_S)
+    clock.t = NOW + 3600
+    assert gate_on(home, clock).held(HOST) == pytest.approx(WEEK - 3600)

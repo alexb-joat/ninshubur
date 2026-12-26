@@ -22,18 +22,24 @@ before ``made_at`` existed gets the column on first use; its old rows are judged
 What is shared is the start of each request and the time a host's Retry-After asked to be left alone until (table
 ``holds``, so it outlasts a restart). The error breaker stays with the process that saw the errors.
 When the file can't be used (a read-only folder, or a lock held past the timeout), the process keeps its own pace, as
-before, and reports the error once."""
+before, and reports the error once.
+
+A stored wait is the exception: when the file is there but the wait in it can't be read, the host is not asked. A wait
+stored further ahead than ``HOLD_MAX_S`` (a damaged value, or a clock that has gone back) is waited for ``HOLD_MAX_S``
+from the first time it is read; the stored time stays, so it is followed again when the clock is right."""
 from __future__ import annotations
 
 import contextlib
 import os
 import sqlite3
+import stat
 from collections.abc import Callable
 from pathlib import Path
 
 FILE = "pace.db"
 BUSY_S = 2.0            # a booking holds the write lock for well under a millisecond; this long means something is wrong
 FORGET_S = 86400.0      # a host not asked for a day needs no booking: its row goes
+HOLD_MAX_S = 30 * 86400.0  # the longest a Retry-After wait is followed
 FUTURE_MAX_S = 3600.0   # a booking made further ahead of the clock than this was made before it went back: it is ignored
 
 
@@ -59,7 +65,7 @@ class SharedPace:
             os.close(os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         conn = sqlite3.connect(self.path, timeout=BUSY_S, isolation_level=None)
         conn.execute("CREATE TABLE IF NOT EXISTS pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL, made_at REAL)")
-        conn.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
+        conn.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL, seen REAL)")
         if not self._upgraded:
             if "made_at" not in [r[1] for r in conn.execute("PRAGMA table_info(pace)")]:
                 try:
@@ -75,34 +81,50 @@ class SharedPace:
         """Keep the time ``host`` asked (Retry-After) to be left alone until. The later of two answers is kept."""
         try:
             with contextlib.closing(self._connect()) as conn:
-                conn.execute("DELETE FROM holds WHERE until <= ?", (self.now(),))
+                now = self.now()  # gone: a wait that has passed, or an absurd one that was waited for long enough
+                conn.execute("DELETE FROM holds WHERE until <= ? OR (until > ? AND seen <= ?)",
+                             (now, now + HOLD_MAX_S, now - HOLD_MAX_S))
                 conn.execute("INSERT INTO holds(host, until) VALUES (?,?) ON CONFLICT(host) DO UPDATE SET "
                              "until=max(holds.until, excluded.until)", (host, until))
         except (sqlite3.Error, OSError) as e:
             self._failed(e)
 
-    def held_until(self, host: str) -> float:
-        """The time kept for ``host``, 0.0 when there is none or the file can't be read."""
-        if not self.path.exists():
-            return 0.0
-        try:
-            with contextlib.closing(self._connect()) as conn:
-                row = conn.execute("SELECT until FROM holds WHERE host=?", (host,)).fetchone()
-        except (sqlite3.Error, OSError) as e:
-            self._failed(e)
-            return 0.0
-        return float(row[0]) if row else 0.0
+    def held_until(self, host: str) -> float | None:
+        """The time ``host`` is held until, 0.0 when no wait is stored, None when the file is there and can't be read."""
+        holds = self._holds(host)
+        return None if holds is None else holds.get(host, 0.0)
 
     def holds_past(self, until: float) -> set[str]:
-        """The hosts held beyond ``until``."""
-        if not self.path.exists():
-            return set()
+        """The hosts held beyond ``until``; none when the file can't be read (``held_until`` then holds each one)."""
+        return {h for h, t in (self._holds() or {}).items() if t > until}
+
+    def _holds(self, host: str | None = None) -> dict[str, float] | None:
+        try:
+            if not stat.S_ISREG(os.stat(self.path).st_mode):
+                return {}  # not a file (a folder in its place): no wait can have been stored in it
+        except (FileNotFoundError, NotADirectoryError):
+            return {}  # nothing was ever stored
+        except OSError as e:
+            return self._failed(e)
         try:
             with contextlib.closing(self._connect()) as conn:
-                return {r[0] for r in conn.execute("SELECT host FROM holds WHERE until > ?", (until,))}
-        except (sqlite3.Error, OSError) as e:
-            self._failed(e)
-            return set()
+                where, args = ("", ()) if host is None else (" WHERE host = ?", (host,))
+                rows = conn.execute("SELECT host, until, seen FROM holds" + where, args).fetchall()
+                return {h: self._followed(conn, h, float(until), seen) for h, until, seen in rows}
+        except (sqlite3.Error, OSError, ValueError, TypeError) as e:
+            return self._failed(e)
+
+    def _followed(self, conn: sqlite3.Connection, host: str, until: float, seen: float | None) -> float:
+        """The stored time, cut to ``HOLD_MAX_S`` after it was first found further ahead than that."""
+        now = self.now()
+        if until - now <= HOLD_MAX_S:
+            if seen is not None:
+                conn.execute("UPDATE holds SET seen = NULL WHERE host = ?", (host,))
+            return until
+        if seen is None or seen > now:  # first found so, or the clock has gone back since: count from now
+            conn.execute("UPDATE holds SET seen = ? WHERE host = ?", (now, host))
+            seen = now
+        return min(until, float(seen) + HOLD_MAX_S)
 
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
         """Book the first start for ``host`` that is no sooner than ``not_before`` and at least ``gap`` seconds after the

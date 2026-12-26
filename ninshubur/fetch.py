@@ -37,7 +37,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
-from .pace import SharedPace, pace_path
+from .pace import HOLD_MAX_S, SharedPace, pace_path
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
@@ -87,7 +87,7 @@ def reachable(host: str) -> bool:
 RETRY_AFTER_DEFAULT_S = 60.0
 RETRY_AFTER_WAIT_MAX_S = 600.0  # a host asking for no more than this is waited for in place; longer and its requests are refused until then
 TIMER_EARLY_S = 0.1  # how much before its time a sleep may end
-RETRY_AFTER_MAX_S = 30 * 86400.0  # the longest a Retry-After is kept: a mistaken or hostile header can't park a host for years
+RETRY_AFTER_MAX_S = HOLD_MAX_S  # the longest a Retry-After is kept: a mistaken or hostile header can't park a host for years
 
 
 class HostHeld(Exception):
@@ -95,7 +95,7 @@ class HostHeld(Exception):
     error: nothing was sent, and it says nothing about the host's health or its robots.txt."""
 
     def __init__(self, host: str, seconds: float):
-        super().__init__(f"{host} asked to wait (Retry-After): not asked for another {int(seconds)} s")
+        super().__init__(f"{host} asked to wait (Retry-After): not asked for another {seconds:.0f} s")
         self.host = host
 
 
@@ -374,10 +374,14 @@ class HostGate:
         return here | (self.shared.holds_past(later) if self.shared is not None else set())
 
     def held(self, host: str) -> float:
-        """Seconds until ``host``'s Retry-After has passed, 0 when it asked for none."""
+        """Seconds until ``host``'s Retry-After has passed, 0 when it asked for none, infinite when the stored waits
+        can't be read."""
         until = self.state(host).retry_after_until
         if self.shared is not None:
-            until = max(until, self.shared.held_until(host))
+            stored = self.shared.held_until(host)
+            if stored is None:  # another run may have been told to wait and we can't tell: wait, don't send
+                return math.inf
+            until = max(until, stored)
         return max(0.0, min(until - self.now(), RETRY_AFTER_MAX_S))  # capped again: the clock may have gone back
 
 
@@ -836,7 +840,12 @@ class Fetcher:
                               **({"detail": detail} if detail else {}), "look": True})
 
     def _held_refusal(self, host: str) -> Refusal:
-        return Refusal("retry_after", f"{host} asked to wait (Retry-After) until {now_iso(self.now() + self.gate.held(host))}; "
+        held = self.gate.held(host)
+        if math.isinf(held):
+            shared = self.gate.shared
+            return Refusal("retry_after", f"{host} is not asked: the stored Retry-After waits in {shared.path} can't be read "
+                                          f"({shared.error}), so a host that asked to wait can't be told apart")
+        return Refusal("retry_after", f"{host} asked to wait (Retry-After) until {now_iso(self.now() + held)}; "
                                       f"it is not asked before then")
 
     def refuse(self, plan: FetchPlan, src_name: str, r: Refusal) -> Fetched:
