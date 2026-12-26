@@ -37,7 +37,8 @@ CODES = frozenset({"xml_malformed", "xml_empty", "not_json"})  # what a parser s
 _AT_THE_END = frozenset(expat.errors.codes[m] for m in (
     expat.errors.XML_ERROR_NO_ELEMENTS, expat.errors.XML_ERROR_UNCLOSED_TOKEN, expat.errors.XML_ERROR_PARTIAL_CHAR,
     expat.errors.XML_ERROR_UNCLOSED_CDATA_SECTION))  # expat says these only when the input has run out
-_FEED = re.compile(r"<(?:rss|feed|rdf:RDF)(?:[\s>/]|$)")
+# the root element only: before it may stand white space, processing instructions and comments
+_FEED = re.compile(r"(?:\s|<\?(?:(?!\?>).)*\?>|<!--(?:(?!-->).)*-->)*<(?:rss|feed|rdf:RDF)(?:[\s>/]|$)", re.DOTALL)
 _DECLARATION = re.compile(r"<!(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 
 
@@ -70,7 +71,7 @@ def _json_cut(text: str) -> bool:
 
 
 def _feed_cut(body: bytes, text: str) -> bool:
-    if not _FEED.search(text) or _DECLARATION.search(text):
+    if not _FEED.match(text) or _DECLARATION.search(text):
         return False
     try:
         ET.fromstring(body)  # noqa: S314 - no declaration anywhere in it, checked above

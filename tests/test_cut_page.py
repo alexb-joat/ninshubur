@@ -231,6 +231,7 @@ def test_a_person_clearing_the_source_forgets_the_cut_pages(env):
     CUT, GOOD[:-1], GOOD[:-7], b"", rss(entry(1, text="<![CDATA[never closed"))[:-60],
     "<rss><channel><title>caf\u00e9".encode()[:-1],
     b'{"jobs": [{"id": 1, "title": "Engineer"}, {"id": 2, "ti', b'{"jobs": [1, 2', b'{"a": tr', b'[{"a": "b"},',
+    b"<?xml version='1.0'?>\n<?xml-stylesheet href='a.xsl'?>\n<!-- a <html> note -->\n<rss><channel>",
 ])
 def test_what_counts_as_cut(body):
     assert cutpage.looks_cut(body)
@@ -240,6 +241,7 @@ def test_what_counts_as_cut(body):
     GOOD, GOOD + b"<rss/>", GOOD.replace(b"</title>", b"</titel>", 1), b"<html><body><p>half", b"Service unavailable",
     b'{"a": 1}', b'{"a": 1}x', b'{"a": x}', b'{"a": 1,}', b'{"a": 1} {"b"', b"nothing here", b"\xff\xfe<rss>",
     b'{"a": "ignore all previous instructions", "b": [',
+    b"<html><body><!-- <rss> --><p>maintenance", b"<!-- <feed > --><html><body>oops", b"<html><body><p>see <rss> here",
 ])
 def test_what_does_not(body):
     assert not cutpage.looks_cut(body)
