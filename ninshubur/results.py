@@ -779,8 +779,8 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
                     "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"]),
                     **({"read_on": a["read_on"]} if a.get("read_on") else {})})
     table = {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
-    if left_out:
-        table["left_out_sites"] = _flagged_sites(conn, order.id)
+    if left_out and (flagged := _flagged_sites(conn, order.id)):
+        table["left_out_sites"] = flagged
     if order.leave_out:
         table["rows"], table["left_out_by_words"] = orderwords.split(order.leave_out, out)
     return table
@@ -792,7 +792,7 @@ def _flagged_sites(conn: sqlite3.Connection, order_id: str) -> dict[str, int]:
     found = db_rows(conn, """SELECT json_extract(attrs, '$.site') AS site, COUNT(*) AS n FROM items
                              WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=? AND tainted
                              GROUP BY 1 ORDER BY 1""", (order_id,))
-    return {str(r["site"] or "unknown site"): int(r["n"]) for r in found}
+    return {str(r["site"]): int(r["n"]) for r in found if r["site"]}
 
 
 _STOP_CODES = re.compile(r"taint: high-severity content \(([a-z0-9_, ]+)")
@@ -833,7 +833,7 @@ def flagged_line(table: dict) -> str:
     if not table.get("left_out"):
         return ""
     by = ", ".join(f"{s}: {n}" for s, n in table.get("left_out_sites", {}).items())
-    return f"{table['left_out']} left out because a detector flagged them or the page they were read on" + (f" ({by})" if by else "")
+    return f"{table['left_out']} left out because a detector flagged them" + (f" or the page they were read on ({by})" if by else "")
 
 
 def detector_lines(table: dict) -> list[str]:

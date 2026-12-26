@@ -177,7 +177,7 @@
   /* what the detectors keep out of an order's table: flagged records by site, and sites stopped for what a page sent */
   function detectorNotes(table) {
     const by = Object.entries(table.left_out_sites || {}).map(([site, n]) => site + ': ' + n).join(', ');
-    const lines = [table.left_out ? table.left_out + ' records are left out because a detector flagged them or the page they were read on' + (by ? ' (' + by + ')' : '') + '.' : null,
+    const lines = [table.left_out ? table.left_out + ' records are left out because a detector flagged them' + (by ? ' or the page they were read on (' + by + ')' : '') + '.' : null,
       ...(table.stopped_sites || []).map((x) => x.line + '.')].filter(Boolean);
     return lines.length ? h('div', null, lines.map((x) => h('p', { class: 'dim small' }, x))) : null;
   }
