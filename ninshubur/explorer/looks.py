@@ -22,6 +22,9 @@ SHORT = 1500   # a failure sentence counts only on a page with less visible text
 EMPTY = 100    # less than this, no record, few links and a script that was not run: nothing was there to read
 FEW_LINKS = 5
 _PARTS = re.compile(r"\s+[|\-–—·]\s+")
+# Before a closed sentence, in the same sentence and close to it; after it. In doubt the job stays open.
+_CONDITION = re.compile(r"\b(until|unless|once|if|when|whether|after|before)\b[^.!?;\n]{0,40}\Z", re.I)
+_ONE_WAY = re.compile(r"\s+by\s+(e-?mail|post|phone|fax)\b", re.I)
 SAID = {  # what the person is told, by code
     "page_bot_check": "the page asks to prove a human is there; it is left alone",
     "page_login_wall": "the page asks for a sign-in; it is left alone",
@@ -46,11 +49,13 @@ def judge(page, at: float) -> str:
             return ""
         if lapsed(only, at) == "closed":
             return "page_closed"
+        if _still_to_close(only, at):  # the job's own date beats a sentence about closing
+            return ""
     text = page.text.strip()
     if len(text) < SHORT:
         heads = [part.strip() for h in (page.title, page.heading) for part in _PARTS.split(h) if part.strip()]
         for code, pattern in BODIES:
-            if code == "page_closed" and pattern.search(text):
+            if code == "page_closed" and _says_closed(pattern, text):
                 return code
         if page.records:
             return ""
@@ -58,11 +63,25 @@ def judge(page, at: float) -> str:
             if any(pattern.fullmatch(h) for h in heads):
                 return code
         for code, pattern in BODIES:
-            if pattern.search(text):
+            if code != "page_closed" and pattern.search(text):  # closed was asked above
                 return code
     if not page.records and page.scripted and len(text) < EMPTY and len(page.links) < FEW_LINKS:
         return "page_empty"
     return ""
+
+
+def _says_closed(pattern: re.Pattern, text: str) -> bool:
+    """Whether some closed sentence says it outright: not as a condition or a time yet to come ("open until the position
+    has been filled"), and not about one way of applying ("no longer accepting applications by post")."""
+    return any(not _CONDITION.search(text, 0, m.start()) and not _ONE_WAY.match(text, m.end()) for m in pattern.finditer(text))
+
+
+def _still_to_close(r: dict, at: float) -> bool:
+    """Whether job ``r`` names a closing date that is still to come."""
+    start, end = parse_when(r.get("start") or None), parse_when(r.get("end") or None)
+    if end is None or end < EARLIEST or start is not None and end < start:
+        return False
+    return end + ENDED_EVERYWHERE >= at
 
 
 def lapsed(r: dict, at: float) -> str:

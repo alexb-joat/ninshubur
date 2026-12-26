@@ -852,7 +852,10 @@ The code is the page's line in `explore run` (with a sentence saying what it mea
 `page_unusable` line in the log. Such a page hands off nothing, does not count as a clean read of its site and stops
 nothing by itself; no link is followed off a bot check, a sign-in or a consent wall, and none is ever worked around. The
 check uses no model: fixed English phrases (`explorer/phrases.py`) on the title, the first heading and short pages. A
-page with a live record is not judged. It misses other languages, lists with no results and pages that loaded half.
+page with a live record is not judged, except a single job: its page is `page_closed` when its closing date has passed,
+or when it names no date still to come and a short page says outright that the post is closed (a sentence with "until",
+"if", "once" or "after" before those words is not one). It misses other languages, lists with no results and pages that
+loaded half.
 
 **Only what is still live is handed off.** A job whose `validThrough` has passed, an event that has ended and an event
 the page calls cancelled are counted (`records_lapsed` in `explorer/logs/explorer.jsonl`) and not handed off. In doubt

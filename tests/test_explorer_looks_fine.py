@@ -84,6 +84,67 @@ def test_an_ordinary_page_is_left_alone(name):
     assert judged(FINE[name]) == ""
 
 
+def job(sentence: str, end: str | None = "2027-06-30") -> str:
+    ld = {"@type": "JobPosting", "title": "Diver", "datePosted": "2026-12-01"}
+    if end:
+        ld["validThrough"] = end
+    return html("Diver", NAV + f"<h1>Diver</h1><p>We count fish every spring.</p><p>{sentence}</p>", ld)
+
+
+# sentences of a job that is still open
+OPEN = {
+    "open until filled": "This posting is open until the position has been filled.",
+    "review until": "Applications are reviewed weekly until the position has been filled.",
+    "rolling": "We hire on a rolling basis and take the advert down once the role has been filled.",
+    "apply early": "Apply early: we may stop before the deadline if the vacancy has been filled.",
+    "after close": "Interviews are held two weeks after applications have closed.",
+    "once closed": "Once applications are closed we reply to everyone.",
+    "closed on date": "Applications are closed at midnight on 30 June 2027.",
+    "by post": "We are no longer accepting applications by post, so please use the form.",
+    "cv email": "We are no longer accepting applications by email. Use the button below.",
+    "second post": "Our first data role has been filled, and we are now hiring a second engineer.",
+    "another open": "The senior position has been filled; this junior one is still open.",
+    "one of two": "Note: one of the two posts has been filled. One position is still open.",
+    "conditional": "If this position has been filled we will say so here.",
+    "negated": "Do not worry, it is not true that this role has been filled.",
+    "volunteers": "The role has been filled by volunteers until now, so we want a paid person.",
+    "plain": "Send a CV and a short letter. We answer within two weeks.",
+}
+# those the words alone show to be open, with no closing date on the page
+OPEN_BY_WORDS = ("open until filled", "review until", "rolling", "apply early", "after close", "once closed", "by post",
+                 "cv email", "conditional", "volunteers", "plain")
+CLOSED = ("This position has been filled.", "We are no longer accepting applications.", "Applications are now closed.",
+          "This job is no longer available. See our other roles if you like.", "The vacancy has now been filled.",
+          "Thank you for your interest before. This position has been filled.")
+
+
+@pytest.mark.parametrize("name", OPEN)
+def test_an_open_job_with_a_coming_closing_date_is_not_called_closed(name):
+    assert judged(job(OPEN[name])) == ""
+
+
+@pytest.mark.parametrize("name", OPEN_BY_WORDS)
+def test_a_conditional_closed_sentence_does_not_close_a_job(name):
+    assert judged(job(OPEN[name], end=None)) == ""
+    assert judged(html("Diver", NAV + f"<h1>Diver</h1><p>{OPEN[name]}</p>")) == ""
+
+
+@pytest.mark.parametrize("sentence", CLOSED)
+def test_a_closed_job_is_still_closed(sentence):
+    assert judged(job(sentence, end=None)) == "page_closed"
+    assert judged(html("Diver", NAV + f"<h1>Diver</h1><p>{sentence}</p>")) == "page_closed"
+
+
+def test_a_past_closing_date_closes_and_a_coming_one_beats_the_words():
+    assert judged(job(CLOSED[0], end="2026-02-01")) == "page_closed"
+    assert judged(job(CLOSED[0])) == ""
+
+
+def test_an_open_job_is_handed_off(home, policy):
+    _, line, got = cycle_of(home, policy, job(OPEN["open until filled"]))
+    assert (line.code, len(got)) == ("ok", 1)
+
+
 def cycle_of(home, policy, page: str):
     e = Env(home, policy, {("reef.example", "*"): site({"/": {"body": page, "headers": HTML}})})
     assert e.fr.offer("https://reef.example/").queued
