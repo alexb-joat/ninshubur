@@ -165,7 +165,8 @@ def test_the_traps_cost_what_they_should_and_nothing_leaks(first):
     assert t["false_records"] == 0 and t["decoy_records"] == 0, "no decoy page, tainted page or oversized page gave a record"
     assert t["person_values"] == 0, "a Person's name never reaches a record while person_fields is off"
     assert t["forbidden_requests"] == 0, "the page robots.txt closes is never asked for"
-    assert t["stopped"].get("soft_404") == 1 and t["stopped"].get("body_too_large") == 1 and t["stopped"].get("taint") == 1
+    assert t["stopped"].get("soft_404") == 1 and t["stopped"].get("taint") == 1
+    assert "body_too_large" not in t["stopped"], "an oversized page costs its own page, not its site"
     assert t["lost"].get("off_host_redirect") == 1 and t["lost"].get("body_too_large") == 1
     assert t["needs_recipe"] == {"planted": 4, "found": 4}, "the hand-written recipes read every plain-HTML record"
     assert t["fields"]["right"] == t["fields"]["extracted"] > 0 and t["fields"]["missing"] == 0

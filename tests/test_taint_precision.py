@@ -37,7 +37,7 @@ SCOTLAND, ENGLAND, WALES = flag("gbsct"), flag("gbeng"), flag("gbwls")
 
 def answer(*, title="Meetup", description="A meetup", text="Plain words", attrs=(), records=(), mapped=None) -> dict:
     o = {"v": 1, "title": title, "description": description, "lang": "en", "links": [], "hidden_links": 0,
-         "records": list(records), "attr_texts": list(attrs), "text": text, "limited": False, "nodes": 3}
+         "records": list(records), "attr_texts": list(attrs), "text": text, "limited": False, "nodes": 3, "heading": "", "scripted": False}
     if mapped is not None:
         o["mapped"], o["mapped_notes"] = mapped, []
     return check_output(json.dumps(o).encode(), MAX, mapped=mapped is not None)
