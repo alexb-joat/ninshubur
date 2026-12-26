@@ -449,6 +449,21 @@ def test_new_pages_do_not_starve_the_pages_long_unread(shop):
     assert asked == ["old", "new", "new", "new"] * 3          # a quarter of the order's pages, and no more
 
 
+def test_three_pages_a_day_still_give_one_to_a_page_long_unread(shop):
+    old = [f"/old-{c}" for c in "abc"]
+    new = [f"/new-{c}" for c in "abcdefghijkl"]
+    s = shop({p: shelf_page({p[1:]: "A"}) for p in old + new}, make(ppd=3), pages_per_shape=100)
+    s.offer(*old)
+    s.e.fr.conn.execute("UPDATE explorer_sites SET stage='admitted', soft404=0")
+    for _ in old:
+        s.run(60)
+    s.e.clock.t += 15 * DAY
+    s.offer(*new)
+    for _ in range(3):
+        asked = [p[1:4] for after in (DAY, 60, 60, 60) for p in s.run(after)]
+        assert asked == ["new", "old", "new"]                  # one of the three, and never a fourth
+
+
 def test_an_upgrade_spreads_the_old_pages_over_a_week(home, shop, monkeypatch):
     conn = store.connect(home)
     conn.execute("""CREATE TABLE explorer_frontier (url TEXT PRIMARY KEY, site TEXT NOT NULL, host TEXT NOT NULL, shape TEXT NOT NULL,

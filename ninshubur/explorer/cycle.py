@@ -88,6 +88,7 @@ class OrderRead:
     links: frozenset[str] = frozenset()
     required: tuple[str, ...] = ()
     again: float = 0.0   # seconds between two reads of a page that gave records (``much.look_again``); 0: never read again
+    per_day: int = 0     # the order's ``much.pages_per_day``
 
     @property
     def mark(self) -> str | None:
@@ -100,9 +101,11 @@ class OrderRead:
 
     @classmethod
     def of(cls, order) -> OrderRead:
-        look = (getattr(order, "much", None) or {}).get("look_again")   # "12h" or "7d", as orders.py checks it
+        much = getattr(order, "much", None) or {}
+        look = much.get("look_again")   # "12h" or "7d", as orders.py checks it
         return cls(sent_how(order.how, order.fields), frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"),
-                   tuple(getattr(order, "required", ()) or ()), int(look[:-1]) * {"h": 3600, "d": 86400}[look[-1]] if look else 0)
+                   tuple(getattr(order, "required", ()) or ()), int(look[:-1]) * {"h": 3600, "d": 86400}[look[-1]] if look else 0,
+                   much.get("pages_per_day", 0))
 
 
 @dataclass
@@ -300,13 +303,15 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
         skip |= fr.queued_orders() - set(orders)
     waits = {i: o.again for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead) and o.again}
     # A quarter of an order's pages a day go to pages unread for twice its time, so new pages cannot starve them: where the
-    # order's pages left are a multiple of four, such a page goes before the next new one. No clock and no state.
-    late = {oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
+    # order's pages left are a multiple of four, such a page goes before the next new one. No clock and no state. Three pages a day
+    # never leave a multiple of four to read, so there it is the second of the three.
+    share = {i: 2 for i, o in (orders or {}).items() if isinstance(o, OrderRead) and o.per_day == 3}
+    late ={oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
     sites: set[str] = set()
     room = limit
     for row in fr.next_batch(limit, skip_orders=skip):
         own = row.get("order_id")
-        while room > 0 and late.get(own) and left.get(own, 0) > 0 and left[own] % 4 == 0:
+        while room > 0 and late.get(own) and left.get(own, 0) > 0 and left[own] % 4 == share.get(own, 0):
             old = late[own].pop(0)
             if old["site"] not in sites:
                 sites.add(old["site"])
