@@ -974,6 +974,7 @@ class Fetcher:
                 if not hops:
                     return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
                 result.error, result.error_detail = "refused:no_turn", str(e)  # a redirect target; the first request went
+                break
             except HostHeld as e:  # told to wait while this request queued, or a redirect to a host that had asked
                 result.error = self.refuse(plan, src.name, self._held_refusal(e.host)).error
                 break

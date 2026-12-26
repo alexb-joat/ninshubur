@@ -18,9 +18,10 @@ from pathlib import Path
 import pytest
 
 from ninshubur.explorer.cycle import run_cycle
-from ninshubur.fetch import HostGate
+from ninshubur.fetch import FetchPlan, HostGate
 from ninshubur.pace import TURN_WAIT_S, NoTurn, SharedPace, pace_path
 from tests.test_explorer_ladder import Env, InProcess, html, site
+from tests.test_fetch import HOST, SPEC, SRC, make
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -234,3 +235,30 @@ def test_a_cycle_leaves_the_url_queued_when_another_run_has_the_site(home, polic
     assert env.fr.conn.execute("SELECT status FROM explorer_frontier WHERE url = ?", (url,)).fetchone()[0] == "queued"
     env.clock.t += 60.0
     assert [line.code for line in env.cycle().lines] == ["ok"]  # nothing about the site was remembered
+
+
+def test_a_redirect_that_gets_no_turn_is_not_held_against_the_source(home, policy, monkeypatch):
+    routes = {(HOST, "/robots.txt"): {"status": 404, "body": ""},
+              (HOST, "/a"): {"status": 302, "headers": {"Location": "/b"}, "body": ""},
+              (HOST, "/b"): {"body": {"done": True}}}
+    f, _, seen, _ = make(home, policy, routes)
+    other = SharedPace(pace_path(home), time.time)
+    monkeypatch.setattr("ninshubur.pace.TURN_WAIT_S", 0.2)
+    real, held = SharedPace.turn, []
+
+    def turn(self, keys):
+        keys = list(keys)
+        if not held and any(call[1] == "/a" for call in seen.calls):  # after the 302 another run gets in first
+            held.append(other._turn_file(f"host {HOST}"))
+            held[0].execute("BEGIN EXCLUSIVE")
+        return real(self, keys)
+
+    monkeypatch.setattr(SharedPace, "turn", turn)
+    try:
+        r = asyncio.run(f.fetch(FetchPlan(url=f"https://{HOST}/a", key="k"), SRC, SPEC))
+    finally:
+        for conn in held:
+            conn.close()
+    assert held and [call[1] for call in seen.calls] == ["/robots.txt", "/a"]
+    assert r.error == "refused:no_turn"
+    assert r.findings == []
