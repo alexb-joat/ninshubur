@@ -46,26 +46,32 @@ def _day(ts: float) -> str:
     return datetime.fromtimestamp(ts, UTC).strftime("%Y-%m-%d")
 
 
-def _text(v: Any, kind: str) -> str | None:
+def _zone(attrs: dict, name: str) -> Any:
+    """The offset the page wrote a time in, kept beside the values (``results._moment`` says what each means)."""
+    zones = attrs.get("zones")
+    return zones.get(name, 0) if isinstance(zones, dict) else 0
+
+
+def _text(v: Any, kind: str, zone: Any = 0) -> str | None:
     """A stored value as one line, None when there is none. An old value was not judged with its record's last read, so
     it is looked at again before it is shown."""
     if _empty(v):
         return None
     if kind in ("date", "datetime"):
-        v = _moment(v)
+        v = _moment(v, zone)
     s = " | ".join(map(str, v)) if isinstance(v, list) else str(money.text(v))
     return HIDDEN if detectors.scan_text(s) else " ".join(s.split())
 
 
 def _states(history: list[dict], attrs: dict) -> list[tuple[float | None, dict]]:
-    """The record's ``fields``, ``page`` and ``read_on`` as they were: first before any change, then after each time it was
-    stored. ``history`` is its ``item_changes`` rows of those three, in the order they were written."""
+    """The record's ``fields``, ``page``, ``read_on`` and ``zones`` as they were: first before any change, then after each time it was
+    stored. ``history`` is its ``item_changes`` rows of those four, in the order they were written."""
     stores: list[list[dict]] = []
     for h in history:  # one store writes its rows together, by field name
         if not stores or h["at"] != stores[-1][-1]["at"] or h["field"] <= stores[-1][-1]["field"]:
             stores.append([])
         stores[-1].append(h)
-    state = {k: attrs.get(k) for k in ("fields", "page", "read_on")}
+    state = {k: attrs.get(k) for k in ("fields", "page", "read_on", "zones")}
     for store_rows in reversed(stores):
         state = {**state, **{h["field"]: uj(h["old"]) for h in store_rows}}
     out = [(None, state)]
@@ -76,28 +82,31 @@ def _states(history: list[dict], attrs: dict) -> list[tuple[float | None, dict]]
 
 
 def _runs(states: list[tuple[float | None, dict]], name: str, kind: str, first: float) -> list[tuple[float, list]]:
-    """The values a field took, grouped by run: ``(time, [(value, the page that gave it), ...])``. A store that left the
-    value alone adds nothing."""
+    """The values a field took, grouped by run: ``(time, [(value, the page that gave it, its zone), ...])``. A store that left
+    the value alone adds nothing; if it wrote the same moment in another zone, the value takes that zone."""
     out: list[tuple[float, list]] = []
     before: Any = None
     for at, state in states:
         value = (state.get("fields") or {}).get(name)
         source = (state.get("read_on") or {}).get(name) or state.get("page")
         if at is None:
-            out.append((first, [(value, source)]))
+            out.append((first, [(value, source, _zone(state, name))]))
         elif not _same(before, value, kind):
             if at - out[-1][0] > ONE_RUN_S:
                 out.append((at, []))
-            out[-1][1].append((value, source))
+            out[-1][1].append((value, source, _zone(state, name)))
+        else:
+            v, s, _ = out[-1][1][-1]
+            out[-1][1][-1] = (v, s, _zone(state, name))
         before = value
     return out
 
 
 def _latest(runs: list[tuple[float, list]], kind: str) -> tuple | None:
     """``(at, first_seen, was, now, pages)`` of the last run whose values differ from the run before; ``was`` and ``now`` are
-    lists of ``(value, page)``. None when the field never changed."""
+    lists of ``(value, page, zone)``. None when the field never changed."""
     def covers(a: list, b: list) -> bool:
-        return all(any(_same(v, w, kind) for w, _ in b) for v, _ in a)
+        return all(any(_same(v, w, kind) for w, *_ in b) for v, *_ in a)
     for (first, was), (at, now) in reversed(list(zip(runs, runs[1:], strict=False))):
         if not (covers(was, now) and covers(now, was)):
             return at, first, was, now
@@ -128,10 +137,11 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
                           ORDER BY first_seen_at, id""", (order.id,))
     clean = [(it, uj(it["attrs"])) for it in found if not it["tainted"]]
 
-    def shown(fields: dict) -> dict:  # as the order's table shows them: a date as a day
-        return {n: _moment(v) if order.fields.get(n, {}).get("type") in ("date", "datetime") else v for n, v in fields.items()}
+    def shown(a: dict) -> dict:  # as the order's table shows them: a date as a day, a time in the page's zone
+        return {n: _moment(v, _zone(a, n)) if order.fields.get(n, {}).get("type") in ("date", "datetime") else v
+                for n, v in (a.get("fields") or {}).items()}
 
-    items = [(it, a) for it, a in clean if not orderwords.found(order.leave_out, shown(a.get("fields") or {}))]
+    items = [(it, a) for it, a in clean if not orderwords.found(order.leave_out, shown(a))]
     out: dict = {"order": order.id, "changes": [], "unsure": [], "gone": [], "unread": [], "left_out": len(found) - len(clean),
                  "left_out_by_words": len(clean) - len(items), "records": len(items)}
     pages = _pages(home, (a.get("page") for _, a in items))
@@ -144,7 +154,7 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
     for it, a in items:
         page, seen = a.get("page"), it["fetched_at"] or 0
         history = rows(conn, """SELECT at, field, old, new FROM item_changes WHERE item_id=?
-                                AND field IN ('fields', 'page', 'read_on') ORDER BY id""", (it["id"],))
+                                AND field IN ('fields', 'page', 'read_on', 'zones') ORDER BY id""", (it["id"],))
         states = _states(history, a)
         for name, spec in order.fields.items():
             kind = spec["type"]
@@ -152,15 +162,15 @@ def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | N
             if last is None or since is not None and last[0] < since:
                 continue
             at, first, was, now = last
-            links = sorted({str(source) for _, source in was + now})
-            several = [v for v, _ in was], [v for v, _ in now]
+            links = sorted({str(source) for _, source, _ in was + now})
+            several = [v for v, *_ in was], [v for v, *_ in now]
             if any(not _same(side[0], v, kind) for side in several for v in side):
                 why = "records with these required fields gave more than one value"
             elif len(links) > 1:
                 why = "two pages say different things"
             else:
-                out["changes"].append({"title": it["title"], "field": name, "was": _text(was[-1][0], kind),
-                                       "now": _text(now[-1][0], kind), "link": links[0], "first_seen": _day(first),
+                out["changes"].append({"title": it["title"], "field": name, "was": _text(was[-1][0], kind, was[-1][2]),
+                                       "now": _text(now[-1][0], kind, now[-1][2]), "link": links[0], "first_seen": _day(first),
                                        "changed_on": _day(at)})
                 continue
             out["unsure"].append({"title": it["title"], "field": name, "why": why, "links": links})

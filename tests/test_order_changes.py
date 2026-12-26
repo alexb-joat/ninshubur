@@ -59,9 +59,9 @@ OTHER = {"name": "Boat permit", "size": "90 EUR"}
 
 
 class Rig:
-    def __init__(self, home, policy, pages: dict):
+    def __init__(self, home, policy, pages: dict, order: str = ORDER):
         (home / "orders").mkdir(parents=True, exist_ok=True)
-        (home / "orders" / "fees.yaml").write_text(ORDER, encoding="utf-8")
+        (home / "orders" / "fees.yaml").write_text(order, encoding="utf-8")
         self.home, self.order = home, orders.load(home, "fees")
         self.pages = pages
         self.env = Env(home, policy, {("shelf.example", "*"): site(pages)})
@@ -195,6 +195,34 @@ def test_a_second_read_that_answered_304_says_nothing(rig):
                 rig.env.fr.conn.execute(f"ALTER TABLE explorer_frontier ADD COLUMN {column}")
         rig.env.fr.conn.execute("UPDATE explorer_frontier SET gave_at=fetched_at, fetched_at=fetched_at+86400, misses=0")
     assert rig.report() == "order fees: no change"
+
+
+@pytest.mark.parametrize("before, after, told", [
+    ("2027-06-10T00:00:00+02:00", "2027-06-12T00:00:00+02:00", "was 2027-06-10, now 2027-06-12"),
+    ("2027-06-10T00:30:00+02:00", "2027-06-10T00:30:00-05:00", "was 2027-06-10 00:30 +02:00, now 2027-06-10 00:30 -05:00"),
+    ("2027-06-10T09:00:00", "2027-06-12T09:00:00", "was 2027-06-10 09:00, now 2027-06-12 09:00"),
+])
+def test_a_time_is_told_in_the_zone_the_page_wrote_it_in(home, policy, before, after, told):
+    r = Rig(home, policy, {"/fees": copy({**FIRST, "version": before})},
+            ORDER.replace("closes: {type: str}", "closes: {type: datetime}"))
+    r.read()
+    r.pages["/fees"] = copy({**FIRST, "version": after})
+    r.read()
+    assert f"closes: {told} (first seen" in r.report()
+    r.conn.close()
+
+
+def test_a_time_written_in_another_zone_is_no_change_and_the_next_one_tells_the_latest_way(home, policy):
+    r = Rig(home, policy, {"/fees": copy({**FIRST, "version": "2027-06-10T00:00:00+02:00"})},
+            ORDER.replace("closes: {type: str}", "closes: {type: datetime}"))
+    r.read()
+    r.pages["/fees"] = copy({**FIRST, "version": "2027-06-09T22:00:00Z"})
+    r.read()
+    assert r.report() == "order fees: no change"
+    r.pages["/fees"] = copy({**FIRST, "version": "2027-06-12T00:00:00Z"})
+    r.read()
+    assert "closes: was 2027-06-09 22:00 UTC, now 2027-06-12 (first seen" in r.report()
+    r.conn.close()
 
 
 def test_an_order_without_a_record_says_so_and_not_no_change(home, policy):
