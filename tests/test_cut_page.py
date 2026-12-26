@@ -269,7 +269,8 @@ def test_after_a_day_health_names_the_way_out_for_an_address_that_never_answers_
     env.run_once(force=True)
     assert "--clear" not in said(env)["source_suspect"]
     env.clock.advance(2 * DAY)
-    assert "`ninshubur sources review blog --clear`" in said(env)["source_suspect"]
+    text = said(env)["source_suspect"]  # worded as the other health reasons word it: look first, then clear
+    assert "`ninshubur sources review blog` shows why, and with --clear" in text
 
 
 def two_feeds(env, site, *names: str) -> Env:
