@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Eighteen rules, each a short code, one plain sentence and a start time:
+Twenty rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
@@ -29,6 +29,10 @@ Eighteen rules, each a short code, one plain sentence and a start time:
 ``explorer_idle``   the explorer read no page for ``IDLE_AWAKE_S`` awake seconds while URLs wait that it may read
                     now: ``degraded``. A URL held back by its site's pages a day or by its order (paused, finished, out of
                     pages today) does not count, and a run that found nothing to read starts the time again.
+``ticks_failing``   the daemon gives its sign and its ticks fail: ``TICKS_FAILED`` or more over ``TICKS_FAILING_S`` with none
+                    that worked between, the last within an hour: ``degraded``.
+``source_suspect``  an enabled source is ``suspect``, so what it brings is held: ``degraded``. One that is recovering from a
+                    cut page (``cutpage``) is said only when items wait or it has not recovered in a day.
 ``source_overdue``  a source is overdue by more than two of its intervals, awake time only: ``degraded``. The time counts from
                     when it could first run, if that is later than its due time: its admission, or the end of a pause or
                     a stop. A source that no run asks (a page source of ``gold build``) is never overdue.
@@ -60,7 +64,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from . import control, heartbeat, lockfile
+from . import control, cutpage, heartbeat, lockfile
 from .config import ConfigError, load_config
 from .db import connect_readonly, db_path
 from .policy import Policy, PolicyError
@@ -77,6 +81,8 @@ FAILING_AFTER = ((3, 86400), (2, 7 * 86400))  # (failed runs in a row, awake sec
 # grown to the disk's last block, so a disk that was too small for one is below this limit from then on.
 WAL_FRAME_BYTES = 4096 + 24
 TICK_CRAWL_BYTES = 206_000 + 12_288
+TICKS_FAILED = 3
+TICKS_FAILING_S = 600.0
 MAX_NAMED = 20  # sources one line names; `ninshubur status` lists them all
 MAX_WHY = 5
 SMALL_TABLES = ("meta", "sources", "admissions")
@@ -159,7 +165,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         excused = heartbeat.excused(beats, now, "daemon", boot=boot)
         for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
         for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
-                     _source_failing, _explorer_idle,
+                     _ticks_failing, _source_failing, partial(_source_suspect, untested=untested), _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
                      _feed_unread,
                      _handoff_unread, _lock_expired):
@@ -167,6 +173,8 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
                 continue
             if any((rule, r.code) in ((_daemon_stopped, "cannot_store"), (_clock_jump, "daemon_stopped")) for r in rows):
                 continue  # a daemon that can't write gives no sign, and a stopped one does not "go on by itself"
+            if rule is _ticks_failing and any(r.code in ("cannot_store", "daemon_stopped") for r in rows):
+                continue
             try:
                 hit = rule(home, now, for_explorer if rule is _explorer_idle else excused)
             except (OSError, sqlite3.Error):
@@ -335,6 +343,67 @@ def _cannot_store(home: Path, now: float, excused: list[tuple[float, float]]) ->
     return Reason("cannot_store", f"The disk of the data folder is full: {disk.free // 1024} KB free, and one tick of the daemon can write "
                                   f"{need // 1024} KB. What a site answers can't be stored, so the daemon waits longer and longer "
                                   "before it asks again. Free some space, and it goes on by itself.", now, "degraded")
+
+
+def _ticks_failing(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """A daemon that is alive and gets nothing done: the database refuses its writes, or every crawl raises."""
+    failed: list[dict] = []
+    for beat in reversed(heartbeat.read(home, now - 86400, now, ("daemon",))):
+        if beat.get("worked"):
+            break
+        why = str(beat.get("why") or "")
+        if why == "disk_full" or why.startswith("tick_error"):
+            failed.append(beat)
+    if len(failed) < TICKS_FAILED or now - failed[0]["at"] > 3600 or failed[0]["at"] - failed[-1]["at"] < TICKS_FAILING_S:
+        return None
+    if failed[0]["why"] == "disk_full":
+        what = ("the database can't grow (its disk or a quota is full; `logs/policy.jsonl` has the error). Free some space, "
+                "and it goes on by itself.")
+    else:
+        what = "each ends in an error. `logs/policy.jsonl` names it (tick_error); restart the daemon once that is mended."
+    return Reason("ticks_failing", f"The daemon runs, but its ticks fail: {what}", failed[-1]["at"], "degraded")
+
+
+def _source_suspect(home: Path, now: float, excused: list[tuple[float, float]], *,
+                    untested: frozenset[str] = frozenset()) -> Reason | None:
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        found = conn.execute("""SELECT s.name, s.health_reason,
+                                       (SELECT value FROM meta m WHERE m.key=? || s.name) AS cut,
+                                       (SELECT COUNT(*) FROM items i WHERE i.source=s.name AND i.held=1 AND i.tainted=0) AS held
+                                FROM sources s WHERE s.enabled=1 AND s.health='suspect'
+                                  AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name) ORDER BY s.name""",
+                             (cutpage.STATE,)).fetchall()
+    finally:
+        conn.close()
+    person, cut = [], []
+    for r in found:
+        if r["name"] in untested:
+            continue
+        if r["health_reason"] != cutpage.REASON:
+            person.append(r["name"])
+            continue
+        try:
+            since = float(json.loads(r["cut"])["since"])
+        except (ValueError, KeyError, TypeError):
+            since = 0.0
+        if r["held"] or now - since > 86400:
+            cut.append((r["name"], r["held"], since))
+    if person:
+        many = len(person) > 1
+        return Reason("source_suspect", f"{len(person)} source{'s are' if many else ' is'} suspect, so what "
+                                        f"{'they bring' if many else 'it brings'} is held back: {_names(person)}; `ninshubur sources "
+                                        "review NAME` shows why, and with --clear it releases the items.", now, "degraded")
+    if not cut:
+        return None
+    name, held, since = cut[0]
+    more = f" and {len(cut) - 1} more" if len(cut) > 1 else ""
+    wait = f", {held} new item{'s wait' if held != 1 else ' waits'}" if held else ""
+    return Reason("source_suspect", f"A page from {_name(name)}{more} was cut off: what it gave before still shows{wait}. It goes "
+                                    f"on by itself after {cutpage.CLEAN_READS} whole reads; `ninshubur run --source {_name(name)}` "
+                                    "reads it now.", since or now, "degraded")
 
 
 def _daemon_stopped(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
@@ -565,7 +634,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]],
     since, first = min(late)
     more = f" and {len(late) - 1} more" if len(late) > 1 else ""
     return Reason("source_overdue", f"Source {_name(first)}{more} is overdue by more than "
-                                    f"{OVERDUE_INTERVALS} intervals.", since, "degraded")
+                                    f"{OVERDUE_INTERVALS} intervals. `ninshubur run` reads what is due now.", since, "degraded")
 
 
 def _could_run_since(r: sqlite3.Row, now: float) -> float:
