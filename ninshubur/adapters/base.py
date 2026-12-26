@@ -134,11 +134,12 @@ class Adapter(Protocol):
     def parse(self, src: SourceConfig, fetched: Fetched, now: float) -> ParseResult: ...
 
 
-def listing(adapter: Adapter, src: SourceConfig, rows: list[dict]) -> list[str]:
+def listing(adapter: Adapter, src: SourceConfig, rows: list[dict], state: dict) -> list[str]:
     """The lines `ninshubur run` prints of a source's stored items, for an adapter whose records are read as they are rather than
-    turned into suggestions (a ``listing`` hook). ``rows``: its items that are neither tainted nor held, ``attrs`` as a dict."""
+    turned into suggestions (a ``listing`` hook). ``rows``: its items that are neither tainted nor held, ``attrs`` as a dict;
+    ``state``: what the adapter's ``update_state`` kept."""
     hook = getattr(adapter, "listing", None)
-    return hook(src, rows) if hook else []
+    return hook(src, rows, state) if hook else []
 
 
 def board_names(params: dict) -> list[str]:
