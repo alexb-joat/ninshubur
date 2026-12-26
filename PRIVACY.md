@@ -198,7 +198,8 @@ To remove everything, stop Ninshubur and delete the data folder.
   late on a computer that is seldom on (see Retention above);
   `ninshubur forget person "<name>"` removes the person and every link and keeps the name from being
   stored again; the erasure is logged with a hash and counts (see Person data above).
-- **Volume:** at most 20 events a day; per event the homepage and at most four pages it links to; one request per second per host.
+- **Volume:** by default at most 20 events a day, and per event the homepage and at most four pages it links to
+  (`events_per_day` and `pages_per_event` change both); one request per second per host.
 
 ## Per-source terms (to re-verify at each trust review)
 
@@ -223,7 +224,7 @@ Mastodon has no crawler adapter either, but the explorer searches it (above).
 robots.txt and Crawl-Delay honoured (with two reviewed exceptions, described in the README under For site
 owners), at most 1 request per second per host, identifying
 User-Agent with a contact address, GET only except the Workday job search, no login, CAPTCHA or paywall
-bypass, no proxies or fingerprint evasion. A source that answers with a CAPTCHA is marked
-`broken` and replaced by an official API or a licensed feed.
+bypass, no proxies or fingerprint evasion. Ninshubur does not recognise a CAPTCHA page. A source whose
+addresses keep refusing it (401, 403, 404, 410) is marked `broken` for a person to look at.
 
 Questions: open an issue at https://github.com/alexb-joat/ninshubur/issues.
