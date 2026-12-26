@@ -41,6 +41,7 @@ import sys
 import time
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin
 
 from . import money
@@ -501,6 +502,29 @@ def _field_reads(order, rec: dict) -> RecordRead:
     return RecordRead(reads, keep)
 
 
+def _cell(kind: str, v: Any) -> Any:
+    """A value read from a page as the order's table would show it: a day or a time is stored as a moment and written back (``results._moment``)."""
+    from .results import _moment
+    from .schemas import parse_when, written_day, written_zone
+    if kind not in ("date", "datetime"):
+        return v
+    at = parse_when((written_day(v) if kind == "date" else None) or v)
+    return v if at is None else _moment(at, written_zone(v) if kind == "datetime" else 0)
+
+
+def _judged(order, records: list[RecordRead], now: float) -> list[str]:
+    """What the order's conditions say of each record of the page: left out of the table, or in it and marked."""
+    from . import orderkeep
+    out, today = [], orderkeep.Today.at(now)
+    for n, rec in enumerate(records, 1):
+        got = orderkeep.answers(order.keep, {f.name: _cell(f.type, f.value) for f in rec.fields if not f.left_out}, order.fields, today)
+        if by := [orderkeep.named(a) for a in got if a["answer"] == "no"]:
+            out.append(f"record {n} would be left out of the order's table by its conditions: {', '.join(by)}")
+        elif unsure := [f"{orderkeep.named(a)}: {a['why']}" for a in got if a["answer"] == "unclear"]:
+            out.append(f"record {n} would stay in the order's table, marked unclear: {'; '.join(unsure)}")
+    return out
+
+
 async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, transport=None, resolve=None, sleep=asyncio.sleep,
                    sandbox=None) -> TryResult:
     """One try. Never raises for a page's sake: a refusal, a failed fetch and a page that could not be read are each a result."""
@@ -615,6 +639,8 @@ async def try_page(home: Path, policy, cfg, order, url: str, *, now=time.time, t
         for n, rec in enumerate(res.records, 1):
             if by := orderwords.found(order.leave_out, {f.name: f.value for f in rec.fields if not f.left_out}):
                 res.notes.append(f"record {n} would be left out of the order's table: {', '.join(map(orderwords.named, by))}")
+    if order.keep:
+        res.notes += _judged(order, res.records, now())
     if not page.mapped:
         res.records = [_field_reads(order, {})] if page.taint != "high" else []
     return res

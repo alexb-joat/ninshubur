@@ -86,10 +86,12 @@ def what_to_do(spec: dict, why: str) -> str:
 
 
 def fill_of(home: Path, order, table: dict) -> dict:
-    """``fill`` over every stored row of a ``results.order_table``, also those the order's words left out (``left_out_rows`` says how many,
+    """``fill`` over every stored row of a ``results.order_table``, also those the order's words or conditions left out (``left_out_rows`` says how many,
     when there are any): a path is no worse because the rows it filled are not wanted."""
-    gone = table.get("left_out_by_words", {}).get("rows", [])
-    return {**fill(home, order, [*table["rows"], *gone]), **({"left_out_rows": len(gone)} if gone else {})}
+    words, conditions = (table.get(key, {}).get("rows", []) for key in ("left_out_by_words", "left_out_by_keep"))
+    gone = [*words, *conditions]
+    how = {"left_out_how": "words and conditions" if words else "conditions"} if conditions else {}   # none: the words alone did it
+    return {**fill(home, order, [*table["rows"], *gone]), **({"left_out_rows": len(gone)} if gone else {}), **how}
 
 
 def fill(home: Path, order, rows: list[dict]) -> dict:
@@ -154,6 +156,6 @@ def lines(got: dict) -> list[str]:
     else:
         out.append("every field has a value in every row")
     if gone := got.get("left_out_rows"):
-        out.append(f"counted over all {got['of']} stored rows, also the {gone} the order's words left out")
+        out.append(f"counted over all {got['of']} stored rows, also the {gone} the order's {got.get('left_out_how', 'words')} left out")
     out += [f"{_records(x['records'])} {'is' if x['records'] == 1 else 'are'} not in the table: {x['why']}" for x in got["refused"]]
     return [re.sub(r"[\x00-\x1f\x7f]", " ", x) for x in out]

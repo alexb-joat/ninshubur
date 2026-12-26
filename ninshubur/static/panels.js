@@ -164,16 +164,16 @@
   const cellText = (v) => (v === null || v === undefined ? null : Array.isArray(v) ? v.join(' | ') : typeof v === 'boolean' ? (v ? 'true' : 'false') : String(v));
   function orderTable(table, types) {
     const cols = table.columns || [], numeric = (c) => ['int', 'float', 'money'].includes((types || {})[c]), dated = (c) => ['date', 'datetime'].includes((types || {})[c]);
+    const marked = !!table.left_out_by_keep;   // an order with conditions: why a row that stays could not be judged
     const head = h('tr', null, cols.map((c) => h('th', { class: numeric(c) ? 'n' : '' }, c)),
-      h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'));
+      h('th', null, 'source'), h('th', null, 'stage · grade'), h('th', null, 'found'), marked ? h('th', null, 'unclear') : null);
     const body = (table.rows || []).map((r) => h('tr', null,
       cols.map((c) => { const t = cellText(r.fields[c]); return h('td', { class: numeric(c) ? 'n' : dated(c) ? 'nw' : '', 'data-label': c }, t === null ? h('span', { class: 'dim', title: 'not on the page' }, '—') : t); }),
       h('td', { 'data-label': 'source', class: 'mono' }, r.source || '—'),
       h('td', { 'data-label': 'stage · grade' }, (r.stage || '—') + ' · ', h('span', { class: 'grade' + (/^F/.test(r.grade) ? ' f' : '') }, r.grade || '—')),
-      h('td', { 'data-label': 'found' }, r.found_at || '—')));
+      h('td', { 'data-label': 'found' }, r.found_at || '—'), marked ? h('td', { 'data-label': 'unclear' }, r.unclear || '') : null));
     return h('div', { class: 'tscroll' }, stack(h('table', { class: 't stack or-rec' }, h('thead', null, head), h('tbody', null, body))));
   }
-  /* The rows an order's words keep out of its table: how many, by which word, and the rows themselves behind a button, the words first. */
   /* what the detectors keep out of an order's table: flagged records by site, and sites stopped for what a page sent */
   function detectorNotes(table) {
     const by = Object.entries(table.left_out_sites || {}).map(([site, n]) => site + ': ' + n).join(', ');
@@ -182,15 +182,24 @@
     return lines.length ? h('div', null, lines.map((x) => h('p', { class: 'dim small' }, x))) : null;
   }
 
+  /* The rows an order's words and its conditions keep out of its table: how many, by which of them, and the rows themselves behind a button. */
+  const LEFT_OUT = [['left_out_by_words', (x) => x.field + ': ' + x.word], ['left_out_by_keep', (x) => x.field + ' ' + x.rule]];
   function leftOutRows(table, types) {
-    const l = table.left_out_by_words;
-    if (!l) return null;
-    const by = 'left out by', rows = l.rows.map((r) => ({ ...r, fields: { [by]: r.by.map((x) => x.field + ': ' + x.word).join(', '), ...r.fields } }));
+    const said = LEFT_OUT.filter(([key]) => table[key]).map(([key, named]) => leftOutBox(table, table[key], named, types));
+    return said.length ? said : null;
+  }
+  function leftOutBox(table, l, named, types) {
+    const by = 'left out by', rows = l.rows.map((r) => ({ ...r, fields: { [by]: r.by.map(named).join(', '), ...r.fields } }));
     const box = h('div', { hidden: true }, rows.length ? orderTable({ columns: [by, ...table.columns], rows }, types) : null,
       l.total > rows.length ? h('p', { class: 'dim small' }, 'The first ' + rows.length + ' of ' + l.total + ' are shown.') : null);
     const btn = h('button', { class: 'btn sm', type: 'button', 'aria-expanded': 'false' }, 'Show them');
     btn.addEventListener('click', () => { box.hidden = !box.hidden; btn.textContent = box.hidden ? 'Show them' : 'Hide them'; btn.setAttribute('aria-expanded', String(!box.hidden)); });
     return h('div', null, h('p', { class: 'dim small' }, l.line + '. ', rows.length ? btn : null), box);
+  }
+  /* Why a table with stored rows is empty, or null when nothing was left out. */
+  function allLeftOut(table) {
+    const did = [['left_out_by_words', 'words'], ['left_out_by_keep', 'conditions']].filter(([key]) => table[key] && table[key].total).map(([, what]) => what);
+    return did.length ? "Every record is left out by the order's " + did.join(' and ') + '.' : null;
   }
   /* An order's records as CSV or JSON, the very text `ninshubur order results` prints (the CSV through the export's formula guard),
      shown in a sheet as read-only text with a Copy button. The page makes no link and no download from it: no script here sets a URL. */
@@ -256,7 +265,7 @@
     return wrap;
   }
 
-  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, detectorNotes, showOrderFile, menu };
+  window.NinshuburPanels = { s, get, post, ask, current, pct, interval, bar, seg, profileSelect, stack, orderTable, leftOutRows, detectorNotes, allLeftOut, showOrderFile, menu };
   nav();
   show();
   window.addEventListener('hashchange', show);

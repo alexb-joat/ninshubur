@@ -31,7 +31,7 @@ from typing import Any
 
 import yaml
 
-from . import lockfile, money, orderwords
+from . import lockfile, money, orderkeep, orderwords
 from .explorer import yesno
 from .home import data_home
 from .logs import now_iso, read_jsonl
@@ -58,7 +58,7 @@ MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
 MAX_PAGES_PER_DAY = PAGES_PER_RUN * 24      # the most the explorer can read in a day: an order's quota lives under it
-TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "where", "how", "much")
+TOP_KEYS = ("id", "title", "question", "state", "fields", "leave_out", "keep", "where", "how", "much")
 FIELD_KEYS = ("type", "required", "values", "max", "max_items", *yesno.KEYS)
 
 
@@ -70,7 +70,8 @@ class OrderError(ValueError):
 class Order:
     """A checked order. ``fields`` keeps each field as written (a spec with ``type`` and, only when given, ``required``,
     ``values``, ``max`` or ``max_items``); ``where``, ``how`` and ``much`` have every key spelt out. ``leave_out`` holds the words that keep
-    a row out of the table, by field (``orderwords``), and only the fields that have some."""
+    a row out of the table, by field (``orderwords``), and only the fields that have some; ``keep`` holds the conditions a row has to pass to
+    stay in it, by field (``orderkeep``)."""
     id: str
     title: str
     question: str
@@ -80,6 +81,7 @@ class Order:
     how: dict[str, Any]
     much: dict[str, Any]
     leave_out: dict[str, list[str]] = field(default_factory=dict)
+    keep: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def required(self) -> list[str]:
@@ -99,6 +101,7 @@ class Order:
         return {"id": self.id, "title": self.title, "question": self.question, "state": self.state,
                 "fields": {n: dict(s) for n, s in self.fields.items()},
                 **({"leave_out": {n: list(w) for n, w in self.leave_out.items()}} if self.leave_out else {}),
+                **({"keep": {n: {k: list(v) if isinstance(v, list) else v for k, v in c.items()} for n, c in self.keep.items()}} if self.keep else {}),
                 "where": {k: list(v) for k, v in self.where.items()},
                 "how": {"structured": self.how["structured"], "recipes": self.how["recipes"], "person_fields": "off"}
                 if self.how["structured"] else {"recipes": self.how["recipes"], "person_fields": "off"},
@@ -138,6 +141,10 @@ def _yaml(text: str) -> Any:
         raise OrderError(f"the file is not valid YAML{f' (line {line + 1})' if line is not None else ''}: {what}") from None
     except RecursionError:
         raise OrderError("the file nests too deeply to read") from None
+    except OrderError:
+        raise
+    except ValueError as e:   # YAML makes a date of 2027-02-30, and a number of thousands of digits, by itself and stops there
+        raise OrderError(f"a date or a number in the file can't be read: {str(e)[:120]}") from None
 
 
 def _only(block: dict, allowed: tuple[str, ...], where: str) -> None:
@@ -251,6 +258,33 @@ def _leave_out(v: Any, declared: dict[str, dict]) -> dict[str, list[str]]:
             seen.add(said)
         if words:
             out[name] = [w.strip() for w in words]
+    return out
+
+
+def _keep(v: Any, declared: dict[str, dict]) -> dict[str, dict[str, Any]]:
+    """``keep``: for a field of the order, the conditions a row has to pass to stay in the table (``orderkeep``). One that says nothing is
+    refused, not skipped: a person who wrote it believes that it works."""
+    out: dict[str, dict[str, Any]] = {}
+    for name, rules in _map({} if v is None else v, "keep").items():
+        if name not in declared:
+            raise OrderError(f"keep: {name!r} is not a field of the order (fields: {', '.join(declared)})")
+        t, where = declared[name]["type"], f"keep.{name}"
+        if t not in orderkeep.RULES:
+            raise OrderError(f"keep: {name} is a {t}, and a condition looks at fields of type {', '.join(orderkeep.RULES)} only")
+        allowed = orderkeep.RULES[t]
+        if not isinstance(rules, dict):
+            raise OrderError(f"{where} must be a mapping with {' or '.join(allowed)}, got {_kind(rules)}")
+        _only(rules, allowed, where)
+        if not rules:
+            raise OrderError(f"{where} says nothing; give {' or '.join(allowed)}")
+        out[name] = {}
+        for key in allowed:
+            if key in rules:
+                out[name][key], why = orderkeep.read(t, key, rules[key], declared[name])
+                if why:
+                    raise OrderError(f"{where}.{key}: {why}")
+        if why := orderkeep.clash(t, out[name]):
+            raise OrderError(f"{where}: {why}")
     return out
 
 
@@ -554,6 +588,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
                          f"{len(raw_fields) if isinstance(raw_fields, dict) else _kind(raw_fields)}")
     fields = {n: _field(n, s) for n, s in raw_fields.items()}
     leave_out = _leave_out(data.get("leave_out"), fields)
+    keep = _keep(data.get("keep"), fields)
 
     where = _map(data.get("where", {}) if data.get("where") is not None else {}, "where")
     _only(where, ("sites", "search", "sources"), "where")
@@ -608,7 +643,7 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
                  where={"sites": sites, "search": [t.strip() for t in search], "sources": list(sources)},
                  how=how_block,
                  much={"pages_per_day": ppd, "budget_share": float(share), "stop": out_stop or None, "look_again": look},
-                 leave_out=leave_out)
+                 leave_out=leave_out, keep=keep)
 
 
 def path_for(home: Path, order_id: str) -> Path:
@@ -729,8 +764,9 @@ def _has_comment(text: str) -> bool:
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
     ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where``, the words of ``leave_out.FIELD`` and a field's ``means_yes`` and ``means_no`` a plain ``a,b`` is split at the
-    commas. An empty VALUE removes the key. The id and the state are not editable. Raises OrderError, and nothing is changed in that case."""
+    three lists in ``where``, the words of ``leave_out.FIELD`` and ``keep.FIELD.any_of`` and a field's ``means_yes`` and ``means_no`` a plain
+    ``a,b`` is split at the commas. An empty VALUE removes the key. The id and the state are not editable. Raises
+    OrderError, and nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
     data = {**order.to_data()}
@@ -745,13 +781,14 @@ def edited(order: Order, assignments: list[str]) -> Order:
         if _has_comment(raw):
             raise OrderError(f"{key}: the text from '#' would be dropped, as a comment; put the value in quotes, for example "
                              f"'{key}=\"text # more\"' (in a list, each such item: [a, \"#b\"])")
-        if (key in LIST_KEYS or key.startswith("leave_out.") or key.rpartition(".")[2] in yesno.KEYS) and isinstance(val, str):
-            val = [x.strip() for x in val.split(",") if x.strip()]
         parts = key.split(".")
+        condition = parts[0] == "keep"
+        if (key in LIST_KEYS or key.startswith("leave_out.") or parts[-1] in yesno.KEYS or condition and parts[-1] == "any_of") and isinstance(val, str):
+            val = [x.strip() for x in val.split(",") if x.strip()]
         node: Any = data
         for p in parts[:-1]:
             if not isinstance(node, dict) or p not in node:
-                if isinstance(node, dict) and p in ("structured", "labels", "parts", "stop", "leave_out") and val is not None:
+                if isinstance(node, dict) and (condition or p in ("structured", "labels", "parts", "stop", "leave_out")) and val is not None:
                     node[p] = {}
                 else:
                     raise OrderError(f"{key}: there is no {p!r} in the order to change (see `ninshubur order preview`)")
@@ -760,6 +797,8 @@ def edited(order: Order, assignments: list[str]) -> Order:
             raise OrderError(f"{key}: {parts[-2]!r} is not a mapping")
         if val is None:
             node.pop(parts[-1], None)
+            if condition and len(parts) == 3 and not node:   # its last condition is gone, and an empty one is refused
+                data["keep"].pop(parts[1], None)
         else:
             node[parts[-1]] = val
     return parse(yaml.safe_dump(data, sort_keys=False), file_id=order.id)

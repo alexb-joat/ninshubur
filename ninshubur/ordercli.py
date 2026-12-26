@@ -144,8 +144,9 @@ def _facts(order: Order, home: Path, now: float) -> dict:
     files = 0 if shown.nothing else 1
     writes = (f"{_plural(files, 'file')}, {_plural(1 if schema['ok'] else 0, 'schema')}, "
               f"{_plural(len(plan.queued), 'URL')} queued on {_plural(len(plan.sites), 'site')}")
-    words = _words_facts(order, home)
+    words, conditions = _words_facts(order, home), _keep_facts(order, home, now)
     return {"order": order.id, "state": order.state, "writes": writes, **({"leave_out": words} if words else {}),
+            **({"keep": conditions} if conditions else {}),
             **({"shared_labels": shared} if (shared := orders.who_gets_what(order)) else {}),
             "counts": {"files": files, "schemas": 1 if schema["ok"] else 0, "urls": len(plan.queued), "sites": len(plan.sites)},
             "file": str(shown.path.name) if shown.path else None, "diff": shown.diff, "refusals": shown.refusals,
@@ -173,6 +174,26 @@ def _words_facts(order: Order, home: Path) -> dict | None:
             "line": f"leaves out of the table: {n} of the {_plural(of, 'row')} stored now ({orderwords.counts(said['words'])})"}
 
 
+def _keep_facts(order: Order, home: Path, now: float) -> dict | None:
+    """What the order's conditions (``keep``) do to the records stored now; None for an order without any. As ``_words_facts``."""
+    if not order.keep:
+        return None
+    from . import orderkeep
+    from .db import connect_readonly
+    from .results import order_keep
+    of, said = 0, orderkeep.split(order.keep, [], order.fields, orderkeep.Today.at(now))[1]
+    with contextlib.suppress(FileNotFoundError, sqlite3.Error):
+        conn = connect_readonly(home)
+        try:
+            of, said = order_keep(conn, order, now)
+        finally:
+            conn.close()
+    n, unclear = len(said["rows"]), orderkeep.unclear_counts(said["conditions"])
+    return {"rows": n, "of": of, "conditions": said["conditions"],
+            "line": f"conditions leave out of the table: {n} of the {_plural(of, 'row')} stored now ({orderkeep.counts(said['conditions'])})"
+                    + (f"; unclear, so they stay: {unclear}" if unclear else "")}
+
+
 def cmd_preview(args, _app) -> int:
     home, now = data_home(), _now()
     try:
@@ -190,6 +211,8 @@ def cmd_preview(args, _app) -> int:
     text += [f"  one label, two fields: {line}" for line in facts.get("shared_labels", ())]
     if "leave_out" in facts:
         text.append(f"  {facts['leave_out']['line']}")
+    if "keep" in facts:
+        text.append(f"  {facts['keep']['line']}")
     text += ["", *facts["forecast_lines"], "", "what an order cannot do:", *[f"  - {x}" for x in CANNOT]]
     if facts["refusals"]:
         text += ["", *[f"refused: {x}" for x in facts["refusals"]]]
@@ -304,19 +327,22 @@ def _row(order: Order, home: Path, now: float) -> dict:
     return {"id": order.id, "state": order.state, "title": order.title, "pages_today": u.pages_today,
             "pages_quota": order.much["pages_per_day"], "records": u.records, "records_today": u.records_today,
             "last_record": u.last_record, "history_pages": f.pages_read, "records_per_100_pages": per100,
-            "stop": order.much.get("stop"), **_shown(order, home)}
+            "stop": order.much.get("stop"), **_shown(order, home, now)}
 
 
-def _shown(order: Order, home: Path) -> dict:
-    """How many of the order's stored rows are in its table, and how many its words left out; {} when they left out none. ``records`` and the
-    stop rule don't look at the words, and they count something else: the hand-off files of the last 14 days."""
-    words = _words_facts(order, home)
-    return {"in_table": words["of"] - words["rows"], "left_out_by_words": words["rows"]} if words and words["rows"] else {}
+def _shown(order: Order, home: Path, now: float) -> dict:
+    """How many of the order's stored rows are in its table, and how many its words and its conditions left out; {} when they left out none.
+    ``records`` and the stop rule look at neither, and they count something else: the hand-off files of the last 14 days."""
+    words, conditions = _words_facts(order, home), _keep_facts(order, home, now)
+    gone = {key: x["rows"] for key, x in (("left_out_by_words", words), ("left_out_by_keep", conditions)) if x and x["rows"]}
+    return {"in_table": (words or conditions)["of"] - sum(gone.values()), **gone} if gone else {}
 
 
 def _shown_text(r: dict) -> str:
-    n, gone = r["in_table"], r["left_out_by_words"]
-    return f"{_plural(n + gone, 'stored row')}: {n} in the table, {gone} left out by the order's words"
+    n, by_words, by_keep = r["in_table"], r.get("left_out_by_words", 0), r.get("left_out_by_keep", 0)
+    said = [f"{by_words} left out by the order's words"] if by_words else []
+    said += [f"{by_keep} left out by the order's conditions"] if by_keep else []
+    return f"{_plural(n + by_words + by_keep, 'stored row')}: {', '.join([f'{n} in the table', *said])}"
 
 
 def _yield_text(r: dict) -> str:

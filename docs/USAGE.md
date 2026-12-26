@@ -1344,7 +1344,7 @@ To change a field of an order you have: `ninshubur order edit ID fields.price.ty
 the change stay in the table, with an empty currency.
 
 **When an order stops.** *Stop at records* counts different records: a record on two pages of a site,
-or read again, counts once. The Orders list counts the same way. Rows that the order's own words leave out of the table (6l) are
+or read again, counts once. The Orders list counts the same way. Rows that the order's own words (6l) or conditions (6m) leave out of the table are
 counted too, because their records are stored. Two records are the same when their site and the values of their
 required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
@@ -1397,6 +1397,60 @@ the words may hold rows that have left the table; `order score` says so.
 **Limits.** Only fields of the order can be named, because nothing else on a page is stored: to leave out by status, give the order a `status`
 field. The field's type is `str`, `list_str` or `enum`; an `enum` keeps only its own `values`, so a word that stands in none of them is refused. A field takes 20 words of at most
 60 characters, each with two letters or digits or more (or one letter with its sign, like `C#`) and no comma. Anything else is refused with the reason.
+
+## 6m. Orders: only the rows that pass a condition
+
+Say what a field has to be, and the rows that fail leave the table. In the order file:
+
+```yaml
+keep:
+  deadline: {from: today}                 # still open
+  fee: {at_most: [5000 EUR, 4300 GBP]}    # one limit for each currency
+  country: {any_of: [Serbia, Bosnia]}
+```
+
+| Type of the field | Conditions |
+|---|---|
+| `date`, `datetime` | `from`, `until`: a day such as `2027-03-31`, or `today`; both days are included |
+| `money` | `at_least`, `at_most`: an amount with its currency, or a list with one for each currency |
+| `int`, `float` | `at_least`, `at_most`: a number |
+| `str`, `list_str`, `enum` | `any_of`: words found the way `leave_out` finds them (6l); for an `enum`, some of its `values` |
+
+`any_of` drops a row whose text has none of the words, spelt as you wrote them: a plural, a case ending, another alphabet or a wider word
+such as "Worldwide" is a "no". List each form, and read `--left-out` once.
+
+Write amounts and numbers without a thousands comma: `5000`, not `5,000`.
+
+From the command line:
+
+```
+ninshubur order edit small-grants keep.deadline.from=today   # an empty value takes the condition away again; add --yes when the order runs
+ninshubur order results small-grants                         # the table, and how many rows each condition left out
+ninshubur order results small-grants --left-out              # the rows that were left out, each with its condition
+```
+
+A list of amounts on the command line needs brackets and quotes: `'keep.fee.at_most=[5000 EUR, 4300 GBP]'`.
+
+The page shows an order's conditions in What and can remove one. To write or change one, use the file or the command.
+
+**Yes, no or unclear.** Each condition gives a row one of these answers. One "no" leaves the row out. A row that can't be judged stays,
+and the `unclear` column of the table, the CSV and the sheet says why:
+
+- **An empty cell.** Also what a page's "from €20", "€20–€30" or "5–9 March" gives, because those are not read as one value (6k).
+- **Another currency.** Nothing is converted, so with a limit in EUR a price in CHF is unclear ("in CHF"). `$` is not taken for USD, because
+  several countries write it: add a limit in `$` when your pages do. `£` and `GBP` are two currencies here, as `$` and `USD` are: give
+  both, `at_most: [4300 GBP, 4300 £]`.
+- **`today`, when the page gives no time zone.** `today` is worked out each time the table is made. A deadline from yesterday is unclear while
+  it is still yesterday somewhere on Earth, and leaves the table after that. When the cell has a zone, the clock of that zone decides.
+- **A word with "not" straight beside it**, or a text cut at its `max` before the word was found.
+
+**Look at the counts once.** The preview, the table and the sheet say how many rows each condition left out and how many are unclear, for example "3 rows left
+out by the order's conditions: “deadline from today” 2, “fee at most 5000 EUR” 1". A condition that leaves out every row, or none, is often a wrong one.
+The records stay stored: change the condition and the rows are back at once, without a new crawl. `leave_out` is looked at first, so a row is counted once.
+
+**Limits.** A condition on a field the order doesn't have, a misspelt condition, an amount without its currency, a day that doesn't exist or a
+`from` after its `until` is refused with the reason when the order is checked. `bool` and `url` fields take no condition. A "not" further from the word is
+not noticed: "not in Belgrade" passes `any_of: [Belgrade]`.
 
 ## 7. Tuning before real work starts
 

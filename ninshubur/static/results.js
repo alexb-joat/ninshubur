@@ -56,7 +56,7 @@
       S.oError ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.oError)) : null,
       h('section', { class: 'panel full', 'aria-labelledby': 'ro-h' },
         h('h2', { id: 'ro-h' }, h('span', { class: 'code' }, 'R3'), t ? (t.order.title + ' · ' + n0(t.table.total) + ' records · held, Tier 3') : 'Reading the records…', h('span', { class: 'sp' }), csv, json),
-        t ? (t.table.rows.length ? X.orderTable(t.table, t.types) : h('p', { class: 'empty' }, t.table.left_out_by_words && t.table.left_out_by_words.total ? 'Every record is left out by the order\'s words.' : 'No record yet for this order.')) : null,
+        t ? (t.table.rows.length ? X.orderTable(t.table, t.types) : h('p', { class: 'empty' }, X.allLeftOut(t.table) ? X.allLeftOut(t.table) : 'No record yet for this order.')) : null,
         t && t.table.total > t.table.rows.length ? h('p', { class: 'dim small' }, 'The first ' + n0(t.table.rows.length) + ' of ' + n0(t.table.total) + ' are shown; CSV and JSON hold them all.') : null,
         t ? X.detectorNotes(t.table) : null,
         t ? X.leftOutRows(t.table, t.types) : null));

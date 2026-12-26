@@ -659,7 +659,7 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
     """The table for the page: at most ``limit`` rows (``total`` says how many there are). Cells are crawled text, so each goes through
     ``clean`` (a ``url`` field shows as host and path, and so does a text that is one link and nothing else, such as a licence's address,
     which ``clean`` would show as ``[link]``); the page draws them as text. The rows the order's
-    words left out go the same way, at most ``TABLE_ROWS`` of them."""
+    words and conditions left out go the same way, at most ``TABLE_ROWS`` of each."""
     table = order_table_raw(home, order, now)
     total = len(table["rows"])
     rows_ = table["rows"] if limit is None else table["rows"][:limit]
@@ -675,15 +675,14 @@ def order_table_for(home: Path, order, now: float, limit: int | None = TABLE_ROW
         def one(x: Any) -> Any:
             return _link_text(x) if kinds.get(name) == "url" or isinstance(x, str) and _ONE_LINK.fullmatch(x) else clean(x, 200)
         return [one(x) for x in v] if isinstance(v, list) else one(v)
-    words = table.get("left_out_by_words")
-    gone = words["rows"][:TABLE_ROWS] if words else []
-    for r in [*rows_, *gone]:
+    gone = {key: table[key]["rows"][:TABLE_ROWS] for key in ("left_out_by_words", "left_out_by_keep") if key in table}
+    for r in [*rows_, *(r for some in gone.values() for r in some)]:
         r["fields"] = {k: cell(k, v) for k, v in r["fields"].items()}
         r["source"], r["stage"] = clean(r["source"], 80), clean(r["stage"], 40)
         r.pop("read_on", None)   # addresses as crawled, for the files and the check sheet: the page does not show them
     out = {**table, "rows": rows_, "total": total}
-    if words:
-        out["left_out_by_words"] = {**words, "rows": gone, "total": len(words["rows"])}
+    for key, some in gone.items():
+        out[key] = {**table[key], "rows": some, "total": len(table[key]["rows"])}
     return out
 
 
