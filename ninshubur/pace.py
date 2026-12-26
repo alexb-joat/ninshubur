@@ -67,13 +67,14 @@ class SharedPace:
         conn.execute("CREATE TABLE IF NOT EXISTS pace (host TEXT PRIMARY KEY, last_at REAL NOT NULL, made_at REAL)")
         conn.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL, seen REAL)")
         if not self._upgraded:
-            if "made_at" not in [r[1] for r in conn.execute("PRAGMA table_info(pace)")]:
-                try:
-                    conn.execute("ALTER TABLE pace ADD COLUMN made_at REAL")
-                except sqlite3.OperationalError as e:  # another process added it between our look and our change
-                    if "duplicate column" not in str(e):
-                        conn.close()
-                        raise
+            for table, column in (("pace", "made_at"), ("holds", "seen")):
+                if column not in [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]:
+                    try:
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} REAL")
+                    except sqlite3.OperationalError as e:  # another process added it between our look and our change
+                        if "duplicate column" not in str(e):
+                            conn.close()
+                            raise
             self._upgraded = True
         return conn
 

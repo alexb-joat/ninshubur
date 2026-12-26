@@ -216,3 +216,12 @@ def test_a_clock_back_by_months_and_then_right_again_keeps_the_wait_it_was_given
     assert gate_on(home, clock).held(HOST) == pytest.approx(RETRY_AFTER_MAX_S)
     clock.t = NOW + 3600
     assert gate_on(home, clock).held(HOST) == pytest.approx(WEEK - 3600)
+
+
+def test_a_file_from_before_the_seen_column_is_still_read(home):
+    clock = Clock()
+    pace_path(home).parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(sqlite3.connect(pace_path(home))) as conn, conn:
+        conn.execute("CREATE TABLE holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
+        conn.execute("INSERT INTO holds VALUES (?, ?)", (HOST, NOW + 1200))
+    assert gate_on(home, clock).held(HOST) == pytest.approx(1200)
