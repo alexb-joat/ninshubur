@@ -1078,24 +1078,28 @@ as it is two places; under `From` the page says that it is one.
   organisation or a business. A list with a known label for a birth gives no rows.
 - A table or a set of blocks whose names look like people's gives no rows, whatever stands beside them. That is so when more than half of the names
   look like a person's, or exactly half do and one of them has a common given name. Vacant posts and lines between rows don't count.
-  - A name looks like a person's when it has two to four words with a capital each, initials too (`Bo Kern`, `Hill, Jane`, `E. Kemp`), or a common
-    given name and a surname, also in small letters or longer. Known titles and degrees, titles cut short with a full stop (`Dr. med. dent.`,
-    `dott.`), years, numbers and a role or a trade beside the name (`Tom Reed, plumber`) change nothing.
-  - Lists of things written the same way (`Tenor Bell`, `Bench Plane`) are lost too, also with prices. This loss is large: in a test with 40
-    invented lists of things, many of them named like people on purpose, 33 gave no rows, against 2 before this rule; with the heads below it is 28.
-  - A name in Chinese, Japanese, Korean, Arabic, Hindi, Bengali, Thai, Greek or any other script but Latin and Cyrillic can't be judged and counts
-    as a person's. So a list whose names stand in such a script gives no rows, a list of things included, unless its column has one of the heads below.
+  - A name looks like a person's when it has two to four words with a capital each, initials too (`Bo Kern`, `Hill, Jane`, `E. Kemp`), or a known
+    given name and a surname, also in small letters or longer. A surname that is also a place's word is told apart by the given name (`Kerry Hill`),
+    so that name counts while `Alder Hill` alone would not stop a list. Known titles and degrees, titles cut short with a full stop
+    (`Dr. med. dent.`, `dott.`), years, numbers and a role or a trade beside the name (`Tom Reed, plumber`) change nothing.
+  - Lists of things written the same way (`Tenor Bell`, `Bench Plane`, `Ben Nevis`) are lost too, also with prices. A name whose last word is for a
+    place or an event and hardly ever a surname (`George Square`, `Winter Regatta`), a street's name that starts with its word (`Via Roma`),
+    and a job or a product without a known given name before it (`Marketing Manager`), is a thing's.
+  - A name in a script other than Latin and Cyrillic counts as a person's, so such a list gives no rows, unless its names have a word for a place,
+    a firm or a job from a short list (Greek, Arabic, Hebrew, Hindi, Chinese, Japanese, Korean).
   - Names with a number or a small-letter word of their own don't count as people's, nor do those with a word such as `Ltd`, `Plumbing`, `Fund` or
     `Campsite`, with the word their column is headed with (`Solo Box` under `Box`), or with a job's code (`Senior Welder (m/f/d)`).
   - In a column headed `Title` or `Item`, or with a word for a boat, pub, hotel, film, course or route (`Boat`, `Boat name`, `Gasthof`, `Маршрут`; a
-    short closed list in twelve languages), only names with a common given name count.
+    short closed list in twelve languages), only names that are surely a person's count: with a known given name, or in another script with a common
+    family name first (Chinese, Japanese, Korean) or as two or three words.
   - What a [recipe](#6g-recipes-pages-without-structured-data) reads passes the same test on the field for the name, also when it is one record.
-    A recipe that reads a whole page as one record (`record: []`) is stopped only by a common given name.
+    A recipe that reads a whole page as one record (`record: []`) is stopped only by a name that is surely a person's.
   - The list still fills empty fields of records the page's structured data has. Other lists on the same page are still read.
   - What still gets through, with the people's own names: a list where people are fewer than half, or exactly half and none has a common given
     name; sole traders with a trade's word (`Tom Reed Plumbing`), as the words come from a fixed list; first names alone (`Anna`), also surnames
     alone beside a column such as `Příjmení` or `Förnamn`, as the list of such heads is short; names with a place's word in the middle
-    (`Zorka Hill Kern`); and records of a page's structured data typed `Product`, `LocalBusiness` or `ListItem` and named like people. When the
+    (`Zorka Hill Kern`); names without a known given name that end in a word for a job or a thing (`Zorka Driver`); in a script such as Chinese, names that end in a word for a
+    place, and under the heads above names with a rarer family name or written only in kana; and records of a page's structured data typed `Product`, `LocalBusiness` or `ListItem` and named like people. When the
     given names are not on the short list of common ones, also a list where every name begins or ends with a place's word (`Lane Smith`,
     `Zorka Hill`), names in small letters, of more than four words, or under the heads above, and a recipe's page about one person.
 - Known limit: a box about another thing, in plain text without a heading, a link or a telling line such as `You may also like`, reads like a

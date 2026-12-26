@@ -226,7 +226,7 @@ def test_lines_between_rows_don_t_count():
 @pytest.mark.parametrize("column", ["Title", "Item"])
 def test_a_column_for_things_gives_no_rows_only_when_most_names_are_surely_people_s(column):
     assert read(f"{column} | Town | Trade", listed("Anna Kowalski; Tom Reed; Jan de Vries"), table) == []
-    for names in ("Bell Founder; Night Welder", "Dark Water; Lost Letters; Anna Karenina", "王伟; 李娜"):
+    for names in ("Bell Founder; Night Welder", "Dark Water; Lost Letters; Anna Karenina", "青铜钟; 橡木桌"):
         assert len(read(f"{column} | Town | Trade", listed(names), table)) == names.count(";") + 1
 
 
@@ -344,3 +344,42 @@ def test_known_limit_records_of_the_page_s_own_data_named_like_people_stay():
     data = json.dumps([{"@type": "Product", "name": "Bo Kern"}, {"@type": "Product", "name": "Silke Voss"}])
     answer = by_recipe("Tenor bell; Oak table", structured=ORDER, before=f'<script type="application/ld+json">{data}</script>')
     assert [r["name"] for r in answer["mapped"]] == ["Bo Kern", "Silke Voss"]
+
+
+# Names whose last word is also a place's, told apart by a given name, and names in other scripts (helper's probe of 26 Dec 2026).
+AMBIGUOUS = {
+    "a place word last": "Kerry Hill; Rhys Wood; Callum Field; Nia Park",
+    "a family name first": "Liu Hall; Chen Park; Kim Lake",
+    "a given name from further off": "Mbali Hill; Themba Wood; Zanele Field",
+}
+ELSEWHERE_PEOPLE = {
+    "Greek": "Άννα Παππά; Νίκος Δήμου; Ελένη Ρήγα",
+    "Arabic": "محمد علي; فاطمة حسن; عمر سعيد",
+    "Chinese": "王伟; 李娜; 张敏",
+    "Hindi": "अनिल कुमार; सुनीता देवी",
+}
+THINGS_WITH_A_WORD_FOR_THEM = {
+    "rooms": "Victoria Hall; Albert Room; George Room",
+    "squares": "Grace Church; Florence Gallery; Charlotte Square",
+    "events": "Harvest Gala; Winter Regatta; Spring Marathon",
+    "jobs": "Senior Software Engineer; Marketing Manager; Data Analyst",
+    "streets": "Rue de la Paix; Via del Corso; Calle Mayor",
+    "Greek places": "Οδός Ερμού; Πλατεία Συντάγματος; Μουσείο Ακρόπολης",
+    "Chinese places": "北京大学; 南京路步行街; 西湖公园",
+}
+
+
+@pytest.mark.parametrize("names", AMBIGUOUS.values(), ids=AMBIGUOUS)
+def test_people_whose_family_name_is_also_a_place_s_give_no_rows(names):
+    assert read("Entry | Town | Trade", listed(names), table) == []
+
+
+@pytest.mark.parametrize("column", ["Title", "Item", "Boat"])
+@pytest.mark.parametrize("names", ELSEWHERE_PEOPLE.values(), ids=ELSEWHERE_PEOPLE)
+def test_people_in_other_scripts_give_no_rows_under_a_thing_s_head_either(names, column):
+    assert read(f"{column} | Town | Trade", listed(names), table) == []
+
+
+@pytest.mark.parametrize("names", THINGS_WITH_A_WORD_FOR_THEM.values(), ids=THINGS_WITH_A_WORD_FOR_THEM)
+def test_a_list_of_things_with_a_word_for_what_they_are_keeps_its_rows(names):
+    assert len(read("Entry | Town | Trade", listed(names), table)) == names.count(";") + 1
