@@ -8,7 +8,8 @@ cleared it. Now the source recovers by itself after ``CLEAN_READS`` whole reads 
 
 - only a page that ends in the middle of a feed or of a JSON document counts, and only while the source was ``ok``;
 - the text that did arrive must trip no high content detector;
-- while recovering, new items are held and items already shown keep their last good text;
+- while recovering, new items are held and items already shown keep their last good text; one edited to text a detector
+  doubts is stored and held, as on any source;
 - any high finding, schema drift or low reputation ends the recovery, and a person has to look;
 - an address that stays cut, with no whole read between, is one fault; a new cut after a whole read counts again toward
   quarantine as before, and more than ``CUTS_A_WEEK`` faults in seven days need a person.

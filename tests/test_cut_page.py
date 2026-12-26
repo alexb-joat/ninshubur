@@ -242,3 +242,17 @@ def test_what_counts_as_cut(body):
 ])
 def test_what_does_not(body):
     assert not cutpage.looks_cut(body)
+
+
+def test_a_medium_edit_of_a_shown_item_during_recovery_counts_once(env):
+    """An ordinary page can hold a long code-like run. Read every hour while its source recovers, it is one item."""
+    visit(env)
+    hourly(env, CUT)
+    code = "Apply with " + "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo" * 12
+    edited = rss(entry(0, text=code), *[entry(i) for i in range(1, 6)])
+    for _ in range(3):
+        hourly(env, edited)
+    assert src(env)[0] == "ok"
+    assert held(env) == 1
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM items WHERE held=1 AND tainted=1")["n"] == 1
+    assert one(env.conn, "SELECT COUNT(*) AS n FROM taint_events")["n"] == 2  # the cut page and the edit

@@ -397,7 +397,8 @@ class Ingestor:
             if self.replaying and one(self.conn, "SELECT 1 FROM items WHERE uid=?", (it.uid,)) is not None:
                 rep.updated += 1
                 continue
-            if probation and one(self.conn, "SELECT 1 FROM items WHERE uid=? AND held=0", (it.uid,)) is not None:
+            if (probation and it.taint_severity != "medium"  # a doubted edit is stored and held, as on any source
+                    and one(self.conn, "SELECT 1 FROM items WHERE uid=? AND held=0", (it.uid,)) is not None):
                 self.conn.execute("UPDATE items SET last_seen_at=? WHERE uid=?", (now, it.uid))  # the last good text stays
                 rep.updated += 1
                 continue
