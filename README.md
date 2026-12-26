@@ -281,8 +281,9 @@ whole host is off limits until it can be read, and Ninshubur asks again after te
   in a row, a run, `look` and `lookup` no longer ask it until its operator clears it by hand; a `sources test` that the
   operator starts still does (G43). A link found inside a page that answers
   so is counted against the whole source, which stops after five runs in a row.
-- 429 or 503 on a page: the running process waits out your `Retry-After`, in seconds or as a date, up to one hour; a
-  missing or unreadable one counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
+- 429 or 503 on a page, or with a `Retry-After` on robots.txt: your `Retry-After`, in seconds or as a date, is kept on
+  disk for every process. Up to 600 seconds is waited out; longer, and your host is not asked until then, up to 30
+  days. A missing or unreadable one on a page counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
   The explorer asks a page that answered 429 or 5xx again on a later day, not before your `Retry-After`, and gives it up
   after three tries (`probe_tries`).
 

@@ -31,6 +31,7 @@ GH_BODY = {"total_count": 6, "items": [
 ]}
 MASTO_BODY = [
     {"id": "11", "created_at": "2026-11-01T00:00:00Z", "card": {"url": "https://blog.example.com/post"},
+     "account": {"discoverable": True},
      "content": "<p>see <a href='https://hidden.example.com/'>this</a></p>"},
     {"id": "12", "created_at": "2026-11-01T00:00:00Z", "card": None},
     {"id": "13", "created_at": "2026-11-01T00:00:00Z", "card": {"url": "https://mastodon.social/@x/1"}},

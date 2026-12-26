@@ -37,7 +37,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
-from .pace import NoTurn, SharedPace, pace_path
+from .pace import HOLD_MAX_S, NoTurn, SharedPace, pace_path
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
@@ -85,6 +85,18 @@ def reachable(host: str) -> bool:
 
 
 RETRY_AFTER_DEFAULT_S = 60.0
+RETRY_AFTER_WAIT_MAX_S = 600.0  # a host asking for no more than this is waited for in place; longer and its requests are refused until then
+TIMER_EARLY_S = 0.1  # how much before its time a sleep may end
+RETRY_AFTER_MAX_S = HOLD_MAX_S  # the longest a Retry-After is kept: a mistaken or hostile header can't park a host for years
+
+
+class HostHeld(Exception):
+    """The host asked, by Retry-After, not to be asked again for longer than is waited out in place. No HTTP or OS
+    error: nothing was sent, and it says nothing about the host's health or its robots.txt."""
+
+    def __init__(self, host: str, seconds: float):
+        super().__init__(f"{host} asked to wait (Retry-After): not asked for another {seconds:.0f} s")
+        self.host = host
 
 
 def retry_after_s(value: str | None, now: float) -> float:
@@ -321,19 +333,33 @@ class HostGate:
         return max(0.0, st.paused_until - self.now())
 
     async def wait(self, host: str, min_delay: float, crawl_delay: float | None) -> float:
+        """Take a turn for ``host`` and wait for it. The host's Retry-After is read again after the turn has come, right
+        before the request leaves: another run may have been told to wait while this one slept."""
         st = self.state(host)
         gap = max(self.min_gap, min_delay, crawl_delay or 0.0)
-        now = self.now()
-        due = max(st.last_request_at + gap, st.retry_after_until)
-        if self.shared is not None:  # book the start with every other process on this data folder; None: keep our own pace
-            booked = self.shared.claim(host, gap, max(now, due))
-            if booked is not None:
-                due = booked
-        delay = max(0.0, due - now)
-        if delay > 0:
-            await self.sleep(delay)
+        waited = 0.0
+        while True:
+            now = self.now()
+            held = self.held(host)
+            if held > RETRY_AFTER_WAIT_MAX_S:
+                raise HostHeld(host, held)
+            due = max(min(st.last_request_at, now) + gap, now + held)  # min: the clock may have gone back since that request
+            if self.shared is not None:  # book the start with every other process on this data folder; None: keep our own pace
+                booked = self.shared.claim(host, gap, max(now, due))
+                if booked is not None:
+                    due = booked
+            delay = max(0.0, due - now)
+            if delay > 0:
+                await self.sleep(delay)
+                waited += delay
+            left = self.held(host)
+            if 0 < left <= TIMER_EARLY_S:  # the timer woke a moment before the time: sleep that out, the turn is still ours
+                await self.sleep(left)
+                left = self.held(host)
+            if left <= 0:
+                break  # nothing may be awaited between this and the request
         st.last_request_at = self.now()
-        return delay
+        return waited
 
     @asynccontextmanager
     async def slot(self, host: str, min_delay: float, crawl_delay: float | None) -> AsyncIterator[float]:
@@ -361,7 +387,27 @@ class HostGate:
         return False
 
     def note_retry_after(self, host: str, seconds: float) -> None:
-        self.state(host).retry_after_until = self.now() + min(seconds, 3600.0)
+        st = self.state(host)
+        st.retry_after_until = max(st.retry_after_until, self.now() + min(seconds, RETRY_AFTER_MAX_S))
+        if self.shared is not None:  # kept on disk, so a restart or another process waits it out too
+            self.shared.hold(host, st.retry_after_until)
+
+    def held_hosts(self) -> set[str]:
+        """The hosts that are not asked at all for now: their Retry-After is longer than is waited out in place."""
+        later = self.now() + RETRY_AFTER_WAIT_MAX_S
+        here = {h for h, st in self.hosts.items() if st.retry_after_until > later}
+        return here | (self.shared.holds_past(later) if self.shared is not None else set())
+
+    def held(self, host: str) -> float:
+        """Seconds until ``host``'s Retry-After has passed, 0 when it asked for none, infinite when the stored waits
+        can't be read."""
+        until = self.state(host).retry_after_until
+        if self.shared is not None:
+            stored = self.shared.held_until(host)
+            if stored is None:  # another run may have been told to wait and we can't tell: wait, don't send
+                return math.inf
+            until = max(until, stored)
+        return max(0.0, min(until - self.now(), RETRY_AFTER_MAX_S))  # capped again: the clock may have gone back
 
 
 def reviewed_prefix(path: str, prefixes: tuple[str, ...]) -> str | None:
@@ -818,6 +864,15 @@ class Fetcher:
                               "conditional": False, "boosted": False, "error": error,
                               **({"detail": detail} if detail else {}), "look": True})
 
+    def _held_refusal(self, host: str) -> Refusal:
+        held = self.gate.held(host)
+        if math.isinf(held):
+            shared = self.gate.shared
+            return Refusal("retry_after", f"{host} is not asked: the stored Retry-After waits in {shared.path} can't be read "
+                                          f"({shared.error}), so a host that asked to wait can't be told apart")
+        return Refusal("retry_after", f"{host} asked to wait (Retry-After) until {now_iso(self.now() + held)}; "
+                                      f"it is not asked before then")
+
     def refuse(self, plan: FetchPlan, src_name: str, r: Refusal) -> Fetched:
         self.policy_log.write({"event": "refused_fetch", "source": src_name, "url": plan.log_url or plan.url,
                                "code": r.code, "reason": r.reason, **({"look": True} if self.look else {})})
@@ -859,6 +914,8 @@ class Fetcher:
         paused = self.gate.paused(host)
         if paused > 0:
             return self.refuse(plan, src.name, Refusal("circuit_open", f"{host} paused for {int(paused)}s after repeated errors"))
+        if self.gate.held(host) > RETRY_AFTER_WAIT_MAX_S:  # before robots.txt: that is a request to the host too
+            return self.refuse(plan, src.name, self._held_refusal(host))
         if self.refuse_private:
             bad = self._private_address(host)
             if bad:
@@ -871,6 +928,10 @@ class Fetcher:
                 refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src, followed=bool(plan.derived_from))
             except NoTurn as e:  # robots.txt was not asked, and nothing is remembered about it
                 return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
+            except HostHeld as e:
+                return self.refuse(plan, src.name, self._held_refusal(e.host))
+            if refusal and self.gate.held(host) > RETRY_AFTER_WAIT_MAX_S:  # robots.txt itself asked us to come back later
+                refusal = self._held_refusal(host)
             if refusal:
                 return self.refuse(plan, src.name, refusal)
 
@@ -906,10 +967,15 @@ class Fetcher:
                         t_sent = self.now()
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected, into=result)
+                    # kept before the turn is given up, so a run that waits for it reads the wait first
+                    if resp is not None and resp.status_code in (429, 503):
+                        self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
             except NoTurn as e:
                 if not hops:
                     return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
                 result.error, result.error_detail = "refused:no_turn", str(e)  # a redirect target; the first request went
+            except HostHeld as e:  # told to wait while this request queued, or a redirect to a host that had asked
+                result.error = self.refuse(plan, src.name, self._held_refusal(e.host)).error
                 break
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
             # build a request from (mailto:, an app link), and a header must never end the caller's run
@@ -974,6 +1040,8 @@ class Fetcher:
                     except NoTurn as e:
                         result.error, result.error_detail = "refused:no_turn", str(e)
                         break
+                    except HostHeld as e:
+                        rr = self._held_refusal(e.host)
                     if rr:
                         self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target,
                                                "code": rr.code, "reason": rr.reason, **({"look": True} if self.look else {})})
@@ -983,8 +1051,6 @@ class Fetcher:
                 shown = plan.log_url or url
                 result.final_url = url
                 continue
-            if resp.status_code == 429 or resp.status_code == 503:
-                self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
             if resp.status_code >= 500:
                 self.gate.note_error(host)
             result.body = body
@@ -1222,6 +1288,8 @@ class Fetcher:
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
                     resp, raw, _, finding = await self._request("GET", url, {}, None, ROBOTS_CAP, truncate=True)
+                    if resp is not None and resp.status_code in (429, 503) and resp.headers.get("retry-after"):
+                        self.gate.note_retry_after(host, retry_after_s(resp.headers["retry-after"], self.now()))
             except (httpx.HTTPError, httpx.InvalidURL, OSError):
                 return "", None
             if resp.status_code in REDIRECT_CODES:

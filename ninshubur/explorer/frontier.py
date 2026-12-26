@@ -161,6 +161,7 @@ class Frontier:
         self.policy = policy
         self.home = home
         self.now = now
+        self.held_hosts: Callable[[], Collection[str]] = tuple  # set by the gate: hosts whose Retry-After has not passed
         self.limits = limits or Limits.from_policy(policy)
         self.log = JsonlLog(explorer_home(home) / "logs" / "explorer.jsonl")
 
@@ -274,8 +275,9 @@ class Frontier:
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
         skip = sorted(skip_orders)
+        held = set(self.held_hosts())  # one row per site, so at most this many rows of the answer are on a held host
         left_out = f"AND (f.order_id IS NULL OR f.order_id NOT IN ({','.join('?' * len(skip))}))" if skip else ""
-        return rows(self.conn, f"""
+        batch = rows(self.conn, f"""
             WITH last_pages AS (
               SELECT url, site, ROW_NUMBER() OVER (PARTITION BY site ORDER BY fetched_at DESC, url) AS nth
               FROM explorer_frontier WHERE status='fetched'),
@@ -291,7 +293,8 @@ class Frontier:
               WHERE f.status='queued' AND s.status='open' AND {NOT_WAITING} {left_out}
                 AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END))
             WHERE k = 1 ORDER BY turn, good_pages DESC, added_at, url LIMIT ?""",  # noqa: S608 — the fragment is a constant and '?' marks; values go as parameters
-                    (RECENT_WINDOW, self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0)))
+                    (RECENT_WINDOW, self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
+        return [r for r in batch if host_of(r["url"]) not in held][:max(n, 0)]
 
     def queued_orders(self) -> set[str]:
         """The ids of the orders that have URLs queued."""

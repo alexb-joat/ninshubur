@@ -72,9 +72,14 @@ lawful reading is the only reading the code can take.
   person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md) lists exactly what holds and what does
   not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is
-  refused before any request is built. Social posts keep handle, display name, URL, a short
-  excerpt and the date; accounts marked `noindex`, not `discoverable`, or labelled
-  `!no-unauthenticated` are skipped.
+  refused before any request is built.
+- **Pages and accounts that ask not to be indexed.** No person is stored from an event web page whose
+  `X-Robots-Tag` header says `noindex` or `none` (to every robot, or to `ninshubur`), or whose `robots` or
+  `ninshubur` meta tag does; its organisations still are. The explorer does not take the link of a Mastodon
+  post whose account says `noindex` or has not turned `discoverable` on; it reads those two answers and stores
+  neither. Hacker News gives no such mark, so its usernames are kept as said above. No source reads Bluesky, so
+  its `!no-unauthenticated` label is never met. A person stored before this check stays until the retention
+  date or `ninshubur forget`.
 - **Qualifying.** `ninshubur qualify` runs only when you start it. It sends a model up to 12 evidence
   lines per company, built from items without person data; e-mail addresses, links, @handles and
   phone numbers are replaced first (names of people in running text are not detected). The default
