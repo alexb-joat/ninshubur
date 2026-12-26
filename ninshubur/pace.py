@@ -47,6 +47,33 @@ def pace_path(data_home: Path) -> Path:
     return Path(data_home) / "explorer" / FILE
 
 
+def waits_problem(path: Path) -> str | None:
+    """Why the stored waits in ``path`` can't be read, or None when they can or none were ever stored. Reads only."""
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as e:
+        return type(e).__name__
+    try:
+        with contextlib.closing(sqlite3.connect(f"{Path(path).absolute().as_uri()}?mode=ro", uri=True, timeout=BUSY_S)) as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='holds'").fetchone():
+                for (until,) in conn.execute("SELECT until FROM holds"):
+                    float(until)
+    except (sqlite3.Error, ValueError, TypeError) as e:
+        return type(e).__name__
+    return None
+
+
+def unreadable_remedy(name: str) -> str:
+    """What to do about stored waits that can't be read; ``name`` is the file as the reader should see it."""
+    return (f"No site is asked until {name} can be read. If its permissions are wrong or another program holds it, put that "
+            f"right, and nothing is lost. If it is damaged, let no Ninshubur command run and rename it (and {FILE}-journal, if "
+            f"there is one) to {FILE}.damaged: a new one is made, and the stored waits are forgotten, so a site that asked to "
+            f"be left alone may be asked again before its time.")
+
+
 class SharedPace:
     """Books request starts per host in ``path``. ``claim`` returns the start time to wait for, or None when the file
     can't be used (``error`` then says why, and ``on_error`` was called with it the first time)."""

@@ -13,11 +13,14 @@ from pathlib import Path
 import httpx
 import pytest
 
+from ninshubur import health
 from ninshubur.adapters.base import FetchPlan
+from ninshubur.explorer import cycle
 from ninshubur.fetch import RETRY_AFTER_MAX_S, HostGate, HostHeld
 from ninshubur.logs import read_jsonl
 from ninshubur.pace import SharedPace, pace_path
 from tests.conftest import DEFAULT_SOURCES, NOW, Env, write_config
+from tests.test_explorer_network_wait import answers, cli, setup  # noqa: F401  (cli is a fixture)
 from tests.test_fetch import HOST, SPEC, SRC, Clock, make, run
 
 WEEK = 7 * 86400.0
@@ -225,3 +228,44 @@ def test_a_file_from_before_the_seen_column_is_still_read(home):
         conn.execute("CREATE TABLE holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
         conn.execute("INSERT INTO holds VALUES (?, ?)", (HOST, NOW + 1200))
     assert gate_on(home, clock).held(HOST) == pytest.approx(1200)
+
+
+DAMAGE = b"this is no database, " * 500
+
+
+def damaged(home):
+    pace_path(home).parent.mkdir(parents=True, exist_ok=True)
+    pace_path(home).write_bytes(DAMAGE)
+
+
+def test_the_refusal_says_what_to_do_and_what_is_lost(home, policy):
+    damaged(home)
+    f, _, _, _ = make(home, policy, {})
+    run(f.fetch(PLAN, SRC, SPEC))
+    why = read_jsonl(home / "logs" / "policy.jsonl")[-1]["reason"]
+    assert str(pace_path(home)) in why and "rename it" in why and "forgotten" in why
+    assert pace_path(home).read_bytes() == DAMAGE  # never deleted or replaced by Ninshubur
+
+
+def test_health_reports_stored_waits_that_cannot_be_read(home):
+    assert "waits_unreadable" not in [r.code for r in health.check(home, NOW).why]
+    gate_on(home, Clock()).note_retry_after(HOST, 1200)
+    assert "waits_unreadable" not in [r.code for r in health.check(home, NOW).why]
+    damaged(home)
+    h = health.check(home, NOW)
+    why = [r for r in h.why if r.code == "waits_unreadable"]
+    assert h.state != "ok" and why and "explorer/pace.db" in why[0].text and "rename it" in why[0].text
+    assert str(home) not in why[0].text  # /healthz shows this line
+    assert pace_path(home).read_bytes() == DAMAGE
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_explore_run_ends_with_an_error_when_no_wait_can_be_read(cli, home, monkeypatch, broken):  # noqa: F811
+    cli("explore", "offer", "https://ex.org/a")
+    if broken:
+        damaged(home)
+    code = "retry_after" if broken else "ok"
+    setup(monkeypatch, answers(True), cycle.CycleReport(lines=[cycle.Line(url="https://ex.org/a", code=code)]))
+    status, out = cli("explore", "run")
+    assert status == (1 if broken else 0), out
+    assert ("rename it" in out and str(pace_path(home)) in out) is broken

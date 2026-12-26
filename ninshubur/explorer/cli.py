@@ -13,6 +13,7 @@ from collections.abc import Callable
 
 from .. import clockwatch
 from ..db import one, rows
+from ..pace import unreadable_remedy, waits_problem
 from . import store
 
 
@@ -407,9 +408,14 @@ def cmd_run(args, app) -> int:
                   + (f" ({writer.failed})" if writer.failed else ""))
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
+        waits = gate.fetcher.gate.shared.path
+        unreadable = waits_problem(waits)
+        if unreadable:  # nothing could be sent: an hourly unit must not read as a success
+            print(f"explore run: the stored Retry-After waits can't be read ({unreadable}). {unreadable_remedy(str(waits))}",
+                  file=sys.stderr)
         offline = heartbeat.halt_code(rep.halted) == "offline"
         worked, why = due.run_result(rep.lines)
-        return beat(run_exit(rep), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else why or held),
+        return beat(run_exit(rep) or (1 if unreadable else 0), heartbeat.halt_code(rep.halted) or ("cycle_error" if rep.errors else why or held),
                     worked=worked, online=False if offline else None)
     finally:
         asyncio.run(gate.aclose())

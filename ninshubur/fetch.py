@@ -37,7 +37,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
-from .pace import HOLD_MAX_S, SharedPace, pace_path
+from .pace import HOLD_MAX_S, SharedPace, pace_path, unreadable_remedy
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
@@ -843,8 +843,8 @@ class Fetcher:
         held = self.gate.held(host)
         if math.isinf(held):
             shared = self.gate.shared
-            return Refusal("retry_after", f"{host} is not asked: the stored Retry-After waits in {shared.path} can't be read "
-                                          f"({shared.error}), so a host that asked to wait can't be told apart")
+            return Refusal("retry_after", f"{host} is not asked: the stored Retry-After waits can't be read ({shared.error}). "
+                                          + unreadable_remedy(str(shared.path)))
         return Refusal("retry_after", f"{host} asked to wait (Retry-After) until {now_iso(self.now() + held)}; "
                                       f"it is not asked before then")
 
