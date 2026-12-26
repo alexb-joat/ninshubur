@@ -729,9 +729,10 @@ def _records_of_one_thing(conn: sqlite3.Connection, order, mine: list[tuple]) ->
     link to another thing's page (``Clapper for Tenor bell``); the same in every other required field (``_compared``); no two that start on
     different days; and no page that gave two of them, as that page then shows two things. A record that gives no start joins those of one
     day, and none when there are two."""
+    from .explorer.handoff import NAME_PATHS
     paths = (order.how.get("structured") or {}).get("map") or {}
     links = [n for n, path in paths.items() if path == "url" and order.fields.get(n, {}).get("type") == "url"]
-    named = [n for n, path in paths.items() if path in ("name", "headline", "title", "legalName", "itemOffered.name")]
+    named = [n for n, path in paths.items() if path in NAME_PATHS]
     starts = [n for n, path in paths.items() if path.split(".")[-1] == "startDate" and order.fields.get(n, {}).get("type") in ("date", "datetime")]
     if len(links) != 1 or not named:
         return []

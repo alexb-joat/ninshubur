@@ -331,7 +331,7 @@ def _one_start(a: str, b: str) -> bool:
     return written_day(a) == written_day(b)
 
 
-def starts_apart(order: Order, records: list[dict], site: str) -> list[str]:
+def starts_apart(order: Order, records: list[dict], site: str, numbered: bool = False) -> list[str]:
     """For each record of one page, the start that tells it apart from another of the same required values, else "". A site writes each
     performance of a play, or each day of a class, as an event of its own with one name and one link (Google asks for "a separate
     Event element for each performance"), so two starts on one page are two things. Only the field an order reads from ``startDate`` says
@@ -345,7 +345,7 @@ def starts_apart(order: Order, records: list[dict], site: str) -> list[str]:
     told: dict[str, list[int]] = {}
     for k, fields in enumerate(records):
         if isinstance(fields.get(field_), str) and not _missing(order, fields):
-            told.setdefault(order_record_id(order, fields, site), []).append(k)
+            told.setdefault(order_record_id(order, fields, site, numbered=numbered), []).append(k)
     for those in told.values():
         starts: list[str] = []
         for k in those:
@@ -367,12 +367,13 @@ def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]
     they stay apart, as nothing says which is right.
     The words kept for a date (``Order.words_beside``) are not compared, and go when
     the record has the date. Two that start on different days are two things (``starts_apart``)."""
-    from ..handoff import order_record_id
+    from ..handoff import order_record_id, sid_names_things
+    numbered = sid_names_things(order, records)
     out: list[dict] = []
     at: dict[str, int] = {}
     beside = {words: n for n in order.fields if (words := order.words_beside(n))}
-    for fields, start in zip(records, starts_apart(order, records, site), strict=True):
-        rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site, start)
+    for fields, start in zip(records, starts_apart(order, records, site, numbered), strict=True):
+        rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site, start, numbered)
         k = at.get(rid) if rid else None
         both = {n: v for n, v in fields.items() if k is not None and n in out[k] and n not in order.required and n not in beside}
         if k is not None and all(out[k][n] == v or money.same(out[k][n], v) for n, v in both.items()):
@@ -434,10 +435,13 @@ class Running:
                 continue
             good.append(fields)
         first = rows[0]   # site, stage and taint are the page's, the same on each of its records
+        from ..handoff import sid_names_things
+        numbered = sid_names_things(o, good)    # asked of the page's records before any two become one
         told = one_page_records(o, good, first["site"])
-        for fields, start in zip(told, starts_apart(o, told, first["site"]), strict=True):
+        for fields, start in zip(told, starts_apart(o, told, first["site"], numbered), strict=True):
             before = dict(writer.reasons)
-            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"], start=start):
+            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"], start=start,
+                                   numbered=numbered):
                 continue
             if gone := _missing(o, fields):
                 refused[f"no usable {' or '.join(gone)}, which the order requires"] += 1

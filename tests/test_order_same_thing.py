@@ -286,6 +286,41 @@ def test_one_link_spelled_with_an_anchor_or_a_session_is_still_one_row(hall, one
     assert len(hall.rows("name")) == 1
 
 
+# -- a ``sid`` that is a short number: the visit's on one site, the thing's on another ----------------------------------------
+def test_one_thing_read_five_times_under_a_new_number_each_time_is_one_record(hall):
+    for n in (5123881, 99210043, 77120934, 3318842, 1834567890):
+        hall.read(ALL, gig(url=f"{OAK}?sid={n}"))
+    assert hall.rows("url") == [(f"{OAK}?sid=1834567890",)] and records_since(hall.home, hall.order, 0) == 1
+
+
+def test_one_number_on_every_link_of_a_page_is_the_visits(hall):
+    for n in (83641275, 99120007):
+        hall.read(ALL, gig(url=f"{OAK}?sid={n}"), gig("Ash Band", f"{SITE}/e/ash?sid={n}"))
+    assert len(hall.rows("name")) == 2 and records_since(hall.home, hall.order, 0) == 2
+
+
+def test_two_names_each_read_alone_stay_two_when_only_the_link_is_required(home, policy):
+    s = Site(home, policy, GIGS.replace("name: {type: str, required: true}", "name: {type: str}"))
+    s.read(ALL, gig(url=f"{SITE}/show?sid=101"))
+    s.read(MUSIC, gig("Ash Band", f"{SITE}/show?sid=102"))
+    assert s.rows("name") == [("Ash Band",), ("Oak Trio",)]
+    s.conn.close()
+
+
+def test_two_of_one_name_each_alone_under_a_short_number_stay_two(hall):
+    hall.read(ALL, gig(url=f"{SITE}/shop?sid=4"))
+    hall.read(MUSIC, gig(url=f"{SITE}/shop?sid=9"))
+    assert len(hall.rows("name")) == 2
+
+
+def test_two_numbers_on_one_page_name_two_things_and_one_read_alone_adds_no_row(hall):
+    one, other = f"{SITE}/show?sid=4100231", f"{SITE}/show?sid=4100977"
+    hall.read(ALL, gig(url=one), gig(url=other))
+    hall.read(MUSIC, gig(url=other))
+    assert hall.rows("url") == [(one,), (other,)]
+    assert records_since(hall.home, hall.order, 0) == 3  # the page that shows one number cannot say what it is
+
+
 # -- what the manual says about days, records an older version kept, and going back to one -------------------------------------
 JUNE = ("2027-06-10", "2027-06-17")
 
@@ -310,7 +345,7 @@ def test_two_pages_with_another_day_each_make_one_record(hall):
 
 def test_the_record_an_older_version_kept_for_several_days_is_folded_into_its_day(hall, monkeypatch):
     with monkeypatch.context() as old:   # before each day was a record of its own, the last day of a page replaced the others
-        old.setattr(reach_orders, "starts_apart", lambda order, records, site: [""] * len(records))
+        old.setattr(reach_orders, "starts_apart", lambda order, records, *_: [""] * len(records))
         hall.read(ALL, *(gig(starts=d) for d in JUNE))
     assert hall.rows("starts") == [(JUNE[1],)]
     hall.read(ALL, *(gig(starts=d) for d in JUNE))
@@ -318,13 +353,13 @@ def test_the_record_an_older_version_kept_for_several_days_is_folded_into_its_da
     assert records_since(hall.home, hall.order, 0) == 3   # one more than the rows, while the old hand-off line is kept
 
 
-@pytest.mark.parametrize("path", ["/#/e/1", "/show?sid=101"])
-def test_a_record_kept_under_a_link_without_its_route_or_sid_shows_once_after_the_next_read(hall, monkeypatch, path):
+@pytest.mark.parametrize(("path", "kept"), [("/#/e/1", 2), ("/show?sid=101", 2), ("/show?sid=83641275", 1)])
+def test_a_record_kept_under_a_link_without_its_route_or_sid_shows_once_after_the_next_read(hall, monkeypatch, path, kept):
     with monkeypatch.context() as old:   # the id an older version gave: the link without them
-        old.setattr(handoff, "_same_link", handoff.canonical)
+        old.setattr(handoff, "_same_link", lambda value, *_: handoff.canonical(value))
         hall.read(ALL, gig(url=SITE + path))
     hall.read(ALL, gig(url=SITE + path))
-    assert len(stored(hall)) == 2 and hall.rows("url") == [(SITE + path,)]
+    assert len(stored(hall)) == kept and hall.rows("url") == [(SITE + path,)]
 
 
 def test_the_join_changes_nothing_stored_so_taking_it_away_shows_every_record_again(hall, monkeypatch):
@@ -338,7 +373,7 @@ def test_the_join_changes_nothing_stored_so_taking_it_away_shows_every_record_ag
 
 def test_an_older_version_reads_on_beside_the_days_already_kept(hall, monkeypatch):
     hall.read(ALL, *(gig(starts=d) for d in JUNE))
-    monkeypatch.setattr(reach_orders, "starts_apart", lambda order, records, site: [""] * len(records))
+    monkeypatch.setattr(reach_orders, "starts_apart", lambda order, records, *_: [""] * len(records))
     monkeypatch.setattr(results, "_one_row_a_thing", lambda conn, order, mine: mine)
     hall.read(ALL, *(gig(starts=d) for d in JUNE))
     assert hall.rows("starts") == [(JUNE[0],), (JUNE[1],), (JUNE[1],)]   # both days stay, and the last one is there twice
