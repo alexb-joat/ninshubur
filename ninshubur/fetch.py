@@ -86,6 +86,7 @@ def reachable(host: str) -> bool:
 
 RETRY_AFTER_DEFAULT_S = 60.0
 RETRY_AFTER_WAIT_MAX_S = 600.0  # a host asking for no more than this is waited for in place; longer and its requests are refused until then
+TIMER_EARLY_S = 0.1  # how much before its time a sleep may end
 RETRY_AFTER_MAX_S = 30 * 86400.0  # the longest a Retry-After is kept: a mistaken or hostile header can't park a host for years
 
 
@@ -315,22 +316,33 @@ class HostGate:
         return max(0.0, st.paused_until - self.now())
 
     async def wait(self, host: str, min_delay: float, crawl_delay: float | None) -> float:
+        """Take a turn for ``host`` and wait for it. The host's Retry-After is read again after the turn has come, right
+        before the request leaves: another run may have been told to wait while this one slept."""
         st = self.state(host)
         gap = max(self.min_gap, min_delay, crawl_delay or 0.0)
-        now = self.now()
-        held = self.held(host)  # asked again here: another request may have been told to wait while this one queued
-        if held > RETRY_AFTER_WAIT_MAX_S:
-            raise HostHeld(host, held)
-        due = max(st.last_request_at + gap, now + held)
-        if self.shared is not None:  # book the start with every other process on this data folder; None: keep our own pace
-            booked = self.shared.claim(host, gap, max(now, due))
-            if booked is not None:
-                due = booked
-        delay = max(0.0, due - now)
-        if delay > 0:
-            await self.sleep(delay)
+        waited = 0.0
+        while True:
+            now = self.now()
+            held = self.held(host)
+            if held > RETRY_AFTER_WAIT_MAX_S:
+                raise HostHeld(host, held)
+            due = max(min(st.last_request_at, now) + gap, now + held)  # min: the clock may have gone back since that request
+            if self.shared is not None:  # book the start with every other process on this data folder; None: keep our own pace
+                booked = self.shared.claim(host, gap, max(now, due))
+                if booked is not None:
+                    due = booked
+            delay = max(0.0, due - now)
+            if delay > 0:
+                await self.sleep(delay)
+                waited += delay
+            left = self.held(host)
+            if 0 < left <= TIMER_EARLY_S:  # the timer woke a moment before the time: sleep that out, the turn is still ours
+                await self.sleep(left)
+                left = self.held(host)
+            if left <= 0:
+                break  # nothing may be awaited between this and the request
         st.last_request_at = self.now()
-        return delay
+        return waited
 
     @asynccontextmanager
     async def slot(self, host: str, min_delay: float, crawl_delay: float | None) -> AsyncIterator[float]:
