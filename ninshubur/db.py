@@ -15,6 +15,7 @@ from typing import Any
 from .home import data_home
 
 DB_NAME = "ninshubur.db"
+ID_NAME = "database.id"  # beside it: which database this folder has had, so an emptied or swapped one is seen
 
 SCHEMA: list[str] = [
     """CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)""",
@@ -219,6 +220,8 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
         conn.execute("PRAGMA busy_timeout=30000")
         conn.execute("PRAGMA secure_delete=ON")  # a deleted row is overwritten with zeros, not left in a free page
         migrate(conn)
+        if path.name == DB_NAME:
+            _note_id(conn, path.with_name(ID_NAME))
     except BaseException:
         conn.close()  # Windows neither moves nor deletes a file that is still open, and moving a damaged one away is the way out
         raise
@@ -227,6 +230,22 @@ def connect(home: Path | None = None, path: Path | None = None) -> sqlite3.Conne
         if p.exists():
             _private(p)
     return conn
+
+
+def _note_id(conn: sqlite3.Connection, beside: Path) -> None:
+    """Give the database an id and, where the folder has none on file, write it there. An id already on file is never
+    replaced: a fresh database made where the old one was emptied or removed must not look like the old one."""
+    conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('database_id', lower(hex(randomblob(16))))")
+    try:
+        if beside.is_file() and beside.read_bytes().strip():
+            return
+        part = beside.with_name(f"{beside.name}.{os.getpid()}.part")
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as fh:
+            fh.write(conn.execute("SELECT value FROM meta WHERE key='database_id'").fetchone()[0] + "\n")
+        os.replace(part, beside)  # whole or not at all
+    except OSError:
+        pass  # a full or read-only folder has its own health line; the database still opens
 
 
 def connect_readonly(home: Path | None = None, path: Path | None = None) -> sqlite3.Connection:
