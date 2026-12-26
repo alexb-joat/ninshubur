@@ -142,7 +142,8 @@ def order_record_id(order: order_files.Order, fields: dict, site: str, start: st
     day it starts (``reach.orders.starts_apart``), and is part of the id then; every other record has none, so its day may move.
 
     A ``sid`` of seven to ten digits counts when the page shows that it names things (``numbered``, ``sid_names_things``). Otherwise it
-    may be the visit's, so it is left out and the thing's name stands for it; a record with no name keeps it."""
+    may be the visit's, so it is left out and the thing's name, with the day of its ``startDate`` when the order reads one, stands for it;
+    a record with no name keeps it."""
     from ..results import _bare_name
     names = order.required or sorted(fields)
     said = [n for n, path in ((order.how.get("structured") or {}).get("map") or {}).items() if path in NAME_PATHS]
@@ -151,8 +152,13 @@ def order_record_id(order: order_files.Order, fields: dict, site: str, start: st
     drop = not numbered and bool(bare) and all(bare)
     values = [[n, _same_link(fields.get(n), not drop) if n in links else fields.get(n)] for n in names]
     named = []
-    if drop and not set(said) <= set(names) and any(_same_link(fields.get(n)) != _same_link(fields.get(n), False) for n in links):
-        named = [["sid", bare]]
+    if drop and any(_same_link(fields.get(n)) != _same_link(fields.get(n), False) for n in links):
+        if not set(said) <= set(names):
+            named = [["sid", bare]]
+        mapped = (order.how.get("structured") or {}).get("map") or {}
+        days = [str(fields[n])[:10] for n, path in mapped.items() if path.split(".")[-1] == "startDate" and fields.get(n)]
+        if days:    # two of one name on two days are two things; a lost one is worse than one shown twice
+            named.append(["day", days])
     key = json.dumps([order.id, site, values, *([start] if start else []), *named], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 

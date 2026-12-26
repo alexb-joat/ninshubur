@@ -321,6 +321,16 @@ def test_two_numbers_on_one_page_name_two_things_and_one_read_alone_adds_no_row(
     assert records_since(hall.home, hall.order, 0) == 3  # the page that shows one number cannot say what it is
 
 
+@pytest.mark.parametrize("first", (4100231, 410023100, 1834567890))
+def test_a_weekly_thing_under_a_long_number_per_day_is_a_row_each_and_one_day_read_again_is_one(hall, first):
+    days = ("2027-03-01", "2027-03-08", "2027-03-15", "2027-03-22")
+    for n, day in enumerate(days):    # each day on its own page, alone, so nothing shows that the number is the thing's
+        hall.read(f"{SITE}/event?sid={first + n}", gig("Quiz Night", f"{SITE}/event?sid={first + n}", starts=day))
+    assert hall.rows("starts") == [(d,) for d in days] and records_since(hall.home, hall.order, 0) == 4
+    hall.read(MUSIC, gig("Quiz Night", f"{SITE}/event?sid=99120007", starts=days[0]))    # the same day, under a visit's number
+    assert hall.rows("starts") == [(d,) for d in days] and records_since(hall.home, hall.order, 0) == 4
+
+
 # -- what the manual says about days, records an older version kept, and going back to one -------------------------------------
 JUNE = ("2027-06-10", "2027-06-17")
 

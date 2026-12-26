@@ -1212,11 +1212,12 @@ another value in a field the order requires. A route after `#` (`#/shows/1`) is 
 
 A `sid` is the thing's number on one site and the visit's on another. A number of up to six digits is part of an address. One of
 seven to ten digits is part of it when a page shows it is the thing's: two links there have different ones. Otherwise it is left out
-and the thing's name tells records apart, so a job read five times under five such numbers is one record. Longer ones, and ones with
-letters, are always left out. Four cases are then wrong. A visit's number of up to six digits adds a row at each read. Two things of
-one name, each the only long number on its page, become one record. A thing read in such a crowd and also alone is one row, but counts
-twice toward *Stop at records*. A site that gives every link on a page its own visit number adds rows at each read. Requiring a field that differs, such as
-the town, prevents the second.
+and the thing's name, with the day of the field read from `startDate` if there is one, tells records apart, so a job read five times
+under five such numbers is one record and a weekly event is a row for each day. Longer ones, and ones with letters, are always left out.
+Five cases are then wrong. A visit's number of up to six digits adds a row at each read. Two things of one name and no different day,
+each the only long number on its page, become one record. A thing under such a number whose day moves adds a row. A thing read in such
+a crowd and also alone is one row, but counts twice toward *Stop at records*. A site that gives every link on a page its own visit
+number adds rows at each read. Requiring a field that differs, such as the town, prevents the second.
 
 If two branches can share a name and a careers or locations page, require the field that tells them apart, such as the town. Without that,
 `/careers` for one and `/careers/` for the other are one row.
