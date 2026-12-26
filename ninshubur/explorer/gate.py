@@ -124,6 +124,7 @@ class ExplorerGate:
         # Logs go to explorer/logs/, the ledger and robots cache to explorer.db: nothing here touches the main crawler's.
         self.fetcher = Fetcher(conn, policy, cfg, self.home, transport=StopTransport(inner, self.stop_path),
                                sleep=sleep, now=now, resolve=self._remember, stop_file=home / "STOP")
+        self.fetcher.gate.addresses = self.fetcher.addresses
         self.fetcher.daily_bytes = min(self.fetcher.daily_bytes or lim.daily_bytes, lim.daily_bytes)
         self.max_bytes = min(lim.max_body_bytes, self.fetcher.hard_cap)
         self.expected = "|".join(lim.content_types)

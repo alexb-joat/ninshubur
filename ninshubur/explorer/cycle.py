@@ -40,11 +40,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from .. import stopcodes
-from ..fetch import Fetched
+from ..fetch import Fetched, retry_after_s
 from . import store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
-from .gate import ExplorerGate
+from .gate import THROTTLED, ExplorerGate
 from .handoff import record_id
 from .ladder import Ladder
 from .sandbox import Page, Sandbox, SandboxError, read_page
@@ -246,7 +246,8 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     one with some is stopped after that many in this cycle. Neither changes how a URL of no order is read.
 
     ``sites_at_once`` sites are asked at the same time (``_Ahead``), each at its own pace, and what they answer is worked through in
-    order as with one. When the cycle halts, up to that many answers less one are dropped, and their URLs stay queued.
+    order as with one. When the cycle halts, up to that many answers less one are not read
+    (``_keep_dropped``): their pages count for the day, and a URL answered 429 or 5xx waits for a later day.
 
     Each URL's work runs under a guard: an exception the cycle doesn't expect, at any step, ends that URL only
     (``_cycle_error``), and ``MAX_URL_ERRORS`` of them end the cycle. ``KeyboardInterrupt`` and ``SystemExit`` are
@@ -258,10 +259,12 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
         stopcodes.resume_sites(fr)  # the sites whose stop was the network's and whose wait is over (stopcodes.py)
     left = dict(order_pages_left or {})
     ahead = _Ahead(gate, ladder, order_batch(fr, limit, orders if only_listed_orders else None, left), sites_at_once)
+    dropped: list[tuple[dict, _Answer | None]] = []
     while turn := await ahead.turn():
         row, answer = turn
         if gate.stopped:
             rep.halted = f"the STOP file exists ({gate.stop_path})"
+            dropped.append(turn)
             break
         at = answer.at if answer else _At(t0=fr.now())
         try:
@@ -274,6 +277,9 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
                 rep.halted = TOO_MANY_ERRORS
         if rep.halted:
             break
+    for row, answer in (*dropped, *ahead.ready):
+        if answer:
+            _keep_dropped(fr, ladder, row, answer)
     _settle(gate, rep)
     return rep
 
@@ -393,6 +399,29 @@ class _Ahead:
             if alone:
                 break
         return rows
+
+
+def _keep_dropped(fr, ladder: Ladder, row: dict, answer: _Answer) -> None:
+    """A site answered ahead of its URL's turn and the cycle halted before it. The page is not read, but what was asked
+    still counts: the probe's verdict, the day's pages, and a busy answer's later day."""
+    site, probe, page = row["site"], answer.probe, answer.page
+    if probe is not None and probe.status is not None:
+        if probe.status in THROTTLED:
+            if gone := fr.note_probe_miss(site, f"http_{probe.status}"):
+                _mark(fr, row, "rejected", gone)
+                return
+        elif fr.note_soft404(site, probe.status, probe.headers.get("location", "")):
+            _mark(fr, row, "rejected", "soft_404")
+            return
+        else:
+            ladder.probed(site)
+    if page is None or page.status is None:
+        return
+    if page.status == 429 or 500 <= page.status < 600:
+        fr.record(row["url"], status=page.status, outcome=f"http_{page.status}",
+                  retry_after=retry_after_s(page.headers.get("retry-after"), fr.now()))
+    else:
+        fr.count_page(site)
 
 
 def _type_name(e: BaseException) -> str:

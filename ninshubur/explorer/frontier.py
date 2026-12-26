@@ -372,6 +372,14 @@ class Frontier:
             return f"near_duplicates: {near} of the last {len(hs)} pages"
         return None
 
+    def count_page(self, site: str) -> None:
+        """Count a page ``site`` answered that is not recorded (the cycle halted before its turn) toward today's pages."""
+        today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
+        with self.conn:
+            self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
+                                   pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=? WHERE site=?""",
+                              (today, today, site))
+
     def note_soft404(self, site: str, status: int | None, location: str = "") -> bool:
         """Record the random-path probe for ``site``; a soft-404 site is stopped."""
         soft = traps.soft404(status, location)

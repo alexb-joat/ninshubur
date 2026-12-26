@@ -295,6 +295,23 @@ class HostGate:
         self.now = now
         self.shared = shared  # pace.py: the same clock in every process on this data folder
         self.hosts: dict[str, HostState] = {}
+        # Set by a caller that asks several names at once (the explorer): names that share an address then take turns too.
+        self.addresses: Callable[[str], Iterable[str]] | None = None
+        self.address_locks: dict[str, asyncio.Lock] = {}
+
+    @asynccontextmanager
+    async def _at_address(self, host: str) -> AsyncIterator[None]:
+        """Hold the lock of every address ``host`` resolves to, in one order, so two holders can't wait for each other."""
+        held: list[asyncio.Lock] = []
+        try:
+            for addr in sorted(self.addresses(host)) if self.addresses else ():
+                lock = self.address_locks.setdefault(addr, asyncio.Lock())
+                await lock.acquire()
+                held.append(lock)
+            yield
+        finally:
+            for lock in reversed(held):
+                lock.release()
 
     def state(self, host: str) -> HostState:
         return self.hosts.setdefault(host, HostState())
@@ -321,8 +338,9 @@ class HostGate:
     @asynccontextmanager
     async def slot(self, host: str, min_delay: float, crawl_delay: float | None) -> AsyncIterator[float]:
         """One request at a time per host, across every source sharing this fetcher: hold the host's lock, wait out
-        its delays, and keep the lock until the request is done. Yields the delay waited."""
-        async with self.state(host).lock:
+        its delays, and keep the lock until the request is done. Yields the delay waited. With ``addresses`` set, the same
+        holds for each address the host is at: a redirect to another name can lead where a request is already open."""
+        async with self.state(host).lock, self._at_address(host):
             yield await self.wait(host, min_delay, crawl_delay)
 
     def note_error(self, host: str) -> bool:

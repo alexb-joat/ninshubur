@@ -34,7 +34,7 @@ class _Web(httpx.AsyncBaseTransport):
     """Each site: no robots.txt, a random path that is missing, one page with a job and a link. Keeps when each request was open."""
 
     def __init__(self, clock, slow=()):
-        self.clock, self.slow, self.log, self.on = clock, slow, [], {}
+        self.clock, self.slow, self.log, self.on, self.answers = clock, slow, [], {}, {}
 
     async def handle_async_request(self, request):
         host, path = request.extensions.get("sni_hostname") or request.url.host, request.url.path
@@ -43,6 +43,9 @@ class _Web(httpx.AsyncBaseTransport):
             self.on[host, path]()
         await asyncio.sleep(3.0 if host in self.slow else 0.5)
         self.log.append((host, path, request.url.host, began, self.clock()))
+        if (host, path) in self.answers:
+            status, headers = self.answers[host, path]
+            return streamed(httpx.Response(status, headers=headers, text="no"))
         if path != "/":
             return streamed(httpx.Response(404, text="no"))
         body = (f"<html><body><p>{host} is about {host[4]} things</p><a href='/more'>m</a><a href='https://next-{host}/'>n</a><script "
@@ -171,3 +174,112 @@ def test_a_lookup_that_breaks_ends_that_url_only(homes, policy):
         return _own_address(host)
     rep, _, _, _ = _cycle(homes[0], policy, 4, resolve=resolve)
     assert [x.code for x in rep.lines] == ["ok", "cycle_error:UnicodeEncodeError", *["ok"] * 7]
+
+
+def _moved(web, frm, to, path="/"):
+    web.answers[frm, path] = (301, {"Location": f"https://{to}{path}"})
+
+
+def test_a_www_redirect_does_not_put_two_requests_on_one_address(homes, policy):
+    shared = {"www.site0.example", "site1.example"}
+    _, web, _, _ = _cycle(homes[0], policy, 4, resolve=lambda h: ["93.184.216.34"] if h in shared else _own_address(h),
+                          slow=("www.site0.example", "site1.example"), before=lambda g, w: _moved(w, "site0.example", "www.site0.example"))
+    assert ("www.site0.example", "/") in {x[:2] for x in web.log}
+    assert _most_open(web.log, lambda x: x[2]) == 1
+
+
+def test_a_second_name_for_a_host_is_not_asked_while_the_first_is(homes, policy):
+    _, web, _, _ = _cycle(homes[0], policy, 4, resolve=lambda h: _own_address(h.removeprefix("www.").rstrip(".")),
+                          sites=["site0.example", "www.site0.example", "site2.example"])
+    assert _most_open(web.log, lambda x: x[2]) == 1
+
+
+def _again(home, policy, clock_start):
+    """A second run on the same folder, ``clock_start`` seconds after the first began."""
+    loop = asyncio.SelectorEventLoop(time_ := _Skip())
+    loop.time = lambda: time_.t
+    web = _Web(lambda: time_.t)
+    gate = ExplorerGate(connect(home), policy, load_config(home, policy=policy), home, transport=web, resolve=_own_address,
+                        now=lambda: NOW + clock_start + time_.t)
+    try:
+        loop.run_until_complete(run_cycle(gate, _Plain(), 20, sites_at_once=4))
+    finally:
+        loop.close()
+    return web
+
+
+@pytest.mark.parametrize("status", [429, 503, 500])
+@pytest.mark.parametrize("why", ["stop_file", "clock"])
+def test_a_busy_answer_dropped_by_a_halt_is_not_asked_again_that_day(homes, policy, monkeypatch, status, why):
+    def before(gate, web):
+        web.answers["site1.example", "/"] = (status, {"Retry-After": "3600"})
+        if why == "stop_file":
+            parse = _Plain.parse
+
+            def stops(self, *a, **k):
+                gate.stop_path.write_text("stop")
+                return parse(self, *a, **k)
+            monkeypatch.setattr(_Plain, "parse", stops)
+        else:
+            monkeypatch.setattr("ninshubur.explorer.cycle._visit", _halts("x"))
+    rep, web, _, took = _cycle(homes[0], policy, 4, before=before, sites=SITES[:4])
+    assert rep.halted and ("site1.example", "/") in {x[:2] for x in web.log}
+    monkeypatch.undo()
+    (homes[0] / "explorer" / "STOP").unlink(missing_ok=True)
+    again = _again(homes[0], policy, took + 10)
+    assert ("site1.example", "/") not in {x[:2] for x in again.log}
+
+
+def _halts(reason):
+    async def visit(*a, **k):
+        return reason
+    return visit
+
+
+def test_a_busy_probe_dropped_by_a_halt_is_not_asked_again_that_day(homes, policy, monkeypatch):
+    class Web429(_Web):
+        async def handle_async_request(self, request):
+            r = await super().handle_async_request(request)
+            host = request.extensions.get("sni_hostname") or request.url.host
+            if host == "site1.example" and "probe" in request.url.path:
+                return streamed(httpx.Response(429, text="no"))
+            return r
+    monkeypatch.setattr(f"{__name__}._Web", Web429)
+    rep, web, _, took = _cycle(homes[0], policy, 4, sites=SITES[:4],
+                               before=lambda g, w: monkeypatch.setattr("ninshubur.explorer.cycle._visit", _halts("x")))
+    assert rep.halted
+    monkeypatch.undo()
+    again = _again(homes[0], policy, took + 10)
+    assert "site1.example" not in {x[0] for x in again.log}
+
+
+def test_a_robots_txt_redirect_in_the_middle_takes_the_addresss_turn_too(homes, policy):
+    shared = {"www.site0.example", "site1.example"}
+    _, web, _, _ = _cycle(homes[0], policy, 4, resolve=lambda h: ["93.184.216.34"] if h in shared else _own_address(h),
+                          slow=tuple(shared), before=lambda g, w: _moved(w, "site0.example", "www.site0.example", "/robots.txt"))
+    assert ("www.site0.example", "/robots.txt") in {x[:2] for x in web.log}
+    assert _most_open(web.log, lambda x: x[2]) == 1
+
+
+def test_names_that_share_one_of_several_addresses_take_turns(homes, policy):
+    both = {"site0.example": ["93.184.216.34", "93.184.216.35"], "www.site1.example": ["93.184.216.35"]}
+    _, web, _, _ = _cycle(homes[0], policy, 4, resolve=lambda h: both.get(h) or _own_address(h), slow=("site0.example", "www.site1.example"),
+                          before=lambda g, w: _moved(w, "site1.example", "www.site1.example"))
+    assert ("www.site1.example", "/") in {x[:2] for x in web.log}
+    seen = [x for x in web.log if x[0] in both]
+    assert _most_open(seen, lambda x: "") == 1
+
+
+@pytest.mark.parametrize("to", ["http://site0.example/x", "https://site0.example:8443/x", "http://www.site0.example/x"])
+def test_a_redirect_to_http_or_another_port_sends_nothing(homes, policy, to):
+    _, web, _, _ = _cycle(homes[0], policy, 4,
+                          before=lambda g, w: w.answers.__setitem__(("site0.example", "/"), (301, {"Location": to})))
+    assert not [x for x in web.log if x[1] == "/x"]
+
+
+def test_http_is_the_same_url_as_https_and_another_port_or_a_dotted_name_is_refused(homes, policy):
+    gate = ExplorerGate(connect(homes[0]), policy, load_config(homes[0], policy=policy), homes[0], resolve=_own_address)
+    assert gate.frontier.offer("http://site0.example/").queued
+    assert not gate.frontier.offer("https://site0.example/").queued
+    assert not gate.frontier.offer("https://site0.example:8443/").queued
+    assert not gate.frontier.offer("https://site0.example./").queued
