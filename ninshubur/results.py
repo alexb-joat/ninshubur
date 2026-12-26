@@ -779,9 +779,66 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
                     "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"]),
                     **({"read_on": a["read_on"]} if a.get("read_on") else {})})
     table = {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
+    if left_out and (flagged := _flagged_sites(conn, order.id)):
+        table["left_out_sites"] = flagged
     if order.leave_out:
         table["rows"], table["left_out_by_words"] = orderwords.split(order.leave_out, out)
     return table
+
+
+def _flagged_sites(conn: sqlite3.Connection, order_id: str) -> dict[str, int]:
+    """Site -> how many of the order's stored records a detector flagged. A flag is for the whole page a record was read on, or for
+    the record's own text, so ordinary records can be among them."""
+    found = db_rows(conn, """SELECT json_extract(attrs, '$.site') AS site, COUNT(*) AS n FROM items
+                             WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=? AND tainted
+                             GROUP BY 1 ORDER BY 1""", (order_id,))
+    return {str(r["site"]): int(r["n"]) for r in found if r["site"]}
+
+
+_STOP_CODES = re.compile(r"taint: high-severity content \(([a-z0-9_, ]+)")
+
+
+def stopped_sites(home: Path, order_id: str) -> list[dict]:
+    """The sites of this order's pages that the explorer stopped for what a page sent (a high-severity detector finding), each with the
+    detectors' codes and a line that says so. Such a page's records are never stored, so no count of them exists: without this the
+    site's rows are just absent. ``[]`` with no explorer database."""
+    from . import forecast
+    conn = forecast._open(home)
+    try:
+        found = forecast._rows(conn, """SELECT site, status_reason FROM explorer_sites WHERE status='stopped' AND status_reason LIKE 'taint:%'
+                                        AND site IN (SELECT site FROM explorer_frontier WHERE order_id=?) ORDER BY site""", (order_id,))
+    finally:
+        if conn is not None:
+            conn.close()
+    out = []
+    for site, reason in found:
+        m = _STOP_CODES.match(str(reason))
+        codes = [c for c in m[1].split(", ") if c] if m else []
+        site = re.sub(r"[^\w.:-]", "?", str(site))
+        out.append({"site": site, "codes": codes,
+                    "line": f"{site} was stopped: a detector found {', '.join(codes) or 'high-severity content'} on one of its pages, so that "
+                            "page gave no records (how many it had is not kept) and the site is not read again"})
+    return out
+
+
+def with_stopped(home: Path, table: dict) -> dict:
+    """``table`` with ``stopped_sites``, when there are any."""
+    if stopped := stopped_sites(home, table["order"]):
+        table["stopped_sites"] = stopped
+    return table
+
+
+def flagged_line(table: dict) -> str:
+    """"" or how many records a detector's flag keeps out of the table, and of which sites."""
+    if not table.get("left_out"):
+        return ""
+    by = ", ".join(f"{s}: {n}" for s, n in table.get("left_out_sites", {}).items())
+    return f"{table['left_out']} left out because a detector flagged them" + (f" or the page they were read on ({by})" if by else "")
+
+
+def detector_lines(table: dict) -> list[str]:
+    """What the detectors keep out of ``table``, as lines for where the table itself has no place for them."""
+    return [*([flagged] if (flagged := flagged_line(table)) else []), *(s["line"] for s in table.get("stopped_sites", []))]
 
 
 LEFT_BY = "left out by"    # a column no field of an order can be called (it has spaces)
@@ -790,7 +847,7 @@ LEFT_BY = "left out by"    # a column no field of an order can be called (it has
 def left_out_table(table: dict) -> dict:
     """The rows the order's words left out, as a table of their own: its last column says which words did it."""
     rows = table.get("left_out_by_words", {}).get("rows", [])
-    return {**{k: v for k, v in table.items() if k != "left_out_by_words"}, "left_out": 0,
+    return {**{k: v for k, v in table.items() if k not in ("left_out_by_words", "left_out_sites", "stopped_sites")}, "left_out": 0,
             "rows": [{**r, LEFT_BY: ", ".join(map(orderwords.named, r["by"]))} for r in rows], "fixed": (*ORDER_FIXED, LEFT_BY)}
 
 
@@ -842,8 +899,8 @@ def order_lines(table: dict) -> list[str]:
     out = ["  ".join(h.ljust(w) for h, w in zip(head, width, strict=True)).rstrip()]
     out += ["  ".join(c.ljust(w) for c, w in zip(r, width, strict=True)).rstrip() for r in body]
     n = len(body)
-    out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}"
-               + (f"; {table['left_out']} left out because a detector flagged them" if table["left_out"] else ""))
+    out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}" + (f"; {flagged_line(table)}" if table["left_out"] else ""))
+    out += [s["line"] for s in table.get("stopped_sites", [])]
     if "left_out_by_words" in table:
         out.append(left_out_line(table))
     return out
@@ -876,6 +933,7 @@ def cmd_order_results(args, app) -> int:
             table = order_table(conn, order, app.now())
         finally:
             conn.close()
+    table = with_stopped(app.home, table)
     if args.left_out:
         if not order.leave_out:
             print(f"order results: order {order.id} has no leave_out words, so they leave no row out", file=sys.stderr)
@@ -888,6 +946,8 @@ def cmd_order_results(args, app) -> int:
         if reconfigure := getattr(sys.stdout, "reconfigure", None):   # a redirect on Windows is cp1252, which has no byte-order mark
             reconfigure(encoding="utf-8")
         sys.stdout.write(order_csv(table))
+        for line in detector_lines(table):   # beside the file, which has no place for them
+            print(line, file=sys.stderr)
         if "left_out_by_words" in table:   # beside the file, which has no place for it
             print(left_out_line(table), file=sys.stderr)
     elif args.left_out:

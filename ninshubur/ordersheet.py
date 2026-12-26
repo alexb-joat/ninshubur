@@ -308,6 +308,23 @@ def _order_and_rows(args, app):
         conn.close()
 
 
+def _detector_notes(app, order) -> list[str]:
+    """What the detectors keep out of the table the sheet is drawn from (``results.detector_lines``)."""
+    from .db import connect_readonly
+    from .results import detector_lines, order_table, with_stopped
+    table = {"order": order.id, "left_out": 0}
+    try:
+        conn = connect_readonly(app.home)
+    except (FileNotFoundError, sqlite3.Error):
+        pass
+    else:
+        try:
+            table = order_table(conn, order, app.now())
+        finally:
+            conn.close()
+    return detector_lines(with_stopped(app.home, table))
+
+
 def cmd_sheet(args, app) -> int:
     """0 the sheet is written, 1 the order has no row yet, 2 it can't be written."""
     from .logs import write_private
@@ -318,8 +335,9 @@ def cmd_sheet(args, app) -> int:
         print(f"order sheet: {e}", file=sys.stderr)
         return 2
     left_out = said.get("line", "")
+    flags = _detector_notes(app, order)
     if not rows:
-        print(f"order sheet: order {order.id} has no row {'left: ' + left_out if left_out else 'yet'}", file=sys.stderr)
+        print(f"order sheet: order {order.id} has no row {'left: ' + left_out if left_out else 'yet'}", *flags, sep="\n", file=sys.stderr)
         return 1
     out = Path(args.out) if args.out else app.home / "feeds" / f"order-sheet-{order.id}-seed{args.seed}.csv"   # `forget` lists the files under feeds/
     if out.exists():
@@ -333,7 +351,7 @@ def cmd_sheet(args, app) -> int:
         print(f"order sheet: cannot write {out}: {e.strerror or e}", file=sys.stderr)
         return 2
     print("\n".join([f"{out}: {len(picked)} of {len(rows)} rows of order {order.id}, drawn by seed {args.seed}",
-                     *([f"{left_out}; `ninshubur order results {order.id} --left-out` lists them"] if left_out else []),
+                     *([f"{left_out}; `ninshubur order results {order.id} --left-out` lists them"] if left_out else []), *flags,
                      "", "A note to send with it:",
                      f"  You asked: {order.question}",
                      "  Each row was read on the page under “look here”. Open it and compare.",

@@ -153,8 +153,9 @@ def test_the_table_leaves_the_rows_out_says_by_which_word_and_keeps_them_to_look
 
 def test_an_order_without_words_has_the_table_it_had(lot):
     t = results.order_table(lot, van(), NOW)
-    assert len(t["rows"]) == 7 and set(t) == {"order", "columns", "money", "rows", "left_out"}
-    assert results.order_lines(t)[-1] == "7 records of order used-vans; 1 left out because a detector flagged them"
+    assert len(t["rows"]) == 7 and set(t) == {"order", "columns", "money", "rows", "left_out", "left_out_sites"}
+    assert results.order_lines(t)[-1] == ("7 records of order used-vans; 1 left out because a detector flagged them or the page they were read on "
+                                             "(shelf.example: 1)")
 
 
 def test_changing_the_words_brings_the_rows_back_and_the_records_stay(lot, home, capsys):
