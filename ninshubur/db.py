@@ -242,7 +242,8 @@ def _note_id(conn: sqlite3.Connection, beside: Path) -> None:
         part = beside.with_name(f"{beside.name}.{os.getpid()}.part")
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="ascii") as fh:
-            fh.write(conn.execute("SELECT value FROM meta WHERE key='database_id'").fetchone()[0] + "\n")
+            row = conn.execute("SELECT value FROM meta WHERE key='database_id'").fetchone()
+            fh.write(f"{row[0]}\n")
         os.replace(part, beside)  # whole or not at all
     except OSError:
         pass  # a full or read-only folder has its own health line; the database still opens

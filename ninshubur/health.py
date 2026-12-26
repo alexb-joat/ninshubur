@@ -64,7 +64,7 @@ from pathlib import Path
 
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
-from .db import ID_NAME, UNREADABLE_SOURCES, connect_readonly,db_path, unreadable_sources, unreadable_text
+from .db import ID_NAME, UNREADABLE_SOURCES, connect_readonly, db_path, unreadable_sources, unreadable_text
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
