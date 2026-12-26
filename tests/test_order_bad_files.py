@@ -101,3 +101,47 @@ def test_no_small_change_to_a_file_gets_past_the_refusal():
             refused += 1
             str(e).encode()
     assert refused > 1000
+
+# --- the folder itself ---------------------------------------------------------------------------------------------------------------
+def linked(home, tmp_path):
+    real = tmp_path / "synced"
+    real.mkdir()
+    (real / "courses-ml.yaml").write_text(GOOD)
+    home.mkdir(exist_ok=True)
+    try:
+        (home / "orders").symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system makes no links")
+    return real
+
+
+def test_a_linked_orders_folder_is_refused_by_every_command_and_not_called_empty(home, tmp_path, page, capsys):  # noqa: F811
+    real = linked(home, tmp_path)
+    good, bad = orders.load_all(home)
+    assert good == [] and list(bad) == ["orders"] and "is a link" in bad["orders"]
+    assert main(["order", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "no orders yet" not in out and "refused   orders: " in out and "is a link" in out
+    for argv in (["preview", "courses-ml"], ["edit", "courses-ml", "title=x", "--yes"], ["apply", "courses-ml", "--yes"], ["pause", "courses-ml"],
+                 ["new", "other-one"]):
+        assert main(["order", *argv]) == 2, argv
+        cap = capsys.readouterr()
+        assert "is a link" in cap.err and cap.out == "", argv
+    assert [p.name for p in real.iterdir()] == ["courses-ml.yaml"] and (real / "courses-ml.yaml").read_text() == GOOD
+    s, got = get(page, "/api/orders")
+    assert s == 200 and got["orders"] == [] and "is a link" in got["refused"]["orders"]
+    s, got = get(page, "/api/order?id=courses-ml")
+    assert s in (404, 422) and "is a link" in got["error"]
+
+
+def test_a_file_in_place_of_the_orders_folder_is_named(home, capsys):
+    home.mkdir(exist_ok=True)
+    (home / "orders").write_text("not a folder")
+    assert main(["order", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "no orders yet" not in out and "refused   orders: " in out and "is not a folder" in out
+
+
+def test_no_orders_folder_is_still_no_orders_yet(home, capsys):
+    assert main(["order", "list"]) == 0
+    assert "no orders yet" in capsys.readouterr().out and orders.load_all(home) == ([], {})

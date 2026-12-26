@@ -1351,6 +1351,17 @@ stay together from the page to the file:
 To change a field of an order you have: `ninshubur order edit ID fields.price.type=money` (add `--yes` when the order runs). The numbers stored before
 the change stay in the table, with an empty currency.
 
+`ninshubur order edit` keeps a title and a question as you type them (`"title=Flats #2: list"`), and each search term too: `"where.search=c #, py"` is
+the two terms `c #` and `py`. A term with a comma in it goes in brackets and quotes: `'where.search=["looms, used", wool]'`. In any other value a `#`
+that is not in quotes is refused, because the text after it would be dropped as a comment.
+
+A site you add to an order that runs already is queued when you press *Apply again…* on the order's page, or run `ninshubur order apply ID --yes`.
+The new site starts on trial like any other, and a site the explorer stopped stays stopped. A file you wrote or changed by hand is laid out anew:
+its comments go, and a backup of the old file is kept.
+
+`ninshubur order list` and the Orders page name each file they refuse and what is wrong in it, with the line when the YAML itself can't be read.
+Every other order goes on. The `orders` folder must be a real folder: a link in its place is refused, and no order in it is read.
+
 **When an order stops.** *Stop at records* counts different records: a record on two pages of a site,
 or read again, counts once. The Orders list counts the same way. Rows that the order's own words (6l) or conditions (6m) leave out of the table are
 counted too, because their records are stored. Two records are the same when their site and the values of their

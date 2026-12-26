@@ -858,3 +858,43 @@ def test_the_stretches_an_order_ran_come_from_the_audit_log(home):
 
 def test_with_no_audit_log_no_order_has_a_stretch(home):
     assert orders.ran_stretches(home) == {}
+
+
+def test_a_pause_that_failed_does_not_start_the_stop_rule_clock_again_at_the_next_edit(tmp_path, monkeypatch):
+    run = orders.with_state(parse(COURSES), "running")                    # stop: {records: 200, days: 30}
+    assert orders.apply(run, home=tmp_path, expect="", now=NOW).code == 0
+    with monkeypatch.context() as m:
+        m.setattr(orders.os, "replace", lambda *a: (_ for _ in ()).throw(PermissionError(13, "file in use")))
+        out = orders.apply(orders.with_state(run, "paused"), home=tmp_path, now=NOW + 5 * 86400)
+    assert out.code == 1 and "nothing was changed" in out.error and orders.load(tmp_path, "courses-ml").state == "running"
+    assert orders.running_since(tmp_path, run) == NOW
+    renamed = orders.edited(run, ["title=Another title"])
+    assert orders.apply(renamed, home=tmp_path, now=NOW + 6 * 86400).code == 0
+    assert orders.running_since(tmp_path, renamed) == NOW
+    assert orders.stop_met(renamed, tmp_path, NOW + 30 * 86400 - 1) is None and "days" in orders.stop_met(renamed, tmp_path, NOW + 30 * 86400)
+
+
+def test_a_resume_that_failed_does_not_count_as_the_start_of_the_stretch(tmp_path, monkeypatch):
+    run = orders.with_state(parse(COURSES), "running")
+    paused = orders.with_state(run, "paused")
+    assert orders.apply(run, home=tmp_path, expect="", now=NOW).code == 0
+    assert orders.apply(paused, home=tmp_path, now=NOW + 100).code == 0
+    with monkeypatch.context() as m:
+        m.setattr(orders.os, "replace", lambda *a: (_ for _ in ()).throw(PermissionError(13, "file in use")))
+        assert orders.apply(run, home=tmp_path, now=NOW + 200).code == 1
+    assert orders.apply(run, home=tmp_path, now=NOW + 300).code == 0
+    assert orders.running_since(tmp_path, run) == NOW + 300
+
+
+def test_a_done_that_could_not_be_written_leaves_the_clock_and_the_rule_as_they_were(tmp_path, monkeypatch):
+    """The explorer's service may not be able to write the orders folder: it tries at each run, and none of these tries starts the count again."""
+    run = orders.with_state(parse(COURSES), "running")
+    assert orders.apply(run, home=tmp_path, expect="", now=NOW).code == 0
+    with monkeypatch.context() as m:
+        m.setattr(orders.os, "replace", lambda *a: (_ for _ in ()).throw(PermissionError(13, "read-only")))
+        for hour in range(3):
+            ((_, why, out),) = orders.finish_met(tmp_path, NOW + 30 * 86400 + hour * 3600)
+            assert out.code == 1 and "days" in why
+    assert orders.running_since(tmp_path, run) == NOW and orders.running_unmet(tmp_path, NOW + 31 * 86400) == []
+    ((_, _, out),) = orders.finish_met(tmp_path, NOW + 31 * 86400)
+    assert out.code == 0 and orders.load(tmp_path, "courses-ml").state == "done"

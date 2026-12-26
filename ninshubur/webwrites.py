@@ -438,9 +438,24 @@ def _site_lines(facts: dict, rungs: dict[str, str]) -> str:
     return ", ".join(parts)
 
 
+def _queues_nothing(facts: dict) -> str:
+    """Why an apply would queue no URL: the order names no site, or each one it names is known already or refused."""
+    if not facts["urls"]:
+        return ("queues no URL (the order names no site; its search terms are asked by the explorer's reach step)" if facts["search"]
+                else "queues no URL (the order names no site and no search term)")
+    codes = [u["code"] or "?" for u in facts["urls"]]
+    known, others = codes.count("already_known"), sorted({c for c in codes if c != "already_known"})
+    parts = [f"{known} {'is' if known == 1 else 'are'} already known"] if known else []
+    if others:
+        n = len(codes) - known
+        parts.append(f"{n} {'is' if n == 1 else 'are'} refused ({', '.join(others)})")
+    return "queues no new URL: " + ", ".join(parts)
+
+
 def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     """Start the order: write its file as running, check its schema, queue its sites through the frontier's own door (the gate and the
-    ladder decide, as for any URL). The same steps as ``ninshubur order apply --yes``."""
+    ladder decide, as for any URL). The same steps as ``ninshubur order apply --yes``. On an order that runs already the file stays as it
+    is and its sites are offered again, so one added since is queued."""
     now = site.now()
     order, cur, _digest, bad = _order_target(site, body)
     if bad:
@@ -469,11 +484,13 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
             conn.close()
     c = facts["counts"]
     first = _first_run(site)
-    lines = [f"writes {orders.ORDERS_DIR}/{shown.path.name}" + (" (backup kept)" if cur else " (a new file)") + ", state running",
+    lines = [(f"changes no file: {orders.ORDERS_DIR}/{shown.path.name} already holds this, state running" if shown.nothing else
+              f"writes {orders.ORDERS_DIR}/{shown.path.name}" + (" (backup kept)" if cur else " (a new file)") + ", state running"),
              f"registers schema {schema['id']}, {len(schema['fields'])} fields",
              (f"queues {c['urls']} URLs on {c['sites']} sites: {_site_lines(facts, rungs)}" if c["urls"]
-              else "queues no URL (the order names no site; its search terms are asked by the explorer's reach step)"),
-             f"adds one audit line: this page, the time and the note ({note})"]
+              else _queues_nothing(facts)),
+             "adds no audit line, and keeps no note: the file does not change" if shown.nothing
+             else f"adds one audit line: this page, the time and the note ({note})"]
     extra = {"before": shown.before, "writes": lines, "forecast_lines": facts["forecast_lines"], "first_run": first, "cannot": facts["cannot"],
              "counts": c, "diff": shown.diff}
     if not _confirmed(body):
@@ -484,7 +501,8 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     out = orders.apply(running, home=site.home, expect=expect, now=now, note=note)
     if out.refusals or out.error:
         return _order_failed(out)
-    result: dict[str, Any] = {"change": out.record["id"], "id": order.id, "state": "running", "first_run": first, "hash": out.after}
+    change = out.record["id"] if out.record else None    # None: the order runs already and its file holds this; its sites are offered again
+    result: dict[str, Any] = {"change": change, "id": order.id, "state": "running", "first_run": first, "hash": out.after}
     try:
         q = ordercli._queue(running, site.home, now)
     except (PolicyError, OSError, sqlite3.Error) as e:
@@ -495,7 +513,7 @@ def order_apply_route(site: Site, body: dict) -> tuple[int, dict]:
     for o in q.not_queued:
         tally[o.code or "?"] = tally.get(o.code or "?", 0) + 1
     left = ", ".join(f"{k} {v}" for k, v in sorted(tally.items()))
-    done = [f"{order.id} is running (change #{out.record['id']}).",
+    done = [f"{order.id} is running (change #{change})." if change is not None else f"{order.id} was running already; its file did not change.",
             f"Queued {len(q.queued)} URLs on {len(q.sites)} sites" + (f"; not queued: {left}" if tally else "") + ".",
             f"The first run is the explorer's next timer run{f', due about {first}' if first else ''}."]
     return _ok(f"Applied “{clean(order.title, 80)}”", done, written=True, queued={"urls": len(q.queued), "sites": len(q.sites), "not_queued": tally}, **result)
