@@ -1416,6 +1416,11 @@ keep:
 | `int`, `float` | `at_least`, `at_most`: a number |
 | `str`, `list_str`, `enum` | `any_of`: words found the way `leave_out` finds them (6l); for an `enum`, some of its `values` |
 
+`any_of` drops a row whose text has none of the words, spelt as you wrote them: a plural, a case ending, another alphabet or a wider word
+such as "Worldwide" is a "no". List each form, and read `--left-out` once.
+
+Write amounts and numbers without a thousands comma: `5000`, not `5,000`.
+
 From the command line:
 
 ```
@@ -1424,6 +1429,8 @@ ninshubur order results small-grants                         # the table, and ho
 ninshubur order results small-grants --left-out              # the rows that were left out, each with its condition
 ```
 
+A list of amounts on the command line needs brackets and quotes: `'keep.fee.at_most=[5000 EUR, 4300 GBP]'`.
+
 The page shows an order's conditions in What and can remove one. To write or change one, use the file or the command.
 
 **Yes, no or unclear.** Each condition gives a row one of these answers. One "no" leaves the row out. A row that can't be judged stays,
@@ -1431,7 +1438,8 @@ and the `unclear` column of the table, the CSV and the sheet says why:
 
 - **An empty cell.** Also what a page's "from €20", "€20–€30" or "5–9 March" gives, because those are not read as one value (6k).
 - **Another currency.** Nothing is converted, so with a limit in EUR a price in CHF is unclear ("in CHF"). `$` is not taken for USD, because
-  several countries write it: add a limit in `$` when your pages do.
+  several countries write it: add a limit in `$` when your pages do. `£` and `GBP` are two currencies here, as `$` and `USD` are: give
+  both, `at_most: [4300 GBP, 4300 £]`.
 - **`today`, when the page gives no time zone.** `today` is worked out each time the table is made. A deadline from yesterday is unclear while
   it is still yesterday somewhere on Earth, and leaves the table after that. When the cell has a zone, the clock of that zone decides.
 - **A word with "not" straight beside it**, or a text cut at its `max` before the word was found.
