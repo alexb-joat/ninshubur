@@ -416,7 +416,8 @@ def test_second_reads_with_nothing_new_do_not_stop_the_site(shop):
 
 
 # -- from before the upgrade -----------------------------------------------------------------------------------------
-def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop):
+def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop, monkeypatch):
+    monkeypatch.setattr("time.time", lambda: NOW)
     conn = store.connect(home)
     conn.execute("""CREATE TABLE explorer_frontier (url TEXT PRIMARY KEY, site TEXT NOT NULL, host TEXT NOT NULL, shape TEXT NOT NULL,
         depth INTEGER NOT NULL, found_from TEXT, candidate_id INTEGER, added_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
@@ -430,7 +431,43 @@ def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop):
     after = s.e.fr.conn.execute("SELECT * FROM explorer_frontier ORDER BY url").fetchall()
     assert [tuple(r)[:12] for r in after] == before
     s.e.fr.conn.execute("INSERT INTO explorer_sites(site, first_seen, stage, soft404) VALUES ('shelf.example', ?, 'admitted', 0)", (NOW,))
-    assert s.run() == ["/list"] and s.asked == [("/list", False)] and s.run() == []
+    assert s.run(0) == []                                     # not all at once: each within a week of the upgrade
+    assert s.run(7 * DAY) == ["/list"] and s.asked == [("/list", False)] and s.run() == []
+
+
+def test_new_pages_do_not_starve_the_pages_long_unread(shop):
+    old = [f"/old-{c}" for c in "abcde"]
+    new = [f"/new-{c}" for c in "abcdefghijkl"]
+    s = shop({p: shelf_page({p[1:]: "A"}) for p in old + new}, pages_per_shape=100)
+    s.offer(*old)
+    s.e.fr.conn.execute("UPDATE explorer_sites SET stage='admitted', soft404=0")
+    for _ in old:
+        s.run(60)
+    s.e.clock.t += 15 * DAY                                   # the old pages are now unread for twice their 7 days
+    s.offer(*new)
+    asked = [p[1:4] for _ in range(12) for p in s.run(60)]
+    assert asked == ["old", "new", "new", "new"] * 3          # a quarter of the order's pages, and no more
+
+
+def test_an_upgrade_spreads_the_old_pages_over_a_week(home, shop, monkeypatch):
+    conn = store.connect(home)
+    conn.execute("""CREATE TABLE explorer_frontier (url TEXT PRIMARY KEY, site TEXT NOT NULL, host TEXT NOT NULL, shape TEXT NOT NULL,
+        depth INTEGER NOT NULL, found_from TEXT, candidate_id INTEGER, added_at REAL NOT NULL, status TEXT NOT NULL DEFAULT 'queued',
+        fetched_at REAL, outcome TEXT, order_id TEXT)""")
+    for i in range(200):
+        conn.execute("INSERT INTO explorer_frontier VALUES (?,?,?,?,0,NULL,NULL,?,'fetched',?,'ok','tides')",
+                     (f"https://s{i}.example/list", f"s{i}.example", f"s{i}.example", "/list", NOW - 30 * DAY, NOW - 30 * DAY))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr("time.time", lambda: NOW)
+    s = shop({})
+    at = [r[0] for r in s.e.fr.conn.execute("SELECT gave_at FROM explorer_frontier")]
+    assert NOW - 7 * DAY < min(at) < NOW - 6 * DAY and NOW - DAY < max(at) <= NOW
+    s.e.fr.conn.executemany("INSERT INTO explorer_sites(site, first_seen, stage, soft404) VALUES (?, ?, 'admitted', 0)",
+                            [(f"s{i}.example", NOW) for i in range(200)])
+    assert s.e.fr.due_again({"tides": 7 * DAY}, 200) == []
+    s.e.clock.t = NOW + 3.5 * DAY
+    assert 60 < len(s.e.fr.due_again({"tides": 7 * DAY}, 200)) < 140
 
 
 # -- sent to another page ---------------------------------------------------------------------------------------------

@@ -1357,7 +1357,9 @@ slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the 
 hold whatever the count says.
 
 **Look again.** `much.look_again` (`12h`, `7d`; `7d` when the order says nothing) is how long after a read a page that gave the
-order records is read again. It takes the room new pages leave in a run, as a page of the order's pages a day and of the site's,
+order records is read again. It takes the room new pages leave in a run (a quarter of the order's pages a day go first to pages unread for twice
+that time, so new pages cannot crowd them out; after an upgrade the old pages fall due at random over a week; pages read again
+earlier in a day count, so a page found later can wait until tomorrow), as a page of the order's pages a day and of the site's,
 with robots.txt asked and every other limit as for any page. When the site says the page is unchanged (304), only the date of
 the read moves. A record that reads differently is changed in its row, with the change on record. A record the page no longer
 shows stays in the table, and a read that fails or gives no record changes nothing. A read that gives no record, or is sent

@@ -141,7 +141,9 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
     add_columns(conn, "explorer_frontier", FRONTIER_COLUMNS)
     if "gave_at" not in had:  # an order's page read well before the column existed is taken to have given records
         with conn:
-            conn.execute("UPDATE explorer_frontier SET gave_at=fetched_at WHERE order_id IS NOT NULL AND status='fetched' AND outcome='ok'")
+            # at random over the past week, and due_again waits for gave_at too: thousands of old pages are not all due at once
+            conn.execute("""UPDATE explorer_frontier SET gave_at=? - abs(random() % 604800)
+                            WHERE order_id IS NOT NULL AND status='fetched' AND outcome='ok'""", (time.time(),))
 
 
 def to_https(url: str) -> str:
@@ -315,10 +317,10 @@ class Frontier:
         for oid, wait in waits.items():
             found += rows(self.conn, f"""
                 SELECT f.*, s.stage, 1 AS again FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
-                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.misses<? AND f.fetched_at<=?
+                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
                   AND s.status='open' AND {NOT_WAITING}
                   AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END)""",  # noqa: S608 — a constant fragment
-                          (oid, MAX_MISSES, now - wait, now, today, lim.pages_per_site_day, lim.trial_pages_per_day))
+                          (oid, MAX_MISSES, now - wait, now - wait, now, today, lim.pages_per_site_day, lim.trial_pages_per_day))
         taken, out = set(skip_sites), []
         for row in sorted(found, key=lambda r: (r["fetched_at"], r["url"])):
             if len(out) < n and row["site"] not in taken:

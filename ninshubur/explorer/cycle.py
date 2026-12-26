@@ -298,10 +298,25 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
     skip = {i for i, k in left.items() if k <= 0}
     if orders is not None:
         skip |= fr.queued_orders() - set(orders)
-    new = fr.next_batch(limit, skip_orders=skip)
+    waits = {i: o.again for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead) and o.again}
+    # A quarter of an order's pages a day go to pages unread for twice its time, so new pages cannot starve them: where the
+    # order's pages left are a multiple of four, such a page goes before the next new one. No clock and no state.
+    late = {oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
     sites: set[str] = set()
     room = limit
-    for row in new:
+    for row in fr.next_batch(limit, skip_orders=skip):
+        own = row.get("order_id")
+        while room > 0 and late.get(own) and left.get(own, 0) > 0 and left[own] % 4 == 0:
+            old = late[own].pop(0)
+            if old["site"] not in sites:
+                sites.add(old["site"])
+                room -= 1
+                left[own] -= 1
+                yield old
+        if room <= 0:
+            break
+        if row["site"] in sites:
+            continue
         oid = row.get("order_id")
         if oid in left:
             if left[oid] <= 0:  # its pages for today were used up by an earlier URL of this batch
@@ -310,7 +325,6 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
         sites.add(row["site"])
         room -= 1
         yield row
-    waits = {i: o.again for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead) and o.again}
     if not waits or room <= 0:  # also the forecast's planner, which knows new pages only
         return
     for row in fr.due_again(waits, room, skip_sites=sites):
