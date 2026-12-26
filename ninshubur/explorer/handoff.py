@@ -36,6 +36,7 @@ import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .. import detectors, money
@@ -47,7 +48,7 @@ from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
 from ..policy import Policy, check_url, host_of
-from ..schemas import ORDER_LIMITS, get_schema, parse_when, project, register_order, sanitize_str, written_day, written_zone
+from ..schemas import ORDER_LIMITS, _iso_or_mail, get_schema, parse_when, project, register_order, sanitize_str, written_zone
 from .caps import OPTIONAL_KEYS, RECORD_CAPS
 from .traps import canonical
 
@@ -93,15 +94,20 @@ def published_time(value, now: float) -> float | None:
     return at if at is not None and at <= now + SKEW else None
 
 
+_END_OF_DAY = re.compile(r"^(\d{4}-?(?:\d\d-?\d\d|W\d\d-?\d))[Tt ]24.*")
+
+
 def event_time(value: str) -> float | None:
-    """When an event starts or ends. Its day is the one the page wrote: 19:00-07:00 on 4 May is already 5 May in UTC, and
-    midnight +02:00 is still 3 May. A day alone is stored as before (midnight UTC). A day with a time that is not that moment
-    is stored as noon UTC of the written day, which is that day in every zone from UTC-12 to UTC+11."""
-    at, day = parse_when(value), written_day(value)
-    if at is None or day is None:
+    """The day an event starts or ends, as the page wrote it: midnight UTC of that day, like a day without a time, which every
+    reader (``export.stored_day``) shows as that day in every zone. 24:00 ends the day in front of it, so it stays that day.
+    None for a year before 2000 the page did not write in full: the mail date form reads "99" as 1999, which is a guess."""
+    at = parse_when(value)
+    d = _iso_or_mail(_END_OF_DAY.sub(r"\1", value.strip())) if at is not None else None
+    if d is None:
         return at
-    midnight = parse_when(day)
-    return at if at == midnight else midnight + 43200
+    if d.year < 2000 and str(d.year) not in value:
+        return None
+    return datetime(d.year, d.month, d.day, tzinfo=UTC).timestamp()
 
 
 def record_id(r: dict) -> str:
@@ -347,6 +353,9 @@ def check_line(raw: bytes, orders=None, ran=None) -> tuple[dict | None, str]:
     return r, ""
 
 
+_CLOCKED = re.compile(r"\d:\d|\d[Tt]\d")
+
+
 def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     name = sanitize_str(r["name"], CAPS["name"]) or ""
     when = event_time if r["type"] == "event" else parse_when  # a job's posted time is a moment, an event's is a day
@@ -357,10 +366,12 @@ def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     dates = []
     if at is not None:
         dates.append(DateRef("event_start" if r["type"] == "event" else "posted", at, end if r["type"] == "event" else None))
+    moment = parse_when(r["start"]) if r["type"] == "event" and _CLOCKED.search(r["start"]) else None  # tells showings apart
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
                 text="", published_at=published, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
-                       "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or ""},
+                       "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or "",
+                       **({"moment": moment} if moment is not None else {})},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
@@ -479,9 +490,11 @@ class Inbox:
             return False
         if one(self.conn, "SELECT 1 AS x FROM items WHERE uid=?", (item.uid,)) is not None:
             return False  # the same record read again: an update
-        return one(self.conn, """SELECT 1 AS x FROM items i JOIN item_dates d ON d.item_id=i.id AND d.kind='event_start' AND d.at=?
-                                 WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
-                   (at, SOURCE.name, item.url, item.title)) is not None
+        moment = item.attrs.get("moment")  # two showings on one day differ in it; a day alone fits either
+        same = self.conn.execute("""SELECT i.attrs FROM items i JOIN item_dates d ON d.item_id=i.id AND d.kind='event_start' AND d.at=?
+                                    WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
+                                 (at, SOURCE.name, item.url, item.title))
+        return any(moment is None or json.loads(x[0] or "{}").get("moment") in (None, moment) for x in same)
 
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
