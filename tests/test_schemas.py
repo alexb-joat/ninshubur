@@ -74,6 +74,18 @@ def test_parse_when_strict(raw, ok):
     assert (parse_when(raw) is not None) is ok
 
 
+@pytest.mark.parametrize("raw", ["Marvelous 3, 2026", "Junk 3, 2026", "Decor 12, 2026", "Market 12, 2026", "Novice 5, 2026",
+                                 "2026-W19", "2026W19"])
+def test_parse_when_names_no_day_the_text_does_not_name(raw):
+    """A word that only begins like a month is no month, and a week without a weekday is no day."""
+    assert parse_when(raw) is None
+
+
+@pytest.mark.parametrize("raw", ["Sept 4, 2026", "Sep. 4, 2026", "September 4, 2026", "2026-W36-5"])
+def test_parse_when_still_reads_month_words_and_a_weekday_of_a_week(raw):
+    assert parse_when(raw) == datetime(2026, 9, 4, tzinfo=UTC).timestamp()
+
+
 def test_dates_outside_plausibility_window_are_violations(now):
     data = [{"name": "Old", "url": "https://o.example", "startDate": "2015-01-01"},
             {"name": "Far", "url": "https://f.example", "startDate": "2035-01-01"}]
