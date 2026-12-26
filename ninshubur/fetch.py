@@ -38,6 +38,7 @@ from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
 from .pace import SharedPace, pace_path
+from .pageview import view_of
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
@@ -977,7 +978,7 @@ class Fetcher:
             break
 
         result.duration_ms = int((self.now() - t0) * 1000)
-        self._record(result, src, state, conditional, boosted)
+        self._record(result, src, spec.name, state, conditional, boosted)
         return result
 
     def _lookup(self, host: str) -> tuple[list[str], str | None]:
@@ -1212,7 +1213,7 @@ class Fetcher:
                                "reason": f"more than {ROBOTS_MAX_HOPS} redirects; read as unreachable"})
         return "", None
 
-    def _record(self, r: Fetched, src: SourceConfig, state, conditional: bool, boosted: bool) -> None:
+    def _record(self, r: Fetched, src: SourceConfig, adapter: str, state, conditional: bool, boosted: bool) -> None:
         plan = r.plan
         if self.look:  # one fetch-log line and nothing else: no fetch_state, no ledger, no fetches row
             self.fetch_log.write({"ts": now_iso(r.fetched_at), "source": src.name, "url": plan.log_url or plan.url,
@@ -1224,18 +1225,22 @@ class Fetcher:
             return
         changed = False
         if r.status == 200 and not r.findings and r.error is None:
-            digest = hashlib.sha256(r.body).hexdigest()
-            changed = not state or state["content_hash"] != digest
+            # For an HTML adapter, compare what its reader takes from the page (``pageview``), not the bytes. A row from
+            # before holds the hash of the bytes, so it is compared with those once: nothing is read again for the upgrade.
+            raw = hashlib.sha256(r.body).hexdigest()
+            view = view_of(adapter, r.body)
+            digest = raw if view is None else "view:" + hashlib.sha256(view).hexdigest()
+            changed = not state or state["content_hash"] not in (digest, raw)
             self.conn.execute(
                 """INSERT INTO fetch_state(key, url, etag, last_modified, content_hash, last_fetched_at, last_changed_at, size)
                    VALUES (?,?,?,?,?,?,?,?)
                    ON CONFLICT(key) DO UPDATE SET url=excluded.url, etag=excluded.etag, last_modified=excluded.last_modified,
                      content_hash=excluded.content_hash, last_fetched_at=excluded.last_fetched_at,
-                     read_by=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN NULL ELSE fetch_state.read_by END,
-                     last_changed_at=CASE WHEN excluded.content_hash IS NOT fetch_state.content_hash THEN excluded.last_changed_at
-                                          ELSE fetch_state.last_changed_at END, size=excluded.size""",
+                     read_by=CASE WHEN ? THEN NULL ELSE fetch_state.read_by END,
+                     last_changed_at=CASE WHEN ? THEN excluded.last_changed_at ELSE fetch_state.last_changed_at END,
+                     size=excluded.size""",
                 (plan.key, plan.log_url or plan.url, r.headers.get("etag"), r.headers.get("last-modified"), digest,
-                 r.fetched_at, r.fetched_at, len(r.body)))
+                 r.fetched_at, r.fetched_at, len(r.body), changed, changed))
         elif r.status == 304 and state:
             self.conn.execute("UPDATE fetch_state SET last_fetched_at=? WHERE key=?", (r.fetched_at, plan.key))
         r.changed = changed

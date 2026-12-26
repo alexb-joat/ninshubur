@@ -91,6 +91,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - An event that is already over when the explorer finds it is stored and handed on as before, but it is no new record: it doesn't move its site or that page's links up the reading order, gives no extra hop, and doesn't put off the `no_yield` stop. The first open after the upgrade sorts the records it already has by the dates in the main database.
 - A page at the 2-hop limit that brought a new record is followed one hop further, to links of its own site only (`explorer.yield_hops: 1` in the shipped policy). Set `yield_hops: 0` in your policy to keep 2 hops everywhere; a policy that already lowers `max_hops` gets no extra hop.
 - For contributors: the test suite runs in clearly less time with the same tests. A test page's server stops at once, one bench run serves the tests that read its result, and a text or a pause that repeats is not read or waited out again. The test that stops `ninshubur demo` with Ctrl+C no longer waits 30 s and fails when a shell script runs the tests with `&`.
+- Event pages and careers results count as changed only when what is read from them changes, not when a token or request id does. An unchanged event homepage still has its subpages checked, which is more requests than before. A quiet source is visited less often: a Google careers search as seldom as every 3 days, event sites as seldom as every 7.
 
 ### Fixed
 
