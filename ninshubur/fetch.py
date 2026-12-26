@@ -37,7 +37,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
-from .pace import SharedPace, pace_path
+from .pace import NoTurn, SharedPace, pace_path
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
@@ -339,9 +339,16 @@ class HostGate:
     async def slot(self, host: str, min_delay: float, crawl_delay: float | None) -> AsyncIterator[float]:
         """One request at a time per host, across every source sharing this fetcher: hold the host's lock, wait out
         its delays, and keep the lock until the request is done. Yields the delay waited. With ``addresses`` set, the same
-        holds for each address the host is at: a redirect to another name can lead where a request is already open."""
+        holds for each address the host is at: a redirect to another name can lead where a request is already open.
+        With a shared pace all of this holds across processes too (``SharedPace.turn``). Raises ``NoTurn``."""
         async with self.state(host).lock, self._at_address(host):
-            yield await self.wait(host, min_delay, crawl_delay)
+            if self.shared is None:
+                yield await self.wait(host, min_delay, crawl_delay)
+                return
+            # the name first, then its addresses in one order: nobody who holds an address waits for a name
+            addrs = sorted(self.addresses(host)) if self.addresses else []
+            async with self.shared.turn([f"host {host}", *(f"address {a}" for a in addrs)]):
+                yield await self.wait(host, min_delay, crawl_delay)
 
     def note_error(self, host: str) -> bool:
         st = self.state(host)
@@ -860,7 +867,10 @@ class Fetcher:
         crawl_delay: float | None = None
         honour_robots = bool(self.policy.get("fetch", "robots", "honour", default=True))
         if honour_robots:
-            refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src, followed=bool(plan.derived_from))
+            try:
+                refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src, followed=bool(plan.derived_from))
+            except NoTurn as e:  # robots.txt was not asked, and nothing is remembered about it
+                return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
             if refusal:
                 return self.refuse(plan, src.name, refusal)
 
@@ -896,6 +906,11 @@ class Fetcher:
                         t_sent = self.now()
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected, into=result)
+            except NoTurn as e:
+                if not hops:
+                    return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
+                result.error, result.error_detail = "refused:no_turn", str(e)  # a redirect target; the first request went
+                break
             # network/TLS errors; InvalidURL is no HTTPError: httpx raises it for a Location it can parse but not
             # build a request from (mailto:, an app link), and a header must never end the caller's run
             except (httpx.HTTPError, httpx.InvalidURL, OSError) as e:
@@ -953,8 +968,12 @@ class Fetcher:
                         break
                     host = twin
                 if honour_robots:  # every target is asked, not only the first URL: a redirect can't lead past a Disallow
-                    rr, crawl_delay = await self._robots_refusal(host, target, spec, src,  # a twin's own robots.txt governs it
-                                                                 followed=bool(plan.derived_from))
+                    try:
+                        rr, crawl_delay = await self._robots_refusal(host, target, spec, src,  # a twin's own robots.txt governs it
+                                                                     followed=bool(plan.derived_from))
+                    except NoTurn as e:
+                        result.error, result.error_detail = "refused:no_turn", str(e)
+                        break
                     if rr:
                         self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target,
                                                "code": rr.code, "reason": rr.reason, **({"look": True} if self.look else {})})

@@ -183,6 +183,8 @@ class ExplorerGate:
             if f.error in ("Stopped", "stopped") or self.stopped:
                 out.code = "stopped"
                 return out  # left queued: nothing was asked, the next run picks it up
+            if out.code == "no_turn":
+                return out  # as for stopped: another run has the site, or the shared files can't be used
         elif f.findings:
             out.code = ",".join(x.code for x in f.findings)
             if any(x.code == "off_host_redirect" for x in f.findings) and f.headers.get("location"):

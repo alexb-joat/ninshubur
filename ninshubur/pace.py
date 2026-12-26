@@ -19,21 +19,34 @@ the clock now was made before the clock went back, and is ignored; how far ahead
 queue of bookings for a long gap (a Crawl-delay of ten minutes, several processes waiting) is kept whole. A file from
 before ``made_at`` existed gets the column on first use; its old rows are judged by their start, as they were.
 
-What is shared is the start of each request. Retry-After answers and the error breaker stay with the process that saw them.
-When the file can't be used (a read-only folder, or a lock held past the timeout), the process keeps its own pace, as
-before, and reports the error once."""
+A booking spaces the starts only; an answer slower than the gap would still be open when the next process sends. So each
+process also holds the host's *turn* from before its booking until its request is done (``turn``): an exclusive SQLite lock
+on a small file per name (and per address, for the explorer) in ``explorer/turns/``. The operating system drops that lock
+when a process ends, however it ends, so a killed run leaves nothing behind, and no clock is read to decide who holds it.
+
+Retry-After answers and the error breaker stay with the process that saw them. When a file can't be used (a read-only
+folder, a lock held past its timeout), nothing is sent (``NoTurn``), and the error is reported once."""
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
 import os
 import sqlite3
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from pathlib import Path
 
 FILE = "pace.db"
 BUSY_S = 2.0            # a booking holds the write lock for well under a millisecond; this long means something is wrong
 FORGET_S = 86400.0      # a host not asked for a day needs no booking: its row goes
 FUTURE_MAX_S = 3600.0   # a booking made further ahead of the clock than this was made before it went back: it is ignored
+TURN_WAIT_S = 120.0     # another process's turn is waited for this long, then nothing is sent
+TURN_POLL_S = 0.05
+
+
+class NoTurn(Exception):
+    """The request must not be sent: another process has the site, or the shared files can't be used. Not an httpx error,
+    so no handler for a site that failed takes it for one."""
 
 
 def pace_path(data_home: Path) -> Path:
@@ -69,6 +82,50 @@ class SharedPace:
             self._upgraded = True
         return conn
 
+    def _turn_file(self, key: str) -> sqlite3.Connection:
+        folder = self.path.parent / "turns"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = folder / hashlib.sha256(key.encode()).hexdigest()[:32]
+        with contextlib.suppress(FileExistsError):
+            os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        return sqlite3.connect(path, timeout=0, isolation_level=None)
+
+    @contextlib.asynccontextmanager
+    async def turn(self, keys: Iterable[str]) -> AsyncIterator[None]:
+        """Hold every key's lock, taken in the order given, against every other holder in any process. Raises ``NoTurn``.
+        The wait is counted in polls, so a clock that jumps changes nothing."""
+        held: list[sqlite3.Connection] = []
+        polls = int(TURN_WAIT_S / TURN_POLL_S)
+        try:
+            for key in keys:
+                try:
+                    conn = self._turn_file(key)
+                    held.append(conn)
+                    while True:
+                        try:
+                            conn.execute("BEGIN EXCLUSIVE")
+                            break
+                        except sqlite3.OperationalError as e:
+                            if "locked" not in str(e):
+                                raise
+                            if polls <= 0:
+                                raise NoTurn(f"another run has been asking {key} for {int(TURN_WAIT_S)} s") from None
+                            polls -= 1
+                            await asyncio.sleep(TURN_POLL_S)
+                except (sqlite3.Error, OSError) as e:
+                    self._failed(e)
+                    raise NoTurn(f"the shared pace files can't be used: {self.error}") from None
+            try:  # a request that can't be booked for the other runs is not sent: a real write, so a read-only folder shows
+                with contextlib.closing(self._connect()) as pace:
+                    pace.execute("PRAGMA user_version = 1")
+            except (sqlite3.Error, OSError) as e:
+                self._failed(e)
+                raise NoTurn(f"the shared pace file can't be written: {self.error}") from None
+            yield
+        finally:
+            for conn in reversed(held):
+                conn.close()  # closing ends the transaction, and with it the lock
+
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
         """Book the first start for ``host`` that is no sooner than ``not_before`` and at least ``gap`` seconds after the
         last start any process booked. Returns that start (epoch seconds)."""
@@ -101,5 +158,6 @@ class SharedPace:
         first = self.error is None
         self.error = f"{type(e).__name__}: {e}"[:200]
         if first and self.on_error:
-            self.on_error(self.error)
+            with contextlib.suppress(OSError):  # the log may sit in the folder that can't be written
+                self.on_error(self.error)
         return None

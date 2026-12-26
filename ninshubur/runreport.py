@@ -46,7 +46,7 @@ REFUSAL_CODES = frozenset({
     "url_userinfo", "url_wildcard",
     "body_on_get", "byte_budget", "circuit_open", "credential_header", "derived_fragment", "derived_links_not_allowed",
     "derived_off_host", "derived_path_term", "derived_query_too_long", "derived_too_many", "host_denied", "host_not_in_spec",
-    "method_not_allowed", "person_data_remote_llm", "private_address", "review_overdue", "robots_crawl_delay",
+    "method_not_allowed", "no_turn", "person_data_remote_llm", "private_address", "review_overdue", "robots_crawl_delay",
     "robots_disallow", "robots_unreachable", "source_health",
 })
 SOURCE_HEALTH = ("ok", "suspect", "broken", "quarantined", "disabled")
