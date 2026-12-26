@@ -50,13 +50,14 @@ try a page for an order, or install its hourly timer. It runs on Linux only. Whe
   visited.
 
 From Mastodon it reads a post's number, date and linked address, never its text or its author. From GitHub it
-reads a repository's name, home page, star count and whether it is a fork or archived.
+reads a repository's full name (owner/name, where the owner is often a person), which the explorer keeps, its home
+page, star count and whether it is a fork or archived.
 
 ### Models
 
 The model server you set in `llm.local` runs on this computer. `ninshubur embed` and the daemon (with
 `relevance.embeddings` on) give it posting and comment titles and texts; `qualify` and the Prompts tab's try-out
-give it questions about companies. `embed` also gives it the words of your profiles. Nothing else leaves the computer for a model unless you turn on the `router`
+give it questions about companies. `embed` and the daemon also give it the words of your profiles. Nothing else leaves the computer for a model unless you turn on the `router`
 or `cloud` slot and run `qualify --slot` (see Qualifying).
 
 **One trap:** Ollama serves its cloud models from the same local address. A `llm.local.model` whose name ends
@@ -69,11 +70,12 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
 
 - **Person records** hold B2B professional fields only: `name, handle, title, company, company_domain,
   office_city, country, tz, seniority, department`. Other fields are dropped at the storage gate
-  (`policy.allow_store`). One source makes such records today: the public speaker and sponsor pages of
+  (`policy.allow_store`). Each record also has its role at the event, its source, its legal basis and its dates.
+  One source makes such records today: the public speaker and sponsor pages of
   event websites (below). City level only: no street, postcode or coordinates.
 - **Text is kept as it was written, and it can hold anything.** The field list above does not filter the text
-  of a posting or a comment. **Every Hacker News comment in the threads it reads is stored whole, with its
-  author's username**, also a comment from a person looking for work. If that person wrote an e-mail address,
+  of a posting or a comment. **Every Hacker News comment in the threads it reads is stored, up to its first
+  4,000 characters, with its author's username**, also a comment from a person looking for work. If that person wrote an e-mail address,
   a phone number, a home address or a date of birth, it is stored too. A job posting can name a recruiter.
   These texts have no 12-month limit, and `forget person` counts the texts that name the person but does not
   edit or delete them.
@@ -109,10 +111,12 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
   **Which names count as the same person:** capitals and punctuation don't matter, and neither does a title or
-  form of address before a name of two or more words ("Dr. Max Weber", "Herr Max Weber" and "Max Weber" are
-  one). A name that is only close (an initial, a middle name, a missing accent, another word order, a surname
-  alone) is listed and **not deleted**, because it may be someone else: forget it by the name shown. The list
-  does not catch nicknames or the same name in another alphabet.
+  form of address (the usual ones) before a name of two or more words ("Dr. Max Weber", "Herr Max Weber" and "Max
+  Weber" are one), nor a bracket of pronouns. A title written as two or three capitals may be initials, so it is not
+  taken off ("MS Subba Rao" is not "Subba Rao"). A name that is only close (an initial, a middle name, a missing accent, a hyphen,
+  another word order, a surname alone, a job written beside it) is listed and **not deleted**, because it may be
+  someone else: forget it by the name shown. The list does not catch nicknames, another Latin spelling of the same
+  name (Sergey, Sergei) or the same name in another alphabet, and the command shows at most 20 of its names.
   **Limits:** your own files (exported digests, CSVs, label sheets,
   config and profiles) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited; people who name a forgotten company as their
@@ -164,6 +168,7 @@ All of it is in your data folder (`~/.ninshubur` unless you set another).
 | `ninshubur.db`, snapshots | earlier copies of what a source listed | 30 days; the newest of each source stays |
 | `ninshubur.db`, suggestions, feedback, qualify answers | your notes and Ninshubur's texts; a suggestion can give a Hacker News username | no limit (the name of a swept or forgotten person record is replaced) |
 | `ninshubur.db`, other tables | link addresses, `robots.txt` texts, the hashed forgotten list | no age limit |
+| `backups/` | older versions of your profiles, orders and recipes | until you delete them |
 | `explorer/` | its database, records waiting for the crawler, logs | the last 14 daily record files; the rest no limit |
 | `logs/` | addresses fetched (with search words in them), policy and model-call records without prompt text | **no limit**; delete them yourself |
 | `feeds/` | digests, exports, label sheets you made | until you delete them |
@@ -175,7 +180,7 @@ To remove everything, stop Ninshubur and delete the data folder.
 ## Event websites (speakers, sponsors, exhibitors)
 
 - **What:** the public speaker and sponsor listings that event organisers publish on their own sites,
-  for events in an admitted curated dataset. Per person: name, title, company, talk, role and the
+  for events in an admitted curated dataset. Per person: name, title, company, role and the
   public LinkedIn profile URL the organiser printed next to the name (stored as text; LinkedIn is a
   denied host and is never visited). Per organisation: name, domain, role.
 - **Not:** bios, photos, emails, phone numbers, addresses, anything behind a login, attendee lists
@@ -206,9 +211,10 @@ To remove everything, stop Ninshubur and delete the data folder.
 | Event websites | Each organiser's own terms; robots.txt honoured; same-host public listings only; see above. |
 
 The other adapters (Workday, Eightfold, Phenom, Google and Atlassian careers, openFDA, provider documents,
-feeds) have no terms note here yet; read the source's terms before you admit it. No adapter exists for arXiv,
-Stack Exchange, Nominatim, Google News or a licensed contact provider. Mastodon has no crawler adapter either,
-but the explorer searches it (above).
+feeds, and the arXiv, TED, Ashby and Greenhouse page sources) have no terms note here yet; read the source's terms
+before you admit it. The page sources are asked only by `ninshubur gold build`, and once for the page you name when
+you add or test one. No adapter exists for Stack Exchange, Nominatim, Google News or a licensed contact provider.
+Mastodon has no crawler adapter either, but the explorer searches it (above).
 
 ## Crawling floor
 
