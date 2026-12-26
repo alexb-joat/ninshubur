@@ -82,7 +82,7 @@ def prospect_rows(conn: sqlite3.Connection, *, event: str | None = None, profile
     return out
 
 
-_FORMULA_START = "=+-@"
+_FORMULA_START = "=+-@\uff1d\uff0b\uff0d\uff20"   # and their full-width forms, which some locales read the same (OWASP)
 _PLAIN_NUMBER = re.compile(r"[+-]?\d+(\.\d+)?")
 
 
@@ -91,7 +91,7 @@ def _cell(value):
     LibreOffice and Sheets run a cell that starts with = + - @ as a formula. Rule: None becomes ""; numbers (int,
     float, bool) pass through unchanged so numeric columns stay numeric; any other value is turned into text first; a string gets a leading apostrophe when
     it starts with a tab or carriage return, or when its first character after any leading whitespace (spaces,
-    newlines, tabs) is one of = + - @. The text is prefixed, never stripped or changed. A string that is only a
+    newlines, tabs) is one of = + - @ or their full-width forms. The text is prefixed, never stripped or changed. A string that is only a
     plain decimal number ("-5", "+3.50", "-1.00") is left alone: it is a number, not a formula, and the formatted
     money columns can be negative. Everything else is returned unchanged."""
     if value is None:
