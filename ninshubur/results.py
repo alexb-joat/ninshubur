@@ -734,7 +734,7 @@ def _one_row_a_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list
         there = la.get("read_on") or {}
         new = {f: v for f, v in more.items() if v is not None and fields.get(f) is None and fields.get(beside.get(f, "")) is None}
         read_on = {**(a.get("read_on") or {}), **{f: there.get(f, la.get("page")) for f in new}}
-        mine[m] = (it, {**a, "read_on": read_on}, {**fields, **new}, same)
+        mine[m] = (it, {**a, "read_on": read_on, "joined": [*a.get("joined", []), mine[n][0]["id"]]}, {**fields, **new}, same)
     return [r for n, r in enumerate(mine) if n not in joined]
 
 
@@ -779,7 +779,7 @@ def order_table(conn: sqlite3.Connection, order, now: float) -> dict:
         g = company_grade(["explorer"], len(sites[same]), letters)
         out.append({"id": int(it["id"]), "fields": fields, "source": str(a.get("site") or ""), "stage": str(a.get("stage") or ""),
                     "grade": f"{g['letter']}{g['number']}", "found_at": _found(it["first_seen_at"]),
-                    **({"read_on": a["read_on"]} if a.get("read_on") else {})})
+                    **({"read_on": a["read_on"]} if a.get("read_on") else {}), **({"joined": a["joined"]} if a.get("joined") else {})})
     table = {"order": order.id, "columns": names, "money": money_columns(order), "rows": out, "left_out": left_out}
     if order.leave_out:
         table["rows"], table["left_out_by_words"] = orderwords.split(order.leave_out, out)

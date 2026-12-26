@@ -128,13 +128,54 @@ def test_the_id_and_the_date_of_change_stay_until_the_thing_changes_and_then_the
 
 def test_a_required_value_that_changed_between_two_readings_updates_the_entry(conn, home, order):
     # the store knows a record by its required fields, so a new value of one is a new row; the reader of a feed sees one thing
+    orders.path_for(home, order.id).write_text(ORDER.replace("price: {type: float}", "price: {type: float, required: true}"),
+                                               encoding="utf-8")
+    tides(conn, price="12", uid="old")
+    atom, _ = write_order(conn, home, order)
+    [first_id] = entries(atom)
+    tides(conn, price="15", uid="new", at=NOW + DAY)
+    write_order(conn, home, order, now=NOW + DAY)
+    [(after_id, after)] = entries(atom).items()
+    assert after_id == first_id and "price: 15" in after["content"]
+
+
+def test_another_address_under_the_same_name_is_another_thing(conn, home, order):
     put(conn, "shelf-data", {"name": "Tides", "page": "https://shelf.example/d/a"}, at=NOW, uid="old")
     atom, _ = write_order(conn, home, order)
     [first_id] = entries(atom)
     put(conn, "shelf-data", {"name": "Tides", "page": "https://shelf.example/d/b"}, at=NOW + DAY, uid="new")
     write_order(conn, home, order, now=NOW + DAY)
+    after = entries(atom)
+    assert len(after) == 2 and after[first_id]["link"] == "https://shelf.example/d/a"
+
+
+def test_an_entry_that_comes_back_is_dated_when_it_comes_back(conn, home, order):
+    tides(conn)
+    atom, _ = write_order(conn, home, order)
+    change(conn, "t1", price="15")
+    write_order(conn, home, order, now=NOW + DAY)
+    p = orders.path_for(home, order.id)
+    p.write_text(ORDER + "leave_out: {name: [Tides]}\n", encoding="utf-8")
+    write_order(conn, home, order, now=NOW + 2 * DAY)
+    assert entries(atom) == {}
+    p.write_text(ORDER, encoding="utf-8")
+    write_order(conn, home, order, now=NOW + 3 * DAY)
+    [e] = entries(atom).values()
+    assert e["updated"] == "2026-10-15T12:00:00Z" and e["published"] == "2026-10-12T12:00:00Z"
+
+
+def test_a_list_row_joined_to_the_things_own_page_keeps_one_entry(conn, home, order):
+    own = "https://shelf.example/d/tides"
+    put(conn, "shelf-data", {"name": "Tides (sold out)", "page": own, "price": "12"}, at=NOW, uid="listed")
+    atom, _ = write_order(conn, home, order)
+    [first_id] = entries(atom)
+    put(conn, "shelf-data", {"name": "Tides", "page": own}, at=NOW + DAY, uid="own")
+    with conn:
+        conn.execute("UPDATE items SET attrs=json_set(attrs, '$.page', ?) WHERE uid='own'", (own,))
+    write_order(conn, home, order, now=NOW + DAY)
     [(after_id, after)] = entries(atom).items()
-    assert after_id == first_id and after["link"] == "https://shelf.example/d/b"
+    assert after_id == first_id and after["title"] == "Tides" and "price: 12" in after["content"]
+    assert after["published"] == "2026-10-12T12:00:00Z"
 
 
 @pytest.mark.parametrize("old_day, entries_after", [("2026-12-01", 1), ("2026-10-12", 2)])

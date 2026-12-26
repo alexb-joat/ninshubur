@@ -32,6 +32,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import money, orders
 from .db import one, rows, uj
 from .erase import Forgotten
+from .explorer.handoff import _same_link
 from .logs import write_private
 
 VERSION = 1
@@ -128,8 +129,9 @@ def suggestion_entries(conn: sqlite3.Connection, profile: str, tz: ZoneInfo) -> 
 def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> list[dict]:
     """The rows of the order's table, one entry for each thing. The store knows a record by its required values, so a new
     value of one is a new row beside the old: two rows of one name from one page are taken for one thing when the older was
-    not read again once the newer appeared. It keeps the older one's id and shows the newer one. Not when a date of the older
-    was over by then: a past occasion followed by the next one of the same name is two things."""
+    not read again once the newer appeared. It keeps the older one's id and shows the newer one. Not when the two have other
+    addresses of their own, and not when a date of the older was over by then: a past occasion followed by the next one of
+    the same name is two things. A list's row joined into its page's row hands its id and first day on."""
     from .results import order_table
     table = order_table(conn, order, now)
     shown = {r["id"]: r for r in table["rows"]}
@@ -138,11 +140,15 @@ def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> 
                                                 WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?""",
                                        (order.id,))}
     dated = [n for n, s in order.fields.items() if s.get("type") in ("date", "datetime")]
+    links = [n for n, s in order.fields.items() if s.get("type") == "url"]
+
+    def address(it: dict) -> list:
+        return [_same_link(every[it["id"]]["fields"].get(n)) for n in links]
     things: dict[tuple, list[list[dict]]] = {}   # (page, title) -> chains of one thing, oldest row first
     for it in sorted((stored[i] for i in every if i in stored), key=lambda it: (it["first_seen_at"], it["id"])):
         chains = things.setdefault((uj(it["attrs"]).get("page"), it["title"] or it["uid"]), [])
         since = _rfc3339(it["first_seen_at"])[:10]
-        before = [c for c in chains if it["first_seen_at"] - c[-1]["last_seen_at"] > SAME_READING_S
+        before = [c for c in chains if it["first_seen_at"] - c[-1]["last_seen_at"] > SAME_READING_S and address(c[-1]) == address(it)
                   and not any(str(every[c[-1]["id"]]["fields"].get(n) or since)[:10] < since for n in dated)]
         if len(before) == 1:
             before[0].append(it)
@@ -157,8 +163,9 @@ def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> 
         fields = {n: _value(v) for n, v in row["fields"].items()}
         url = next((safe_link(row["fields"].get(n)) for n, s in order.fields.items()
                     if s.get("type") == "url" and safe_link(row["fields"].get(n))), None)
-        out.append(_entry(f"record:{chain[0]['uid']}", order.id, head["title"] or next((v for v in fields.values() if v), ""),
-                          row["source"], url or uj(head["attrs"]).get("page"), chain[0]["first_seen_at"],
+        first = min([chain[0], *(stored[i] for i in row.get("joined", []) if i in stored)], key=lambda r: (r["first_seen_at"], r["id"]))
+        out.append(_entry(f"record:{first['uid']}", order.id, head["title"] or next((v for v in fields.values() if v), ""),
+                          row["source"], url or uj(head["attrs"]).get("page"), first["first_seen_at"],
                           published=_day(head["published_at"], tz), fields=fields))
     return out
 
@@ -230,7 +237,8 @@ def _write(conn: sqlite3.Connection, home: Path, name: str, title: str, kind: st
         e["updated"] = _stamp(conn, name, e["id"], [e[k] for k in ("title", "source", "link", "due", "published", "fields")],
                               e["seen"], now)
     held = {r["id"] for r in rows(conn, "SELECT id FROM feed_entries WHERE feed=? AND id<>''", (name,))}
-    conn.executemany("DELETE FROM feed_entries WHERE feed=? AND id=?", [(name, i) for i in held - {e["id"] for e in entries}])
+    # one that left keeps its row with no hash, so it is dated anew when it comes back: its date of change never goes back
+    conn.executemany("UPDATE feed_entries SET hash='' WHERE feed=? AND id=?", [(name, i) for i in held - {e["id"] for e in entries}])
     entries = sorted(entries, key=lambda e: (-e["updated"], -e["seen"], e["id"]))[:MAX_ENTRIES]
     updated = _stamp(conn, name, "", [[e["id"], e["updated"]] for e in entries], now, now)
     # an id of this data folder's own, so that two folders' feeds stay two in one reader
