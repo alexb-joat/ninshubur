@@ -1578,9 +1578,9 @@ the same for a company and also removes its stored postings, signals and qualify
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed; after a time off the
   daemon's comes later, see `clock_jump` in section 8e) deletes person
   records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
-  evaluation pages older than 90 days. It also deletes stored Hacker News comments in which a person offers their
-  own work (new ones are never stored; [PRIVACY.md](../PRIVACY.md) says how they are recognised).
-  `ninshubur sweep --dry-run` lists them without deleting; `ninshubur sweep` asks, then deletes.
+  evaluation pages older than 90 days. This hourly sweep does not delete stored Hacker News comments in which
+  a person offers their own work; only `ninshubur sweep`, typed by you, does (new ones are never stored; [PRIVACY.md](../PRIVACY.md) says how they are recognised).
+  `ninshubur sweep --dry-run` lists them and the number of rows without deleting; `ninshubur sweep` asks, then deletes.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
   A shorter `months` reaches a stored person record only when that person is seen again.
   `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a

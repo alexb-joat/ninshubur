@@ -555,6 +555,8 @@ def cmd_run(args, app: App) -> int:
               file=sys.stderr)
     if any(swept.values()):
         print("retention sweep: removed " + ", ".join(f"{v} {k}" for k, v in swept.items() if v))
+    if line := _waiting_offers(app):
+        print(line)
     built = app.suggester.build_all()
     for s in app.sinks:
         s.write_all()
@@ -836,6 +838,8 @@ def cmd_status(args, app: App) -> int:
           f"new candidates {s['candidates_new']}")
     print("suggestions: " + (", ".join(f"{k} {v}" for k, v in sorted(s["suggestions"].items())) or "none"))
     from .erase import Forgotten, last_sweep
+    if line := _waiting_offers(app):
+        print(line)
     at, rep = last_sweep(app.conn)
     listed = Forgotten(app.conn).counts()
     removed = ", ".join(f"{v} {k}" for k, v in rep.items() if v) or "nothing to remove"
@@ -844,18 +848,32 @@ def cmd_status(args, app: App) -> int:
     return 0
 
 
+def _waiting_offers(app: App) -> str | None:
+    """Stored self-offer comments, counted: they are deleted only by hand."""
+    from .erase import self_offers
+    n = len(self_offers(app.conn))
+    return (f"{n} stored comment(s) in which a person offers their own work are still kept; "
+            "`ninshubur sweep --dry-run` lists them, `ninshubur sweep` asks and deletes") if n else None
+
+
 def cmd_sweep(args, app: App) -> int:
     """The retention sweep, run now by hand: preview, confirm, delete."""
     from . import erase
+    from .selfoffer import offer_words
     now = app.ingestor.age_now()
     seen = erase.sweep_preview(app.conn, app.policy, now)
-    offers = seen.pop("self_offers")
-    print(f"the sweep would remove {len(offers)} stored comment(s) in which a person offers their own work"
+    offers = seen["self_offers"]
+    print(f"{seen['total']} database row(s) will be removed by this sweep (saved gold pages are files and are not counted)")
+    print(f"  {len(offers)} stored comment(s) in which a person offers their own work, with the rows made from them"
           + (":" if offers else ""))
     for r in offers:
         line = " ".join((r["text"] or "").split())[:70]
-        print(f"  {r['url']}  {line}")
-    print("and: " + ", ".join(f"{v} {k}" for k, v in seen.items()) + " past their date (saved gold pages are not counted)")
+        print(f"  {r['url']}  {line}\n    matched: \"{offer_words(r['text'])}\"")
+    for name in seen["companies"]:
+        print(f"  company record: {name}")
+    print(f"  past their date: {seen['persons']} person(s), {seen['snapshots']} snapshot(s), {seen['quarantine']} quarantine row(s)")
+    if seen["emptied"]:
+        print(f"{seen['emptied']} suggestion(s) built on them will be emptied")
     if args.dry_run:
         print("dry run: nothing changed")
         return 0
@@ -866,7 +884,8 @@ def cmd_sweep(args, app: App) -> int:
         if input("This cannot be undone. Delete? [y/N] ").strip().lower() not in ("y", "yes"):
             print("nothing changed")
             return 1
-    done = erase.sweep(app.conn, app.policy, now, app.ingestor.policy_log, app.home, at=app.now())
+    done = erase.sweep(app.conn, app.policy, now, app.ingestor.policy_log, app.home, at=app.now(),
+                       offers={o["id"] for o in offers})
     print("removed: " + (", ".join(f"{v} {k}" for k, v in done.items() if v and isinstance(v, int)) or "nothing"))
     if done.get("gold_busy") or done.get("gold_folders_not_read"):
         print("saved gold pages were not all swept; `ninshubur run` tries again", file=sys.stderr)
@@ -2028,7 +2047,8 @@ def build_parser() -> argparse.ArgumentParser:
     fg.set_defaults(fn=cmd_forget)
     sw = sub.add_parser("sweep", help="run the retention sweep now, after showing what it would delete",
                         description="Deletes what is past its date, and stored comments in which a person offers their own work. "
-                                    "`ninshubur run` does the same every hour without asking. Cannot be undone.")
+                                    "`ninshubur run` deletes only what is past its date, never those comments. Says how many "
+                                    "rows go and asks first. Cannot be undone.")
     sw.add_argument("--dry-run", action="store_true", help="show what would be removed; change nothing")
     sw.add_argument("--yes", action="store_true", help="delete without asking (needed when not typed at a terminal)")
     sw.set_defaults(fn=cmd_sweep)

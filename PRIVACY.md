@@ -84,11 +84,12 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   work", "hire me". A company's post that only mentions those words is kept. **The patterns miss
   self-offers worded another way or written in another language**, and those are stored whole like any
   comment. They can also take a comment for a self-offer that is none; it is then not stored.
-- **Such comments stored by an earlier version** are deleted by the next sweep (below), with their dates,
-  signals and snapshot entries, a company record read from the comment alone, and any suggestion made from
-  it. `ninshubur sweep --dry-run` lists them first and changes nothing. `ninshubur run` sweeps without
-  asking, so look before you start it after an upgrade. `ninshubur forget person` deletes the ones that name
-  the person or carry their username.
+- **Such comments stored by an earlier version are kept until you delete them.** The hourly sweep never does.
+  `ninshubur status` and `ninshubur run` count them. `ninshubur sweep --dry-run` lists them, the words that
+  matched, the company records that would go and the number of database rows, and changes nothing.
+  `ninshubur sweep` shows the same, asks, then deletes them with their dates, signals and snapshot entries, a
+  company record read from the comment alone, and any suggestion made from it. It cannot be undone.
+  `ninshubur forget person` deletes the ones that name the person or carry their username.
 - **Sources not used.** No licensed contact provider is connected and none is built. No social network's posts
   are stored. No LinkedIn, no Reddit HTML, no Facebook, no X, nothing behind a login.
 - **The explorer** drops the parts of a page that the page marks as a person, and gives no rows from a list

@@ -14,7 +14,9 @@ name it as their employer (counted; each is a person to forget by name). A perso
 a namesake is forgotten and blocked too.
 
 The sweep enforces policy ``retention``: person rows past ``retention_until``, snapshots past
-``snapshots_days`` (the newest of each source stays), quarantine rows past ``quarantine_days``.
+``snapshots_days`` (the newest of each source stays), quarantine rows past ``quarantine_days``. Stored self-offer comments
+(``selfoffer``) are not a matter of age: the hourly sweep leaves them, and only the ``sweep`` command, which lists them
+first, or ``forget person`` deletes them.
 """
 from __future__ import annotations
 
@@ -790,10 +792,11 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
 
 # --- retention sweep ---------------------------------------------------------------------------------
 def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None,
-          *, at: float | None = None) -> dict:
+          *, at: float | None = None, offers: set[int] | None = None) -> dict:
     """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``. With ``home``, saved
     evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64). ``now`` is the time ages are judged by,
-    ``at`` the clock's reading where that is another (the daemon's, ``clockwatch``).
+    ``at`` the clock's reading where that is another (the daemon's, ``clockwatch``). ``offers``: the ids of stored self-offer
+    comments a person was shown and agreed to delete (the ``sweep`` command); without it, none is deleted.
 
     When the gold part meets a busy gold lock the rest is still made, but the sweep is not stamped as made: what it deleted
     is kept in ``meta`` (``sweep_pending``) and added to the report of the next sweep that is (``last_sweep``), the busy
@@ -821,8 +824,8 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         quarantine = conn.execute("DELETE FROM quarantine WHERE ts < ?", (now - quar_days * DAY,)).rowcount
         report = {"persons": done["entities"], "links": done["links"], "texts": done["texts"], "snapshots": snapshots,
                   "quarantine": quarantine}
-        if offers := _drop_offers(conn, self_offers(conn), now):
-            report["self_offer_comments"] = offers
+        if offers and (dropped := _drop_offers(conn, [o for o in self_offers(conn) if o["id"] in offers], now)):
+            report["self_offer_comments"] = dropped
         if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
             report["gold_pages"] = gold
         # the stored report holds what was removed only: `status` and the page list every key of it as removed. A sweep
@@ -879,18 +882,26 @@ def last_sweep_age(conn: sqlite3.Connection) -> float | None:
 
 
 def sweep_preview(conn: sqlite3.Connection, policy: Any, now: float) -> dict:
-    """What :func:`sweep` would delete from the database at ``now``, read only: the self-offer comments themselves, and the
-    number of rows of each other kind. Saved gold pages are files with their own lock and are not counted."""
-    snap_days = int(policy.get("retention", "snapshots_days", default=30))
-    quar_days = int(policy.get("retention", "quarantine_days", default=90))
-    count = lambda sql, at: int(one(conn, sql, (at,))["n"])  # noqa: E731
-    return {
-        "self_offers": self_offers(conn),
-        "persons": count("SELECT COUNT(*) AS n FROM entities WHERE type='person' AND retention_until < ?", now),
-        "snapshots": count("SELECT COUNT(*) AS n FROM (SELECT taken_at, ROW_NUMBER() OVER (PARTITION BY source ORDER BY taken_at DESC, "
-                           "id DESC) AS n FROM snapshots) WHERE n > 1 AND taken_at < ?", now - snap_days * DAY),
-        "quarantine": count("SELECT COUNT(*) AS n FROM quarantine WHERE ts < ?", now - quar_days * DAY),
-    }
+    """What the ``sweep`` command would delete at ``now``. The sweep is made inside a transaction that is rolled back, so the
+    numbers are its own and nothing changes: ``total`` database rows removed (``meta`` aside), ``self_offers`` (the comments),
+    ``companies`` (records that go with them), ``persons``, ``snapshots``, ``quarantine``, ``emptied`` suggestions. Saved gold
+    pages are files with their own lock and are not counted."""
+    offers = self_offers(conn)
+    tables = [r["name"] for r in rows(conn, "SELECT name FROM sqlite_master WHERE type='table' AND name != 'meta' "
+                                            "AND name NOT LIKE 'sqlite~_%' ESCAPE '~'")]
+    total = lambda: sum(int(one(conn, f"SELECT COUNT(*) AS n FROM {t}")["n"]) for t in tables)  # noqa: E731, S608 — names from the schema
+    companies = lambda: {int(r["id"]): r["name"] for r in rows(conn, "SELECT id, name FROM entities WHERE type='company'")}  # noqa: E731
+    emptied = lambda: int(one(conn, "SELECT COUNT(*) AS n FROM suggestions WHERE status='redacted'")["n"])  # noqa: E731
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        before, had, red = total(), companies(), emptied()
+        report = sweep(conn, policy, now, offers={o["id"] for o in offers})
+        left = companies()
+        return {"total": before - total(), "self_offers": offers, "companies": sorted(n for i, n in had.items() if i not in left),
+                "persons": report["persons"], "snapshots": report["snapshots"], "quarantine": report["quarantine"],
+                "emptied": emptied() - red}
+    finally:
+        conn.execute("ROLLBACK")
 
 
 def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,

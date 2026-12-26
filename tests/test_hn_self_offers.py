@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
-"""A Hacker News comment in which a person offers their own work is not stored; the sweep and ``forget person`` remove the
+"""A Hacker News comment in which a person offers their own work is not stored; ``sweep`` by hand and ``forget person`` remove the
 ones stored earlier. Company posts stay, with their application address. Every comment here is invented."""
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -121,18 +122,23 @@ def _ids(conn):
     return sorted(r["uid"].rsplit(":", 1)[1] for r in rows(conn, "SELECT uid FROM items"))
 
 
+def _by_hand(env, now):
+    """The sweep as the ``sweep`` command makes it: with the ids a person was shown."""
+    return erase.sweep(env.conn, env.policy, now, offers={o["id"] for o in erase.self_offers(env.conn)})
+
+
 def test_the_sweep_removes_stored_self_offers(old):
-    done = erase.sweep(old.conn, old.policy, NOW + 60)
+    done = _by_hand(old, NOW + 60)
     assert done["self_offer_comments"] == 2
     assert _ids(old.conn) == ["3", "4"]
     for needle in ("Invented Street", "Wrenfield", "bo_w"):
         assert grep_home(old.home, needle) == [], needle
-    assert erase.sweep(old.conn, old.policy, NOW + 120).get("self_offer_comments", 0) == 0
+    assert _by_hand(old, NOW + 120).get("self_offer_comments", 0) == 0
 
 
 def test_a_self_offer_once_read_as_a_company_leaves_no_company(old):
     _old_row(old, "5", "cy", "Cy Fernlow | Sales | I am looking for work", kind="hiring", classification="HIRING", company="Cy Fernlow")
-    erase.sweep(old.conn, old.policy, NOW + 60)
+    _by_hand(old, NOW + 60)
     assert [r["name"] for r in rows(old.conn, "SELECT name FROM entities")] == ["Acme Inc"]
     assert grep_home(old.home, "Fernlow") == []
 
@@ -160,3 +166,78 @@ def test_forget_person_removes_their_self_offer(old, name, capsys):
     assert main(["forget", "person", name, "--yes"]) == 0
     assert _ids(connect(old.home)) == ["2", "3", "4"]  # the company post that names them is counted, not removed
     assert grep_home(old.home, "Invented Street") == []
+
+
+# --- nothing stored is deleted without the person's own command (second reader, 25 Dec) ---
+COMPANY = ("Oakline | Growth Lead | Remote. I'm Dana, the founder, and I'm available for new questions here all day. "
+           "Apply: jobs@oakline.example")
+
+
+def test_the_hourly_sweep_deletes_no_stored_self_offer(old):
+    assert "self_offer_comments" not in (erase.sweep_if_due(old.conn, old.policy, NOW + 60) or {})
+    assert "self_offer_comments" not in erase.sweep(old.conn, old.policy, NOW + 7200)
+    assert _ids(old.conn) == ["1", "2", "3", "4"]
+
+
+def test_status_counts_the_waiting_ones(old, capsys):
+    assert main(["status"]) == 0
+    out = capsys.readouterr().out
+    assert "2 stored comment(s)" in out and "ninshubur sweep --dry-run" in out
+
+
+def test_the_command_says_how_many_rows_go_and_which_companies(old, capsys):
+    _old_row(old, "5", "cy", "Cy Fernlow | Sales | I am looking for work", kind="hiring", classification="HIRING", company="Cy Fernlow")
+
+    def total():
+        names = [r["name"] for r in rows(old.conn, "SELECT name FROM sqlite_master WHERE type='table' AND name != 'meta'")]
+        return sum(rows(old.conn, f"SELECT COUNT(*) AS n FROM {n}")[0]["n"] for n in names)  # noqa: S608 — names from the schema
+
+    before = total()
+    assert main(["sweep", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert total() == before
+    assert "company record: Cy Fernlow" in out and "matched: \"I am looking for work\"" in out
+    said = int(re.search(r"(\d+) database row\(s\) will be removed", out).group(1))
+    assert main(["sweep", "--yes"]) == 0
+    assert before - total() == said > 0
+
+
+def test_a_company_post_and_its_company_survive(old):
+    assert not is_self_offer(COMPANY)
+    _old_row(old, "6", "dana", COMPANY, kind="hiring", classification="HIRING", company="Oakline")
+    assert main(["sweep", "--yes"]) == 0
+    assert "6" in _ids(connect(old.home))
+    assert "Oakline" in [r["name"] for r in rows(connect(old.home), "SELECT name FROM entities")]
+
+
+@pytest.mark.parametrize("text", [
+    "I'm available for new questions about the role.",
+    "We never hire me-too managers.",
+    "Pine | Engineer | Send your Resume/CV: hr@pine.example and apply today",
+    "Elm | Sales | Apply at elm.example. Willing to relocate: we pay for it",
+    "Fir | SRE | We are hiring. I'm looking for work samples, send them",
+    "I'm looking for a developer for this role.",
+])
+def test_wordings_the_reader_found_wrongly_dropped(text):
+    assert not is_self_offer(text)
+
+
+@pytest.mark.parametrize("text", [
+    "I am looking for a Senior Backend Engineer role.",
+    "I'm a senior developer looking for remote React work.",
+    "I'm looking for a data platform job.",
+    "I'm available for new contracts.",
+])
+def test_common_offers_the_reader_found_kept(text):
+    assert is_self_offer(text)
+
+
+@pytest.mark.parametrize("text", [
+    "Acme | SDR | Remote. Please include in your email: Resume/CV: and two lines about you.",
+    "Nimbus | Sales | Lisbon. Willing to relocate: we pay for it.",
+    "Pine | Engineer | Oslo. No agencies, and no SEEKING WORK | posts in this thread.",
+    "Cedar | Marketing. We're taking on new clients faster than we can hire",
+    "Birch | Backend. We are available for work trials of one week, paid.",
+])
+def test_a_company_post_without_hiring_words_survives_too(text):
+    assert not is_self_offer(text)
