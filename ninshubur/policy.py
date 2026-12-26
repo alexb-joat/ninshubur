@@ -249,11 +249,13 @@ TRUE_ONLY: frozenset[tuple[str, ...]] = frozenset({
     ("fetch", "refuse_private_addresses"),
     ("fetch", "derived_links", "same_host_only"),
     ("detectors", "medium_holds"),
-    ("person_data", "social", "skip_noindex"),
-    ("person_data", "social", "skip_undiscoverable"),
-    ("person_data", "social", "skip_no_unauthenticated_label"),
     ("person_data", "llm", "require_local"),
 })
+# Keys an older shipped policy had. A user policy may still hold them, so each says what became of it.
+REMOVED: dict[tuple[str, ...], str] = {
+    ("person_data", "social", k): "removed, because no code read it; what is skipped is now built in and cannot be "
+                                  "switched off (PRIVACY.md, pages and accounts that ask not to be indexed). Delete the line"
+    for k in ("skip_noindex", "skip_undiscoverable", "skip_no_unauthenticated_label")}
 _SCORING = "a scoring step, not a limit; to be stricter, raise reputation.suspect_below or quarantine_below"
 # Shipped keys a user policy may not change, each with the reason a note gives when one tries. Every shipped key is
 # in MERGE_RULES, TRUE_ONLY or here (tests/test_policy.py holds it to that), so a new key needs a decision.
@@ -358,6 +360,9 @@ def _merge(shipped: dict, user: dict | None, where: str) -> tuple[dict, list[str
                 notes.append(f"ignored {key}: cannot be set to false")
             continue
         rule = MERGE_RULES.get(path)
+        if rule is None and path in REMOVED:
+            notes.append(f"ignored {key}: {REMOVED[path]}")
+            continue
         if rule is None:
             why = "not a key of the shipped policy" if sval is None else FIXED.get(path, "not tightenable by the user policy")
             notes.append(f"ignored {key}: {why}")

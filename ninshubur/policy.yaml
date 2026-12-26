@@ -117,10 +117,6 @@ person_data:
   allowed_fields: [name, handle, title, company, company_domain, office_city, country, tz, seniority, department]
   forbidden_fields: [home_address, street, postcode, personal_email, personal_phone, dob, photo]
   location_granularity: city
-  social:
-    skip_noindex: true
-    skip_undiscoverable: true
-    skip_no_unauthenticated_label: true
   llm:
     require_local: true
 

@@ -154,9 +154,12 @@ class EventSites:
         taint_codes: list[str] = []
         worst: str | None = None
         kept_p = kept_o = 0
+        noindex = _marked_noindex(doc, fetched.headers)  # no person is kept from such a page; its organisations are
         for row in pp.rows:
             if row["_severity"] == "high":
                 res.dropped_rows.append((page_url, row["_taint"], row["name"]))
+                continue
+            if noindex:
                 continue
             if row["_severity"] == "medium":
                 worst = "medium"
@@ -257,6 +260,20 @@ class EventSites:
         if bad:
             st["flagged"] = sorted(set(st.get("flagged", [])) | set(bad))
             st["flagged_at"] = now
+
+
+# "noindex" or "none" as one X-Robots-Tag directive, to every robot or to Ninshubur by name ("max-image-preview: none" is
+# another directive, "otherbot: noindex" speaks to another robot).
+_NOINDEX = re.compile(r"(?:ninshubur\s*:\s*)?(?:noindex|none)")
+
+
+def _marked_noindex(doc, headers: dict[str, str]) -> bool:
+    """Whether the page asks not to be indexed, by its X-Robots-Tag header or a ``robots`` (or ``ninshubur``) meta tag."""
+    if any(_NOINDEX.fullmatch(part.strip()) for part in headers.get("x-robots-tag", "").lower().split(",")):
+        return True
+    return any((n.attrs.get("name") or "").strip().lower() in ("robots", "ninshubur")
+               and {"noindex", "none"} & set(re.split(r"[,\s]+", (n.attrs.get("content") or "").lower()))
+               for n in doc.find_all("meta"))
 
 
 def _join(page_url: str, href: str) -> str:

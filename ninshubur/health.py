@@ -36,6 +36,8 @@ Eighteen rules, each a short code, one plain sentence and a start time:
                     (``schedule.gone_text``, the line ``status`` prints), or the source's follow-up links were refused in
                     five runs in a row (``schedule.followups_text``): ``degraded`` until a person clears the source.
 ``source_failed``   the last run of an enabled source raised, most often on a wrong setting: ``degraded``.
+``waits_unreadable`` ``explorer/pace.db`` is there and the stored Retry-After waits in it can't be read, so no site is
+                    asked: ``degraded``; the line says what to do.
 ``feed_unread``     a feed of an enabled source is left out because it is over the size limit, or is neither UTF-8 nor declared
                     Latin-1; the source's other feeds are read: ``degraded`` until it answers well or leaves the config.
 ``handoff_unread``  explorer hand-off lines have waited ``UNREAD_AFTER_S`` awake seconds for main to read them: ``degraded``.
@@ -63,6 +65,7 @@ from pathlib import Path
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
 from .db import connect_readonly, db_path
+from .pace import pace_path, unreadable_remedy, waits_problem
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
@@ -140,6 +143,9 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
     else:
         if (hit := _database_unreadable(home, now)) is not None:  # first: most rules below say nothing without it
             rows.append(hit)
+        if waits_problem(pace_path(home)):  # without the folder: ``/healthz`` shows this line
+            rows.append(Reason("waits_unreadable", "The stored Retry-After waits can't be read. "
+                               + unreadable_remedy("explorer/pace.db in the data folder"), now, "degraded"))
         if policy_refused:  # from ``read`` too. Not why: that text quotes the file and names the folder, and ``/healthz`` shows this line
             rows.append(Reason("policy_unreadable", "policy.yaml is refused, so every command that needs it refuses and no daemon can start "
                                "(`ninshubur stop` still works). `ninshubur check` says what is wrong with it.", now, "degraded"))
