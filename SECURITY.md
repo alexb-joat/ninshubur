@@ -10,8 +10,8 @@ Run a website and want to recognise, block or report Ninshubur? See
 
 - **Single network gate.** Every request to a website goes through `ninshubur/fetch.py`. The only
   other connections are to the model endpoints in `config.yaml` (local by default), to Unix sockets on
-  this machine for the live page, and to a loopback self-test of the explorer's sandbox
-  (`tests/test_guardrails.py` holds the package to that list). The gate refuses anything the policy does not allow (https only, host must be in the adapter's
+  this machine (the live page and systemd's notices), to a loopback self-test of the explorer's sandbox,
+  and, in `ninshubur demo`, to itself on loopback (`tests/test_guardrails.py` holds the package to that list). The gate refuses anything the policy does not allow (https only, host must be in the adapter's
   fixed set, no userinfo, no IP literals, no punycode, denied hosts, robots.txt, source health,
   review expiry), never follows a redirect off-host or to http, streams under a byte cap with a
   decompression guard, and logs each page fetch to `logs/fetch.jsonl`, and each robots.txt read and followed
@@ -36,6 +36,6 @@ Run a website and want to recognise, block or report Ninshubur? See
 - **Local files 0600, SQL parameterised, WAL.** Secrets only via environment variable names in
   config; `.env` loading warns when the file is group/world readable.
 - **LLM isolation (Phase 3).** Tainted text is never sent to a model; clean text goes inside
-  `<data>` tags as untrusted content; model output is never a fetch target, command or evidence.
+  a marked block that the instructions call data; model output is never a fetch target, command or evidence.
 
 Report issues privately through GitHub private vulnerability reporting: https://github.com/alexb-joat/ninshubur/security/advisories/new.
