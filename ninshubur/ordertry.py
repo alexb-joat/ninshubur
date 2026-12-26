@@ -20,7 +20,7 @@ Limits (``docs/guardrails.md``, G59):
 * nothing else is written: the explorer's database is opened read-only (an in-memory one stands in when there is none), robots.txt
   answers stay in memory, no frontier row, candidate, site count or ladder step is made, and the body is never written. What
   every fetch also does stays: the booking of its start in the shared clock (``explorer/pace.db``) and, for a refusal, the
-  fetcher's line in ``explorer/logs/policy.jsonl``;
+  fetcher's line in ``explorer/logs/policy.jsonl``, and the line for its robots.txt read in ``explorer/logs/requests.jsonl``;
 * nothing is followed: a redirect, even to the same host or its www twin, is reported and not asked for (each try asks the one
   host it names, so the 10-minute limit can't be passed by a redirect);
 * a request that would reach a denied address is refused and *not* counted toward the tripwire (that counts the explorer's own

@@ -61,6 +61,8 @@ class FakeModel:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(200, json={"data": [{"id": m, "owned_by": "library"} for m in self.models]})
+        if request.url.path.endswith("/api/show"):
+            return httpx.Response(404, text="404 page not found")  # a server that has no such page
         self.chats.append(json.loads(request.content))
         if self.chat_status != 200:
             return httpx.Response(self.chat_status, json={"error": {"message": f"model '{MODEL}' not found"}})
