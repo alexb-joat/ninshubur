@@ -99,9 +99,41 @@ def _day(ts: float | None, tz: ZoneInfo) -> str | None:
 def _entry(key: str, kind: str, title: Any, source: Any, link: Any, first_seen: float, *, due: str | None = None,
            published: str | None = None, fields: dict | None = None) -> dict:
     link = safe_link(link)
-    return {"id": f"urn:uuid:{uuid.uuid5(_NS, key)}", "kind": kind, "title": plain(title, TITLE_CHARS) or link or "(no title)",
+    return {"id": entry_id(key), "kind": kind, "title": plain(title, TITLE_CHARS) or link or "(no title)",
             "source": plain(source, TITLE_CHARS), "link": link, "due": due, "published": published, "seen": first_seen,
             "fields": fields or {}}
+
+
+def entry_id(key: str) -> str:
+    return f"urn:uuid:{uuid.uuid5(_NS, key)}"
+
+
+# -- what forget takes out ------------------------------------------------------------------------------
+# A row of ``feed_entries`` stays when its entry leaves, but not when forget removes it: the id is made from the thing's
+# key, so whoever guesses the key could confirm that the entry was there.
+def keys_of(conn: sqlite3.Connection, item_ids: list[int], suggestion_ids: list[int]) -> set[str]:
+    """The entry ids of these records and suggestions. Ask before they are deleted or redacted."""
+    out = set()
+    for i in item_ids:
+        out |= {entry_id(f"record:{r['uid']}") for r in rows(conn, "SELECT uid FROM items WHERE id=?", (i,))}
+    for i in suggestion_ids:
+        out |= {entry_id(f"suggestion:{r['fingerprint']}") for r in rows(conn, "SELECT fingerprint FROM suggestions WHERE id=?", (i,))}
+    return out
+
+
+def named_keys(conn: sqlite3.Connection, forgotten: Forgotten) -> set[str]:
+    """The entry ids of the order records left in the store that name someone on the forgotten list."""
+    out = set()
+    for r in rows(conn, "SELECT uid, title, url, attrs FROM items WHERE source='explorer' AND kind='discovery'"):
+        a = uj(r["attrs"], {})
+        said = [r["title"], r["url"], a.get("site"), a.get("page"), *(a.get("fields") or {}).values()]
+        if forgotten.names_in(*(str(v) for v in said if v is not None), joined=True):
+            out.add(entry_id(f"record:{r['uid']}"))
+    return out
+
+
+def drop_rows(conn: sqlite3.Connection, ids: set[str]) -> None:
+    conn.executemany("DELETE FROM feed_entries WHERE id=?", [(i,) for i in ids])
 
 
 # -- what goes in ---------------------------------------------------------------------------------------
@@ -232,7 +264,9 @@ def _stamp(conn: sqlite3.Connection, feed: str, key: str, value: Any, first: flo
 
 def _write(conn: sqlite3.Connection, home: Path, name: str, title: str, kind: str, entries: list[dict], now: float) -> tuple[Path, Path]:
     forgotten = Forgotten(conn)
-    entries = [e for e in entries if not forgotten.names_in(e["title"], e["source"], e["link"] or "", _content(e), joined=True)]
+    named = {e["id"] for e in entries if forgotten.names_in(e["title"], e["source"], e["link"] or "", _content(e), joined=True)}
+    drop_rows(conn, named)
+    entries = [e for e in entries if e["id"] not in named]
     for e in entries:
         e["updated"] = _stamp(conn, name, e["id"], [e[k] for k in ("title", "source", "link", "due", "published", "fields")],
                               e["seen"], now)

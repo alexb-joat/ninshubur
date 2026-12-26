@@ -641,13 +641,16 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     """Apply ``t`` and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
     saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
+    from . import resultfeed
     fg = Forgotten(conn)
     with _tx(conn):
         marks = fg.marks(t.etype, t.names, t.domains, t.keys)
+        feed_ids = resultfeed.keys_of(conn, t.item_ids, t.suggestions)     # before they are deleted or redacted
         done = _apply(conn, t, now)
         done["listed"] = fg.add(t.etype, marks, now)
         fg.add_names(t.etype, t.names, now)
         fg.renew(marks, now)
+        resultfeed.drop_rows(conn, feed_ids | resultfeed.named_keys(conn, Forgotten(conn)))
     not_read: list[str] = []
     pairs_not_read: list[tuple[str, list[int] | None]] = []
     if home is not None:

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from ninshubur import orders, resultfeed
+from ninshubur import erase, orders, resultfeed
 from ninshubur.__main__ import main
 from ninshubur.db import connect, one, rows
 from ninshubur.erase import Forgotten
@@ -358,6 +358,46 @@ def test_forget_takes_the_name_out_of_the_feeds(home, order, capsys):
     assert main(["forget", "company", "Quillfeather Works", "--yes"]) == 0
     for p in (home / "feeds").glob("order-*"):
         assert "Quillfeather" not in p.read_text(encoding="utf-8")
+
+
+def held_ids(conn) -> set[tuple[str, str]]:
+    return {(r["feed"], r["id"]) for r in rows(conn, "SELECT feed, id FROM feed_entries WHERE id<>''")}
+
+
+@pytest.mark.parametrize("files_there", [True, False])
+def test_forget_leaves_no_row_of_a_removed_entry(home, order, capsys, files_there):
+    env, _ = built_env(home)
+    tides(env.conn, uid="q1", title="Quillfeather Works")
+    tides(env.conn, uid="m1", title="Moons")
+    tides(env.conn)
+    assert main(["export", "feed"]) == 0
+    atom = home / "feeds" / "order-shelf-data.atom"
+    named, _ = by_title(atom, "Quillfeather")
+    moons, _ = by_title(atom, "Moons")
+    orders.path_for(home, order.id).write_text(ORDER + "leave_out: {name: [Moons]}\n", encoding="utf-8")
+    assert main(["export", "feed"]) == 0   # one merely left
+    if not files_there:
+        for p in (home / "feeds").glob("order-*"):
+            p.unlink()
+    assert main(["forget", "company", "Quillfeather Works", "--yes"]) == 0
+    assert main(["export", "feed"]) == 0
+    ids = {i for _, i in held_ids(env.conn)}
+    assert named not in ids and moons in ids
+
+
+def test_forget_leaves_no_row_of_a_removed_suggestion(home):
+    env, _ = built_env(home)
+    assert main(["export", "feed"]) == 0
+    before = held_ids(env.conn)
+    for r in rows(env.conn, "SELECT name FROM entities WHERE type='company' ORDER BY id"):
+        t = erase.find(env.conn, "company", r["name"])
+        if t.suggestions:
+            prints = [one(env.conn, "SELECT fingerprint FROM suggestions WHERE id=?", (i,))["fingerprint"] for i in t.suggestions]
+            gone = {resultfeed.entry_id(f"suggestion:{p}") for p in prints} & {i for _, i in before}
+            if gone:
+                break
+    erase.forget(env.conn, t, env.clock.now(), home=None)
+    assert gone and not gone & {i for _, i in held_ids(env.conn)}
 
 
 def test_the_table_and_the_feed_agree(conn, home, order):
