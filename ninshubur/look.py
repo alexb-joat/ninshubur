@@ -5,7 +5,8 @@
 A look is one fetch of the source's first planned URL through the same ``Fetcher`` the daemon uses (every policy gate,
 robots.txt honoured, every transport and byte detector), then the adapter's ``parse``, ``schemas.project`` and the content
 detectors. It never ingests: no item, no suggestion, no ``fetch_state``, no ledger, no robots cache entry; the database
-is opened read-only. Its only write is one line in ``logs/fetch.jsonl`` marked ``"look": true``. That line is how a look
+is opened read-only. It writes one line in ``logs/fetch.jsonl`` marked ``"look": true`` (and one in ``logs/requests.jsonl`` for
+each robots.txt read or redirect). The first is how a look
 is counted: against the day's byte budget, and against its own limit of one look per source per 10 minutes.
 
 No conditional request is sent, so there is always a page to show. With ``--stream`` every step is printed as a JSON line,
@@ -280,7 +281,8 @@ def cmd_look(args, app) -> int:
 def add_command(sub) -> None:
     lk = sub.add_parser("look", help="fetch one source now and show every step (nothing stored; once per source per 10 min)",
                         description="One fetch of one admitted source through every policy gate and detector, parsed but "
-                                    "never stored. Writes one line to logs/fetch.jsonl, marked look, and books its request in "
+                                    "never stored. Writes one line to logs/fetch.jsonl, marked look (robots.txt and redirect requests go "
+                                    "to logs/requests.jsonl), and books its request in "
                                     "the shared clock (explorer/pace.db) like every fetch.")
     lk.add_argument("source", help="a source name from config.yaml (`ninshubur sources list`)")
     lk.add_argument("--stream", action="store_true", help="print every step as a JSON line, page text included")

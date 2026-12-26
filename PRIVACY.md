@@ -37,7 +37,8 @@ lawful reading is the only reading the code can take.
   are emptied and marked `redacted`. The name is replaced with `[removed]` in the texts Ninshubur
   wrote, by the names as stored and as typed only: forgetting "Quillfeather Ltd" leaves "the
   quillfeather summit" in a note (saved evaluation pages, below, also go by the name without its
-  legal form). A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
+  legal form). A stored copy of a site's robots.txt that names it, or belongs to the company's own host, is deleted
+  too and read again when needed. A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
   again (for a person that includes namesakes); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
@@ -72,7 +73,9 @@ lawful reading is the only reading the code can take.
   person fields. Row G64 of [docs/guardrails.md](docs/guardrails.md) lists exactly what holds and what does
   not.
 - **Models.** Anything containing person data goes to a local model only; the cloud endpoint is
-  refused before any request is built. Social posts keep handle, display name, URL, a short
+  refused before any request is built. An Ollama cloud model is not a local model, though Ollama answers for it on
+  this machine: it is refused too. A local server that passes text to another computer without saying so (LM Studio
+  with LM Link, a proxy, a forwarded port) can't be recognised ([docs/USAGE.md](docs/USAGE.md), 6c). Social posts keep handle, display name, URL, a short
   excerpt and the date; accounts marked `noindex`, not `discoverable`, or labelled
   `!no-unauthenticated` are skipped.
 - **Qualifying.** `ninshubur qualify` runs only when you start it. It sends a model up to 12 evidence

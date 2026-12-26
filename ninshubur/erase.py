@@ -450,6 +450,7 @@ class Target:
     crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
+    robots: list[str] = field(default_factory=list)         # hosts whose stored robots.txt answer names it (deleted)
 
     @property
     def wide(self) -> list[str]:
@@ -461,7 +462,7 @@ class Target:
     @property
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
-                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines)
+                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.robots)
 
 
 def _name_re(names: list[str]) -> re.Pattern[str] | None:
@@ -573,6 +574,10 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     if ids:
         t.links = int(one(conn, f"SELECT COUNT(*) AS n FROM item_entities WHERE entity_id IN ({','.join('?' * len(ids))})", ids)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     t.texts = len(_named_texts(conn, t.names, set(t.suggestions)))
+    named = Names(t.names)
+    t.robots = [r["host"] for r in rows(conn, "SELECT host, body FROM robots ORDER BY host")
+                if any(r["host"] == d or r["host"].endswith("." + d) for d in t.domains)
+                or named.in_text(r["host"], r["body"], joined=True)]
     if home is not None:
         from .gold import pages
         seen = pages.count_showing(home, t.wide)
@@ -604,7 +609,7 @@ def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> 
 def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     """Delete what ``t`` names. The caller holds the transaction."""
     done = {"entities": 0, "links": 0, "items": 0, "signals": 0, "aliases": 0, "qualifications": 0, "suggestions": 0,
-            "texts": 0, "snapshots": 0}
+            "texts": 0, "snapshots": 0, "robots": 0}
     ids = [int(e["id"]) for e in t.entities]
     done["links"] = _delete_in(conn, "item_entities", "entity_id", ids)
     done["entities"] = _delete_in(conn, "entities", "id", ids)
@@ -634,6 +639,7 @@ def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     for table, col, _is_json, rid, new in _named_texts(conn, t.names, set()):
         conn.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (new, rid))  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
         done["texts"] += 1
+    done["robots"] = _delete_in(conn, "robots", "host", t.robots)  # a cache: asked for again when the host is next fetched
     return done
 
 
