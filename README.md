@@ -5,7 +5,7 @@
   <img alt="Ninshubur: trusted sources in, declared fields out, timed suggestions" src="docs/img/banner-light.svg" width="720">
 </picture>
 
-**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and hostile input quarantined while the last good data keeps serving.**
+**A general, policy-first crawler: allowlisted sources with trust tiers, declared fields only, raw pages never stored by a crawl, and hostile input quarantined, with its source held for your review. A page that only arrived half costs you nothing you already had.**
 
 What it finds becomes timed, costed suggestions you accept or dismiss. What counts as a good find is set by a profile you write: a job search is one profile, a client's list of target companies another. Nothing is ever executed automatically.
 
@@ -172,7 +172,7 @@ The full operator guide is [docs/USAGE.md](docs/USAGE.md). In short:
    what is due, applies the policy, rebuilds suggestions and the calendar feed.
 4. **Review.** `ninshubur suggest --profile <client>` ranks by return on human time;
    `suggest --held` shows what the policy is holding and why (tainted evidence, suspect source,
-   needs corroboration). `show ID` prints steps, reasons with the full value/cost formula, and
+   needs corroboration). A source that only sent a cut-off page releases what waited by itself after three whole reads. `show ID` prints steps, reasons with the full value/cost formula, and
    evidence with the exact extracted fields and fetch time. `accept`, `dismiss --reason`, `done
    --outcome` record the decision; accepted items land in `feeds/timings.ics`.
 5. **Export for the weekly review.** `ninshubur export digest --profile <client> --format md`

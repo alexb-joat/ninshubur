@@ -578,6 +578,7 @@ class Scheduler:
         self.cfg = cfg
         self.home = home
         self.fetcher = fetcher
+        fetcher.long_chain_is_a_failure = True  # a crawl asks again later; `order try` and the explorer are not scheduled
         self.ingestor = ingestor
         self._inbox = None  # the explorer hand-off's reader, made at the first tick (read_explorer_inbox)
         self.now = now
