@@ -433,7 +433,29 @@ def test_an_old_database_opens_unchanged_and_its_pages_become_due(home, shop):
     assert s.run() == ["/list"] and s.asked == [("/list", False)] and s.run() == []
 
 
-# -- the line ---------------------------------------------------------------------------------------------------------
+# -- sent to another page ---------------------------------------------------------------------------------------------
+def test_a_page_now_sent_to_a_listing_is_a_miss_and_ends_after_three(shop):
+    s = shop({"/d/oar": shelf_page({"oar": "A"}), "/list": shelf_page({"welcome": "Z"})})
+    s.offer("/d/oar")
+    s.run()
+    held = s.items()
+    s.pages["/d/oar"] = "->/list"
+    for miss in (1, 2, 3):
+        assert "/d/oar" in s.run(7 * DAY)
+        assert s.items() == held and s.row("/d/oar")["misses"] == miss
+    assert s.run(7 * DAY) == []
+
+
+def test_a_page_that_was_redirected_when_it_gave_its_records_is_still_read(shop):
+    s = shop({"/d/oar": "->/d/oar-long", "/d/oar-long": shelf_page({"oar": "A"})})
+    s.offer("/d/oar")
+    s.run()
+    s.pages["/d/oar-long"] = shelf_page({"oar": "B"})
+    assert "/d/oar-long" in s.run(7 * DAY)
+    assert s.items()["oar"]["publisher"] == "B" and s.row("/d/oar")["misses"] == 0
+
+
+# -- the line---------------------------------------------------------------------------------------------------------
 LINE = {"v": 2, "id": "a" * 24, "order": "tides", "fields": {"name": "north", "page": "https://shelf.example/d/north"},
         "site": "shelf.example", "page": "https://shelf.example/list", "stage": "trial", "taint": [], "found_at": NOW}
 

@@ -61,7 +61,8 @@ SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL"
 # second reads in a row gave none, how often it was read earlier on the day of ``fetched_at`` (each is a page of the order's day), and
 # what its records were read with (``cycle.OrderRead.mark``; null when an unchanged page has to come back in full).
 FRONTIER_COLUMNS = {"order_id": "TEXT", "gave_at": "REAL", "misses": "INTEGER NOT NULL DEFAULT 0",
-                    "earlier_today": "INTEGER NOT NULL DEFAULT 0", "read_as": "TEXT"}
+                    "earlier_today": "INTEGER NOT NULL DEFAULT 0", "read_as": "TEXT",
+                    "ended": "TEXT"}  # the address its records came from, after redirects
 MAX_MISSES = 3   # second reads in a row without a record, after which the page is not read again
 # A second read the site was too busy for, or did not answer, is no miss: the page waits this many days at most, one day longer
 # after each such read in a row.
@@ -360,10 +361,12 @@ class Frontier:
                                    pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?
                                  WHERE site=(SELECT site FROM explorer_frontier WHERE url=?)""", (today, today, url))
 
-    def gave(self, url: str, mark: str | None) -> None:
-        """``url``'s records were handed to its order: it is due again later, and ``mark`` says what they were read with."""
+    def gave(self, url: str, mark: str | None, ended: str) -> None:
+        """``url``'s records, read at ``ended``, were handed to its order: it is due again later, and ``mark`` says what they
+        were read with."""
         with self.conn:
-            self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=? WHERE url=?", (self.now(), mark, url))
+            self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=?, ended=? WHERE url=?",
+                              (self.now(), mark, ended, url))
 
     def forget_read_as(self, url: str) -> None:
         """Before a page is asked for again: whatever happens before its records are handed off, it comes back in full next time."""

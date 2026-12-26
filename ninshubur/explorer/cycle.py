@@ -113,6 +113,11 @@ class _Recipe:
     sent: bool = True
 
 
+def _address(url: str) -> str:
+    """``url`` without what two spellings of one page differ in: ``www.``, a closing slash, session and tracking parameters."""
+    return traps.canonical(url).replace("://www.", "://", 1).rstrip("/")
+
+
 def _recipe_for(home, spec: OrderRead | None, row: dict, final: str) -> tuple[dict | None, _Recipe | None]:
     """The order's ``how`` block with the current recipe for this page's site and shape added, when the order's switch is on and
     person fields are off; else ``(None, None)`` and the page is read exactly as without recipes. A recipe file that does not
@@ -427,15 +432,17 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         if gone and not again:  # a page that was read stays read, for when its site is opened again
             _mark(fr, row, "rejected", gone)
         return None
+    if again and out.code in ("ok", "unchanged") and _address(out.final_url or url) not in (
+            _address(url), _address(row.get("ended") or url)):
+        # sent somewhere its records did not come from (the page is gone, and a listing or the front page answers for it):
+        # what that says is not this page's, so it is a miss
+        out = replace(out, code="sent_elsewhere", body=b"")
     if out.code == "unchanged":
         fr.unchanged(url, mark)
         step = ladder.after_fetch(site, url, code="ok", clean=True, taint=None, addrs=out.addrs, again=True)
         rep.lines.append(Line(url, out.code, out.status, out.bytes, stage=step.after, stopped=step.stopped,
                               moved=f"{step.before} -> {step.after}" if step.before != step.after else ""))
         return None
-    if again and out.code == "ok" and urlsplit(out.final_url or url).path in ("", "/") and urlsplit(url).path not in ("", "/"):
-        # the page is gone and the site shows its front page: what that says is not this page's, so it is a miss
-        out = replace(out, code="sent_to_front_page", body=b"")
     code, page, how_refused = out.code, None, False
     with_recipe, recipe = (None, None)
     if out.body:
@@ -522,7 +529,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 if recs and on_records and wrote is not False:  # not written: tried again on its next page
                     yields.mark_handed(fr.conn, todo)
             elif wrote is not False:
-                fr.gave(url, mark)
+                fr.gave(url, mark, out.final_url or url)
             line.records = len(recs)
             rep.records += recs
     rep.lines.append(line)

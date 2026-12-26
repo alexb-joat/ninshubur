@@ -1360,8 +1360,8 @@ hold whatever the count says.
 order records is read again. It takes the room new pages leave in a run, as a page of the order's pages a day and of the site's,
 with robots.txt asked and every other limit as for any page. When the site says the page is unchanged (304), only the date of
 the read moves. A record that reads differently is changed in its row, with the change on record. A record the page no longer
-shows stays in the table, and a read that fails or gives no record changes nothing. A read that gives no record, or sends a page
-on to the site's front page, counts against the page: after three in a row it is not read again. A site that is busy (429, 5xx) or
+shows stays in the table, and a read that fails or gives no record changes nothing. A read that gives no record, or is sent
+on from the address its records came from (to a listing or the front page, say), counts against the page: after three in a row it is not read again. A site that is busy (429, 5xx) or
 does not answer counts against nothing: the page is asked on a later day (UTC), not before the `Retry-After`, one day later each
 time in a row, up to a week. A price or another value that changes keeps its row, told apart by the record's name, links, days and required
 texts (their case, spacing, closing signs and a link's session id do not count). Where that does not single out one row (two things of one name on a page, or another page's copy was stored last), a
