@@ -615,3 +615,14 @@ def test_a_week_asked_on_robots_txt_leaves_the_url_queued_and_the_site_without_a
     assert line.code == "retry_after" and not line.stopped
     assert e.fr.conn.execute("SELECT status FROM explorer_frontier").fetchone()[0] == "queued"
     assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='busy.example'").fetchone()[0] == 0
+
+
+def test_unreadable_waits_leave_the_url_queued_and_the_site_without_a_miss(home, policy):
+    e = Env(home, policy, {})
+    (home / "explorer").mkdir(parents=True, exist_ok=True)
+    (home / "explorer" / "pace.db").write_bytes(b"this is no database, " * 500)
+    e.fr.offer("https://busy.example/")
+    line = e.cycle().lines[0]
+    assert line.code == "waits_unreadable" and not line.stopped and not e.seen.calls
+    assert e.fr.conn.execute("SELECT status FROM explorer_frontier").fetchone()[0] == "queued"
+    assert e.fr.conn.execute("SELECT probe_misses FROM explorer_sites WHERE site='busy.example'").fetchone()[0] == 0

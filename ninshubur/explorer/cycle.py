@@ -347,8 +347,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 return _clock_jump(fr)
             if online and not online():  # nothing answered: is it the site, or this machine's network?
                 return _offline(fr)
-            if gate.probe_error == "retry_after":  # nothing was asked: the URL stays queued for when the host said
-                rep.lines.append(Line(url, "retry_after", stage="candidate"))
+            if gate.probe_error in ("retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued
+                rep.lines.append(Line(url, gate.probe_error, stage="candidate"))
                 return None
             now = ladder.site(site)
             if now.get("status", "open") != "open":  # the gate stopped it: the probe would have reached a denied address
@@ -374,7 +374,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         return f"the STOP file exists ({gate.stop_path})"
     if out.code == "byte_budget":
         return NO_BUDGET
-    if out.code == "retry_after":  # nothing was asked (the host's Retry-After has not passed): the URL stays queued
+    if out.code in ("retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued
         rep.lines.append(Line(url, out.code, None, 0, stage=ladder.site(site).get("stage", "candidate")))
         return None
     if out.status is None and _jumped(fr, at):

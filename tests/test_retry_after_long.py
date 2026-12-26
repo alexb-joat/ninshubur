@@ -190,8 +190,8 @@ def test_a_stored_wait_that_cannot_be_read_sends_nothing(home, policy, damage, m
     finally:
         if lock:
             lock.close()
-    assert r.error == "refused:retry_after" and not seen.calls
-    why = [e["reason"] for e in read_jsonl(home / "logs" / "policy.jsonl") if e.get("code") == "retry_after"][-1]
+    assert r.error == "refused:waits_unreadable" and not seen.calls  # no host said to wait: the file can't be read
+    why = [e["reason"] for e in read_jsonl(home / "logs" / "policy.jsonl") if e.get("code") == "waits_unreadable"][-1]
     assert "can't be read" in why and "pace.db" in why
 
 
@@ -264,8 +264,29 @@ def test_explore_run_ends_with_an_error_when_no_wait_can_be_read(cli, home, monk
     cli("explore", "offer", "https://ex.org/a")
     if broken:
         damaged(home)
-    code = "retry_after" if broken else "ok"
+    code = "waits_unreadable" if broken else "ok"
     setup(monkeypatch, answers(True), cycle.CycleReport(lines=[cycle.Line(url="https://ex.org/a", code=code)]))
     status, out = cli("explore", "run")
     assert status == (1 if broken else 0), out
     assert ("rename it" in out and str(pace_path(home)) in out) is broken
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_explore_status_says_when_the_stored_waits_cannot_be_read(cli, home, monkeypatch, broken):  # noqa: F811
+    monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
+    cli("explore", "offer", "https://ex.org/a")
+    if broken:
+        damaged(home)
+    status, out = cli("explore", "status")
+    assert status == 0, out
+    assert ("can't be read" in out and "No site is asked" in out and "rename it" in out) is broken
+
+
+def test_unreadable_waits_are_no_failure_of_a_source(home):
+    write_config(home)
+    env = Env(home, {})
+    damaged(home)
+    report = env.run_once(force=True)[0]
+    assert report.held_off == report.fetched > 0 and not env.seen.calls
+    row = env.source("confs")
+    assert (row["fail_count"], row["health"]) == (0, "ok")

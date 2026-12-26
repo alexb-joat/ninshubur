@@ -166,6 +166,7 @@ The table (waits and caps are what `ninshubur/stopcodes.py` holds; `tests/test_s
 | `probe_no_answer` | environment | three probes got no answer: the site was down, or this machine could not reach it (a failed lookup, a robots.txt that did not answer). It is reopened after 1, 3, then 7 days, only when the cause was a transport fault; a refusal (robots disallow, a denied address) never is. | 1 d, 3 d, 7 d | 3 |
 | `robots_crawl_delay` | safety | robots.txt asks for a Crawl-delay over 600 s, more than Ninshubur waits between two requests: the site's own answer, like a Disallow, so each request is refused and a site the explorer stopped for it is not reopened by itself. | never | never resumes |
 | `retry_after` | safety | the host's Retry-After asks to be left alone for more than 600 s: its requests are refused until that time, and no site is stopped or loses a try for it. | never | never resumes |
+| `waits_unreadable` | safety | the stored Retry-After waits (explorer/pace.db) can't be read, so no host is asked until they can; no host said to wait, and no site is stopped or loses a try for it. | never | never resumes |
 | `resume_cap` | safety | a site was reopened up to its cap and stopped again for the same reason: Alex decides. | never | never resumes |
 | `ssrf_connect` | safety | a site's name resolved to a private or reserved address at connect time. | never | never resumes |
 | `ssrf_redirect` | safety | a redirect pointed at a private address or a port other than 443. | never | never resumes |

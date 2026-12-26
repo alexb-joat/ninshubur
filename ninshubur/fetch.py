@@ -843,7 +843,7 @@ class Fetcher:
         held = self.gate.held(host)
         if math.isinf(held):
             shared = self.gate.shared
-            return Refusal("retry_after", f"{host} is not asked: the stored Retry-After waits can't be read ({shared.error}). "
+            return Refusal("waits_unreadable", f"{host} is not asked: the stored Retry-After waits can't be read ({shared.error}). "
                                           + unreadable_remedy(str(shared.path)))
         return Refusal("retry_after", f"{host} asked to wait (Retry-After) until {now_iso(self.now() + held)}; "
                                       f"it is not asked before then")

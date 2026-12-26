@@ -163,8 +163,8 @@ class ExplorerGate:
             if f.error in ("Stopped", "stopped") or self.stopped:
                 out.code = "stopped"
                 return out  # left queued: nothing was asked, the next run picks it up
-            if out.code == "retry_after":
-                return out  # left queued as well: the host said when to come back
+            if out.code in ("retry_after", "waits_unreadable"):
+                return out  # left queued as well: the host said when to come back, or what it said can't be read
         elif f.findings:
             out.code = ",".join(x.code for x in f.findings)
             if any(x.code == "off_host_redirect" for x in f.findings) and f.headers.get("location"):

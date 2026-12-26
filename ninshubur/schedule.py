@@ -1003,7 +1003,7 @@ class Scheduler:
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
-                    if f.error == "refused:retry_after":  # nothing was asked: the page has not failed, it is for later
+                    if f.error in ("refused:retry_after", "refused:waits_unreadable"):  # nothing was asked: the page has not failed
                         report.held_off += 1
                     else:
                         self._bad(adapter, state, plan, report, codes=(f.error,), now=now)

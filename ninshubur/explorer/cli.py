@@ -13,7 +13,7 @@ from collections.abc import Callable
 
 from .. import clockwatch
 from ..db import one, rows
-from ..pace import unreadable_remedy, waits_problem
+from ..pace import pace_path, unreadable_remedy, waits_problem
 from . import store
 
 
@@ -585,6 +585,10 @@ def cmd_status(args, app) -> int:
         from .. import control
         note = read_stop(app.home) or control.read_stop(app.home)
         print("state:    " + (_stopped_line(app) if note else "not stopped (no STOP file)"))
+        waits = pace_path(app.home)
+        unreadable = waits_problem(waits)
+        if unreadable:
+            print(f"waits:    the stored Retry-After waits can't be read ({unreadable}). {unreadable_remedy(str(waits))}")
         why = _sandbox(app).unavailable()
         print("sandbox:  " + (f"unavailable: {why}" if why else "bwrap present (`explore check` proves the fences)"))
         used = ledger_sum(conn, "bytes", app.now() - 86400)  # the same rolling window the fetcher's budget uses
