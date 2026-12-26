@@ -355,6 +355,31 @@ def ledger_estimated(conn: sqlite3.Connection, kind: str, since: float) -> float
     return float(row["s"]) if row else 0.0
 
 
+# SQLite keeps a value of the wrong type as it is given (text in a column of numbers), and the code that reads it then fails
+# for every source. These are the columns of ``sources`` the code counts or parses, by what may stand in them.
+_SOURCE_TYPES = (
+    (("enabled", "tier", "reputation", "interval_s", "base_interval_s", "max_interval_s", "next_due_at", "fail_count",
+      "created_at", "updated_at"), "'integer','real'"),
+    (("review_every_days", "reviewed_at", "last_run_at", "last_change_at"), "'integer','real','null'"),
+    (("params", "state"), "'text'"),
+)
+_SOURCE_COLUMNS = [(c, f"typeof({c}) IN ({kinds})") for columns, kinds in _SOURCE_TYPES for c in columns]
+# Put ``name NOT IN (UNREADABLE_SOURCES)`` in a query that reads those columns. The rows stay in the database as they are.
+UNREADABLE_SOURCES = "SELECT name FROM sources WHERE NOT (" + " AND ".join(ok for _, ok in _SOURCE_COLUMNS) + ")"
+
+
+def unreadable_sources(conn: sqlite3.Connection) -> dict[str, str]:
+    """``{source: column}`` for every source whose row holds a value of the wrong type."""
+    case = " ".join(f"WHEN NOT {ok} THEN '{c}'" for c, ok in _SOURCE_COLUMNS)
+    found = conn.execute(f"SELECT name, CASE {case} END FROM sources ORDER BY name").fetchall()
+    return {r[0]: r[1] for r in found if r[1] is not None}
+
+
+def unreadable_text(name: str, column: str) -> str:
+    return (f"source {name}: its row in the database has a value of the wrong type in {column}, so it is left out until "
+            "that is put right. Nothing was deleted; the other sources go on.")
+
+
 def rows(conn: sqlite3.Connection, sql: str, params: Iterable[Any] = ()) -> list[dict]:
     return [dict(r) for r in conn.execute(sql, tuple(params)).fetchall()]
 

@@ -34,7 +34,8 @@ from . import admission, clockwatch, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
-from .db import j, ledger_estimated, ledger_sum, one, rows, uj
+from .db import (UNREADABLE_SOURCES, j, ledger_estimated, ledger_sum, one, rows, uj, unreadable_sources,
+                 unreadable_text)
 from .fetch import STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
@@ -598,6 +599,7 @@ class Scheduler:
         self._store_failed: tuple[int, str, float] | None = None  # (crawls in a row not stored, storage_code, when)
         self._unadmitted: set[str] = set()  # sources already named in policy.jsonl as lacking an admission record
         self._unusable: set[str] = set()  # sources already said to be impossible to set up
+        self._unreadable: set[str] = set()  # sources already said to have a row that can't be read
         self._config_stamp = self._stamp()
 
     def _reader(self, adapter: Adapter, src: SourceConfig) -> str:
@@ -730,15 +732,21 @@ class Scheduler:
 
     def sync_sources(self) -> list[str]:
         names = []
+        bad = unreadable_sources(self.conn)
+        for name, column in bad.items():
+            if name not in self._unreadable:  # once, not once per tick
+                self.ingestor.policy_log.write({"event": "source_row_unreadable", "source": name,
+                                                "detail": unreadable_text(name, column)})
+        self._unreadable = set(bad)
         for src in self.cfg.sources.values():
-            if not self._usable(src):
+            if src.name in bad or not self._usable(src):
                 continue
             self.ingestor.ensure_source(src, self.adapter(src.adapter).spec)
             names.append(src.name)
         for row in rows(self.conn, "SELECT name, adapter, health FROM sources"):
             if row["adapter"] == "explorer":  # the explorer's inbox source: never fetched, not in config by design
                 continue
-            if row["name"] not in self.cfg.sources:
+            if row["name"] not in self.cfg.sources and row["name"] not in bad:
                 self.ingestor.set_enabled(row["name"], False, "removed from config")
                 if row["health"] == "ok":  # a suspicion, a quarantine or a lapsed review stays on record
                     self.ingestor.set_health(row["name"], "disabled", "removed from config")
@@ -760,7 +768,8 @@ class Scheduler:
         crawl lock and asking whether the network is up. ``run`` keeps it, so its report names the source and the fix."""
         now = self.now() if now is None else now
         out = []
-        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') ORDER BY next_due_at"):
+        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
+                                   f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
             if src is None or not self._usable(src):
                 continue
@@ -1232,6 +1241,11 @@ class Scheduler:
             if (only or src.enabled) and (found := unusable_setting(src)) is not None:
                 unusable.append(RunReport(source=n, health="-", note=unusable_text(n, found[1])))
         names = [n for n in names if n in self.cfg.sources and unusable_setting(self.cfg.sources[n]) is None]
+        bad = unreadable_sources(self.conn)
+        if not admitted_only:  # named in a person's run, as above
+            unusable += [RunReport(source=n, health="-", note=unreadable_text(n, c)) for n, c in bad.items()
+                         if n == only or not only]
+        names = [n for n in names if n not in bad]
         sem = asyncio.Semaphore(max(1, self.max_concurrent))
 
         async def one_source(n: str) -> RunReport:
@@ -1319,7 +1333,7 @@ class Scheduler:
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""
         row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
-                             "ORDER BY next_due_at LIMIT 1")
+                             f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at LIMIT 1")
         stopped = control.stop_path(self.home).exists()
         return {"step": "idle", "ts": round(time.time(), 3), "source": None, "verdict": "stopped" if stopped else "idle",
                 "reason": "all fetching is stopped" if stopped else "nothing fetching",
@@ -1514,6 +1528,11 @@ def health_label(row: dict) -> str:
 def status_summary(conn: sqlite3.Connection, now: float) -> dict:
     srcs = rows(conn, "SELECT name, adapter, tier, reputation, enabled, health, health_reason, interval_s, next_due_at, last_run_at, "
                       "last_change_at, fail_count, reviewed_at, review_every_days, state FROM sources ORDER BY name")
+    for s in srcs:
+        if s["name"] in (bad := unreadable_sources(conn)):  # shown, with nothing of its row that could fail to print
+            s.update(dict.fromkeys(("tier", "reputation", "enabled", "interval_s", "next_due_at", "fail_count"), 0),
+                     last_run_at=None, last_change_at=None, reviewed_at=None, review_every_days=None, state="{}",
+                     health="unreadable", health_reason=unreadable_text(s["name"], bad[s["name"]]))
     by_health: dict[str, int] = {}
     for s in srcs:
         s["gone"] = gone_text(uj(s.pop("state")))  # the adapter's own state stays out of the summary

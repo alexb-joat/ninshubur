@@ -62,7 +62,7 @@ from pathlib import Path
 
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
-from .db import connect_readonly, db_path
+from .db import UNREADABLE_SOURCES, connect_readonly, db_path, unreadable_sources, unreadable_text
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
@@ -161,7 +161,7 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
         for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
                      _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
-                     _feed_unread,
+                     _feed_unread, _source_row_unreadable,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
@@ -540,6 +540,21 @@ def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
     return ""
 
 
+def _source_row_unreadable(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        bad = unreadable_sources(conn)
+    finally:
+        conn.close()
+    if not bad:
+        return None
+    name, column = next(iter(bad.items()))
+    more = f" ({len(bad) - 1} more rows are like it)" if len(bad) > 1 else ""
+    return Reason("source_row_unreadable", unreadable_text(_name(name), column) + more, now, "degraded")
+
+
 def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]], *,
                      untested: frozenset[str] = frozenset()) -> Reason | None:
     conn = _main_conn(home)
@@ -549,7 +564,8 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]],
         found = conn.execute("""SELECT s.name, s.adapter, s.next_due_at, s.interval_s, s.base_interval_s, s.state,
                                        MAX(a.admitted_at) AS admitted_at
                                 FROM sources s JOIN admissions a ON a.source = s.name
-                                WHERE s.enabled=1 AND s.health IN ('ok','suspect') GROUP BY s.name""").fetchall()
+                                WHERE s.enabled=1 AND s.health IN ('ok','suspect')
+                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """) GROUP BY s.name""").fetchall()
     finally:
         conn.close()
     late = []
@@ -603,6 +619,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
         found = conn.execute("""SELECT s.name, s.adapter, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at,
                                        s.review_every_days
                                 FROM sources s WHERE s.enabled=1 AND s.health<>'disabled'
+                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """)
                                   AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
                                 ORDER BY s.name""").fetchall()
     finally:
