@@ -335,8 +335,8 @@ ninshubur sources add us-drug-labels --adapter openfda --param 'ingredients=[ibu
 ninshubur run
 ```
 
-Open both links and read the terms before you add it: they were not opened when this example was written, and the adapter has so
-far run on invented samples only, never against the live service. `sources add` tests only the label of the first ingredient: if
+Open both links and read the terms before you add it: they were not opened when this example was written. The adapter has run against the live
+service on one day, 24 December 2026, with four medicines, before the repairs described here; its tests use invented samples. `sources add` tests only the label of the first ingredient: if
 openFDA has none for it, the source is refused.
 
 What it reads and how it reads:
@@ -345,7 +345,9 @@ What it reads and how it reads:
   name is left out, and `sources add` and `run` say so. In labels and recalls, St. John's wort is found however its full stop,
   apostrophe and hyphens are written (st johns wort). openFDA itself is asked for the name as you list it, so give the usual
   spelling.
-- **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
+- **Labels.** One per ingredient: the newest one that has a drug interactions section, with its date and how many such labels
+  openFDA has. The newest label of all is often a shop product's without that section; a medicine with no such label shows none,
+  also when another of its labels has a boxed warning or contraindications. It can be the label of a product that
   combines several ingredients; the active ingredients openFDA gives for it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
   whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed

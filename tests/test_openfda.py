@@ -48,11 +48,13 @@ def _label_body(name: str = "examplamine", **over) -> dict:
 
 
 # -- what is asked -------------------------------------------------------------------------------------------------
-def test_each_ingredient_asks_for_its_newest_label_on_the_fixed_host():
+def test_each_ingredient_asks_for_its_newest_label_that_has_interactions_on_the_fixed_host():
+    # The newest label of all can be a shop product's, which has no such section: the live run on 24 Dec 2026 got one for ibuprofen.
     plan = _plan("label", "examplamine")
     u = urlsplit(plan.url)
     assert (u.scheme, u.hostname, u.path) == ("https", "api.fda.gov", "/drug/label.json")
-    assert parse_qs(u.query) == {"search": ['openfda.substance_name:"examplamine"'], "sort": ["effective_time:desc"], "limit": ["1"]}
+    assert parse_qs(u.query) == {"search": ['openfda.substance_name:"examplamine" AND _exists_:drug_interactions'], "sort": ["effective_time:desc"],
+                                 "limit": ["1"]}
 
 
 @pytest.mark.parametrize("bad", ['x" OR set_id:"1', "a/b", "a&limit=1000", "", "-x", 7, None, "é", "a\nb", "x" * 61])
@@ -173,7 +175,7 @@ def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
     out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
                  _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
     assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
-    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of the 214 labels openFDA found for examplamine" in out
+    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of the 214 labels with a drug interactions section openFDA found for examplamine" in out
     assert "drugInfo.cfm?setid=11111111-" in out
     assert "recall D-0002-2026, Class II, date 2026-09-02" in out and "failed dissolution test" in out
     assert out.count(WARNING) == 3                                        # the label and each of the two recalls
@@ -260,6 +262,29 @@ def test_a_silent_label_with_a_section_that_could_not_be_read_is_not_checked():
     a = _read("label", "examplamine", _label_body(drug_interactions=["Invented text on samplitol."]))
     b = _read("label", "samplitol", _label_body("samplitol", set_id="43333333-3333-4333-8333-333333333333", contraindications={"a": 1}))
     assert "the samplitol label was not checked for examplamine: a section of it could not be read (contraindications)" in _lines(_src(), a, b)
+
+
+def test_the_listing_ends_with_every_pair_in_short():
+    src = _src()
+    out = _lines(src, _read("label", "examplamine", _label_body(drug_interactions=["Avoid samplitol."])),
+                 _read("label", "samplitol", _label_body("samplitol", set_id="43333333-3333-4333-8333-333333333333")))
+    lines = out[out.index("Every pair in short:"):].splitlines()
+    assert lines == ["Every pair in short:",
+                     "  examplamine and samplitol: the examplamine label names samplitol in its drug interactions",
+                     "  examplamine and samplitol: examplamine is not mentioned in the samplitol label (looked for in the only section openFDA gives)",
+                     "  Not mentioned says only that the name was not found. A label can name a group of medicines instead of each one."]
+
+
+def test_one_ingredient_has_no_pairs_in_short():
+    src = _src(["examplamine"])
+    assert "in short" not in _lines(src, _read("label", "examplamine", _label_body(), src))
+
+
+def test_a_404_for_a_label_says_that_only_labels_with_interactions_were_asked_for():
+    src = _src(["examplamine"])
+    out = "\n".join(listing(get_adapter("openfda"), src, [], {"answers": {"openfda:label:examplamine": {
+        "ok": False, "code": "http_404", "seen": None, "tried": NOW, "good": None}}}))
+    assert "it finds no label with a drug interactions section" in out
 
 
 def test_no_stored_recall_is_said():
