@@ -441,6 +441,8 @@ def _said(outcome: str | None) -> tuple[str, bool]:
     """A frontier row's outcome as the page names it, and whether the page waits to be asked again: the note a busy answer leaves
     (``explorer/frontier.py``) holds the try and the second, which would make every busy page a cause of its own."""
     said = str(outcome or "unknown").partition(" | busy ")[0]
+    if said.startswith("taint_high "):  # its count and codes are for ``results.stopped_sites``
+        return "taint_high", False
     busy = _BUSY.fullmatch(said)
     return (busy[1], True) if busy else (said, False)
 
@@ -468,6 +470,13 @@ def order_losses(home: Path, order_id: str, now: float, days: int = ORDER_LOSS_D
         causes.append({"cause": clean(code, 60), "pages": k, "share": iv["share"], "lo": iv["lo"], "hi": iv["hi"],
                        "class": score._class_of(code)[0]})
     return {"days": days, "pages": n, "min_n": score.MIN_N, "causes": causes}
+
+
+def _lost(table: dict | None) -> dict:
+    """What the detectors keep out of the order's table, over all its pages (not the window of the causes): the table's own count
+    and lines, so the panel and the command line can't disagree."""
+    from . import results
+    return {"records": (table or {}).get("records_lost", 0), "lines": results.detector_lines(table or {})}
 
 
 def _page_whys(home: Path, order_id: str) -> dict[str, tuple[float, list[str]]]:
@@ -516,7 +525,9 @@ def order_trace(home: Path, order_id: str, now: float) -> dict:
     whys = _page_whys(home, order_id)
     out = []
     for url, host, status, added, fetched, outcome in rows_:
-        if fetched is None:
+        if fetched is None and status == "dropped":   # never read, and it won't be: not "waiting"
+            step, result, loss, at = "dropped", "", clean(_said(outcome)[0], 60), added
+        elif fetched is None:
             step, result, loss, at = "queued", "waiting for the explorer", None, added
         elif outcome == "ok":
             n = per_page.get(url, 0)
@@ -695,9 +706,10 @@ def order_detail(home: Path, order_id: str, now: float) -> tuple[int, dict]:
     except orders.OrderError as e:
         return 404, {"error": clean(e, 300)}
     fc = forecast.forecast(order, home, now, others=orders.load_running(home))   # as ``order preview`` counts them
+    table = order_table_for(home, order, now)
     return 200, {"generated_at": now, "order": order.to_data(), "hash": digest, "row": _order_row(order, home, now),
                  "forecast": fc.as_json(), "forecast_lines": forecast.lines(fc), "trace": order_trace(home, order.id, now),
-                 "losses": order_losses(home, order.id, now), "table": order_table_for(home, order, now),
+                 "losses": {**order_losses(home, order.id, now), "lost": _lost(table)}, "table": table,
                  "fill": order_fill(home, order, now), "audit": _audit_rows(home, order.id),
                  "next_run": next_run(home, now), "required": order.required}
 

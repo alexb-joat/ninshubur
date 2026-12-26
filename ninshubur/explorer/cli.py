@@ -404,7 +404,8 @@ def cmd_run(args, app) -> int:
         _say_stopped(rep.stopped_for_alex)
         if rep.records or writer.failed:
             print(f"handoff: {writer.written} written to {out_dir(app.home)}, {writer.refused} not written"
-                  + (f" ({writer.failed})" if writer.failed else ""))
+                  + (f" ({writer.failed})" if writer.failed else
+                     " (" + ", ".join(f"{k} {v}" for k, v in sorted(writer.reasons.items())) + ")" if writer.reasons else ""))
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
         offline = heartbeat.halt_code(rep.halted) == "offline"

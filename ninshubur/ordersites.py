@@ -13,6 +13,7 @@ import contextlib
 import re
 import shlex
 import sqlite3
+import time
 from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ MAX_URL = 200       # a longer page address isn't printed inside a command
 
 NOTHING_THERE = {"no_structured_data": "held nothing the order's paths or labels point at",
                  "recipe_no_match": "held no record the order's recipe could find",
+                 "taint_high": "gave nothing, as a detector found high-severity content there",
                  "how_too_large": "were read without the order's `how`, which is too large to send along"}
 _NO_USABLE = re.compile(r"no usable (.+), which the order requires")
 
@@ -263,6 +265,19 @@ def _site(order: Order, site: str, rows: list[tuple], state: dict, events: dict,
     return out
 
 
+def _lost(home: Path, order: Order) -> list[str]:
+    """What the detectors keep out of the order's table, in the lines its other views use; ``[]`` when the database can't be read."""
+    from .results import detector_lines, order_table, with_stopped
+    try:
+        with contextlib.closing(connect_readonly(home)) as conn:
+            table = order_table(conn, order, time.time())
+    except FileNotFoundError:
+        table = {"order": order.id, "left_out": 0}
+    except (OSError, sqlite3.Error):
+        return []
+    return detector_lines(with_stopped(home, table))
+
+
 def sites(home: Path, order: Order) -> dict:
     """``{"sites", "log", "queue_read"}``: one entry per site the order names or has pages on; ``log`` is how much of the explorer's log the
     reasons come from (``orderfill.read_events``)."""
@@ -275,7 +290,7 @@ def sites(home: Path, order: Order) -> dict:
     for p in pages:
         by.setdefault(p[1], []).append(p)
     return {"sites": [_site(order, s, rows, states.get(s, {}), events, stored, handed.get(s, (0, 0.0)), _taken(starts.get(s, []), taken))
-                      for s, rows in by.items()], "log": log, "queue_read": True}
+                      for s, rows in by.items()], "log": log, "queue_read": True, "lost": _lost(home, order)}
 
 
 def _line(s: dict) -> str:
@@ -323,4 +338,5 @@ def lines(got: dict) -> list[str]:
         out.append("only the end of the explorer's log was read, so the oldest reasons are not counted")
     elif got["log"] == "unreadable":
         out.append("the explorer's log could not be read, so some reasons are missing")
+    out += got.get("lost", [])
     return out

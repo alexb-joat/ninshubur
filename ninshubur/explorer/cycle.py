@@ -67,6 +67,7 @@ class Line:
 
 
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
+TAINT_LOST = "taint_high"  # a frontier row's word for a page a high finding kept out, with the count and the codes after it
 HOW_TOO_LARGE = "how_too_large"       # the order's ``how`` block does not fit the request line: its URLs are read as plain pages
 RECIPE_NO_MATCH = "recipe_no_match"   # the page was read with the order's recipe (no structured data) and the recipe gave no record
 
@@ -410,6 +411,9 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             outcome = RECIPE_NO_MATCH
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
+        if page.taint == "high" and code == "ok":  # not "ok": the page's records are lost, and the views count them from here
+            lost = page.lost_mapped if spec is not None else page.lost_events
+            outcome = f"{TAINT_LOST} lost={lost} codes={','.join(page.taint_worst)}"
     mapped = _order_fields(page) if spec is not None and page is not None else []
     past: set[str] = set()  # of ``ids``, the events that are already over: kept and handed on, but not new
     if page is None:

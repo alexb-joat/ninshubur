@@ -402,6 +402,8 @@ class Page:
     notes: list[str] = field(default_factory=list)
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
     recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
+    lost_events: int = 0  # records of a page with a high finding, which are not kept: how many, never what
+    lost_mapped: int = 0  # the same for an order's records
     left_out: int = 0  # records the page lists past the most one page may give (not read)
 
 
@@ -485,12 +487,17 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 clean["url"] = record_url(clean["url"]) if clean["url"] else ""
                 records.append(clean)
     useful = any(r["start"] or r["url"] for r in records)
+    lost_events, lost_mapped = 0, 0
+    if taint == "high":
+        lost_events = sum(1 for r in o["records"] if sanitize_str(r.get("name"), RECORD_CAPS.get("name", 200)))
+        lost_mapped = sum(1 for r in mapped_in if _clean_mapped(r, link_fields))
     return Page(title=sanitize_str(o["title"], 300) or "", description=sanitize_str(o["description"], 500) or "",
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
                 taint_worst=detectors.codes(f for f in findings if f.severity == taint), taint_detail=tuple(detail),
                 limited=o["limited"],
                 useful=useful, texts_scanned=len(texts), mapped=mapped,
+                lost_events=lost_events, lost_mapped=lost_mapped,
                 left_out=o.get("left_out", 0),
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
                 recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)
