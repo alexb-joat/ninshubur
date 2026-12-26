@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """A page with a hostile record name: the detectors keep the whole page out, and every view of the order's table says so.
 
 The pages are the invented loom pages, with one name on the first site's list page changed."""
