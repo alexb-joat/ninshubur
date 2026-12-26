@@ -31,7 +31,7 @@ from .companies import ALIASES_FILE, evidence_items
 from .companies import companies as company_list
 from .companies import dupes as company_dupes
 from .config import TOP_KEYS, ConfigError, SourceConfig, amount, load_config
-from .db import connect, connect_readonly, db_path, j, one, rows, uj
+from .db import connect, connect_readonly, db_path, j, one, rows, uj, unreadable_sources, unreadable_text
 from .envvars import FOLDER_VARS, load_dotenv
 from .explorer import cli as explorecli
 from .explorer.cli import add_commands as add_explore_commands
@@ -981,7 +981,11 @@ def cmd_sources_list(args, app: App) -> int:
     app.scheduler.sync_sources()
     if not app.cfg.sources:
         print(_no_sources(app))
+    bad = unreadable_sources(app.conn)
     for src in app.cfg.sources.values():
+        if src.name in bad:
+            print(unreadable_text(src.name, bad[src.name]))
+            continue
         row = app.ingestor.source(src.name) or {}
         print(f"{src.name:<20} {src.adapter:<12} T{src.tier} rep {row.get('reputation', 0):.2f} "
               f"{health_label(row) if row else '?':<20} "
@@ -1242,12 +1246,21 @@ def cmd_sources_review(args, app: App) -> int:
     if row is None:
         print(f"unknown source {args.name!r}", file=sys.stderr)
         return 2
-    print(f"{args.name}: health {row['health']} ({row['health_reason'] or '-'}), reputation {row['reputation']:.2f}, "
-          f"taint events 24h {app.ingestor.taint_events_24h(args.name)}")
+    column = unreadable_sources(app.conn).get(args.name)
+    if column:
+        print(unreadable_text(args.name, column))
+    else:
+        print(f"{args.name}: health {row['health']} ({row['health_reason'] or '-'}), reputation {row['reputation']:.2f}, "
+              f"taint events 24h {app.ingestor.taint_events_24h(args.name)}")
     for q in rows(app.conn, "SELECT ts, severity, detector_codes, url_hash, excerpt_hash, action FROM quarantine WHERE source=? "
                             "ORDER BY ts DESC LIMIT 20", (args.name,)):
         print(f"  {app.local(q['ts'])}  {q['severity']:<9} {q['action']:<18} {q['detector_codes']}  "
               f"url#{q['url_hash'] or '-'} excerpt#{q['excerpt_hash'] or '-'}")
+    if column:  # nothing of this row is read or written: a --clear would store new values over the fault
+        if args.clear or args.clear_event:
+            print("nothing was cleared", file=sys.stderr)
+            return 1
+        return 0
     state = uj(row["state"])
     if text := unread_feeds_text(args.name, state, full=True):
         print(f"  {text}")

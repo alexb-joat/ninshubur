@@ -1531,6 +1531,7 @@ def status_summary(conn: sqlite3.Connection, now: float) -> dict:
     for s in srcs:
         if s["name"] in (bad := unreadable_sources(conn)):  # shown, with nothing of its row that could fail to print
             s.update(dict.fromkeys(("tier", "reputation", "enabled", "interval_s", "next_due_at", "fail_count"), 0),
+                     adapter="?",
                      last_run_at=None, last_change_at=None, reviewed_at=None, review_every_days=None, state="{}",
                      health="unreadable", health_reason=unreadable_text(s["name"], bad[s["name"]]))
     by_health: dict[str, int] = {}

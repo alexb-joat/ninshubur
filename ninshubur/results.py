@@ -35,7 +35,7 @@ from .analyze import qualify as Q
 from .companies import Resolver, evidence_items
 from .companies import companies as company_list
 from .config import Config, load_config
-from .db import connect, connect_readonly, uj
+from .db import UNREADABLE_SOURCES, connect, connect_readonly, uj, unreadable_sources, unreadable_text
 from .db import rows as db_rows
 from .policy import Policy
 from .profiles import ProfileError, load_profiles
@@ -266,7 +266,7 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
     suggested = _suggestions(conn, profile)
     answers = _answers(conn, profile)
     fetched = {int(r[0]): r[1] for r in conn.execute("SELECT id, source_url FROM items WHERE kind='hiring' AND tainted=0 AND held=0")}
-    tiers = {r[0]: r[1] for r in conn.execute("SELECT name, tier FROM sources")}
+    tiers = {r[0]: r[1] for r in conn.execute(f"SELECT name, tier FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}
     out = []
     for c in summaries:
         name = clean(c.name, 80)
@@ -399,6 +399,8 @@ def scorecards(conn: sqlite3.Connection, now: float, days: int | None = WINDOW_D
     since = now - days * 86400.0 if days else 0.0
     win = f"last {days} days" if days else "all time"
     srcs = {r["name"]: r for r in db_rows(conn, "SELECT name, tier, reputation, health, health_reason FROM sources")}
+    for name, column in unreadable_sources(conn).items():  # still listed, with why, and with nothing from its row
+        srcs[name] = {"tier": None, "reputation": None, "health": "unreadable", "health_reason": unreadable_text(name, column)}
     names = set(srcs) | {r[0] for r in conn.execute("SELECT DISTINCT source FROM fetches WHERE ts>=? AND ts<=?", (since, now))}
     fetches = _by_source(conn, "SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=? GROUP BY source", (since, now))
     good = _by_source(conn, """SELECT source, COUNT(*) FROM fetches WHERE ts>=? AND ts<=?
@@ -433,9 +435,9 @@ def scorecards(conn: sqlite3.Connection, now: float, days: int | None = WINDOW_D
             "source": name,
             "in_config": s is not None,
             "tier": _setting(s["tier"] if s else None),
-            "reputation": _setting(round(float(s["reputation"]), 3) if s else None),
+            "reputation": _setting(round(float(s["reputation"]), 3) if s and s["reputation"] is not None else None),
             "health": {**_setting(s["health"] if s else None),
-                       "reason": clean(s["health_reason"], 160) if s and s["health_reason"] else None},
+                       "reason": clean(s["health_reason"], 300) if s and s["health_reason"] else None},
             "fetch_success": _share(good.get(name, 0), fetches.get(name, 0), win),
             "parse_success": _share(ok, ok + fail, "since the source was added"),
             "taint_events": _count(taints.get(name, 0), win),
