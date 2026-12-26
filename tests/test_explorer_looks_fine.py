@@ -34,6 +34,8 @@ FAILED = {
     "login title": ("page_login_wall", html("Sign in to Reef · Reef", "<form><input type='password'></form>")),
     "login text": ("page_login_wall", html("Reef", "<h1>Members</h1><p>You must be logged in to view this page.</p>")),
     "consent": ("page_consent_wall", html("Before you continue", "<p>We use cookies.</p><button>Accept all</button>")),
+    "oops, cannot find": ("page_not_found", html("Reef", NAV + "<h1>Oops! We can't find that page.</h1><p>Try the menu.</p>")),
+    "oops, not found": ("page_not_found", html("Reef", NAV + "<h1>Oops! Page not found</h1><p>Try the menu.</p>")),
     "soft 404": ("page_not_found", html("Page not found | Reef", NAV + "<h1>Page not found</h1><p>Try the menu.</p>")),
     "404 heading": ("page_not_found", html("Reef", NAV + "<h1>404 Not Found</h1>")),
     "soft 404 text": ("page_not_found", html("Reef", NAV + "<h2>Oh</h2><p>The page you are looking for does not exist.</p>")),
@@ -53,6 +55,9 @@ FINE = {
     "contact": html("Contact", "<h1>Contact</h1><p>Write to us at the harbour.</p><a href='/'>Home</a>"),
     "bare and tiny": html("Reserved", "<h1>Reserved name</h1><p>This name is set aside for examples in documents and is not a "
                           "service. Do not rely on it for testing.</p><a href='https://reef.example/'>More</a>"),
+    "a post filled by someone": html("Staff news", NAV + "<p>Since May the position has been filled by her, and the counts go on.</p>"),
+    "a role filled after a search": html("Our year", NAV + "<p>After a long wait the role has been filled after a long search.</p>"),
+    "a heading that starts with oops": html("Oops! We lost a net", NAV + "<h1>Oops! We lost a net</h1><p>It turned up.</p>"),
     "article about 404": html("Page not found: why our old links broke", NAV + "<h1>Page not found: why our old links broke</h1><p>"
                               "We moved the archive.</p>"),
     "long article with the words": html("Reef news", NAV + "<p>You must be logged in to comment.</p><p>" + PROSE + "</p>"),

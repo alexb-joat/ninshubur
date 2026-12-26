@@ -24,9 +24,10 @@ HEADS = (
                               r"|making sure you('re| are) not a (ro)?bot")),
     ("page_login_wall", _heads(r"(please )?(sign|log)[ -]?in( (to|with) [\w .'&-]{1,30}| to continue)?|login( required)?")),
     ("page_consent_wall", _heads(r"before you continue( to [\w .'-]{1,30})?")),
-    ("page_not_found", _heads(r"(error )?404( error)?|(404[ :–-]*)?(page |file )?not found|(sorry, )?(we (can't|cannot|couldn't) find"
+    ("page_not_found", _heads(r"((oops|sorry|whoops)[!,.]*\s+)?"
+                              r"((error )?404( error)?|(404[ :–-]*)?(page |file )?not found|(sorry, )?(we (can't|cannot|couldn't) find"
                               r" (that|this|the) page|"
-                              r"we (can(’|'|no)t|couldn't) find that|(that|this) page (can't|cannot|could not) be found|page (does not|doesn't) exist)")),
+                              r"we (can(’|'|no)t|couldn't) find that|(that|this) page (can't|cannot|could not) be found|page (does not|doesn't) exist))")),
     ("page_maintenance", _heads(r"(we(’|'| a)re )?(down|closed) for (scheduled )?maintenance|(we('ll| will) )?be (right )?back soon"
                                 r"|back soon|((site|service) (is )?)?temporarily unavailable")),
 )
@@ -41,7 +42,7 @@ BODIES = (
     ("page_not_found", re.compile(r"page you (asked for|requested|are looking for|were looking for|.re looking for)"
                                   r"[^.]{0,60}(does not|doesn.t|no longer) exists?|page you[^.]{0,40}(could not|cannot|can.t) be found",
                                   re.I)),
-    ("page_closed", re.compile(r"no longer accepting applications|(this )?(position|role|vacancy) has (now )?been filled|"
+    ("page_closed", re.compile(r"no longer accepting applications|(this )?(position|role|vacancy) has (now )?been filled(?! +(by|after)\b)|"
                                r"(this )?job (posting |advert )?(is|has been) (now )?closed|applications (are|have) (now )?closed|"
                                r"this (job|position) is no longer (available|open)", re.I)),
 )
