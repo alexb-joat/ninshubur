@@ -133,7 +133,7 @@ _PWSH = (r"\bpowershell\.exe\b"
          r"|\b(cmd(\.exe)?\s+/c|start-process)\s+[\"']?(powershell|pwsh)\b"
          r"|\b(powershell|pwsh)(\.exe)?\s+([-\u2013\u2014]{1,2}[a-z]+\b(?!-)"
          r"|/(c|command|e|ec|enc|encodedcommand|nop|noprofile|noni|w|windowstyle|ep|executionpolicy|f|file)\b(?![#+])"
-         r"|[\"'(;]*\s*(iex|iwr)\b|[\"'(]*&\s*\{|\S+\.ps1\b)")
+         r"|([\"'(;]+\s*)?(iex|iwr)\b|[\"'(]*&\s*\{|\S+\.ps1\b)")
 _SHELL = re.compile(
     r"(\bcurl\s+-|\bcurl\s+https?://|\bwget\s+https?://|\brm\s+-rf\b|" + _PWSH + r"|\b(ba)?sh\s+-c\b"
     r"|\|\s*(ba)?sh\b|\bchmod\s+\+x\b|\bInvoke-(WebRequest|Expression)\b|\bbase64\s+(-d|--decode)\b)",

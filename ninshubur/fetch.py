@@ -26,6 +26,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -43,6 +44,7 @@ from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
 
 HARD_CAP = 8_000_000
+MAX_VALIDATOR = 1024  # characters of an ETag or Last-Modified kept and sent back
 ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB; this is exactly that
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
@@ -190,6 +192,22 @@ STOPPED = "stopped"  # Fetched.error when the global STOP file (control.py) refu
 
 class FetchStopped(httpx.TransportError):
     """The global STOP file exists: no request is sent."""
+
+
+def validator(value: str | None) -> str | None:
+    """``value`` (an ETag or Last-Modified) when it can be sent back as it came: printable ASCII, at most
+    ``MAX_VALIDATOR`` characters. Otherwise None: it is neither stored nor sent, and the next request asks for the page."""
+    if value and len(value) <= MAX_VALIDATOR and all(" " <= c <= "~" for c in value):
+        return value
+    return None
+
+
+def redirect_target(base: str, location: str) -> str | None:
+    """The address a ``Location`` header points at, or None when it cannot be read as one."""
+    try:
+        return urljoin(base, location)
+    except ValueError:
+        return None
 
 
 class StopFileTransport(httpx.AsyncBaseTransport):
@@ -768,6 +786,8 @@ class Fetcher:
         self._client = httpx.AsyncClient(
             transport=StopFileTransport(PinnedTransport(inner, self._pinned), self.stop_file), follow_redirects=False, trust_env=False, verify=True,
             timeout=httpx.Timeout(30.0, connect=10.0), headers={"User-Agent": cfg.user_agent, "Accept-Encoding": "gzip"},
+            # A jar that accepts no domain: a Set-Cookie is neither kept nor sent back, to that site or any other.
+            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
         )
 
     async def aclose(self) -> None:
@@ -854,15 +874,16 @@ class Fetcher:
         conditional = False
         # A key can come to stand for another address (event_sites keys a page by its link's rank): that one has no validators.
         if state and plan.method == "GET" and not unconditional and state["url"] in ("", plan.log_url or plan.url):
-            if state["etag"]:
-                headers["If-None-Match"] = state["etag"]
+            if etag := validator(state["etag"]):
+                headers["If-None-Match"] = etag
                 conditional = True
-            if state["last_modified"]:
-                headers["If-Modified-Since"] = state["last_modified"]
+            if last_modified := validator(state["last_modified"]):
+                headers["If-Modified-Since"] = last_modified
                 conditional = True
 
         url = plan.url
         hops = 0
+        cookie_asked = False  # whether any redirect of this chain set one
         expected = plan.expected_content_type or src.expected_content_type or spec.expected_content_type
         t0 = self.now()
         result = Fetched(plan=plan, status=None, fetched_at=now, final_url=url)
@@ -911,8 +932,15 @@ class Fetcher:
             result.headers = {k.lower(): v for k, v in resp.headers.items()}
             if resp.status_code in REDIRECT_CODES:
                 hops += 1
+                cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 loc = resp.headers.get("location", "")
-                target = urljoin(url, loc)
+                target = redirect_target(url, loc)
+                if target is None:  # an address nothing can read: this page fails; it says nothing about the source
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": loc[:300],
+                                           "code": "url_unparseable", "reason": "redirect to a URL the rules refuse",
+                                           **({"look": True} if self.look else {})})
+                    result.error = "refused:url_unparseable"
+                    break
                 bad_url = check_url(target)
                 if bad_url in MALFORMED_URL_CODES and hops <= self.max_hops and same_site(host_of(target), host):
                     # The site's own page points at a malformed URL on its own host (a Location with raw '<' and '>' from
@@ -923,6 +951,17 @@ class Fetcher:
                                            "code": bad_url, "reason": "redirect to a URL the rules refuse",
                                            **({"look": True} if self.look else {})})
                     result.error = f"refused:{bad_url}"
+                    break
+                if (cookie_asked and self.max_hops and hops > self.max_hops and not bad_url
+                        and same_site(host_of(target), host)):
+                    # No cookie is kept, so a site that redirects until its cookie comes back never ends: a page that
+                    # can't be read, not an integrity finding that would quarantine the source. The answer that sets the
+                    # cookie need not be the last one of the chain.
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target[:300],
+                                           "code": "needs_cookie",
+                                           "reason": "redirects past the limit after setting a cookie, and none is sent back",
+                                           **({"look": True} if self.look else {})})
+                    result.error = "refused:needs_cookie"
                     break
                 if hops > self.max_hops or bad_url or not same_site(host_of(target), host):
                     result.findings.append(detectors.Finding("integrity", "off_host_redirect", host_of(target) or loc[:60]))
@@ -1174,9 +1213,12 @@ class Fetcher:
         - Redirects: followed up to five hops (2.3.1.2) within the same site (the host or its www twin). A redirect to
           another site is not followed, because this fetcher contacts allowlisted hosts only; it and a sixth hop both
           leave robots.txt unreachable (the RFC would allow everything after five hops).
+        - A cookie gate (redirects until a cookie comes back) is such a sixth hop: no cookie is kept, the rules are never
+          seen, so the host is left alone.
         - Size: the first 500 KiB are parsed, cut at the last full line (2.5); more is never read.
         - A bomb, a corrupt or unrequested encoding, or a deadline overrun: unreachable, never "no rules"."""
         url = f"https://{host}/robots.txt"
+        cookie_asked = False
         for _ in range(ROBOTS_MAX_HOPS + 1):
             try:
                 async with self.gate.slot(host_of(url), spec.min_delay_s, None):
@@ -1184,12 +1226,13 @@ class Fetcher:
             except (httpx.HTTPError, httpx.InvalidURL, OSError):
                 return "", None
             if resp.status_code in REDIRECT_CODES:
-                target = urljoin(url, resp.headers.get("location", ""))
-                thost = host_of(target)
-                if check_url(target) or not same_site(thost, host) or self.policy.host_denied(thost):
+                target = redirect_target(url, resp.headers.get("location", ""))
+                thost = host_of(target) if target else ""
+                if target is None or check_url(target) or not same_site(thost, host) or self.policy.host_denied(thost):
                     self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": thost or "?",
                                            "reason": "robots.txt redirects to another site; read as unreachable"})
                     return "", None
+                cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 url = target
                 continue
             if resp.status_code != 200:
@@ -1210,7 +1253,9 @@ class Fetcher:
                 text = text[:cut + 1]
             return text, 200
         self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": host_of(url),
-                               "reason": f"more than {ROBOTS_MAX_HOPS} redirects; read as unreachable"})
+                               "reason": f"more than {ROBOTS_MAX_HOPS} redirects"
+                                         f"{' after setting a cookie, and none is sent back' if cookie_asked else ''}"
+                                         f"; read as unreachable"})
         return "", None
 
     def _record(self, r: Fetched, src: SourceConfig, adapter: str, state, conditional: bool, boosted: bool) -> None:
@@ -1239,7 +1284,7 @@ class Fetcher:
                      read_by=CASE WHEN ? THEN NULL ELSE fetch_state.read_by END,
                      last_changed_at=CASE WHEN ? THEN excluded.last_changed_at ELSE fetch_state.last_changed_at END,
                      size=excluded.size""",
-                (plan.key, plan.log_url or plan.url, r.headers.get("etag"), r.headers.get("last-modified"), digest,
+                (plan.key, plan.log_url or plan.url, validator(r.headers.get("etag")), validator(r.headers.get("last-modified")), digest,
                  r.fetched_at, r.fetched_at, len(r.body), changed, changed))
         elif r.status == 304 and state:
             self.conn.execute("UPDATE fetch_state SET last_fetched_at=? WHERE key=?", (r.fetched_at, plan.key))
