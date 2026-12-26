@@ -61,6 +61,7 @@ class Node:
         them gives the same result."""
         parts: list[str] = []
         total = 0
+        enough = max_len * 4
         for n in iter_nodes(self, below):
             for t in n.texts:
                 if not t.strip():
@@ -69,6 +70,10 @@ class Node:
                 total += len(t)
                 if total > max_len * 4:
                     break
+            if total > enough:  # what is kept is settled once the joined text is that long; looked at again at twice as much
+                if len(_WS.sub(" ", " ".join(parts)).strip()) >= max_len:
+                    break
+                enough = total * 2
         return _WS.sub(" ", " ".join(parts)).strip()[:max_len]
 
     def lines(self, max_lines: int = 8, max_len: int = 160) -> list[str]:

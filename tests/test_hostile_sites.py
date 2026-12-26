@@ -163,3 +163,11 @@ def test_a_cookie_gated_robots_txt_leaves_the_site_unread_and_says_why(home, pol
     assert got.error == "refused:robots_unreachable" and (HOST, "/page", "GET", False) not in seen.calls
     assert any(e["event"] == "robots_redirect_refused" and "cookie" in e["reason"]
                for e in read_jsonl(home / "logs" / "policy.jsonl"))
+
+
+def test_nested_links_over_many_small_texts_stop_reading_at_the_length_kept():
+    doc = parse_html("<a href=/a>" * 190 + "<b>x</b>" * 30_000)
+    start = time.process_time()
+    links = doc.links()
+    assert time.process_time() - start < 1.0
+    assert {text for _, text, _ in links} == {"x " * 100}
