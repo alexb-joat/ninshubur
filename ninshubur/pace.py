@@ -109,8 +109,7 @@ class SharedPace:
             return self._failed(e)
         try:
             with contextlib.closing(self._connect()) as conn:
-                where, args = ("", ()) if host is None else (" WHERE host = ?", (host,))
-                rows = conn.execute("SELECT host, until, seen FROM holds" + where, args).fetchall()
+                rows = conn.execute("SELECT host, until, seen FROM holds WHERE ?1 IS NULL OR host = ?1", (host,)).fetchall()
                 return {h: self._followed(conn, h, float(until), seen) for h, until, seen in rows}
         except (sqlite3.Error, OSError, ValueError, TypeError) as e:
             return self._failed(e)
