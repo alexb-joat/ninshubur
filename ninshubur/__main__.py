@@ -844,6 +844,23 @@ def cmd_status(args, app: App) -> int:
     return 0
 
 
+def _say_orders(o) -> None:
+    """The preview's lines about what orders hold."""
+    words = (("deleted", "row(s) deleted, with their older values"), ("edited", "row(s) kept with the name replaced"),
+             ("older", "older value(s) removed"))
+    for order, n in sorted(o.per_order.items()):
+        print(f"  order {order}: " + "; ".join(f"{n[k]} {w}" for k, w in words if n[k]))
+    for path, f in sorted(o.files.items()):
+        print(f"  {path}: {f[3]} line(s) removed or with the name replaced")
+    if o.close:
+        print(f"  order values close to the name, left as they are, each may be another person ({len(o.close)}):")
+        for v in sorted(o.close)[:20]:
+            print(f"    {v!r}")
+    for p in o.unread:
+        print(f"  NOT CHECKED: cannot read {p}")
+    print("  files you exported elsewhere (with --out, a browser download, a copy) are out of reach: delete or export them again")
+
+
 def cmd_forget(args, app: App) -> int:
     """Erase one person or company: preview, confirm, delete, list the name as not to be collected again."""
     from . import erase
@@ -891,9 +908,11 @@ def cmd_forget(args, app: App) -> int:
             print(f"  {t.gold_pages} saved evaluation page(s) under gold/ that show it, or whose record's address or values "
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
                   "out), and `gold build` will not ask for those records again")
-    else:
+    elif not (t.orders and t.orders.per_order):
         print((f"no person record is stored under {t.query!r}; see the close matches below" if t.near
                else f"nothing stored matches {t.etype} {t.query!r}") + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
+    if t.orders is not None:
+        _say_orders(t.orders)
     if other := sorted({e["name"] for e in t.entities if t.etype == "person" and e["name"].casefold() != t.query.casefold()}):
         print("  counted as the same person: " + ", ".join(repr(n) for n in other))
     if t.near:
@@ -914,6 +933,10 @@ def cmd_forget(args, app: App) -> int:
     for p in samples:      # louder than the list below: a sample keeps every API value of its records, not only declared fields
         print(f"WARNING: the gold sample {p} shows the name and keeps all of those records' API values; it is your own "
               "input and forget does not edit it: remove those lines, or the file, yourself")
+    if t.orders is not None:      # the order sheets and item lists are cleaned, unless something else in them shows the name
+        rx = erase._name_re(t.names)
+        cleaned = {p for p, f in t.orders.files.items() if rx is not None and not rx.search(f[1].decode("utf-8", "ignore"))}
+        files = [p for p in files if p not in cleaned]
     if files := [p for p in files if p not in samples]:
         print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
         for p in files[:20]:
@@ -937,10 +960,13 @@ def cmd_forget(args, app: App) -> int:
         sink.write_all()
     words = {"entities": "record(s)", "links": "page link(s)", "items": "posting(s)", "signals": "signal(s)", "aliases": "alias row(s)",
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
-             "snapshots": "snapshot(s) trimmed", "gold_pages": "saved evaluation page(s) deleted"}
+             "snapshots": "snapshot(s) trimmed", "order_rows": "order row(s) deleted", "order_edits": "order row(s) with the name replaced",
+             "order_changes": "older value(s) of order rows removed", "order_file_lines": "line(s) of order files changed", "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")
+    for p in done.get("order_files_not_read", ()):
+        print(f"NOT CHECKED: {p} could not be read or rewritten and may show the name; run forget again, or delete the file")
     gold = app.home / "gold"
     if done.get("gold_locked_out"):      # fail closed: the pages could not be checked, so the person is told and the exit is 1
         from .gold import pages
@@ -967,7 +993,7 @@ def cmd_forget(args, app: App) -> int:
                   "were checked, these were left as they are and may name it. Fix or delete them and run the same forget "
                   "again", file=sys.stderr)
     return 1 if (done.get("gold_locked_out") or done.get("gold_unreadable") or done.get("gold_unreadable_folders")
-                 or done.get("gold_pairs_unreadable")) else 0
+                 or done.get("gold_pairs_unreadable") or done.get("order_files_not_read")) else 0
 
 
 def cmd_budget(args, app: App) -> int:

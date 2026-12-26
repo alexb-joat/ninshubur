@@ -120,10 +120,21 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   **Limits:** your own files (exported digests, CSVs, label sheets,
   config and profiles) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited. The count finds the name as written; other capitals of letters
-  outside A to Z, other spacing and other order are not counted. The rows of your orders are crawled text too:
-  `forget person` leaves them, and their older values, in the order's results. People who name a forgotten company as their
+  outside A to Z, other spacing and other order are not counted. The rows of your orders are the exception, below. People who name a forgotten company as their
   employer keep their records until you forget them by name. **The explorer's folder is not searched**, and
   nor are the log files.
+- **Erasure in orders.** `forget person` also goes through the rows your orders collected, and says before it
+  asks how many rows of which order it touches. A row is deleted, with its older values, when a field is the
+  person by the rule above (a list field: every entry of it), or its title is. Where the name, of two words or
+  more, only stands inside a longer text, or is one entry of a list with others, it is replaced with `[removed]`
+  and the row stays. The older value of a kept row is removed when it names the person. A short value that reads
+  like a name and is only close to it (a surname joined on, a middle name) is listed and left. The same is done
+  to the explorer's hand-off files (`explorer/out/`, otherwise kept for 14 days of writing) and to the order
+  sheets and item lists under `feeds/` in the data folder. A later reading does not store a row again when a
+  field of it is the forgotten person; a row that only mentions them inside a longer text can come back, so run
+  `forget` again then. **Not reached:** files you exported elsewhere (with `--out`, a download from the web page,
+  a copy), other kinds of file, a name inside a web address or written with other spacing, and the explorer's
+  other files and logs. `forget company` does not go through order rows.
 - **Saved evaluation pages.** One command keeps whole pages on disk: `ninshubur gold build` fetches the page of
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
