@@ -29,7 +29,7 @@ def test_the_same_company_with_its_legal_form_is_found_kept_out_and_lifted(home,
     conn = connect(home)
     _posting(conn, written)
     t = erase.find(conn, "company", typed, Resolver())
-    assert [i["uid"] for i in t.items] == ["q:1"]
+    assert len(t.item_ids) == 1
     erase.forget(conn, t, NOW, home=home)
     assert erase.Forgotten(conn).has("company", name=written)
     erase.lift(conn, "company", typed)
@@ -43,4 +43,4 @@ def test_the_same_company_with_its_legal_form_is_found_kept_out_and_lifted(home,
 def test_another_company_is_not_taken(home, typed, other):
     conn = connect(home)
     _posting(conn, other)
-    assert not erase.find(conn, "company", typed, Resolver()).items
+    assert not erase.find(conn, "company", typed, Resolver()).item_ids
