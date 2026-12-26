@@ -1085,6 +1085,10 @@ as it is two places; under `From` the page says that it is one.
   - Lists of things written the same way (`Tenor Bell`, `Bench Plane`, `Ben Nevis`) are lost too, also with prices. A name whose last word is for a
     place or an event and hardly ever a surname (`George Square`, `Winter Regatta`), a street's name that starts with its word (`Via Roma`),
     and a job or a product without a known given name before it (`Marketing Manager`), is a thing's.
+  - **Many ordinary lists are still lost.** In a check with lists invented for it, only 6 of 20 lists of things gave rows under `Name` or `Entry`, and
+    3 of 10 lists in other scripts or written oddly; under `Title` it was 17 of 20 and 7 of 10. Under `Name` or `Entry`, most lists of two
+    capitalised words with no word for a kind of thing (`Copper Kettle; Linen Apron; Stone Mortar`) give no rows. Under `Title` and the heads like it, some things
+    named in another script, such as Greek, are now lost too.
   - A name in a script other than Latin and Cyrillic counts as a person's, so such a list gives no rows, unless its names have a word for a place,
     a firm or a job from a short list (Greek, Arabic, Hebrew, Hindi, Chinese, Japanese, Korean).
   - Names with a number or a small-letter word of their own don't count as people's, nor do those with a word such as `Ltd`, `Plumbing`, `Fund` or
