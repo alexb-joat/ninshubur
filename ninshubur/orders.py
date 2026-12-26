@@ -774,6 +774,22 @@ def record_lines(home: Path, order_id: str) -> list[dict]:
     return out
 
 
+def _said(value: Any, kind: str) -> Any:
+    """A value without what one thing is written in two ways by: a text's case, spacing and closing signs (those inside stay, as
+    "C" and "C++" are two things), a link's session id and the like (``traps.canonical``)."""
+    if isinstance(value, list):
+        return [_said(v, kind) for v in value]
+    if not isinstance(value, str):
+        return value
+    if kind == "url":
+        from .explorer.traps import canonical
+        try:
+            return canonical(value)
+        except ValueError:
+            return value
+    return " ".join(value.casefold().split()).strip(" .,;:!") if kind in ("str", "list_str") else value
+
+
 def thing(order: Order, fields: dict) -> str | None:
     """What a record is about, apart from what may change in it: its name (the first text field), its links and days, and its
     required texts. A price, a number, a yes or no, a choice and an optional text are not part of it. None for a record with no
@@ -783,7 +799,7 @@ def thing(order: Order, fields: dict) -> str | None:
             or n == name or s["type"] in ("str", "list_str") and n in order.required]
     if not any(fields.get(n) for n in part if n == name or order.fields[n]["type"] == "url"):
         return None
-    return json.dumps([[n, fields.get(n)] for n in part], ensure_ascii=False, default=str)
+    return json.dumps([[n, _said(fields.get(n), order.fields[n]["type"])] for n in part], ensure_ascii=False, default=str)
 
 
 def different(lines: list[dict], order: Order | None = None) -> int:

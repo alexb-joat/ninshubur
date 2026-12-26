@@ -41,7 +41,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from urllib.parse import urlsplit
 
 from .. import __version__, stopcodes
 from . import store, traps, yields
@@ -118,7 +119,6 @@ def _recipe_for(home, spec: OrderRead | None, row: dict, final: str) -> tuple[di
     load is no recipe (``recipes.current``)."""
     if spec is None or home is None or spec.how.get("recipes") != "on" or spec.how.get("person_fields") != "off":
         return None, None
-    from urllib.parse import urlsplit
 
     from .. import recipes  # here, not at the top: only an order with recipes on reads the store
     from . import psl
@@ -421,10 +421,10 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         # not answer, a timeout): the URL stays queued and the site loses one of its tries, as for the probe, instead of a page
         # marked failed and counted as one without yield. Three in a row stop the site, and stopcodes reopens it after a wait.
         if again:
-            fr.missed(url, out.code)
+            fr.unanswered(url, out.code)
         gone = fr.note_probe_miss(site, out.code)
         rep.lines.append(Line(url, out.code, None, 0, stage=ladder.site(site).get("stage", "candidate"), stopped=gone))
-        if gone:
+        if gone and not again:  # a page that was read stays read, for when its site is opened again
             _mark(fr, row, "rejected", gone)
         return None
     if out.code == "unchanged":
@@ -433,6 +433,9 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         rep.lines.append(Line(url, out.code, out.status, out.bytes, stage=step.after, stopped=step.stopped,
                               moved=f"{step.before} -> {step.after}" if step.before != step.after else ""))
         return None
+    if again and out.code == "ok" and urlsplit(out.final_url or url).path in ("", "/") and urlsplit(url).path not in ("", "/"):
+        # the page is gone and the site shows its front page: what that says is not this page's, so it is a miss
+        out = replace(out, code="sent_to_front_page", body=b"")
     code, page, how_refused = out.code, None, False
     with_recipe, recipe = (None, None)
     if out.body:

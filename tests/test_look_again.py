@@ -63,6 +63,8 @@ class Shop:
             self.asked.append((path, "if-none-match" in request.headers))
         if body == "slow":
             raise httpx.ReadTimeout("slow", request=request)
+        if isinstance(body, str) and body.startswith("->"):
+            return httpx.Response(301, headers={"Location": body[2:]})
         if isinstance(body, int):
             return httpx.Response(body, text="no")
         tag = f'"{abs(hash(body))}"'
@@ -221,8 +223,20 @@ def test_a_record_the_page_no_longer_has_stays(shop):
     assert [(r["name"], r["publisher"]) for r in s.rows()] == [("north", "B"), ("south", "A"), ("east", "B")]
 
 
+@pytest.mark.parametrize(("was", "now", "same"), [
+    ({"name": "Tide Board"}, {"name": "TIDE  BOARD."}, True),
+    ({"name": "oar", "url": "https://a.example/o?sid=100"}, {"name": "oar", "url": "https://a.example/o?sid=101"}, True),
+    ({"name": "C"}, {"name": "C++"}, False),
+    ({"name": "oar", "url": "https://a.example/o?id=1"}, {"name": "oar", "url": "https://a.example/o?id=2"}, False),
+], ids=["spelling", "session id", "signs", "another link"])
+def test_one_thing_is_what_is_said_and_not_how_it_is_spelled(was, now, same):
+    order = make(fields={"name": {"type": "str", "required": True}, "url": {"type": "url"}},
+                 how={"structured": {"types": ["Dataset"], "map": {"name": "name", "url": "url"}}})
+    assert (orders.thing(order, was) == orders.thing(order, now)) is same
+
+
 # -- a reading that brings nothing -----------------------------------------------------------------------------------
-@pytest.mark.parametrize("now_says", [404, 410, 500, 403, 429, shelf_page({}), ""], ids=["404", "410", "500", "403", "429", "no records", "empty"])
+@pytest.mark.parametrize("now_says", [404, 410, 403, shelf_page({}), ""], ids=["404", "410", "403", "no records", "empty"])
 def test_a_failed_or_empty_reading_wipes_nothing_and_three_end_the_re_reading(shop, now_says):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
@@ -235,30 +249,62 @@ def test_a_failed_or_empty_reading_wipes_nothing_and_three_end_the_re_reading(sh
     assert s.run(7 * DAY) == [] and s.run(70 * DAY) == []
 
 
-def test_a_timeout_wipes_nothing_and_waits_for_the_next_time(shop):
-    s = shop({"/list": shelf_page({"north": "A"})})
+@pytest.mark.parametrize("says", [500, 503, 429, "slow"])
+def test_a_site_that_is_down_is_asked_less_often_and_read_again_when_it_is_back(shop, says):
+    s = shop({"/list": shelf_page({"north": "A"})}, make("1d"))
     s.offer("/list")
     s.run()
     held = s.items()
-    s.pages["/list"] = "slow"
-    s.run(7 * DAY)
-    assert [x.code for x in s.rep.lines] == ["ReadTimeout"] and s.items() == held and s.row("/list")["misses"] == 1
-    assert s.run() == [] and s.rep.lines == []                        # not again the next hour
-    for miss in (2, 3):
-        s.run(7 * DAY)
-        assert s.row("/list")["misses"] == miss
-    s.run(7 * DAY)
-    assert s.rep.lines == [] and s.items() == held
+    s.pages["/list"] = says
+    days = [d for d in range(1, 31) if "/list" in s.run(DAY)]
+    assert days[:3] == [1, 2, 4] and len(days) <= 8 and s.items() == held and s.row("/list")["misses"] == 0
+    s.pages["/list"] = shelf_page({"north": "B"})
+    assert any("/list" in s.run(DAY) for _ in range(7))
+    assert s.items()["north"]["publisher"] == "B" and s.row("/list")["outcome"] == "ok"
+
+
+def test_a_failed_read_waits_for_a_later_day_also_with_an_hourly_look_again(shop):
+    s = shop({"/list": shelf_page({"north": "A"})}, make("1h"))
+    s.offer("/list")
+    s.run()
+    s.pages["/list"] = 503
+    assert s.run() == ["/list"] and [s.run() for _ in range(3)] == [[], [], []]
 
 
 def test_a_reading_with_records_starts_the_count_of_misses_again(shop):
     s = shop({"/list": shelf_page({"north": "A"})})
     s.offer("/list")
     s.run()
-    for says in (500, 500, shelf_page({"north": "B"}), 500, 500, 500):
+    for says in (404, 404, shelf_page({"north": "B"}), 404, 404, 404):
         s.pages["/list"] = says
         assert s.run(7 * DAY) == ["/list"]
     assert s.run(7 * DAY) == []
+
+
+def test_a_page_sent_to_the_front_page_is_a_miss_and_ends_after_three(shop):
+    s = shop({"/d/oar": shelf_page({"oar": "A"}), "/": shelf_page({"welcome": "Z"})})
+    s.offer("/d/oar")
+    s.run()
+    held = s.items()
+    s.pages["/d/oar"] = "->/"
+    for miss in (1, 2, 3):
+        assert "/d/oar" in s.run(7 * DAY)
+        assert s.items() == held and s.row("/d/oar")["misses"] == miss
+    assert s.run(7 * DAY) == []
+
+
+def test_failed_reads_keep_to_the_sites_pages_a_day(shop):
+    pages = {f"/{a}{b}": shelf_page({f"n{a}{b}": "A"}) for a in "abcde" for b in "uvwxyz"}
+    s = shop(pages, make("1h", ppd=200))
+    s.offer(*pages)
+    per_day: dict[int, int] = {}
+    for hour in range(24 * 8):
+        if hour == 72:
+            s.pages.update({p: 503 if i % 2 else "slow" for i, p in enumerate(pages) if i % 3})
+        n = len([p for p in s.run() if p in pages])
+        day = int(s.e.clock.now() // DAY)
+        per_day[day] = per_day.get(day, 0) + n
+    assert max(per_day.values()) <= s.e.fr.limits.pages_per_site_day, per_day
 
 
 def test_a_bug_on_a_second_read_waits_for_the_next_time_and_not_for_the_next_hour(shop):

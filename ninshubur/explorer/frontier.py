@@ -63,6 +63,9 @@ SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL"
 FRONTIER_COLUMNS = {"order_id": "TEXT", "gave_at": "REAL", "misses": "INTEGER NOT NULL DEFAULT 0",
                     "earlier_today": "INTEGER NOT NULL DEFAULT 0", "read_as": "TEXT"}
 MAX_MISSES = 3   # second reads in a row without a record, after which the page is not read again
+# A second read the site was too busy for, or did not answer, is no miss: the page waits this many days at most, one day longer
+# after each such read in a row.
+MAX_WAIT_DAYS = 7
 
 
 # Refusal codes that name an attempt to reach this machine or its network rather than a public page.
@@ -333,6 +336,19 @@ class Frontier:
             self._count_read(url, self.now())
             self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (outcome[:120], url))
 
+    def unanswered(self, url: str, what: str, *, retry_after: float = 0.0) -> None:
+        """A second read of ``url`` that the site was busy for or did not answer. It says nothing about the page, so it is no miss
+        and never ends the reading again: the page is asked on a later day (UTC), not before ``retry_after``, and less often the
+        longer it goes on (``MAX_WAIT_DAYS``)."""
+        now = self.now()
+        with self.conn:
+            seen = _TRY.match((one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or "")
+            tries = int(seen[1]) + 1 if seen else 1
+            later = now - now % 86400 + 86400 * min(tries, MAX_WAIT_DAYS)
+            self._count_read(url, now)
+            self.conn.execute("UPDATE explorer_frontier SET outcome=? WHERE url=?",
+                              (f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}", url))
+
     def unchanged(self, url: str, mark: str) -> None:
         """A second read answered 304: a page of the site's day and the order's, a good read, and nothing else changes."""
         now = self.now()
@@ -410,13 +426,13 @@ class Frontier:
         if status is not None and (status == 429 or 500 <= status < 600):  # busy: asked again on a later day, not dropped
             seen = _TRY.match(f["outcome"] or "")
             tries = int(seen[1]) + 1 if seen else 1
-            if again:  # not queued as a new page: it waits here, and the miss counts
-                said = f"busy http_{status} try 1 after {int(now + min(retry_after, 3e8))}"
-            elif tries < self.limits.probe_tries:
+            if not again and tries < self.limits.probe_tries:
                 wait = min(retry_after, 3e8)  # a header can name any number; this is years
                 state, said = "queued", f"busy http_{status} try {tries} after {int(max(now - now % 86400 + 86400, now + wait))}"
         with self.conn:
-            if again:
+            if again and status is not None and (status == 429 or 500 <= status < 600):
+                self.unanswered(url, f"http_{status}", retry_after=retry_after)
+            elif again:
                 self._count_read(url, now)
                 self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (said, url))
             else:
