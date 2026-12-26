@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .adapters.provider_docs import KNOWN_PAGES, OPENAI_MODEL_PAGE, strip_snapshot
-from .logs import output_file, write_keeping_notes, write_private
+from .logs import write_keeping_notes, write_private
 
 # Which page is authoritative for which field, in priority order.
 FIELD_SOURCES: dict[str, dict[str, list[str]]] = {
@@ -178,6 +178,5 @@ def export_provider_facts(conn: sqlite3.Connection, home: Path, now: float, out:
     text = json.dumps(facts, indent=2) + "\n"
     if out is None:
         return write_keeping_notes(home, "provider-facts.json", text, kept)
-    out = output_file(out)
     write_private(out, text)
     return out

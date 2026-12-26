@@ -271,18 +271,6 @@ def test_since_says_what_it_takes(bad):
     assert parse_since("", NOW) is None and parse_since("3", NOW) == NOW - 3 * 86400 and parse_since("1.5D ", NOW) == NOW - 1.5 * 86400
 
 
-def test_an_output_that_is_a_folder_is_refused_and_leaves_nothing_behind(home, tmp_path):
-    from ninshubur.export_facts import export_provider_facts
-    env, sug = built_env(home)
-    out = tmp_path / "reports"
-    out.mkdir()
-    with pytest.raises(ValueError, match="is a folder: name a file in it"):
-        export(env.conn, sug, home, what="items", fmt="csv", profile=None, statuses=("new",), since=None, now=NOW, tz=TZ, out=out)
-    with pytest.raises(ValueError, match="is a folder: name a file in it"):
-        export_provider_facts(env.conn, home, NOW, out)
-    assert [p.name for p in tmp_path.iterdir() if "reports" in p.name] == ["reports"] and not list(out.iterdir())
-
-
 def test_the_provider_facts_file_is_private_like_every_export(home):
     from ninshubur.export_facts import export_provider_facts
     env, _ = built_env(home)

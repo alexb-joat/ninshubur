@@ -19,7 +19,7 @@ from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
 from .db import rows, uj
-from .logs import CannotJudge, output_file, write_keeping_notes, write_private
+from .logs import CannotJudge, write_keeping_notes, write_private
 from .schedule import health_label, status_summary
 
 KIND_LABELS = {
@@ -409,7 +409,6 @@ def export(conn: sqlite3.Connection, suggester: Suggester, home: Path, *, what: 
            event: str | None = None, kept: list[Path] | None = None) -> Path:
     """Write one export and give its path. ``out`` is replaced as it stands; under the usual name a file someone changed is kept
     beside the new one, and its new path is added to ``kept``."""
-    out = output_file(out) if out else None
     if what == "items":
         if fmt != "csv":
             raise ValueError("items export is csv only")
