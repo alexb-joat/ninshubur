@@ -37,16 +37,18 @@ def test_the_cli_csv_is_utf_8_whatever_the_console_uses(home, monkeypatch, encod
     assert out.startswith("\ufeff") and NAME + "?[2J" in out  # still through the terminal guard
 
 
-@pytest.mark.parametrize("assignment", ["title=Grants # 2027 round", "where.search=open day, #stem fair", "title=#1 grants"])
-def test_an_edit_that_would_drop_text_after_a_hash_is_refused(assignment):
-    with pytest.raises(orders.OrderError, match="put the value in quotes"):
-        orders.edited(orders.parse(ORDER), [assignment])
-
-
-@pytest.mark.parametrize(("assignment", "title"), [('title="Grants # 2027 round"', "Grants # 2027 round"),
-                                                   ("title='A #1 \"best\" list'", 'A #1 "best" list'), ("title=C# jobs", "C# jobs")])
-def test_a_hash_that_is_kept_is_still_taken(assignment, title):
+# A title and a search term are kept as typed (``orders._value``), so a '#' or a quote typed there drops nothing. A '#' that would
+# drop text from a value read as YAML is refused (tests/test_order_cli.py).
+@pytest.mark.parametrize(("assignment", "title"), [("title=Grants # 2027 round", "Grants # 2027 round"), ("title=#1 grants", "#1 grants"),
+                                                   ('title="Grants # 2027 round"', '"Grants # 2027 round"'),
+                                                   ("title='A #1 \"best\" list'", "'A #1 \"best\" list'"), ("title=C# jobs", "C# jobs")])
+def test_a_hash_that_is_typed_in_a_title_is_kept(assignment, title):
     assert orders.edited(orders.parse(ORDER), [assignment]).title == title
+
+
+def test_a_hash_that_is_typed_in_a_search_term_is_kept():
+    got = orders.edited(orders.parse(ORDER), ["where.search=open day, #stem fair"])
+    assert got.where["search"] == ["open day", "#stem fair"]
 
 
 # -- the Orders tab, its own functions run in node -----------------------------------------------------------------------------------

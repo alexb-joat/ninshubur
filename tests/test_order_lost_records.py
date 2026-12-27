@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Records a detector keeps out of an order are counted, and the losses panel, the command line and the table agree on how many and why."""
 from __future__ import annotations
 
