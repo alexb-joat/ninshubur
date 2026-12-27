@@ -850,16 +850,31 @@ def cmd_status(args, app: App) -> int:
     return 0
 
 
+def _short(text: str) -> str:
+    return repr(text if len(text) <= 120 else text[:117] + "...")
+
+
+def _say_feeds(leaving: list, one_word: bool) -> None:
+    """The preview's lines about the result feeds: every entry, because the filter takes any that mentions the name."""
+    if not leaving:
+        return
+    print(f"  {len(leaving)} feed {'entry' if len(leaving) == 1 else 'entries'} will no longer be handed out by your result feeds "
+          "(Atom and JSON lines): each mentions the name or goes with what is erased. Later entries that mention it are left out too.")
+    if one_word:
+        print("  the name is one word, which may as well be a place or a month: the feeds leave out every entry that mentions it, "
+              "whoever or whatever it means, also where the row behind it stays")
+    for feed, title in leaving:
+        print(f"    feed {feed}: {_short(title)}")
+
+
 def _say_orders(o) -> None:
     """The preview's lines about what orders hold."""
     words = (("deleted", "row(s) deleted, with their older values"), ("edited", "row(s) kept with the name replaced"),
              ("older", "older value(s) removed"))
-    def short(text: str) -> str:
-        return repr(text if len(text) <= 120 else text[:117] + "...")
-
+    short = _short
     if o.one_word and o.shown:
         print("  the name is one word, which may as well be a place or a month: no order row, hand-off line or order file is "
-              "deleted, changed or blocked. Rows that hold it, to check yourself:")
+              "deleted or changed, and none is kept from being stored again. Rows that hold it, to check yourself:")
     for order, what, title, matched in o.shown:      # every row, not a sample: the yes that follows cannot be undone
         print(f"  order {order}, {what}: {short(title)} ("
               + ", ".join(f"{k}={short(v)}" for k, v in matched) + ")")
@@ -946,6 +961,7 @@ def cmd_forget(args, app: App) -> int:
         print("forget needs a name", file=sys.stderr)
         return 2
     files = erase.exported_mentions(app.home, t.names)
+    tried = erase.rehearse(app.conn, t, app.now(), app.home, list(app.profiles), app.tz)
     if t.stored:
         print(f"forget {t.etype} {t.query!r} would remove:")
         if t.also:      # every one, however many: a shared domain can bring in a company nobody meant
@@ -990,10 +1006,16 @@ def cmd_forget(args, app: App) -> int:
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
                   "out), and `gold build` will not ask for those records again")
     elif not (t.orders and (t.orders.per_order or t.orders.shown)):
-        print((f"no {t.etype} record is stored under {t.query!r}; see the close matches below" if t.near
+        none = f"no {t.etype} record is stored under {t.query!r}"
+        print((f"{none}; see the close matches below" if t.near
+               else f"{none}; what mentions it is listed or counted below" if t.crawled_mentions or tried.leaving
                else f"nothing stored matches {t.etype} {t.query!r}") + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     if t.orders is not None:
         _say_orders(t.orders)
+    for order, title, hit in tried.in_address:
+        print(f"  order {order}, left, the name is only inside a web address: {_short(title or '')} ("
+              + ", ".join(f"{k}={_short(v)}" for k, v in hit) + ")")
+    _say_feeds(tried.leaving, len(t.query.split()) == 1)
     if other := sorted({e["name"] for e in t.entities if t.etype == "person" and e["name"].casefold() != t.query.casefold()}):
         print("  counted as the same person: " + ", ".join(repr(n) for n in other))
     if t.near:
@@ -1021,6 +1043,11 @@ def cmd_forget(args, app: App) -> int:
         rx = erase._Written(t.names)
         cleaned = {p for p, f in t.orders.files.items() if rx and not rx.search(f[1].decode("utf-8", "ignore"))}
         files = [p for p in files if p not in cleaned]
+    if rx := erase._Written(t.names):     # the result feeds are written again: listed only if one would still show it
+        again = {app.home / "feeds" / f"{p.stem}{p.suffix}" for p in files
+                 if p.suffix in (".atom", ".jsonl") and p.stem.startswith(("results-", "order-"))
+                 and not rx.search(json.dumps(tried.feeds.get(p.stem, []), ensure_ascii=False))}
+        files = [p for p in files if p not in again]
     handed = [p for p in files if p.parent == app.home / "explorer" / "out"]
     if handed:
         print(f"not changed: {len(handed)} explorer hand-off file(s) that show the name, in {handed[0].parent}; the explorer deletes "

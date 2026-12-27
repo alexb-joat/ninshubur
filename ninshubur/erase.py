@@ -31,6 +31,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from . import forget_orders
 from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name, split_name
@@ -520,6 +521,14 @@ class Forgotten:
 
 
 @dataclass
+class Rehearsal:
+    """What :func:`rehearse` found."""
+    leaving: list[tuple[str, str]]                   # (feed, title) of every result feed entry that is handed out no more
+    feeds: dict[str, list[dict]]                     # each result feed as it will be
+    in_address: list[tuple[str, str, list]]          # (order, title, [(field, value)]): kept rows naming it in a web address
+
+
+@dataclass
 class Target:
     """What one ``forget`` would remove. Built by :func:`find`, shown as the preview, applied by :func:`forget`."""
     etype: str
@@ -980,6 +989,34 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     if pairs_not_read:      # the same: (file, numbers of the lines it could not read, or None for the whole file)
         done["gold_pairs_not_read"] = pairs_not_read
     return done
+
+
+def rehearse(conn: sqlite3.Connection, t: Target, now: float, home: Path, profiles: list[str], tz: ZoneInfo) -> Rehearsal:
+    """What the preview can only learn by doing it: ``forget`` on a copy of the store held in memory, so that what it says
+    about the feeds can't differ from what the feeds' own filter then does. Writes nothing."""
+    from . import resultfeed
+    before = resultfeed.handed(conn, home, profiles, now=now, tz=tz)
+    copy = sqlite3.connect(":memory:", isolation_level=None)
+    try:
+        conn.backup(copy)
+        copy.row_factory = conn.row_factory
+        copy.execute("PRAGMA foreign_keys=ON")
+        forget(copy, t, now)
+        after = resultfeed.handed(copy, home, profiles, now=now, tz=tz)
+        kept = {feed: {e["id"] for e in entries} for feed, entries in after.items()}
+        leaving = [(feed, e["title"]) for feed, entries in before.items() for e in entries if e["id"] not in kept[feed]]
+        in_address = []
+        if t.etype == "person" and t.orders is not None and not t.orders.one_word:
+            named = Names(t.names)
+            for r in rows(copy, "SELECT title, url, attrs FROM items WHERE source='explorer' AND kind='discovery' ORDER BY id"):
+                a = uj(r["attrs"], {})
+                said = {"title": r["title"], "url": r["url"], "page": a.get("page"), **(a.get("fields") or {})}
+                hit = [(k, str(v)) for k, v in said.items() if v is not None and named.in_text(str(v), joined=True)]
+                if hit and all("://" in v for _, v in hit):      # anything else that shows it is listed above
+                    in_address.append((a.get("order"), r["title"], hit))
+        return Rehearsal(leaving, after, in_address)
+    finally:
+        copy.close()
 
 
 # Legal forms ``lift`` can name back when it lifts "<name> <form>" by "<name>" (the list holds hashes only; a form not here

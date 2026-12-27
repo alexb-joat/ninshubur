@@ -264,9 +264,28 @@ def _stamp(conn: sqlite3.Connection, feed: str, key: str, value: Any, first: flo
     return updated
 
 
+def _named(forgotten: Forgotten, entries: list[dict]) -> set[str]:
+    """The ids of the entries no feed hands out, because they mention someone on the forgotten list."""
+    return {e["id"] for e in entries if forgotten.names_in(e["title"], e["source"], e["link"] or "", _content(e), joined=True)}
+
+
+def handed(conn: sqlite3.Connection, home: Path, profiles: list[str], *, now: float, tz: ZoneInfo) -> dict[str, list[dict]]:
+    """Feed name -> the entries it would hand out now: the feeds of ``export feed``, and those of profiles gone since whose
+    files are still there. Reads only."""
+    there = {p.stem[len("results-"):] for p in (Path(home) / "feeds").glob("results-*.*") if p.suffix in (".atom", ".jsonl")}
+    feeds = {f"results-{p}": suggestion_entries(conn, p, tz) for p in sorted({*profiles, *there})}
+    feeds |= {f"order-{o.id}": order_entries(conn, o, now, tz) for o in orders.load_all(home)[0]}
+    forgotten = Forgotten(conn)
+    out = {}
+    for name, entries in feeds.items():
+        gone = _named(forgotten, entries)
+        out[name] = [e for e in entries if e["id"] not in gone]
+    return out
+
+
 def _write(conn: sqlite3.Connection, home: Path, name: str, title: str, kind: str, entries: list[dict], now: float) -> tuple[Path, Path]:
     forgotten = Forgotten(conn)
-    named = {e["id"] for e in entries if forgotten.names_in(e["title"], e["source"], e["link"] or "", _content(e), joined=True)}
+    named = _named(forgotten, entries)
     drop_rows(conn, named)
     entries = [e for e in entries if e["id"] not in named]
     for e in entries:

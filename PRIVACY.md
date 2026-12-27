@@ -152,7 +152,8 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   changed; the logs and the database's fetch history keep the addresses that were fetched, which can hold a company's name.
 - **Erasure in orders.** `forget person` also goes through the rows your orders collected, and says before it
   asks every row it deletes or edits, with what matched in it, and how many of each order. **A name of one word**
-  ("Paris") is a place or a month as often as a person, so for it nothing of orders is deleted, changed or blocked:
+  ("Paris") is a place or a month as often as a person, so for it no order row, hand-off line or order file is deleted or
+  changed, and no row is kept from being stored again (the result feeds are stricter, below):
   the rows where a field or the title is that word are listed for you to check, and the hand-off files, order
   sheets and item lists are not touched. A name written without spaces counts as one word. For a name of two words
   or more, a row is deleted, with its older values, when a field is the
@@ -166,6 +167,13 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   `forget` again then. **Not reached:** files you exported elsewhere (with `--out`, a download from the web page,
   a copy), other kinds of file, a name inside a web address or written with other spacing, and the explorer's
   other files and logs. `forget company` does not go through order rows.
+- **Erasure in result feeds.** The Atom and JSON-lines feeds (suggestions and order rows) are filtered by a wider
+  rule than the rows are. An entry is left out when the words of a forgotten person's or company's name stand
+  anywhere in its title, source name, link or text, in that order or written together. So a one-word name ("Paris",
+  or a company "Nordic") takes out every entry with that word, also where it is a place or part of another company's
+  name, and a full name takes out entries with a longer name that holds it ("Jr" after it), although the order rows
+  are kept. Entries stored later are left out the same way, until `forget --lift`. The preview of `forget` lists each
+  entry that will leave. A reader that already took an entry keeps its copy.
 - **Saved evaluation pages.** One command keeps whole pages on disk: `ninshubur gold build` fetches the page of
   each record in a sample you froze and saves it, so an extractor can be scored against it. A page may show
   anything a page shows, including a person's name (a tender notice's contact person). They are a new kind of
