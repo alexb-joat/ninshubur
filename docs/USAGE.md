@@ -189,8 +189,9 @@ Each gets two files under `feeds/`: `results-<profile>.atom` and `.jsonl` (the n
   reader needs you to put the file somewhere it can fetch, and whoever can fetch it reads it.
 - **What is in it.** At most 100 entries, the last changed first. An entry keeps its id; a new value updates it, and one
   that left the file and comes back is dated the day it came back. A record whose required value changed is taken for
-  the same thing when it has the same title, page and addresses of its own and the old row was not read again after the
-  new one appeared, unless a date of the old row had passed by then (the table still lists both). If the old value then
+  the same thing when it has the same title, page and address of its own (the field the order's map reads from `url`, or
+  every `url` field where the map names none) and the old row was not read again after the new one appeared, unless a date
+  of the old row had passed by then (the table still lists both). If the old value then
   comes back, the feed shows two entries, and the second one, which your reader marks as new, holds the value the page
   has dropped. The link is the address the page gave for the thing, which may be on another site than the source. The
   date a source gives is never replaced by the day Ninshubur read the page.

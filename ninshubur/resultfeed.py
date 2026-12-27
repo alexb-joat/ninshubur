@@ -172,7 +172,9 @@ def order_entries(conn: sqlite3.Connection, order, now: float, tz: ZoneInfo) -> 
                                                 WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?""",
                                        (order.id,))}
     dated = [n for n, s in order.fields.items() if s.get("type") in ("date", "datetime")]
-    links = [n for n, s in order.fields.items() if s.get("type") == "url"]
+    paths = (order.how.get("structured") or {}).get("map") or {}
+    every_url = [n for n, s in order.fields.items() if s.get("type") == "url"]  # the thing's own address: what the map reads from url, else all
+    links = [n for n in every_url if paths.get(n) == "url"] or every_url
 
     def address(it: dict) -> list:
         return [_same_link(every[it["id"]]["fields"].get(n)) for n in links]

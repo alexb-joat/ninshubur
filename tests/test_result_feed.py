@@ -149,6 +149,21 @@ def test_another_address_under_the_same_name_is_another_thing(conn, home, order)
     assert len(after) == 2 and after[first_id]["link"] == "https://shelf.example/d/a"
 
 
+@pytest.mark.parametrize(("mapped", "entries_after"), [(True, 1), (False, 2)])
+def test_a_new_image_address_beside_a_new_required_value_updates_the_entry(conn, home, order, mapped, entries_after):
+    # the thing's own address is the field the order's map reads from url; a map that names none keeps every url field as one
+    text = ORDER.replace("price: {type: float}", "price: {type: float, required: true}\n  image: {type: url}")
+    orders.path_for(home, order.id).write_text(text if mapped else text.replace("page: url, ", ""), encoding="utf-8")
+    tides(conn, price="12", uid="old", image="https://cdn.example/t.jpg?v=1")
+    atom, _ = write_order(conn, home, order)
+    [first_id] = entries(atom)
+    tides(conn, price="13", uid="new", at=NOW + DAY, image="https://cdn.example/t.jpg?v=2")
+    write_order(conn, home, order, now=NOW + DAY)
+    after = entries(atom)
+    assert len(after) == entries_after and first_id in after
+    assert not mapped or "price: 13" in after[first_id]["content"]
+
+
 def test_an_entry_that_comes_back_is_dated_when_it_comes_back(conn, home, order):
     tides(conn)
     atom, _ = write_order(conn, home, order)
