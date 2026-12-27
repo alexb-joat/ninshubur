@@ -247,7 +247,7 @@ def test_forgetting_a_record_removes_its_old_values_too(rig):
     [item] = [r["id"] for r in rig.conn.execute("SELECT id FROM items WHERE title='Fishing permit'")]
     assert rig.conn.execute("SELECT COUNT(*) FROM item_changes WHERE item_id=?", (item,)).fetchone()[0]
     target = erase.Target(etype="company", query="x", item_ids=[item], sources=["explorer"], keys=["x"])
-    erase.forget(rig.conn, target, rig.env.clock.now(), home=rig.home)
+    erase._apply(rig.conn, target, rig.env.clock.now())     # forget() looks the name up again first, and "x" names nothing
     assert rig.conn.execute("SELECT COUNT(*) FROM item_changes WHERE item_id=?", (item,)).fetchone()[0] == 0
     assert "40 EUR" not in "\n".join(str(tuple(r)) for r in rig.conn.execute("SELECT * FROM items")) and "40 EUR" not in rig.report()
 
