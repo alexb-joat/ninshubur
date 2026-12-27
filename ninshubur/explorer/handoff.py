@@ -225,7 +225,7 @@ class InboxReport:
     stored: int = 0
     updated: int = 0
     copies: int = 0  # events main already holds from another page or site: read, not stored again
-    forgotten: int = 0          # order records about a forgotten person, not stored
+    forgotten: int = 0          # order records about a forgotten person, and postings of a forgotten company: read, not stored
     tainted: int = 0
     dropped_taint: int = 0
     bad: int = 0
@@ -527,6 +527,7 @@ class Inbox:
 
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
+        forgotten = Forgotten(self.conn)
         rep = InboxReport(enabled=cfg.get("explorer", "read_inbox", default=True) is not False)
         if not rep.enabled:
             return rep
@@ -633,6 +634,9 @@ class Inbox:
                     rep.forgotten += 1
                     continue
                 item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
+                if forgotten.blocks(item):
+                    rep.forgotten += 1
+                    continue
                 if self._is_copy(item):
                     rep.copies += 1
                     continue
@@ -661,7 +665,7 @@ class Inbox:
                 self.offsets[name] = start + cut
         if rep.lines and not dry_run:  # once per batch the explorer handed off, not per tick: what main took and what it refused
             self.log.write({"event": "explorer_inbox", "files": rep.files, "lines": rep.lines, "stored": rep.stored,
-                            "updated": rep.updated, "copies": rep.copies, "tainted": rep.tainted, "bad": rep.bad,
+                            "updated": rep.updated, "copies": rep.copies, "forgotten": rep.forgotten, "tainted": rep.tainted, "bad": rep.bad,
                             "dropped_taint": rep.dropped_taint, "reasons": rep.reasons})
         return rep
 

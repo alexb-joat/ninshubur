@@ -108,7 +108,7 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   quillfeather summit" in a note (saved evaluation pages, below, also go by the name without its
   legal form). A stored copy of a site's robots.txt that names it, or belongs to the company's own host, is deleted
   too and read again when needed. A name with no letter or digit is refused. A salted hash of the name goes on a forgotten list, so a later crawl does not store it
-  again as a person record (for a person that includes namesakes); `--lift` takes it off (for a company also the name
+  again as a person record, or for a company as that company (for a person that includes namesakes); `--lift` takes it off (for a company also the name
   with or without a legal form, and it says which forgotten names it lifted). Deleted rows are overwritten
   in the database file. `logs/policy.jsonl` records the erasure with a hash and counts, no name.
   **Which names count as the same person:** capitals and punctuation don't matter, and neither does a title or
@@ -118,12 +118,14 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   name written as one word, another word order, a surname alone, a job written beside it) is listed and **not deleted**, because it may be
   someone else: forget it by the name shown. The list does not catch nicknames, another Latin spelling of the same
   name (Sergey, Sergei) or the same name in another alphabet, and the command shows at most 20 of its names.
+  Forgetting a company also deletes and keeps out any other company on the same domain; the preview names each.
   **Limits:** your own files (exported digests, CSVs, label sheets,
-  config and profiles) are listed, not changed; crawled text that mentions a person's name (a
+  config and profiles, and the older versions under `backups/`) are listed, not changed; crawled text that mentions a person's name (a
   posting title, a comment) is counted, not edited. The count finds the name as written; other capitals of letters
   outside A to Z, other spacing and other order are not counted. The rows of your orders are the exception, below. People who name a forgotten company as their
-  employer keep their records until you forget them by name. **The explorer's folder is not searched**, and
-  nor are the log files.
+  employer keep their records until you forget them by name. The explorer's hand-off files are otherwise counted, not
+  changed; the logs and the database's fetch history keep the addresses that were fetched, which can hold a company's name.
+.
 - **Erasure in orders.** `forget person` also goes through the rows your orders collected, and says before it
   asks every row it deletes or edits, with what matched in it, and how many of each order. **A name of one word**
   ("Paris") is a place or a month as often as a person, so for it nothing of orders is deleted, changed or blocked:

@@ -414,7 +414,7 @@ def shows_forgotten_name(forgotten, body: bytes) -> bool:
 def slug_re(names: list[str]) -> re.Pattern[str] | None:
     """A name as an address or a value writes it: its words in order, joined by anything that is not a letter or digit, or
     by nothing ("Quillfeather Works" matches quillfeather-works, quillfeather_works and QuillfeatherWorks, not
-    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._name_re`` leaves them out. Used to
+    quillfeatherworkshop). Names shorter than 3 characters are left out, as ``erase._Written`` leaves them out. Used to
     list your own files that show a name (``erase.exported_mentions``); gold itself is searched by ``erase.Names``."""
     alts = set()
     for n in names:

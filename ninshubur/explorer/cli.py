@@ -641,10 +641,12 @@ def cmd_inbox(args, app) -> int:
         print("explorer inbox: off (config.yaml explorer.read_inbox: false); nothing read")
         return 0
     verb = "would be stored" if args.dry_run else "stored"
-    print(f"{rep.lines} lines from {rep.files} files: {rep.stored + rep.updated if not args.dry_run else rep.lines - rep.bad - rep.dropped_taint - rep.copies} "
+    left_out = rep.bad + rep.dropped_taint + rep.copies + rep.forgotten
+    print(f"{rep.lines} lines from {rep.files} files: {rep.stored + rep.updated if not args.dry_run else rep.lines - left_out} "
           f"{verb} (held, Tier 3; {rep.tainted} tainted), {rep.dropped_taint} dropped for taint, {rep.bad} refused"
           + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(rep.reasons.items())) + ")" if rep.reasons else "")
-          + (f", {rep.copies} already stored from another page" if rep.copies else ""))
+          + (f", {rep.copies} already stored from another page" if rep.copies else "")
+          + (f", {rep.forgotten} of a company you had forgotten, not stored" if rep.forgotten else ""))
     for f in rep.skipped_files:
         print(f"  skipped {f}")
     return 0

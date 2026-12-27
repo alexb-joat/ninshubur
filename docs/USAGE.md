@@ -166,6 +166,8 @@ Files land in `~/.ninshubur/feeds/`, named by ISO week and profile. The digest h
 kind sorted by value, a "Held" section, the sources table and the candidate hosts. It is written
 for us: it shows formulas, tiers and held reasons. Do not forward it to a client as is.
 
+Crawled titles are shown as text in it: they can't add an image, a link or a table cell. In every CSV export a
+missing date is an empty cell.
 The daemon writes one Markdown digest per profile automatically when the ISO week changes.
 
 You can write notes in a file there. The next export of the same week, also the daemon's, keeps a file that was changed under the name
@@ -567,8 +569,9 @@ What happens for each company:
    posting: location, department, workplace, employment, remote, roles) and the start of the text.
    Lines naming most of the profile's own terms come first (unwanted terms count too), newest
    first among equals. Tainted and held items and anything marked as person data are left out.
-   E-mail addresses, links with `://` or `www.`, @handles and phone numbers are replaced by placeholders before the
-   line leaves the database; names of people in running text are not detected.
+   E-mail addresses, links with `://` or `www.`, LinkedIn profile addresses (`linkedin.com/in/…`, `/pub/…`) written
+   without either, @handles and phone numbers are replaced by placeholders before the line leaves the database;
+   names of people in running text are not detected.
 2. **Prompt.** The lines go in a marked block that the instructions call data, not instructions.
 3. **Check.** The reply must hold one JSON object with an allowed label and at least one cited line
    number, and every cited number must be a line that was shown. A reply that fails gets one
@@ -1611,27 +1614,46 @@ forget person 'Marie Curie' would remove:
   person record: Marie Curie (Head of Research, Radium Labs, speaker), from event-sites
   3 link(s) between those records and crawled pages
   the name goes on the forgotten list as a salted hash, so a later crawl does not store it again (a namesake is not stored either)
+not changed: logs and backups may still hold the name. The logs (logs/, explorer/logs/) and the database's fetch history keep the addresses that were fetched, and copies you made of the data folder are not looked at
 dry run: nothing changed
 ```
 
 Without `--dry-run` it shows the same list and asks before it deletes; `--yes` skips the question (a script
 or a timer must pass it). It cannot be undone. `ninshubur forget company "Radium Labs"` (or its domain) does
-the same for a company and also removes its stored postings, signals and qualify answers.
+the same for a company and also removes its stored postings (from the kept snapshots too), signals, qualify
+answers, the job boards found for it (`ninshubur sources boards`) and its own hosts among the candidates
+(`ninshubur sources candidates`). The preview prints the company each board shows. A board that shows no
+company goes when its address is the name (`radium-labs`); one that shows another company stays, whatever its
+address. A board that shows a forgotten person's name in the company's place loses the name and stays.
 
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
-  both removed and both kept out. A company is matched by any stored spelling, its domain or its key.
+  both removed and both kept out. A company is matched by any stored spelling, its domain or its key. Where a
+  word before the legal form may be part of the name ("Nordic Spa Ltd" for "Nordic"), the company is only listed
+  under "close matches, not deleted". A later posting of another
+  company with the same name is kept out too. The domain reaches every company on it
+  (`a.example.com` and `b.example.com` are one), so the preview names each other company that would go: read that
+  line before you answer.
 - **Kept out.** The forgotten list holds salted hashes, never names. `ninshubur status` counts them.
   `--lift` takes a name off the list after a typing mistake; it restores nothing. For a company it
   matches with the legal form taken off on both sides (lifting "Radium Labs" also lifts a forgotten
   "Radium Labs Inc" or "Radium Labs GmbH & Co. KG", and the other way round) and prints the
   forgotten names it lifted.
 - **Your notes and gold go by two lists.** The texts Ninshubur wrote for you lose the name as stored
-  and as typed only: `forget company "Radium Ltd"` leaves "the radium summit" in a note. Saved
+  and as typed only, in any case and spacing: `forget company "Radium Ltd"` leaves "the radium summit" in a note.
+  A name under 3 characters is not looked for in texts and files, and the output says so. Saved
   evaluation pages and their pair lines also go by the name without its legal form (`Radium`). A name
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
-  `feeds/`, `config.yaml`, `profiles.yaml`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled texts that
-  mention a person and people who name a forgotten company as their employer; those stay.
+  `feeds/`, `config.yaml`, `profiles.yaml`, orders, recipes, and the older versions of those under `backups/`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled
+  texts that mention the name and people who name a forgotten company as their employer; those stay.
+- **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
+  the preview counts them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
+  addresses that were fetched, and an address can hold a company's name. `forget` changes none of them and says so
+  each time. It does not look at copies you made of the data folder.
+- **While a crawl runs.** A crawl that checks the list just before `forget` finishes can still store one record
+  just after. If one was running, run the same `forget` again.
+- **While it asks.** What a crawl stores about the name before you answer is deleted too, so "erased" can
+  count more than the preview did.
 - **Saved evaluation pages.** If you built a gold set (section 8g), `forget` also deletes every page saved
   under `gold/` that shows the name, marks its pair line removed, and says how many it deleted. Those pages are
   never asked for again for that record, a later page that shows the name (at any number of words) is not

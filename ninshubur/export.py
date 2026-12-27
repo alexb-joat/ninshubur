@@ -14,6 +14,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from .analyze.suggest import Suggester
@@ -33,10 +34,10 @@ STATUS_ORDER = ("new", "accepted", "held", "done", "dismissed", "expired")
 def parse_since(s: str | None, now: float) -> float | None:
     if not s:
         return None
-    s = s.strip().lower()
-    n, unit = (s[:-1], s[-1]) if s[-1] in "dwh" else (s, "d")
-    mult = {"h": 3600, "d": 86400, "w": 7 * 86400}[unit]
-    return now - float(n) * mult
+    m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)([hdw]?)", s.strip().lower())
+    if not m:
+        raise ValueError(f"--since takes a number and h, d or w, like 12h, 7d or 2w; got {s!r}")
+    return now - float(m[1]) * {"h": 3600, "d": 86400, "w": 7 * 86400}[m[2] or "d"]
 
 
 PROSPECT_COLUMNS = ["event", "event_date", "role", "name", "title", "company", "domain", "handle", "source_url", "fetched_at", "seen_events"]
@@ -76,8 +77,8 @@ def prospect_rows(conn: sqlite3.Connection, *, event: str | None = None, profile
     out = []
     for r in rows(conn, sql, params):
         r = dict(r)
-        r["event_date"] = stored_day(r["event_date"], tz)
-        r["fetched_at"] = _dt(r["fetched_at"], tz)
+        r["event_date"] = _csv_day(r["event_date"], tz)
+        r["fetched_at"] = _dt(r["fetched_at"], tz) if r["fetched_at"] else ""
         out.append(r)
     return out
 
@@ -177,6 +178,16 @@ def _dt(ts: float | None, tz: ZoneInfo) -> str:
     return "-" if not ts else datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d %H:%M")
 
 
+def _csv_day(ts: float | None, tz: ZoneInfo) -> str:
+    """A missing date is an empty cell: a "-" is where a formula starts (``_cell``), and no filter or import takes it for empty."""
+    return stored_day(ts, tz) if ts else ""
+
+
+def _csv_due(ts: float | None) -> str:
+    """The same for a day of a suggestion (deadline, window, expiry)."""
+    return calendar_day(ts) if ts else ""
+
+
 def badges(s: dict) -> list[str]:
     tier = max((e.get("tier", 3) for e in s["evidence"]), default=3)  # the weakest evidence sets the badge
     b = [f"T{tier}"]
@@ -190,6 +201,24 @@ def badges(s: dict) -> list[str]:
 
 
 # --- Markdown ---------------------------------------------------------------------------------
+_MD_MARKS = re.compile(r"[\\`*\[\]<|]|&(?=#?\w+;)")
+
+
+def _md(value: object) -> str:
+    """Crawled text as text in Markdown: a title can't make an image, a link, a tag, a table cell or a line of its own.
+    ``_`` stays bare (a word like source_suspect shows as it is), and so does an address, which a viewer may link."""
+    return _MD_MARKS.sub(lambda m: "\\" + m.group(), " ".join(str("" if value is None else value).split()))
+
+
+def _md_link(url: object) -> str:
+    """A page's address as a link when it is https, else as text."""
+    url = str(url or "")
+    if not url.startswith("https://"):
+        return _md(url)
+    to = re.sub(r"[\s()<>\\\[\]`|*]", lambda m: quote(m.group(), safe=""), url)
+    return f"[{_md(url)}]({to})"
+
+
 def render_md(d: dict) -> str:
     tz = ZoneInfo(d["tz"])
     out = [f"# Ninshubur digest: {d['profile']}", "",
@@ -201,23 +230,23 @@ def render_md(d: dict) -> str:
         out.append(f"## {KIND_LABELS.get(kind, kind)}")
         out.append("")
         for s in items:
-            out.append(f"### #{s['id']} {s['title']}")
-            out.append(f"*{s['status']}* · {' · '.join(badges(s))} · value **{s['est_value']:.0f} USD** · cost {s['est_cost']:.0f} USD"
+            out.append(f"### #{s['id']} {_md(s['title'])}")
+            out.append(f"*{s['status']}* · {' · '.join(_md(b) for b in badges(s))} · value **{s['est_value']:.0f} USD** · cost {s['est_cost']:.0f} USD"
                        f" · ROI {s['roi']:.1f} · confidence {s['confidence']:.2f}")
             win = f" (best {calendar_day(s['best_window_start'])} to {calendar_day(s['best_window_end'])})" if s.get("best_window_start") else ""
             out.append(f"Due {calendar_day(s.get('deadline'))}{win}; expires {calendar_day(s['expires_at'])}.")
             out.append("")
             for r in s["reasons"]:
-                out.append(f"- {r}")
+                out.append(f"- {_md(r)}")
             out.append("")
             out.append("Steps:")
             for i, st in enumerate(s["steps"], 1):
-                out.append(f"{i}. {st}")
+                out.append(f"{i}. {_md(st)}")
             out.append("")
             out.append("Evidence:")
             for e in s["evidence"]:
                 vals = ", ".join(f"{k}={v}" for k, v in e.get("values", {}).items())
-                out.append(f"- [{e.get('url')}]({e.get('url')}) ({e.get('source')}, T{e.get('tier')}, fetched {_dt(e.get('fetched_at'), tz)}) {vals}")
+                out.append(f"- {_md_link(e.get('url'))} ({_md(e.get('source'))}, T{e.get('tier')}, fetched {_dt(e.get('fetched_at'), tz)}) {_md(vals)}")
             out.append("")
             pr = d.get("prospects", {}).get(s["id"])
             if pr:
@@ -226,14 +255,13 @@ def render_md(d: dict) -> str:
                 out.append("| Role | Name | Title | Company | Domain | Handle | Page |")
                 out.append("|---|---|---|---|---|---|---|")
                 for r in pr:
-                    out.append(f"| {r['role']} | {r['name']} | {r.get('title') or ''} | {r.get('company') or ''} | {r.get('domain') or ''} | "
-                               f"{r.get('handle') or ''} | {r['source_url']} |")
+                    out.append("| " + " | ".join(_md(r.get(c)) for c in ("role", "name", "title", "company", "domain", "handle", "source_url")) + " |")
                 out.append("")
     if d["held"]:
         out.append("## Held (not actionable until the source is reviewed or corroborated)")
         out.append("")
         for s in d["held"]:
-            out.append(f"- #{s['id']} [{s['kind']}] {s['title']}: {s.get('held_reason')}")
+            out.append(f"- #{s['id']} [{s['kind']}] {_md(s['title'])}: {_md(s.get('held_reason'))}")
         out.append("")
     out.append("## Sources")
     out.append("")
@@ -248,7 +276,7 @@ def render_md(d: dict) -> str:
         out.append("## Candidate hosts seen in content (never fetched; admit with `sources add`)")
         out.append("")
         for c in d["candidates"]:
-            out.append(f"- {c['host']} (x{c['count']}, via {c['found_in_source']}: {c['reason']})")
+            out.append(f"- {_md(c['host'])} (x{c['count']}, via {_md(c['found_in_source'])}: {_md(c['reason'])})")
         out.append("")
     return "\n".join(out)
 
@@ -341,8 +369,9 @@ def render_csv_suggestions(d: dict) -> str:
         w.writerow([_cell(v) for v in (
             s["id"], s["kind"], s.get("profile") or "", s["status"], s.get("held_reason") or "", s["title"],
             f"{s['est_value']:.2f}", f"{s['est_cost']:.2f}", f"{s['roi']:.2f}", f"{s['confidence']:.2f}",
-            calendar_day(s.get("deadline")), calendar_day(s.get("best_window_start")), calendar_day(s.get("best_window_end")),
-            calendar_day(s["expires_at"]), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""), _dt(ev.get("fetched_at"), tz),
+            _csv_due(s.get("deadline")), _csv_due(s.get("best_window_start")), _csv_due(s.get("best_window_end")),
+            _csv_due(s["expires_at"]), ev.get("source", ""), ev.get("tier", ""), ev.get("url", ""),
+            _dt(ev.get("fetched_at"), tz) if ev.get("fetched_at") else "",
             " | ".join(s["steps"]), " | ".join(s["reasons"]), "yes" if s.get("exploring") else "")])
     return "﻿" + buf.getvalue()
 
@@ -363,8 +392,8 @@ def render_csv_items(conn: sqlite3.Connection, *, since: float | None, tz: ZoneI
         # a deadline is the day the suggestion and the calendar give; an event with a time is on the day it is in the user's zone
         dates = "; ".join(f"{k} {calendar_day(float(at)) if k.endswith('_deadline') else stored_day(float(at), tz)}" for k, at in dated)
         w.writerow([_cell(v) for v in (
-            r["source"], r["kind"], r["title"], r["url"] or "", stored_day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
-            a.get("company", ""), dates, r["tainted"], r["held"], stored_day(r["gone_at"], tz))])
+            r["source"], r["kind"], r["title"], r["url"] or "", _csv_day(r["published_at"], tz), a.get("city", ""), a.get("country", ""),
+            a.get("company", ""), dates, r["tainted"], r["held"], _csv_day(r["gone_at"], tz))])
     return "﻿" + buf.getvalue()
 
 

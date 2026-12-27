@@ -897,6 +897,9 @@ def cmd_forget(args, app: App) -> int:
     files = erase.exported_mentions(app.home, t.names)
     if t.stored:
         print(f"forget {t.etype} {t.query!r} would remove:")
+        if t.also:      # every one, however many: a shared domain can bring in a company nobody meant
+            print(f"  {len(t.also)} " + ("other company name(s), found by a shared domain or an alias, deleted and kept out too: " if t.by_name else
+                                         "company name(s) found by what you typed, deleted and kept out: ") + "; ".join(t.also))
         for e in t.entities[:20]:
             about = ", ".join(str(x) for x in (e.get("title"), e.get("company") or e.get("domain"), e.get("role")) if x)
             print(f"  {e['type']} record: {e['name']}" + (f" ({about})" if about else "") + f", from {e['source']}")
@@ -909,6 +912,17 @@ def cmd_forget(args, app: App) -> int:
         for n, what in ((t.signals, "signal(s)"), (t.aliases, "alias row(s)"), (t.qualifications, "stored qualify answer(s)")):
             if n:
                 print(f"  {n} {what}")
+        if t.snapshots:
+            print(f"  its postings in {t.snapshots} kept snapshot(s) of the sources that listed them")
+        if t.boards:
+            if t.etype == "person":
+                named = ", ".join(f"{b['platform']} {b['board']}" for b in t.boards[:20]) + (", ..." if len(t.boards) > 20 else "")
+                print(f"  the name on {len(t.boards)} found job board(s): {named} (the board stays)")
+            else:       # every one, with the company it shows: the reader can see a board that is somebody else's
+                named = ", ".join(f"{b['platform']} {b['board']} (shows {b['company'] or 'no company'})" for b in t.boards)
+                print(f"  {len(t.boards)} found job board(s): {named}, with the pages that linked them")
+        if t.candidates:
+            print(f"  its own host in {len(t.candidates)} row(s) of the hosts found in content (`ninshubur sources candidates`)")
         if t.suggestions:
             print(f"  {len(t.suggestions)} suggestion(s) about it: emptied and marked redacted")
         if t.texts:
@@ -921,20 +935,23 @@ def cmd_forget(args, app: App) -> int:
                   f"name it: deleted; {t.gold_lines} pair line(s) marked removed by forget (their addresses and values taken "
                   "out), and `gold build` will not ask for those records again")
     elif not (t.orders and (t.orders.per_order or t.orders.shown)):
-        print((f"no person record is stored under {t.query!r}; see the close matches below" if t.near
+        print((f"no {t.etype} record is stored under {t.query!r}; see the close matches below" if t.near
                else f"nothing stored matches {t.etype} {t.query!r}") + (" (it is already on the forgotten list)" if t.already_forgotten else ""))
     if t.orders is not None:
         _say_orders(t.orders)
     if other := sorted({e["name"] for e in t.entities if t.etype == "person" and e["name"].casefold() != t.query.casefold()}):
         print("  counted as the same person: " + ", ".join(repr(n) for n in other))
     if t.near:
-        print(f"close matches, not deleted, because each may be another person ({len(t.near)}):")
+        print(f"close matches, not deleted, because each may be another {t.etype} ({len(t.near)}):")
         for n in t.near[:20]:
             print(f"  {n!r}")
-        print('  if one of them is the person you mean, run `ninshubur forget person "<that name>"`'
+        print(f'  if one of them is the {t.etype} you mean, run `ninshubur forget {t.etype} "<that name>"`'
               + (f" ({len(t.near) - 20} more not shown)" if len(t.near) > 20 else ""))
     print("  the name goes on the forgotten list as a salted hash, so a later crawl does not store it again"
-          + (" (a namesake is not stored either)" if t.etype == "person" else ""))
+          + " (a namesake is not stored either)")
+    if len(t.query) < 3:
+        print(f"not searched: {t.query!r} is shorter than 3 characters, so your notes, crawled texts, saved pages and files were not "
+              "searched for it")
     if t.crawled_mentions:
         print(f"not changed: {t.crawled_mentions} crawled text(s) that mention the name (posting titles, comments); "
               "forget does not edit crawled text")
@@ -949,14 +966,25 @@ def cmd_forget(args, app: App) -> int:
         rx = erase._name_re(t.names)
         cleaned = {p for p, f in t.orders.files.items() if rx is not None and not rx.search(f[1].decode("utf-8", "ignore"))}
         files = [p for p in files if p not in cleaned]
-    if files := [p for p in files if p not in samples]:
-        print("not changed: your own files that show the name (exports, config); edit, delete or re-export them yourself:")
+    handed = [p for p in files if p.parent == app.home / "explorer" / "out"]
+    if handed:
+        print(f"not changed: {len(handed)} explorer hand-off file(s) that show the name, in {handed[0].parent}; the explorer deletes "
+              "each once 14 newer ones exist" + (", and its postings in them are not stored again" if t.etype == "company" else ""))
+    if files := [p for p in files if p not in samples and p not in handed]:
+        print("not changed: your own files that show the name (exports, config, backups); edit, delete or re-export them yourself:")
         for p in files[:20]:
             print(f"  {p}")
+        if len(files) > 20:
+            print(f"  ... and {len(files) - 20} more")
+    print("not changed: logs and backups may still hold the name. The logs (logs/, explorer/logs/) and the database's fetch history "
+          "keep the addresses that were fetched, and copies you made of the data folder are not looked at")
     if t.etype == "company" and t.sources:
         print(f"note: {', '.join(t.sources)} will still be fetched; postings of this company are skipped at storage. "
               "If a source reads only this company's board, take the board out of config.yaml "
               "(the database mirrors a source's config until then).")
+    if t.etype == "company" and (watched := [b["board"] for b in t.boards if b["status"] == "watched"]):
+        print(f"note: you watch {', '.join(watched)}, so it will still be fetched and its postings skipped at storage; stop that "
+              f"with `ninshubur sources boards --unwatch {watched[0]}`")
     if args.dry_run:
         print("dry run: nothing changed")
         return 0
@@ -974,7 +1002,9 @@ def cmd_forget(args, app: App) -> int:
              "qualifications": "qualify answer(s)", "suggestions": "suggestion(s) emptied", "texts": "text(s) with the name replaced",
              "snapshots": "snapshot(s) trimmed", "order_rows": "order row(s) deleted", "order_edits": "order row(s) with the name replaced",
              "order_changes": "older value(s) of order rows removed", "order_file_lines": "line(s) of order files changed",
-             "robots": "stored robots.txt answer(s)", "gold_pages": "saved evaluation page(s) deleted"}
+             "robots": "stored robots.txt answer(s)", "candidates": "candidate host row(s)",
+             "boards": "found job board(s) " + ("deleted" if t.etype == "company" else "without the name"),
+             "gold_pages": "saved evaluation page(s) deleted"}
     parts = [f"{v} {words[k]}" for k, v in done.items() if v and k in words]
     print(f"erased: {', '.join(parts) or 'no stored rows'}; forgotten list +{done['listed']} mark(s); logged in logs/policy.jsonl "
           "(a hash and counts, no name)")

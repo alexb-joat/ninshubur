@@ -401,7 +401,7 @@ class Ingestor:
         rep.boards = self.store_boards(name, parsed.boards)
         self.conn.execute("UPDATE source_stats SET items_total=items_total+? WHERE source=?", (rep.stored, name))
         if clean_doc and parsed.items:
-            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None])
+            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i)])
             rep.snapshot = True
         rep.health_after = health
         r = self.source(name)
@@ -566,7 +566,7 @@ class Ingestor:
         now = self.now()
         for host, example, reason in cands:
             host = host.lower()
-            if not host or self.policy.host_denied(host):
+            if not host or self.policy.host_denied(host) or self.forgotten.has("company", domain=host):
                 continue
             self.conn.execute(
                 """INSERT INTO candidates(host, example_url, found_in_source, reason, count, first_seen, last_seen)
@@ -577,10 +577,15 @@ class Ingestor:
 
     def store_boards(self, source: str, boards: list[tuple[str, str, str, str | None]]) -> int:
         """Job boards linked in content, as board candidates (``sources boards``); never fetched from here. One mention
-        per (board, page it was found on), so a page fetched again does not count twice. Returns the new mentions."""
+        per (board, page it was found on), so a page fetched again does not count twice. A forgotten company's board is not
+        stored, nor a forgotten person's name as the company of one. Returns the new mentions."""
         n = 0
         now = self.now()
         for platform, board, url, company in boards:
+            if company and self.forgotten.has("person", name=company):      # a poster's name can stand in for the company's
+                company = None
+            if self.forgotten.blocks_board(platform, board, company):
+                continue
             if self.conn.execute("INSERT OR IGNORE INTO board_mentions(platform, board, url, seen_at) VALUES (?,?,?,?)",
                                  (platform, board, url, now)).rowcount:
                 n += 1

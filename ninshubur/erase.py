@@ -19,18 +19,19 @@ The sweep enforces policy ``retention``: person rows past ``retention_until``, s
 from __future__ import annotations
 
 import hashlib
+import html
 import re
 import secrets
 import sqlite3
 import unicodedata
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import forget_orders
-from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
+from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name, split_name
 from .db import j, one, rows, uj
 from .logs import JsonlLog
 from .person_forms import differ, likeness, without_address
@@ -84,30 +85,69 @@ def person_norm(name: object) -> str:
     return " ".join(s.translate(_SEPARATORS).split())
 
 
+# Forms ``forget`` also takes off. Kept here: adding them to ``LEGAL_FORMS`` would change how crawled companies are joined.
+_MORE_FORMS = frozenset({"kgaa", "mbh", "ohg", "gbr"})
+
+
 def _form_kind(word: str) -> str | None:
     """"sure" for a legal form ("Inc", "Ltd.", "S.A."), "maybe" for a word that is one only beside a sure one ("Co", "KG",
     "AG", and the "&" of "GmbH & Co. KG"), else None."""
     w = unicodedata.normalize("NFKC", word).casefold().strip(",;")
-    if _clean(w) in LEGAL_FORMS or _DOTTED_FORM.match(w):
+    if _clean(w) in LEGAL_FORMS or _clean(w) in _MORE_FORMS or _DOTTED_FORM.match(w):
         return "sure"
     if _clean(w) in AMBIGUOUS_FORMS or w == "&":
         return "maybe"
     return None
 
 
-def without_legal_form(name: str) -> str:
-    """The name as typed with its trailing legal form taken off ("Quillfeather Works, Inc." gives "Quillfeather Works"); the
-    name itself when it has none, and never empty. The form is the run of last words that are each a legal form, "&", or a
-    word that is one only beside a sure one, when the run holds a sure one: "GmbH & Co. KG" and "Co., Ltd." go, while
-    "Quillfeather & Co" keeps its "& Co", as "Co" alone is no sure legal form."""
+def _in_compound(words: list[str], i: int) -> bool:
+    """Whether ``words[i]`` is surely part of a legal form and not of the name. "Spa", "AS" or "SA" before a form may be
+    the name's own word, "GBR" is a country, and "& Co" after a name is the name's: none of these is."""
+    kind = _form_kind(words[i])
+    w = _clean(unicodedata.normalize("NFKC", words[i]).casefold().strip(",;"))
+    if words[i] == "&":
+        return _form_kind(words[i - 1]) is not None  # "GmbH &"
+    if w in ("gbr", "mbh"):
+        return words[i].strip(".,;") in ("GbR", "mbH")
+    if kind == "sure" or w == "kg":
+        return True
+    if w == "co":
+        return not (words[i - 1] == "&" and _form_kind(words[i - 2]) is None)
+    return w in ("ag", "se") and words[i + 1 : i + 2] == ["&"]
+
+
+def _cut_form(name: str, takes: Callable[[list[str], int], bool]) -> str:
     words = str(name or "").split()
     start, sure = len(words), False
-    while start > 1 and (kind := _form_kind(words[start - 1])) is not None:
+    while start > 1 and takes(words, start - 1):
         start -= 1
-        sure = sure or kind == "sure"
-    if sure:
+        sure = sure or _form_kind(words[start]) == "sure"
+    # "AG & Co. KG": a form, then "& Co KG", is one compound form. "Sam & Co. KG" has a name before the "&" and stays.
+    run = [_clean(unicodedata.normalize("NFKC", w).casefold().strip(",;")) for w in words[start:]]
+    sure = sure or (len(run) >= 4 and run[-2:] == ["co", "kg"])
+    # A name that is itself a form word ("Ab Co Ltd") is left whole.
+    if sure and not (takes is _in_compound and start == 1 and _form_kind(words[0]) is not None):
         words = words[:start]
     return " ".join(words).rstrip(",;")
+
+
+def without_legal_form(name: str) -> str:
+    """The name as typed with its trailing legal form taken off ("Quillfeather Works, Inc." gives "Quillfeather Works"); the
+    name itself when it has none, and never empty. Only words that are surely the form go (``_in_compound``): "GmbH & Co.
+    KG" and "Co., Ltd." do, while "Quillfeather & Co" and the "Spa" of "Quillfeather Spa Ltd" stay."""
+    return _cut_form(name, _in_compound)
+
+
+def company_norms(name: object) -> set[str]:
+    """What a company's name is compared by: ``normalise_name``, also of the name without a compound legal form, so "Acme
+    Rockets GmbH & Co. KG" and "Acme Rockets" are one company. "Acme Rockets Bank" and "Acme & Co" are others."""
+    return {normalise_name(name), normalise_name(without_legal_form(split_name(name)[0]))} - {""}
+
+
+def _maybe_norms(name: object) -> set[str]:
+    """``company_norms`` with every word that could be a legal form taken off: for listing a company that may be the typed
+    one, never for deleting it or keeping it out."""
+    return company_norms(name) | {normalise_name(_cut_form(str(name or ""), lambda words, i: _form_kind(words[i]) is not None))} - {""}
 
 
 def match_norm(text: object) -> str:
@@ -209,6 +249,16 @@ class Names:
                          prefix=self.starts.__contains__)
 
 
+def _joined(text: object) -> str:
+    """The words of a text written together, the way an address can write a name: "Quillfeather Works" is quillfeatherworks."""
+    return "".join(match_norm(text).split())
+
+
+def board_key(platform: str, board: str) -> str:
+    """What stands for one job board on the forgotten list. A board's token ignores case, as ``board_candidates`` does."""
+    return f"board:{platform}:{str(board).lower()}"
+
+
 def _gram_norm(gram: str) -> str:
     """``normalise_name`` of a run of ``person_norm`` words. An ASCII run has no punctuation left, so all that function would
     still change is a trailing legal form: taken off here without its slower steps. Any other run goes through it."""
@@ -259,7 +309,7 @@ class Forgotten:
             both = [y for x in names for y in (x, without_address(x), without_address(x, capitals=met))]      # a title makes no second person
             values = {f"name:{n}" for n in (person_norm(x) for x in both) if n}
         else:
-            values = {f"name:{n}" for n in (normalise_name(x) for x in names) if n}
+            values = {f"name:{n}" for x in names for n in company_norms(x)}
             values |= {f"domain:{d}" for d in (company_domain(x) for x in domains) if d}
             values |= {f"key:{k}" for k in keys if k}
         return sorted(self._mark(etype, v) for v in values)
@@ -276,14 +326,37 @@ class Forgotten:
         return one(self.conn, f"SELECT 1 AS x FROM forgotten WHERE mark IN ({','.join('?' * len(marks))}) LIMIT 1", marks) is not None  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
 
     def blocks(self, item: Any) -> bool:
-        """True for a hiring item whose company is forgotten: the item is the company's record, so it is not stored."""
+        """True for a hiring item whose company is forgotten: the item is the company's record, so it is not stored. The company
+        is read where ``Resolver.resolve`` reads it: ``company``, ``org`` (a job the explorer found), else the board's name."""
         if getattr(item, "kind", None) != "hiring":
             return False
         attrs = getattr(item, "attrs", None) or {}
-        if attrs.get("company") and self.has("company", name=attrs.get("company"), domain=attrs.get("domain")):
+        raw = str(attrs.get("company") or attrs.get("org") or attrs.get("board") or "").strip()
+        display, own = split_name(raw)
+        if raw and self.any() and (self.has("company", name=raw, domain=attrs.get("domain") or own) or self.has("company", name=display)):
             return True
         return any(e.type == "company" and self.has("company", name=e.name, domain=e.domain, key=e.key)
                    for e in getattr(item, "entities", ()))
+
+    def blocks_board(self, platform: str, board: str, company: str | None) -> bool:
+        """True for a found job board of a forgotten company: the page names the company, the board is one ``forget`` took
+        away, or it shows no company and its token is a forgotten company's name written as an address writes it
+        (quillfeather-works, quillfeatherworks). A board that shows another company is that company's."""
+        if not self.any():
+            return False
+        if self.has("company", name=company, domain=split_name(company)[1] if company else None, key=board_key(platform, board)):
+            return True
+        token = _joined(board)
+        if company or not token:
+            return False
+        # the second mark is what lists written before ``_board_mark`` hold; its type says whether a company's name made it
+        return one(self.conn, "SELECT 1 AS x FROM forgotten WHERE mark=? OR (mark=? AND type='company-seq')",
+                   (self._board_mark(token), self._mark("seq", f"joined:{token}"))) is not None
+
+    def _board_mark(self, joined: str) -> str:
+        """A company name's words written together, as a board's token can write them. The "joined:" mark of the text check is
+        one for people and companies, and a person's name must keep no board out."""
+        return self._mark("company-seq", f"joined:{joined}")
 
     # --- the text check of ``gold build`` (row G64): any forgotten name, at any number of words ---------------------------
     # ``add_names`` puts five kinds of salted hash on the list for each name ``match_names`` gives, under the type
@@ -303,6 +376,8 @@ class Forgotten:
                 marks |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"lead:{words[0]}"),
                           self._mark("seq", f"len:{len(words)}"), self._mark("seq", f"joined:{''.join(words)}"),
                           *(self._mark("seq", f"pre:{' '.join(words[:k])}") for k in range(2, len(words)))}
+                if etype == "company":
+                    marks.add(self._board_mark("".join(words)))
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_seq_since', ?)", (repr(float(now)),))
         self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES ('forget_pre_since', ?)", (repr(float(now)),))
         links = set()
@@ -319,6 +394,12 @@ class Forgotten:
         new = self.add(f"{etype}-seq", sorted(marks), now)
         self.renew(sorted(marks), now)      # a name listed before the "pre:" marks has them now (``_prefixed``)
         return new
+
+    def link_marks(self, names: Any, marks: list[str], now: float) -> None:
+        """Tie ``marks`` to the company names ``names``, so ``lift`` of the name takes them off too: a board's mark can't be
+        made again from the name."""
+        keys = {self._stem_key(s) for s in (" ".join(match_norm(without_legal_form(n)).split()) for n in names) if s}
+        self.add("company-seq", sorted(f"{k}>x>{m}" for k in keys for m in marks), now)
 
     def _prefixed(self) -> bool:
         """True when every text mark on the list was written with the "pre:" marks (``forget_pre_since``): only then may
@@ -337,15 +418,17 @@ class Forgotten:
     def seq_marks(self, etype: str, names: Any, *, exact: bool = False) -> list[str]:
         """The name marks ``add_names`` lists for ``names`` (what ``lift`` takes off; first-word and length marks stay,
         as other names may share them, and only make the check look a little further). With ``exact``, for the one name
-        as given: its name mark first, then its joined mark."""
+        as given: its name mark first, then its joined mark and, for a company, its board mark."""
+        def of(name: str) -> list[str]:
+            words = match_norm(name).split()
+            if not words:
+                return []
+            return [self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}"),
+                    *([self._board_mark("".join(words))] if etype == "company" else [])]
+
         if exact:
-            words = match_norm(" ".join(names)).split()
-            return [self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")] if words else []
-        out = set()
-        for n in match_names(etype, names):
-            if words := match_norm(n).split():
-                out |= {self._mark("seq", f"name:{' '.join(words)}"), self._mark("seq", f"joined:{''.join(words)}")}
-        return sorted(out)
+            return of(" ".join(names))
+        return sorted({m for n in match_names(etype, names) for m in of(n)})
 
     def linked(self, name: str) -> tuple[list[str], list[str], list[str]]:
         """What ``add_names`` linked to the company name ``name`` without its legal form: (link rows, the name marks of
@@ -440,7 +523,7 @@ class Target:
     query: str
     names: list[str] = field(default_factory=list)          # every stored spelling, plus the query: what your texts lose
     entities: list[dict] = field(default_factory=list)
-    near: list[str] = field(default_factory=list)           # people's names like the typed one: listed, never deleted
+    near: list[str] = field(default_factory=list)           # names like the typed one: listed, never deleted
     keys: list[str] = field(default_factory=list)           # company keys (canonical and per entity)
     domains: list[str] = field(default_factory=list)
     item_ids: list[int] = field(default_factory=list)       # a company's hiring items
@@ -451,13 +534,19 @@ class Target:
     aliases: int = 0
     qualifications: int = 0
     texts: int = 0                                          # written texts that name it
+    boards: list[dict] = field(default_factory=list)        # found job boards: a company's go, a person's name comes off them
+    snapshots: int = 0                                      # company only: kept snapshots that list its postings (trimmed)
     gold_pages: int = 0                                     # saved evaluation pages that show it or that a named line names (deleted; row G64)
     gold_lines: int = 0                                     # their pair lines, and lines whose address or values name it (marked)
-    crawled_mentions: int = 0                               # person only: crawled text naming it, left as it is
+    candidates: list[int] = field(default_factory=list)     # a company's own hosts among the hosts found in content
+    crawled_mentions: int = 0                               # crawled text naming it that stays as it is
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
     robots: list[str] = field(default_factory=list)         # hosts whose stored robots.txt answer names it (deleted)
     orders: Any = None                                      # person only: what orders hold (``forget_orders.plan``)
+    also: list[str] = field(default_factory=list)           # company only: other companies' names that go too (one spelling each)
+    by_name: bool = True                                    # a name was typed, not a domain or key: ``also`` is then other companies
+    resolver: Resolver | None = field(default=None, repr=False, compare=False)     # what ``find`` was given
 
     @property
     def wide(self) -> list[str]:
@@ -469,28 +558,75 @@ class Target:
     @property
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
-                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.robots)
+                    or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.robots
+                    or self.boards or self.snapshots or self.candidates)
 
 
-def _name_re(names: list[str]) -> re.Pattern[str] | None:
-    usable = sorted({n.strip() for n in names if len(n.strip()) >= 3}, key=len, reverse=True)
-    if not usable:
-        return None
-    return re.compile(r"(?<!\w)(?:" + "|".join(re.escape(n) for n in usable) + r")(?!\w)", re.I)
+_WORD = re.compile(r"\w+")
 
 
-def _like(conn: sqlite3.Connection, table: str, col: str, names: list[str]) -> list[dict]:
-    usable = sorted({n.strip() for n in names if len(n.strip()) >= 3})
-    if not usable:
-        return []
-    where = " OR ".join(f"{col} LIKE ? ESCAPE '\\'" for _ in usable)
-    args = ["%" + n.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for n in usable]
-    return rows(conn, f"SELECT id, {col} AS v FROM {table} WHERE {col} IS NOT NULL AND ({where})", args)  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+def _fold(text: str) -> str:
+    return text.casefold().replace("i\u0307", "i").replace("\u0131", "i")      # re.I reads a dotted I and a dotless i as i
 
 
-def _scrub(value: Any, rx: re.Pattern[str]) -> Any:
+def _loose(word: str) -> str:
+    """The pattern of one word of a name: a straight or a curly apostrophe, and ß or ss, are read as the same."""
+    return re.sub("ss|[ß\u1e9e]", "(?:ss|[ß\u1e9e])", re.sub("['\u2018\u2019]", "['\u2018\u2019]", re.escape(word)), flags=re.I)
+
+
+class _Written:
+    """The names as written text shows them: whole words, in any case and with any whitespace between them, an accented letter
+    written as one character or as a letter and its accent, an apostrophe straight or curly, ß also as ss.
+    A text is searched only for the names whose first word is one of its words, so thousands of people expiring together cost little more than one."""
+
+    def __init__(self, names: list[str]):
+        usable = {" ".join(n.split()) for n in names if len(n.strip()) >= 3}
+        self.by_word: dict[str | None, set[str]] = {}
+        for n in usable | {unicodedata.normalize(form, n) for n in usable for form in ("NFC", "NFD")}:
+            first = _WORD.search(_fold(n))
+            self.by_word.setdefault(first.group() if first else None, set()).add(n)
+        self._made: dict[frozenset, re.Pattern[str]] = {}
+
+    def __bool__(self) -> bool:
+        return bool(self.by_word)
+
+    def _pattern(self, text: str) -> re.Pattern[str] | None:
+        words = frozenset(self.by_word.keys() & {*_WORD.findall(_fold(text)), None})
+        if not words:
+            return None
+        if words not in self._made:
+            names = sorted({n for w in words for n in self.by_word[w]}, key=lambda n: (-len(n), n))
+            self._made[words] = re.compile(r"(?<!\w)(?:" + "|".join(r"\s+".join(map(_loose, n.split())) for n in names) + r")(?!\w)", re.I)
+        return self._made[words]
+
+    def search(self, text: str) -> bool:
+        rx = self._pattern(text)
+        return rx is not None and rx.search(text) is not None
+
+    def remove(self, text: str) -> str:
+        rx = self._pattern(text)
+        return text if rx is None else rx.sub(REMOVED, text)
+
+
+def _values(conn: sqlite3.Connection, table: str, col: str, id_col: str = "id") -> Iterator[tuple[int, str]]:
+    """(row id, value) of every row that has one. The names are looked for in Python, by ``_Written``: SQL's
+    LIKE ignores the case of A to Z only, sees a quotation mark in a JSON column as it is escaped there, and refuses more than
+    about 1,000 names at once. One row is held at a time: the crawled texts can be large."""
+    for r in conn.execute(f"SELECT {id_col} AS id, {col} AS v FROM {table} WHERE {col} IS NOT NULL"):  # noqa: S608 — table and column are this module's constants
+        yield int(r["id"]), str(r["v"])
+
+
+def _mentions(value: Any, rx: _Written) -> bool:
+    if isinstance(value, dict):
+        return any(_mentions(v, rx) for v in value.values())
+    if isinstance(value, list):
+        return any(_mentions(v, rx) for v in value)
+    return isinstance(value, str) and rx.search(value)
+
+
+def _scrub(value: Any, rx: _Written) -> Any:
     if isinstance(value, str):
-        return rx.sub(REMOVED, value)
+        return rx.remove(value)
     if isinstance(value, list):
         return [_scrub(v, rx) for v in value]
     if isinstance(value, dict):
@@ -500,27 +636,88 @@ def _scrub(value: Any, rx: re.Pattern[str]) -> Any:
 
 def _named_texts(conn: sqlite3.Connection, names: list[str], skip_suggestions: set[int]) -> list[tuple[str, str, bool, int, str]]:
     """(table, column, is_json, row id, new value) for each written text that names one of ``names``."""
-    rx = _name_re(names)
-    if rx is None:
+    rx = _Written(names)
+    if not rx:
         return []
     out = []
     for table, col, is_json in _TEXTS:
-        for r in _like(conn, table, col, names):
-            if table == "suggestions" and r["id"] in skip_suggestions:
+        for rid, v in _values(conn, table, col):
+            if table == "suggestions" and rid in skip_suggestions:
                 continue
-            new = j(_scrub(uj(r["v"], []), rx)) if is_json else rx.sub(REMOVED, r["v"])
-            if new != r["v"]:
-                out.append((table, col, is_json, int(r["id"]), new))
+            old = uj(v, []) if is_json else v
+            new = _scrub(old, rx)
+            if new != old:      # compared as values: JSON written with other spacing is not a change
+                out.append((table, col, is_json, rid, j(new) if is_json else new))
     return out
 
 
-def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None, home: Path | None = None) -> Target:
-    """Everything stored about one person or company. Reads only. With ``home``, the saved evaluation pages under
+def _boards_of(conn: sqlite3.Connection, t: Target) -> list[dict]:
+    """The found job boards (``sources boards``) that name ``t``. A company's: by the company named on it, by the board of one
+    of its postings (``company_aliases``), or, when it shows no company, by a token that is one of its names (``by_token``: a
+    page may show later that the board is somebody else's, so ``forget`` lists no mark of the board itself). A person's: by
+    the poster's name, which stands in the company's place until a page names a better one."""
+    found = rows(conn, "SELECT id, platform, board, company, status FROM board_candidates ORDER BY id")
+    if t.etype == "person":
+        wanted = {person_norm(n) for n in t.names} - {""}
+        return [b for b in found if person_norm(b["company"]) in wanted]
+    norms, tokens, domains, keys = {x for n in t.names for x in company_norms(n)}, Names(t.wide).joined, set(t.domains), set(t.keys)
+    own = {r["alias"] for r in rows(conn, "SELECT alias, company_key FROM company_aliases WHERE alias LIKE 'board:%'") if r["company_key"] in keys}
+    out = []
+    for b in found:
+        shown = b["company"]
+        if board_key(b["platform"], b["board"]) in own or (shown and (
+                company_norms(shown) & norms or company_domain(split_name(shown)[1]) in domains)):
+            out.append({**b, "by_token": False})
+        elif not shown and _joined(b["board"]) in tokens:
+            out.append({**b, "by_token": True})
+    return out
+
+
+def _trimmed_snapshots(conn: sqlite3.Connection, t: Target, resolver: Resolver | None, named: set[str] | None = None) -> list[tuple[int, list]]:
+    """(snapshot id, the entries that stay) for each kept snapshot that lists a posting of the company ``t``: one of its
+    stored postings, or one that names it though no posting is stored (what a crawl kept after an earlier ``forget``).
+    ``named`` (when given) gets the company names on the entries that go."""
+    uids = {r["uid"] for i in range(0, len(t.item_ids), 500) for chunk in (t.item_ids[i:i + 500],)
+            for r in rows(conn, f"SELECT uid FROM items WHERE id IN ({','.join('?' * len(chunk))})", chunk)}  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+    norms, domains, keys = {x for n in t.names for x in company_norms(n)}, set(t.domains), set(t.keys)
+
+    def its(p: Any, source: str) -> bool:
+        if not isinstance(p, dict):
+            return False
+        if p.get("uid") in uids:
+            return True
+        attrs = p.get("attrs")
+        if p.get("kind") != "hiring" or not isinstance(attrs, dict):
+            return False
+        name = attrs.get("company") or attrs.get("org")
+        if (name and company_norms(name) & norms) or company_domain(attrs.get("domain")) in domains:
+            return True
+        r = resolver.resolve({"source": source, "attrs": attrs}) if resolver is not None else None
+        return r is not None and r.key in keys
+
+    out = []
+    for snap in conn.execute("SELECT id, source, items_json FROM snapshots"):
+        payload = uj(snap["items_json"], [])
+        kept, gone = [], []
+        for p in payload:
+            (gone if its(p, snap["source"]) else kept).append(p)
+        if gone:
+            if named is not None:
+                attrs = [p["attrs"] for p in gone if isinstance(p.get("attrs"), dict)]
+                named |= {str(a.get("company") or a.get("org") or "").strip() for a in attrs} - {""}
+            out.append((int(snap["id"]), kept))
+    return out
+
+
+def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | None = None, home: Path | None = None,
+         *, counts: bool = True) -> Target:
+    """Everything stored about one person or company. Reads only. With ``counts`` false, only which rows and names are its,
+    without the numbers the preview shows. With ``home``, the saved evaluation pages under
     ``<home>/gold`` that show the name are counted too."""
     if etype not in TYPES:
         raise ValueError(f"forget takes 'person' or 'company', not {etype!r}")
     query = " ".join(str(query or "").split())
-    t = Target(etype=etype, query=query)
+    t = Target(etype=etype, query=query, resolver=resolver)
     fg = Forgotten(conn)
     if etype == "person":
         want = person_norm(query)
@@ -533,8 +730,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.names = sorted({e["name"] for e in t.entities} | {query})
         t.already_forgotten = fg.has("person", name=query)
         t.orders = forget_orders.plan(conn, forget_orders.Person(query, t.names), home)
+        t.boards = _boards_of(conn, t)
     else:
-        qnorm, qdomain = normalise_name(query), company_domain(query)
+        qnorm, qnorms, qdomain = normalise_name(query), company_norms(query), company_domain(query)
         keys = {k for k in (name_key(qnorm) if qnorm else None, domain_key(qdomain) if qdomain else None, query) if k}
         names, domains = {query}, {qdomain} if qdomain else set()
         resolved = []
@@ -549,17 +747,17 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         for _ in range(3):  # a spelling can lead to a domain and the domain to more spellings: settle in a few rounds
             before = (len(hit_items), len(hit_ents), len(keys))
             for it, r in resolved:
-                if r.key in keys or (qnorm and r.norm == qnorm) or (r.domain and r.domain in domains):
+                if r.key in keys or r.norm in qnorms or company_norms(r.name) & qnorms or (r.domain and r.domain in domains):
                     hit_items[int(it["id"])] = it
                     keys.add(r.key)
                     names.add(r.name)
                     if r.domain:
                         domains.add(r.domain)
-                    raw = str(uj(it["attrs"]).get("company") or "").strip()
+                    raw = str(uj(it["attrs"]).get("company") or uj(it["attrs"]).get("org") or "").strip()
                     if raw:
                         names.add(raw)
             for e in ents:
-                if e["key"] in keys or (qnorm and normalise_name(e["name"]) == qnorm) or (e["domain"] and e["domain"] in domains):
+                if e["key"] in keys or company_norms(e["name"]) & qnorms or (e["domain"] and e["domain"] in domains):
                     hit_ents[int(e["id"])] = e
                     keys.add(e["key"])
                     names.add(e["name"])
@@ -567,21 +765,34 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
                         domains.add(company_domain(e["domain"]))
             if (len(hit_items), len(hit_ents), len(keys)) == before:
                 break
+        unhit = [r.name for it, r in resolved if int(it["id"]) not in hit_items]
+        unhit += [e["name"] for e in ents if int(e["id"]) not in hit_ents]
+        maybe = _maybe_norms(query)
+        t.near = sorted({n for n in unhit if n and n not in names and _maybe_norms(n) & maybe})
         t.entities = list(hit_ents.values())
         t.item_ids = sorted(hit_items)
         t.sources = sorted({str(it["source"]) for it in hit_items.values()})
         t.keys, t.domains, t.names = sorted(keys), sorted(domains), sorted(n for n in names if n)
-        ph = ",".join("?" * len(t.keys))
-        t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-        t.aliases = int(one(conn, f"SELECT COUNT(*) AS n FROM company_aliases WHERE company_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
-        t.qualifications = int(one(conn, f"SELECT COUNT(*) AS n FROM qualifications WHERE subject_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+        t.boards = _boards_of(conn, t)
+        t.candidates = [int(c["id"]) for c in rows(conn, "SELECT id, host FROM candidates ORDER BY id") if company_domain(c["host"]) in domains]
         keyset = set(t.keys)
         t.suggestions = [int(s["id"]) for s in rows(conn, "SELECT id, entity_keys FROM suggestions WHERE status != 'redacted'")
                          if keyset & {str(k) for k in uj(s["entity_keys"], [])}]
         t.already_forgotten = fg.has("company", name=query, domain=qdomain)
-        norms = {normalise_name(n) for n in t.names} - {""}
+        if not counts:
+            return t
+        going_too = set(t.names)        # the company a board shows is printed beside the board
+        t.snapshots = len(_trimmed_snapshots(conn, t, resolver, going_too))
+        by_norm = {normalise_name(n) or n: n for n in sorted(going_too - {query}, reverse=True)}
+        t.also = sorted(n for n in by_norm.values() if not company_norms(n) & qnorms)
+        t.by_name = not qdomain and not any(query == k for k in (*(r.key for _, r in resolved), *(e["key"] for e in ents)))
+        ph = ",".join("?" * len(t.keys))
+        t.signals = int(one(conn, f"SELECT COUNT(*) AS n FROM signals WHERE entity_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+        t.aliases = int(one(conn, f"SELECT COUNT(*) AS n FROM company_aliases WHERE company_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+        t.qualifications = int(one(conn, f"SELECT COUNT(*) AS n FROM qualifications WHERE subject_key IN ({ph})", t.keys)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
+        norms = {x for n in t.names for x in company_norms(n)}
         t.staff_rows = sum(1 for p in rows(conn, "SELECT company FROM entities WHERE type='person' AND company IS NOT NULL")
-                          if normalise_name(p["company"]) in norms)
+                          if company_norms(p["company"]) & norms)
     ids = [int(e["id"]) for e in t.entities]
     if ids:
         t.links = int(one(conn, f"SELECT COUNT(*) AS n FROM item_entities WHERE entity_id IN ({','.join('?' * len(ids))})", ids)["n"])  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -594,12 +805,20 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         from .gold import pages
         seen = pages.count_showing(home, t.wide)
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
-    if etype == "person":
-        rx = _name_re(t.names)
-        if rx is not None:
-            handled = {"items": {*t.orders.drop, *t.orders.edit}, "item_changes": set(t.orders.changes)}     # order rows: counted apart
-            t.crawled_mentions = sum(1 for table, col in _CRAWLED for r in _like(conn, table, col, t.names)
-                                     if r["id"] not in handled.get(table, ()) and rx.search(r["v"]))
+    rx = _Written(t.names)
+    if rx:
+        going = set(t.item_ids)
+        handled = {"items": set(), "item_changes": set()}     # order rows: counted apart
+        if t.orders is not None:
+            handled["items"] = {*t.orders.drop, *t.orders.edit}
+        for table, col in _CRAWLED:
+            if table == "item_changes":
+                skip = set(t.orders.changes) if t.orders is not None else set()
+                t.crawled_mentions += sum(1 for r in conn.execute(f"SELECT id, item_id, {col} AS v FROM item_changes WHERE {col} IS NOT NULL")  # noqa: S608
+                                          if r["item_id"] not in going and r["id"] not in skip and _mentions(uj(str(r["v"]), str(r["v"])), rx))
+            else:
+                t.crawled_mentions += sum(1 for rid, v in _values(conn, table, col)
+                                          if rid not in going and rid not in handled.get(table, ()) and _mentions(uj(v, v), rx))
     return t
 
 
@@ -623,26 +842,25 @@ def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> 
 def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     """Delete what ``t`` names. The caller holds the transaction."""
     done = {"entities": 0, "links": 0, "items": 0, "signals": 0, "aliases": 0, "qualifications": 0, "suggestions": 0,
-            "texts": 0, "snapshots": 0, "robots": 0}
+            "texts": 0, "snapshots": 0, "robots": 0, "boards": 0, "candidates": 0}
     ids = [int(e["id"]) for e in t.entities]
     done["links"] = _delete_in(conn, "item_entities", "entity_id", ids)
     done["entities"] = _delete_in(conn, "entities", "id", ids)
-    if t.etype == "company":
+    if t.etype == "person":
+        for b in t.boards:      # the board is not the person's: only the name goes
+            done["boards"] += conn.execute("UPDATE board_candidates SET company=NULL WHERE id=?", (b["id"],)).rowcount
+    else:
+        for b in t.boards:
+            conn.execute("DELETE FROM board_mentions WHERE platform=? AND board=? COLLATE NOCASE", (b["platform"], b["board"]))
+            done["boards"] += conn.execute("DELETE FROM board_candidates WHERE id=?", (b["id"],)).rowcount
+        done["candidates"] = _delete_in(conn, "candidates", "id", t.candidates)
+        for sid, kept in _trimmed_snapshots(conn, t, t.resolver):  # before the postings go: their ids are asked of ``items``
+            conn.execute("UPDATE snapshots SET items_json=? WHERE id=?", (j(kept), sid))
+            done["snapshots"] += 1
         if t.item_ids:
-            uids = set()
-            for i in range(0, len(t.item_ids), 500):
-                chunk = t.item_ids[i:i + 500]
-                uids |= {r["uid"] for r in rows(conn, f"SELECT uid FROM items WHERE id IN ({','.join('?' * len(chunk))})", chunk)}  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
             for table in ("item_dates", "item_changes", "item_entities", "embeddings", "signals"):
                 _delete_in(conn, table, "item_id", t.item_ids)
             done["items"] = _delete_in(conn, "items", "id", t.item_ids)
-            for src in t.sources:  # last-good snapshots list a source's items: drop this company's entries
-                for snap in rows(conn, "SELECT id, items_json FROM snapshots WHERE source=?", (src,)):
-                    payload = uj(snap["items_json"], [])
-                    kept = [p for p in payload if not (isinstance(p, dict) and p.get("uid") in uids)]
-                    if len(kept) != len(payload):
-                        conn.execute("UPDATE snapshots SET items_json=? WHERE id=?", (j(kept), snap["id"]))
-                        done["snapshots"] += 1
         done["signals"] = _delete_in(conn, "signals", "entity_key", t.keys)
         done["aliases"] = _delete_in(conn, "company_aliases", "company_key", t.keys)
         done["qualifications"] = _delete_in(conn, "qualifications", "subject_key", t.keys)
@@ -657,13 +875,24 @@ def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
     return done
 
 
+def _renew(conn: sqlite3.Connection, t: Target) -> None:
+    """Look again for what ``t`` names: a crawl may have stored more of it, or the sweep deleted some, while the question
+    waited. The rows are the ones there now; the names, domains and keys of the preview stay on the list."""
+    now = find(conn, t.etype, t.query, t.resolver, counts=False)
+    t.entities, t.item_ids, t.sources, t.suggestions = now.entities, now.item_ids, now.sources, now.suggestions
+    t.boards, t.candidates = now.boards, now.candidates
+    t.names, t.domains, t.keys = (sorted({*a, *b}) for a, b in ((t.names, now.names), (t.domains, now.domains), (t.keys, now.keys)))
+
+
 def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
-    """Apply ``t`` and put its names on the forgotten list, in one transaction. Logs a hash and counts. With ``home``, every
-    saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
+    """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash
+    and counts. With ``home``, every saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
     fg = Forgotten(conn)
     with _tx(conn):
-        marks = fg.marks(t.etype, t.names, t.domains, t.keys)
+        _renew(conn, t)
+        boards = [board_key(b["platform"], b["board"]) for b in t.boards if not b["by_token"]] if t.etype == "company" else []
+        marks = fg.marks(t.etype, t.names, t.domains, [*t.keys, *boards])
         done = _apply(conn, t, now)
         orders = None
         if t.orders is not None:     # planned again here: a row may have arrived since the preview
@@ -671,6 +900,8 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
             done.update(forget_orders.apply_rows(conn, orders))
         done["listed"] = fg.add(t.etype, marks, now)
         fg.add_names(t.etype, t.names, now)
+        if boards:
+            fg.link_marks(t.names, fg.marks("company", keys=boards), now)
         fg.renew(marks, now)
     if orders is not None:
         done.update(forget_orders.apply_files(conn, orders))
@@ -736,24 +967,32 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
     return n
 
 
+def _unescaped(text: str) -> str:
+    """A file's text without the marks its format puts into a name: Markdown and JSON backslashes, HTML entities, the doubled
+    quotation marks of a CSV cell."""
+    return html.unescape(re.sub(r"\\([^\w\s])", r"\1", text)).replace('""', '"')
+
+
 def exported_mentions(home: Path, names: list[str]) -> list[Path]:
     """Files that still show one of the names, as written or in the form an address writes it (``gold.pages.slug_re``, the
     match ``forget`` marks pair lines by: quillfeather-works): exports under ``feeds/``, the YAML files in the data home
-    (config, profiles, aliases) and the files under ``gold/`` (a gold sample among them). They are the operator's own:
-    listed, not changed."""
+    (config, profiles, aliases), orders and recipes, the ``backups/`` Ninshubur keeps of those, the explorer's hand-off files and the files
+    under ``gold/`` (a gold sample among them). They are listed, not changed."""
     from .gold.pages import slug_re
-    rx, slug = _name_re(names), slug_re(list(names))
-    if rx is None:
+    rx, slug = _Written(names), slug_re(list(names))
+    if not rx:
         return []
     home = Path(home)
     out = []
     gold = home / "gold"       # what a gold run derived from saved pages (pairs, sheets, disagreements); the pages themselves are deleted
     derived = sorted(p for p in gold.rglob("*") if "pages" not in p.relative_to(gold).parts and not p.is_symlink()) \
         if gold.is_dir() and not gold.is_symlink() else []
-    for p in sorted(home.glob("*.y*ml")) + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
+    written = [p for pattern in ("orders/**/*", "recipes/**/*", "explorer/out/*.jsonl", "backups/**/*") for p in sorted(home.glob(pattern))]
+    for p in sorted(home.glob("*.y*ml")) + written + (sorted((home / "feeds").rglob("*")) if (home / "feeds").is_dir() else []) + derived:
         try:
             if p.is_file() and p.stat().st_size <= _EXPORT_SCAN_MAX and (
-                    rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or (slug and slug.search(text))):
+                    rx.search(text := p.read_text(encoding="utf-8", errors="ignore")) or rx.search(_unescaped(text))
+                    or (slug and slug.search(text))):
                 out.append(p)
         except OSError:
             continue
