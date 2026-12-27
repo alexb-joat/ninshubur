@@ -590,6 +590,7 @@ class Scheduler:
         self.cfg = cfg
         self.home = home
         self.fetcher = fetcher
+        fetcher.long_chain_is_a_failure = True  # a crawl asks again later; `order try` and the explorer are not scheduled
         self.ingestor = ingestor
         self._inbox = None  # the explorer hand-off's reader, made at the first tick (read_explorer_inbox)
         self.now = now
@@ -906,6 +907,7 @@ class Scheduler:
         extra_hosts |= source_hosts(adapter, src)  # hosts the person wrote into this source's params (feed): the same one gate
         queue: list[FetchPlan] = list(adapter.plan(src, state, now))
         events = state.pop("events", [])  # not persisted
+        self.ingestor.drop_cut_addresses(name, src.params, [p.key for p in queue])
         state.pop(FAILED, None)  # planned again: what failed before is gone (a failure later in this run says so anew)
         problems = getattr(adapter, "plan_problems", lambda s: [])(src)
         if problems:

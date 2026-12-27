@@ -814,6 +814,8 @@ MALFORMED_URL_CODES = frozenset({"url_empty", "url_too_long", "url_control_chars
 class Fetcher:
     offline = False  # True only on a replay fetcher (__main__.use_replay): it serves local files and opens no connection
 
+    long_chain_is_a_failure = False  # the crawl sets it: too many redirects on the site is a request to try again
+
     def __init__(self, conn: sqlite3.Connection, policy: Policy, cfg: Config, home: Path, *,
                  transport: httpx.AsyncBaseTransport | None = None,
                  sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
@@ -1068,8 +1070,17 @@ class Fetcher:
                                            **({"look": True} if self.look else {})})
                     result.error = "refused:needs_cookie"
                     break
-                if hops > self.max_hops or bad_url or not same_site(host_of(target), host):
+                if bad_url or not same_site(host_of(target), host):
                     result.findings.append(detectors.Finding("integrity", "off_host_redirect", host_of(target) or loc[:60]))
+                    break
+                if hops > self.max_hops:  # still on the site
+                    if not self.long_chain_is_a_failure:  # `order try` and the explorer read the finding and its Location
+                        result.findings.append(detectors.Finding("integrity", "off_host_redirect", host_of(target)))
+                        break
+                    self.policy_log.write({"event": "refused_fetch", "source": src.name, "url": target[:300],
+                                           "code": "redirect_limit", "reason": f"more than {self.max_hops} redirects on the site",
+                                           **({"look": True} if self.look else {})})
+                    result.error = "refused:redirect_limit"
                     break
                 if host_of(target) != host:  # www. <-> apex twin: re-check the gate for the twin, then continue there
                     twin = host_of(target)
@@ -1107,8 +1118,10 @@ class Fetcher:
             if resp.status_code == 200:
                 try:
                     body.decode("utf-8")
-                except UnicodeDecodeError:  # a feed that says it is Latin-1 is read by its XML parser as that
-                    utf8_ok = spec.name == "feed" and declares_latin1(body)
+                except UnicodeDecodeError as e:  # a feed that says it is Latin-1 is read by its XML parser as that
+                    # a body that only stops in the middle of its last character was cut off: the parser says so (cutpage)
+                    cut = e.reason == "unexpected end of data" and e.end == len(body)
+                    utf8_ok = cut or spec.name == "feed" and declares_latin1(body)
                 transport = detectors.check_transport(
                     request_host=host, final_host=host_of(str(resp.url)) or host, content_type=ct,
                     expected_content_type=expected, size=len(body), max_bytes=max_bytes,

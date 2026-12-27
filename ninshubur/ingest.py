@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from . import admission, detectors, eventlist
+from . import admission, cutpage, detectors, eventlist
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
@@ -235,7 +235,10 @@ class Ingestor:
         self.policy_log.write({"event": "quarantine", "source": name, "url_hash": _h(url), "codes": list(codes),
                                "severity": severity, "action": action})
 
-    def _reevaluate_health(self, name: str, *, integrity: bool = False, high: bool = False, drift: bool = False) -> str:
+    def _reevaluate_health(self, name: str, *, integrity: bool = False, high: bool = False, drift: bool = False,
+                           cut: bool = False, credit: float = 0.0) -> str:
+        """``credit`` is what cut pages took from the reputation of a source that is recovering from them (``cutpage``): it
+        counts toward quarantine like any loss, and alone it does not keep the source from recovering."""
         row = self.source(name)
         if row is None:
             return "ok"
@@ -254,8 +257,11 @@ class Ingestor:
             return "quarantined"
         if health == "quarantined":
             return health  # only `sources review --clear` leaves quarantine
-        if high or drift or rep < suspect_below:
+        if high or drift or rep + credit < suspect_below:
             self.set_health(name, "suspect", "high-taint item" if high else ("schema drift" if drift else f"reputation {rep:.2f}"))
+            return "suspect"
+        if cut:
+            self.set_health(name, "suspect", cutpage.REASON)
             return "suspect"
         return health
 
@@ -287,6 +293,12 @@ class Ingestor:
         doc_findings = parsed.findings
         drift = any(f.code == "schema_drift" for f in doc_findings)
         doc_high = [f for f in doc_findings if f.severity == "high" and f.code != "schema_drift"]
+        probe = self._cut_of(name)
+        recovering = bool(probe) and row["health"] == "suspect" and row["health_reason"] == cutpage.REASON
+        if (not self.replaying and doc_high and not drift and not parsed.items and rep.health_before in ("ok", "suspect")
+                and (recovering or rep.health_before == "ok") and {f.code for f in doc_findings} <= cutpage.CODES
+                and cutpage.looks_cut(fetched.body, allowlisted_hosts=tuple(sorted(spec.hosts)))):
+            return self._cut_page(rep, fetched, probe, recovering, cutpage.config_mark(src.params))
         if doc_high:
             codes = detectors.codes(doc_high)
             rep.codes.extend(codes)
@@ -359,7 +371,14 @@ class Ingestor:
         else:
             self.conn.execute("UPDATE source_stats SET parse_fail=parse_fail+1 WHERE source=?", (name,))
 
-        health = self._reevaluate_health(name, high=bool(new_high or doc_high), drift=drift)
+        health = self._reevaluate_health(name, high=bool(new_high or doc_high), drift=drift,
+                                         credit=probe["spent"] if recovering else 0.0)
+        probation = recovering and health == "suspect" and self.source(name)["health_reason"] == cutpage.REASON
+        if probation and not (self.replaying or new_high or doc_high or drift):
+            probation = not self._recovered(name, fetched.plan.key)
+            health = "suspect" if probation else "ok"
+        if probation:  # asked for in full again: what is not taken now is read after the recovery
+            self._ask_in_full(fetched.plan.key)
         hold_all = health in ("suspect", "quarantined")
 
         skipped = offers = 0
@@ -383,6 +402,11 @@ class Ingestor:
             if self.replaying and one(self.conn, "SELECT 1 FROM items WHERE uid=?", (it.uid,)) is not None:
                 rep.updated += 1
                 continue
+            if (probation and it.taint_severity != "medium"  # a doubted edit is stored and held, as on any source
+                    and one(self.conn, "SELECT 1 FROM items WHERE uid=? AND held=0", (it.uid,)) is not None):
+                self.conn.execute("UPDATE items SET last_seen_at=? WHERE uid=?", (now, it.uid))  # the last good text stays
+                rep.updated += 1
+                continue
             held = hold_all or it.taint_severity == "medium"
             if live:
                 HUB.emit("item", source=name, verdict="held" if held else "kept", title=it.title[:200], uid=it.uid,
@@ -393,7 +417,7 @@ class Ingestor:
             rep.updated += int(not created)
             rep.tainted += int(bool(it.tainted))
             rep.held += int(held)
-        whole = clean_doc and not self.replaying  # what a saved answer leaves out may well be open today
+        whole = clean_doc and not self.replaying and not probation  # what a saved answer leaves out may well be open today
         if whole and parsed.whole_board and parsed.items:  # an empty board may be a fault of the site: it closes nothing
             rep.gone = self._mark_gone(name, parsed.whole_board, {i.uid for i in parsed.items} | parsed.unlisted)
         if parsed.event_list and whole and parsed.event_list_whole:
@@ -482,6 +506,77 @@ class Ingestor:
                  WHEN held_reason IS NOT NULL THEN 'held' ELSE 'new' END
                WHERE status='expired' AND id IN (SELECT MAX(s.id) FROM suggestions s, json_each(s.item_ids) i
                  WHERE s.kind='tool_outage' AND i.value=? GROUP BY s.profile)""", (self.now(), item_id))
+
+    # -- a page that was cut off (cutpage) ----------------------------------------------------------
+    def _ask_in_full(self, key: str) -> None:
+        """Forget the answer's ETag, date and hash, so the next request is not conditional and its answer is read."""
+        self.conn.execute("UPDATE fetch_state SET etag=NULL, last_modified=NULL, content_hash=NULL WHERE key=?", (key,))
+
+    def _cut_of(self, name: str) -> dict:
+        """In ``meta``, not ``sources.state``: a run holds that one and writes it back whole after the page is read."""
+        row = one(self.conn, "SELECT value FROM meta WHERE key=?", (cutpage.STATE + name,))
+        return uj(row["value"]) if row else {}
+
+    def _set_cut(self, name: str, probe: dict) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (cutpage.STATE + name, j(probe)))
+
+    def _cut_page(self, rep: IngestReport, fetched: Fetched, probe: dict, recovering: bool, config: str) -> IngestReport:
+        name, key, now = rep.source, fetched.plan.key, self.now()
+        cuts = [t for t in probe.get("cuts", []) if now - t < cutpage.WEEK_S]
+        pages = probe.get("pages", {}) if recovering else {}
+        spent = probe.get("spent", 0.0) if recovering else 0.0
+        since = probe.get("since", now) if recovering else now
+        if key not in pages or pages[key]["good"]:  # still cut, with no whole read between, is the same fault
+            self._quarantine(name, fetched.plan.log_url or fetched.plan.url, ("cut_page",), "high", None, "cut_page")
+            self._taint_event(name, "high", ("cut_page",))
+            before = float(self.source(name)["reputation"])
+            spent += before - self.adjust_reputation(name, self.rep.get("taint_high", -0.25))
+            cuts.append(now)
+        pages[key] = {"good": 0}
+        self._set_cut(name, {"since": since, "cuts": cuts, "spent": spent, "pages": pages, "config": config})
+        self._ask_in_full(key)
+        self.conn.execute("UPDATE source_stats SET parse_fail=parse_fail+1 WHERE source=?", (name,))
+        health = self._reevaluate_health(name, cut=True, credit=spent)
+        if health == "suspect" and len(cuts) > cutpage.CUTS_A_WEEK:
+            self.set_health(name, "suspect", cutpage.OFTEN)
+        rep.codes.append("cut_page")
+        rep.health_after = health
+        rep.reputation = float(self.source(name)["reputation"])
+        return rep
+
+    def drop_cut_addresses(self, name: str, params: dict | None, planned: list[str]) -> None:
+        """Stop waiting for a cut address that the source no longer plans, or it stays ``suspect`` for good. With none
+        left, every planned address has to be read whole before the source is ``ok`` again."""
+        probe = self._cut_of(name)
+        pages = probe.get("pages")
+        # only after a change of params: some adapters plan other addresses from one run to the next
+        if not pages or not planned or set(pages) <= set(planned) or probe.get("config") == cutpage.config_mark(params):
+            return
+        kept = {k: v for k, v in pages.items() if k in planned}
+        if not kept:
+            kept = {k: {"good": 0} for k in planned}
+            for k in planned:
+                self._ask_in_full(k)  # a 304 would never count as a whole read
+        self._set_cut(name, {**probe, "pages": kept})
+
+    def _recovered(self, name: str, key: str) -> bool:
+        """Count a whole read of a cut address. After ``CLEAN_READS`` of each, the source is ``ok`` again, gets back what
+        the cut pages took and releases the items that waited."""
+        row = self.source(name)
+        probe = self._cut_of(name)
+        if key not in probe["pages"]:
+            return False
+        probe["pages"][key]["good"] += 1
+        if min(p["good"] for p in probe["pages"].values()) < cutpage.CLEAN_READS:
+            self._set_cut(name, probe)
+            return False
+        self.adjust_reputation(name, probe["spent"] / self.scale(int(row["tier"])))
+        self.set_health(name, "ok", f"recovered after a page cut off on {_day(probe['since'])}")
+        released = self.conn.execute("UPDATE items SET held=0 WHERE source=? AND held=1 AND tainted=0 AND fetched_at>=?",
+                                     (name, probe["since"])).rowcount
+        self._set_cut(name, {"cuts": probe["cuts"]})  # kept a week, to count how often it happens
+        self.policy_log.write({"event": "cut_recovered", "source": name, "released": released})
+        return True
 
     def _store_item(self, it: Item, src: SourceConfig, fetched_at: float, *, held: bool) -> bool:
         attrs = dict(it.attrs)
@@ -630,6 +725,7 @@ class Ingestor:
         new = default * float(self.rep.get("clear_factor", 0.8))
         self.conn.execute("UPDATE sources SET reputation=?, fail_count=0 WHERE name=?", (new, name))
         self.conn.execute("DELETE FROM taint_events WHERE source=?", (name,))
+        self.conn.execute("DELETE FROM meta WHERE key=?", (cutpage.STATE + name,))
         self.set_health(name, "ok", "cleared by review")
         self.conn.execute("UPDATE items SET held=0 WHERE source=? AND tainted=0", (name,))
         self._forget_addresses(self.source(name))
