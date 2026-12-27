@@ -175,7 +175,7 @@ class ExplorerGate:
         if self.stopped:  # asked here too, so a stopped run doesn't count toward any host's error breaker
             return Outcome(url=url, status=None, code="stopped")
         host = host_of(url)
-        f = got or await self.ask(url, unless_changed=unless_changed)
+        f = got or await self.ask(url, **({"unless_changed": True} if unless_changed else {}))
         out = Outcome(url=url, status=f.status, code="ok", bytes=len(f.body), content_type=f.headers.get("content-type", ""),
                       final_url=f.final_url or url, addrs=self.resolved.get(host, ()))
         if f.headers.get("retry-after"):
