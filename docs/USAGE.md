@@ -49,6 +49,7 @@ Python 3.11 or newer is required. On Windows the time zone package is installed 
 ninshubur sources test --all             # the admission checklist against each live source
 ninshubur run                            # fetch what is due, build suggestions
 ninshubur status                         # source health, counts
+ninshubur sweep --dry-run                # what a sweep by hand would delete
 ninshubur suggest                        # the ranked queue
 ```
 
@@ -519,7 +520,7 @@ When part of `boards.yaml` can't be read (another character set, broken YAML, an
 Only `boards.greenhouse.io`, `job-boards.greenhouse.io`, `jobs.ashbyhq.com` and `jobs.lever.co` links count. EU
 Greenhouse boards (`job-boards.eu.greenhouse.io`) are left out, since the adapter's API host may not serve them,
 and Workable, Teamtailor or Recruitee links have no adapter. Links HN cut short with "..." are skipped; comments
-marked SEEKING WORK or tainted by the detectors give none.
+recognised as a person offering their own work, or tainted by the detectors, give none.
 
 `ninshubur explore reach --only boards` (section 6d) reads the same links with the same extractor, but probes up to
 10 boards on its own and prints YAML for you to paste. `sources boards` fetches nothing until you pick one.
@@ -1681,7 +1682,9 @@ address. A board that shows a forgotten person's name in the company's place los
   with no letter or digit (`+++`) is refused with exit 2 and nothing changed.
 - **What you still have to do.** The preview lists your own files that show the name (exports under
   `feeds/`, `config.yaml`, `profiles.yaml`, orders, recipes, and the older versions of those under `backups/`): delete, edit or re-export them (a re-export keeps a file you changed as `<name>-kept-1`: delete that one too). It counts crawled
-  texts that mention the name and people who name a forgotten company as their employer; those stay.
+  texts that mention the name and people who name a forgotten company as their employer; those stay. The exception: a
+  stored Hacker News comment recognised as a person offering their own work, in which the name is found, is
+  listed in the preview and deleted.
 - **Files that keep a trace.** The explorer's hand-off files (`explorer/out/`, the newest 14) can show the name;
   the preview counts them. The logs under `logs/` and `explorer/logs/` and the database's fetch history keep the
   addresses that were fetched, and an address can hold a company's name. `forget` changes none of them and says so
@@ -1697,7 +1700,10 @@ address. A board that shows a forgotten person's name in the company's place los
 - **By itself.** Once an hour the daemon (and any `ninshubur run` after an hour has passed; after a time off the
   daemon's comes later, see `clock_jump` in section 8e) deletes person
   records not seen for 12 months, snapshots older than 30 days (each source's newest one is kept, however old), quarantine rows older than 90 days and saved
-  evaluation pages older than 90 days.
+  evaluation pages older than 90 days. This hourly sweep does not delete stored Hacker News comments in which
+  a person offers their own work; only `ninshubur sweep`, typed by you, does, or `forget person` for those that name the person. New ones it recognises are not stored, but the filter
+  misses many ([PRIVACY.md](../PRIVACY.md) says how they are recognised and how often it missed).
+  `ninshubur sweep --dry-run` lists them and the number of rows without deleting; `ninshubur sweep` asks, then deletes.
   The numbers are policy `retention`; your `~/.ninshubur/policy.yaml` can shorten them, never lengthen.
   A shorter `months` reaches a stored person record only when that person is seen again.
   `retention.sweep_every_s` (3600) is the time between two sweeps; it can be shortened down to 60, and a

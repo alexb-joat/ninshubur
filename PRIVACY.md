@@ -74,11 +74,32 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   One source makes such records today: the public speaker and sponsor pages of
   event websites (below). City level only: no street, postcode or coordinates.
 - **Text is kept as it was written, and it can hold anything.** The field list above does not filter the text
-  of a posting or a comment. **Every Hacker News comment in the threads it reads is stored, up to its first
-  4,000 characters, with its author's username**, also a comment from a person looking for work. If that person wrote an e-mail address,
-  a phone number, a home address or a date of birth, it is stored too. A job posting can name a recruiter.
-  These texts have no 12-month limit, and `forget person` counts the texts that name the person but does not
-  edit or delete them.
+  of a posting or a comment. A Hacker News comment that is stored is stored up to its first 4,000 characters,
+  with its author's username: a company's post with its application address, a request for a freelancer with
+  the address to reply to, and also any question or reply in those threads. If a person wrote an e-mail
+  address, a phone number, a home address or a date of birth, it is stored too. A job posting can name a
+  recruiter. These texts have no 12-month limit.
+- **A comment recognised as a person offering their own work is not stored. The filter misses many.** It
+  looks for a Hacker News comment in which someone offers themselves, their team or their agency. One it
+  recognises is dropped before anything is written: no text, no username, no board link. Only a count goes to
+  `logs/policy.jsonl`. It goes by three kinds of English wording: "SEEKING WORK" at the head of the comment
+  (or in capitals before a "|"); the "Who wants to be hired?" form lines "Willing to relocate:" or
+  "Résumé/CV:"; and first-person phrases such as "I'm looking for a role", "I'm available for freelance
+  work", "hire me". A comment shaped like a job post ("Company | Role | ...") is judged by the header and,
+  only when it has no hiring words, by "I am ..." phrases. A company's post that only mentions those words is
+  usually kept. **Do not count on this to keep people's contacts out.** In two tests on 26 December 2026 with
+  invented comments, 22 of 30 personal ones were kept in one and only 4 of 20 were recognised in the other;
+  neither is a rate for real threads. What it misses is stored like any comment. It can also take a comment
+  for a self-offer that is none; a new one is then not stored.
+- **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
+  does. A later fetch does not update them, so an edit their author makes does not reach your copy.
+  `ninshubur status` and `ninshubur run` count them. `ninshubur sweep --dry-run` lists them, the words that
+  matched, the company records that would go and the number of database rows, and changes nothing.
+  `ninshubur sweep` shows the same and asks (`--yes` skips the question), then deletes them with their dates,
+  signals and snapshot entries and a company record read from such comments alone, and empties any suggestion
+  made from them. It cannot be undone, so read the list first.
+  `ninshubur forget person` deletes the recognised ones in which the name you give is found, in the text or as
+  the username.
 - **Sources not used.** No licensed contact provider is connected and none is built. No social network's posts
   are stored. No LinkedIn, no Reddit HTML, no Facebook, no X, nothing behind a login.
 - **The explorer** drops the parts of a page that the page marks as a person, and gives no rows from a list
@@ -99,7 +120,10 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   three hours without a break, is believed, and then the sweep deletes too early.
   The sweep deletes person records past their date with their page links, replaces their names in
   suggestion, feedback and qualify texts with `[removed]`, and deletes snapshots older than
-  30 days (the newest of each source stays) and quarantine rows older than 90 days. `ninshubur status` shows when it last ran and what it removed.
+  30 days (the newest of each source stays) and quarantine rows older than 90 days. `ninshubur status` shows
+  when it last ran and what it removed. `ninshubur sweep` runs it by hand: it first shows what would go from
+  the database (saved evaluation pages, below, are not counted) and asks. Run by hand, `ninshubur sweep` also
+  deletes stored self-offer comments (above), whatever their age; the hourly sweep never does.
 - **Erasure.** `ninshubur forget person "<name>"` and `ninshubur forget company "<name or domain>"`
   show what they would remove, ask, and then delete it: the record and its page links; for a
   company also its stored postings, signals, aliases and qualify answers, and its own suggestions
@@ -121,11 +145,11 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   Forgetting a company also deletes and keeps out any other company on the same domain; the preview names each.
   **Limits:** your own files (exported digests, CSVs, label sheets,
   config and profiles, and the older versions under `backups/`) are listed, not changed; crawled text that mentions a person's name (a
-  posting title, a comment) is counted, not edited. The count finds the name as written; other capitals of letters
+  posting title, a comment) is counted, not edited, except a comment recognised as a self-offer (above), which `forget person`
+  deletes. The count finds the name as written; other capitals of letters
   outside A to Z, other spacing and other order are not counted. The rows of your orders are the exception, below. People who name a forgotten company as their
   employer keep their records until you forget them by name. The explorer's hand-off files are otherwise counted, not
   changed; the logs and the database's fetch history keep the addresses that were fetched, which can hold a company's name.
-.
 - **Erasure in orders.** `forget person` also goes through the rows your orders collected, and says before it
   asks every row it deletes or edits, with what matched in it, and how many of each order. **A name of one word**
   ("Paris") is a place or a month as often as a person, so for it nothing of orders is deleted, changed or blocked:
@@ -193,7 +217,7 @@ All of it is in your data folder (`~/.ninshubur` unless you set another).
 | Where | What | How long |
 |---|---|---|
 | `ninshubur.db`, person records | the fields under Person data | 12 months after the last sighting |
-| `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** |
+| `ninshubur.db`, items | posting and comment titles and texts, Hacker News usernames | **no limit** (a recognised self-offer is not stored; one stored earlier is kept until you run `ninshubur sweep` and agree, or `forget` its writer) |
 | `ninshubur.db`, snapshots | earlier copies of what a source listed | 30 days; the newest of each source stays |
 | `ninshubur.db`, suggestions, feedback, qualify answers | your notes and Ninshubur's texts; a suggestion can give a Hacker News username | no limit (the name of a swept or forgotten person record is replaced) |
 | `ninshubur.db`, other tables | link addresses, `robots.txt` texts, the hashed forgotten list | no age limit |

@@ -362,9 +362,14 @@ class Ingestor:
         health = self._reevaluate_health(name, high=bool(new_high or doc_high), drift=drift)
         hold_all = health in ("suspect", "quarantined")
 
-        skipped = 0
+        skipped = offers = 0
         for it in parsed.items:
             if it.taint_severity == "high":
+                continue
+            if it.attrs.get("classification") == "SEEKING_WORK":  # a person offering their own work (``selfoffer``)
+                offers += 1
+                if live:
+                    HUB.emit("item", source=name, verdict="dropped", reason="a person offering their work: not stored", uid=it.uid)
                 continue
             if self.forgotten.blocks(it):
                 skipped += 1
@@ -397,11 +402,13 @@ class Ingestor:
             self._incidents_left(name, {i.uid for i in parsed.items})
         if skipped:
             self.policy_log.write({"event": "forgotten_skipped", "source": name, "items": skipped})
+        if offers:
+            self.policy_log.write({"event": "self_offer_skipped", "source": name, "items": offers})
         rep.candidates = self._store_candidates(name, parsed.candidates)
         rep.boards = self.store_boards(name, parsed.boards)
         self.conn.execute("UPDATE source_stats SET items_total=items_total+? WHERE source=?", (rep.stored, name))
         if clean_doc and parsed.items:
-            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i)])
+            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i) and i.attrs.get("classification") != "SEEKING_WORK"])
             rep.snapshot = True
         rep.health_after = health
         r = self.source(name)

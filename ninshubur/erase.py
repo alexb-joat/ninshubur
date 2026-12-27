@@ -14,7 +14,9 @@ name it as their employer (counted; each is a person to forget by name). A perso
 a namesake is forgotten and blocked too.
 
 The sweep enforces policy ``retention``: person rows past ``retention_until``, snapshots past
-``snapshots_days`` (the newest of each source stays), quarantine rows past ``quarantine_days``.
+``snapshots_days`` (the newest of each source stays), quarantine rows past ``quarantine_days``. Stored self-offer comments
+(``selfoffer``) are not a matter of age: the hourly sweep leaves them, and only the ``sweep`` command, which lists them
+first, or ``forget person`` deletes them.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _cl
 from .db import j, one, rows, uj
 from .logs import JsonlLog
 from .person_forms import differ, likeness, without_address
+from .selfoffer import is_self_offer
 
 REMOVED = "[removed]"
 TYPES = ("person", "company")
@@ -547,6 +550,7 @@ class Target:
     also: list[str] = field(default_factory=list)           # company only: other companies' names that go too (one spelling each)
     by_name: bool = True                                    # a name was typed, not a domain or key: ``also`` is then other companies
     resolver: Resolver | None = field(default=None, repr=False, compare=False)     # what ``find`` was given
+    offers: list[dict] = field(default_factory=list)        # stored self-offer comments that name the person: deleted
 
     @property
     def wide(self) -> list[str]:
@@ -559,7 +563,7 @@ class Target:
     def stored(self) -> bool:
         return bool(self.entities or self.item_ids or self.suggestions or self.signals or self.aliases
                     or self.qualifications or self.texts or self.gold_pages or self.gold_lines or self.robots
-                    or self.boards or self.snapshots or self.candidates)
+                    or self.boards or self.snapshots or self.candidates or self.offers)
 
 
 _WORD = re.compile(r"\w+")
@@ -807,7 +811,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
         t.gold_pages, t.gold_lines = seen["pages"], seen["pairs"]
     rx = _Written(t.names)
     if rx:
-        going = set(t.item_ids)
+        if etype == "person":
+            t.offers = [o for o in self_offers(conn) if any(rx.search(o[k] or "") for k in ("title", "text", "author"))]
+        going = set(t.item_ids) | {o["id"] for o in t.offers}
         handled = {"items": set(), "item_changes": set()}     # order rows: counted apart
         if t.orders is not None:
             handled["items"] = {*t.orders.drop, *t.orders.edit}
@@ -837,6 +843,50 @@ def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> 
         chunk = values[i:i + 500]
         n += conn.execute(f"DELETE FROM {table} WHERE {col} IN ({','.join('?' * len(chunk))})", chunk).rowcount  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
     return n
+
+
+def self_offers(conn: sqlite3.Connection) -> list[dict]:
+    """Stored Hacker News comments in which a person offers their own work: rows written before the storage gate dropped
+    them. A comment is a row with both a comment number and a thread number, whatever the source is called."""
+    found = rows(conn, """SELECT id, uid, source, url, title, text, json_extract(attrs, '$.author') AS author, published_at
+                          FROM items WHERE kind != 'thread' AND json_extract(attrs, '$.hn_id') IS NOT NULL
+                          AND json_extract(attrs, '$.story_id') IS NOT NULL ORDER BY id""")
+    return [r for r in found if is_self_offer(r["text"])]
+
+
+def _drop_offers(conn: sqlite3.Connection, found: list[dict], now: float) -> int:
+    """Delete those comments and what was made from them: dates, changes, signals, snapshot entries, suggestions, board
+    mentions, and a company record read from the comment alone (a person's name taken for a company's). The caller holds
+    the transaction."""
+    if not found:
+        return 0
+    ids = [r["id"] for r in found]
+    uids, urls = {r["uid"] for r in found}, [r["url"] for r in found]
+    marks = ",".join("?" * len(ids))
+    companies = rows(conn, f"SELECT DISTINCT e.id, e.key FROM entities e JOIN item_entities ie ON ie.entity_id=e.id "  # noqa: S608 — '?' lists only
+                           f"WHERE e.type='company' AND ie.item_id IN ({marks})", ids)
+    for table in ("item_dates", "item_changes", "item_entities", "embeddings", "signals"):
+        _delete_in(conn, table, "item_id", ids)
+    _delete_in(conn, "items", "id", ids)
+    orphans = [e for e in companies if one(conn, "SELECT 1 AS x FROM item_entities WHERE entity_id=?", (e["id"],)) is None]
+    _delete_in(conn, "entities", "id", [e["id"] for e in orphans])
+    keys = [e["key"] for e in orphans]
+    _delete_in(conn, "signals", "entity_key", keys)
+    _delete_in(conn, "qualifications", "subject_key", keys)
+    for s in rows(conn, "SELECT id, item_ids FROM suggestions WHERE status != 'redacted'"):
+        if set(ids) & set(uj(s["item_ids"], [])):
+            conn.execute("UPDATE suggestions SET status='redacted', title=?, steps='[]', reasons='[]', evidence='[]', "
+                         "entity_keys='[]', item_ids='[]', held_reason=NULL, updated_at=? WHERE id=?", (REMOVED, now, s["id"]))
+    for snap in rows(conn, "SELECT id, items_json FROM snapshots"):
+        payload = uj(snap["items_json"], [])
+        kept = [p for p in payload if not (isinstance(p, dict) and p.get("uid") in uids)]
+        if len(kept) != len(payload):
+            conn.execute("UPDATE snapshots SET items_json=? WHERE id=?", (j(kept), snap["id"]))
+    _delete_in(conn, "board_mentions", "url", urls)
+    for i in range(0, len(urls), 500):
+        chunk = urls[i:i + 500]
+        conn.execute(f"UPDATE board_candidates SET company=NULL, example_url=NULL WHERE example_url IN ({','.join('?' * len(chunk))})", chunk)  # noqa: S608 — '?' list
+    return len(found)
 
 
 def _apply(conn: sqlite3.Connection, t: Target, now: float) -> dict:
@@ -898,6 +948,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         if t.orders is not None:     # planned again here: a row may have arrived since the preview
             orders = forget_orders.plan(conn, forget_orders.Person(t.query, t.names), home)
             done.update(forget_orders.apply_rows(conn, orders))
+        done["offers"] = _drop_offers(conn, t.offers, now)
         done["listed"] = fg.add(t.etype, marks, now)
         fg.add_names(t.etype, t.names, now)
         if boards:
@@ -1001,10 +1052,11 @@ def exported_mentions(home: Path, names: list[str]) -> list[Path]:
 
 # --- retention sweep ---------------------------------------------------------------------------------
 def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None, home: Path | None = None,
-          *, at: float | None = None) -> dict:
+          *, at: float | None = None, offers: set[int] | None = None) -> dict:
     """Delete what policy ``retention`` says is too old. Idempotent. Records when it ran in ``meta``. With ``home``, saved
     evaluation pages under ``<home>/gold`` older than ``gold_pages_days`` go too (row G64). ``now`` is the time ages are judged by,
-    ``at`` the clock's reading where that is another (the daemon's, ``clockwatch``).
+    ``at`` the clock's reading where that is another (the daemon's, ``clockwatch``). ``offers``: the ids of stored self-offer
+    comments a person was shown and agreed to delete (the ``sweep`` command); without it, none is deleted.
 
     When the gold part meets a busy gold lock the rest is still made, but the sweep is not stamped as made: what it deleted
     is kept in ``meta`` (``sweep_pending``) and added to the report of the next sweep that is (``last_sweep``), the busy
@@ -1032,6 +1084,8 @@ def sweep(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | Non
         quarantine = conn.execute("DELETE FROM quarantine WHERE ts < ?", (now - quar_days * DAY,)).rowcount
         report = {"persons": done["entities"], "links": done["links"], "texts": done["texts"], "snapshots": snapshots,
                   "quarantine": quarantine}
+        if offers and (dropped := _drop_offers(conn, [o for o in self_offers(conn) if o["id"] in offers], now)):
+            report["self_offer_comments"] = dropped
         if gold:      # only when it deleted something: the report of a data folder with no gold pages is as it was
             report["gold_pages"] = gold
         # the stored report holds what was removed only: `status` and the page list every key of it as removed. A sweep
@@ -1085,6 +1139,29 @@ def last_sweep_age(conn: sqlite3.Connection) -> float | None:
     """The time the last sweep judged ages by."""
     row = one(conn, "SELECT value FROM meta WHERE key='last_sweep_age'")
     return float(row["value"]) if row else None
+
+
+def sweep_preview(conn: sqlite3.Connection, policy: Any, now: float) -> dict:
+    """What the ``sweep`` command would delete at ``now``. The sweep is made inside a transaction that is rolled back, so the
+    numbers are its own and nothing changes: ``total`` database rows removed (``meta`` aside), ``self_offers`` (the comments),
+    ``companies`` (records that go with them), ``persons``, ``snapshots``, ``quarantine``, ``emptied`` suggestions. Saved gold
+    pages are files with their own lock and are not counted."""
+    offers = self_offers(conn)
+    tables = [r["name"] for r in rows(conn, "SELECT name FROM sqlite_master WHERE type='table' AND name != 'meta' "
+                                            "AND name NOT LIKE 'sqlite~_%' ESCAPE '~'")]
+    total = lambda: sum(int(one(conn, f"SELECT COUNT(*) AS n FROM {t}")["n"]) for t in tables)  # noqa: E731, S608 — names from the schema
+    companies = lambda: {int(r["id"]): r["name"] for r in rows(conn, "SELECT id, name FROM entities WHERE type='company'")}  # noqa: E731
+    emptied = lambda: int(one(conn, "SELECT COUNT(*) AS n FROM suggestions WHERE status='redacted'")["n"])  # noqa: E731
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        before, had, red = total(), companies(), emptied()
+        report = sweep(conn, policy, now, offers={o["id"] for o in offers})
+        left = companies()
+        return {"total": before - total(), "self_offers": offers, "companies": sorted(n for i, n in had.items() if i not in left),
+                "persons": report["persons"], "snapshots": report["snapshots"], "quarantine": report["quarantine"],
+                "emptied": emptied() - red}
+    finally:
+        conn.execute("ROLLBACK")
 
 
 def sweep_if_due(conn: sqlite3.Connection, policy: Any, now: float, log: JsonlLog | None = None,

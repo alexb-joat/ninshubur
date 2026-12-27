@@ -19,11 +19,11 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from ..schemas import sanitize_str
+from ..selfoffer import is_self_offer
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
 
 QUERY_RE = re.compile(r"^[\w .+#-]{1,60}$")
 SEEKING_FREELANCER = re.compile(r"\bSEEKING\s+FREELANCER\b", re.IGNORECASE)
-SEEKING_WORK = re.compile(r"\bSEEKING\s+WORK\b", re.IGNORECASE)
 WHO_IS_HIRING = re.compile(r"^Ask HN: Who is hiring\b", re.IGNORECASE)
 FREELANCER_THREAD = re.compile(r"^Ask HN: Freelancer\b", re.IGNORECASE)
 ROLE_TERMS = ("sdr", "bdr", "sales development", "business development", "account executive", "sales", "growth",
@@ -130,12 +130,12 @@ class HackerNews:
             common = dict(source=src.name, url=f"{HN_ITEM}{cid}", text=text, published_at=row["created_at"],
                           dates=[DateRef("posted", row["created_at"])], legal_basis=src.legal_basis, tier=3)
             attrs = {"hn_id": cid, "story_id": row.get("story_id"), "author": row.get("author")}
-            if SEEKING_FREELANCER.search(text):
-                item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="service_request", title=text[:80] or f"HN comment {cid}",
-                            attrs={**attrs, "classification": "SEEKING_FREELANCER"}, **common)
-            elif SEEKING_WORK.search(text):
+            if is_self_offer(text):  # labelled here; the storage gate (``ingest``) drops it
                 item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="social", title=text[:80] or f"HN comment {cid}",
                             attrs={**attrs, "classification": "SEEKING_WORK"}, **common)
+            elif SEEKING_FREELANCER.search(text):
+                item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="service_request", title=text[:80] or f"HN comment {cid}",
+                            attrs={**attrs, "classification": "SEEKING_FREELANCER"}, **common)
             else:
                 company = company_of(text)
                 roles = [t for t, rx in role_res if rx.search(text)]
