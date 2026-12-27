@@ -412,3 +412,19 @@ def test_a_spreadsheets_way_of_writing_a_number_does_not_make_a_row_another_one(
     capsys.readouterr()
     assert main(["order", "score", "shelf-data", str(out)]) == 0
     assert "the table's own shares" in capsys.readouterr().out
+
+
+def test_a_note_is_named_by_its_row_of_the_sheet_after_the_sheet_was_sorted(shelf, home, tmp_path, capsys):
+    out = tmp_path / "s.csv"
+    assert main(["order", "sheet", "shelf-data", "--rows", "3", "--out", str(out)]) == 0
+    head, *body = cells(out)
+    for r in body:
+        r[-3], r[-1] = "yes", f"written in row {r[0]}"
+    body = [body[2], body[0], body[1], ["", *body[0][1:-1], "its number was deleted"]]
+    buf = io.StringIO()
+    csv.writer(buf).writerows([head, *body])
+    out.write_text(buf.getvalue(), encoding="utf-8")
+    capsys.readouterr()
+    assert main(["order", "score", "shelf-data", str(out)]) == 0
+    notes = [x.strip() for x in capsys.readouterr().out.splitlines() if "note, row" in x]
+    assert notes == [*(f"note, row {n}: written in row {n}" for n in (3, 1, 2)), "note, row 4 of the file: its number was deleted"]

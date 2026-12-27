@@ -88,7 +88,7 @@ class Score:
     fit: int = 0
     clean: int = 0                  # rows that fit, with no column named
     columns: dict[str, dict[str, int]] = field(default_factory=dict)    # of the rows that fit: filled, empty, wrong, missing
-    notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number
+    notes: list[tuple[int | str, str]] = field(default_factory=list)    # by the sheet's own row number, as the errors are named
     repeats: int = 0                # lines left out because they give a row's answer again
     not_judged: list[str] = field(default_factory=list)     # the order's fields that are not on the sheet
 

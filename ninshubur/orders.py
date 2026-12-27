@@ -54,6 +54,7 @@ LOOK_AGAIN = re.compile(r"^([1-9][0-9]{0,2})([dh])$")
 STATES = ("draft", "running", "paused", "done", "stopped")
 RESERVED_IDS = frozenset({"hiring", "events"})  # the two bundled orders, made in code (SPEC D4)
 MAX_BYTES = 65_536
+MAX_INT_BITS = 64      # no number of an order comes near; Python refuses to print one of over 4,300 digits, so no refusal could show it
 MAX_FIELDS = 30
 MAX_PATH_PARTS = 6
 PAGES_PER_RUN = 20                          # `explore run --limit`'s default; the timer fires hourly
@@ -110,7 +111,31 @@ class Order:
 
 # --- reading ----------------------------------------------------------------------------------------
 class _Loader(yaml.SafeLoader):
-    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word)."""
+    """SafeLoader that refuses a key written twice in one mapping (YAML would keep the last one without a word), and turns a value it
+    cannot make (2026-02-30 is written like a date and is none) into a refusal with its line, not into an error of its own kind."""
+
+    def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
+        try:
+            v = super().construct_object(node, deep)
+        except (yaml.YAMLError, RecursionError):
+            raise
+        except Exception:  # noqa: BLE001 — the constructors raise ValueError, KeyError, IndexError or AttributeError, by the value
+            raise yaml.constructor.ConstructorError(None, None, _unreadable(node), node.start_mark) from None
+        if isinstance(v, str) and any("\ud800" <= c <= "\udfff" for c in v):
+            raise yaml.constructor.ConstructorError(None, None, "a text holds half a character (\\ud800 to \\udfff)", node.start_mark)
+        if type(v) is int and v.bit_length() > MAX_INT_BITS:
+            raise yaml.constructor.ConstructorError(None, None, "a whole number is too large", node.start_mark)
+        return v
+
+
+def _unreadable(node: yaml.Node) -> str:
+    text = node.value if isinstance(node, yaml.ScalarNode) else ""
+    shown = ascii(text if len(text) <= 40 else text[:40] + "...")
+    kind = str(node.tag).rsplit(":", 1)[-1]
+    if kind == "timestamp":
+        return f"{shown} is written like a date or time but is none; put it in quotes if it is text"
+    kind = {"int": "a whole number", "float": "a number", "bool": "true or false"}.get(kind, ascii(kind[:20]))
+    return f"{shown} cannot be read as {kind}; put it in quotes if it is text"
 
 
 def _no_repeats(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> dict:
@@ -129,12 +154,25 @@ def _no_repeats(loader: _Loader, node: yaml.MappingNode, deep: bool = False) -> 
 _Loader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _no_repeats)
 
 
-def _yaml(text: str) -> Any:
+class _TypedLoader(_Loader):
+    """What ``edited`` reads a typed value with: a whole number is the decimal number it looks like. YAML reads 010 as 8 and 1:30 as 90."""
+
+
+def _decimal(loader: _TypedLoader, node: yaml.ScalarNode) -> int:
+    if not re.fullmatch(r"[+-]?[0-9]+(_[0-9]+)*", node.value):
+        raise ValueError(node.value)
+    return int(node.value)
+
+
+_TypedLoader.add_constructor("tag:yaml.org,2002:int", _decimal)
+
+
+def _yaml(text: str, loader: type[_Loader] = _Loader) -> Any:
     try:
         for ev in yaml.parse(text, Loader=yaml.SafeLoader):
             if isinstance(ev, yaml.AliasEvent):
                 raise OrderError("the file uses a YAML alias (&name or *name); write each value out")
-        return yaml.load(text, Loader=_Loader)  # noqa: S506 - a SafeLoader subclass
+        return yaml.load(text, Loader=loader)  # noqa: S506 - a SafeLoader subclass
     except yaml.YAMLError as e:
         line = getattr(getattr(e, "problem_mark", None), "line", None)
         what = str(getattr(e, "problem", None) or "not valid YAML")
@@ -143,8 +181,8 @@ def _yaml(text: str) -> Any:
         raise OrderError("the file nests too deeply to read") from None
     except OrderError:
         raise
-    except ValueError as e:   # YAML makes a date of 2027-02-30, and a number of thousands of digits, by itself and stops there
-        raise OrderError(f"a date or a number in the file can't be read: {str(e)[:120]}") from None
+    except (ValueError, OverflowError):   # a value the loader could not make is refused above, with its line
+        raise OrderError("the file is not valid YAML: a \\U code in a text names no character") from None
 
 
 def _only(block: dict, allowed: tuple[str, ...], where: str) -> None:
@@ -194,7 +232,7 @@ def _field(name: Any, spec: Any) -> dict:
     spec = _map(spec, where)
     _only(spec, FIELD_KEYS, where)
     t = spec.get("type")
-    if t not in _TYPES:
+    if not isinstance(t, str) or t not in _TYPES:
         raise OrderError(f"{where}: type {t!r} is not one of {', '.join(sorted(_TYPES))}")
     out: dict = {"type": t}
     if "required" in spec:
@@ -647,10 +685,23 @@ def parse(text: str, *, file_id: str | None = None) -> Order:
 
 
 def path_for(home: Path, order_id: str) -> Path:
-    """Where an order's file lives. Raises OrderError for an id that is not a valid order id (so no path escapes the folder)."""
+    """Where an order's file lives. Raises OrderError for an id that is not a valid order id (so no path escapes the folder), and for
+    an orders folder that is a link or no folder: every read and write goes through here, so all of them say the same."""
     if not isinstance(order_id, str) or not ID.match(order_id):
         raise OrderError(f"id {order_id!r} must be 3 to 40 characters: a lower-case letter, then lower-case letters, digits or hyphens")
+    if why := folder_refused(home):
+        raise OrderError(why)
     return home / ORDERS_DIR / f"{order_id}.yaml"
+
+
+def folder_refused(home: Path) -> str | None:
+    """Why the orders folder cannot be used (one plain line), or None: also when there is none yet."""
+    d = home / ORDERS_DIR
+    if d.is_symlink():
+        return f"the {ORDERS_DIR} folder is a link, and a link is never followed: put a real folder with the order files in its place"
+    if d.exists() and not d.is_dir():
+        return f"{ORDERS_DIR} in the data folder is not a folder: move that file away"
+    return None
 
 
 def read_file(path: Path, cap: int = MAX_BYTES) -> bytes:
@@ -692,9 +743,11 @@ def load_with_sha(home: Path, order_id: str) -> tuple[Order, str]:
 
 def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
     """Every order in the folder, by id, and the files that are refused (file name -> the refusal). One bad file never
-    hides the others."""
+    hides the others. A folder that is itself refused is listed as ``orders``."""
     d = home / ORDERS_DIR
-    if not d.is_dir() or d.is_symlink():
+    if why := folder_refused(home):
+        return [], {ORDERS_DIR: why}
+    if not d.is_dir():
         return [], {}
     good: list[Order] = []
     bad: dict[str, str] = {}
@@ -703,7 +756,7 @@ def load_all(home: Path) -> tuple[list[Order], dict[str, str]]:
         try:
             good.append(load(home, oid))
         except OrderError as e:
-            bad[p.name] = str(e)
+            bad[p.name.encode("utf-8", "backslashreplace").decode()] = str(e)   # a name that is not UTF-8 is shown with its bytes escaped
     return good, bad
 
 
@@ -723,6 +776,7 @@ SKELETON = {"fields": {"name": {"type": "str", "required": True}, "url": {"type"
             "where": {"sites": [], "search": [], "sources": []},
             "much": {"pages_per_day": 20, "budget_share": 0.1, "look_again": "7d"}}
 LIST_KEYS = frozenset({"where.sites", "where.search", "where.sources"})
+TEXT_KEYS = frozenset({"title", "question"})
 LOCKED_KEYS = frozenset({"id", "state"})   # the id names the file, and the state moves only by apply, pause, resume (never by edit)
 
 
@@ -746,27 +800,35 @@ def with_state(order: Order, state: str) -> Order:
     return replace(order, state=state)
 
 
-def _value(text: str) -> Any:
+def _value(key: str, text: str) -> Any:
+    """What was typed after ``KEY=``, or None for nothing. ``title`` and ``question`` are the text itself, and so is each item of a
+    ``where`` list written without brackets; the rest is YAML, in which nothing typed may be a comment (it would be dropped unseen)."""
+    if not text.strip():
+        return None
+    if key in TEXT_KEYS:
+        return text.strip()
+    if key in LIST_KEYS and not text.lstrip().startswith("["):
+        items = [x.strip() for x in text.split(",") if x.strip()]
+        if not items:
+            raise OrderError(f"{key}: {text.strip()!r} names nothing; write {key}= to empty the list")
+        return items
     try:
-        return _yaml(text) if text.strip() else None
-    except OrderError:
-        raise
-    except Exception:  # noqa: BLE001 — anything else YAML throws is a value that is not readable
-        raise OrderError(f"{text!r} is not a value that can be read") from None
-
-
-def _has_comment(text: str) -> bool:
-    """Whether YAML would drop part of ``text`` as a comment: a ``#`` at its start or after a space, outside every value."""
-    kept = [(t.start_mark.index, t.end_mark.index) for t in yaml.scan(text, Loader=yaml.SafeLoader) if isinstance(t, yaml.ScalarToken)]
-    return any(not any(a <= m.end() - 1 < b for a, b in kept) for m in re.finditer(r"(?<!\S)#", text))
+        value = _yaml(text, _TypedLoader)
+        spans = [(t.start_mark.index, t.end_mark.index) for t in yaml.scan(text, Loader=yaml.SafeLoader) if isinstance(t, yaml.ScalarToken)]
+    except OrderError as e:
+        raise OrderError(f"{key}: the value {str(e).removeprefix('the file ')}") from None
+    if any(c == "#" and not any(a <= n < b for a, b in spans) for n, c in enumerate(text)):
+        raise OrderError(f"{key}: the text from '#' on would be left out as a comment; put a value that holds a # in quotes")
+    return value
 
 
 def edited(order: Order, assignments: list[str]) -> Order:
     """``order`` with each ``KEY=VALUE`` applied, then checked as a whole (``parse``): KEY is dotted (``much.pages_per_day``,
-    ``fields.price.type``, ``where.sites``), VALUE is read as YAML (``30``, ``0.2``, ``[a.example, b.example]``), and for the
-    three lists in ``where``, the words of ``leave_out.FIELD`` and ``keep.FIELD.any_of`` and a field's ``means_yes`` and ``means_no`` a plain
-    ``a,b`` is split at the commas. An empty VALUE removes the key. The id and the state are not editable. Raises
-    OrderError, and nothing is changed in that case."""
+    ``fields.price.type``, ``where.sites``). ``title`` and ``question`` are kept as typed; for the three lists in ``where``, the words
+    of ``leave_out.FIELD`` and ``keep.FIELD.any_of`` and a field's ``means_yes`` and ``means_no`` a plain ``a,b`` is split at the
+    commas and each item is kept as typed; every other VALUE, and a list in brackets, is read as YAML (``30``, ``0.2``,
+    ``[a.example, b.example]``). An empty VALUE removes the key. The id and the state are not editable. Raises OrderError, and
+    nothing is changed in that case."""
     if not assignments:
         raise OrderError("nothing to change: give KEY=VALUE (for example much.pages_per_day=30)")
     data = {**order.to_data()}
@@ -777,10 +839,7 @@ def edited(order: Order, assignments: list[str]) -> Order:
             raise OrderError(f"{a!r} is not KEY=VALUE")
         if key in LOCKED_KEYS:
             raise OrderError(f"{key} cannot be edited ({'it names the file' if key == 'id' else 'use apply, pause or resume'})")
-        val = _value(raw)
-        if _has_comment(raw):
-            raise OrderError(f"{key}: the text from '#' would be dropped, as a comment; put the value in quotes, for example "
-                             f"'{key}=\"text # more\"' (in a list, each such item: [a, \"#b\"])")
+        val = _value(key, raw)
         parts = key.split(".")
         condition = parts[0] == "keep"
         if (key in LIST_KEYS or key.startswith("leave_out.") or parts[-1] in yesno.KEYS or condition and parts[-1] == "any_of") and isinstance(val, str):
@@ -884,13 +943,14 @@ def running_since(home: Path, order: Order) -> float | None:
     """When the order's current stretch of running began: the latest audit line (an apply, or an undo, which logs the state it put
     back) that set it running after a line that did not, so an undo that turns a finished order back to running starts the stretch
     again, as resume does. An undo logged without a state (older logs) starts it again too. The file's own time when the log has
-    no such line (a file written by hand). None when the order is not running."""
+    no such line (a file written by hand). A line a ``failed`` line withdraws changed nothing and is passed over (``history``). None
+    when the order is not running."""
     if order.state != "running":
         return None
     since: float | None = None
     prev = None
-    for r in read_audit(home):
-        if r.get("order") != order.id or r.get("event") not in ("apply", "undo"):
+    for r in history(read_audit(home))[0]:
+        if r.get("order") != order.id:
             continue
         if r["event"] == "undo" and "state" not in r:
             since, prev = _ts(r.get("ts")), None

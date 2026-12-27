@@ -138,16 +138,17 @@
     X.ask({
       title: 'Apply this order?', path: '/api/order/apply', payload: body, cancelText: 'Back',
       confirm: (b) => ({ expect: b.before }), confirmText: 'Apply', closeOnDone: true, reread,
-      lines: (b) => [h('p', { class: 'dim' }, 'This is what changes. Undo puts the file back.'), h('ol', { class: 'or-writes' }, (b.writes || b.lines || []).map((l) => h('li', null, l)))],
+      lines: (b) => [h('p', { class: 'dim' }, b.counts && !b.counts.files ? 'This is what changes. The order runs already.' : 'This is what changes. Undo puts the file back.'), h('ol', { class: 'or-writes' }, (b.writes || b.lines || []).map((l) => h('li', null, l)))],
       extra: (b) => h('div', null,
         h('dl', { class: 'kv wide or-kv' },
           h('dt', null, 'First run'), h('dd', null, b.first_run ? 'due about ' + b.first_run + ' (the explorer\'s next timer run)' : 'at the explorer\'s next timer run'),
           h('dt', null, 'Forecast'), h('dd', null, (b.forecast_lines || []).filter((l) => !l.startsWith(' ')).join(' · '))),
-        h('label', { class: 'f' }, 'Note · optional', note),
+        b.counts && !b.counts.files ? null : h('label', { class: 'f' }, 'Note · optional', note),
         h('p', { class: 'dim small' }, h('kbd', null, 'Esc'), ' goes back and keeps the draft')),
       done: (res) => {
         if (!res.ok || !res.body.written) return;
-        toast('Applied' + (res.body.first_run ? ' · first run ' + res.body.first_run : ''), res.body.change);
+        const q = res.body.queued;   // with no change of the file (Apply again) there is no Undo, so the toast says what was queued
+        toast((res.body.change || !q ? 'Applied' : q.urls ? 'Applied again · ' + q.urls + (q.urls === 1 ? ' URL' : ' URLs') + ' queued' : 'Applied again · no new URL to queue') + (res.body.first_run ? ' · first run ' + res.body.first_run : ''), res.body.change);
         if (res.body.warning) toast(res.body.warning, res.body.change);
         if (after) after(res.body);
       },
@@ -319,7 +320,7 @@
         h('span', { class: 'dim small' }, 'explorer pages today ' + n0(e.pages_today) + ' of ' + n0(e.pages_cap) + (e.bytes_cap ? ' · bytes, 24 h ' + P.mb(e.bytes_24h || 0) + ' of ' + P.mb(e.bytes_cap) : '')),
         h('span', { class: 'sp' }), h('span', { class: 'or-hacts' }, undo, reread, fresh)),
       S.error ? h('div', { class: 'notice warn' }, h('p', null, st('warn', 'Not read'), ' ', S.error)) : null,
-      refused.length ? h('div', { class: 'notice warn' }, refused.map(([f, why]) => h('p', { class: 'or-refused' }, st('warn', 'Refused'), ' ', h('span', { class: 'mono' }, 'orders/' + f), ': ' + why.replace(/[.\s]+$/, '') + '. It is left out of the list until the file is fixed.'))) : null,
+      refused.length ? h('div', { class: 'notice warn' }, refused.map(([f, why]) => h('p', { class: 'or-refused' }, st('warn', 'Refused'), ' ', h('span', { class: 'mono' }, f === 'orders' ? 'orders/' : 'orders/' + f), ': ' + why.replace(/[.\s]+$/, '') + (f === 'orders' ? '. No order in it is read until then.' : '. It is left out of the list until the file is fixed.')))) : null,
       h('section', { class: 'panel full', 'aria-label': 'Orders' },
         (l.orders || []).length ? null : h('div', { class: 'or-empty' }, h('p', null, h('b', null, 'No orders yet.')),
           h('p', { class: 'dim' }, 'An order says what to collect, where to look and how much to spend. Ninshubur does the rest on its timer.'), h('div', { class: 'acts' }, sample, blank)),

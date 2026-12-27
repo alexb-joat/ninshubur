@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 from pathlib import Path
 
 import pytest
@@ -278,3 +279,88 @@ def test_the_days_of_a_stop_rule_count_from_the_start_of_the_running_stretch(hom
     assert orders.stop_met(o, home, NOW + 2 * 86400 + 60) == "days: it has run 2 days"
     assert [x.id for x in orders.running_unmet(home, NOW + 3 * 86400)] == []
     assert [x.id for x in orders.running_unmet(home, NOW + 3600)] == ["courses-ml"]
+
+
+# --- an edit keeps the text a person typed -------------------------------------------------------------------------------------
+@pytest.mark.parametrize("arg, key, value", [
+    ("title=Flats #2 list", "title", "Flats #2 list"),
+    ("title=Jobs: remote", "title", "Jobs: remote"),
+    ("title=2026", "title", "2026"),
+    ("title=2026-02-30", "title", "2026-02-30"),
+    ("title=yes", "title", "yes"),
+    ("title=[draft] looms", "title", "[draft] looms"),
+    ('title="Free" courses, & more', "title", '"Free" courses, & more'),
+    ('title="Free courses"', "title", '"Free courses"'),
+    ("title= #1 looms ", "title", "#1 looms"),
+    ("question=Which flats near stop #4 are free?", "question", "Which flats near stop #4 are free?"),
+    ("question=a = b # c", "question", "a = b # c"),
+    ("where.search=c #, py", "where.search", ["c #", "py"]),
+    ("where.search=#1 loom", "where.search", ["#1 loom"]),
+    ("where.search=c#", "where.search", ["c#"]),
+    ("where.search=2026, loom: used", "where.search", ["2026", "loom: used"]),
+    ('where.search=["c #, py", loom]', "where.search", ["c #, py", "loom"]),
+    ("where.sites=a.example, b.example", "where.sites", ["a.example", "b.example"]),
+    ("much.pages_per_day=010", "much.pages_per_day", 10),
+    ("much.pages_per_day= 12 ", "much.pages_per_day", 12),
+    ("much.stop={records: 0100}", "much.stop", {"records": 100}),
+])
+def test_an_edit_keeps_the_text_as_it_was_typed(home, run, arg, key, value):
+    put(home)
+    code, _, err = run("edit", "courses-ml", arg)
+    assert code == 0, err
+    got = orders.load(home, "courses-ml").to_data()
+    for part in key.split("."):
+        got = got[part]
+    assert got == value and type(got) is type(value)
+
+
+@pytest.mark.parametrize("arg, words", [
+    ("fields.language={type: enum, values: [a, b]} #, c", "#"),
+    ("how.structured.map.name=name #2", "#"),
+    ("much.look_again=#7d", "#"),
+    ("where.search=[c, py] # loom", "#"),
+    ("much.pages_per_day=1:30", "1:30"),
+    ("much.pages_per_day=0x1F", "0x1F"),
+    ("title=", "title must be text"),
+    ("question=  ", "question must be text"),
+])
+def test_an_edit_that_would_drop_or_change_what_was_typed_is_refused(home, run, arg, words):
+    p = put(home)
+    before = p.read_bytes()
+    code, out, err = run("edit", "courses-ml", arg)
+    assert code == 2 and out == "" and words in err and err.count("\n") == 1 and "the file is not" not in err
+    assert p.read_bytes() == before and audit(home) == []
+
+
+@pytest.mark.parametrize("key", ["where.sites", "where.search", "where.sources"])
+def test_a_list_of_nothing_but_commas_does_not_empty_the_list(home, run, key):
+    p = put(home)
+    before = p.read_bytes()
+    code, _, err = run("edit", "courses-ml", f"{key}= , ")
+    assert code == 2 and key in err and p.read_bytes() == before
+    assert run("edit", "courses-ml", f"{key}=[]")[0] == 0 and orders.load(home, "courses-ml").where[key.split(".")[1]] == []
+
+
+def test_any_text_typed_is_kept_whole_or_refused(home):
+    """Seeded texts full of the characters YAML gives a meaning: an edit keeps each one whole, or refuses it with an OrderError."""
+    rnd = random.Random(20261224)
+    bits = ["#", " #", ": ", " - ", "'", '"', "[", "]", "{", "}", "&a ", "*a", "!!int ", "|", ">", "%", "@", "`", "~", "null", "yes", "010", "2026-02-30",
+            "1:30", "\\", "\\n", "loom", "ткань", "🧵", " ", "\t", "\n", "\x07", "\ud800", "\x85", "\u2028", "<<", "=", "?", "---", "...", "\r"]
+    order, kept = orders.parse(COURSES), 0
+    for _ in range(200):
+        text = "".join(rnd.choice(bits) for _ in range(rnd.randint(1, 7)))
+        for key in ("title", "question", "where.search"):
+            try:
+                got = orders.edited(order, [f"{key}={text}"])
+            except orders.OrderError as e:
+                str(e).encode()
+                continue
+            kept += 1
+            shown = orders.preview(got, home=home)     # what the write would do: the file says the same, or nothing is written
+            assert shown.refusals or orders.parse(shown.new_text) == got
+            if key == "where.search":
+                if not text.lstrip().startswith("["):
+                    assert got.where["search"] == [x.strip() for x in text.split(",") if x.strip()], ascii(text)
+            else:
+                assert getattr(got, key) == text.strip(), ascii(text)
+    assert kept > 250

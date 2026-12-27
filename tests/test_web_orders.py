@@ -460,3 +460,128 @@ def test_an_orders_page_and_its_preview_forecast_the_same_with_other_orders_runn
     facts = ordercli._facts(orders.load(home, "courses-ml"), home, NOW)
     assert shown["forecast_lines"] == facts["forecast_lines"] and shown["forecast"] == facts["forecast"]
     assert any("1 other running order counted" in x for x in shown["forecast_lines"])
+
+
+# --- Apply again: the order runs already, and a site added since is queued ----------------------------------------------------------------
+def apply(page, body: dict) -> tuple[dict, int, dict]:
+    """Preview, then confirm with the preview's hash: (the preview, the confirm's status, its answer)."""
+    s, pre = post(page, "/api/order/apply", body)
+    assert s == 200 and pre["written"] is False, pre
+    return pre, *post(page, "/api/order/apply", {**body, "confirm": True, "expect": pre["before"]})
+
+
+def queued(home: Path) -> set[str]:
+    conn = store.connect(home)
+    try:
+        return {r["url"] for r in conn.execute("SELECT url FROM explorer_frontier WHERE order_id='courses-ml' AND status='queued'")}
+    finally:
+        conn.close()
+
+
+def running_with_a_site_added(page, home) -> dict:
+    """An order applied on the page, then saved with one more site: the form, as the page holds it."""
+    put(home)
+    assert apply(page, {"id": "courses-ml"})[1] == 200
+    more = form()
+    more["where"]["sites"].append("new.cedar.example")
+    pre = post(page, "/api/order/save", {"order": more})[1]
+    assert "a site added here is queued when you press Apply" in pre["lines"][1]
+    assert post(page, "/api/order/save", {"order": more, "confirm": True, "expect": pre["before"]})[0] == 200
+    return more
+
+
+@pytest.mark.parametrize("sends", ["id", "form"])
+def test_web_order_apply_again_queues_a_site_added_since_and_changes_no_file(page, home, sends):
+    more = running_with_a_site_added(page, home)
+    p = home / "orders" / "courses-ml.yaml"
+    old, log = p.read_bytes(), orders.read_audit(home)
+    pre, s, got = apply(page, {"id": "courses-ml"} if sends == "id" else {"order": more})
+    assert pre["lines"][0] == "changes no file: orders/courses-ml.yaml already holds this, state running"
+    assert pre["lines"][2].startswith("queues 1 URLs on 1 sites: ") and "cedar.example (new, starts in trial, 1)" in pre["lines"][2]
+    assert "no audit line" in pre["lines"][3] and pre["counts"]["files"] == 0
+    assert s == 200, got
+    assert got["written"] is True and got["change"] is None and got["queued"]["urls"] == 1 and got["queued"]["not_queued"] == {"already_known": 2}
+    assert "None" not in json.dumps(got["lines"]) and "its file did not change" in got["lines"][0]
+    assert "https://new.cedar.example/" in queued(home) and len(queued(home)) == 3
+    assert p.read_bytes() == old and orders.read_audit(home) == log
+
+
+def test_web_order_apply_again_after_the_queue_failed_queues_the_sites(page, home, monkeypatch):
+    from ninshubur import ordercli
+    put(home)
+    with monkeypatch.context() as m:
+        m.setattr(ordercli, "_queue", lambda *a: (_ for _ in ()).throw(OSError("invented")))
+        _, s, got = apply(page, {"id": "courses-ml"})
+        assert s == 200 and "Apply again tries again" in got["warning"]
+        _, s, got = apply(page, {"id": "courses-ml"})                # it fails once more: the same advice, and no error of its own
+        assert s == 200 and "Apply again tries again" in got["warning"] and got["change"] is None
+    _, s, got = apply(page, {"id": "courses-ml"})
+    assert s == 200 and got["queued"]["urls"] == 2 and len(queued(home)) == 2
+
+
+def test_web_order_apply_again_admits_no_site_and_reopens_none(page, home):
+    """A second Apply goes through the same door as the first: a new site is a candidate for the trial ladder, one the explorer stopped stays
+    stopped, and nothing a person decides (sources, config, policy) is written."""
+    running_with_a_site_added(page, home)
+    conn = store.connect(home)
+    with conn:
+        conn.execute("INSERT OR REPLACE INTO explorer_sites(site, first_seen, stage, status) VALUES ('cedar.example', ?, 'trial', 'stopped')", (NOW,))
+        conn.execute("UPDATE explorer_frontier SET status='dropped' WHERE site='alder.example'")
+    sites = [tuple(r) for r in conn.execute("SELECT site, stage, status FROM explorer_sites ORDER BY site")]
+    conn.close()
+    human = {k: v for k, v in tree(home).items() if k.endswith((".yaml", ".env"))}
+    pre, s, got = apply(page, {"id": "courses-ml"})
+    assert s == 200 and got["queued"] == {"urls": 0, "sites": 0, "not_queued": {"already_known": 2, "site_stopped": 1}}
+    assert pre["lines"][2] == "queues no new URL: 2 are already known, 1 is refused (site_stopped)"
+    conn = store.connect(home)
+    assert [tuple(r) for r in conn.execute("SELECT site, stage, status FROM explorer_sites ORDER BY site")] == sites
+    assert conn.execute("SELECT COUNT(*) FROM explorer_sites WHERE stage='admitted'").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM explorer_frontier WHERE site='alder.example' AND status='queued'").fetchone()[0] == 0
+    conn.close()
+    assert {k: v for k, v in tree(home).items() if k.endswith((".yaml", ".env"))} == human
+
+# --- what Apply says when it queues nothing ----------------------------------------------------------------------------------------------
+def test_web_order_apply_says_that_its_sites_are_known_not_that_it_names_none(page, home):
+    put(home)
+    apply(page, {"id": "courses-ml"})
+    s, pre = post(page, "/api/order/apply", {"id": "courses-ml"})
+    assert s == 200 and pre["lines"][2] == "queues no new URL: 2 are already known"
+
+
+@pytest.mark.parametrize("search, says", [(["free course"], "its search terms are asked by the explorer's reach step"), ([], "and no search term")])
+def test_web_order_apply_says_that_the_order_names_no_site_only_when_it_names_none(page, home, search, says):
+    bare = form()
+    bare["where"] = {"sites": [], "search": search, "sources": []}
+    s, pre = post(page, "/api/order/apply", {"order": bare, "new": True})
+    assert s == 200 and pre["lines"][2].startswith("queues no URL (the order names no site") and says in pre["lines"][2]
+
+
+
+def test_web_order_apply_again_is_refused_when_the_file_changed_after_its_preview(page, home):
+    running_with_a_site_added(page, home)
+    p = home / "orders" / "courses-ml.yaml"
+    pre = post(page, "/api/order/apply", {"id": "courses-ml"})[1]
+    p.write_text(p.read_text().replace("state: running", "state: paused"))
+    mine = p.read_bytes()
+    s, got = post(page, "/api/order/apply", {"id": "courses-ml", "confirm": True, "expect": pre["before"]})
+    assert s == 409 and "changed since" in got["error"] and p.read_bytes() == mine and "https://new.cedar.example/" not in queued(home)
+    s, got = post(page, "/api/order/apply", {"id": "courses-ml", "confirm": True})
+    assert s == 422 and "preview first" in got["error"] and "https://new.cedar.example/" not in queued(home)
+
+
+def test_web_order_undo_after_apply_again_undoes_the_last_change_of_the_file(page, home):
+    """Apply again writes no file, so it leaves nothing to undo: Undo names the save before it."""
+    running_with_a_site_added(page, home)
+    last = orders.read_audit(home)[-1]
+    assert last["note"] == "web: save" and apply(page, {"id": "courses-ml"})[1] == 200
+    assert post(page, "/api/order/undo", {})[1]["change"] == last["id"]
+
+
+def test_web_order_apply_queues_the_same_from_the_page_as_from_the_command_line(page, home, tmp_path, monkeypatch, capsys):
+    from ninshubur.__main__ import main
+    running_with_a_site_added(page, home)
+    assert main(["order", "preview", "courses-ml"]) == 0 and "1 URL queued on 1 site" in capsys.readouterr().out
+    apply(page, {"id": "courses-ml"})
+    by_page = queued(home)
+    assert main(["order", "apply", "courses-ml", "--yes"]) == 0
+    assert "queued 0 URLs" in capsys.readouterr().out and queued(home) == by_page
