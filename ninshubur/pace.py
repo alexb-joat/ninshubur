@@ -37,6 +37,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import math
 import os
 import sqlite3
 import stat
@@ -82,8 +83,8 @@ def waits_problem(path: Path) -> str | None:
 
 def unreadable_remedy(name: str) -> str:
     """What to do about stored waits that can't be read; ``name`` is the file as the reader should see it."""
-    return (f"No site is asked until {name} can be read. If its permissions are wrong or another program holds it, put that "
-            f"right, and nothing is lost. If it is damaged, let no Ninshubur command run and rename it (and {FILE}-journal, if "
+    return (f"A site whose stored wait can't be read is not asked until {name} can be read. If its permissions are wrong or another program holds it, "
+            f"put that right, and nothing is lost. If it is damaged, let no Ninshubur command run and rename it (and {FILE}-journal, if "
             f"there is one) to {FILE}.damaged: a new one is made, and the stored waits are forgotten, so a site that asked to "
             f"be left alone may be asked again before its time.")
 
@@ -124,7 +125,7 @@ class SharedPace:
         try:
             with contextlib.closing(self._connect()) as conn:
                 now = self.now()  # gone: a wait that has passed, or an absurd one that was waited for long enough
-                conn.execute("DELETE FROM holds WHERE until <= ? OR (until > ? AND seen <= ?)",
+                conn.execute("DELETE FROM holds WHERE until <= ? OR (until > ? AND seen <= ? AND seen > -9e999)",
                              (now, now + HOLD_MAX_S, now - HOLD_MAX_S))
                 conn.execute("INSERT INTO holds(host, until) VALUES (?,?) ON CONFLICT(host) DO UPDATE SET "
                              "until=max(holds.until, excluded.until)", (host, until))
@@ -162,10 +163,10 @@ class SharedPace:
             if seen is not None:
                 conn.execute("UPDATE holds SET seen = NULL WHERE host = ?", (host,))
             return until
-        if seen is None or seen > now:  # first found so, or the clock has gone back since: count from now
+        if not isinstance(seen, float) or not math.isfinite(seen) or seen > now:  # first found so, damaged, or the clock went back
             conn.execute("UPDATE holds SET seen = ? WHERE host = ?", (now, host))
             seen = now
-        return min(until, float(seen) + HOLD_MAX_S)
+        return min(until, seen + HOLD_MAX_S)
 
     def _turn_file(self, key: str) -> sqlite3.Connection:
         folder = self.path.parent / "turns"

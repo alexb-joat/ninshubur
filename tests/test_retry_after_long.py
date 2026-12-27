@@ -233,6 +233,48 @@ def test_a_file_from_before_the_seen_column_is_still_read(home):
 DAMAGE = b"this is no database, " * 500
 
 
+def overwrite(home, column, value, host=HOST):
+    with contextlib.closing(sqlite3.connect(pace_path(home))) as conn, conn:
+        conn.execute(f"UPDATE holds SET {column} = ? WHERE host = ?", (value, host))  # noqa: S608  (the column is named in this file)
+
+
+@pytest.mark.parametrize("seen", ["soon", b"\x00", float("-inf")])
+def test_a_damaged_seen_time_holds_30_days_from_now_and_not_for_good(home, seen):
+    clock = Clock()
+    pace = SharedPace(pace_path(home), clock.now)
+    pace.hold(HOST, clock.t + 90 * 86400)
+    overwrite(home, "seen", seen)
+    now = clock.t
+    assert pace.held_until(HOST) == now + 30 * 86400
+    clock.t += 400 * 86400
+    assert pace.held_until(HOST) <= clock.t
+
+
+def test_a_seen_time_of_minus_infinity_does_not_drop_the_wait_when_another_host_is_held(home):
+    clock = Clock()
+    pace = SharedPace(pace_path(home), clock.now)
+    pace.hold(HOST, clock.t + 90 * 86400)
+    overwrite(home, "seen", float("-inf"))
+    pace.hold("other.example", clock.t + 60)
+    assert pace.held_until(HOST) == clock.t + 30 * 86400
+
+
+def test_one_unreadable_wait_is_not_said_to_stop_every_site(cli, home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("ninshubur.explorer.sandbox.Sandbox.unavailable", lambda self: None)
+    cli("explore", "offer", "https://ex.org/a")
+    clock = Clock()
+    pace = SharedPace(pace_path(home), clock.now)
+    pace.hold("a.example", clock.t + 7200)
+    pace.hold("b.example", clock.t + 7200)
+    overwrite(home, "until", "later", host="a.example")
+    assert pace.held_until("a.example") is None
+    assert (pace.held_until("b.example"), pace.held_until("c.example")) == (clock.t + 7200, 0.0)
+    status, out = cli("explore", "status")
+    assert status == 0, out
+    assert "No site is asked" not in out
+    assert "A site whose stored wait can't be read is not asked until" in out
+
+
 def damaged(home):
     pace_path(home).parent.mkdir(parents=True, exist_ok=True)
     pace_path(home).write_bytes(DAMAGE)
@@ -279,7 +321,7 @@ def test_explore_status_says_when_the_stored_waits_cannot_be_read(cli, home, mon
         damaged(home)
     status, out = cli("explore", "status")
     assert status == 0, out
-    assert ("can't be read" in out and "No site is asked" in out and "rename it" in out) is broken
+    assert ("can't be read" in out and "is not asked until" in out and "rename it" in out) is broken
 
 
 def test_unreadable_waits_are_no_failure_of_a_source(home):
