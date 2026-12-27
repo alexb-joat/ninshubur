@@ -130,7 +130,8 @@ def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
 
 def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | None = None) -> dict:
     """``{"order", "changes", "unsure", "gone", "unread", "left_out"}``. ``changes`` has one entry per field that changed (its
-    latest change, at or after ``since``), ``unsure`` the differences that may be no change in time, ``gone`` the records their page no longer had at its last read,
+    latest change, at or after ``since``), ``unsure`` the differences that may be no change in time, ``gone`` the records their page no longer had at
+    its last read,
     ``unread`` the pages whose
     last read told nothing. Records a detector flagged are only counted."""
     found = rows(conn, """SELECT id, uid, title, attrs, first_seen_at, fetched_at, tainted FROM items
