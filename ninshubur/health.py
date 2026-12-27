@@ -65,7 +65,7 @@ from pathlib import Path
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
 from .db import connect_readonly, db_path
-from .pace import pace_path, unreadable_remedy, waits_problem
+from .pace import pace_path, stored_waits, unreadable_remedy, waits_problem
 from .policy import Policy, PolicyError
 
 IDLE_AWAKE_S = 3 * 3600
@@ -463,12 +463,15 @@ def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int
     since when the oldest has been queued (0 and ``now`` when there is none)."""
     from .explorer.frontier import NOT_WAITING, Limits, stage_day_cap
     from .explorer.reach import orders as reach_orders
+    from .fetch import both_names
+    from .policy import host_of
     today = heartbeat.utc_day(now)
-    found = conn.execute(f"""SELECT f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
-                                   MIN(f.added_at) AS oldest, COUNT(*) AS n
+    waits = stored_waits(pace_path(home))
+    found = conn.execute(f"""SELECT f.url AS url, f.order_id AS oid, COALESCE(s.stage, 'candidate') AS stage, s.day AS day, s.pages_day AS pages,
+                                   f.added_at AS added, f.outcome AS outcome
                             FROM explorer_frontier f LEFT JOIN explorer_sites s ON s.site = f.site
                             WHERE f.status='queued' AND COALESCE(s.status, 'open')='open' AND {NOT_WAITING}
-                            GROUP BY f.site, f.order_id""", (now,)).fetchall()  # noqa: S608 — a constant
+                         """, (now,)).fetchall()  # noqa: S608 — a constant
     try:
         limits = Limits.from_policy(Policy.load(home))
         found = [r for r in found if r["day"] != today or r["pages"] < stage_day_cap(r["stage"], limits)]
@@ -477,7 +480,14 @@ def _readable_now(home: Path, conn: sqlite3.Connection, now: float) -> tuple[int
     if any(r["oid"] is not None for r in found):
         left = reach_orders.running(home, conn, now).left
         found = [r for r in found if r["oid"] is None or left.get(r["oid"], 0) > 0]
-    return sum(r["n"] for r in found), min((float(r["oldest"]) for r in found), default=now)
+    since = []
+    for r in found:
+        # a URL that waited, for its host or for itself, counts as queued from the end of that wait
+        asked_after = (r["outcome"] or "").rpartition(" after ")[2] if (r["outcome"] or "").startswith("busy ") else ""
+        until = max([float(r["added"]), float(asked_after or 0.0), *(waits.get(n, 0.0) for n in both_names(host_of(r["url"])))])
+        if until <= now:
+            since.append(until)
+    return len(since), min(since, default=now)
 
 
 def _with_held(home: Path, conn: sqlite3.Connection, now: float, n: int, oldest: float) -> tuple[int, float, str]:

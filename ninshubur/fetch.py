@@ -90,6 +90,7 @@ def reachable(host: str) -> bool:
 RETRY_AFTER_DEFAULT_S = 60.0
 RETRY_AFTER_WAIT_MAX_S = 600.0  # a host asking for no more than this is waited for in place; longer and its requests are refused until then
 TIMER_EARLY_S = 0.1  # how much before its time a sleep may end
+PAUSES_MAX = 5  # a request that paused this often and still finds the wait on is refused
 RETRY_AFTER_MAX_S = HOLD_MAX_S  # the longest a Retry-After is kept: a mistaken or hostile header can't park a host for years
 
 
@@ -316,6 +317,12 @@ class BoundedDecoder:
         return self._z is None or not self._fed or self._z.eof
 
 
+def both_names(host: str) -> set[str]:
+    """The two addresses of ``host``'s site, plain and ``www.`` (``same_site``): the one often leads to the other."""
+    plain = host.removeprefix("www.")
+    return {host, plain, f"www.{plain}"}
+
+
 class HostGate:
     """Serialises requests per host and enforces the slowest of every delay rule."""
 
@@ -340,7 +347,7 @@ class HostGate:
         st = self.state(host)
         gap = max(self.min_gap, min_delay, crawl_delay or 0.0)
         waited = 0.0
-        while True:
+        for _ in range(PAUSES_MAX):
             now = self.now()
             held = self.held(host)
             if held > RETRY_AFTER_WAIT_MAX_S:
@@ -360,6 +367,8 @@ class HostGate:
                 left = self.held(host)
             if left <= 0:
                 break  # nothing may be awaited between this and the request
+        else:  # every pause ended and the wait was still on (a clock set back each time)
+            raise HostHeld(host, self.held(host))
         st.last_request_at = self.now()
         return waited
 
@@ -390,14 +399,16 @@ class HostGate:
         """The hosts that are not asked at all for now: their Retry-After is longer than is waited out in place."""
         later = self.now() + RETRY_AFTER_WAIT_MAX_S
         here = {h for h, st in self.hosts.items() if st.retry_after_until > later}
-        return here | (self.shared.holds_past(later) if self.shared is not None else set())
+        held = here | (self.shared.holds_past(later) if self.shared is not None else set())
+        return {name for host in held for name in both_names(host)}
 
     def held(self, host: str) -> float:
         """Seconds until ``host``'s Retry-After has passed, 0 when it asked for none, infinite when the stored waits
-        can't be read."""
-        until = self.state(host).retry_after_until
+        can't be read. A wait asked for under one of the site's two names (``both_names``) holds the other too."""
+        names = both_names(host)
+        until = max(self.hosts[n].retry_after_until if n in self.hosts else 0.0 for n in names)
         if self.shared is not None:
-            stored = self.shared.held_until(host)
+            stored = self.shared.held_until(*names)
             if stored is None:  # another run may have been told to wait and we can't tell: wait, don't send
                 return math.inf
             until = max(until, stored)
@@ -838,6 +849,8 @@ class Fetcher:
         )
 
     async def aclose(self) -> None:
+        if self.gate.shared is not None:
+            self.gate.shared.save_unsaved()
         await self._client.aclose()
 
     @property
@@ -1144,6 +1157,8 @@ class Fetcher:
                       expected: str | None = None, truncate: bool = False, into: Fetched | None = None):
         req = self._client.build_request(method, url, headers=headers, content=body)
         resp = await self._client.send(req, stream=True)
+        if resp.status_code in (429, 503) and resp.headers.get("retry-after"):  # now: a body that breaks off would lose the wait
+            self.gate.note_retry_after(host_of(url), retry_after_s(resp.headers["retry-after"], self.now()))
         if HUB.on:  # the headers are in, the body not yet: the screen shows waiting and receiving apart
             resp.extensions[HEADERS_AT] = self.now()
         chunks: list[bytes] = []

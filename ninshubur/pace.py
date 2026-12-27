@@ -66,6 +66,18 @@ def waits_problem(path: Path) -> str | None:
     return None
 
 
+def stored_waits(path: Path) -> dict[str, float]:
+    """The stored waits, host by host, read without changing the file; none when there is no file or it can't be read
+    (``waits_problem`` says so)."""
+    if not path.is_file():
+        return {}
+    try:
+        with contextlib.closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=BUSY_S)) as conn:
+            return {h: float(t) for h, t in conn.execute("SELECT host, until FROM holds")}
+    except (sqlite3.Error, OSError, ValueError, TypeError):
+        return {}
+
+
 def unreadable_remedy(name: str) -> str:
     """What to do about stored waits that can't be read; ``name`` is the file as the reader should see it."""
     return (f"No site is asked until {name} can be read. If its permissions are wrong or another program holds it, put that "
@@ -81,6 +93,7 @@ class SharedPace:
     def __init__(self, path: Path, now: Callable[[], float], on_error: Callable[[str], None] | None = None):
         self.path = Path(path)
         self.now = now
+        self.unsaved: dict[str, float] = {}  # waits the file has not taken yet
         self.on_error = on_error
         self.error: str | None = None
         self._pruned = False
@@ -107,26 +120,36 @@ class SharedPace:
 
     def hold(self, host: str, until: float) -> None:
         """Keep the time ``host`` asked (Retry-After) to be left alone until. The later of two answers is kept."""
+        self.unsaved[host] = max(until, self.unsaved.get(host, 0.0))
+        self.save_unsaved()
+
+    def save_unsaved(self) -> None:
+        """Write the waits the file could not take before (locked, full disk), so that the other processes learn of them."""
+        if not self.unsaved:
+            return
         try:
             with contextlib.closing(self._connect()) as conn:
                 now = self.now()  # gone: a wait that has passed, or an absurd one that was waited for long enough
                 conn.execute("DELETE FROM holds WHERE until <= ? OR (until > ? AND seen <= ?)",
                              (now, now + HOLD_MAX_S, now - HOLD_MAX_S))
-                conn.execute("INSERT INTO holds(host, until) VALUES (?,?) ON CONFLICT(host) DO UPDATE SET "
-                             "until=max(holds.until, excluded.until)", (host, until))
+                for host, until in list(self.unsaved.items()):
+                    conn.execute("INSERT INTO holds(host, until) VALUES (?,?) ON CONFLICT(host) DO UPDATE SET "
+                                 "until=max(holds.until, excluded.until)", (host, until))
+                    del self.unsaved[host]
         except (sqlite3.Error, OSError) as e:
             self._failed(e)
 
-    def held_until(self, host: str) -> float | None:
-        """The time ``host`` is held until, 0.0 when no wait is stored, None when the file is there and can't be read."""
-        holds = self._holds(host)
-        return None if holds is None else holds.get(host, 0.0)
+    def held_until(self, *hosts: str) -> float | None:
+        """The latest time one of ``hosts`` is held until, 0.0 when no wait is stored, None when the file is there and can't be read."""
+        self.save_unsaved()
+        holds = self._holds(hosts)
+        return None if holds is None else max((holds.get(h, 0.0) for h in hosts), default=0.0)
 
     def holds_past(self, until: float) -> set[str]:
         """The hosts held beyond ``until``; none when the file can't be read (``held_until`` then holds each one)."""
         return {h for h, t in (self._holds() or {}).items() if t > until}
 
-    def _holds(self, host: str | None = None) -> dict[str, float] | None:
+    def _holds(self, hosts: tuple[str, ...] = ()) -> dict[str, float] | None:
         try:
             if not stat.S_ISREG(os.stat(self.path).st_mode):
                 return {}  # not a file (a folder in its place): no wait can have been stored in it
@@ -136,7 +159,8 @@ class SharedPace:
             return self._failed(e)
         try:
             with contextlib.closing(self._connect()) as conn:
-                rows = conn.execute("SELECT host, until, seen FROM holds WHERE ?1 IS NULL OR host = ?1", (host,)).fetchall()
+                rows = conn.execute("SELECT host, until, seen FROM holds").fetchall()
+                rows = [r for r in rows if not hosts or r[0] in hosts]
                 return {h: self._followed(conn, h, float(until), seen) for h, until, seen in rows}
         except (sqlite3.Error, OSError, ValueError, TypeError) as e:
             return self._failed(e)
@@ -151,7 +175,10 @@ class SharedPace:
         if seen is None or seen > now:  # first found so, or the clock has gone back since: count from now
             conn.execute("UPDATE holds SET seen = ? WHERE host = ?", (now, host))
             seen = now
-        return min(until, float(seen) + HOLD_MAX_S)
+        ends = min(until, float(seen) + HOLD_MAX_S)
+        if ends <= now:  # waited as long as any wait is followed: forgotten, or it would hold the host again once it is near
+            conn.execute("DELETE FROM holds WHERE host = ? AND until = ?", (host, until))  # not one saved meanwhile
+        return ends
 
     def claim(self, host: str, gap: float, not_before: float) -> float | None:
         """Book the first start for ``host`` that is no sooner than ``not_before`` and at least ``gap`` seconds after the

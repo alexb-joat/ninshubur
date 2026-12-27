@@ -6,6 +6,12 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ## Unreleased
 
+### Fixed (waits a site asks for)
+
+- A wait asked for under a site's plain name or its `www.` name holds both, and a wait is noted even when the busy page breaks off while being read. A wait that could not be saved (a locked file, a full disk) is saved later.
+- The explorer asks a busy page after its site's other links.
+- `health` no longer calls the explorer idle while every queued site has asked for more time.
+
 ### Added
 
 - A `money` field reads a plain number under a column head or a label that ends with its currency: `45` under `Price (£)`, `Fee in EUR` or `Price £`. Beside the currency the head may hold only plain price words, so `Price (£000)`, `Umsatz in Mrd. €` and `Price in pence (£)` give none. Neither does a table whose caption speaks of thousands, pence or a currency, nor a row below a second head or below a line that does (`In thousands`).
