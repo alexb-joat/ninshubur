@@ -797,9 +797,11 @@
           tr.steps.length ? h('div', { class: 'tscroll or-scroll', tabindex: 0, role: 'region', 'aria-label': 'The order\'s last pages, scrolls' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, ['Time', 'Host', 'Step', 'Result'].map((x) => h('th', null, x)))), h('tbody', null, traceBody))))
             : h('p', { class: 'empty' }, o.state === 'draft' ? 'Nothing to trace: apply the order and the explorer\'s next run reads its pages.' : 'The explorer has not read a page for this order yet.')),
         h('section', { class: 'panel', 'aria-labelledby': 'or-d2' }, h('h2', { id: 'or-d2' }, h('span', { class: 'code' }, '02'), 'Losses · this order · ' + losses.days + ' days'),
+          losses.lost.lines.length ? h('div', { class: 'or-lost' }, losses.lost.records ? h('p', null, h('strong', null, plural(losses.lost.records, 'record', 'records') + ' lost to detectors, over all its pages')) : null,
+            losses.lost.lines.map((l) => h('p', { class: 'small' }, l))) : null,
           losses.causes.length ? h('div', { class: 'tscroll' }, X.stack(h('table', { class: 't stack' }, h('thead', null, h('tr', null, h('th', null, 'Cause'), h('th', { class: 'n' }, 'Pages'), h('th', { class: 'n' }, 'Share · 95%'))), h('tbody', null, lossBody))))
-            : h('p', { class: 'empty' }, losses.pages ? (t.stopped_sites ? 'No other cause in ' + n0(losses.pages) + ' pages; a detector stopped a site, see Records.' : 'Nothing lost in ' + n0(losses.pages) + ' pages.') : 'No page read in this window (n=0).'),
-          h('p', { class: 'dim small' }, 'n = ' + n0(losses.pages) + ' pages. A share of fewer than ' + losses.min_n + ' pages has no interval. The same causes as ', h('span', { class: 'mono' }, 'ninshubur score --losses'), '.'))),
+            : h('p', { class: 'empty' }, losses.pages ? (losses.lost.lines.length ? 'No other cause in ' + n0(losses.pages) + ' pages.' : 'Nothing lost in ' + n0(losses.pages) + ' pages.') : 'No page read in this window (n=0).'),
+          h('p', { class: 'dim small' }, 'n = ' + n0(losses.pages) + ' pages. A share of fewer than ' + losses.min_n + ' pages has no interval. Request causes are named as in ', h('span', { class: 'mono' }, 'ninshubur score --losses'), '.'))),
       h('section', { class: 'panel full', 'aria-labelledby': 'or-d3' },
         h('h2', { id: 'or-d3', class: 'or-h2' }, h('span', { class: 'code' }, '03'), 'Records · ' + n0(t.total) + ' · held, Tier 3 · fields as columns', h('span', { class: 'sp' }), csv, json),
         fillBox(o, d.fill),

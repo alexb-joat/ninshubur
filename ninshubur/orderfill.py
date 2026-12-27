@@ -60,7 +60,8 @@ def _read_at(home: Path, order_id: str) -> dict[str, float]:
     conn = forecast._open(home)
     try:
         return {str(u)[:300]: float(t) for u, t in forecast._rows(
-            conn, "SELECT url, fetched_at FROM explorer_frontier WHERE order_id=? AND outcome='ok' AND fetched_at IS NOT NULL", (order_id,))}
+            conn, "SELECT url, fetched_at FROM explorer_frontier WHERE order_id=? AND (outcome='ok' OR outcome LIKE 'taint_high %') "
+            "AND fetched_at IS NOT NULL", (order_id,))}
     finally:
         if conn is not None:
             conn.close()

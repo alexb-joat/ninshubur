@@ -32,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -443,6 +444,8 @@ class Page:
     notes: list[str] = field(default_factory=list)
     mapped: list[dict] = field(default_factory=list)  # an order's records: field -> text or list of texts, taint-scanned and cleaned
     recipe: dict | None = None  # with a recipe sent: its id, version, whether it was used, roots and records (counts only)
+    lost_events: int = 0  # records of a page with a high finding, which are not kept: how many, never what
+    lost_mapped: int = 0  # the same for an order's records
     left_out: int = 0  # records the page lists past the most one page may give (not read)
     text: str = ""          # the visible text, the first heading and whether the page has scripts: read by ``looks.judge`` in
     heading: str = ""       # this run only, never stored or sent on
@@ -495,7 +498,7 @@ NOT_KEPT_MEDIUM = frozenset({"active_html", "prompt_injection", "c1_control"})
 DETAIL_LINES = 8  # lines of ``Page.taint_detail`` kept for the log
 
 
-def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
+def read_page(o: dict, link_fields: frozenset[str] = frozenset(), stored: Callable[[list[dict]], int] | None = None) -> Page:
     """Scan every text the sandbox returned (title, description, visible text, alt/title/aria-label/meta texts,
     record fields, an order's mapped values) for taint on the raw string, then sanitise what is kept. The visible text and
     the attribute texts are scanned and not kept: ``NOT_KEPT_MEDIUM`` findings in them are medium. ``link_fields`` names
@@ -529,6 +532,11 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 clean["url"] = record_url(clean["url"]) if clean["url"] else ""
                 records.append(clean)
     useful = any(r["start"] or r["url"] for r in records)
+    lost_events, lost_mapped = 0, 0
+    if taint == "high":
+        lost_events = sum(1 for r in o["records"] if sanitize_str(r.get("name"), RECORD_CAPS.get("name", 200)))
+        cleaned = [f for r in mapped_in if (f := {k: v for k, v in _clean_mapped(r, link_fields).items() if v})]
+        lost_mapped = stored(cleaned) if stored else len(cleaned)
     return Page(title=sanitize_str(o["title"], 300) or "", description=sanitize_str(o["description"], 500) or "",
                 lang=sanitize_str(o["lang"], 20) or "", links=list(o["links"]), hidden_links=o["hidden_links"],
                 records=records, taint=taint, taint_codes=detectors.codes(findings),
@@ -536,6 +544,7 @@ def read_page(o: dict, link_fields: frozenset[str] = frozenset()) -> Page:
                 limited=o["limited"],
                 useful=useful, texts_scanned=len(texts), mapped=mapped, text=o["text"], heading=o["heading"],
                 scripted=o["scripted"] is True,
+                lost_events=lost_events, lost_mapped=lost_mapped,
                 left_out=o.get("left_out", 0),
                 notes=[n for n in (sanitize_str(t, 300) for t in o.get("mapped_notes", [])) if n],
                 recipe=dict(o["recipe"]) if isinstance(o.get("recipe"), dict) else None)

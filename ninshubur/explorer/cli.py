@@ -272,7 +272,7 @@ def run_line(x) -> str:
 
     more = f"; {x.left_out:,} more records left out (at most {MAX_RECORDS} a page)" if x.left_out else ""
     stop += f"; {looks.SAID[x.code]}" if x.code in looks.SAID else ""
-    return (f"{x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
+    return (f"{x.said or x.code:<24} {x.status or '-':<4} {x.bytes:>9,} B  {x.stage}{moved}  links {x.links_queued}/{x.links_offered}"
             f"  records {x.records}  {x.url[:80]}{stop}{more}")
 
 
@@ -407,7 +407,8 @@ def cmd_run(args, app) -> int:
         _say_stopped(rep.stopped_for_alex)
         if rep.records or writer.failed:
             print(f"handoff: {writer.written} written to {out_dir(app.home)}, {writer.refused} not written"
-                  + (f" ({writer.failed})" if writer.failed else ""))
+                  + (f" ({writer.failed})" if writer.failed else
+                     " (" + ", ".join(f"{k} {v}" for k, v in sorted(writer.reasons.items())) + ")" if writer.reasons else ""))
         if rep.errors:
             print(error_line(rep, gate.frontier.log.path), file=sys.stderr)
         waits = gate.fetcher.gate.shared.path

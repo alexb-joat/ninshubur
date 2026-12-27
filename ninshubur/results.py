@@ -887,35 +887,64 @@ def _flagged_sites(conn: sqlite3.Connection, order_id: str) -> dict[str, int]:
 
 
 _STOP_CODES = re.compile(r"taint: high-severity content \(([a-z0-9_, ]+)")
+_LOST_PAGE = re.compile(r"taint_high lost=(\d+) codes=([a-z0-9_,]*)")    # ``explorer/cycle.py`` TAINT_LOST
 
 
 def stopped_sites(home: Path, order_id: str) -> list[dict]:
-    """The sites of this order's pages that the explorer stopped for what a page sent (a high-severity detector finding), each with the
-    detectors' codes and a line that says so. Such a page's records are never stored, so no count of them exists: without this the
-    site's rows are just absent. ``[]`` with no explorer database."""
+    """The sites of this order's pages where a high-severity detector finding kept a page out: the sites the explorer stopped for it,
+    and those it was reopened from and whose page has not been read again. Each has the detectors' codes, how many records of the
+    order the pages held (None for a page read before that was counted) and a line that says so. The records are never stored, so
+    without this the site's rows are just absent. ``[]`` with no explorer database."""
     from . import forecast
     conn = forecast._open(home)
     try:
-        found = forecast._rows(conn, """SELECT site, status_reason FROM explorer_sites WHERE status='stopped' AND status_reason LIKE 'taint:%'
-                                        AND site IN (SELECT site FROM explorer_frontier WHERE order_id=?) ORDER BY site""", (order_id,))
+        stopped = forecast._rows(conn, """SELECT site, status_reason FROM explorer_sites WHERE status='stopped' AND status_reason LIKE 'taint:%'
+                                          AND site IN (SELECT site FROM explorer_frontier WHERE order_id=?)""", (order_id,))
+        pages = forecast._rows(conn, "SELECT site, outcome FROM explorer_frontier WHERE order_id=? AND outcome LIKE '%taint_high lost=%'", (order_id,))
     finally:
         if conn is not None:
             conn.close()
-    out = []
-    for site, reason in found:
-        m = _STOP_CODES.match(str(reason))
-        codes = [c for c in m[1].split(", ") if c] if m else []
+    found: dict[str, dict] = {}
+
+    def at(site: Any) -> dict:
         site = re.sub(r"[^\w.:-]", "?", str(site))
-        out.append({"site": site, "codes": codes,
-                    "line": f"{site} was stopped: a detector found {', '.join(codes) or 'high-severity content'} on one of its pages, so that "
-                            "page gave no records (how many it had is not kept) and the site is not read again"})
+        return found.setdefault(site, {"site": site, "codes": [], "records": None, "pages": 0, "stopped": False})
+    for site, reason in stopped:
+        s, m = at(site), _STOP_CODES.match(str(reason))
+        s["stopped"] = True
+        s["codes"] += [c for c in m[1].split(", ") if c] if m else []
+    for site, outcome in pages:
+        if m := _LOST_PAGE.search(str(outcome)):
+            s = at(site)
+            s["pages"] += 1
+            s["records"] = (s["records"] or 0) + int(m[1])
+            s["codes"] += [c for c in m[2].split(",") if c]
+    out = []
+    for site in sorted(found):
+        s = found[site]
+        s["codes"] = list(dict.fromkeys(s["codes"]))
+        why, n = ", ".join(s["codes"]) or "high-severity content", s["records"]
+        count = "" if n is None else f"{n} record{'' if n == 1 else 's'}"
+        if not s.pop("stopped"):
+            line = (f"{site}: a detector found {why} on {s['pages']} page{'' if s['pages'] == 1 else 's'}, so {count} "
+                    f"{'was' if n == 1 else 'were'} not kept")
+        elif n is None:
+            line = (f"{site} was stopped: a detector found {why} on one of its pages, so that page gave no records "
+                    "(how many it had is not kept) and the site is not read again")
+        else:
+            line = f"{site} was stopped: a detector found {why} on one of its pages, so {count} there {'was' if n == 1 else 'were'} " \
+                   "not kept and the site is not read again"
+        out.append({"site": site, "codes": s["codes"], "records": n, "line": line})
     return out
 
 
 def with_stopped(home: Path, table: dict) -> dict:
-    """``table`` with ``stopped_sites``, when there are any."""
+    """``table`` with ``stopped_sites``, when there are any, and ``records_lost``: the records the detectors keep out of it, flagged
+    ones and those of pages that were never kept, when there is any."""
     if stopped := stopped_sites(home, table["order"]):
         table["stopped_sites"] = stopped
+    if lost := table.get("left_out", 0) + sum(s["records"] or 0 for s in stopped):
+        table["records_lost"] = lost
     return table
 
 
@@ -929,7 +958,10 @@ def flagged_line(table: dict) -> str:
 
 def detector_lines(table: dict) -> list[str]:
     """What the detectors keep out of ``table``, as lines for where the table itself has no place for them."""
-    return [*([flagged] if (flagged := flagged_line(table)) else []), *(s["line"] for s in table.get("stopped_sites", []))]
+    lines = [*([flagged] if (flagged := flagged_line(table)) else []), *(s["line"] for s in table.get("stopped_sites", []))]
+    if flagged and any(s["records"] for s in table.get("stopped_sites", [])):
+        lines.append(f"{table['records_lost']} records in all are not in the table because of detectors")
+    return lines
 
 
 LEFT_BY = "left out by"    # a column no field of an order can be called (it has spaces)
@@ -946,7 +978,7 @@ LEFT_OUT = (("left_out_by_words", orderwords.named), ("left_out_by_keep", orderk
 def left_out_table(table: dict) -> dict:
     """The rows the order's words and conditions left out, as a table of their own: its last column says which did it."""
     gone = [{**r, LEFT_BY: ", ".join(map(said, r["by"]))} for key, said in LEFT_OUT for r in table.get(key, {}).get("rows", [])]
-    return {**{k: v for k, v in table.items() if k not in (*dict(LEFT_OUT), "left_out_sites", "stopped_sites")}, "left_out": 0, "rows": gone, "fixed": (*ORDER_FIXED, LEFT_BY)}
+    return {**{k: v for k, v in table.items() if k not in (*dict(LEFT_OUT), "left_out_sites", "stopped_sites", "records_lost")}, "left_out": 0, "rows": gone, "fixed": (*ORDER_FIXED, LEFT_BY)}
 
 
 def money_columns(order) -> list[str]:
@@ -998,8 +1030,10 @@ def order_lines(table: dict) -> list[str]:
     out = ["  ".join(h.ljust(w) for h, w in zip(head, width, strict=True)).rstrip()]
     out += ["  ".join(c.ljust(w) for c, w in zip(r, width, strict=True)).rstrip() for r in body]
     n = len(body)
-    out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}" + (f"; {flagged_line(table)}" if table["left_out"] else ""))
-    out += [s["line"] for s in table.get("stopped_sites", [])]
+    said = detector_lines(table)
+    first = f"; {said.pop(0)}" if table["left_out"] else ""
+    out.append(f"{n} record{'s' if n != 1 else ''} of order {table['order']}{first}")
+    out += said
     return out + left_out_lines(table)
 
 

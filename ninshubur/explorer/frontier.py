@@ -77,6 +77,9 @@ RECENT_WINDOW = 10
 NOT_WAITING = ("(f.outcome IS NULL OR f.outcome NOT LIKE 'busy %' "
                "OR CAST(substr(f.outcome, instr(f.outcome, ' after ') + 7) AS INTEGER) <= ?)")
 _TRY = re.compile(r"busy \S+ try (\d+) ")
+# The loss a high detector finding left on a row (``cycle.TAINT_LOST``): carried on until the page is read again.
+_LOST = re.compile(r"taint_high lost=.*")
+_READ = frozenset({"ok", "no_structured_data", "recipe_no_match", "how_too_large"})
 
 
 @dataclass(frozen=True)
@@ -439,6 +442,9 @@ class Frontier:
             if not again and tries < self.limits.probe_tries:
                 wait = min(retry_after, 3e8)  # a header can name any number; this is years
                 state, said = "queued", f"busy http_{status} try {tries} after {int(max(now - now % 86400 + 86400, now + wait))}"
+        kept = _LOST.search(f["outcome"] or "")
+        if kept and not (status == 200 and said in _READ) and not said.startswith("taint_high "):
+            said = f"{said} | {kept[0]}"  # the page was not read again, so its records are still missing
         with self.conn:
             if again and status is not None and (status == 429 or 500 <= status < 600):
                 self.unanswered(url, f"http_{status}", retry_after=retry_after)
@@ -514,7 +520,8 @@ class Frontier:
             self.conn.execute("UPDATE explorer_sites SET status='stopped', status_reason=?, status_at=? WHERE site=?",
                               (reason[:200], self.now(), site))
             self.conn.execute("""UPDATE explorer_frontier SET status='dropped',
-                                   outcome=CASE WHEN outcome LIKE 'busy %' THEN ? || ' | ' || outcome ELSE ? END
+                                   outcome=CASE WHEN outcome LIKE 'busy %' OR outcome LIKE '%taint_high lost=%'
+                                                THEN ? || ' | ' || outcome ELSE ? END
                                  WHERE site=? AND status='queued'""",
                               (f"site stopped: {reason}"[:70], f"site stopped: {reason}"[:120], site))
         self.log.write({"event": "site_stopped", "site": site, "reason": reason[:200]})
