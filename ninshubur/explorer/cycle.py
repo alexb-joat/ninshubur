@@ -95,9 +95,9 @@ class OrderRead:
     how: dict
     links: frozenset[str] = frozenset()
     required: tuple[str, ...] = ()
-    stored: Callable[[list[dict]], int] | None = None  # how many of one page's records the order would store (``reach/orders.py``)
     again: float = 0.0   # seconds between two reads of a page that gave records (``much.look_again``); 0: never read again
     per_day: int = 0     # the order's ``much.pages_per_day``
+    stored: Callable[[list[dict]], int] | None = None  # how many of one page's records the order would store (``reach/orders.py``)
 
     @property
     def mark(self) -> str | None:
