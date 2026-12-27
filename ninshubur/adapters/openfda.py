@@ -335,7 +335,7 @@ def _what_happened(answer: dict | None, asked: str = "label") -> str:
             what += ", but the detectors flagged its text, so it is not shown" if seen["flagged"] else ", but it is held or was not stored"
     elif code == "http_404":
         what = "openFDA answered 404, which is what it says when it finds no " + asked
-        what += " with a drug interactions section" if asked == "label" else ""
+        what += " with a drug interactions section or a boxed warning" if asked == "label" else ""
     elif code.startswith("http_"):
         what = f"openFDA answered with the error {code.removeprefix('http_')}"
     elif code.startswith("refused:"):
@@ -361,9 +361,10 @@ def _day_and_count(row: dict, answer: dict | None) -> str:
     """The label's date, when it was read, and whether it is the newest: only a label from openFDA's newest answer is called that."""
     at, newest = row["attrs"], _is_newest(row, answer)
     n, name = at["labels_found"], at["ingredient"]
-    many = (f"the {n} labels with a drug interactions section openFDA found for {name}" if n
-            else f"the labels with a drug interactions section openFDA has for {name}, it doesn't say how many")
-    which = ("not known to be the newest" if not newest else f"the only label with a drug interactions section openFDA found for {name}" if n == 1
+    many = (f"the {n} labels with a drug interactions section or a boxed warning openFDA found for {name}" if n
+            else f"the labels with a drug interactions section or a boxed warning openFDA has for {name}, it doesn't say how many")
+    which = ("not known to be the newest" if not newest
+             else f"the only label with a drug interactions section or a boxed warning openFDA found for {name}" if n == 1
              else f"the newest of {many}" if at["dates_known"] else f"not known to be the newest of {many}, because a label date is not known")
     return f"label date {at['date_words']}, read on {_utc_day(answer['good'] if newest else row['fetched_at'])}: {which}"
 
@@ -606,8 +607,10 @@ class OpenFda:
         out = []
         names = ingredients(src.params)[0]
         for n in names:
-            # Only labels that have the section: the newest of all is often a shop product's, which says nothing on interactions.
-            out.append(FetchPlan(url=_url("label", f'openfda.substance_name:"{_query(n)}" AND _exists_:drug_interactions', "effective_time"),
+            # Only labels with that section or a boxed warning: the newest of all is often a shop product's, which has neither. The warning
+            # is asked for too, so that a medicine whose labels have no interactions section still shows it.
+            search = f'openfda.substance_name:"{_query(n)}" AND (_exists_:drug_interactions OR _exists_:boxed_warning)'
+            out.append(FetchPlan(url=_url("label", search, "effective_time"),
                                  key=f"openfda:label:{n}", purpose=f"newest US label with {n} and a drug interactions section",
                                  max_bytes=MAX_BYTES))
             plain = _plain(n)
@@ -640,7 +643,7 @@ class OpenFda:
         return res
 
     def _labels(self, src: SourceConfig, name: str, data, now: float, at: float) -> ParseResult:
-        """One item for the ingredient: its newest label that has an interactions section, with how many such labels openFDA has."""
+        """One item for the ingredient: its newest label that has an interactions section or a boxed warning, with how many such labels openFDA has."""
         rec: dict = {}
         raw: dict = {}
         labels: list[dict] = []

@@ -394,9 +394,10 @@ What it reads and how it reads:
   name is left out, and `sources add` and `run` say so. In labels and recalls, St. John's wort is found however its full stop,
   apostrophe and hyphens are written (st johns wort). openFDA itself is asked for the name as you list it, so give the usual
   spelling.
-- **Labels.** One per ingredient: the newest one that has a drug interactions section, with its date and how many such labels
-  openFDA has. The newest label of all is often a shop product's without that section; a medicine with no such label shows none,
-  also when another of its labels has a boxed warning or contraindications. It can be the label of a product that
+- **Labels.** One per ingredient: the newest one that has a drug interactions section or a boxed warning, with its date and how many such labels
+  openFDA has. The newest label of all is often a shop product's with neither; a medicine with no label that has either shows none,
+  also when another of its labels has contraindications. A newer label with a boxed warning and no interactions section is shown
+  in place of an older one that has the section. It can be the label of a product that
   combines several ingredients; the active ingredients openFDA gives for it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
   whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed

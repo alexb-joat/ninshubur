@@ -98,7 +98,7 @@ NEWER = {"body": json.dumps(_body(_label(A, effective_time="20260520", drug_inte
 @pytest.mark.parametrize("second, why", [
     (NEWER, "openFDA gave a label dated 2026-05-20, but the detectors flagged its text, so it is not shown"),
     ({"status": 500, "body": "x"}, "openFDA answered with the error 500"),
-    ({"status": 404, "body": "{}"}, "openFDA answered 404, which is what it says when it finds no label with a drug interactions section"),
+    ({"status": 404, "body": "{}"}, "openFDA answered 404, which is what it says when it finds no label with a drug interactions section or a boxed warning"),
     ({"body": '{"results": [{"set_id": "zz"}]}'}, "openFDA's answer held no label Ninshubur could read"),
     ({"body": "<html>"}, "openFDA's answer held no label Ninshubur could read"),
 ], ids=["flagged", "500", "404", "no-id", "not-json"])
@@ -494,7 +494,7 @@ def test_a_label_of_today_is_dated_and_one_with_an_impossible_date_does_not_hide
 @pytest.mark.parametrize("meta", [{}, {"results": {}}, {"results": {"total": "9"}}, {"results": {"total": True}}, {"results": {"total": 0}}, 5])
 def test_an_answer_that_does_not_say_how_many_there_are_is_not_counted(meta):
     out = Shelf(A).read("label", A, {**_body(_label(A)), "meta": meta}).read("recall", A, {**_body(_recall(A)), "meta": meta}).out()
-    assert f"the newest of the labels with a drug interactions section openFDA has for {A}, it doesn't say how many" in out and "the only label" not in out
+    assert f"the newest of the labels with a drug interactions section or a boxed warning openFDA has for {A}, it doesn't say how many" in out and "the only label" not in out
     assert f"  showing 1 of the recalls openFDA found for {A} on 2026-10-12 UTC, it doesn't say how many" in out
 
 

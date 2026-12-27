@@ -53,8 +53,15 @@ def test_each_ingredient_asks_for_its_newest_label_that_has_interactions_on_the_
     plan = _plan("label", "examplamine")
     u = urlsplit(plan.url)
     assert (u.scheme, u.hostname, u.path) == ("https", "api.fda.gov", "/drug/label.json")
-    assert parse_qs(u.query) == {"search": ['openfda.substance_name:"examplamine" AND _exists_:drug_interactions'], "sort": ["effective_time:desc"],
-                                 "limit": ["1"]}
+    assert parse_qs(u.query) == {"search": ['openfda.substance_name:"examplamine" AND (_exists_:drug_interactions OR _exists_:boxed_warning)'],
+                                 "sort": ["effective_time:desc"], "limit": ["1"]}
+
+
+def test_a_label_with_a_boxed_warning_and_no_interactions_section_is_read_and_its_warning_kept():
+    """SAFETY: asking only for labels with an interactions section left a medicine that has none without its boxed warning."""
+    res = _read("label", "examplamine", _label_body(drug_interactions=None, boxed_warning=["Invented boxed words."]))
+    [item] = res.items
+    assert item.attrs["boxed_warning"] == "Invented boxed words." and item.text == ""
 
 
 @pytest.mark.parametrize("bad", ['x" OR set_id:"1', "a/b", "a&limit=1000", "", "-x", 7, None, "é", "a\nb", "x" * 61])
@@ -175,7 +182,8 @@ def test_a_result_shows_the_labels_own_words_its_date_a_link_and_the_warning():
     out = _lines(src, _read("label", "examplamine", load_sample("openfda/label_examplamine.json"), src),
                  _read("recall", "examplamine", load_sample("openfda/enforcement_examplamine.json"), src))
     assert "drug interactions, in the label's own words:" in out and "samplitol raises examplamine levels" in out
-    assert "label date 2026-03-12, read on 2026-10-12 UTC: the newest of the 214 labels with a drug interactions section openFDA found for examplamine" in out
+    assert ("label date 2026-03-12, read on 2026-10-12 UTC: the newest of the 214 "
+            "labels with a drug interactions section or a boxed warning openFDA found for examplamine") in out
     assert "drugInfo.cfm?setid=11111111-" in out
     assert "recall D-0002-2026, Class II, date 2026-09-02" in out and "failed dissolution test" in out
     assert out.count(WARNING) == 3                                        # the label and each of the two recalls
@@ -284,7 +292,7 @@ def test_a_404_for_a_label_says_that_only_labels_with_interactions_were_asked_fo
     src = _src(["examplamine"])
     out = "\n".join(listing(get_adapter("openfda"), src, [], {"answers": {"openfda:label:examplamine": {
         "ok": False, "code": "http_404", "seen": None, "tried": NOW, "good": None}}}))
-    assert "it finds no label with a drug interactions section" in out
+    assert "it finds no label with a drug interactions section or a boxed warning" in out
 
 
 def test_no_stored_recall_is_said():
