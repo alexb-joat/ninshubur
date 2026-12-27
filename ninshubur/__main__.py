@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from . import __version__, admission, control, ordercli, recipecli
+from . import __version__, admission, control, ordercli, orders, recipecli, resultfeed
 from .adapters.base import all_adapters, get_adapter, run_projection, source_hosts
 from .analyze import qualify as qualifier
 from .analyze.suggest import TOP, Suggester
@@ -117,7 +117,7 @@ class App:
     @cached_property
     def sinks(self) -> list:
         return [IcsSink(self.conn, self.home, str(self.cfg.get("sinks", "ics", "path", default="feeds/timings.ics")),
-                        now=self.now)]
+                        now=self.now), resultfeed.FeedSink(self.conn, self.home, self.tz, self.now)]
 
     @cached_property
     def feedback(self) -> Feedback:
@@ -1820,11 +1820,33 @@ def cmd_export(args, app: App) -> int:
         return 2
 
 
+def _export_feeds(args, app: App) -> int:
+    """An Atom and a JSON-lines file for each profile and each order, or for the one profile named."""
+    if args.output or args.since or args.format:
+        print("export feed: takes --profile only; it always writes <name>.atom and <name>.jsonl under feeds/", file=sys.stderr)
+        return 2
+    if args.profile and args.profile not in app.profiles:
+        print(f"export feed: no profile {args.profile!r}; `ninshubur profiles` lists them", file=sys.stderr)
+        return 2
+    written = [p for name in ([args.profile] if args.profile else app.profiles)
+               for p in resultfeed.write_profile(app.conn, app.home, name, now=app.now(), tz=app.tz)]
+    if not args.profile:
+        every, broken = orders.load_all(app.home)
+        written += [p for o in every for p in resultfeed.write_order(app.conn, app.home, o.id, now=app.now(), tz=app.tz)]
+        for name, why in broken.items():
+            print(f"export feed: order {name} left out: {why}", file=sys.stderr)
+    for path in written:
+        print(f"written {path}")
+    return 0
+
+
 def _export(args, app: App) -> int:
     if args.what == "run-report":
         args.format = args.format or "md"
         # main_db is off for it (see _main): it reads the database read-only
         return run_report(args, app.home, app.now())
+    if args.what == "feed":
+        return _export_feeds(args, app)
     if args.what == "provider-facts":
         kept: list[Path] = []
         path = export_provider_facts(app.conn, app.home, app.now(), out=Path(args.output) if args.output else None, kept=kept)
@@ -2101,8 +2123,8 @@ def build_parser() -> argparse.ArgumentParser:
     evp.add_argument("--json", action="store_true", help="print the JSON report instead of the markdown")
     evp.set_defaults(fn=cmd_evaluate, main_db=False)
     ex = sub.add_parser("export", help="digest (md/html/csv), suggestions (csv), items (csv), prospects (csv), label-sheet (csv), "
-                                       "provider-facts (json) or run-report (md/json) to feeds/")
-    ex.add_argument("what", choices=["digest", "suggestions", "items", "prospects", "label-sheet", "provider-facts", "run-report"])
+                                       "provider-facts (json), run-report (md/json) or feed (atom and jsonl) to feeds/")
+    ex.add_argument("what", choices=["digest", "suggestions", "items", "prospects", "label-sheet", "provider-facts", "run-report", "feed"])
     ex.add_argument("--days", type=int, metavar="N", help="run-report: count only the last N days (default: everything stored)")
     ex.add_argument("--sample", type=int, default=100, metavar="N", help="label-sheet: how many rows to draw (default 100)")
     ex.add_argument("--seed", type=int, default=7, help="label-sheet: the same seed draws the same rows (default 7)")

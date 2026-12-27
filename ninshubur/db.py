@@ -152,6 +152,9 @@ SCHEMA: list[str] = [
         source TEXT NOT NULL, record_hash TEXT NOT NULL, adapter TEXT NOT NULL, reviewer TEXT NOT NULL DEFAULT '',
         admitted_at REAL NOT NULL, checks_json TEXT NOT NULL DEFAULT '[]', how TEXT NOT NULL, version TEXT NOT NULL DEFAULT '')""",
     """CREATE INDEX IF NOT EXISTS admissions_source_at ON admissions(source, admitted_at)""",
+    # What each entry of a feed showed when it last changed (resultfeed.py): a hash, no text.
+    """CREATE TABLE IF NOT EXISTS feed_entries (feed TEXT NOT NULL, id TEXT NOT NULL, hash TEXT NOT NULL, updated REAL NOT NULL,
+        PRIMARY KEY (feed, id))""",
 ]
 
 # (table, statement) pairs applied once each, in order, after SCHEMA. Add to the end only.

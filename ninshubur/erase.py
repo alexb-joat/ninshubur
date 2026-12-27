@@ -938,11 +938,13 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash
     and counts. With ``home``, every saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
+    from . import resultfeed
     fg = Forgotten(conn)
     with _tx(conn):
         _renew(conn, t)
         boards = [board_key(b["platform"], b["board"]) for b in t.boards if not b["by_token"]] if t.etype == "company" else []
         marks = fg.marks(t.etype, t.names, t.domains, [*t.keys, *boards])
+        feed_ids = resultfeed.keys_of(conn, t.item_ids, t.suggestions)     # before they are deleted or redacted
         done = _apply(conn, t, now)
         orders = None
         if t.orders is not None:     # planned again here: a row may have arrived since the preview
@@ -954,6 +956,7 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         if boards:
             fg.link_marks(t.names, fg.marks("company", keys=boards), now)
         fg.renew(marks, now)
+        resultfeed.drop_rows(conn, feed_ids | resultfeed.named_keys(conn, Forgotten(conn)))
     if orders is not None:
         done.update(forget_orders.apply_files(conn, orders))
         done["order_files_unread"] = len(orders.unread)
