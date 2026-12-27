@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """What the preview of ``forget`` says about the result feeds, the feed files and rows it leaves. Every name is invented."""
 import json
 

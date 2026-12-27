@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``health`` says so when the shared pace file can't be written, because nothing is fetched then."""
 import os
 
