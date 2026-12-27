@@ -381,7 +381,8 @@ _SOURCE_TYPES = (
     (("enabled", "tier", "reputation", "interval_s", "base_interval_s", "max_interval_s", "next_due_at", "fail_count",
       "created_at", "updated_at"), "'integer','real'"),
     (("review_every_days", "reviewed_at", "last_run_at", "last_change_at"), "'integer','real','null'"),
-    (("params", "state"), "'text'"),
+    (("params", "state", "health", "adapter"), "'text'"),
+    (("health_reason",), "'text','null'"),
 )
 _SOURCE_COLUMNS = [(c, f"typeof({c}) IN ({kinds})") for columns, kinds in _SOURCE_TYPES for c in columns]
 # Put ``name NOT IN (UNREADABLE_SOURCES)`` in a query that reads those columns. The rows stay in the database as they are.

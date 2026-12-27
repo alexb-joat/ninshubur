@@ -35,7 +35,7 @@ import yaml
 from .adapters.base import board_names
 from .analyze import timing, value
 from .config import Config, ConfigError
-from .db import rows, uj
+from .db import UNREADABLE_SOURCES, rows, uj
 from .detectors import edit_distance
 from .home import data_home
 from .policy import Policy
@@ -633,7 +633,7 @@ def rollup(conn: sqlite3.Connection, resolver: Resolver, policy: Policy, now: fl
     UNIQUE(kind, entity_key, at, source), so postings of one company published in the same second by
     the same source share one row (the lowest item id)."""
     now = time.time() if now is None else now
-    srcs = {r["name"]: r for r in rows(conn, "SELECT name, tier, reputation FROM sources")}
+    srcs = {r["name"]: r for r in rows(conn, f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}
     want: dict[tuple[str, float, str], tuple] = {}
     aliases: dict[str, tuple[str, str]] = {}
     alias_rows: list[tuple[str, str, str]] = []

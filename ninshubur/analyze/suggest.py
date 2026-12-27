@@ -20,7 +20,7 @@ from pathlib import Path
 
 from ..companies import AliasesError, Resolver, aliases_path, display_name, load_aliases, rollup
 from ..config import Config
-from ..db import j, one, rows, uj
+from ..db import UNREADABLE_SOURCES, j, one, rows, uj
 from ..home import data_home
 from ..logs import JsonlLog
 from ..policy import Policy
@@ -161,7 +161,7 @@ class Suggester:
     # -- helpers --------------------------------------------------------------------------------
     def source(self, name: str) -> dict | None:
         if name not in self._sources:
-            self._sources[name] = one(self.conn, "SELECT * FROM sources WHERE name=?", (name,))
+            self._sources[name] = one(self.conn, f"SELECT * FROM sources WHERE name=? AND name NOT IN ({UNREADABLE_SOURCES})", (name,))
         return self._sources[name]
 
     def _tier(self, item: dict) -> int:
