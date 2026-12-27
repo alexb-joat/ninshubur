@@ -45,7 +45,7 @@ from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from .. import __version__, stopcodes
-from . import store, traps, yields
+from . import looks, store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
 from .gate import ExplorerGate
@@ -71,6 +71,7 @@ class Line:
     taint_codes: tuple[str, ...] = ()   # the detectors the page tripped, those of its worst severity first
     error_step: str = ""                # the step an unexpected exception came from (code is cycle_error:<Type>)
     left_out: int = 0                   # records the page lists past ``MAX_RECORDS``: not read
+    lapsed: dict[str, int] = field(default_factory=dict)  # records not handed off, by why: closed, over, cancelled
 
 
 NO_STRUCTURED = "no_structured_data"  # the page was read fine and held none of what the order maps: no records, and this cause
@@ -495,7 +496,14 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         elif code == "ok" and not useful and page.taint is None and not page.limited and not page.notes:
             outcome = NO_STRUCTURED
     mapped = _order_fields(page) if spec is not None and page is not None else []
-    past: set[str] = set()  # of ``ids``, the events that are already over: kept and handed on, but not new
+    # a page that answered 200 and holds nothing usable: named, never a clean read (``looks.judge``). An order's records from
+    # it show that it did hold something.
+    unusable = "" if page is None or code != "ok" or page.taint is not None or mapped else looks.judge(page, fr.now())
+    if unusable:
+        outcome, useful = unusable, False
+        fr.log.write({"event": "page_unusable", "url": url[:300], "site": site, "code": unusable})
+    past: set[str] = set()  # of ``ids``, those already over or no longer live: kept as seen, but not new
+    dead: dict[str, str] = {}  # of ``ids``, those not to hand off, and why (``looks.lapsed``)
     if page is None:
         ids = []
     elif spec is not None:
@@ -503,6 +511,8 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     else:
         ids = [record_id({**r, "site": site}) for r in page.records]
         past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
+        dead = {i: why for i, r in zip(ids, page.records, strict=True) if (why := looks.lapsed(r, fr.now()))}
+        past |= set(dead)  # kept as seen, so the site is not read further for them
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
                      retry_after=out.retry_after, again=again)
@@ -515,7 +525,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                       "recipe": recipe.id, "version": recipe.version, "used": bool(got.get("used")),
                       "roots": int(got.get("roots") or 0), "records": int(got.get("records") or 0),
                       "kept": len(_order_fields(page)) if got.get("used") else 0})
-    clean = code == "ok" and page is not None and page.taint is None and not page.limited
+    clean = code == "ok" and page is not None and page.taint is None and not page.limited and not unusable
     worst = page.taint_worst if page and page.taint else ()
     tainted = (*worst, *(c for c in page.taint_codes if c not in worst)) if worst else ()
     if tainted:  # the page's text is never stored: the codes are the only record of what a detector saw
@@ -537,16 +547,21 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                       "kept": MAX_RECORDS, "left_out": page.left_out})
     if page is not None and not line.stopped:
         at.step = "follow"
-        _follow(fr, page, row, line, lim)
+        if unusable not in looks.WALLS:  # a wall is named, never worked around: nothing it links to is taken from it
+            _follow(fr, page, row, line, lim)
         if spec is not None and page.notes:  # what the sandbox left out of the order's records for size, counts only
             fr.log.write({"event": "mapped_notes", "url": url[:300], "site": site, "order": row.get("order_id"), "notes": page.notes})
-        if step.after in ("trial", "admitted") and (mapped or spec is None and page.records):
+        if step.after in ("trial", "admitted") and not unusable and (mapped or spec is None and page.records):
             at.step = "handoff"
             if spec is not None:
                 recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
                          "taint": list(page.taint_codes), **({"again": True} if again else {})} for f in mapped]
             else:  # a repeat of a record main already has is left out; an order's record goes again, as its other fields may differ
-                todo = {i: r for i, r in zip(ids, page.records, strict=True) if not yields.is_handed(fr.conn, i)}
+                todo = {i: r for i, r in zip(ids, page.records, strict=True) if i not in dead and not yields.is_handed(fr.conn, i)}
+                for why in dead.values():
+                    line.lapsed[why] = line.lapsed.get(why, 0) + 1
+                if line.lapsed:
+                    fr.log.write({"event": "records_lapsed", "url": url[:300], "site": site, **line.lapsed})
                 recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
                         for r in todo.values()]
             wrote = on_records(recs) if on_records and recs else False

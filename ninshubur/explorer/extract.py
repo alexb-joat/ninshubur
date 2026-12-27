@@ -172,6 +172,14 @@ def _place(v, find: Callable[[str], dict | None]) -> str:
     return "online" if virtual else ""
 
 
+def _status(v) -> str:
+    """``cancelled`` or ``postponed`` when ``eventStatus`` says so; "" for a scheduled, moved or unstated one."""
+    if isinstance(v, dict):
+        v = v.get("@id")
+    word = re.split(r"[/#:]", v.strip())[-1] if isinstance(v, str) else ""
+    return {"EventCancelled": "cancelled", "EventPostponed": "postponed"}.get(word, "")
+
+
 def _record(obj: dict, base: str, find: Callable[[str], dict | None]) -> dict | None:
     types = _types(obj)
     if "JobPosting" in types:
@@ -197,6 +205,8 @@ def _record(obj: dict, base: str, find: Callable[[str], dict | None]) -> dict | 
     rec = {"type": kind, "name": name, "url": url or "", "start": start, "end": end, "place": place, "org": org}
     if kind == "event" and (published := _clip(obj.get("datePublished"), RECORD_CAPS["published"])):
         rec["published"] = published  # the event's own statement of when it was published, as the page wrote it
+    if kind == "event" and (status := _status(obj.get("eventStatus"))):
+        rec["status"] = status
     return rec
 
 
@@ -1924,7 +1934,7 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
     it is exactly what it has always been, so a caller that never asks gets the shape it already checks. A ``how`` block with a
     ``recipe`` in it adds the ``recipe`` key (``_by_recipe``); one without stays as it was."""
     out = {"v": VERSION, "title": "", "description": "", "lang": "", "links": [], "hidden_links": 0, "records": [],
-           "attr_texts": [], "text": "", "limited": False, "nodes": 0}
+           "attr_texts": [], "text": "", "limited": False, "nodes": 0, "heading": "", "scripted": False}
     if how is not None:
         out["mapped"], out["mapped_notes"] = [], []
     if "json" in content_type.lower():
@@ -1942,7 +1952,8 @@ def extract(body: bytes, url: str, content_type: str, how=None) -> dict:
         title=_clip(titles[0].own_text(), 300) if titles else "",
         description=_clip(_meta(doc, "description", "og:description"), 500),
         lang=_clip(html[0].attrs.get("lang", ""), 20) if html else "",
-        records=records(blobs, url, left := []),
+        records=records(blobs, url, left := []), heading=next((_clip(n.text(300), 300) for n in (*doc.find_all("h1"), *doc.find_all("h2"))), ""),
+        scripted=doc.scripts > 0,
         attr_texts=attr_texts(doc), text=doc.text(MAX_TEXT), limited=doc.limited, nodes=doc.count)
     out["links"], out["hidden_links"] = links(doc, url)
     events = [r for r in out["records"] if r["type"] == "event"]

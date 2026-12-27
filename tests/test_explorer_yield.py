@@ -243,7 +243,7 @@ def test_a_page_that_only_repeats_a_known_record_gets_no_extra_hop(home, policy)
     assert (line.records, line.links_offered) == (1, 0)
 
 
-def test_a_site_with_only_past_editions_hands_them_off_but_stops_for_no_yield(home, policy):
+def test_a_site_with_only_past_editions_hands_none_off_and_stops_for_no_yield(home, policy):
     pages = {f"/p{i}x": html("Tide Conf", extra=over_ld(f"Tide Conf {1990 + i}", f"{1990 + i}-05-01")) for i in range(16)}
     e, got = Env(home, policy, {("conf.example", "*"): site(pages)}, trial_pages_per_day=99, pages_per_site_day=99,
                  pages_per_shape=99, no_yield_pages=12), []
@@ -253,7 +253,7 @@ def test_a_site_with_only_past_editions_hands_them_off_but_stops_for_no_yield(ho
         e.cycle(on_records=got.extend)
     s = e.ladder.site("conf.example")
     assert (s["pages_total"], s["status_reason"]) == (12, "no_yield: nothing new in 12 pages")
-    assert len({r["name"] for r in got}) == len(got) == 11  # main still gets them; the page that stops a site hands nothing on
+    assert got == []  # an event that has ended is not handed off (tests/test_explorer_lapsed.py)
 
 
 def test_a_page_with_a_past_event_and_a_job_posted_long_ago_still_counts_the_job_as_new(home, policy):

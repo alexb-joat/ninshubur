@@ -92,7 +92,8 @@ _ROWS = (
     _s("cert_error", "explorer/ladder",
        "the certificate did not verify. A captive Wi-Fi page causes this too, but so does an interception; it is not told apart, so it stays."),
     _s("decompression_bomb", "explorer/ladder", "the answer expanded far past its size: an attack on the parser."),
-    _s("body_too_large", "explorer/ladder", "the answer was larger than the byte cap."),
+    _s("body_too_large", "explorer/ladder", "the answer was larger than the byte cap. It refuses a feed; the explorer "
+       "now refuses only the page, so an explorer site with this reason was stopped by an earlier version."),
     _s("invalid_utf8", "explorer/ladder", "the page was not valid UTF-8."),
     _s("parser_timeout", "explorer/ladder", "the page took the parser past its time limit."),
     _s("parser_memory", "explorer/ladder", "the page took the parser past its memory limit."),

@@ -7,7 +7,8 @@ once, the first time its key (site, type, name, start, url: ``handoff.record_id`
 explorer's own database (``explorer_records``), which outlives the 14 handoff files; the first open fills it from those files.
 
 An event that had already ended when it was found (a site's page about its 2018 edition) is a category of its own, ``over``: it
-is kept and handed to main like the others, but it is not a new record, so it earns its site no further reading."""
+is kept here, but it is not a new record, so it earns its site no further reading. The cycle hands no lapsed record to main
+(``looks.lapsed``); a closed job or a cancelled event counts as ``over`` too."""
 from __future__ import annotations
 
 import hashlib

@@ -856,9 +856,10 @@ Admitted is still the lowest trust: only you promote a site to a real source. An
 its address moves network (another IPv4 /16 or IPv6 /32), its front page drifts more than 24 of 64 simhash bits from
 the one it was admitted with, or it hasn't had a clean page in 30 days. (The drift rule applies only to a front
 page that an order reads again, see *Look again* in 6k.) A second read of a page never counts toward admitting its site. High taint, a soft-404, an
-integrity failure (certificate error, decompression bomb, oversized body, invalid UTF-8) or a parser failure (timeout,
+integrity failure (certificate error, decompression bomb, invalid UTF-8) or a parser failure (timeout,
 memory, crash, bad output) stops it. A link that turns out to be a PDF, an image or a feed stops nothing: its body is
-never read, and it counts as a page that yielded nothing. (A certificate that fails while `robots.txt` is being read
+never read, and it counts as a page that yielded nothing. So does a page over the size cap (`max_body_bytes`,
+1,000,000): the page is refused (`body_too_large`) and its site goes on. (A certificate that fails while `robots.txt` is being read
 shows as `robots_unreachable` instead: nothing is fetched from the site, and the probe and no-yield rules stop it.) A
 site that doesn't answer the probe (it's down, its robots.txt says no, or it answers 429 or 503) is asked again once a
 day and stopped after three tries (`probe_tries`), so it can't hold up the queue. A page that answers 429 or 5xx stays
@@ -884,6 +885,25 @@ rest of the queue waits; three halted cycles in a row write the STOP file (only 
 ours starts the count again; an offline, byte-budget or empty-queue cycle keeps it). `explore run` then ends with a line naming how many pages failed and the log to read, and
 exits 1 (2 stays for the explorer's own stops: STOP file, no sandbox; a spent byte budget is waiting and exits 0). A page taken off this way isn't
 read again, even after the fix: `explore offer` answers `already_known` for a URL the frontier already holds.
+
+**A page that answered 200 and held nothing usable is named**: `page_bot_check`, `page_login_wall`,
+`page_consent_wall`, `page_not_found`, `page_closed`, `page_maintenance` or `page_empty` (no text without its scripts).
+The code is the page's line in `explore run` (with a sentence saying what it means), its row in the frontier and a
+`page_unusable` line in the log. Such a page hands off nothing, does not count as a clean read of its site and stops
+nothing by itself; no link is followed off a bot check, a sign-in or a consent wall, and none is ever worked around. The
+check uses no model: fixed English phrases (`explorer/phrases.py`) on the title, the first heading and short pages. A
+page with a live record is not judged, except a single job: its page is `page_closed` when its closing date has passed,
+or when it names no date still to come and a short page says outright that the post is closed (a sentence with "until",
+"if", "once" or "after" before those words is not one). It misses other languages, lists with no results and pages that
+loaded half.
+
+**Only what is still live is handed off.** A job whose `validThrough` has passed, an event that has ended and an event
+the page calls cancelled are counted (`records_lapsed` in `explorer/logs/explorer.jsonl`) and not handed off. In doubt
+the record goes: a day counts as over 36 hours after it began in UTC, so it has ended everywhere; an event that names no
+end is kept for 30 days after its start; a postponed event is kept; so is a date before 1971, a job that closes before it
+was posted, or a date that does not read. An open job keeps its closing date (`valid_through`). This looks only at the
+moment of reading: what main already holds is left as it is, and the explorer reads a page once. An order's records are
+handed off as before.
 
 **The hand-off is one-way.** Events and jobs from sites in trial or admitted go to
 `explorer/out/YYYY-MM-DD.jsonl` (4 KB a line, 2 MB a file, 14 files kept). The main daemon reads them each tick,

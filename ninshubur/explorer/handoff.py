@@ -378,11 +378,13 @@ def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
         dates.append(DateRef("event_start" if r["type"] == "event" else "posted", at, end if r["type"] == "event" else None))
     moment = parse_when(r["start"]) if r["type"] == "event" and _CLOCKED.search(r["start"]) else None  # tells showings apart
     zone = written_zone(r["start"]) if moment is not None else None  # None: the page names none
+    # a job's validThrough, as the page wrote it: the day after which it is no longer open
+    closes = {"valid_through": r["end"]} if r["type"] == "hiring" and end is not None else {}
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
                 text="", published_at=published, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
                        "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or "",
-                       **({"moment": moment} if moment is not None else {}), **({"zone": zone} if zone is not None else {})},
+                       **({"moment": moment} if moment is not None else {}), **({"zone": zone} if zone is not None else {}), **closes},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
 
 
