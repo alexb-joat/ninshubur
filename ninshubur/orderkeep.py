@@ -12,8 +12,8 @@ row out of the table; a row with none and an "unclear" stays, marked with the re
   the limit in the very currency the cell has and nothing is converted: another currency is unclear, and so is ``$`` beside a limit in USD,
   as several countries write ``$``;
 * **int, float**: ``at_least`` and ``at_most``, a number;
-* **str, list_str**: ``any_of``, words found as ``leave_out`` finds them (``orderwords``). A word with a "not" beside it is unclear, and so is
-  a text without the words that was cut at the field's limit;
+* **str, list_str**: ``any_of``, words found as ``leave_out`` finds them (``orderwords``). A word with a "not" beside it is unclear, so is one
+  the text may shut out ("outside Serbia", ``orderwords.set_apart``), and so is a text without the words that was cut at the field's limit;
 * **enum**: ``any_of``, some of its values.
 
 An empty cell is unclear. That is also what a page's "from €20", "€20–€30" or "5–9 March" becomes, as the page reader leaves those out.
@@ -214,8 +214,11 @@ def _of_words(words: list[str], cell: Any, kind: str, spec: dict) -> tuple[str, 
     texts = [t for t in (cell if isinstance(cell, list) else [cell]) if isinstance(t, str)]
     if not texts:
         return "unclear", "not a text"
-    if any(orderwords.stands_in(w, t) for w in words for t in texts):
+    stands = [(w, t) for w in words for t in texts if orderwords.stands_in(w, t)]
+    if any(not orderwords.set_apart(w, t) for w, t in stands):
         return "yes", ""
+    if stands:
+        return "unclear", "the word may be excluded"
     if any(orderwords.is_there(w, t) for w in words for t in texts):
         return "unclear", "a “not” beside the word"
     longest = min(spec.get("max", ORDER_LIMITS["str_default" if kind == "str" else "item_default"]), READER_TEXT)

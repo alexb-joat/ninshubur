@@ -46,6 +46,9 @@ _OR = ("or", "oder", "ou", "o", "of", "eller", "или", "або", "ili", "sau",
 _OR_REACH = 3            # how many words before the "or" the "not" may be about: "not on hold or sold"
 _ANSWER = ("no", "nein", "non", "nej", "nee", "nie", "nao", "нет", "ні", "не", "ne", "nem", "ei", "nu", "khong", "hayir")   # "Sold: no"
 _HYPHENS = ("-", "\u2010", "\u2011")
+_OUT = ("except", "excluding", "excl", "exception", "outside")   # words that shut out what follows (``set_apart``)
+_OUT_REACH = 6            # how many words before the word they may stand: "all except Russia, Belarus and Serbia"
+_STOP = re.compile(r"[.;!?|\n\r]")
 _MARKS = re.compile(r"[+#]{1,2}(?![+#])")   # C++, C#; more of them are decoration: +++SOLD+++
 _PREFIX = ("un", "non")  # with a hyphen after it: "un-sold" (alone, "un" is an article: "un fourgon")
 _SPACELESS = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3005-\u3007\u3040-\u309f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff]")
@@ -185,6 +188,40 @@ def stands_in(word: str, text: str) -> bool:
     n = len(want)
     return bool(n) and any(words[i:i + n] == want and not _denied(words, gaps, i) and not _shared(words, gaps, i)
                            and not _answered_no(words, gaps, i + n) for i in range(len(words) - n + 1))
+
+
+def set_apart(word: str, text: str) -> bool:
+    """Whether every place where ``word`` stands in ``text`` may be shutting it out: "outside Serbia", "all except Serbia", "Serbia
+    excluded", "not in Serbia". English only, and on the side of doubt: a condition answers "unclear" for it, so the row stays, marked.
+    ``leave_out`` does not use it."""
+    want, _ = _tokens(word)
+    words, gaps = _tokens(text)
+    n = len(want)
+    places = [i for i in range(len(words) - n + 1) if words[i:i + n] == want]
+    return bool(n and places) and all(_shut_out(words, gaps, want, i) for i in places)
+
+
+def _shut_out(words: tuple[str, ...], gaps: tuple[str, ...], want: tuple[str, ...], at: int) -> bool:
+    end = at + len(want)
+    after = end + 1 if end < len(words) and words[end] in ("is", "are", "being") else end
+    if after < len(words) and words[after] == "not":
+        after += 1
+    shut = words[after:after + 1] in (("excluded",), ("excepted",), ("ineligible",)) or words[after - 1:after + 1] == ("not", "eligible")
+    if shut and not any(_STOP.search(g) for g in gaps[end:after + 1]):
+        return True
+    near = words[max(0, at - 3):at - 1]
+    if at and words[at - 1] in ("in", "to", "from", "for") and any(w == "not" or w.endswith("n't") for w in near) \
+            and not ("only" in near or "just" in near):
+        return True
+    but = at - 2 if at > 1 and words[at - 1] == "in" else at - 1      # "anywhere but Serbia", not "remote, but Serbia only"
+    if but > 0 and words[but] == "but" and _joined(gaps[but]):
+        return True
+    for j in range(at - 1, max(-1, at - 1 - _OUT_REACH), -1):
+        if words[j:j + len(want)] == want or _STOP.search(gaps[j + 1]) and words[j] != "excl":   # another place of it, or another sentence
+            return False
+        if words[j] in _OUT or words[j:j + 2] == ("other", "than"):
+            return True
+    return False
 
 
 def is_there(word: str, text: str) -> bool:

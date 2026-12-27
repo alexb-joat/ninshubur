@@ -95,6 +95,26 @@ def test_each_rule_gives_yes_no_or_unclear(keep, cells, got):
     assert answer(keep, cells) == got
 
 
+@pytest.mark.parametrize("cell", ["outside Serbia", "Outside of Serbia", "Serbia excluded", "Serbia is excluded",
+                                  "all countries except Serbia", "Europe (excluding Serbia)", "Anywhere but Serbia", "Not in Serbia",
+                                  "All except Russia, Belarus and Serbia", "excl. Serbia", "with the exception of Serbia",
+                                  "not open to Serbia", "Anywhere other than Serbia", "Serbia is not eligible", "Serbia is ineligible"])
+def test_a_text_that_sets_the_word_apart_is_unclear_and_not_a_yes(cell):
+    got, why = answer({"country": {"any_of": ["Serbia"]}}, {"country": cell})
+    assert got == "unclear" and why
+
+
+@pytest.mark.parametrize("cell", ["Serbia (outside Belgrade too)", "Serbia, except Vojvodina", "Outside the EU. Serbia welcome",
+                                  "Excluding students; Serbia", "Not only Serbia", "Serbia, but remote", "Serbia or outside",
+                                  "Bosnia but also Serbia", "outside Serbia or in Serbia", "not only in Serbia", "Not just for Serbia"])
+def test_the_word_stays_a_yes_when_the_exclusion_is_about_something_else(cell):
+    assert answer({"country": {"any_of": ["Serbia"]}}, {"country": cell}) == ("yes", "")
+
+
+def test_another_wanted_word_that_is_not_set_apart_is_a_yes():
+    assert answer({"country": {"any_of": ["Serbia", "Novi Sad"]}}, {"country": "outside Serbia. Novi Sad office"}) == ("yes", "")
+
+
 @pytest.mark.parametrize("word, cell", [("grant", "Grants"), ("Serbia", "Serbian residents"), ("Serbia", "Србија"),
                                         ("Serbia", "Srbija"), ("Serbia", "Worldwide"), ("full time", "Fulltime")])
 def test_a_word_spelt_another_way_is_a_no_as_the_manual_says(word, cell):
