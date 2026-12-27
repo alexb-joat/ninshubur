@@ -61,6 +61,61 @@ def fill(env) -> None:
             pass
 
 
+def hold_the_write_lock(env):
+    """Another program holds the database's write lock: reading works, every write gets "database is locked"."""
+    env.conn.execute("PRAGMA busy_timeout=0")
+    other = sqlite3.connect(env.home / "ninshubur.db", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+
+    def free():
+        other.execute("ROLLBACK")
+        other.close()
+
+    return free
+
+
+def read_only(env):
+    """SQLite's own "attempt to write a readonly database", as after the file system was remounted read-only."""
+    env.conn.execute("PRAGMA query_only=ON")
+    return lambda: env.conn.execute("PRAGMA query_only=OFF")
+
+
+@pytest.mark.parametrize("fault", [hold_the_write_lock, read_only])
+def test_a_locked_or_read_only_database_does_not_make_the_daemon_ask_every_tick(home, monkeypatch, fault):
+    env = daemon_env(home)
+    ticks_an_hour = int(3600 / TICK)
+    free = fault(env)
+    ticks(env, 1 + ticks_an_hour, monkeypatch)
+    assert 0 <= pages(env) <= 4 * len(DEFAULT_SOURCES["confs"].get("urls", [1]))
+    print("pages asked in an hour:", pages(env), sorted({str(w) for w in whys(home)}))
+    assert env.source("confs")["fail_count"] == 0
+    free()
+    ticks(env, ticks_an_hour, monkeypatch)
+    assert env.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] > 0
+
+
+@pytest.mark.parametrize("fault", [hold_the_write_lock, read_only])
+def test_a_database_locked_or_turned_read_only_after_the_page_came_in_is_waited_out_too(home, monkeypatch, fault):
+    env = daemon_env(home)
+    ticks_an_hour = int(3600 / TICK)
+    store, freed = env.ingestor.ingest, []
+
+    def ingest(*a, **k):
+        if not freed:
+            freed.append(fault(env))
+        return store(*a, **k)
+
+    env.ingestor.ingest = ingest
+    ticks(env, 1, monkeypatch)
+    once = pages(env)
+    assert once > 0 and freed
+    ticks(env, ticks_an_hour, monkeypatch)
+    assert pages(env) <= 4 * once
+    freed[0]()
+    ticks(env, ticks_an_hour, monkeypatch)
+    assert env.conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] > 0
+
+
 def whys(home) -> list[str]:
     return [json.loads(x).get("why") for p in sorted((home / heartbeat.DIR).glob("*.jsonl")) for x in p.read_text().splitlines()]
 

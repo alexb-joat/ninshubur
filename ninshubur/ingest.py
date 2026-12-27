@@ -25,7 +25,7 @@ from . import admission, detectors, eventlist
 from .adapters.base import AdapterSpec, Fetched, ParseResult
 from .boards import names_board
 from .config import Config, SourceConfig
-from .db import j, one, rows, uj
+from .db import UNREADABLE_SOURCES, j, one, rows, uj
 from .erase import Forgotten
 from .items import Item
 from .live import HUB
@@ -654,7 +654,7 @@ class Ingestor:
         last = one(self.conn, "SELECT value FROM meta WHERE key='last_decay_at'")
         if last and now - float(last["value"]) < 7 * 86400:
             return 0
-        for row in self.conn.execute("SELECT name, tier, reputation FROM sources").fetchall():
+        for row in self.conn.execute(f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})").fetchall():
             default = float(self.policy.tier(int(row["tier"]))["reputation"])
             new = row["reputation"] + (default - row["reputation"]) * self.rep.get("decay_weekly", 0.10)
             self.conn.execute("UPDATE sources SET reputation=? WHERE name=?", (new, row["name"]))

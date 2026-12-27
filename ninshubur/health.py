@@ -2,9 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """``ninshubur health``: ``ok``, ``degraded`` or ``stopped``, each with reasons and since when.
 
-Eighteen rules, each a short code, one plain sentence and a start time:
+Nineteen rules, each a short code, one plain sentence and a start time:
 
 ``database_unreadable``  ``ninshubur.db`` is there and can't be read (damaged, or not this user's to read): ``degraded``.
+``database_replaced``  ``ninshubur.db`` was emptied, removed or swapped since this folder had it (``database.id`` holds its
+                    id): ``degraded``.
 ``settings_unreadable``  ``settings.yaml`` can't be read, so every command that loads the config refuses: ``degraded``.
 ``config_unreadable``  ``config.yaml`` is refused, so every command that loads it refuses: ``degraded``.
 ``profiles_missing``  ``NINSHUBUR_PROFILES`` names a file that isn't there, so every command that reads profiles refuses: ``degraded``.
@@ -64,7 +66,7 @@ from pathlib import Path
 
 from . import control, heartbeat, lockfile
 from .config import ConfigError, load_config
-from .db import connect_readonly, db_path
+from .db import ID_NAME, UNREADABLE_SOURCES, connect_readonly, db_path, unreadable_sources, unreadable_text
 from .pace import pace_path, unreadable_remedy, waits_problem
 from .policy import Policy, PolicyError
 
@@ -164,10 +166,10 @@ def check(home: Path, now: float, *, inbox_enabled: bool = True, unusable: list[
             boot = None
         excused = heartbeat.excused(beats, now, "daemon", boot=boot)
         for_explorer = heartbeat.excused(beats, now, "explorer", boot=boot)
-        for rule in (_cannot_store, _daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
+        for rule in (_database_replaced, _cannot_store,_daemon_stopped, _clock_jump, _clock_was_ahead, partial(_source_stopped, untested=untested),
                      _source_failing, _explorer_idle,
                      partial(_sources_overdue, untested=untested), _address_gone, _source_failed,
-                     _feed_unread,
+                     _feed_unread, _source_row_unreadable,
                      _handoff_unread, _lock_expired):
             if rule is _handoff_unread and not inbox_enabled:
                 continue
@@ -312,6 +314,31 @@ def _database_unreadable(home: Path, now: float) -> Reason | None:
                 return Reason("database_unreadable", "The database ninshubur.db can't be read, so nothing is stored and the sources can't "
                                                      "be checked. `ninshubur status` says why and what to do.", now, "degraded")
     return None
+
+
+def _database_replaced(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    """The folder had a database with one id, and now has none, an empty one or another."""
+    try:
+        had = (home / ID_NAME).read_text(encoding="utf-8", errors="replace").strip()
+    except FileNotFoundError:
+        return None
+    if not had:
+        return None
+    try:
+        conn = connect_readonly(home)
+    except FileNotFoundError:
+        pass
+    else:
+        try:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
+                row = conn.execute("SELECT value FROM meta WHERE key='database_id'").fetchone()
+                if row is not None and row["value"] == had:
+                    return None
+        finally:
+            conn.close()
+    return Reason("database_replaced", "ninshubur.db is not the database this folder had: it was emptied, removed or swapped, "
+                                       f"so stored items and admitted sources may be missing. Put the old file back, or delete {ID_NAME} "
+                                       "beside it to keep the new one.", now, "degraded")
 
 
 def _main_conn(home: Path) -> sqlite3.Connection | None:
@@ -546,6 +573,21 @@ def _bytes_spent(home: Path, conn: sqlite3.Connection, now: float) -> str:
     return ""
 
 
+def _source_row_unreadable(home: Path, now: float, excused: list[tuple[float, float]]) -> Reason | None:
+    conn = _main_conn(home)
+    if conn is None:
+        return None
+    try:
+        bad = unreadable_sources(conn)
+    finally:
+        conn.close()
+    if not bad:
+        return None
+    name, column = next(iter(bad.items()))
+    more = f" ({len(bad) - 1} more rows are like it)" if len(bad) > 1 else ""
+    return Reason("source_row_unreadable", unreadable_text(_name(name), column) + more, now, "degraded")
+
+
 def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]], *,
                      untested: frozenset[str] = frozenset()) -> Reason | None:
     conn = _main_conn(home)
@@ -555,7 +597,8 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]],
         found = conn.execute("""SELECT s.name, s.adapter, s.next_due_at, s.interval_s, s.base_interval_s, s.state,
                                        MAX(a.admitted_at) AS admitted_at
                                 FROM sources s JOIN admissions a ON a.source = s.name
-                                WHERE s.enabled=1 AND s.health IN ('ok','suspect') GROUP BY s.name""").fetchall()
+                                WHERE s.enabled=1 AND s.health IN ('ok','suspect')
+                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """) GROUP BY s.name""").fetchall()
     finally:
         conn.close()
     late = []
@@ -609,6 +652,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
         found = conn.execute("""SELECT s.name, s.adapter, s.health, s.state, s.last_run_at, s.created_at, s.reviewed_at,
                                        s.review_every_days
                                 FROM sources s WHERE s.enabled=1 AND s.health<>'disabled'
+                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """)
                                   AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
                                 ORDER BY s.name""").fetchall()
     finally:
