@@ -423,9 +423,12 @@ def running(home: Path, conn: sqlite3.Connection, now: float) -> Running:
 
 def stored_count(order: Order, records: list[dict]) -> int:
     """How many records one page's mapped records would be: read as the hand-off reads them, told twice made one, and with
-    every required field. For a page whose records are not kept: only the number leaves."""
+    every required field, none of a kind or size the writer refuses. For a page whose records are not kept: only the number
+    leaves."""
+    from ..handoff import _order_field
     good = [fields for r in records if (fields := typed_fields(order, r))]
-    return sum(1 for fields in one_page_records(order, good, "") if not _missing(order, fields))
+    return sum(1 for fields in one_page_records(order, good, "")
+               if not _missing(order, fields) and not any(_order_field(v, order.fields[n]) for n, v in fields.items()))
 
 
 def settle(home: Path, now: float, log, *, age_now: float | None = None) -> list[str]:

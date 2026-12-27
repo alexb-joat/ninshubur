@@ -7,9 +7,10 @@ import shutil
 import pytest
 
 import tests.test_order_any_topic as t
-from ninshubur import ordercli, results, webstate
+from ninshubur import ordercli, orders, results, webstate
 from ninshubur.__main__ import main
 from ninshubur.explorer import frontier, store
+from ninshubur.explorer.reach import orders as orderreach
 from tests.test_order_any_topic import machine  # noqa: F401
 from tests.test_order_hostile_names import LEFT_OUT, SITE, STOPPED, printed, ran
 
@@ -105,3 +106,9 @@ def test_the_trace_does_not_call_a_dropped_page_waiting(tmp_path):
     conn.close()
     (step,) = webstate.order_trace(tmp_path, "looms", 2000.0)["steps"]
     assert step["step"] == "dropped" and "waiting" not in step["result"] and step["loss"].startswith("site stopped")
+
+
+def test_an_entry_the_writer_would_refuse_is_not_counted():
+    records = [{"name": "Oak loom", "url": "https://carrow.example/oak"},
+               {"name": "very long " * 60, "url": "https://carrow.example/long"}]
+    assert orderreach.stored_count(orders.parse(json.dumps(t.LOOMS)), records) == 1
