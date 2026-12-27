@@ -200,8 +200,11 @@ Each gets two files under `feeds/`: `results-<profile>.atom` and `.jsonl` (the n
   date a source gives is never replaced by the day Ninshubur read the page.
 - **Whether your reader tells you of an update** is the reader's choice; some keep a changed entry marked as read.
 - **What is not.** Held, dismissed, done and expired suggestions, flagged records, rows your `leave_out` words leave
-  out, anything naming someone you asked to forget, and the digest's lists of people. A reader that already took an
-  entry keeps its copy: a file cannot take it back.
+  out, any entry that mentions a person or company you asked to forget, and the digest's lists of people. A reader that
+  already took an entry keeps its copy: a file cannot take it back.
+- **The forget filter is wide.** It looks for the name's words anywhere in an entry's title, source name, link or text,
+  so a one-word name ("Paris", a company "Nordic") also takes out entries about a place or another company with that
+  word, though their rows are kept. `ninshubur forget` lists the entries that will leave before it asks.
 - **Your edits are not kept.** Unlike the other exports, a feed file is replaced in place.
 - **Order changes** (`order edit`) reach the feed at the next `run` or `export feed`.
 
@@ -1925,6 +1928,7 @@ Every event line is plain ASCII: non-ASCII characters, control characters, bidi 
 - `database_replaced` (degraded): `ninshubur.db` was emptied, removed or swapped: the folder's `database.id` names another database. Stored items and admitted sources may be missing. Put the old file back, or delete `database.id` to keep the new one. A folder gets its `database.id` the first time this version opens its database. An older copy of the same database put back, or rows deleted inside it, is not seen.
 - `database_unreadable` (degraded): `ninshubur.db` is there and can't be read, because it is damaged or belongs to another user; the line says what to do. It reads what `ninshubur status` reads and the first rows of every table. Damage deep in a big table, such as the text of old items, is not seen.
 - `waits_unreadable` (degraded): `explorer/pace.db` is there and the waits that sites asked for (Retry-After) can't be read from it, so no site is asked, `ninshubur explore run` exits 1, `ninshubur explore status` shows a `waits:` line and each refused request is logged with the code `waits_unreadable` (not `retry_after`, which means a site said to wait). The line says what to do and what is lost. Ninshubur never deletes or replaces the file itself.
+- `waits_unwritable` (degraded): `explorer/pace.db`, its folder or `explorer/turns/` can't be written (for example after a run by another user), so no site is asked and fetching has stopped until the permissions are put right. A damaged file under `explorer/turns/` is not seen.
 - `settings_unreadable` (degraded): `settings.yaml` can't be read, so every command that loads the configuration refuses. The line says what is wrong with the file and how to save it.
 - `config_unreadable` (degraded): `config.yaml` is refused, so every command that loads it refuses and a daemon can't start; `ninshubur stop` still works. A daemon already running keeps what it loaded. `ninshubur check` says what is wrong.
 - `profiles_missing` (degraded): `NINSHUBUR_PROFILES` names a file that isn't there, so every command that reads profiles refuses. Correct the path or unset it.

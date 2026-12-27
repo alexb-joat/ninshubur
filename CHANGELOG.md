@@ -95,6 +95,9 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- The preview of `ninshubur forget person` and `forget company` lists every result feed entry that will no longer be handed out, and says so when a one-word name takes out entries that mention it though their rows are kept. It no longer calls the feed files it rewrites "not changed", names order rows that hold a full name only inside a web address, and no longer says "nothing stored matches" above a count of texts that mention the name.
+- `health` says `degraded` (`waits_unwritable`) when `explorer/pace.db`, its folder or `explorer/turns/` can't be written. Nothing was fetched then, and it said `ok`.
+- A busy or unanswered second read of a page no longer drops the count of entries a detector kept out of it, and `health` no longer fails on a waiting page that carries that count.
 - A wait asked for under a site's plain name or its `www.` name holds both, and a wait is noted even when the busy page breaks off while being read. A wait that could not be saved (a locked file, a full disk) is saved later.
 - The explorer asks a busy page after its site's other links.
 - `health` no longer calls the explorer idle while every queued site has asked for more time.
@@ -327,7 +330,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 - Changing your mind about a suggestion moves it from one calibration count to the other; dismiss, accept, dismiss, accept counted it several times in both. Counts already stored stay as they are, and no value uses them yet.
 - `ninshubur order results ID --csv` writes the file as UTF-8 also when the output is redirected under another character set, as on Windows. It stopped with a `UnicodeEncodeError` and left an empty file.
 - Renaming a field on the Orders tab no longer deletes another field's "Read from" or label while the typed name passes through that field's name, and two fields of one name cannot be saved.
-- `ninshubur order edit` refuses a value whose text after a `#` would be dropped as a comment, and says to quote it; it stored `Grants` for `title=Grants # 2027 round`.
+- `ninshubur order edit` no longer drops text after a `#`. A title, a question and the items of a list written without brackets are now kept as typed, quotes included (0.3.2 took quotes around a title off); it stored `Grants` for `title=Grants # 2027 round`. A value read as YAML, such as `much.pages_per_day=3 # x`, is refused when a comment would be dropped.
 - `ninshubur recipe undo` of a change that a later one of the same recipe has replaced names that later change to undo first, instead of blaming an edit by hand.
 - `ninshubur recipe undo` no longer brings a recipe back beside another one that reads the same order, site and shape; the newer one was then never used. The refusal names the command that brings it back once that one is retired.
 - The Google careers example in `config.example.yaml` loads when uncommented and filled in; it lacked `review_every_days`, so every command refused to run.
