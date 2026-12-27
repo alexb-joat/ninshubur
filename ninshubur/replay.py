@@ -74,10 +74,10 @@ def replay_transport(root: Path) -> httpx.MockTransport:
             else:
                 body = b'{"hits": []}'  # a comments fixture is one thread's first page; later pages are empty
         elif host == "api.fda.gov":  # by ingredient: openfda/label_<name>.json, openfda/enforcement_<name>.json
-            name = req.url.params.get("search", "").partition(":")[2].strip('"')
+            asked = re.search(r':"([a-z0-9 -]+)"', req.url.params.get("search", ""))
             what = path.rsplit("/", 1)[-1].removesuffix(".json")
-            if re.fullmatch(r"[a-z0-9 -]+", name) and what in ("label", "enforcement"):
-                body = _first(root / "openfda", f"{what}_{name.replace(' ', '-')}.json")
+            if asked and what in ("label", "enforcement"):
+                body = _first(root / "openfda", f"{what}_{asked.group(1).replace(' ', '-')}.json")
             if body is None:
                 return _wire(404, b'{"error": {"code": "NOT_FOUND", "message": "No matches found!"}}', ct)
         elif host.startswith("status."):

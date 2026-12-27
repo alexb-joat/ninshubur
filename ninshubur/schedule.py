@@ -922,7 +922,10 @@ class Scheduler:
             report.note, report.next_due_at = "every address is waiting out its own wait", due_at
             return report
         integrity = await self._crawl(src, adapter, spec, state, queue, extra_hosts, report, boosted, now, addrs=addrs)
-        if report.stopped:  # nothing was asked, so nothing is learned: no state change, no backoff, due again after the resume
+        if report.stopped:  # no backoff, due again after the resume; only how the requests that did go out went is kept
+            if "answers" in state:  # or an old label is called the newest after a newer one failed
+                kept = {**uj(self.ingestor.source(name)["state"]), "answers": state["answers"]}
+                self.conn.execute("UPDATE sources SET state=? WHERE name=?", (j(kept), name))
             report.note = "all fetching is stopped"
             return report
         note_followups(state, report, now, integrity=integrity)
@@ -988,7 +991,7 @@ class Scheduler:
         followed: dict[str, int] = {}  # derived links let through, per page they were found on
         for round_no in range(MAX_FOLLOWUP_ROUNDS + 1):
             nxt: list[FetchPlan] = []
-            for plan in queue:
+            for at, plan in enumerate(queue):
                 row = self.ingestor.source(name)
                 health = row["health"] if row else "ok"
                 if plan.derived_from:
@@ -1053,6 +1056,8 @@ class Scheduler:
                     if not dry_run:
                         report.ingests.append(self.ingestor.integrity_event(src, f))
                     integrity = True
+                    for i, left in enumerate(queue[at:]):  # the adapter hears of this one and of those no longer asked
+                        self._note(adapter, state, left, ok=False, codes=("not_asked" if i else "quarantined",), now=now)
                     break
                 if f.findings:
                     report.errors += 1

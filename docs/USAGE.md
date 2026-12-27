@@ -333,35 +333,63 @@ That sentence stands under every label and recall Ninshubur prints. It needs no 
 ninshubur sources add us-drug-labels --adapter openfda --param 'ingredients=[ibuprofen, warfarin]' --tier 0 \
     --owner "openFDA (US Food and Drug Administration)" --owner-url https://open.fda.gov \
     --terms-url https://open.fda.gov/terms/ --licence "CC0, except GMDN device terms" \
-    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day" --reviewed-by <your name>
+    --rate-limit "240 requests a minute and 1,000 a day without a key; 2 per ingredient a day, 3 for a name with its salt" --reviewed-by <your name>
 ninshubur run
 ```
 
-Open both links and read the terms before you add it: they were not opened when this example was written, and the adapter has so
-far run on invented samples only, never against the live service. `sources add` tests only the label of the first ingredient: if
+Open both links and read the terms before you add it: they were not opened when this example was written. The adapter has run against the live
+service on one day, 24 December 2026, with four medicines, before the repairs described here; its tests use invented samples. `sources add` tests only the label of the first ingredient: if
 openFDA has none for it, the source is refused.
 
 What it reads and how it reads:
 
-- **Names.** The active ingredient, not the brand: plain letters, digits, spaces and hyphens. Any other name is left out, and
-  `sources add` and `run` say so.
-- **Labels.** One per ingredient: the newest, with its date and how many labels openFDA has. It can be the label of a product that
-  combines several ingredients; the active ingredients on it are printed. Kept: the names, the date, and the sections on drug
+- **Names.** The active ingredient, not the brand: plain letters, digits, spaces, hyphens, full stops and apostrophes. Any other
+  name is left out, and `sources add` and `run` say so. In labels and recalls, St. John's wort is found however its full stop,
+  apostrophe and hyphens are written (st johns wort). openFDA itself is asked for the name as you list it, so give the usual
+  spelling.
+- **Labels.** One per ingredient: the newest one that has a drug interactions section, with its date and how many such labels
+  openFDA has. The newest label of all is often a shop product's without that section; a medicine with no such label shows none,
+  also when another of its labels has a boxed warning or contraindications. It can be the label of a product that
+  combines several ingredients; the active ingredients openFDA gives for it are printed. Kept: the names, the date, and the sections on drug
   interactions, contraindications and the boxed warning, each up to its first 10,000 characters. A cut is said, with the link to the
-  whole label on DailyMed.
-- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason.
+  whole label on DailyMed. What stands between `<` and `>` is not shown, because it reads as HTML; that is said too, and a listed
+  name in there is still found.
+- **Recalls.** The newest 20 recalls of products that name the ingredient, each with its date, class, product and reason. The first
+  line says how many are shown of how many openFDA found, and how many of its last answer are missing here.
 - **Whose words.** After `ninshubur run` has read the source it prints the label's own words. Ninshubur adds only the marks `>> <<`
   around a listed name. No model writes, sums up, scores or embeds these texts.
 - **Every two ingredients** stand side by side, each label's interactions section with the other name marked. The names are looked
-  for both ways and in the whole sections, also past a cut: one label can name a medicine whose own label says nothing back, so
-  Ninshubur says which one does and which one doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
-- **"not mentioned in these labels"** means that neither name was found in those sections of those two labels, and nothing more. It
-  doesn't say that the two can be taken together: a label can name a group of medicines instead of each one.
+  for both ways: one label can name a medicine whose own label says nothing back, so Ninshubur says which one does and which one
+  doesn't. Ten ingredients make 45 pairs, so a long list prints a lot.
+- **Where the names are looked for.** In every section openFDA gives of the label, whole, also past a cut, and in its product names
+  and active ingredients. Labels of medicines sold without a prescription often have no drug interactions section and name other
+  medicines in their warnings. The sections are named under each label. Only three of them are printed; when the name stands in
+  another one, the pair names that section, and you read it at the label's link.
+- **What is not known is said.** A date that is missing, can't be read, or lies after the day the label was read is "not given" or
+  "not known", with the reason, and such a label is not called the newest. The same goes for a count openFDA doesn't give, and for
+  active ingredients, recall classes and reasons that can't be read.
+- **Salts.** A name listed with its salt (warfarin sodium) is also looked for without it, and the line says which of the two was
+  found. Recalls are asked for twice, under the name as listed and without the salt, up to 20 each. Those of the listed name come
+  first; each says which of the two its product text names, and one without the salt can be another form of the medicine or
+  another medicine. Where what would be left is no medicine's name (ethyl chloride, methyl salicylate), the name stays whole and
+  the page says that other names were not searched. Ninshubur knows the common salts and esters,
+  not all: list the name without its salt to be sure. Two listed names that differ only in such words are not set against each other.
+- **Whole names.** Only the names you list are looked for, as whole words, so a misspelt or a plural name in a label is missed. When one listed name holds another (ethinyl estradiol and
+  estradiol), the longer one doesn't count as the shorter one, and the line says so. Ninshubur can't know a longer name you didn't
+  list. openFDA can also answer with a label whose active ingredient has the longer name; the label then says that it can be the
+  label of another medicine, and its pairs read "not checked".
+- **"not mentioned in these labels"** means that neither name was found in the sections named under those two labels, and nothing
+  more. It doesn't say that the two can be taken together: a label can use another name, or name a group of medicines instead of
+  each one.
+- **"not checked"** stands there instead when finding no name would prove nothing: a section came in a form Ninshubur can't read, or
+  there is no label or no section to look in. The line says which.
 - **No match is an error here.** openFDA answers 404 when it finds nothing, so an ingredient without a recall counts under `errors`
   in the run line. Such an address is asked less and less often, and after five such answers in a row not at all (`health` then says
   that an address is gone). A recall published after that isn't seen until `ninshubur sources review us-drug-labels --clear`.
 - **Dropped labels.** The detectors flag a word that mixes Latin and Greek letters, such as TNFα, and a label with one is dropped
   whole. The run line counts it under `dropped`.
+- **An older label.** When the newest label is dropped or can't be loaded, the one stored before stays on show. It then starts with
+  "NOT KNOWN TO BE THE NEWEST LABEL", the reason, and the day it was read, and its pairs read "not checked" where no name was found.
 
 ## 6a. Companies
 

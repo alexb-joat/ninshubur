@@ -501,8 +501,10 @@ def _listing(app: App, name: str) -> list[str]:
     adapter = get_adapter(src.adapter)
     if not hasattr(adapter, "listing"):
         return []
-    found = rows(app.conn, "SELECT kind, title, url, text, published_at, attrs FROM items WHERE source=? AND tainted=0 AND held=0", (name,))
-    return listing(adapter, src, [{**r, "attrs": uj(r["attrs"])} for r in found])
+    found = rows(app.conn, "SELECT kind, title, url, text, published_at, fetched_at, attrs FROM items WHERE source=? AND tainted=0 AND held=0",
+                 (name,))
+    state = one(app.conn, "SELECT state FROM sources WHERE name=?", (name,))
+    return listing(adapter, src, [{**r, "attrs": uj(r["attrs"])} for r in found], uj(state["state"]) if state else {})
 
 
 def cmd_run(args, app: App) -> int:
