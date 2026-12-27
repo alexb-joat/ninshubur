@@ -963,8 +963,8 @@ def cmd_forget(args, app: App) -> int:
         print(f"WARNING: the gold sample {p} shows the name and keeps all of those records' API values; it is your own "
               "input and forget does not edit it: remove those lines, or the file, yourself")
     if t.orders is not None:      # the order sheets and item lists are cleaned, unless something else in them shows the name
-        rx = erase._name_re(t.names)
-        cleaned = {p for p, f in t.orders.files.items() if rx is not None and not rx.search(f[1].decode("utf-8", "ignore"))}
+        rx = erase._Written(t.names)
+        cleaned = {p for p, f in t.orders.files.items() if rx and not rx.search(f[1].decode("utf-8", "ignore"))}
         files = [p for p in files if p not in cleaned]
     handed = [p for p in files if p.parent == app.home / "explorer" / "out"]
     if handed:
