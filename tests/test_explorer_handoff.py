@@ -841,6 +841,31 @@ def test_two_showings_on_one_day_are_two_and_the_same_one_from_another_page_is_o
     assert len(items(conn)) == 2 and rep.copies == 2
 
 
+@pytest.mark.parametrize("first, second, stored", [
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T19:00:00", 1),  # one page names the zone, the other does not
+    ("2027-05-04T19:00:00", "2027-05-04T19:00:00-07:00", 1),
+    ("2027-05-04T17:00:00Z", "2027-05-04T17:00", 1),
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T20:00:00", 2),  # another clock time
+    ("2027-05-04T19:00:00+02:00", "2027-05-04T19:00:00-07:00", 2),  # both name a zone: two moments
+    ("2027-05-04", "2027-05-04T19:00:00", 2),  # a time after a day alone is kept: it may be one of several showings
+    ("2027-05-04T19:00:00", "2027-05-04", 1),
+])
+def test_a_showing_written_with_and_without_a_zone_is_stored_once(env, first, second, stored):
+    writer, read, conn = env
+    writer.write([rec(start=first)])
+    writer.write([rec(start=second, page="https://one.example/other")])
+    rep = read()
+    assert (len(items(conn)), rep.copies) == (stored, 2 - stored)
+
+
+def test_two_showings_after_a_day_alone_are_both_kept(env):
+    writer, read, conn = env
+    for i, start in enumerate(("2027-05-04", "2027-05-04T14:00", "2027-05-04T19:00")):
+        writer.write([rec(start=start, page=f"https://one.example/{i}")])
+    rep = read()
+    assert (len(items(conn)), rep.copies) == (3, 0)
+
+
 ZONES = ("Pacific/Pago_Pago", "America/New_York", "UTC", "Europe/Berlin", "Pacific/Auckland", "Pacific/Chatham", "Pacific/Kiritimati")
 
 

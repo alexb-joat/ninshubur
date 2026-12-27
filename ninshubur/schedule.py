@@ -36,7 +36,7 @@ from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
 from .db import j, ledger_estimated, ledger_sum, one, rows, uj
-from .fetch import STOPPED, Fetcher, reachable
+from .fetch import RETRY_AFTER_WAIT_MAX_S, STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
 from .pageview import VIEWS
@@ -193,6 +193,7 @@ class RunReport:
     unchanged: int = 0
     reread: int = 0  # of ``unchanged``: answers read all the same, because this version of the reader had not read them
     refused: int = 0
+    held_off: int = 0  # of those, requests not sent because the host's Retry-After has not passed: no failure of the source
     errors: int = 0
     ingests: list[IngestReport] = field(default_factory=list)
     health: str = "ok"
@@ -1012,7 +1013,10 @@ class Scheduler:
                 codes = tuple(x.code for x in f.findings)
                 if f.error and f.error.startswith("refused:"):
                     report.refused += 1
-                    self._bad(adapter, state, plan, report, codes=(f.error,), now=now)
+                    if f.error in ("refused:retry_after", "refused:waits_unreadable"):  # nothing was asked: the page has not failed
+                        report.held_off += 1
+                    else:
+                        self._bad(adapter, state, plan, report, codes=(f.error,), now=now)
                     continue
                 own = addrs is not None and addrs.is_planned(plan)
                 shown = (plan.log_url or plan.url)[:200]
@@ -1206,7 +1210,7 @@ class Scheduler:
             errors -= report.own_refusals + report.own_flagged  # failure, nor is a feed left out for its encoding or size
         if report.changed > 0 and errors == 0:
             interval, fail = base, 0
-        elif errors > 0 or report.refused == report.fetched and report.fetched > 0:
+        elif errors > 0 or report.refused == report.fetched and report.fetched > report.held_off:  # all waiting: not a failure
             fail += 1
             interval = min(mx, base * (2 ** min(fail, 8)))
         elif report.unchanged > 0:
@@ -1351,7 +1355,7 @@ class Scheduler:
             row = self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM fetches").fetchone()
             gate = self.fetcher.gate
             now = self.now()
-            waiting = any(st.retry_after_until > now or st.last_request_at + gate.min_gap > now for st in gate.hosts.values())
+            waiting = any(now < st.retry_after_until <= now + RETRY_AFTER_WAIT_MAX_S or st.last_request_at + gate.min_gap > now for st in gate.hosts.values())
             return int(row[0]), waiting
         except (sqlite3.Error, AttributeError, TypeError):
             return -1, False   # unreadable: no progress is claimed

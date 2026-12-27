@@ -1,4 +1,5 @@
 # Copy to ~/.ninshubur/config.yaml (or set NINSHUBUR_CONFIG). Secrets never go here: only env var names.
+# Change the contact below to your own page or address, so a site owner can reach you, not only the project.
 user_agent: "Ninshubur/0.3.2 (+https://github.com/alexb-joat/ninshubur; contact: https://github.com/alexb-joat/ninshubur/issues)"
 timezone: Europe/Lisbon
 
@@ -93,6 +94,7 @@ sources:
       review_every_days: 90
 
   hn-freelancer:
+    enabled: true
     adapter: hn
     # A "Who is hiring?" comment becomes a hiring item when it names one of the role terms; without role_terms, the
     # built-in sales, growth and marketing terms. For engineering roles, e.g. role_terms: [engineer, developer, software].

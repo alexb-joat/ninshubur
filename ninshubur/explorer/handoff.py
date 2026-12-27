@@ -367,12 +367,27 @@ def _item(r: dict, codes: tuple[str, ...], now: float) -> Item:
     if at is not None:
         dates.append(DateRef("event_start" if r["type"] == "event" else "posted", at, end if r["type"] == "event" else None))
     moment = parse_when(r["start"]) if r["type"] == "event" and _CLOCKED.search(r["start"]) else None  # tells showings apart
+    zone = written_zone(r["start"]) if moment is not None else None  # None: the page names none
     return Item(uid=item_uid("explorer", r["id"]), source="explorer", kind=r["type"], title=name, url=r["url"] or r["page"],
                 text="", published_at=published, dates=dates, tier=3,
                 attrs={"found_by": "explorer", "site": r["site"], "page": r["page"], "stage": r["stage"],
                        "place": sanitize_str(r["place"], CAPS["place"]) or "", "org": sanitize_str(r["org"], CAPS["org"]) or "",
-                       **({"moment": moment} if moment is not None else {})},
+                       **({"moment": moment} if moment is not None else {}), **({"zone": zone} if zone is not None else {})},
                 tainted=bool(codes), taint_codes=codes, taint_severity="medium" if codes else None)
+
+
+def _same_showing(new: dict, held: dict) -> bool:
+    """Whether two items of one event on one day (their attrs) are one showing. A day alone adds nothing to what is held, but a
+    time is kept when only the day is held: it may be one of several. Where a page names no zone, the clock times are compared."""
+    moment, other = new.get("moment"), held.get("moment")
+    if moment is None:
+        return True
+    if other is None:
+        return False
+    zone, its = new.get("zone"), held.get("zone")
+    if zone is None or its is None:
+        return moment + (zone or 0) == other + (its or 0)
+    return moment == other
 
 
 def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, ...]) -> Item:
@@ -490,11 +505,10 @@ class Inbox:
             return False
         if one(self.conn, "SELECT 1 AS x FROM items WHERE uid=?", (item.uid,)) is not None:
             return False  # the same record read again: an update
-        moment = item.attrs.get("moment")  # two showings on one day differ in it; a day alone fits either
         same = self.conn.execute("""SELECT i.attrs FROM items i JOIN item_dates d ON d.item_id=i.id AND d.kind='event_start' AND d.at=?
                                     WHERE i.source=? AND i.kind='event' AND i.url=? AND i.title=? AND i.tainted=0""",
                                  (at, SOURCE.name, item.url, item.title))
-        return any(moment is None or json.loads(x[0] or "{}").get("moment") in (None, moment) for x in same)
+        return any(_same_showing(item.attrs, json.loads(x[0] or "{}")) for x in same)
 
     def read(self, cfg: Config, *, dry_run: bool = False) -> InboxReport:
         """Read what the explorer wrote since last time into main's database (``dry_run``: count, store nothing)."""
