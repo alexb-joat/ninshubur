@@ -81,6 +81,12 @@ def waits_problem(path: Path) -> str | None:
     return None
 
 
+def unwritable(path: Path) -> bool:
+    """True when the pace file, its folder or the turns folder is there and this user can't write it: nothing is sent then
+    (``NoTurn``). Reads only."""
+    return any(p.exists() and not os.access(p, os.W_OK) for p in (path, path.parent, path.parent / "turns"))
+
+
 def stored_waits(path: Path) -> dict[str, float]:
     """The stored waits, host by host, read without changing the file; none when there is no file or it can't be read
     (``waits_problem`` says so)."""

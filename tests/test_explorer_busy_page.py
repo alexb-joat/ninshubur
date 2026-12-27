@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from ninshubur import health
+from ninshubur.explorer.frontier import Frontier
 from tests import test_explorer_ladder as ladder
 from tests.conftest import NOW
 
@@ -104,3 +105,31 @@ def test_a_queue_of_busy_pages_only_is_no_idle_explorer(home, policy):
     assert health._explorer_idle(home, again + 4 * HOUR, []).code == "explorer_idle"  # nobody came back for it
 
 
+
+
+def test_a_busy_or_unanswered_second_read_keeps_the_count_of_lost_entries(home, policy):
+    from ninshubur.db import connect, rows
+
+    fr = Frontier(connect(home), policy, home, now=lambda: NOW)
+    url = "https://a.example/p"
+    fr.conn.execute("INSERT INTO explorer_sites(site, first_seen) VALUES ('a.example', ?)", (NOW,))
+    fr.conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status, outcome, gave_at, fetched_at) VALUES "
+                    "(?,'a.example','a.example','/p',0,?,'fetched','taint_high lost=3 codes=x',?,?)", (url, NOW, NOW, NOW))
+    said = lambda: rows(fr.conn, "SELECT outcome FROM explorer_frontier")[0]["outcome"]  # noqa: E731
+    fr.record(url, status=503, outcome="http_503", again=True)
+    assert said().startswith("busy http_503 try 1 after ") and said().endswith(" | taint_high lost=3 codes=x")
+    fr.unanswered(url, "no_answer")
+    assert said().startswith("busy no_answer try 2 after ") and said().count("taint_high lost=3 codes=x") == 1
+    fr.missed(url, "parse_error")
+    assert said() == "parse_error | taint_high lost=3 codes=x"
+
+
+def test_health_reads_a_waiting_page_that_also_carries_a_lost_count(home, policy):
+    from ninshubur.db import connect
+
+    fr = Frontier(connect(home), policy, home, now=lambda: NOW)
+    fr.conn.execute("INSERT INTO explorer_sites(site, first_seen) VALUES ('a.example', ?)", (NOW,))
+    fr.conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status, outcome) VALUES "
+                    "('https://a.example/p','a.example','a.example','/p',0,?,'queued',"
+                    "'busy http_503 try 1 after 1 | taint_high lost=3 codes=x')", (NOW,))
+    assert health._readable_now(home, fr.conn, NOW)[0] >= 0

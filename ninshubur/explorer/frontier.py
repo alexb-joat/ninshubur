@@ -79,6 +79,14 @@ NOT_WAITING = ("(f.outcome IS NULL OR f.outcome NOT LIKE 'busy %' "
 _TRY = re.compile(r"busy \S+ try (\d+) ")
 # The loss a high detector finding left on a row (``cycle.TAINT_LOST``): carried on until the page is read again.
 _LOST = re.compile(r"taint_high lost=.*")
+
+
+def _carry(was: str, said: str) -> str:
+    """``said`` with the loss ``was`` carried: the page was not read again, so its records are still missing."""
+    kept = _LOST.search(was)
+    return f"{said} | {kept[0]}" if kept and not said.startswith("taint_high ") else said
+
+
 _READ = frozenset({"ok", "no_structured_data", "recipe_no_match", "how_too_large"})
 
 
@@ -346,7 +354,8 @@ class Frontier:
         """A second read of ``url`` that brought no page to record (no answer, a bug): one miss; what the page gave before stays."""
         with self.conn:
             self._count_read(url, self.now())
-            self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (outcome[:120], url))
+            was = (one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or ""
+            self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (_carry(was, outcome[:120]), url))
 
     def unanswered(self, url: str, what: str, *, retry_after: float = 0.0) -> None:
         """A second read of ``url`` that the site was busy for or did not answer. It says nothing about the page, so it is no miss
@@ -354,12 +363,13 @@ class Frontier:
         longer it goes on (``MAX_WAIT_DAYS``)."""
         now = self.now()
         with self.conn:
-            seen = _TRY.match((one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or "")
+            was = (one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or ""
+            seen = _TRY.match(was)
             tries = int(seen[1]) + 1 if seen else 1
             later = now - now % 86400 + 86400 * min(tries, MAX_WAIT_DAYS)
             self._count_read(url, now)
             self.conn.execute("UPDATE explorer_frontier SET outcome=? WHERE url=?",
-                              (f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}", url))
+                              (_carry(was, f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}"), url))
 
     def unchanged(self, url: str, mark: str) -> None:
         """A second read answered 304: a page of the site's day and the order's, a good read, and nothing else changes."""
