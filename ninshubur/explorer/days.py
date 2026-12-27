@@ -13,6 +13,7 @@ import re
 import unicodedata
 from datetime import date
 
+from ..lazyre import lazy
 from .values import _CHANGES, LONGEST, MONTHS, _names, _words
 
 SPAN = "a span of days"
@@ -83,8 +84,8 @@ def _form(*parts: str, tag: str) -> str:
     return "".join(parts).replace("@", tag)
 
 
-_FULL = [re.compile(_START + _form(_WEEKDAY, *form, tag="b")) for form in ((_DAY_MONTH, _YEAR), (_MONTH_DAY, _YEAR), (_ISO,))]
-_SPANS = [re.compile(_START + _form(_WEEKDAY, *a, tag="a") + _TO + _form(_WEEKDAY, *b, tag="b")) for a, b in (
+_FULL = [lazy(_START + _form(_WEEKDAY, *form, tag="b")) for form in ((_DAY_MONTH, _YEAR), (_MONTH_DAY, _YEAR), (_ISO,))]
+_SPANS = [lazy(_START + _form(_WEEKDAY, *a, tag="a") + _TO + _form(_WEEKDAY, *b, tag="b")) for a, b in (
     ((_DAY_MONTH, _YEAR), (_DAY_MONTH, _YEAR)), ((_MONTH_DAY, _YEAR), (_MONTH_DAY, _YEAR)), ((_ISO,), (_ISO,)),
     ((_DAY_MONTH,), (_DAY_MONTH, _YEAR)), ((_MONTH_DAY,), (_MONTH_DAY, _YEAR)),
     ((rf"(?P<@d>{_DAY})",), (_DAY_MONTH, _YEAR)), ((_MONTH_DAY,), (rf"(?P<@d>{_DAY})", _YEAR)))]
@@ -93,11 +94,11 @@ _HOUR = r"(?:[ap]\.?m\b\.?|uhr\b|uur\b|hrs?\b|h\b|o['’]clock\b|ч\b)"
 _ONE_TIME = r"[0-2]?[0-9]:[0-5][0-9](?::[0-5][0-9])?"
 _AT = rf"(?:{_ONE_TIME}(?:\s*{_HOUR})?|[0-2]?[0-9](?:\.[0-5][0-9])?\s*{_HOUR}|[0-2]?[0-9]h[0-5][0-9])"
 _BARE = r"[0-2]?[0-9](?:[.:][0-5][0-9])?"
-_CLOCK = re.compile(
+_CLOCK = lazy(
     rf"(?:(?:(?<=[0-9]{{4}}\s)|(?<=[0-9]{{4}},\s)|(?<=-[0-9]{{2}}\s)|(?<=-[0-9]{{2}},\s))(?:from|until|till|by|ab|von|bis|de|dès|dalle|från|fra|vanaf|od|do|с|до)\s+|@\s*)?(?<![\w.,:/-])"
     rf"(?:(?:{_AT}|{_BARE})\s*(?:[-–—]|to|until|till|bis|til|tot|do|до|à|a|alle)\s*{_AT}|{_AT}|kl(?:\.|okken)?\s*{_BARE})(?![0-9:])"
     r"|\b(?:utc|gmt)\s*[+-]\s*[0-9]{1,2}(?::?[0-9]{2})?\b")
-_SAYS_MORE = re.compile(r"[/+*@#&=<>~≈?]|://|www\.")
+_SAYS_MORE = lazy(r"[/+*@#&=<>~≈?]|://|www\.")
 
 
 def _number(text: str) -> int:
@@ -142,7 +143,7 @@ _FEASTS = {name: int(key) for name, key in _names("""
     49: whit_sunday pfingstsonntag dimanche_de_pentecôte eerste_pinksterdag
     50: whit_monday pfingstmontag lundi_de_pentecôte tweede_pinksterdag
 """).items()}
-_FEAST = re.compile(rf"(?<!\w)({'|'.join(sorted(map(re.escape, _FEASTS), key=len, reverse=True))}),? (20[0-9]{{2}})(?![0-9])")
+_FEAST = lazy(rf"(?<!\w)({'|'.join(sorted(map(re.escape, _FEASTS), key=len, reverse=True))}),? (20[0-9]{{2}})(?![0-9])")
 
 
 def easter(year: int) -> date:
@@ -227,15 +228,15 @@ def day(field: str, text: str, labels: tuple[str, ...] = ()) -> tuple[str | None
 
 
 # -- the year a page's heading gives ---------------------------------------------------------------------------------------------------
-_PLAIN_YEAR = re.compile(r"(?<![\w.,/£$€-])(?:19|20)[0-9]{2}(?!\w|[.,/–—-]\s?[0-9])")
-_ANY_YEAR = re.compile(r"(?<![0-9])(?:1[5-9]|20)[0-9]{2}(?![0-9])")
+_PLAIN_YEAR = lazy(r"(?<![\w.,/£$€-])(?:19|20)[0-9]{2}(?!\w|[.,/–—-]\s?[0-9])")
+_ANY_YEAR = lazy(r"(?<![0-9])(?:1[5-9]|20)[0-9]{2}(?![0-9])")
 # Beside a year these say that it is not the year of what the page lists, or that the list runs over New Year.
 _NOT_THIS_YEAR = frozenset("since founded established est from until to before after copyright seit gegründet ab bis depuis fondé fondée desde fundado "
                            "dal fondato "
                            "sinds opgericht sedan grundat "
                            "siden grundlagt stiftet od założony osnovan с основан winter hiver invierno inverno vinter zima зима "
                            "season saison temporada stagione seizoen säsong sæson sesong sezon sezona сезон".split())
-_YEARLESS = [re.compile(_START + _form(_WEEKDAY, *a, tag="a") + (_TO + _form(_WEEKDAY, *b, tag="b") if b else "") + r"(?![\w:])") for a, b in (
+_YEARLESS = [lazy(_START + _form(_WEEKDAY, *a, tag="a") + (_TO + _form(_WEEKDAY, *b, tag="b") if b else "") + r"(?![\w:])") for a, b in (
     ((_DAY_MONTH,), (_DAY_MONTH,)), ((_MONTH_DAY,), (_MONTH_DAY,)), ((rf"(?P<@d>{_DAY})",), (_DAY_MONTH,)),
     ((_MONTH_DAY,), (rf"(?P<@d>{_DAY})",)), ((_DAY_MONTH,), None), ((_MONTH_DAY,), None))]
 
@@ -271,7 +272,7 @@ def finished(field: str, text: str, year: int) -> str:
 
 
 # -- days in figures ------------------------------------------------------------------------------------------------------------------
-_FIGURES = re.compile(r"(?<![\w.,:/-])([0-9]{1,2})([/-]|\. ?)([0-9]{1,2})\2([0-9]{4}|[0-9]{2})(?![\w/:-]|[.,][0-9])")
+_FIGURES = lazy(r"(?<![\w.,:/-])([0-9]{1,2})([/-]|\. ?)([0-9]{1,2})\2([0-9]{4}|[0-9]{2})(?![\w/:-]|[.,][0-9])")
 # Languages whose writers all put the day first. "en" and "en-US" are left out: many a site's template says so wherever the site is. So are
 # languages of countries with two customs (fr-CA, es-US) and those that write the year first (sv, hu, lt).
 _DAY_FIRST = frozenset("de fr es it nl da nb nn no pl sr hr bs sl cs sk ru uk pt ro bg fi el tr".split())

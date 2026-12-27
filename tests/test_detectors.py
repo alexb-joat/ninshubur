@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from ninshubur import detectors
 from ninshubur.detectors import (
     check_bytes,
     check_structure,
@@ -262,3 +263,23 @@ def test_hidden_unicode_flags_smuggling_but_not_honest_invisibles(text, flag):
 def test_sanitised_fields_lose_every_invisible_character():
     from ninshubur.schemas import sanitize_str
     assert sanitize_str("Kon\u00adfe\u200brenz \u2764\ufe0f \U000e0100x") == "Konferenz \u2764 x"
+
+
+def test_a_repetition_is_what_the_pattern_it_replaced_found():
+    """``_repeats`` against the regular expression it stands for, on random texts around the 31st repeat."""
+    import random
+    import re
+    r, found = random.Random(3), 0
+    for _ in range(600):
+        piece = "".join(r.choice("abcdef gh\n.") for _ in range(r.randrange(1, 44)))
+        text = ("".join(r.choice("klm nop") for _ in range(r.randrange(0, 90))) + piece * r.randrange(28, 34)
+                + piece[:r.randrange(0, len(piece) + 1)] + "".join(r.choice("qrs tuv") for _ in range(r.randrange(0, 90))))
+        want = re.search(r"(.{4,40}?)\1{30,}", text, re.DOTALL) is not None
+        assert detectors._repeats(text) is want, repr(text[:80])
+        found += want
+    assert 100 < found < 500  # both answers were asked for
+
+
+def test_a_word_of_two_scripts_is_found_among_plain_ones():
+    assert detectors.mixed_script_tokens("a plain line of ASCII words") == []
+    assert detectors.mixed_script_tokens("plain words, слово, p\u0430ypal and café") == ["p\u0430ypal"]

@@ -38,17 +38,20 @@ answer, a timeout) leaves its URL queued and costs the site one of its three tri
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+from collections import deque
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from urllib.parse import urlsplit
 
 from .. import __version__, stopcodes
+from ..fetch import Fetched, retry_after_s
 from . import looks, store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
-from .gate import ExplorerGate
+from .gate import THROTTLED, ExplorerGate
 from .handoff import record_id
 from .ladder import Ladder
 from .sandbox import Page, Sandbox, SandboxError, read_page
@@ -230,7 +233,7 @@ def _offline(fr) -> str:
 
 
 def _jumped(fr, at: _At) -> bool:
-    return abs(fr.now() - at.t0) > JUMP_S
+    return abs((fr.now() if at.answered is None else at.answered) - at.t0) > JUMP_S
 
 
 def _clock_jump(fr) -> str:
@@ -249,7 +252,8 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
                     online: Callable[[], bool] | None = None,
                     orders: Mapping[str, OrderRead | dict] | None = None,
                     only_listed_orders: bool = False,
-                    order_pages_left: Mapping[str, int] | None = None) -> CycleReport:
+                    order_pages_left: Mapping[str, int] | None = None,
+                    sites_at_once: int = 1) -> CycleReport:
     """``online`` says whether this machine has a network. It is asked only when a request got no answer at all,
     before that is held against the site: a laptop's timer fires the moment it wakes, before Wi-Fi is back, and
     every probe of such a run would otherwise cost its site one of three tries.
@@ -267,6 +271,10 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     pages each order may read today (its ``pages_per_day`` less what it read); an order with none left is skipped the same way, and
     one with some is stopped after that many in this cycle. Neither changes how a URL of no order is read.
 
+    ``sites_at_once`` sites are asked at the same time (``_Ahead``), each at its own pace, and what they answer is worked through in
+    order as with one. When the cycle halts, up to that many answers less one are not read
+    (``_keep_dropped``): their pages count for the day, and a URL answered 429 or 5xx waits for a later day.
+
     Each URL's work runs under a guard: an exception the cycle doesn't expect, at any step, ends that URL only
     (``_cycle_error``), and ``MAX_URL_ERRORS`` of them end the cycle. ``KeyboardInterrupt`` and ``SystemExit`` are
     no ``Exception`` and pass through, as do the explorer's own halts, which are answers rather than exceptions."""
@@ -276,19 +284,28 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
     if not gate.stopped:
         stopcodes.resume_sites(fr)  # the sites whose stop was the network's and whose wait is over (stopcodes.py)
     left = dict(order_pages_left or {})
-    for row in order_batch(fr, limit, orders if only_listed_orders else None, left):
+    ahead = _Ahead(gate, ladder, order_batch(fr, limit, orders if only_listed_orders else None, left), sites_at_once)
+    dropped: list[tuple[dict, _Answer | None]] = []
+    while turn := await ahead.turn():
+        row, answer = turn
         if gate.stopped:
             rep.halted = f"the STOP file exists ({gate.stop_path})"
+            dropped.append(turn)
             break
-        at = _At(t0=fr.now())
+        at = answer.at if answer else _At(t0=fr.now())
         try:
-            rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online, orders)
+            if answer and answer.error:
+                raise answer.error
+            rep.halted = await _visit(gate, sandbox, ladder, row, rep, at, on_records, online, orders, answer)
         except Exception as e:  # noqa: BLE001 — the guard's whole point: one page's bug must not end the cycle
             _cycle_error(fr, rep, row, at, e)
             if rep.errors >= MAX_URL_ERRORS:
                 rep.halted = TOO_MANY_ERRORS
         if rep.halted:
             break
+    for row, answer in (*dropped, *ahead.ready):
+        if answer:
+            _keep_dropped(fr, ladder, row, answer)
     _settle(gate, rep)
     return rep
 
@@ -365,6 +382,109 @@ class _At:
     status: int | None = None
     bytes: int = 0
     t0: float = 0.0   # the frontier's clock when this URL's work began
+    answered: float | None = None  # and when its site had answered, for a URL asked before its turn (``_Ahead``)
+
+
+@dataclass
+class _Answer:
+    """What a URL's site answered before the URL's turn came. Nothing is recorded, queued or parsed for it until then."""
+    at: _At
+    probe: Fetched | None = None
+    page: Fetched | None = None
+    error: Exception | None = None  # a bug of ours on the way, raised when the turn comes
+
+
+def _to_probe(ladder: Ladder, site: str) -> bool:
+    s = ladder.site(site)
+    return s.get("stage") == "candidate" and s.get("soft404") is None
+
+
+async def _ask(gate: ExplorerGate, ladder: Ladder, row: dict) -> _Answer:
+    """The requests of one URL (robots.txt, the probe, the page) and nothing else of ``_visit``."""
+    a = _Answer(_At(t0=gate.frontier.now()))
+    try:
+        if _to_probe(ladder, row["site"]):
+            a.probe = await gate.ask_probe(row["host"])
+        if (a.probe is None or gate.probe_passed(a.probe)) and not gate.stopped:
+            a.at.step = "fetch"
+            a.page = await gate.ask(row["url"])
+    except Exception as e:  # noqa: BLE001 — it ends this URL only, in its turn (``run_cycle``)
+        a.error = e
+    a.at.answered = gate.frontier.now()
+    return a
+
+
+class _Ahead:
+    """The batch's URLs in order, each with its site's answer when that was asked for ahead of its turn.
+
+    Up to ``most`` sites are asked at the same time, then what they answered is worked through one URL after the other, in the
+    batch's order and with no request open: the parser and the database never hold up a site's answer, and the rows are those of
+    asking one at a time. What a site is asked, and how fast, is the fetcher's as ever: one request at a time per host, its pauses,
+    robots.txt, the breaker, the clock shared with other processes. Beyond that, two names at one address are never asked together,
+    a name that doesn't resolve is asked alone, and near the end of the day's bytes there are only as many as fit at full size."""
+
+    def __init__(self, gate: ExplorerGate, ladder: Ladder, batch: Iterable[dict], most: int):
+        self.gate, self.ladder, self.most = gate, ladder, most
+        self.batch, self.held = iter(batch), None  # held: taken from the batch, not asked yet
+        self.ready: deque[tuple[dict, _Answer | None]] = deque()
+
+    async def turn(self) -> tuple[dict, _Answer | None] | None:
+        """The next URL; its answer is None when it is to be asked now. None at the batch's end."""
+        if not self.ready:
+            rows = self._together()
+            if len(rows) < 2:
+                self.ready.extend((row, None) for row in rows)
+            else:
+                self.ready.extend(zip(rows, await asyncio.gather(*(_ask(self.gate, self.ladder, row) for row in rows)), strict=True))
+        return self.ready.popleft() if self.ready else None
+
+    def _together(self) -> list[dict]:
+        rows, used = [], set()
+        most = 1 if self.most <= 1 or self.gate.stopped else max(1, min(self.most, self.gate.pages_left()))
+        while len(rows) < most:
+            row = self.held or next(self.batch, None)
+            self.held = None
+            if row is None:
+                break
+            if row.get("again"):    # a second read: asked in its own turn, after what it was last read as is forgotten
+                if rows:
+                    self.held = row
+                    break
+                return [row]
+            # What two of them must not share. Nothing is looked up when one is asked at a time.
+            own = {row["site"], *self.gate.addresses(row["host"])} if most > 1 else {row["site"]}
+            alone = most > 1 and len(own) == 1
+            if rows and (alone or own & used):
+                self.held = row
+                break
+            rows.append(row)
+            used |= own
+            if alone:
+                break
+        return rows
+
+
+def _keep_dropped(fr, ladder: Ladder, row: dict, answer: _Answer) -> None:
+    """A site answered ahead of its URL's turn and the cycle halted before it. The page is not read, but what was asked
+    still counts: the probe's verdict, the day's pages, and a busy answer's later day."""
+    site, probe, page = row["site"], answer.probe, answer.page
+    if probe is not None and probe.status is not None:
+        if probe.status in THROTTLED:
+            if gone := fr.note_probe_miss(site, f"http_{probe.status}"):
+                _mark(fr, row, "rejected", gone)
+                return
+        elif fr.note_soft404(site, probe.status, probe.headers.get("location", "")):
+            _mark(fr, row, "rejected", "soft_404")
+            return
+        else:
+            ladder.probed(site)
+    if page is None or page.status is None:
+        return
+    if page.status == 429 or 500 <= page.status < 600:
+        fr.record(row["url"], status=page.status, outcome=f"http_{page.status}",
+                  retry_after=retry_after_s(page.headers.get("retry-after"), fr.now()))
+    else:
+        fr.count_page(site)
 
 
 def _type_name(e: BaseException) -> str:
@@ -391,13 +511,14 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
 
 async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict, rep: CycleReport, at: _At,
                  on_records: Callable[[list[dict]], bool | None] | None, online: Callable[[], bool] | None,
-                 orders: Mapping[str, OrderRead | dict] | None = None) -> str | None:
-    """One URL: probe, fetch, parse, record, ladder, follow, handoff. Returns why the cycle must halt, if it must."""
+                 orders: Mapping[str, OrderRead | dict] | None = None, answer: _Answer | None = None) -> str | None:
+    """One URL: probe, fetch, parse, record, ladder, follow, handoff. Returns why the cycle must halt, if it must. ``answer`` is
+    what its site was asked for already."""
     fr, lim = gate.frontier, gate.frontier.limits
     url, site, host = row["url"], row["site"], row["host"]
-    s = ladder.site(site)
-    if s.get("stage") == "candidate" and s.get("soft404") is None:
-        soft = await gate.probe_soft404(host)
+    at.step = "probe"
+    if _to_probe(ladder, site):
+        soft = await (gate.probe_soft404(host, got=answer.probe) if answer else gate.probe_soft404(host))
         rep.probes += 1
         if soft is None:
             if gate.stopped:
@@ -408,7 +529,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                 return _clock_jump(fr)
             if online and not online():  # nothing answered: is it the site, or this machine's network?
                 return _offline(fr)
-            if gate.probe_error in ("retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued
+            if gate.probe_error in ("no_turn", "retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued, the site keeps its tries
                 rep.lines.append(Line(url, gate.probe_error, stage="candidate"))
                 return None
             now = ladder.site(site)
@@ -434,13 +555,14 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
     if again:
         fr.forget_read_as(url)
     same = again and mark is not None and row.get("read_as") == mark  # asked with the last read's validators: 304 is an answer
-    out = await gate.fetch(url, record=False, **({"unless_changed": True} if same else {}))
+    out = await gate.fetch(url, record=False, **({"unless_changed": True} if same else {}),
+                           **({"got": answer.page} if answer else {}))
     at.status, at.bytes = out.status, out.bytes
     if out.code == "stopped":
         return f"the STOP file exists ({gate.stop_path})"
     if out.code == "byte_budget":
         return NO_BUDGET
-    if out.code in ("retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued
+    if out.code in ("no_turn", "retry_after", "waits_unreadable"):  # nothing was asked: the URL stays queued
         rep.lines.append(Line(url, out.code, None, 0, stage=ladder.site(site).get("stage", "candidate")))
         return None
     if out.status is None and _jumped(fr, at):

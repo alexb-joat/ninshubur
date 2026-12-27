@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from html import unescape
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
+from ..lazyre import lazy
 from ..parse.htmltree import KEEP_ATTRS, Doc, Node, in_page_order, iter_nodes, parse_html
 from .caps import RECORD_CAPS
 from .days import day_first, finished, in_figures, year_of
@@ -70,8 +71,8 @@ MAX_RECORDS = 50
 MAX_ATTR_TEXTS = 40
 MAX_TEXT = 20_000
 MAX_HEADER = 4096
-_WS = re.compile(r"\s+")
-_HIDING_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
+_WS = lazy(r"\s+")
+_HIDING_STYLE = lazy(r"display\s*:\s*none|visibility\s*:\s*hidden", re.I)
 _SKIP_REL = frozenset({"nofollow", "ugc", "sponsored"})
 _META_TEXT = frozenset({"description", "keywords", "og:title", "og:description", "twitter:title", "twitter:description"})
 _EXTRA_EVENT_TYPES = frozenset({"Hackathon", "Festival", "CourseInstance"})
@@ -230,8 +231,8 @@ def _walk(obj, budget: int = 20_000, *, ordered: bool = False):
 
 # What old templates put around a script so that a browser of their time would not show it: a CDATA mark or an HTML comment, each in a
 # script comment or not.
-_WRAP_START = re.compile(r"(?://|/\*)?[ \t]{0,4}(?:<!\[CDATA\[|<!--)(?:[ \t]{0,4}\*/)?")
-_WRAP_END = re.compile(r"(?://|/\*)?[ \t]{0,4}(?:\]\]>|-->)(?:[ \t]{0,4}\*/)?\Z")
+_WRAP_START = lazy(r"(?://|/\*)?[ \t]{0,4}(?:<!\[CDATA\[|<!--)(?:[ \t]{0,4}\*/)?")
+_WRAP_END = lazy(r"(?://|/\*)?[ \t]{0,4}(?:\]\]>|-->)(?:[ \t]{0,4}\*/)?\Z")
 
 
 def _load(raw: str):
@@ -353,8 +354,8 @@ MAPPED_CAPS = {"value": 500, "items": 20, "fields": 40, "name": 40, "path": 8, "
 MD_VISITS = 50_000      # nodes all microdata items together may visit (one page, not one item)
 LD_DEPTH = 32           # JSON nesting a JSON-LD block may have before it is not read (detectors.load_json's number)
 _URL_PROPS = frozenset({"url", "@id", "contentUrl", "sameAs", "image", "logo", "thumbnailUrl", "embedUrl"})
-_FILLER = re.compile(r"[-–—]+|n/a|null|undefined", re.I)   # what a template writes when it has no value: the page gives none
-_JSON_MARKS = re.compile(r'["\[\]{}]')
+_FILLER = lazy(r"[-–—]+|n/a|null|undefined", re.I)   # what a template writes when it has no value: the page gives none
+_JSON_MARKS = lazy(r'["\[\]{}]')
 
 
 def _too_deep(text: str, limit: int = LD_DEPTH) -> bool:
@@ -534,8 +535,8 @@ def _told(v, find: Callable[[str], dict | None] | None):
     return find(v["@id"]) or v
 
 
-_PART_OF = re.compile(r"(?:isP|p)artOf([A-Z][A-Za-z]*)?")   # isPartOf, partOfSeries: a property that names the whole a thing is part of
-_LAST_WORD = re.compile(r"([A-Za-z][a-z]*?)s?\Z")
+_PART_OF = lazy(r"(?:isP|p)artOf([A-Z][A-Za-z]*)?")   # isPartOf, partOfSeries: a property that names the whole a thing is part of
+_LAST_WORD = lazy(r"([A-Za-z][a-z]*?)s?\Z")
 
 
 def _wholes(blobs: list, budget: int = 20_000) -> dict[int, dict]:
@@ -731,7 +732,7 @@ def _page_of(obj: dict, base: str, heading: str, names: Iterable = ()) -> str:
     return _link(base, base) or "" if _is_named(obj, heading, names) else ""
 
 
-_ENDING = re.compile(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
+_ENDING = lazy(r"\s+[|–—·-]\s+|\s*\|\s*")   # between a thing's name and what a site puts after it
 
 
 def _without_ending(name: str, heading: str) -> str:
@@ -793,26 +794,26 @@ def _ld_blobs(doc: Doc) -> list:
 MAX_DOUBT_VISITS = 50_000   # elements: a larger page raises no doubt
 MAX_DOUBT_TEXT = 200_000   # characters of its visible text, the same
 MAX_OWN_LINES = 500   # and the lines under its name
-_PRICE_PATH = re.compile(r"(?:(?:offers|priceSpecification) )*(?:price|lowPrice|highPrice|minPrice|maxPrice)")
+_PRICE_PATH = lazy(r"(?:(?:offers|priceSpecification) )*(?:price|lowPrice|highPrice|minPrice|maxPrice)")
 _LIST_PRICES = frozenset({"highPrice", "maxPrice"})   # meant to be the old one
 _UNSEEN = frozenset({"head", "title", "script", "style", "template", "noscript"})
 _APART = frozenset({"nav", "aside", "header", "footer", "button", "select"})
-_APART_NAMES = re.compile(r"relat|recommend|similar|sell|cart|basket", re.I)
+_APART_NAMES = lazy(r"relat|recommend|similar|sell|cart|basket", re.I)
 _IN_A_LIST = frozenset({"li", "dl", "table", "a"})   # a price in one may be of a size, a service or another thing
 _INLINE = frozenset("a abbr b bdi cite code data del em font i ins label mark meter q s small span strike strong sub sup time u var".split())
-_AMOUNT = re.compile(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
-_A_CURRENCY = re.compile(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|rsd|huf|ron|jpy|cny|aud|cad|nzd|kr|ft)\b|zł|kč|руб|дин")
+_AMOUNT = lazy(r"(?<![0-9])[0-9]{1,3}(?:[ \u00a0\u2009\u202f.,'’][0-9]{3}(?![0-9]))+(?:[.,][0-9]{1,2}(?![0-9]))?|[0-9]+(?:[.,][0-9]+)?")
+_A_CURRENCY = lazy(r"[$€£¥₹₽₴₩₺₫₪฿]|\b(?:eur|usd|gbp|chf|pln|sek|nok|dkk|czk|rsd|huf|ron|jpy|cny|aud|cad|nzd|kr|ft)\b|zł|kč|руб|дин")
 _PRICE_LINE_WORDS = frozenset("""was now price only just from instead of rrp uvp statt jetzt nur ab old new sale offer our reg regular
     previously save ancien nouveau prix au lieu de antes ahora precio prima ora было стало цена сейчас teraz cena""".split())
-_ON_REQUEST = re.compile(r"price\s?:?\s(?:is\s)?(?:up)?on (?:request|application)|p\.?o\.?a\.?|(?:ask|call|contact us) for (?:the )?price"
-                         r"|preis\s?:?\sauf anfrage|prix\s?:?\ssur demande|precio\s?:?\sa consultar|prezzo\s?:?\ssu richiesta"
-                         r"|prijs\s?:?\sop aanvraag|pris\s?:?\spå (?:förfrågan|forespørsel)|cena\s?:?\sna (?:zapytanie|upit|dotaz)"
-                         r"|цена\s?:?\s(?:по запросу|на упит)")
-_FREE_EXTRA = re.compile(r"\bfree (?:pick-?\s?up|deliver\w+|shipping|postage|returns?|parking|wi-?fi)\b")
-_SAYS_FREE = re.compile(r"(?<![0-9])(?<![0-9][.,])0(?:[.,]0+)?(?![.,]?[0-9])|free|no charge|gratis|gratuit|libre|libero|kostenlos|kostenfrei|frei"
-                        r"|\bfri\s(?:entr|adgang)|vapaa|ilmai|bezpłat|darmo|wolny|zdarma|zadarmo|ingyen|besplat|slobod|бесплат|безплат|безкошт"
-                        r"|свободн|вільн|слобод"
-                        r"|pay what|nothing to pay|no entry fee|complimentary|vrije|liberă|ücretsiz|無料")
+_ON_REQUEST = lazy(r"price\s?:?\s(?:is\s)?(?:up)?on (?:request|application)|p\.?o\.?a\.?|(?:ask|call|contact us) for (?:the )?price"
+               r"|preis\s?:?\sauf anfrage|prix\s?:?\ssur demande|precio\s?:?\sa consultar|prezzo\s?:?\ssu richiesta"
+               r"|prijs\s?:?\sop aanvraag|pris\s?:?\spå (?:förfrågan|forespørsel)|cena\s?:?\sna (?:zapytanie|upit|dotaz)"
+               r"|цена\s?:?\s(?:по запросу|на упит)")
+_FREE_EXTRA = lazy(r"\bfree (?:pick-?\s?up|deliver\w+|shipping|postage|returns?|parking|wi-?fi)\b")
+_SAYS_FREE = lazy(r"(?<![0-9])(?<![0-9][.,])0(?:[.,]0+)?(?![.,]?[0-9])|free|no charge|gratis|gratuit|libre|libero|kostenlos|kostenfrei|frei"
+              r"|\bfri\s(?:entr|adgang)|vapaa|ilmai|bezpłat|darmo|wolny|zdarma|zadarmo|ingyen|besplat|slobod|бесплат|безплат|безкошт"
+              r"|свободн|вільн|слобод"
+              r"|pay what|nothing to pay|no entry fee|complimentary|vrije|liberă|ücretsiz|無料")
 
 
 @dataclass(frozen=True, slots=True)
@@ -1117,10 +1118,10 @@ def _town_name(address: dict) -> str:
     return text if is_a_town(text) and not _FILLER.fullmatch(text) else ""
 
 
-_ORGANISED = re.compile(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
+_ORGANISED = lazy(r"Organization|Business|Corporation|Store|Shop|School|University|College|Library|Museum|Club|Team|Group|NGO|Place|Agency")
 
 
-_PARTICLE = re.compile(r"\s(?:(?:de|der|den|di|da|del|della|dos|du|la|le|ten|ter|van|von|zu)\s)+")   # "Jan de Vries"
+_PARTICLE = lazy(r"\s(?:(?:de|der|den|di|da|del|della|dos|du|la|le|ten|ter|van|von|zu)\s)+")   # "Jan de Vries"
 _BEHIND = (*_WHOSE, "hiringOrganization", "employer", "organizer", "organiser", "performer", "performers", "author", "host")   # who may have a thing at home
 
 
@@ -1218,8 +1219,8 @@ def _labelled(how, fields: dict[str, tuple[str, ...]]) -> list[str]:
     return names[: MAPPED_CAPS["fields"]]
 
 
-_MARKED = re.compile(r"[0-9][.,][0-9]{3}(?![0-9])")
-_FIGURE = re.compile(r"[0-9][/.-] ?[0-9]{1,2}[/.-] ?[0-9]")
+_MARKED = lazy(r"[0-9][.,][0-9]{3}(?![0-9])")
+_FIGURE = lazy(r"[0-9][/.-] ?[0-9]{1,2}[/.-] ?[0-9]")
 
 
 def _dates(how) -> list[str]:
@@ -1484,9 +1485,9 @@ RECIPE_STEP_KEYS = ("tag", "class", "attr", "nth", "in")
 RECIPE_FIELD_KEYS = ("path", "from", "take", "after", "before")
 RECIPE_ATTRS = ("itemprop", "name", "property", "rel", "type", "title", "alt")
 RECIPE_TAKES = ("text", "href", "content", "datetime", "title", "alt", "page")
-RECIPE_ID = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z")       # as an order id (schemas.ORDER_ID); \Z: $ lets a final newline through
-RECIPE_FIELD = re.compile(r"^[a-z][a-z0-9_]{0,31}\Z")    # as an order's field name (orders.FIELD_NAME)
-_RECIPE_TAG = re.compile(r"^(\*|[a-z][a-z0-9-]{0,31})\Z")
+RECIPE_ID = lazy(r"^[a-z][a-z0-9-]{2,39}\Z")       # as an order id (schemas.ORDER_ID); \Z: $ lets a final newline through
+RECIPE_FIELD = lazy(r"^[a-z][a-z0-9_]{0,31}\Z")    # as an order's field name (orders.FIELD_NAME)
+_RECIPE_TAG = lazy(r"^(\*|[a-z][a-z0-9-]{0,31})\Z")
 
 
 def _unknown(d: dict, allowed: tuple[str, ...], where: str) -> str | None:

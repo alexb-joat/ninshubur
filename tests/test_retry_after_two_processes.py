@@ -4,7 +4,6 @@
 is told to wait must read that wait again before its request leaves. It sent the request 12 s after a 20 minute answer."""
 from __future__ import annotations
 
-import sqlite3
 import subprocess
 import sys
 import threading
@@ -13,8 +12,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
-
-from ninshubur.pace import pace_path
 
 ROOT = Path(__file__).parent.parent
 CHILD = """
@@ -25,6 +22,7 @@ from ninshubur.adapters.base import FetchPlan
 from ninshubur.config import load_config
 from ninshubur.db import connect
 from ninshubur.fetch import Fetcher
+from ninshubur.pace import SharedPace
 from ninshubur.policy import Policy
 from tests.conftest import public_resolver
 from tests.test_fetch import HOST, SPEC, SRC
@@ -37,6 +35,14 @@ class Local(httpx.AsyncBaseTransport):
         request.url = request.url.copy_with(scheme="http", host="127.0.0.1", port=port)
         return await self.inner.handle_async_request(request)
 
+turn = SharedPace.turn
+
+def marked(self, keys):  # this run has reached the host's turn: it may be waiting for it now
+    (home / ("turn" + path.strip("/"))).touch()
+    return turn(self, keys)
+
+SharedPace.turn = marked
+
 async def main():
     policy = Policy.load(home)
     f = Fetcher(connect(home), policy, load_config(home, policy=policy), home, transport=Local(), resolve=public_resolver)
@@ -47,20 +53,8 @@ asyncio.run(main())
 """
 
 
-def booked(home: Path) -> float:
-    """The last start any process booked, 0.0 before the first."""
-    try:
-        conn = sqlite3.connect(f"file:{pace_path(home)}?mode=ro", uri=True)
-        try:
-            return conn.execute("SELECT COALESCE(MAX(last_at), 0) FROM pace").fetchone()[0]
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return 0.0
-
-
 def two_runs(home: Path, retry_after: int) -> tuple[list[tuple[str, float]], float, str, str]:
-    """Run A asks /x and is answered 429; the answer is held back until run B has booked its own turn. Returns what the
+    """Run A asks /x and is answered 429; the answer is held back until run B waits for the host's turn. Returns what the
     server was asked and when, when the 429 left, and what each run printed."""
     asked: list[tuple[str, float]] = []
     in_x, release, told = threading.Event(), threading.Event(), [0.0]
@@ -97,12 +91,12 @@ def two_runs(home: Path, retry_after: int) -> tuple[list[tuple[str, float]], flo
     try:
         procs.append(start("/x"))
         assert in_x.wait(30), "run A never asked /x"
-        before = booked(home)
         procs.append(start("/y"))
         until = time.time() + 30
-        while booked(home) <= before:
-            assert time.time() < until and procs[1].poll() is None, "run B never booked a turn"
+        while not (home / "turny").exists():
+            assert time.time() < until and procs[1].poll() is None, "run B never came to the turn"
             time.sleep(0.02)
+        time.sleep(0.3)  # it polls for the turn every 50 ms
         release.set()
         (a, a_err), (b, b_err) = (p.communicate(timeout=60) for p in procs)
     finally:

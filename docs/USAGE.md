@@ -1655,7 +1655,7 @@ site or quarantines the source for it; the refusal line gives each key's reason:
 | Key | Range |
 |---|---|
 | `explorer.daily_bytes`, `explorer.max_body_bytes`, `fetch.max_body_bytes_hard` | 1 or more |
-| `explorer.parser_memory_mb`, `explorer.parser_cpu_s` | 1 or more |
+| `explorer.parser_memory_mb`, `explorer.parser_cpu_s`, `explorer.sites_at_once` | 1 or more |
 | `explorer.tripwire_ssrf`, `reputation.taint_events_24h` | 1 or more |
 | `fetch.request_deadline_s`, `explorer.parser_timeout_s` | more than 0 |
 | `fetch.decompression_ratio_max` | 1 or more |

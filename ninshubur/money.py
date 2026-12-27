@@ -19,6 +19,8 @@ import re
 import unicodedata
 from typing import Any
 
+from .lazyre import lazy
+
 # ISO 4217's codes in use (the list of Debian's iso-codes, Dec 2026), without those that are no money a price is in: metals, bond units,
 # drawing rights, test and "no currency". Then codes no longer in use that old pages still show.
 CODES = frozenset("""
@@ -53,20 +55,20 @@ TWO_CURRENCIES = "it names two currencies"
 TWO_WAYS = "a number that reads as thousands and as decimals"
 MORE = 'not one plain amount with a currency it knows (a range, a word such as "from", a unit)'
 
-_AMOUNT = re.compile(rf"(?:0|[1-9][0-9]{{0,{WHOLE - 1}}})(?:\.(?!00\Z)[0-9]{{2}}|\.[0-9]{{2,{DECIMALS - 1}}}[1-9])?")
-_TEXT = re.compile(r"([^0-9]*)([0-9](?:[0-9.,'’ ]*[0-9])?)([^0-9]*)")
-_PARTS = re.compile(r"[.,'’ ]")
+_AMOUNT = lazy(rf"(?:0|[1-9][0-9]{{0,{WHOLE - 1}}})(?:\.(?!00\Z)[0-9]{{2}}|\.[0-9]{{2,{DECIMALS - 1}}}[1-9])?")
+_TEXT = lazy(r"([^0-9]*)([0-9](?:[0-9.,'’ ]*[0-9])?)([^0-9]*)")
+_PARTS = lazy(r"[.,'’ ]")
 # "or nearest offer" and its short forms after the number: the amount is what the seller asks. A closed list, in English only.
 _OFFER_WORDS = r"(?:ono\.?|o\.n\.o\.?|obo\.?|o\.b\.o\.?|ovno\.?|o\.v\.n\.o\.?|or (?:nearest|near|very near|best) offer)"
-_OFFER = re.compile(rf",? ?(?<![^\W\d_])(?:{_OFFER_WORDS}|\({_OFFER_WORDS}\))(?![^\W\d_])", re.IGNORECASE)
+_OFFER = lazy(rf",? ?(?<![^\W\d_])(?:{_OFFER_WORDS}|\({_OFFER_WORDS}\))(?![^\W\d_])", re.IGNORECASE)
 
 # A currency in the head of a column or in a label: "Price (£)", "Fee in EUR", "Price £". A code counts only from this list, as others are words
 # in a head written in capitals ("PRICE (ALL)", "TOP", "TRY"); "pounds" is left out, as it is also a weight.
 _HEAD_CODES = "EUR GBP USD CHF PLN SEK NOK DKK CZK HUF RSD RUB UAH ISK CAD AUD NZD SGD HKD JPY CNY INR ZAR BRL MXN".split()
 _HEAD_WORDS = {"euro": "EUR", "euros": "EUR", "Euro": "EUR", "Euros": "EUR"}
 _HEAD_MARK = "|".join(re.escape(m) for m in sorted([*_HEAD_CODES, *_HEAD_WORDS, *SIGNS, *SHARED, *_ALSO], key=len, reverse=True))
-_HEAD = re.compile(rf"(?P<rest>.*?[^\W\d_][.)]?)(?:\s*[(\[]\s*(?:(?:in|en|i|w|u|в)\s+)?(?P<a>{_HEAD_MARK})\s*[)\]]"
-                   rf"|,?\s+(?:in|en|i|w|u|в)\s+(?P<b>{_HEAD_MARK})|,?\s+(?P<c>{_HEAD_MARK}))\s*:?")
+_HEAD = lazy(rf"(?P<rest>.*?[^\W\d_][.)]?)(?:\s*[(\[]\s*(?:(?:in|en|i|w|u|в)\s+)?(?P<a>{_HEAD_MARK})\s*[)\]]"
+         rf"|,?\s+(?:in|en|i|w|u|в)\s+(?P<b>{_HEAD_MARK})|,?\s+(?P<c>{_HEAD_MARK}))\s*:?")
 # Every other word of such a head has to be one of these. A word that is not may be a scale ("Mrd.", "K", "lakh") or a part of the currency
 # ("pence", "øre"), and no list of those is ever complete.
 _HEAD_SAYS = frozenset("""
@@ -95,7 +97,7 @@ _HEAD_SAYS = frozenset("""
     зарплата оклад сумма бюджет оборот выручка приз премия грант ндс с
     цена цены стоимость плата аренда билет залог за в ночь день сутки неделю месяц час человека цене цијена накнада кирија карта по ноћ дан сат особи
 """.split())
-_PLAIN_CELL = re.compile(r"[0-9]+(?:[.,'’ ][0-9]+)*(?:[.,][-–—]{1,2})?")
+_PLAIN_CELL = lazy(r"[0-9]+(?:[.,'’ ][0-9]+)*(?:[.,][-–—]{1,2})?")
 
 
 def problem(value: Any) -> str:
@@ -149,11 +151,11 @@ _AMOUNT_WORDS = """
     franken frank franki franków frankach krone kroner kronen kronor krona kronach korony koron dm öre øre öres ören ører parama парама rmb rand baht tenge
     тенге lari leu lei leva
 """.split()
-_OF_AMOUNTS = re.compile(rf"(?<![^\W\d_])(?:(?:{'|'.join(_AMOUNT_STEMS)})[^\W\d_]*|(?:{'|'.join([*_AMOUNT_WORDS, *map(str.casefold, _HEAD_CODES)])})"
-                         rf"|[ktm](?:n|d|io)?(?:{'|'.join(map(str.casefold, _HEAD_CODES))}))(?![^\W\d_])")
-_ZEROS = re.compile(r"000(?!\d)|10\s?\^\s?\d|10[³⁶⁹]|(?<!\d)100s")
-_ONLY_ZEROS = re.compile(r"\W*(?:(?:[a-zв]{1,3}\W*|×\s*)1\W?0{2,3}(?:\W?000)?|1\W?000(?=\W?s)|0{3})(?:\W?s)?\W*", re.IGNORECASE)
-_NAMES_MONEY = re.compile(rf"(?<![^\W\d_])(?:{'|'.join([*sorted(CODES), *map(re.escape, SHARED), *map(re.escape, SIGNS)])})(?![^\W\d_])")
+_OF_AMOUNTS = lazy(rf"(?<![^\W\d_])(?:(?:{'|'.join(_AMOUNT_STEMS)})[^\W\d_]*|(?:{'|'.join([*_AMOUNT_WORDS, *map(str.casefold, _HEAD_CODES)])})"
+               rf"|[ktm](?:n|d|io)?(?:{'|'.join(map(str.casefold, _HEAD_CODES))}))(?![^\W\d_])")
+_ZEROS = lazy(r"000(?!\d)|10\s?\^\s?\d|10[³⁶⁹]|(?<!\d)100s")
+_ONLY_ZEROS = lazy(r"\W*(?:(?:[a-zв]{1,3}\W*|×\s*)1\W?0{2,3}(?:\W?000)?|1\W?000(?=\W?s)|0{3})(?:\W?s)?\W*", re.IGNORECASE)
+_NAMES_MONEY = lazy(rf"(?<![^\W\d_])(?:{'|'.join([*sorted(CODES), *map(re.escape, SHARED), *map(re.escape, SIGNS)])})(?![^\W\d_])")
 
 
 def about_amounts(text: str) -> bool:

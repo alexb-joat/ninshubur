@@ -304,6 +304,7 @@ PROBES = {
     ("explorer", "max_body_bytes"): lambda p, h: _gate(p, h).max_bytes,
     ("explorer", "daily_bytes"): lambda p, h: _gate(p, h).fetcher.daily_bytes or math.inf,  # fetch.py: 0 is no cap
     ("explorer", "min_delay_s"): lambda p, h: -_gate(p, h).spec.min_delay_s,
+    ("explorer", "sites_at_once"): limit("sites_at_once"),
     ("explorer", "near_duplicate_hamming"): recents_not_stopped,
     ("explorer", "near_duplicate_share"): recents_not_stopped,
     ("explorer", "no_yield_pages"): pages_before_no_yield_stop,

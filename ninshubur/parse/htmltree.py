@@ -43,7 +43,7 @@ class Node:
     children: list[Node] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     text_at: list[int] = field(default_factory=list)  # for each text, how many children came before it on the page
-    text_len: int = 0  # characters in ``texts``, counted by the parser as it adds them
+    text_len: int = field(default=0, compare=False, repr=False)  # characters the parser put in ``texts``: it stops at MAX_TEXT
 
     @property
     def classes(self) -> tuple[str, ...]:

@@ -112,6 +112,7 @@ class Limits:
     tripwire_window_s: int = 86400
     probe_tries: int = 3
     disk_quota_bytes: int = 500_000_000
+    sites_at_once: int = 1          # of a cycle, asked at the same time; every site's own pace is as with 1
 
     @classmethod
     def from_policy(cls, policy: Policy) -> Limits:
@@ -250,9 +251,10 @@ class Frontier:
         """The ``n`` links of a page of ``site`` to offer. Links the frontier would queue come before those it would refuse or
         already knows, so a menu seen before takes no place; then the site's own before other sites'; and of its own, those with
         the shape of a page that brought a new record there. In page order within each. Links past the hop limit are left out."""
-        good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_frontier f
-                                                       JOIN explorer_records r ON r.page = f.url AND r.over=0
-                                                       WHERE f.site=?""", (site,))}
+        # A record's site is its page's: asked of both, or every record of every site is read once for each page.
+        good = {r["shape"] for r in rows(self.conn, """SELECT DISTINCT f.shape FROM explorer_records r
+                                                       JOIN explorer_frontier f ON f.url = r.page AND f.site = r.site
+                                                       WHERE r.site=? AND r.over=0""", (site,))}
 
         def rank(link: str) -> int:
             o = self.offer(link, depth=depth, found_from=found_from, dry_run=True)
@@ -466,6 +468,14 @@ class Frontier:
         if share > self.limits.near_duplicate_share:
             return f"near_duplicates: {near} of the last {len(hs)} pages"
         return None
+
+    def count_page(self, site: str) -> None:
+        """Count a page ``site`` answered that is not recorded (the cycle halted before its turn) toward today's pages."""
+        today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
+        with self.conn:
+            self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
+                                   pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=? WHERE site=?""",
+                              (today, today, site))
 
     def note_soft404(self, site: str, status: int | None, location: str = "") -> bool:
         """Record the random-path probe for ``site``; a soft-404 site is stopped."""

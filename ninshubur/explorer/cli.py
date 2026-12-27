@@ -395,7 +395,8 @@ def cmd_run(args, app) -> int:
             print(f"explore run: this machine had no network at the start; it came back after {round(waited)} s")
         live = reach_orders.running(app.home, conn, app.now())  # the running orders whose stop rule is not met; their rows only
         rep = asyncio.run(run_cycle(gate, sb, args.limit, on_records=live.on_records(writer), online=online, orders=live.reads,
-                                    only_listed_orders=True, order_pages_left=live.left))
+                                    only_listed_orders=True, order_pages_left=live.left,
+                                    sites_at_once=gate.frontier.limits.sites_at_once))
         for x in rep.lines:
             print(run_line(x))
         clock, _ = clockwatch.look(conn, app.now(), heartbeat.EXPLORER_PERIOD_S, clockwatch.machine())

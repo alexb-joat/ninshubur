@@ -38,7 +38,7 @@ from .config import ROBOTS_TOKEN, Config, SourceConfig
 from .db import ledger_add, ledger_sum
 from .live import HUB
 from .logs import JsonlLog, now_iso
-from .pace import HOLD_MAX_S, SharedPace, pace_path, unreadable_remedy
+from .pace import HOLD_MAX_S, NoTurn, SharedPace, pace_path, unreadable_remedy
 from .pageview import view_of
 from .parse.feedxml import declares_latin1
 from .policy import Policy, Refusal, check_url, host_of, same_site
@@ -326,6 +326,23 @@ class HostGate:
         self.now = now
         self.shared = shared  # pace.py: the same clock in every process on this data folder
         self.hosts: dict[str, HostState] = {}
+        # Set by a caller that asks several names at once (the explorer): names that share an address then take turns too.
+        self.addresses: Callable[[str], Iterable[str]] | None = None
+        self.address_locks: dict[str, asyncio.Lock] = {}
+
+    @asynccontextmanager
+    async def _at_address(self, host: str) -> AsyncIterator[None]:
+        """Hold the lock of every address ``host`` resolves to, in one order, so two holders can't wait for each other."""
+        held: list[asyncio.Lock] = []
+        try:
+            for addr in sorted(self.addresses(host)) if self.addresses else ():
+                lock = self.address_locks.setdefault(addr, asyncio.Lock())
+                await lock.acquire()
+                held.append(lock)
+            yield
+        finally:
+            for lock in reversed(held):
+                lock.release()
 
     def state(self, host: str) -> HostState:
         return self.hosts.setdefault(host, HostState())
@@ -366,9 +383,17 @@ class HostGate:
     @asynccontextmanager
     async def slot(self, host: str, min_delay: float, crawl_delay: float | None) -> AsyncIterator[float]:
         """One request at a time per host, across every source sharing this fetcher: hold the host's lock, wait out
-        its delays, and keep the lock until the request is done. Yields the delay waited."""
-        async with self.state(host).lock:
-            yield await self.wait(host, min_delay, crawl_delay)
+        its delays, and keep the lock until the request is done. Yields the delay waited. With ``addresses`` set, the same
+        holds for each address the host is at: a redirect to another name can lead where a request is already open.
+        With a shared pace all of this holds across processes too (``SharedPace.turn``). Raises ``NoTurn``."""
+        async with self.state(host).lock, self._at_address(host):
+            if self.shared is None:
+                yield await self.wait(host, min_delay, crawl_delay)
+                return
+            # the name first, then its addresses in one order: nobody who holds an address waits for a name
+            addrs = sorted(self.addresses(host)) if self.addresses else []
+            async with self.shared.turn([f"host {host}", *(f"address {a}" for a in addrs)]):
+                yield await self.wait(host, min_delay, crawl_delay)
 
     def note_error(self, host: str) -> bool:
         st = self.state(host)
@@ -923,6 +948,8 @@ class Fetcher:
         if honour_robots:
             try:
                 refusal, crawl_delay = await self._robots_refusal(host, plan.url, spec, src, followed=bool(plan.derived_from))
+            except NoTurn as e:  # robots.txt was not asked, and nothing is remembered about it
+                return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
             except HostHeld as e:
                 return self.refuse(plan, src.name, self._held_refusal(e.host))
             if refusal and self.gate.held(host) > RETRY_AFTER_WAIT_MAX_S:  # robots.txt itself asked us to come back later
@@ -967,6 +994,14 @@ class Fetcher:
                         followed = None
                     resp, body, raw_bytes, err = await self._request(plan.method, url, headers, plan.body, max_bytes,
                                                                      expected=expected, into=result)
+                    # kept before the turn is given up, so a run that waits for it reads the wait first
+                    if resp is not None and resp.status_code in (429, 503):
+                        self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
+            except NoTurn as e:
+                if not hops:
+                    return self.refuse(plan, src.name, Refusal("no_turn", str(e)))
+                result.error, result.error_detail = "refused:no_turn", str(e)  # a redirect target; the first request went
+                break
             except HostHeld as e:  # told to wait while this request queued, or a redirect to a host that had asked
                 result.error = self.refuse(plan, src.name, self._held_refusal(e.host)).error
                 break
@@ -1048,6 +1083,9 @@ class Fetcher:
                     try:
                         rr, crawl_delay = await self._robots_refusal(host, target, spec, src,  # a twin's own robots.txt governs it
                                                                      followed=bool(plan.derived_from))
+                    except NoTurn as e:
+                        result.error, result.error_detail = "refused:no_turn", str(e)
+                        break
                     except HostHeld as e:
                         rr = self._held_refusal(e.host)
                     if rr:
@@ -1060,8 +1098,6 @@ class Fetcher:
                 shown = plan.log_url or url
                 result.final_url = url
                 continue
-            if resp.status_code == 429 or resp.status_code == 503:
-                self.gate.note_retry_after(host, retry_after_s(resp.headers.get("retry-after"), self.now()))
             if resp.status_code >= 500:
                 self.gate.note_error(host)
             result.body = body
@@ -1109,6 +1145,11 @@ class Fetcher:
         if addrs:
             self._addr_cache[host] = (now, addrs, bad)
         return addrs, bad
+
+    def addresses(self, host: str) -> frozenset[str]:
+        """The addresses a request to ``host`` would go to; none when it does not resolve or resolves to a non-public one."""
+        addrs, bad = self._lookup(host)
+        return frozenset(() if bad else addrs)
 
     def _private_address(self, host: str) -> str | None:
         """Return the first non-public address ``host`` resolves to, or None."""
