@@ -1598,6 +1598,10 @@ quarantine lasts until `sources review <name> --clear`.
 
 When someone asks to be removed, or you no longer want a record:
 
+A title before a name of two or more words makes no second person ("Dr. Marie Curie" is "Marie Curie"). A name that
+is only close (an initial, a middle name, a missing accent, another word order, a surname alone) is listed under
+"close matches, not deleted"; run `forget` again with the name shown if it is the same person.
+
 ```bash
 ninshubur forget person "Marie Curie" --dry-run
 ```

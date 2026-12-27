@@ -44,6 +44,7 @@ from .. import orders as order_files
 from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
 from ..db import one
+from ..erase import Forgotten, person_norm
 from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
@@ -224,6 +225,7 @@ class InboxReport:
     stored: int = 0
     updated: int = 0
     copies: int = 0  # events main already holds from another page or site: read, not stored again
+    forgotten: int = 0          # order records about a forgotten person, not stored
     tainted: int = 0
     dropped_taint: int = 0
     bad: int = 0
@@ -497,6 +499,19 @@ class Inbox:
                         out.append((e.name, None))
         return sorted(out, key=lambda x: x[0])
 
+    def _forgotten(self, fields: dict) -> bool:
+        """Whether a field of an order's record is a forgotten person, so the next crawl does not store the row again. A value
+        of one word is not counted: "Paris" forgotten as a person must not block every row about the city."""
+        fg = Forgotten(self.conn)
+        if not fg.any():
+            return False
+        for v in fields.values():
+            many = v if isinstance(v, list) else [v]
+            if many and all(isinstance(x, str) and " " in person_norm(x) and fg.has("person", name=x)
+                            for x in many):
+                return True
+        return False
+
     def _is_copy(self, item: Item) -> bool:
         """Whether ``item`` is an event main already holds under another id, found on another page or site: the same address, name
         and start. The first one stays as it is. One without a date is not judged, and a flagged item never keeps a clean one out."""
@@ -614,6 +629,9 @@ class Inbox:
                         rep.dropped_taint += 1
                         continue
                     codes = tuple(dict.fromkeys([*r["taint"], *detectors.codes(findings)]))
+                if order is not None and self._forgotten(r["fields"]):
+                    rep.forgotten += 1
+                    continue
                 item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
                 if self._is_copy(item):
                     rep.copies += 1

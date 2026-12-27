@@ -29,9 +29,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import forget_orders
 from .companies import _DOTTED_FORM, AMBIGUOUS_FORMS, LEGAL_FORMS, Resolver, _clean, company_domain, domain_key, name_key, normalise_name
 from .db import j, one, rows, uj
 from .logs import JsonlLog
+from .person_forms import differ, likeness, without_address
 
 REMOVED = "[removed]"
 TYPES = ("person", "company")
@@ -250,9 +252,12 @@ class Forgotten:
             self._salt = str(row["value"])
         return hashlib.sha256(f"{self._salt}|{etype}|{value}".encode()).hexdigest()[:32]
 
-    def marks(self, etype: str, names: Any = (), domains: Any = (), keys: Any = ()) -> list[str]:
+    def marks(self, etype: str, names: Any = (), domains: Any = (), keys: Any = (), *, met: bool = False) -> list[str]:
+        """``met``: the name is one a crawl has just met, so "DR MAX WEBER" is also looked up as "MAX WEBER". Never so for
+        what goes on the list, where "MS" may be a person's initials."""
         if etype == "person":
-            values = {f"name:{n}" for n in (person_norm(x) for x in names) if n}
+            both = [y for x in names for y in (x, without_address(x), without_address(x, capitals=met))]      # a title makes no second person
+            values = {f"name:{n}" for n in (person_norm(x) for x in both) if n}
         else:
             values = {f"name:{n}" for n in (normalise_name(x) for x in names) if n}
             values |= {f"domain:{d}" for d in (company_domain(x) for x in domains) if d}
@@ -265,7 +270,7 @@ class Forgotten:
     def has(self, etype: str, *, name: object = None, domain: object = None, key: object = None) -> bool:
         if not self.any():  # the usual case: one cheap read, no hashing
             return False
-        marks = self.marks(etype, [name] if name else (), [domain] if domain else (), [key] if key else ())
+        marks = self.marks(etype, [name] if name else (), [domain] if domain else (), [key] if key else (), met=True)
         if not marks:
             return False
         return one(self.conn, f"SELECT 1 AS x FROM forgotten WHERE mark IN ({','.join('?' * len(marks))}) LIMIT 1", marks) is not None  # noqa: S608 — fragments are code constants and '?' lists; values go as parameters
@@ -435,6 +440,7 @@ class Target:
     query: str
     names: list[str] = field(default_factory=list)          # every stored spelling, plus the query: what your texts lose
     entities: list[dict] = field(default_factory=list)
+    near: list[str] = field(default_factory=list)           # people's names like the typed one: listed, never deleted
     keys: list[str] = field(default_factory=list)           # company keys (canonical and per entity)
     domains: list[str] = field(default_factory=list)
     item_ids: list[int] = field(default_factory=list)       # a company's hiring items
@@ -451,6 +457,7 @@ class Target:
     staff_rows: int = 0                                     # company only: person records naming it as employer, left
     already_forgotten: bool = False
     robots: list[str] = field(default_factory=list)         # hosts whose stored robots.txt answer names it (deleted)
+    orders: Any = None                                      # person only: what orders hold (``forget_orders.plan``)
 
     @property
     def wide(self) -> list[str]:
@@ -517,10 +524,15 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     fg = Forgotten(conn)
     if etype == "person":
         want = person_norm(query)
-        t.entities = [e for e in rows(conn, "SELECT * FROM entities WHERE type='person' ORDER BY id")
-                      if e["key"] == query or (want and person_norm(e["name"]) == want)]
+        bare = person_norm(without_address(query))
+        stored = rows(conn, "SELECT * FROM entities WHERE type='person' ORDER BY id")
+        t.entities = [e for e in stored if e["key"] == query or (want and person_norm(e["name"]) == want)
+                      or (bare and person_norm(without_address(e["name"])) == bare and not differ(query, e["name"]))]
+        taken = {e["id"] for e in t.entities}
+        t.near = sorted({e["name"] for e in stored if e["id"] not in taken and likeness(query, e["name"])})
         t.names = sorted({e["name"] for e in t.entities} | {query})
         t.already_forgotten = fg.has("person", name=query)
+        t.orders = forget_orders.plan(conn, forget_orders.Person(query, t.names), home)
     else:
         qnorm, qdomain = normalise_name(query), company_domain(query)
         keys = {k for k in (name_key(qnorm) if qnorm else None, domain_key(qdomain) if qdomain else None, query) if k}
@@ -585,7 +597,9 @@ def find(conn: sqlite3.Connection, etype: str, query: str, resolver: Resolver | 
     if etype == "person":
         rx = _name_re(t.names)
         if rx is not None:
-            t.crawled_mentions = sum(1 for table, col in _CRAWLED for r in _like(conn, table, col, t.names) if rx.search(r["v"]))
+            handled = {"items": {*t.orders.drop, *t.orders.edit}, "item_changes": set(t.orders.changes)}     # order rows: counted apart
+            t.crawled_mentions = sum(1 for table, col in _CRAWLED for r in _like(conn, table, col, t.names)
+                                     if r["id"] not in handled.get(table, ()) and rx.search(r["v"]))
     return t
 
 
@@ -651,9 +665,16 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     with _tx(conn):
         marks = fg.marks(t.etype, t.names, t.domains, t.keys)
         done = _apply(conn, t, now)
+        orders = None
+        if t.orders is not None:     # planned again here: a row may have arrived since the preview
+            orders = forget_orders.plan(conn, forget_orders.Person(t.query, t.names), home)
+            done.update(forget_orders.apply_rows(conn, orders))
         done["listed"] = fg.add(t.etype, marks, now)
         fg.add_names(t.etype, t.names, now)
         fg.renew(marks, now)
+    if orders is not None:
+        done.update(forget_orders.apply_files(conn, orders))
+        done["order_files_unread"] = len(orders.unread)
     not_read: list[str] = []
     pairs_not_read: list[tuple[str, list[int] | None]] = []
     if home is not None:
@@ -667,6 +688,8 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
     _flush(conn)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
+    if orders is not None and orders.unread:      # named to the person, never in the log
+        done["order_files_not_read"] = orders.unread
     if not_read:    # named to the person (``forget`` prints them), never in the log: a folder's name could be anything
         done["gold_folders_not_read"] = not_read
     if pairs_not_read:      # the same: (file, numbers of the lines it could not read, or None for the whole file)
