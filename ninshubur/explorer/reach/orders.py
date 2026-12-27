@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ... import money
+from ... import orders as order_files
 from ...db import connect_readonly
 from ...orders import Order
 from ...policy import Policy
@@ -126,8 +127,9 @@ def day_start(now: float) -> float:
 
 def pages_left(conn: sqlite3.Connection, order: Order, now: float) -> int:
     """Pages the order may still read today: its ``pages_per_day`` less the URLs the explorer asked for since 00:00 UTC (any outcome
-    counts, a request that failed was a request)."""
-    used = conn.execute("SELECT COUNT(*) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?", (order.id, day_start(now))).fetchone()[0]
+    counts, a request that failed was a request; a page read twice that day counts twice)."""
+    used = conn.execute("SELECT COUNT(*) + COALESCE(SUM(earlier_today), 0) FROM explorer_frontier WHERE order_id=? AND fetched_at>=?",
+                        (order.id, day_start(now))).fetchone()[0]
     return max(0, order.much["pages_per_day"] - used)
 
 
@@ -323,6 +325,42 @@ def _missing(order: Order, fields: dict) -> list[str]:
     return [n for n in order.required if fields.get(n) is None or isinstance(fields[n], str) and not fields[n].strip()]
 
 
+def _one_start(a: str, b: str) -> bool:
+    """Whether two texts of when a thing starts say the same: one moment, one time of one day (one may name its zone), or, when either gives no
+    time, one day."""
+    if ":" in a and ":" in b:
+        return parse_when(a) == parse_when(b) or a[:16].replace(" ", "T") == b[:16].replace(" ", "T")
+    return written_day(a) == written_day(b)
+
+
+def starts_apart(order: Order, records: list[dict], site: str) -> list[str]:
+    """For each record of one page, the start that tells it apart from another of the same required values, else "". A site writes each
+    performance of a play, or each day of a class, as an event of its own with one name and one link (Google asks for "a separate
+    Event element for each performance"), so two starts on one page are two things. Only the field an order reads from ``startDate`` says
+    so: two prices or two closing days may be one thing told twice."""
+    from ..handoff import order_record_id
+    out = [""] * len(records)
+    field_ = next((n for n, path in ((order.how.get("structured") or {}).get("map") or {}).items() if path.split(".")[-1] == "startDate"
+                   and order.fields.get(n, {}).get("type") in ("date", "datetime") and n not in order.required), None)
+    if field_ is None or not order.required:
+        return out
+    told: dict[str, list[int]] = {}
+    for k, fields in enumerate(records):
+        if isinstance(fields.get(field_), str) and not _missing(order, fields):
+            told.setdefault(order_record_id(order, fields, site), []).append(k)
+    for those in told.values():
+        starts: list[str] = []
+        for k in those:
+            said = records[k][field_]
+            out[k] = next((s for s in starts if _one_start(s, said)), said)
+            if out[k] == said and said not in starts:
+                starts.append(said)
+        if len(starts) < 2:
+            for k in those:
+                out[k] = ""
+    return out
+
+
 def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]:
     """The records of one page with each record told twice made one: a page often gives the same thing as JSON-LD and as microdata, or in
     a list and beside it, each with other fields. Two are the same when their id is (``handoff.order_record_id``) and no field they
@@ -330,13 +368,13 @@ def one_page_records(order: Order, records: list[dict], site: str) -> list[dict]
     sign may stand for (``£1,400.00`` and ``1400 GBP``) does not differ, and the code is kept (``money.same``). When a field differs
     they stay apart, as nothing says which is right.
     The words kept for a date (``Order.words_beside``) are not compared, and go when
-    the record has the date."""
+    the record has the date. Two that start on different days are two things (``starts_apart``)."""
     from ..handoff import order_record_id
     out: list[dict] = []
     at: dict[str, int] = {}
     beside = {words: n for n in order.fields if (words := order.words_beside(n))}
-    for fields in records:
-        rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site)
+    for fields, start in zip(records, starts_apart(order, records, site), strict=True):
+        rid = "" if not order.required or _missing(order, fields) else order_record_id(order, fields, site, start)
         k = at.get(rid) if rid else None
         both = {n: v for n, v in fields.items() if k is not None and n in out[k] and n not in order.required and n not in beside}
         if k is not None and all(out[k][n] == v or money.same(out[k][n], v) for n, v in both.items()):
@@ -361,7 +399,7 @@ class Running:
     def on_records(self, writer):
         """The cycle's ``on_records``: records of an order go to ``writer.order_record`` (checked there against the order, and
         against the line cap), every other record to ``writer.write`` as before. Answers False when one of those others was
-        not written (a full disk, a file at its cap)."""
+        not written (a full disk, a file at its cap), or when not one record of an order's page was."""
         def hand_off(recs: list[dict]) -> bool:
             plain = [r for r in recs if "order" not in r]
             before = writer.written
@@ -372,9 +410,10 @@ class Running:
             for r in recs:
                 if "order" in r:
                     pages.setdefault((r["order"], r["page"]), []).append(r)
+            of_orders = writer.written
             for (oid, page), rows in pages.items():
                 self._hand_off_page(writer, oid, page, rows)
-            return all_written
+            return all_written and (not pages or writer.written > of_orders)
         return hand_off
 
     def _hand_off_page(self, writer, oid: str, page: str, rows: list[dict]) -> None:
@@ -398,9 +437,14 @@ class Running:
                 continue
             good.append(fields)
         first = rows[0]   # site, stage and taint are the page's, the same on each of its records
-        for fields in one_page_records(o, good, first["site"]):
+        told = one_page_records(o, good, first["site"])
+        things = [order_files.thing(o, f) for f in told]
+        alone = Counter(things)
+        for fields, start, what in zip(told, starts_apart(o, told, first["site"]), things, strict=True):
             before = dict(writer.reasons)
-            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"]):
+            replaces = bool(first.get("again")) and what is not None and alone[what] == 1
+            if writer.order_record(o, fields, site=first["site"], page=page, stage=first["stage"], taint=first["taint"], start=start,
+                                   again=replaces):
                 continue
             if gone := _missing(o, fields):
                 refused[f"no usable {' or '.join(gone)}, which the order requires"] += 1

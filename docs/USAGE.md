@@ -854,8 +854,8 @@ of your home is visible, and that counts as fenced. One more entry anywhere on t
 until its first clean page, then 5) → admitted (20 a day) after 20 clean pages, or after 7 days with at least 3.
 Admitted is still the lowest trust: only you promote a site to a real source. An admitted site goes back to trial when
 its address moves network (another IPv4 /16 or IPv6 /32), its front page drifts more than 24 of 64 simhash bits from
-the one it was admitted with, or it hasn't had a clean page in 30 days. (The drift rule waits for a piece not built
-yet: the explorer reads no URL twice, so an admitted site's front page isn't read again.) High taint, a soft-404, an
+the one it was admitted with, or it hasn't had a clean page in 30 days. (The drift rule applies only to a front
+page that an order reads again, see *Look again* in 6k.) A second read of a page never counts toward admitting its site. High taint, a soft-404, an
 integrity failure (certificate error, decompression bomb, oversized body, invalid UTF-8) or a parser failure (timeout,
 memory, crash, bad output) stops it. A link that turns out to be a PDF, an image or a feed stops nothing: its body is
 never read, and it counts as a page that yielded nothing. (A certificate that fails while `robots.txt` is being read
@@ -1250,10 +1250,16 @@ as it is two places; under `From` the page says that it is one.
 
 Try on a page does not list these labels yet. Orders with `how.recipes: on` read none of them.
 
-A list may name a thing with its state (`Oak bench - reserved`), its own page without (`Oak bench`). When the list's row links to that page, and
-the page's record has the same address, the table shows one row: the page's values, with its empty fields filled from the list. This needs
-one field read from `url`. The two names may differ only in case, spacing, a closing stop and a word for whether the thing can be had (sold,
-reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other difference keeps both rows.
+A list may name a thing with its state (`Oak bench - reserved`), its own page without (`Oak bench`), and two lists may write one name with
+other capitals. The table shows one row for them: the values of the thing's own page, else of the list read last, with its empty fields filled from
+the others. This needs one field read from `url`, and all of the following: one site; the same address, where `www.`, a slash at the end and
+`index.html` do not count; the same name, which may differ only in case, spacing, a closing stop, the shape of quotes and dashes and a word for
+whether the thing can be had (sold, reserved, fully booked and the like, set apart by a dash, a colon, a comma or brackets). Any other
+difference keeps both rows, and so does a page that shows both, another name at that address, or another day in the field read from `startDate`.
+
+A play or a class is often on one page several times, with one name, one link and another day each. Each day is a row of its own when the order
+reads a field from `startDate`, and each counts for `stop: {records: ...}`. Two that differ in another field only, such as the price, are one
+row with the values of the last.
 
 ## 6i. Empty cells in an order's rows
 
@@ -1397,6 +1403,19 @@ counted too, because their records are stored. Two records are the same when the
 required fields are. The count looks at the explorer's hand-off files, which go back 14 days, so give an order that may find its records
 slowly a *Stop after days* too: whichever comes first ends it. Pages a day, the share of the byte budget and each site's own limits
 hold whatever the count says.
+
+**Look again.** `much.look_again` (`12h`, `7d`; `7d` when the order says nothing) is how long after a read a page that gave the
+order records is read again. It takes the room new pages leave in a run (a quarter of the order's pages a day go first to pages unread for twice
+that time, so new pages cannot crowd them out, which is one of three at three pages a day, while with one or two a day new pages go first; after an upgrade the old pages fall due at random over a week; pages read again
+earlier in a day count, so a page found later can wait until tomorrow), as a page of the order's pages a day and of the site's,
+with robots.txt asked and every other limit as for any page. When the site says the page is unchanged (304), only the date of
+the read moves. A record that reads differently is changed in its row, with the change on record. A record the page no longer
+shows stays in the table, and a read that fails or gives no record changes nothing. A read that gives no record, or is sent
+on from the address its records came from (to a listing or the front page, say), counts against the page: after three in a row it is not read again. A site that is busy (429, 5xx) or
+does not answer counts against nothing: the page is asked on a later day (UTC), not before the `Retry-After`, one day later each
+time in a row, up to a week. A price or another value that changes keeps its row, told apart by the record's name, links, days and required
+texts (their case, spacing, closing signs and a link's session id do not count). Where that does not single out one row (two things of one name on a page, or another page's copy was stored last), a
+changed required value adds a row and the old one stays.
 
 ## 6l. Orders: rows you don't want
 

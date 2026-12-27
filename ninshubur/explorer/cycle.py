@@ -15,7 +15,11 @@ For each URL the frontier releases (at most one per site, within the site's day 
 6. records (events, jobs) from sites in trial or admitted go to ``on_records`` (the one-way handoff), each once: a page that
    repeats one already handed off adds nothing. A URL queued for an
    order the caller named (``run_cycle(orders=...)``) is asked of the parser with the order's ``how`` block instead, and its
-   mapped records go in place of events and jobs (``OrderRead``); a page with none is ``no_structured_data``.
+   mapped records go in place of events and jobs (``OrderRead``); a page with none is ``no_structured_data``;
+7. a page that gave such records is read again after the order's ``much.look_again``, once the new pages of the run are taken,
+   as a page of the order's and the site's day like any other (``order_batch``). It asks with the validators of the last read,
+   and a 304 renews only the date of the read. A read that brings no record changes nothing that was handed off before, and
+   ``MAX_MISSES`` such reads in a row end it.
 
 The cycle halts at once when the STOP file appears, the sandbox can't run (fail closed: an unparsed page is never
 used), the 24-hour byte budget is used up, or a request gets no answer while this machine is offline. Those are the
@@ -34,10 +38,13 @@ answer, a timeout) leaves its URL queued and costs the site one of its three tri
 """
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from urllib.parse import urlsplit
 
-from .. import stopcodes
+from .. import __version__, stopcodes
 from . import store, traps, yields
 from .extract import MAX_RECORDS, sent_how
 from .frontier import SSRF_CODES
@@ -80,11 +87,25 @@ class OrderRead:
     how: dict
     links: frozenset[str] = frozenset()
     required: tuple[str, ...] = ()
+    again: float = 0.0   # seconds between two reads of a page that gave records (``much.look_again``); 0: never read again
+    per_day: int = 0     # the order's ``much.pages_per_day``
+
+    @property
+    def mark(self) -> str | None:
+        """What a page's records are read with: another mark, and an unchanged page has to come back in full. None with recipes
+        on, as a recipe can change between two reads."""
+        if self.how.get("recipes") == "on":
+            return None
+        said = json.dumps([__version__, self.how, sorted(self.links), self.required], sort_keys=True, default=str)
+        return hashlib.sha256(said.encode()).hexdigest()[:16]
 
     @classmethod
     def of(cls, order) -> OrderRead:
+        much = getattr(order, "much", None) or {}
+        look = much.get("look_again")   # "12h" or "7d", as orders.py checks it
         return cls(sent_how(order.how, order.fields), frozenset(n for n, spec in order.fields.items() if spec.get("type") == "url"),
-                   tuple(getattr(order, "required", ()) or ()))
+                   tuple(getattr(order, "required", ()) or ()), int(look[:-1]) * {"h": 3600, "d": 86400}[look[-1]] if look else 0,
+                   much.get("pages_per_day", 0))
 
 
 @dataclass
@@ -95,13 +116,17 @@ class _Recipe:
     sent: bool = True
 
 
+def _address(url: str) -> str:
+    """``url`` without what two spellings of one page differ in: ``www.``, a closing slash, session and tracking parameters."""
+    return traps.canonical(url).replace("://www.", "://", 1).rstrip("/")
+
+
 def _recipe_for(home, spec: OrderRead | None, row: dict, final: str) -> tuple[dict | None, _Recipe | None]:
     """The order's ``how`` block with the current recipe for this page's site and shape added, when the order's switch is on and
     person fields are off; else ``(None, None)`` and the page is read exactly as without recipes. A recipe file that does not
     load is no recipe (``recipes.current``)."""
     if spec is None or home is None or spec.how.get("recipes") != "on" or spec.how.get("person_fields") != "off":
         return None, None
-    from urllib.parse import urlsplit
 
     from .. import recipes  # here, not at the top: only an order with recipes on reads the store
     from . import psl
@@ -268,17 +293,49 @@ async def run_cycle(gate: ExplorerGate, sandbox: Sandbox, limit: int, *,
 
 
 def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
-    """The queued URLs a cycle reads, in order: ``fr.next_batch`` without the URLs of an order not in ``orders`` (when ``orders`` is
+    """The URLs a cycle reads, in order: first the queued ones, ``fr.next_batch`` without the URLs of an order not in ``orders`` (when ``orders`` is
     given: paused, finished, a draft, or gone) or with no pages left today in ``left``, and without a URL whose order used its last
-    page on an earlier URL of this batch. ``left`` is counted down as URLs are given out. ``explore run --dry-run`` plans with it
-    too, so what it lists is what the run would read."""
+    page on an earlier URL of this batch. ``left`` is counted down as URLs are given out. After them, with what room is left under
+    ``limit``, the pages of ``orders`` that are due for another read (``Frontier.due_again``), one per site in all.
+    ``explore run --dry-run`` plans with it too, so what it lists is what the run would read."""
     skip = {i for i, k in left.items() if k <= 0}
     if orders is not None:
         skip |= fr.queued_orders() - set(orders)
+    waits = {i: o.again for i, o in (orders or {}).items() if i not in skip and isinstance(o, OrderRead) and o.again}
+    # A quarter of an order's pages a day go to pages unread for twice its time, so new pages cannot starve them: where the
+    # order's pages left are a multiple of four, such a page goes before the next new one. No clock and no state. Three pages a day
+    # never leave a multiple of four to read, so there it is the second of the three.
+    share = {i: 2 for i, o in (orders or {}).items() if isinstance(o, OrderRead) and o.per_day == 3}
+    late ={oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
+    sites: set[str] = set()
+    room = limit
     for row in fr.next_batch(limit, skip_orders=skip):
+        own = row.get("order_id")
+        while room > 0 and late.get(own) and left.get(own, 0) > 0 and left[own] % 4 == share.get(own, 0):
+            old = late[own].pop(0)
+            if old["site"] not in sites:
+                sites.add(old["site"])
+                room -= 1
+                left[own] -= 1
+                yield old
+        if room <= 0:
+            break
+        if row["site"] in sites:
+            continue
         oid = row.get("order_id")
         if oid in left:
             if left[oid] <= 0:  # its pages for today were used up by an earlier URL of this batch
+                continue
+            left[oid] -= 1
+        sites.add(row["site"])
+        room -= 1
+        yield row
+    if not waits or room <= 0:  # also the forecast's planner, which knows new pages only
+        return
+    for row in fr.due_again(waits, room, skip_sites=sites):
+        oid = row["order_id"]
+        if oid in left:
+            if left[oid] <= 0:
                 continue
             left[oid] -= 1
         yield row
@@ -321,8 +378,11 @@ def _cycle_error(fr, rep: CycleReport, row: dict, at: _At, e: Exception) -> None
     and the log gets the type and the step only."""
     url, kind = row["url"], _type_name(e)
     reason = f"cycle_error:{kind}"
-    with fr.conn:
-        fr.conn.execute("UPDATE explorer_frontier SET status='failed', outcome=? WHERE url=?", (reason, url))
+    if row.get("again"):  # the page stays read, with one more miss: it waits for its next time, not the next run
+        fr.missed(url, reason)
+    else:
+        with fr.conn:
+            fr.conn.execute("UPDATE explorer_frontier SET status='failed', outcome=? WHERE url=?", (reason, url))
     fr.log.write({"event": "cycle_error", "url": url[:300], "site": row["site"], "step": at.step, "type": kind,
                   "at": round(fr.now(), 3)})
     rep.lines.append(Line(url, reason, at.status, at.bytes, stage=row.get("stage") or "candidate", error_step=at.step))
@@ -368,7 +428,12 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             return None
         ladder.probed(site)
     at.step = "fetch"
-    out = await gate.fetch(url, record=False)
+    spec, again = _order_read(orders, row), bool(row.get("again"))
+    mark = spec.mark if spec is not None else None
+    if again:
+        fr.forget_read_as(url)
+    same = again and mark is not None and row.get("read_as") == mark  # asked with the last read's validators: 304 is an answer
+    out = await gate.fetch(url, record=False, **({"unless_changed": True} if same else {}))
     at.status, at.bytes = out.status, out.bytes
     if out.code == "stopped":
         return f"the STOP file exists ({gate.stop_path})"
@@ -385,12 +450,25 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         # Nothing answered, for a reason that is the network's or the host's own outage (a lookup that failed, a robots.txt that did
         # not answer, a timeout): the URL stays queued and the site loses one of its tries, as for the probe, instead of a page
         # marked failed and counted as one without yield. Three in a row stop the site, and stopcodes reopens it after a wait.
+        if again:
+            fr.unanswered(url, out.code)
         gone = fr.note_probe_miss(site, out.code)
         rep.lines.append(Line(url, out.code, None, 0, stage=ladder.site(site).get("stage", "candidate"), stopped=gone))
-        if gone:
+        if gone and not again:  # a page that was read stays read, for when its site is opened again
             _mark(fr, row, "rejected", gone)
         return None
-    code, page, spec, how_refused = out.code, None, _order_read(orders, row), False
+    if again and out.code in ("ok", "unchanged") and _address(out.final_url or url) not in (
+            _address(url), _address(row.get("ended") or url)):
+        # sent somewhere its records did not come from (the page is gone, and a listing or the front page answers for it):
+        # what that says is not this page's, so it is a miss
+        out = replace(out, code="sent_elsewhere", body=b"")
+    if out.code == "unchanged":
+        fr.unchanged(url, mark)
+        step = ladder.after_fetch(site, url, code="ok", clean=True, taint=None, addrs=out.addrs, again=True)
+        rep.lines.append(Line(url, out.code, out.status, out.bytes, stage=step.after, stopped=step.stopped,
+                              moved=f"{step.before} -> {step.after}" if step.before != step.after else ""))
+        return None
+    code, page, how_refused = out.code, None, False
     with_recipe, recipe = (None, None)
     if out.body:
         at.step = "parse"
@@ -427,7 +505,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
         past = {i for i, r in zip(ids, page.records, strict=True) if yields.is_over(r, fr.now())}
     new = yields.remember(fr.conn, site, url, ids, fr.now(), past) > 0
     stop = fr.record(url, status=out.status, body=out.body, outcome=outcome, useful=useful, fingerprint=fp, new=useful and new,
-                     retry_after=out.retry_after)
+                     retry_after=out.retry_after, again=again)
     if recipe is not None and not recipe.sent:
         fr.log.write({"event": "recipe_too_large", "url": url[:300], "site": site, "order": row.get("order_id"),
                       "recipe": recipe.id, "version": recipe.version})
@@ -445,7 +523,7 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
                       "codes": list(worst), "also": list(tainted[len(worst):]), "detail": list(page.taint_detail)})
     at.step = "ladder"
     step = ladder.after_fetch(site, url, code=code, clean=clean, taint=page.taint if page else None,
-                              taint_codes=worst, fingerprint=fp, addrs=out.addrs)
+                              taint_codes=worst, fingerprint=fp, addrs=out.addrs, again=again)
     line = Line(url, outcome if not page or not page.taint else f"{outcome},taint_{page.taint}", out.status, out.bytes,
                 stage=step.after, moved=f"{step.before} -> {step.after}" if step.before != step.after else "",
                 stopped=step.stopped or stop, hidden_links=page.hidden_links if page else 0, taint_codes=tainted)
@@ -466,13 +544,17 @@ async def _visit(gate: ExplorerGate, sandbox: Sandbox, ladder: Ladder, row: dict
             at.step = "handoff"
             if spec is not None:
                 recs = [{"order": row["order_id"], "fields": f, "site": site, "page": url, "stage": step.after,
-                         "taint": list(page.taint_codes)} for f in mapped]
+                         "taint": list(page.taint_codes), **({"again": True} if again else {})} for f in mapped]
             else:  # a repeat of a record main already has is left out; an order's record goes again, as its other fields may differ
                 todo = {i: r for i, r in zip(ids, page.records, strict=True) if not yields.is_handed(fr.conn, i)}
                 recs = [{**r, "site": site, "page": url, "stage": step.after, "taint": list(page.taint_codes)}
                         for r in todo.values()]
-            if on_records and recs and on_records(recs) is not False and spec is None:  # not written: tried again on its next page
-                yields.mark_handed(fr.conn, todo)
+            wrote = on_records(recs) if on_records and recs else False
+            if spec is None:
+                if recs and on_records and wrote is not False:  # not written: tried again on its next page
+                    yields.mark_handed(fr.conn, todo)
+            elif wrote is not False:
+                fr.gave(url, mark, out.final_url or url)
             line.records = len(recs)
             rep.records += recs
     rep.lines.append(line)

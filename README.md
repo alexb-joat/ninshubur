@@ -286,7 +286,7 @@ whole host is off limits until it can be read, and Ninshubur asks again after te
   disk for every process. Up to 600 seconds is waited out; longer, and your host is not asked until then, up to 30
   days. A missing or unreadable one on a page counts as 60 seconds. Five server errors within ten minutes pause your host for an hour (G10).
   The explorer asks a page that answered 429 or 5xx again on a later day, not before your `Retry-After`, and gives it up
-  after three tries (`probe_tries`).
+  after three tries (`probe_tries`). A page an order read before is not given up; the wait grows to a week.
 
 **Report it.** Public reports: [GitHub issues](https://github.com/alexb-joat/ninshubur/issues). Anything sensitive:
 [a private report](https://github.com/alexb-joat/ninshubur/security/advisories/new) ([SECURITY.md](SECURITY.md)).

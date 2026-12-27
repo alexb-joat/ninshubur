@@ -21,7 +21,7 @@ import json
 import re
 import sqlite3
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -57,7 +57,16 @@ SITE_COLUMNS = {"stage": "TEXT NOT NULL DEFAULT 'candidate'", "stage_at": "REAL"
                 "resumes": "INTEGER NOT NULL DEFAULT 0"}  # resumes: how often stopcodes.resume_sites reopened the site
 # The order a queued URL was offered for (null: none, as every row made before orders existed). The frontier holds the id
 # only; what an order is lives in orders.py, which this module does not import.
-FRONTIER_COLUMNS = {"order_id": "TEXT"}
+# The rest is for reading an order's page again (``much.look_again``, ``due_again``): when it last gave the order records, how many
+# second reads in a row gave none, how often it was read earlier on the day of ``fetched_at`` (each is a page of the order's day), and
+# what its records were read with (``cycle.OrderRead.mark``; null when an unchanged page has to come back in full).
+FRONTIER_COLUMNS = {"order_id": "TEXT", "gave_at": "REAL", "misses": "INTEGER NOT NULL DEFAULT 0",
+                    "earlier_today": "INTEGER NOT NULL DEFAULT 0", "read_as": "TEXT",
+                    "ended": "TEXT"}  # the address its records came from, after redirects
+MAX_MISSES = 3   # second reads in a row without a record, after which the page is not read again
+# A second read the site was too busy for, or did not answer, is no miss: the page waits this many days at most, one day longer
+# after each such read in a row.
+MAX_WAIT_DAYS = 7
 
 
 # Refusal codes that name an attempt to reach this machine or its network rather than a public page.
@@ -128,7 +137,13 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         for stmt in SCHEMA:
             conn.execute(stmt)
     add_columns(conn, "explorer_sites", SITE_COLUMNS)
+    had = {r[1] for r in conn.execute("PRAGMA table_info(explorer_frontier)")}
     add_columns(conn, "explorer_frontier", FRONTIER_COLUMNS)
+    if "gave_at" not in had:  # an order's page read well before the column existed is taken to have given records
+        with conn:
+            # at random over the past week, and due_again waits for gave_at too: thousands of old pages are not all due at once
+            conn.execute("""UPDATE explorer_frontier SET gave_at=? - abs(random() % 604800)
+                            WHERE order_id IS NOT NULL AND status='fetched' AND outcome='ok'""", (time.time(),))
 
 
 def to_https(url: str) -> str:
@@ -294,6 +309,75 @@ class Frontier:
                     (RECENT_WINDOW, self.now(), *skip, today, lim.pages_per_site_day, lim.trial_pages_per_day, max(n, 0) + len(held)))
         return [r for r in batch if host_of(r["url"]) not in held][:max(n, 0)]
 
+    def due_again(self, waits: Mapping[str, float], n: int, *, skip_sites: Collection[str] = ()) -> list[dict]:
+        """Up to ``n`` pages to read again, for the orders in ``waits`` (order id -> seconds between two reads of a page): pages that
+        gave the order records and were last read that long ago, on an open site with day budget left, one per site and none of
+        ``skip_sites``, the longest unread first. Each row says ``again``. A page whose last ``MAX_MISSES`` second reads gave nothing
+        is not among them."""
+        now, lim = self.now(), self.limits
+        today = time.strftime("%Y-%m-%d", time.gmtime(now))
+        found: list[dict] = []
+        for oid, wait in waits.items():
+            found += rows(self.conn, f"""
+                SELECT f.*, s.stage, 1 AS again FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
+                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
+                  AND s.status='open' AND {NOT_WAITING}
+                  AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END)""",  # noqa: S608 — a constant fragment
+                          (oid, MAX_MISSES, now - wait, now - wait, now, today, lim.pages_per_site_day, lim.trial_pages_per_day))
+        taken, out = set(skip_sites), []
+        for row in sorted(found, key=lambda r: (r["fetched_at"], r["url"])):
+            if len(out) < n and row["site"] not in taken:
+                taken.add(row["site"])
+                out.append(row)
+        return out
+
+    def _count_read(self, url: str, now: float) -> None:
+        """Move ``url``'s last read to ``now``, keeping count of the reads it had earlier that day."""
+        self.conn.execute("""UPDATE explorer_frontier SET earlier_today=CASE WHEN fetched_at>=? THEN earlier_today+1 ELSE 0 END,
+                             fetched_at=? WHERE url=?""", (now - now % 86400.0, now, url))
+
+    def missed(self, url: str, outcome: str) -> None:
+        """A second read of ``url`` that brought no page to record (no answer, a bug): one miss; what the page gave before stays."""
+        with self.conn:
+            self._count_read(url, self.now())
+            self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (outcome[:120], url))
+
+    def unanswered(self, url: str, what: str, *, retry_after: float = 0.0) -> None:
+        """A second read of ``url`` that the site was busy for or did not answer. It says nothing about the page, so it is no miss
+        and never ends the reading again: the page is asked on a later day (UTC), not before ``retry_after``, and less often the
+        longer it goes on (``MAX_WAIT_DAYS``)."""
+        now = self.now()
+        with self.conn:
+            seen = _TRY.match((one(self.conn, "SELECT outcome FROM explorer_frontier WHERE url=?", (url,)) or {}).get("outcome") or "")
+            tries = int(seen[1]) + 1 if seen else 1
+            later = now - now % 86400 + 86400 * min(tries, MAX_WAIT_DAYS)
+            self._count_read(url, now)
+            self.conn.execute("UPDATE explorer_frontier SET outcome=? WHERE url=?",
+                              (f"busy {what} try {tries} after {int(max(later, now + min(retry_after, 3e8)))}", url))
+
+    def unchanged(self, url: str, mark: str) -> None:
+        """A second read answered 304: a page of the site's day and the order's, a good read, and nothing else changes."""
+        now = self.now()
+        today = time.strftime("%Y-%m-%d", time.gmtime(now))
+        with self.conn:
+            self._count_read(url, now)
+            self.conn.execute("UPDATE explorer_frontier SET misses=0, outcome='ok', read_as=? WHERE url=?", (mark, url))
+            self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1, probe_misses=0,
+                                   pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?
+                                 WHERE site=(SELECT site FROM explorer_frontier WHERE url=?)""", (today, today, url))
+
+    def gave(self, url: str, mark: str | None, ended: str) -> None:
+        """``url``'s records, read at ``ended``, were handed to its order: it is due again later, and ``mark`` says what they
+        were read with."""
+        with self.conn:
+            self.conn.execute("UPDATE explorer_frontier SET gave_at=?, misses=0, read_as=?, ended=? WHERE url=?",
+                              (self.now(), mark, ended, url))
+
+    def forget_read_as(self, url: str) -> None:
+        """Before a page is asked for again: whatever happens before its records are handed off, it comes back in full next time."""
+        with self.conn:
+            self.conn.execute("UPDATE explorer_frontier SET read_as=NULL WHERE url=?", (url,))
+
     def queued_orders(self) -> set[str]:
         """The ids of the orders that have URLs queued."""
         return {r[0] for r in self.conn.execute(
@@ -310,7 +394,7 @@ class Frontier:
 
     def record(self, url: str, *, status: int | None, body: bytes = b"", outcome: str = "",
                useful: bool | None = None, fingerprint: int | None = None, new: bool | None = None,
-               retry_after: float = 0.0) -> str | None:
+               retry_after: float = 0.0, again: bool = False) -> str | None:
         """Note what a fetch of ``url`` brought back. Returns the reason the site was stopped, if it was.
         ``fingerprint`` is the body's simhash when the caller has it already (the cycle hashes a page once).
 
@@ -321,7 +405,11 @@ class Frontier:
 
         The near-duplicate window holds only pages that yielded nothing: a useful page leaves it as it was. The rule
         is for sites that spend pages on near-identical pages with nothing in them (a generated maze, a tarpit); a
-        page that yields is already bounded by ``pages_per_shape``, ``max_hops`` and ``pages_per_site_day``."""
+        page that yields is already bounded by ``pages_per_shape``, ``max_hops`` and ``pages_per_site_day``.
+
+        ``again``: a second read of a page that gave records. It counts as a miss until ``gave`` says otherwise, and the row stays
+        ``fetched``. It is no new page of the site, so one with nothing new counts neither toward ``no_yield_pages`` nor in the
+        near-duplicate window (a page is always much like itself)."""
         f = one(self.conn, "SELECT site, outcome FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
@@ -335,22 +423,28 @@ class Frontier:
             fp = fingerprint if fingerprint is not None else traps.simhash(body)
             parked = traps.parked(body)
             dup = None
-            if not useful:
+            if not useful and not again:
                 recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
                 dup = self._dup_stop(recent)
             stop = dup or (f"parked: {parked}" if parked else None)
-        since = 0 if (useful if new is None else new) else s["since_useful"] + 1
+        since = 0 if (useful if new is None else new) else s["since_useful"] + (0 if again else 1)
         if not stop and since >= self.limits.no_yield_pages:
             stop = f"no_yield: nothing new in {since} pages"
         state, said = "fetched" if status == 200 else "failed", (outcome or str(status))[:120]
         if status is not None and (status == 429 or 500 <= status < 600):  # busy: asked again on a later day, not dropped
             seen = _TRY.match(f["outcome"] or "")
             tries = int(seen[1]) + 1 if seen else 1
-            if tries < self.limits.probe_tries:
+            if not again and tries < self.limits.probe_tries:
                 wait = min(retry_after, 3e8)  # a header can name any number; this is years
                 state, said = "queued", f"busy http_{status} try {tries} after {int(max(now - now % 86400 + 86400, now + wait))}"
         with self.conn:
-            self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?", (state, now, said, url))
+            if again and status is not None and (status == 429 or 500 <= status < 600):
+                self.unanswered(url, f"http_{status}", retry_after=retry_after)
+            elif again:
+                self._count_read(url, now)
+                self.conn.execute("UPDATE explorer_frontier SET misses=misses+1, outcome=? WHERE url=?", (said, url))
+            else:
+                self.conn.execute("UPDATE explorer_frontier SET status=?, fetched_at=?, outcome=? WHERE url=?", (state, now, said, url))
             self.conn.execute("""UPDATE explorer_sites SET pages_total=pages_total+1,
                                    pages_day=CASE WHEN day IS ? THEN pages_day+1 ELSE 1 END, day=?,
                                    useful_total=useful_total+?, since_useful=?, recent=?, parked=COALESCE(?, parked),
