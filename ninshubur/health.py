@@ -669,7 +669,7 @@ def _sources_overdue(home: Path, now: float, excused: list[tuple[float, float]],
                                        MAX(a.admitted_at) AS admitted_at
                                 FROM sources s JOIN admissions a ON a.source = s.name
                                 WHERE s.enabled=1 AND s.health IN ('ok','suspect')
-                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """) GROUP BY s.name""").fetchall()
+                                  AND s.name NOT IN (""" + UNREADABLE_SOURCES + """) GROUP BY s.name""").fetchall()  # noqa: S608
     finally:
         conn.close()
     late = []
@@ -725,7 +725,7 @@ def _source_stopped(home: Path, now: float, excused: list[tuple[float, float]], 
                                 FROM sources s WHERE s.enabled=1 AND s.health<>'disabled'
                                   AND s.name NOT IN (""" + UNREADABLE_SOURCES + """)
                                   AND EXISTS (SELECT 1 FROM admissions a WHERE a.source = s.name)
-                                ORDER BY s.name""").fetchall()
+                                ORDER BY s.name""").fetchall()  # noqa: S608
     finally:
         conn.close()
     kinds: dict[str, list[str]] = {"quarantined": [], "review_overdue": [], "same_date": [], "untested": [], "broken": []}

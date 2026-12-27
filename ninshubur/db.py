@@ -389,13 +389,13 @@ _SOURCE_TYPES = (
 )
 _SOURCE_COLUMNS = [(c, f"typeof({c}) IN ({kinds})") for columns, kinds in _SOURCE_TYPES for c in columns]
 # Put ``name NOT IN (UNREADABLE_SOURCES)`` in a query that reads those columns. The rows stay in the database as they are.
-UNREADABLE_SOURCES = "SELECT name FROM sources WHERE NOT (" + " AND ".join(ok for _, ok in _SOURCE_COLUMNS) + ")"
+UNREADABLE_SOURCES = "SELECT name FROM sources WHERE NOT (" + " AND ".join(ok for _, ok in _SOURCE_COLUMNS) + ")"  # noqa: S608
 
 
 def unreadable_sources(conn: sqlite3.Connection) -> dict[str, str]:
     """``{source: column}`` for every source whose row holds a value of the wrong type."""
     case = " ".join(f"WHEN NOT {ok} THEN '{c}'" for c, ok in _SOURCE_COLUMNS)
-    found = conn.execute(f"SELECT name, CASE {case} END FROM sources ORDER BY name").fetchall()
+    found = conn.execute(f"SELECT name, CASE {case} END FROM sources ORDER BY name").fetchall()  # noqa: S608 — fixed SQL fragments, values go as parameters
     return {r[0]: r[1] for r in found if r[1] is not None}
 
 

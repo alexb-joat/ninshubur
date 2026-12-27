@@ -78,8 +78,9 @@ class Rig:
             self.env.fr.conn.execute("UPDATE explorer_frontier SET status='queued' WHERE url=?", (url,))
         how = OrderRead(self.order.how, frozenset())
         run = Running(by_id={"fees": self.order})
-        from ninshubur.explorer.cycle import run_cycle
         import asyncio
+
+        from ninshubur.explorer.cycle import run_cycle
         asyncio.run(run_cycle(self.env.gate, InProcess_(), 10, on_records=run.on_records(self.writer), orders={"fees": how}))
         if ingest:
             from ninshubur.config import load_config
@@ -263,7 +264,7 @@ def test_the_command_prints_the_report_and_json(rig, capsys):
     assert (c["field"], c["was"], c["now"], c["link"]) == ("price", "40 EUR", "45 EUR", URL)
 
 
-def test_forget_company_as_typed_removes_the_old_values_of_what_it_removes(env, home):
+def test_forget_company_as_typed_removes_the_old_values_of_what_it_removes(env, home):  # noqa: F811 (the fixture above)
     """SAFETY: the real ``find`` and ``forget``, on postings that have history."""
     ids = [r["id"] for r in env.conn.execute("SELECT id FROM items WHERE kind='hiring'")]
     with env.conn:

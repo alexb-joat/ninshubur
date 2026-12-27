@@ -633,7 +633,7 @@ def rollup(conn: sqlite3.Connection, resolver: Resolver, policy: Policy, now: fl
     UNIQUE(kind, entity_key, at, source), so postings of one company published in the same second by
     the same source share one row (the lowest item id)."""
     now = time.time() if now is None else now
-    srcs = {r["name"]: r for r in rows(conn, f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}
+    srcs = {r["name"]: r for r in rows(conn, f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}  # noqa: S608
     want: dict[tuple[str, float, str], tuple] = {}
     aliases: dict[str, tuple[str, str]] = {}
     alias_rows: list[tuple[str, str, str]] = []

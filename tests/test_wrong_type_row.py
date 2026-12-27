@@ -9,7 +9,6 @@ import json
 import pytest
 
 from ninshubur import web
-
 from ninshubur.__main__ import main
 from tests.conftest import DEFAULT_SOURCES, NOW, SAMPLE_ROUTES, Env, write_config, write_profiles
 from tests.test_web import Page
@@ -32,7 +31,7 @@ def two_sources(home) -> Env:
 @pytest.mark.parametrize("column", sorted(BAD))
 def test_a_wrong_typed_value_costs_only_its_source(home, capsys, column):
     env = two_sources(home)
-    env.conn.execute(f"UPDATE sources SET {column}=? WHERE name='confs'", (BAD[column],))
+    env.conn.execute(f"UPDATE sources SET {column}=? WHERE name='confs'", (BAD[column],))  # noqa: S608 — fixed SQL fragments, values go as parameters
     asyncio.run(env.scheduler.run_once())
     asyncio.run(env.scheduler.run_once())
     assert env.source("other")["last_run_at"] is not None, "the good source was not asked"
@@ -42,7 +41,7 @@ def test_a_wrong_typed_value_costs_only_its_source(home, capsys, column):
         main([command])
     out = capsys.readouterr().out
     assert "other" in out and f"wrong type in {column}" in out
-    kept = env.conn.execute(f"SELECT {column} FROM sources WHERE name='confs'").fetchone()
+    kept = env.conn.execute(f"SELECT {column} FROM sources WHERE name='confs'").fetchone()  # noqa: S608 — fixed SQL fragments, values go as parameters
     assert kept[0] == BAD[column], "the value was changed"
 
 
@@ -51,7 +50,7 @@ def test_the_readers_skip_and_name_a_wrong_typed_row(home, capsys, monkeypatch, 
     env = two_sources(home)
     asyncio.run(env.scheduler.run_once())  # both have items before the row goes wrong
     write_profiles(home)
-    env.conn.execute(f"UPDATE sources SET {column}=? WHERE name='confs'", (BAD[column],))
+    env.conn.execute(f"UPDATE sources SET {column}=? WHERE name='confs'", (BAD[column],))  # noqa: S608 — fixed SQL fragments, values go as parameters
     monkeypatch.setattr("ninshubur.__main__.time.time", lambda: NOW)
     why = f"wrong type in {column}"
     for command in (["sources", "list"], ["sources", "review", "confs"]):
@@ -60,7 +59,7 @@ def test_the_readers_skip_and_name_a_wrong_typed_row(home, capsys, monkeypatch, 
     assert main(["sources", "review", "confs", "--clear"]) == 1, "cleared a row it can't read"
     for command in (["suggest"], ["companies"]):
         assert main(command) == 0, command
-    assert env.conn.execute(f"SELECT {column} FROM sources WHERE name='confs'").fetchone()[0] == BAD[column]
+    assert env.conn.execute(f"SELECT {column} FROM sources WHERE name='confs'").fetchone()[0] == BAD[column]  # noqa: S608
     page = Page(home, web.DEFAULT_FRAME_ANCESTORS)
     try:
         for path in ("/api/state", "/api/results"):

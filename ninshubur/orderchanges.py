@@ -10,7 +10,6 @@ a page is no change. A page that was refused or failed, or that answered without
 from __future__ import annotations
 
 import sqlite3
-import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -122,7 +121,8 @@ def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
     try:
         out = {}
         for url in set(urls):
-            out.update({url: r for r in rows(conn, "SELECT * FROM explorer_frontier WHERE url=?", (url,))})
+            for r in rows(conn, "SELECT * FROM explorer_frontier WHERE url=?", (url,)):
+                out[url] = r
         return out
     finally:
         conn.close()
@@ -130,7 +130,8 @@ def _pages(home: Path, urls: Iterable[str]) -> dict[str, dict]:
 
 def changes(conn: sqlite3.Connection, order: Order, home: Path, since: float | None = None) -> dict:
     """``{"order", "changes", "unsure", "gone", "unread", "left_out"}``. ``changes`` has one entry per field that changed (its
-    latest change, at or after ``since``), ``unsure`` the differences that may be no change in time, ``gone`` the records the last read of their page no longer had, ``unread`` the pages whose
+    latest change, at or after ``since``), ``unsure`` the differences that may be no change in time, ``gone`` the records their page no longer had at its last read,
+    ``unread`` the pages whose
     last read told nothing. Records a detector flagged are only counted."""
     found = rows(conn, """SELECT id, uid, title, attrs, first_seen_at, fetched_at, tainted FROM items
                           WHERE source='explorer' AND kind='discovery' AND json_extract(attrs, '$.order')=?

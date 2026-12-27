@@ -161,7 +161,7 @@ class Suggester:
     # -- helpers --------------------------------------------------------------------------------
     def source(self, name: str) -> dict | None:
         if name not in self._sources:
-            self._sources[name] = one(self.conn, f"SELECT * FROM sources WHERE name=? AND name NOT IN ({UNREADABLE_SOURCES})", (name,))
+            self._sources[name] = one(self.conn, f"SELECT * FROM sources WHERE name=? AND name NOT IN ({UNREADABLE_SOURCES})", (name,))  # noqa: S608
         return self._sources[name]
 
     def _tier(self, item: dict) -> int:

@@ -494,7 +494,8 @@ def test_a_label_of_today_is_dated_and_one_with_an_impossible_date_does_not_hide
 @pytest.mark.parametrize("meta", [{}, {"results": {}}, {"results": {"total": "9"}}, {"results": {"total": True}}, {"results": {"total": 0}}, 5])
 def test_an_answer_that_does_not_say_how_many_there_are_is_not_counted(meta):
     out = Shelf(A).read("label", A, {**_body(_label(A)), "meta": meta}).read("recall", A, {**_body(_recall(A)), "meta": meta}).out()
-    assert f"the newest of the labels with a drug interactions section or a boxed warning openFDA has for {A}, it doesn't say how many" in out and "the only label" not in out
+    assert f"the newest of the labels with a drug interactions section or a boxed warning openFDA has for {A}, it doesn't say how many" in out
+    assert "the only label" not in out
     assert f"  showing 1 of the recalls openFDA found for {A} on 2026-10-12 UTC, it doesn't say how many" in out
 
 

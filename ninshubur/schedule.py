@@ -35,8 +35,7 @@ from . import admission, clockwatch, control, heartbeat, lockfile, sdnotify
 from .adapters.base import Adapter, FetchPlan, all_adapters, get_adapter, reader_version, source_hosts
 from .boards import OVERLAY
 from .config import Config, ConfigError, SourceConfig, load_config
-from .db import (UNREADABLE_SOURCES, j, ledger_estimated, ledger_sum, one, rows, uj, unreadable_sources,
-                 unreadable_text)
+from .db import UNREADABLE_SOURCES, j, ledger_estimated, ledger_sum, one, rows, uj, unreadable_sources, unreadable_text
 from .fetch import RETRY_AFTER_WAIT_MAX_S, STOPPED, Fetcher, reachable
 from .ingest import Ingestor, IngestReport
 from .live import HUB, LiveSocket, current_source
@@ -780,7 +779,7 @@ class Scheduler:
         crawl lock and asking whether the network is up. ``run`` keeps it, so its report names the source and the fix."""
         now = self.now() if now is None else now
         out = []
-        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
+        for row in rows(self.conn, "SELECT * FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "  # noqa: S608
                                    f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at"):
             src = self.cfg.sources.get(row["name"])
             if src is None or not self._usable(src):
@@ -1354,7 +1353,7 @@ class Scheduler:
 
     def idle_event(self) -> dict:
         """What a viewer sees between fetches: nothing fetching, and which source is due next."""
-        row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "
+        row = one(self.conn, "SELECT name, next_due_at FROM sources WHERE enabled=1 AND health IN ('ok','suspect') "  # noqa: S608
                              f"AND name NOT IN ({UNREADABLE_SOURCES}) ORDER BY next_due_at LIMIT 1")
         stopped = control.stop_path(self.home).exists()
         return {"step": "idle", "ts": round(time.time(), 3), "source": None, "verdict": "stopped" if stopped else "idle",

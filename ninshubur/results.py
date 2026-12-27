@@ -266,7 +266,7 @@ def rows(profile: str, *, conn: sqlite3.Connection, cfg: Config | None = None, h
     suggested = _suggestions(conn, profile)
     answers = _answers(conn, profile)
     fetched = {int(r[0]): r[1] for r in conn.execute("SELECT id, source_url FROM items WHERE kind='hiring' AND tainted=0 AND held=0")}
-    tiers = {r[0]: r[1] for r in conn.execute(f"SELECT name, tier FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}
+    tiers = {r[0]: r[1] for r in conn.execute(f"SELECT name, tier FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})")}  # noqa: S608
     out = []
     for c in summaries:
         name = clean(c.name, 80)
@@ -978,7 +978,8 @@ LEFT_OUT = (("left_out_by_words", orderwords.named), ("left_out_by_keep", orderk
 def left_out_table(table: dict) -> dict:
     """The rows the order's words and conditions left out, as a table of their own: its last column says which did it."""
     gone = [{**r, LEFT_BY: ", ".join(map(said, r["by"]))} for key, said in LEFT_OUT for r in table.get(key, {}).get("rows", [])]
-    return {**{k: v for k, v in table.items() if k not in (*dict(LEFT_OUT), "left_out_sites", "stopped_sites", "records_lost")}, "left_out": 0, "rows": gone, "fixed": (*ORDER_FIXED, LEFT_BY)}
+    return {**{k: v for k, v in table.items() if k not in (*dict(LEFT_OUT), "left_out_sites", "stopped_sites", "records_lost")},
+            "left_out": 0, "rows": gone, "fixed": (*ORDER_FIXED, LEFT_BY)}
 
 
 def money_columns(order) -> list[str]:

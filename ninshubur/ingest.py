@@ -432,7 +432,8 @@ class Ingestor:
         rep.boards = self.store_boards(name, parsed.boards)
         self.conn.execute("UPDATE source_stats SET items_total=items_total+? WHERE source=?", (rep.stored, name))
         if clean_doc and parsed.items:
-            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i) and i.attrs.get("classification") != "SEEKING_WORK"])
+            self._snapshot(name, [i for i in parsed.items if i.taint_severity is None and not self.forgotten.blocks(i)
+                                  and i.attrs.get("classification") != "SEEKING_WORK"])
             rep.snapshot = True
         rep.health_after = health
         r = self.source(name)
@@ -757,7 +758,7 @@ class Ingestor:
         last = one(self.conn, "SELECT value FROM meta WHERE key='last_decay_at'")
         if last and now - float(last["value"]) < 7 * 86400:
             return 0
-        for row in self.conn.execute(f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})").fetchall():
+        for row in self.conn.execute(f"SELECT name, tier, reputation FROM sources WHERE name NOT IN ({UNREADABLE_SOURCES})").fetchall():  # noqa: S608
             default = float(self.policy.tier(int(row["tier"]))["reputation"])
             new = row["reputation"] + (default - row["reputation"]) * self.rep.get("decay_weekly", 0.10)
             self.conn.execute("UPDATE sources SET reputation=? WHERE name=?", (new, row["name"]))
