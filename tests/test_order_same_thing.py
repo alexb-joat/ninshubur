@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import pytest
 
-from ninshubur import orders
+from ninshubur import orders, results
 from ninshubur.config import load_config
 from ninshubur.db import connect
+from ninshubur.explorer import handoff
 from ninshubur.explorer.handoff import Writer, read_inbox
+from ninshubur.explorer.reach import orders as reach_orders
 from ninshubur.explorer.reach.orders import Running
 from ninshubur.logs import JsonlLog
 from ninshubur.orders import records_since
@@ -226,3 +228,170 @@ def test_a_page_that_gains_a_day_later_shows_each_day_once(hall):
     hall.read(ALL, gig(starts="2027-06-10"))
     hall.read(ALL, gig(starts="2027-06-10"), gig(starts="2027-06-17", place="Loft"))
     assert hall.rows("starts", "place") == [("2027-06-10", None), ("2027-06-17", "Loft")]
+
+
+# -- what an order requires makes a record another one ---------------------------------------------------------------------
+def needs(policy, home, *required, **types):
+    """A site for an order that requires ``required`` besides name and link."""
+    text = GIGS
+    for f in required:
+        text = text.replace(f"  {f}: {{type: {types.get(f, 'str')}}}", f"  {f}: {{type: {types.get(f, 'str')}, required: true}}")
+    return Site(home, policy, text)
+
+
+@pytest.mark.parametrize(("field", "kind", "one", "other"), [("place", "str", "Bergen", "Oslo"),
+                                                             ("closes", "date", "2027-06-20", "2027-07-20")])
+def test_two_lists_whose_required_values_differ_are_two_rows(home, policy, field, kind, one, other):
+    s = needs(policy, home, field, **{field: kind})
+    s.read(ALL, gig(**{field: one}))
+    s.read(MUSIC, gig(**{field: other}))
+    assert s.rows(field) == [(one,), (other,)]
+    s.conn.close()
+
+
+def test_a_required_value_written_in_another_way_is_still_one_row(home, policy):
+    s = needs(policy, home, "place")
+    s.read(ALL, gig(place="Main  Hall"))
+    s.read(OAK, gig(place="Main hall"))
+    assert s.rows("name") == [("Oak Trio",)]
+    s.conn.close()
+
+
+def test_a_required_second_link_spelled_in_another_way_is_still_one_row(home, policy):
+    text = GIGS.replace("  place: {type: str}", "  place: {type: str}\n  tickets: {type: url, required: true}")
+    s = Site(home, policy, text.replace("place: location.name}", "place: location.name, tickets: offers.url}"))
+    s.read(ALL, gig(tickets=f"{SITE}/buy/oak"))
+    s.read(MUSIC, gig(tickets=f"https://www.{HALL}/buy/oak/"))
+    assert s.rows("name") == [("Oak Trio",)]
+    s.conn.close()
+
+
+# -- links whose difference is in what a page's address usually drops ---------------------------------------------------------
+@pytest.mark.parametrize(("one", "other"), [("/#/e/1", "/#/e/2"), ("/app#!/show/1", "/app#!/show/2"),
+                                            ("/show?sid=101", "/show?sid=102")])
+def test_two_links_that_differ_by_a_route_or_a_numbered_sid_are_two_rows(hall, one, other):
+    hall.read(ALL, gig(url=SITE + one), gig(url=SITE + other))
+    hall.read(MUSIC, gig(url=SITE + other))
+    assert hall.rows("url") == [(SITE + one,), (SITE + other,)]
+    assert records_since(hall.home, hall.order, 0) == 2
+
+
+@pytest.mark.parametrize(("one", "other"), [("/#/e/1", "/#!/e/1/"), ("/e/oak-trio", "/e/oak-trio#tickets"),
+                                            ("/e/oak-trio", "/e/oak-trio#/"),
+                                            ("/e/oak-trio", "/e/oak-trio?sid=9f2c4a7b1e8d4c6a9b0f3e5d7a1c2b4e"),
+                                            ("/show?sid=101", "/show/?utm_source=a&sid=101")])
+def test_one_link_spelled_with_an_anchor_or_a_session_is_still_one_row(hall, one, other):
+    hall.read(ALL, gig(url=SITE + one))
+    hall.read(MUSIC, gig(url=SITE + other))
+    assert len(hall.rows("name")) == 1
+
+
+# -- a ``sid`` that is a short number: the visit's on one site, the thing's on another ----------------------------------------
+def test_one_thing_read_five_times_under_a_new_number_each_time_is_one_record(hall):
+    for n in (5123881, 99210043, 77120934, 3318842, 1834567890):
+        hall.read(ALL, gig(url=f"{OAK}?sid={n}"))
+    assert hall.rows("url") == [(f"{OAK}?sid=1834567890",)] and records_since(hall.home, hall.order, 0) == 1
+
+
+def test_one_number_on_every_link_of_a_page_is_the_visits(hall):
+    for n in (83641275, 99120007):
+        hall.read(ALL, gig(url=f"{OAK}?sid={n}"), gig("Ash Band", f"{SITE}/e/ash?sid={n}"))
+    assert len(hall.rows("name")) == 2 and records_since(hall.home, hall.order, 0) == 2
+
+
+def test_two_names_each_read_alone_stay_two_when_only_the_link_is_required(home, policy):
+    s = Site(home, policy, GIGS.replace("name: {type: str, required: true}", "name: {type: str}"))
+    s.read(ALL, gig(url=f"{SITE}/show?sid=101"))
+    s.read(MUSIC, gig("Ash Band", f"{SITE}/show?sid=102"))
+    assert s.rows("name") == [("Ash Band",), ("Oak Trio",)]
+    s.conn.close()
+
+
+def test_two_of_one_name_each_alone_under_a_short_number_stay_two(hall):
+    hall.read(ALL, gig(url=f"{SITE}/shop?sid=4"))
+    hall.read(MUSIC, gig(url=f"{SITE}/shop?sid=9"))
+    assert len(hall.rows("name")) == 2
+
+
+def test_two_numbers_on_one_page_name_two_things_and_one_read_alone_adds_no_row(hall):
+    one, other = f"{SITE}/show?sid=4100231", f"{SITE}/show?sid=4100977"
+    hall.read(ALL, gig(url=one), gig(url=other))
+    hall.read(MUSIC, gig(url=other))
+    assert hall.rows("url") == [(one,), (other,)]
+    assert records_since(hall.home, hall.order, 0) == 3  # the page that shows one number cannot say what it is
+
+
+@pytest.mark.parametrize("first", (4100231, 410023100, 1834567890))
+def test_a_weekly_thing_under_a_long_number_per_day_is_a_row_each_and_one_day_read_again_is_one(hall, first):
+    days = ("2027-03-01", "2027-03-08", "2027-03-15", "2027-03-22")
+    for n, day in enumerate(days):    # each day on its own page, alone, so nothing shows that the number is the thing's
+        hall.read(f"{SITE}/event?sid={first + n}", gig("Quiz Night", f"{SITE}/event?sid={first + n}", starts=day))
+    assert hall.rows("starts") == [(d,) for d in days] and records_since(hall.home, hall.order, 0) == 4
+    hall.read(MUSIC, gig("Quiz Night", f"{SITE}/event?sid=99120007", starts=days[0]))    # the same day, under a visit's number
+    assert hall.rows("starts") == [(d,) for d in days] and records_since(hall.home, hall.order, 0) == 4
+
+
+# -- what the manual says about days, records an older version kept, and going back to one -------------------------------------
+JUNE = ("2027-06-10", "2027-06-17")
+
+
+def stored(hall):
+    """Main's explorer records as they stand: id, attrs, last read."""
+    return [tuple(r) for r in hall.conn.execute("SELECT id, attrs, last_seen_at FROM items WHERE source='explorer' ORDER BY id")]
+
+
+def test_a_day_that_moves_on_a_page_with_several_is_added_and_the_old_one_stays(hall):
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    hall.read(ALL, gig(starts=JUNE[0]), gig(starts="2027-06-24"))
+    assert hall.rows("starts") == [(JUNE[0],), (JUNE[1],), ("2027-06-24",)]
+    assert records_since(hall.home, hall.order, 0) == 3
+
+
+def test_two_pages_with_another_day_each_make_one_record(hall):
+    hall.read(ALL, gig(starts=JUNE[0]))
+    hall.read(MUSIC, gig(starts=JUNE[1]))
+    assert hall.rows("starts") == [(JUNE[1],)]
+
+
+def test_the_record_an_older_version_kept_for_several_days_is_folded_into_its_day(hall, monkeypatch):
+    with monkeypatch.context() as old:   # before each day was a record of its own, the last day of a page replaced the others
+        old.setattr(reach_orders, "starts_apart", lambda order, records, *_: [""] * len(records))
+        hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert hall.rows("starts") == [(JUNE[1],)]
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert len(stored(hall)) == 3 and hall.rows("starts") == [(d,) for d in JUNE]
+    assert records_since(hall.home, hall.order, 0) == 3   # one more than the rows, while the old hand-off line is kept
+
+
+@pytest.mark.parametrize(("path", "kept"), [("/#/e/1", 2), ("/show?sid=101", 2), ("/show?sid=83641275", 1)])
+def test_a_record_kept_under_a_link_without_its_route_or_sid_shows_once_after_the_next_read(hall, monkeypatch, path, kept):
+    with monkeypatch.context() as old:   # the id an older version gave: the link without them
+        old.setattr(handoff, "_same_link", lambda value, *_: handoff.canonical(value))
+        hall.read(ALL, gig(url=SITE + path))
+    hall.read(ALL, gig(url=SITE + path))
+    assert len(stored(hall)) == kept and hall.rows("url") == [(SITE + path,)]
+
+
+def test_the_join_changes_nothing_stored_so_taking_it_away_shows_every_record_again(hall, monkeypatch):
+    hall.read(ALL, gig())
+    hall.read(MUSIC, gig(url=OAK + "/", place="Main hall"))
+    before = stored(hall)
+    assert hall.rows("name") == [("Oak Trio",)] and stored(hall) == before
+    monkeypatch.setattr(results, "_one_row_a_thing", lambda conn, order, mine: mine)
+    assert hall.rows("name") == [("Oak Trio",)] * 2 and stored(hall) == before
+
+
+def test_an_older_version_reads_on_beside_the_days_already_kept(hall, monkeypatch):
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    monkeypatch.setattr(reach_orders, "starts_apart", lambda order, records, *_: [""] * len(records))
+    monkeypatch.setattr(results, "_one_row_a_thing", lambda conn, order, mine: mine)
+    hall.read(ALL, *(gig(starts=d) for d in JUNE))
+    assert hall.rows("starts") == [(JUNE[0],), (JUNE[1],), (JUNE[1],)]   # both days stay, and the last one is there twice
+
+
+def test_branches_on_one_careers_page_stay_apart_when_the_order_requires_the_town(home, policy):
+    s = needs(policy, home, "place")
+    s.read(ALL, gig("Line cook", f"{SITE}/careers", place="Oslo"))
+    s.read(MUSIC, gig("Line cook", f"{SITE}/careers/", place="Bergen"))
+    assert s.rows("place") == [("Bergen",), ("Oslo",)]
+    s.conn.close()

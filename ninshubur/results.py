@@ -663,13 +663,16 @@ def _order_records(conn: sqlite3.Connection, order) -> tuple[list[tuple[Any, dic
 
 
 def _own_page(value: Any) -> str:
-    """A link in the one spelling the explorer gives a page (``traps.canonical``); "" for one that is no page of a single thing: none,
-    a place inside a page (``#oak``), or a site's front page."""
-    from .explorer.traps import canonical
+    """A link in the one spelling a record's id gives it (``handoff._same_link``); "" for one that is no page of a single thing: none,
+    a place inside a page (``#oak``, not a route such as ``#/e/1``), or a site's front page."""
+    from .explorer.handoff import _same_link
     try:
-        u = canonical(value) if isinstance(value, str) and value and "#" not in value else ""
-        return u if urlsplit(u).path != "/" or urlsplit(u).query else ""
-    except ValueError:
+        u = _same_link(value) if isinstance(value, str) and value else ""
+        at = urlsplit(u)
+        if "#" in value and not at.fragment:
+            return ""
+        return u if at.path != "/" or at.query or at.fragment else ""
+    except (TypeError, ValueError):
         return ""
 
 
@@ -683,7 +686,8 @@ def _address(value: Any) -> str:
         return ""
     at = urlsplit(u)
     path = _INDEX_FILE.sub("/", at.path).rstrip("/")
-    return f"{at.netloc.removeprefix('www.')}{path}?{at.query}" if path or at.query else ""
+    route = f"#{at.fragment}" if at.fragment else ""
+    return f"{at.netloc.removeprefix('www.')}{path}?{at.query}{route}" if path or at.query or route else ""
 
 
 # One sign in the shapes a site's list and its page may write it in.
@@ -710,18 +714,31 @@ def _same_day(a: Any, b: Any) -> bool:
     return a == b or isinstance(a, str) and isinstance(b, str) and a[:10] == b[:10] and 10 in (len(a), len(b))
 
 
+def _compared(value: Any, kind: str) -> str:
+    """A required value without what one value is written in two ways by: a text's case, spacing and signs (``_bare_name``), a link's
+    spelling (``_address``), the time of day in a ``date``."""
+    if not isinstance(value, str):
+        return repr(value)
+    if kind == "url":
+        return _address(value) or value
+    return value[:10] if kind == "date" else _bare_name(value)
+
+
 def _records_of_one_thing(conn: sqlite3.Connection, order, mine: list[tuple]) -> list[list[int]]:
     """The records that are one thing under two names or two spellings of its link, as places in ``mine``, each group with the record to keep
     first: the one read on the thing's own page, else the one read last. All of this is needed: one site; one address (``_address``) in
     the field the order reads from ``url``; one name (``_bare_name``), and nothing of another name at that address, as a list's row may only
-    link to another thing's page (``Clapper for Tenor bell``); no two that start on different days; and no page that gave two of them, as that
-    page then shows two things. A record that gives no start joins those of one day, and none when there are two."""
+    link to another thing's page (``Clapper for Tenor bell``); the same in every other required field (``_compared``); no two that start on
+    different days; and no page that gave two of them, as that page then shows two things. A record that gives no start joins those of one
+    day, and none when there are two."""
+    from .explorer.handoff import NAME_PATHS
     paths = (order.how.get("structured") or {}).get("map") or {}
     links = [n for n, path in paths.items() if path == "url" and order.fields.get(n, {}).get("type") == "url"]
-    named = [n for n, path in paths.items() if path in ("name", "headline", "title", "legalName", "itemOffered.name")]
+    named = [n for n, path in paths.items() if path in NAME_PATHS]
     starts = [n for n, path in paths.items() if path.split(".")[-1] == "startDate" and order.fields.get(n, {}).get("type") in ("date", "datetime")]
     if len(links) != 1 or not named:
         return []
+    apart = [f for f in order.required if f not in (links[0], *named, *starts)]    # what the order says makes a record another one
     there: dict[tuple, list[int]] = {}
     for n, (_, a, fields, _) in enumerate(mine):
         if to := _address(fields.get(links[0])):
@@ -731,20 +748,24 @@ def _records_of_one_thing(conn: sqlite3.Connection, order, mine: list[tuple]) ->
         names = {tuple(_bare_name(mine[n][2].get(f)) for f in named) for n in those}
         if len(those) < 2 or len(names) > 1 or not all(names.pop()):
             continue
-        days: list[list[int]] = []
-        undated = []
+        alike: dict[tuple, list[int]] = {}
+        for n in those:
+            alike.setdefault(tuple(_compared(mine[n][2].get(f), order.fields[f].get("type")) for f in apart), []).append(n)
+        for same in alike.values():
+            days: list[list[int]] = []
+            undated = []
 
-        def when(n: int) -> list:
-            return [mine[n][2].get(f) for f in starts]
-        for n in sorted(those, key=lambda n: -len(str(when(n)))):    # those with a time first: a day without one may be any of its times
-            fits = [d for d in days if all(_same_day(x, y) for m in d for x, y in zip(when(n), when(m), strict=True))]
-            if not any(when(n)):
-                undated.append(n)
-            elif len(fits) == 1:
-                fits[0].append(n)
-            else:
-                days.append([n])
-        groups += [days[0] + undated] if len(days) == 1 else [*days, undated]
+            def when(n: int) -> list:
+                return [mine[n][2].get(f) for f in starts]
+            for n in sorted(same, key=lambda n: -len(str(when(n)))):    # those with a time first: a day without one may be any of its times
+                fits = [d for d in days if all(_same_day(x, y) for m in d for x, y in zip(when(n), when(m), strict=True))]
+                if not any(when(n)):
+                    undated.append(n)
+                elif len(fits) == 1:
+                    fits[0].append(n)
+                else:
+                    days.append([n])
+            groups += [days[0] + undated] if len(days) == 1 else [*days, undated]
     if not (groups := [g for g in groups if len(g) > 1]):
         return []
     read_on: dict[int, set] = {}    # the pages a record was read on before its latest one

@@ -44,6 +44,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from .. import detectors, money
 from .. import orders as order_files
@@ -122,22 +123,67 @@ def record_id(r: dict) -> str:
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
-def _same_link(value):
+SHORT_SID = 6    # a guess: a visit's number this short could be guessed by trying, and a site rarely has a million things
+
+
+def _same_link(value, numbered: bool = True):
+    """A record's link as what tells one record from another: ``traps.canonical``, which is made for fetching, with the two things it
+    drops that can name another thing put back. A route after ``#`` (``#/e/1``, ``#!/e/1``; an anchor such as ``#tickets`` is not one) and a
+    ``sid`` that is a number: of up to ``SHORT_SID`` digits always, of up to ten when ``numbered``; a session in letters or longer stays out."""
     try:
-        return canonical(value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        said = urlsplit(value)
+        at = urlsplit(canonical(value))
+        sid = [(k, v) for k, v in parse_qsl(said.query)
+               if k.lower() == "sid" and v.isdigit() and len(v) <= (10 if numbered else SHORT_SID)]
+        query = urlencode(sorted(parse_qsl(at.query, keep_blank_values=True) + sid))
+        route = said.fragment.removeprefix("!").rstrip("/")
+        return urlunsplit((at.scheme, at.netloc, at.path, query, route if route.startswith("/") else ""))
     except ValueError:  # not an address: the line check refuses it, so its id is never used
         return value
 
 
-def order_record_id(order: order_files.Order, fields: dict, site: str, start: str = "") -> str:
+NAME_PATHS = ("name", "headline", "title", "legalName", "itemOffered.name")    # the structured values that are a thing's name
+
+
+def sid_names_things(order: order_files.Order, records: list[dict]) -> bool:
+    """Whether one page's links show that a long numbered ``sid`` names the thing there: two of them differ in it. A visit's number is the
+    same on every link of a page and new at the next read."""
+    said = set()
+    for fields in records:
+        for n, v in fields.items():
+            if order.fields.get(n, {}).get("type") == "url" and _same_link(v) != _same_link(v, False):
+                said.add(tuple(x for k, x in parse_qsl(urlsplit(v).query) if k.lower() == "sid"))
+    return len(said) > 1
+
+
+def order_record_id(order: order_files.Order, fields: dict, site: str, start: str = "", numbered: bool = False) -> str:
     """The same record read again gets the same id: the order, the site and the values of its required fields (all of its
     fields when none is required), so a changed price updates the record main holds instead of adding another. A link counts by its
     canonical form (``traps.canonical``: no tracking parameters, the query sorted), so a list that links to a page with
     ``?utm_source=list`` names the same record as the page itself. ``start`` is for a record its page tells apart from another by the
-    day it starts (``reach.orders.starts_apart``), and is part of the id then; every other record has none, so its day may move."""
+    day it starts (``reach.orders.starts_apart``), and is part of the id then; every other record has none, so its day may move.
+
+    A ``sid`` of seven to ten digits counts when the page shows that it names things (``numbered``, ``sid_names_things``). Otherwise it
+    may be the visit's, so it is left out and the thing's name, with the day of its ``startDate`` when the order reads one, stands for it;
+    a record with no name keeps it."""
+    from ..results import _bare_name
     names = order.required or sorted(fields)
-    key = json.dumps([order.id, site, [[n, _same_link(fields.get(n)) if order.fields.get(n, {}).get("type") == "url" else fields.get(n)]
-                                       for n in names], *([start] if start else [])], sort_keys=True, ensure_ascii=False, default=str)
+    said = [n for n, path in ((order.how.get("structured") or {}).get("map") or {}).items() if path in NAME_PATHS]
+    bare = [_bare_name(fields.get(n)) for n in said]
+    links = [n for n in names if order.fields.get(n, {}).get("type") == "url"]
+    drop = not numbered and bool(bare) and all(bare)
+    values = [[n, _same_link(fields.get(n), not drop) if n in links else fields.get(n)] for n in names]
+    named = []
+    if drop and any(_same_link(fields.get(n)) != _same_link(fields.get(n), False) for n in links):
+        if not set(said) <= set(names):
+            named = [["sid", bare]]
+        mapped = (order.how.get("structured") or {}).get("map") or {}
+        days = [str(fields[n])[:10] for n, path in mapped.items() if path.split(".")[-1] == "startDate" and fields.get(n)]
+        if days:    # two of one name on two days are two things; a lost one is worse than one shown twice
+            named.append(["day", days])
+    key = json.dumps([order.id, site, values, *([start] if start else []), *named], sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(key.encode()).hexdigest()[:24]
 
 
@@ -164,12 +210,13 @@ class Writer:
                        "found_at": round(self.now(), 3)} for r in records])
 
     def order_record(self, order: order_files.Order, fields: dict, *, site: str, page: str, stage: str,
-                     taint: tuple[str, ...] | list[str] = (), start: str = "", again: bool = False) -> bool:
+                     taint: tuple[str, ...] | list[str] = (), start: str = "", again: bool = False,
+                     numbered: bool = False) -> bool:
         """Hand off one record of ``order`` (line version 2). The line is checked here with the reader's own check, for this
         order only while it is running, so the explorer never writes a line main would refuse: a refused record is counted
-        in ``refused`` and ``reasons`` (the reader's reason codes) and not written. ``start``: see ``order_record_id``. Returns whether
+        in ``refused`` and ``reasons`` (the reader's reason codes) and not written. ``start``, ``numbered``: see ``order_record_id``. Returns whether
         the line was written."""
-        line = {"v": ORDER_VERSION, "id": order_record_id(order, fields, site, start), "order": order.id, "fields": fields, "site": site,
+        line = {"v": ORDER_VERSION, "id": order_record_id(order, fields, site, start, numbered), "order": order.id, "fields": fields, "site": site,
                 "page": page, "stage": stage, "taint": list(taint), "found_at": round(self.now(), 3), **({"again": True} if again else {})}
         try:
             raw = json.dumps(line, ensure_ascii=False).encode()
