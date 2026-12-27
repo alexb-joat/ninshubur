@@ -16,6 +16,7 @@ from ninshubur.db import connect
 from ninshubur.explorer import killswitch, store
 from ninshubur.explorer.frontier import SCHEMA as FRONTIER_SCHEMA
 from ninshubur.explorer.handoff import INBOX_SCHEMA, out_dir
+from ninshubur.pace import SharedPace, pace_path
 from tests.conftest import DEFAULT_SOURCES, SAMPLES, Env, write_config, write_profiles
 from tests.conftest import NOW as SAMPLES_NOW
 
@@ -797,3 +798,21 @@ def test_a_source_whose_date_is_current_but_not_later_than_the_lapsed_one_gets_a
     env.scheduler.sync_sources()
     assert env.source("confs")["health"] in ("ok", "suspect")
     assert "source_stopped" not in codes(health.read(home, env.clock.now()))  # the command has the real clock, the test its own
+
+
+def stored_wait(home, host, until):
+    SharedPace(pace_path(home), lambda: NOW).hold(host, until)
+
+
+@pytest.mark.parametrize("name", ["ex.org", "www.ex.org"])
+def test_a_queue_whose_only_site_asked_for_more_time_is_no_idle_explorer(home, name):
+    explorer_rows(home, fetched_at=NOW - 24 * H, queued=2)
+    stored_wait(home, name, NOW + 18 * H)
+    assert health.check(home, NOW).state == "ok"
+    conn = explorer_conn(home)  # one URL that could be read is enough for the alarm, and only such URLs are counted
+    conn.execute("INSERT INTO explorer_frontier(url, site, host, shape, depth, added_at, status) "
+                 "VALUES ('https://free.example/','free.example','free.example','s',0,?,'queued')", (NOW - 5 * H,))
+    conn.commit()
+    conn.close()
+    h = health.check(home, NOW)
+    assert codes(h) == ["explorer_idle"] and "1 URL waits" in h.why[0].text

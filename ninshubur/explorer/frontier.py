@@ -305,7 +305,8 @@ class Frontier:
             SELECT * FROM (
               SELECT f.*, s.stage, COALESCE(g.n, 0) AS good_pages,
                      CASE WHEN g.n > 0 THEN 0 WHEN s.pages_total = 0 OR f.order_id IS NOT NULL THEN 1 ELSE 2 END AS turn,
-                     ROW_NUMBER() OVER (PARTITION BY f.site ORDER BY f.added_at, f.url) AS k
+                     ROW_NUMBER() OVER (PARTITION BY f.site  -- a page that was busy goes behind its site's other links
+                                        ORDER BY COALESCE(f.outcome LIKE 'busy %', 0), f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
                 LEFT JOIN good g ON g.site = f.site
               WHERE f.status='queued' AND s.status='open' AND {NOT_WAITING} {left_out}

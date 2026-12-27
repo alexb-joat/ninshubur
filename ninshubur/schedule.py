@@ -1375,7 +1375,8 @@ class Scheduler:
             row = self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM fetches").fetchone()
             gate = self.fetcher.gate
             now = self.now()
-            waiting = any(now < st.retry_after_until <= now + RETRY_AFTER_WAIT_MAX_S or st.last_request_at + gate.min_gap > now for st in gate.hosts.values())
+            waiting = any(0 < gate.held(host) <= RETRY_AFTER_WAIT_MAX_S or st.last_request_at + gate.min_gap > now  # held: stored too
+                          for host, st in list(gate.hosts.items()))
             return int(row[0]), waiting
         except (sqlite3.Error, AttributeError, TypeError):
             return -1, False   # unreadable: no progress is claimed
