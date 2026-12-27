@@ -6,12 +6,6 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ## Unreleased
 
-### Fixed (waits a site asks for)
-
-- A wait asked for under a site's plain name or its `www.` name holds both, and a wait is noted even when the busy page breaks off while being read. A wait that could not be saved (a locked file, a full disk) is saved later.
-- The explorer asks a busy page after its site's other links.
-- `health` no longer calls the explorer idle while every queued site has asked for more time.
-
 ### Added
 
 - A `money` field reads a plain number under a column head or a label that ends with its currency: `45` under `Price (£)`, `Fee in EUR` or `Price £`. Beside the currency the head may hold only plain price words, so `Price (£000)`, `Umsatz in Mrd. €` and `Price in pence (£)` give none. Neither does a table whose caption speaks of thousands, pence or a currency, nor a row below a second head or below a line that does (`In thousands`).
@@ -101,6 +95,9 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- A wait asked for under a site's plain name or its `www.` name holds both, and a wait is noted even when the busy page breaks off while being read. A wait that could not be saved (a locked file, a full disk) is saved later.
+- The explorer asks a busy page after its site's other links.
+- `health` no longer calls the explorer idle while every queued site has asked for more time.
 - A list of people gives no rows: a table, a set of blocks or what a recipe read is left out when more than half of its names look like a person's (`Anna Kowalski`, `Jan de Vries`, `Hill, Jane`, `dott. E. Kemp`), or exactly half with a common given name among them, whatever stands beside them. Before, only a label such as `Occupation`, `Age` or `Captain` stopped such a list, so staff, members and players under `Name | Town | Trade` came through, and a recipe was never asked. Sole traders whose name has a trade's word (`Tom Reed Plumbing`) and some other lists still come through. The price is large: lists of things whose names are written like people's (`Tenor Bell`, `Bench Plane`) are lost, also with prices, and so is a list whose names stand in a script other than Latin or Cyrillic (Chinese, Arabic, Hindi, Bengali, Thai). In a blind test on 40 invented lists of things, many named like people on purpose, 33 gave no rows, against 2 before. After that, columns headed `Boat`, `Pub`, `Hotel`, `Film`, `Course`, `Route` and the like stop only when most names are surely people's, which leaves 28 of those 40 lost; it is no rate for real sites. The usage guide says which names count and what can still get through.
 - On a page about one thing, a price from its structured data is left empty in two cases where the page's text speaks against it: an old price (the first price under the thing's name is that amount struck through, with a lower one in the same line: `£11.00` beside a struck `£13.50`), and a price of 0 where the page says `Price on request` and its text has no 0 and no known word for free, but for delivery and the like. In every other case the value stays.
 - When two programs opened a new data folder at the same moment, one could rarely stop with `database schema has changed`. The tables are now made under the write lock, so the second one waits for the first.
