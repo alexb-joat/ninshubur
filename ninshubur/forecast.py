@@ -7,7 +7,8 @@
   pages a run times the runs it made a calendar day, from the heartbeat, sleep included, refused runs left out); and what the
   order's sites give in that many runs, with the other running orders beside it. That last one is played through with the
   explorer's own planner and trial ladder (``planned_pages``) over the pages that wait now, the running orders taking turns for the
-  places of a run; on a site they share, an older order's pages may come before this one's. It is the first day's number; ``later`` is the same with every open site admitted.
+  places of a run; on a site they share, an older order's pages may come before this one's. It is the first day's number; ``later`` is the
+  same with every open site admitted.
   A limit with no data behind it is left out of the minimum and says so. Runs counted over less than a day, mostly refused, or
   not measured at all make the number "a guess"; so does another running order on one of its sites (what each finds there is not
   known), and an order that has only search words.

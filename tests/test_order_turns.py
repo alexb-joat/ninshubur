@@ -7,7 +7,6 @@ from collections import Counter
 
 from ninshubur.explorer.cycle import OrderRead, order_batch, run_cycle
 from ninshubur.explorer.reach import orders as reach_orders
-
 from tests.conftest import NOW, needs_linux
 from tests.test_explorer_cycle_orders import HOW, Asked, mixed
 from tests.test_explorer_ladder import Env, site
