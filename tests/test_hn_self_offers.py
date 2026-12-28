@@ -36,6 +36,19 @@ OFFERS = [
     "We are a boutique studio and we're available for new projects. s@example.io",
     "I am searching for an internship in data science.",
     "SEEKING WORK | SEO consultant | EU",
+    # wordings the first patterns missed, one of each kind
+    "St. Louis, MO. Seeking freelance work. nell@example.org",
+    "Location: Bristol Remote: yes Relocation: open Technologies: C++ Resume: hugh.example/r.pdf Email: hugh@example.com",
+    "I'm a student looking for a summer internship in embedded systems.",
+    "Available for freelance work. Motion design and video.",
+    "I do logo and icon design. Portfolio: tinyfoxmark.example, email hey@tinyfoxmark.example",
+    "I'm interested in this position. My email is femi.a@example.org",
+    "Our studio is looking for new clients. Branding and web. hi@fernandflint.example",
+    "My wife is looking for a job in UX research. Her email: noor.v@example.org",
+    "Product designer | Remote | Open to work | Portfolio: signe.example",
+    "Senior Vue developer. 10+ years. EU time zone. bogdan@example.org",
+    "Is this role open to someone in Peru? I've got ten years of .NET. inti@example.com",
+    "I'm between contracts and can start on Monday. SRE. 555 010 0171",
 ]
 NOT_OFFERS = [
     "Acme Inc | SDR | Remote | jobs@acme.example",
@@ -51,6 +64,16 @@ NOT_OFFERS = [
     "Fir | SRE | Location: Rome Remote: no Send your CV: fir@fir.example",
     "I'm looking for a contract developer for three weeks.",
     "Our team is hiring, and I'm happy to answer questions.",
+    "I'm looking for a role description, the link only shows the company page.",
+    "I'm looking for work-life balance, and most posts don't mention it.",
+    "I am open to work permits questions, but ask our HR team first.",
+    "Yarrow | Developer | Remote I'm available immediately for calls with candidates. tess@yarrow.example",
+    "Onyx | SEEKING FREELANCER | I'm looking for remote contract work to be done on our API. dev@onyxmill.example",
+    "People seeking work should post in the other thread.",
+    "Hi, I'm Dev, engineering lead at Pikework. We're looking for a senior Elixir engineer. Write to dev@pikework.example",
+    "I'm looking for freelance work done on my garden app, iOS. Contact: gus@example.net",
+    "I've been here for two years. Ask me anything about the team: lin@linnet.example",
+    "Role: Go developer Location: Madrid Remote: yes, in Spain Relocation: yes Contact: go@almenara.example",
 ]
 OFFER = "SEEKING WORK | Location: 9 Invented Street, Exford | born 1988 | ada.quillon@example.org | +1 555 010 0100 | Ada Quillon"
 POST = "Acme Inc | Sales Development Representative | Lisbon | Apply: jobs@acme.example"
