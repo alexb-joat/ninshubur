@@ -1,5 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Running orders take turns for the places of a run, and a place an order cannot use goes to the next one that can."""
-# Copyright (c) 2026 Alex
 from __future__ import annotations
 
 import asyncio
