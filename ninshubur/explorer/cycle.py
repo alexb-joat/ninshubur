@@ -319,7 +319,8 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
     """The URLs a cycle reads, in order: first the queued ones, ``fr.next_batch`` without the URLs of an order not in ``orders`` (when ``orders`` is
     given: paused, finished, a draft, or gone) or with no pages left today in ``left``, and without a URL whose order used its last
     page on an earlier URL of this batch. ``left`` is counted down as URLs are given out. After them, with what room is left under
-    ``limit``, the pages of ``orders`` that are due for another read (``Frontier.due_again``), one per site in all.
+    ``limit``, the pages of ``orders`` that are due for another read (``Frontier.due_again``), one per site in all. With two or
+    more orders that have pages to read, they take turns for the places (``_in_turns``).
     ``explore run --dry-run`` plans with it too, so what it lists is what the run would read."""
     skip = {i for i, k in left.items() if k <= 0}
     if orders is not None:
@@ -330,6 +331,13 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
     # never leave a multiple of four to read, so there it is the second of the three.
     share = {i: 2 for i, o in (orders or {}).items() if isinstance(o, OrderRead) and o.per_day == 3}
     late ={oid: fr.due_again({oid: 2 * wait}, limit) for oid, wait in waits.items()}
+    if len((fr.queued_orders() - skip) | set(waits)) > 1:
+        every = fr.next_batch(_EVERY, skip_orders=skip, per_order=True)
+        first = dict.fromkeys(r["order_id"] for r in every if r["order_id"] is not None)  # by their best URL
+        first.update(dict.fromkeys(i for i, w in waits.items() if fr.due_again({i: w}, 1)))
+        if len(first) > 1:
+            yield from _in_turns(fr, limit, orders, left, list(first), every, waits, late, share)
+            return
     sites: set[str] = set()
     room = limit
     for row in fr.next_batch(limit, skip_orders=skip):
@@ -361,6 +369,79 @@ def order_batch(fr, limit: int, orders: Mapping | None, left: dict[str, int]):
             if left[oid] <= 0:
                 continue
             left[oid] -= 1
+        yield row
+
+
+_EVERY = 1 << 40  # no limit: every queued URL that stands first for its site and order
+
+
+def _in_turns(fr, limit: int, orders: Mapping | None, left: dict[str, int], ids: list[str], every: list[dict],
+              waits: dict, late: dict, share: dict):
+    """``order_batch`` for two or more orders. A URL of no order keeps its place in the ranking; a place that ranks as an order's
+    goes to the order whose turn it is, and past one that can use none (no pages left today, or only sites this batch has).
+    The order that had the fewest pages today starts, so a site that two orders wait for changes hands from run to run."""
+    def used(oid: str) -> int:
+        o = (orders or {}).get(oid)
+        return o.per_day - left[oid] if oid in left and isinstance(o, OrderRead) and o.per_day else 0
+
+    ring = deque(sorted(ids, key=used))  # a stable sort: equals stay in the order of their best URL
+    queues: dict[str, deque] = {i: deque() for i in ids}
+    for row in every:
+        if row["order_id"] is not None:
+            queues[row["order_id"]].append(row)
+    sites: set[str] = set()
+
+    def free(pages) -> dict | None:
+        while pages:
+            row = pages.popleft()
+            if row["site"] not in sites:
+                return row
+        return None
+
+    def turn(pick) -> dict | None:
+        for _ in range(len(ring)):
+            oid = ring[0]
+            ring.rotate(-1)
+            if left.get(oid, 1) > 0 and (row := pick(oid)) is not None:
+                if oid in left:
+                    left[oid] -= 1
+                return row
+        return None
+
+    late = {i: deque(pages) for i, pages in late.items()}
+
+    def new_page(oid: str) -> dict | None:
+        # the quarter for re-reads, as in ``order_batch``: it goes before the order's next new page
+        if queues[oid] and late.get(oid) and oid in left and left[oid] % 4 == share.get(oid, 0) and (old := free(late[oid])):
+            return old
+        return free(queues[oid])
+
+    room = limit
+    for row in every:
+        if room <= 0:
+            return
+        if row["order_id"] is not None:
+            row = turn(new_page)
+        elif row["site"] in sites:
+            row = None
+        if row is not None:
+            sites.add(row["site"])
+            room -= 1
+            yield row
+    while room > 0 and (row := turn(new_page)) is not None:  # a re-read took a place that ranked as a new page's
+        sites.add(row["site"])
+        room -= 1
+        yield row
+    due: dict[str, deque] = {}
+
+    def due_page(oid: str) -> dict | None:
+        if oid not in due:
+            due[oid] = deque(fr.due_again({oid: waits[oid]}, _EVERY, skip_sites=sites) if oid in waits else ())
+        return free(due[oid])
+
+    while room > 0 and (row := turn(due_page)) is not None:
+        sites.add(row["site"])
+        room -= 1
         yield row
 
 

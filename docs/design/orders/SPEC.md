@@ -144,8 +144,9 @@ Shown in the preview and on apply. Every number comes from stored data or says i
   (20 pages a run, runs per calendar day measured from the heartbeat, the hours the machine slept included, refused runs
   left out); the pages its sites give in that many runs, as the explorer's own planner hands them out, with the pages of the
   other running orders in the queue: a run reads at most one page of a site, and a site's rung on the trial ladder caps its
-  day (a new site 1, on trial 5, admitted 20, stopped 0; `explorer` in the policy file can change the last two caps). On a
-  site that orders share the oldest page goes first, so a new order waits behind the pages an older one has there. The
+  day (a new site 1, on trial 5, admitted 20, stopped 0; `explorer` in the policy file can change the last two caps).
+  Running orders take turns for the places of a run, and a place one can't use goes to the next that can. Each order's
+  own pages keep their ranking, so on a site that orders share either one's page may be read first. The
   number is the first day's, in which a new site's first clean page puts it on trial; a second number says what the order
   gets once its sites are admitted. Both count on pages always waiting on the order's sites; pages no order asked for share
   the same runs and bytes, and the forecast says so.

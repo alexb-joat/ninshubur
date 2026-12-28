@@ -292,12 +292,13 @@ class Frontier:
         """Pages a day for a site on this rung of the trial ladder (``stage_day_cap``)."""
         return stage_day_cap(stage, self.limits)
 
-    def next_batch(self, n: int, *, skip_orders: Collection[str] = ()) -> list[dict]:
+    def next_batch(self, n: int, *, skip_orders: Collection[str] = (), per_order: bool = False) -> list[dict]:
         """Up to ``n`` queued URLs, at most one per site, from open sites with day budget left (the budget depends on the
         site's rung, ``day_cap``). Sites whose last ``RECENT_WINDOW`` pages brought new records go first, the most such pages
         first; then sites never read; then sites that were read and brought nothing lately. A URL read for an order never
         waits behind the second group. Oldest first within each. URLs queued for an order in ``skip_orders`` are left out before the
-        one-per-site choice, so a paused order's URL never holds up the others of its site."""
+        one-per-site choice, so a paused order's URL never holds up the others of its site. ``per_order`` gives one per site
+        and order instead, for ``cycle.order_batch`` to choose among."""
         today = time.strftime("%Y-%m-%d", time.gmtime(self.now()))
         lim = self.limits
         skip = sorted(skip_orders)
@@ -313,7 +314,7 @@ class Frontier:
             SELECT * FROM (
               SELECT f.*, s.stage, COALESCE(g.n, 0) AS good_pages,
                      CASE WHEN g.n > 0 THEN 0 WHEN s.pages_total = 0 OR f.order_id IS NOT NULL THEN 1 ELSE 2 END AS turn,
-                     ROW_NUMBER() OVER (PARTITION BY f.site  -- a page that was busy goes behind its site's other links
+                     ROW_NUMBER() OVER (PARTITION BY f.site{', f.order_id' if per_order else ''}  -- a page that was busy goes behind its site's other links
                                         ORDER BY COALESCE(f.outcome LIKE 'busy %', 0), f.added_at, f.url) AS k
               FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
                 LEFT JOIN good g ON g.site = f.site
