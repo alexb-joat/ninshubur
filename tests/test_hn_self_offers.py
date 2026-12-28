@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import pytest
 
@@ -74,6 +75,11 @@ NOT_OFFERS = [
     "I'm looking for freelance work done on my garden app, iOS. Contact: gus@example.net",
     "I've been here for two years. Ask me anything about the team: lin@linnet.example",
     "Role: Go developer Location: Madrid Remote: yes, in Spain Relocation: yes Contact: go@almenara.example",
+    # numbers that are no phone number: a date range, a year range, a price range, an IP address
+    "The outage lasted from 2026-11-03 to 2026-11-05 and nobody noticed.",
+    "I lived there 2009 - 2014 and the trams ran all night.",
+    "Rent there is 1200 - 1500 a month these days.",
+    "Try 192.168.100.200 in the browser, the router answers there.",
 ]
 OFFER = "SEEKING WORK | Location: 9 Invented Street, Exford | born 1988 | ada.quillon@example.org | +1 555 010 0100 | Ada Quillon"
 POST = "Acme Inc | Sales Development Representative | Lisbon | Apply: jobs@acme.example"
@@ -88,6 +94,21 @@ def test_a_self_offer_is_recognised(text):
 @pytest.mark.parametrize("text", NOT_OFFERS)
 def test_a_post_or_reply_is_not_a_self_offer(text):
     assert not is_self_offer(text)
+
+
+@pytest.mark.parametrize("number", ["+1 555 010 0171", "(555) 010-0171", "555-010-0171", "555.010.0171", "+44 20 7946 0000", "5550100171"])
+def test_a_phone_number_still_marks_a_self_offer(number):
+    assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
+
+
+def test_a_long_run_of_dashes_is_judged_quickly():
+    """4,000 characters is the most a stored comment holds. This run took over 200 ms, so a page of 200 such comments took 43 s."""
+    took = []
+    for _ in range(5):
+        start = time.process_time()
+        assert not is_self_offer("-" * 4000)
+        took.append(time.process_time() - start)
+    assert min(took) < 0.1
 
 
 def _comments(*pairs) -> bytes:

@@ -68,12 +68,16 @@ _EMPLOYER = re.compile(
     r"(?:(?:developer|engineer|designer|writer|editor|marketer|contractor|freelancer|manager|analyst|intern|agency)s?\b"
     r"(?!\s+(?:job|role|position|internship|work|gig))|person\b)"
     r"|\b(?:someone|somebody|people)\s+(?:who|to|with|available|open)\b|\bjoin\s+(?:us|our)\b|\bopen\s+(?:roles|positions?)\b", re.IGNORECASE)
+# A phone number: nine or more digits and separators. Not a date or a range that opens with four digits and a dash
+# ("2026-11-03", "2009 - 2014"), not an IP address.
+_PHONE = (r"(?<![\w.-])(?!\d{4}\s*-\s*\d|\d{1,3}(?:\.\d{1,3}){3}(?!\d))"
+          r"(?:\+\d|\(?\d)[\d ().-]{7,18}\d")
 # A way to reach the writer: an address, a phone number, a page of their work, "email in profile".
-_CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|\+?\d[\d ().-]{7,18}\d|\b(?:in|on)\s+(?:my\s+)?(?:profile|bio)\b"
+_CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|" + _PHONE + r"|\b(?:in|on)\s+(?:my\s+)?(?:profile|bio)\b"
                       r"|\b(?:dm|pm|e-?mail|message|contact|write(?:\s+to)?)\s+me\b"
                       r"|\b(?:portfolio|r[ée]sum[ée]|cv|samples|github|site|reel)\b[^.!?]{0,20}?[\w-]{1,64}\.\w{2,}|https?://", re.IGNORECASE)
 # The writer's own address or number. In a comment that has one, no "we", nothing sought and no word of someone who hires, it is taken for an offer.
-_OWN = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w+|\+?\d[\d ().-]{7,18}\d|\b(?:e-?mail|contact)\s+(?:is\s+)?in\s+(?:my\s+)?(?:profile|bio)\b", re.IGNORECASE)
+_OWN = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w+|" + _PHONE + r"|\b(?:e-?mail|contact)\s+(?:is\s+)?in\s+(?:my\s+)?(?:profile|bio)\b", re.IGNORECASE)
 _NOT_OWN = re.compile(r"\b(?:we|our|us)\b|\b(?:looking|searching)\s+for\s+an?\s+(?!few\b|(?:[\w-]+\s+)?(?:team|company|startup)\b)", re.IGNORECASE)
 # Where such a phrase starts: a sentence, a field, "I am", "and am".
 _S = (r"(?:^|[.!?|:;,)\]*–—-]\s*|\bI(?:['’]m|\s+am)\s+|\b(?:and|but|now)\s+(?:I(?:['’]m|\s+am)\s+|am\s+)?)"
@@ -87,7 +91,7 @@ _WHO = (r"\b(?:my|a)\s+(?:\w+\s+)?"
 _WIDE = re.compile("|".join((
     _S + r"(?:looking|searching|hunting|on\s+the\s+lookout|hoping)\s+for\s+" + _JOB,
     r"\bI(?:['’]m|\s+am)\s+an?\s+(?:[\w/+-]+\s+){1,4}?(?:looking|searching)\s+for\s+" + _JOB,
-    _S + r"(?:(?!(?:people|those|anyone|everyone|folks|candidates|no|not|any|and|for)\b)[\w-]+\s+){0,3}seeking\s+" + _JOB,
+    _S + r"(?:(?!(?:people|those|anyone|everyone|folks|candidates|no|not|any|and|for)\b)[\w-]{1,40}\s+){0,3}seeking\s+" + _JOB,
     _S + r"(?:looking|hoping|keen)\s+to\s+(?:join|land|find|get|switch|move)\s+(?:an?|my|some|from|into)\b",
     _S + r"(?:interviewing\b|ready\s+to\s+(?:work|start)\b|would\s+like\s+(?:an?\s+)" + _JOB + ")",
     r"\bI(?:['’]d|\s+would)?\s+(?:love|like|want|hope)\s+to\s+(?:join|work\s+(?:with|for|at))\s+(?:an?|your)\b",
