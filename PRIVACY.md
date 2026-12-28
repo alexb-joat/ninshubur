@@ -79,17 +79,18 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   the address to reply to, and also any question or reply in those threads. If a person wrote an e-mail
   address, a phone number, a home address or a date of birth, it is stored too. A job posting can name a
   recruiter. These texts have no 12-month limit.
-- **A comment recognised as a person offering their own work is not stored. The filter misses many.** It
+- **A comment recognised as a person offering their own work is not stored. The filter misses some.** It
   looks for a Hacker News comment in which someone offers themselves, their team or their agency. One it
   recognises is dropped before anything is written: no text, no username, no board link. Only a count goes to
-  `logs/policy.jsonl`. It goes by three kinds of English wording: "SEEKING WORK" at the head of the comment
-  (or in capitals before a "|"); the "Who wants to be hired?" form lines "Willing to relocate:" or
-  "Résumé/CV:"; and first-person phrases such as "I'm looking for a role", "I'm available for freelance
-  work", "hire me". A comment shaped like a job post ("Company | Role | ...") is judged by the header and,
-  only when it has no hiring words, by "I am ..." phrases. A company's post that only mentions those words is
-  usually kept. **Do not count on this to keep people's contacts out.** In two tests on 26 December 2026 with
-  invented comments, 22 of 30 personal ones were kept in one and only 4 of 20 were recognised in the other;
-  neither is a rate for real threads. What it misses is stored like any comment. It can also take a comment
+  `logs/policy.jsonl`. It goes by English wording: "SEEKING WORK" at the head of the comment (or in capitals
+  before a "|"); the lines of the "Who wants to be hired?" form, such as "Willing to relocate:"; and phrases
+  such as "I'm looking for a role", "available for freelance work", "hire me", "my wife is looking for a job".
+  In a comment with no word of someone who hires, an email address or a phone number is enough, unless the
+  comment says "we" or looks for somebody. A comment shaped like a job post ("Company | Role | ...") is judged
+  by fewer of these. **Do not count on this to keep people's contacts out.** In a test on 28 December 2026 with
+  invented comments that the rules were not fitted to, it kept 6 of 60 personal offers, half of them from small
+  teams, and dropped 3 of 60 harmless comments, one of them a company's job post. That is not a rate for real
+  threads. What it misses is stored like any comment. It can also take a comment
   for a self-offer that is none; a new one is then not stored.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
   does. A later fetch does not update them, so an edit their author makes does not reach your copy.
