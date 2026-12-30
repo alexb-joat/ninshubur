@@ -87,10 +87,13 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   such as "I'm looking for a role", "available for freelance work", "hire me", "my wife is looking for a job".
   In a comment with no word of someone who hires, an email address or a phone number is enough, unless the
   comment says "we" or looks for somebody. A comment shaped like a job post ("Company | Role | ...") is judged
-  by fewer of these. **Do not count on this to keep people's contacts out.** In a test on 28 December 2026 with
-  invented comments that the rules were not fitted to, it kept 6 of 60 personal offers, half of them from small
-  teams, and dropped 3 of 60 harmless comments, one of them a company's job post. That is not a rate for real
-  threads. What it misses is stored like any comment. It can also take a comment
+  by fewer of these. **Do not count on this to keep people's contacts out.** It was tested in December 2026 on
+  two sets of invented comments that the rules were not fitted to, 60 personal offers and 60 harmless comments
+  each. In the author's set it kept 6 of the 60 offers, half of them from small teams, and dropped 3 of the 60
+  harmless comments, one of them a company's job post. In a set written by a second reader it kept 22 of the
+  60 offers and dropped 9 of the 60 harmless comments. Neither is a rate for real threads. **An offer in
+  another language than English passes unless it holds an email address or a phone number**, and even then it
+  can be missed. What it misses is stored like any comment. It can also take a comment
   for a self-offer that is none; a new one is then not stored.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
   does. A later fetch does not update them, so an edit their author makes does not reach your copy.
