@@ -323,8 +323,9 @@ class Ingestor:
                                        unread=None if doc_findings else parsed.event_list_unread)
 
         high_items = [i for i in parsed.items if i.taint_severity == "high"]
-        # A comment that is not stored is not counted either: nothing would know it again at the next reading of its thread.
         medium_items = [i for i in parsed.items if i.taint_severity == "medium" and i.attrs.get("classification") not in NOT_STORED]
+        # A comment that is not stored counts against its source all the same, once: the quarantine's hashes know it again.
+        medium_dropped = [i for i in parsed.items if i.taint_severity == "medium" and i.attrs.get("classification") in NOT_STORED]
         live = HUB.on
         # A dropped item is never stored, so a re-fetched document (a growing thread) would show it as new each time
         # and one post would quarantine its whole source. It counts once: when its URL and text are first dropped
@@ -357,15 +358,24 @@ class Ingestor:
         # A re-fetched document (a growing thread) shows the same stored items again: a medium item counts
         # once, when it is new, edited, or carries a code it did not have. Read before the upserts below.
         new_medium = [i for i in medium_items if self._new_taint(i)]
+        new_dropped = []
+        for it in medium_dropped:
+            if not self._dropped_before(name, it.url, it.taint_codes, it.text or it.title, "dropped_comment"):
+                self._quarantine(name, it.url, it.taint_codes, "medium", it.text or it.title, "dropped_comment")
+                new_dropped.append(it)
+        new_medium += new_dropped
         if new_medium:
             self._taint_event(name, "medium", detectors.codes(detectors.Finding("medium", c) for i in new_medium for c in i.taint_codes))
             self.adjust_reputation(name, self.rep.get("taint_medium", -0.10))
         if medium_items:
-            self.policy_log.write({"event": "tainted_items", "source": name, "count": len(medium_items), "new": len(new_medium),
-                                   "action": "stored_tainted_held"})
+            self.policy_log.write({"event": "tainted_items", "source": name, "count": len(medium_items),
+                                   "new": len(new_medium) - len(new_dropped), "action": "stored_tainted_held"})
+        if medium_dropped:
+            self.policy_log.write({"event": "tainted_items", "source": name, "count": len(medium_dropped), "new": len(new_dropped),
+                                   "action": "dropped"})
         clean_doc = not doc_high and not drift and not high_items
         if clean_doc:
-            if not any(i.taint_severity == "medium" for i in parsed.items):  # a document that carries tainted content earns no credit, on any sighting
+            if not (medium_items or medium_dropped):  # a document that carries tainted content earns no credit, on any sighting
                 self.adjust_reputation(name, self.rep.get("parse_ok", 0.01))
             self.conn.execute("UPDATE source_stats SET parse_ok=parse_ok+1 WHERE source=?", (name,))
         elif not (new_high or doc_high or drift):  # read well; it still holds a post that was dropped, and counted, before

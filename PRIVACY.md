@@ -82,7 +82,8 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   request to hire are stored. Some comments of private people still get through.** Everything else is dropped
   before anything is written, small talk and questions too: no text, no username, no board link. Only counts go
   to `logs/policy.jsonl` (`self_offer_skipped` for a recognised personal offer, `unclear_comment_skipped` for
-  the rest). It goes by lists of words in about a dozen languages; a comment in another language is mostly
+  the rest); one with a suspicious code snippet also leaves hashes of its address and text, so that it counts
+  against its source once. It goes by lists of words in about a dozen languages; a comment in another language is mostly
   dropped, and so is one that leaves a doubt. **This also drops real ads and requests**, above all short ones
   and those written by one person ("my shop needs ..."). On three sets of invented comments (December 2026) it
   stored 0 of 150 personal offers, and dropped 9 of 35 job ads, 4 of 11 requests and 102 of 104 other comments.
