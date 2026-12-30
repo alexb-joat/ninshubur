@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- robots.txt is asked about the exact path the site will be sent. An address with `..` or `.` in its path (`/public/../private/a`), in a link or a redirect, passed a `Disallow: /private` and the page was fetched. An address with these signs encoded (`%2e%2e`), doubled slashes or backslashes is refused when any way of reading it is disallowed, and a link on an event page is judged by the path it leads to.
 - The preview of `ninshubur forget person` and `forget company` lists every result feed entry that will no longer be handed out, and says so when a one-word name takes out entries that mention it though their rows are kept. It no longer calls the feed files it rewrites "not changed", names order rows that hold a full name only inside a web address, and no longer says "nothing stored matches" above a count of texts that mention the name.
 - `health` says `degraded` (`waits_unwritable`) when `explorer/pace.db`, its folder or `explorer/turns/` can't be written. Nothing was fetched then, and it said `ok`.
 - A busy or unanswered second read of a page no longer drops the count of entries a detector kept out of it, and `health` no longer fails on a waiting page that carries that count.

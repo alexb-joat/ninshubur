@@ -16,6 +16,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import socket
 import sqlite3
 import string
@@ -41,7 +42,7 @@ from .logs import JsonlLog, now_iso
 from .pace import HOLD_MAX_S, NoTurn, SharedPace, pace_path, unreadable_remedy
 from .pageview import view_of
 from .parse.feedxml import declares_latin1
-from .policy import Policy, Refusal, check_url, host_of, same_site
+from .policy import Policy, Refusal, check_url, host_of, resolve_dots, same_site
 
 HARD_CAP = 8_000_000
 MAX_VALIDATOR = 1024  # characters of an ETag or Last-Modified kept and sent back
@@ -606,18 +607,42 @@ def _robots_verdict(rules: list[tuple[bool, str]], path: str) -> bool:
     return True
 
 
+def asked_path(url: str) -> str | None:
+    """The path and query the server is sent for ``url``, or None when no request can be made of it. httpx builds the
+    request, so httpx is asked: it resolves ``.`` and ``..`` segments, and keeps a ``?`` with nothing behind it."""
+    try:
+        return httpx.URL(url).raw_path.decode("ascii")
+    except (httpx.InvalidURL, UnicodeError):
+        return None
+
+
+def _robots_readings(asked: str) -> list[str]:
+    """The ways a server may read the path it is sent, in ``robots_encode``'s form: as written; decoded once more (``%2F``);
+    and of each, the path as many servers resolve it, with ``\\`` as ``/``, doubled slashes as one and the dot segments that
+    were encoded (``%2e%2e``) gone. The query is no path: nothing in it is resolved."""
+    path, mark, query = asked.partition("?")
+    path, query = robots_encode(path), robots_encode(mark + query)
+    out: list[str] = []
+    for p, q in ((path, query), (robots_encode(unquote(path)), robots_encode(unquote(query)))):
+        out.append(p + q)
+        p = p.replace("%5C", "/")
+        if "//" in p or "/." in p:
+            out += [_one_slash(resolve_dots(p)) + q, resolve_dots(_one_slash(p)) + q]
+        else:
+            out.append(p + q)
+    return list(dict.fromkeys(out))
+
+
+def _one_slash(path: str) -> str:
+    return re.sub("//+", "/", path)
+
+
 def robots_allows(rules: list[tuple[bool, str]], url: str) -> bool:
-    """Whether ``rules`` allow ``url`` (RFC 9309 2.2.2): its path and query, compared in ``robots_encode``'s form; the
-    longest matching rule decides and ``allow`` wins a tie; no matching rule allows. A URL that carries an encoded
-    reserved character (``%2F``) is also read with it decoded, as many servers do, and must be allowed both ways."""
-    parts = urlsplit(url)
-    path = robots_encode((parts.path or "/") + (f"?{parts.query}" if parts.query else ""))
-    allowed = _robots_verdict(rules, path)
-    if allowed and "%" in path:
-        plain = robots_encode(unquote(path))
-        if plain != path:
-            allowed = _robots_verdict(rules, plain)
-    return allowed
+    """Whether ``rules`` allow ``url`` (RFC 9309 2.2.2): the path and query that are sent for it (``asked_path``), compared
+    in ``robots_encode``'s form; the longest matching rule decides and ``allow`` wins a tie; no matching rule allows. It
+    must be allowed in every way a server may read it (``_robots_readings``)."""
+    asked = asked_path(url)
+    return asked is not None and all(_robots_verdict(rules, path) for path in _robots_readings(asked))
 
 
 @functools.lru_cache(maxsize=32)
@@ -945,6 +970,8 @@ class Fetcher:
             return self.refuse(plan, src.name, Refusal("body_on_get", "GET requests carry no body"))
         if spec.needs_key_env is None and any(k.lower() in ("authorization", "x-api-key", "cookie") for k, _ in plan.headers):
             return self.refuse(plan, src.name, Refusal("credential_header", "credentials only for licensed APIs (H5)"))
+        if asked_path(plan.url) is None:
+            return self.refuse(plan, src.name, Refusal("url_unparseable", f"no request can be made of {plan.url[:120]}"))
         host = host_of(plan.url)
         if self.daily_bytes and self.bytes_today() >= self.daily_bytes:
             return self.refuse(plan, src.name, Refusal("byte_budget", "daily byte budget exhausted"))
@@ -1306,13 +1333,13 @@ class Fetcher:
                 "robots_disallow", f"robots.txt on {host} answers {robots_status}, read as the whole host off limits; "
                 f"if you have read the host's terms, record `robots_reviewed_status: {robots_status}` in the trust "
                 f"block of source {src.name}"), crawl_delay, None
-        path = urlsplit(url).path
+        path = (asked_path(url) or "").split("?", 1)[0]  # the path that would be asked, not a detour the link was written with
         why = f"robots.txt on {host} disallows {path}"
         if not followed and self.path_exception_possible(host, robots_status, spec):  # never for a link found on a page
             # The site's robots.txt (a real 200 answer) disallows this path for every crawler, and names no rule for
             # Ninshubur: the one case a person's reviewed exception can cover. Condition 5 (review not overdue, health ok)
             # was checked by ``fetch`` before any robots.txt was asked.
-            prefix = reviewed_prefix(path, src.robots_reviewed_paths)
+            prefix = reviewed_prefix(urlsplit(url).path, src.robots_reviewed_paths)  # as written: dots are covered by nothing
             if prefix:
                 self._log_robots_path_exception(src, host, prefix)
                 return None, crawl_delay, (f"robots.txt disallows {path} for every crawler; let through by the reviewed "
