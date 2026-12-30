@@ -49,6 +49,7 @@ MAX_VALIDATOR = 1024  # characters of an ETag or Last-Modified kept and sent bac
 ROBOTS_CAP = 512_000  # RFC 9309 2.5: the parsing limit MUST be at least 500 KiB; this is exactly that
 ROBOTS_MAX_HOPS = 5  # RFC 9309 2.3.1.2: follow at least five consecutive redirects
 ROBOTS_UNREACHABLE_TTL_S = 600
+OTHER_ANSWERS = frozenset(range(201, 300)) - {204, 205}  # to a robots.txt: 2xx with a body, though not a plain 200
 CRAWL_DELAY_MAX_S = 600.0  # a robots.txt Crawl-delay longer than this refuses the host's requests (robots_crawl_delay): it is not waited out
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 HEADERS_AT = "ninshubur_headers_at"  # set on a response while someone watches: when its headers arrived
@@ -478,26 +479,59 @@ def _robots_lines(body: str) -> list[str]:
     return body.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n").split("\n")
 
 
-def robots_groups(body: str) -> list[RobotsGroup]:
+def _typos(word: str) -> set[str]:
+    """``word`` with one letter missing, doubled or added, wrong, or swapped with its neighbour."""
+    cuts = [(word[:i], word[i:]) for i in range(len(word) + 1)]
+    letters = string.ascii_lowercase
+    return ({a + b[1:] for a, b in cuts if b} | {a + b[1] + b[0] + b[2:] for a, b in cuts if len(b) > 1}
+            | {a + c + b[1:] for a, b in cuts if b for c in letters} | {a + c + b for a, b in cuts for c in letters})
+
+
+# Every spelling of a key that is taken for it when the slips are put right. ``allow`` has none: a doubt never allows.
+_SLIPS = {typo: key for key in ("disallow", "useragent", "crawldelay") for typo in _typos(key)} | {
+    "dissalow": "disallow", "disallowed": "disallow", "allow": "allow"}
+_SLIP_KEYS = tuple(re.compile(rf"\s*({words})([\s:=：]*)(.*)", re.S)
+                   for words in (r"[^\s:=：/*]+", r"[^\s:=：/*]+\s+[^\s:=：/*]+"))
+
+
+def _robots_field(raw: str, slips: bool) -> tuple[str, str] | None:
+    """One line's key (lower case, without ``-``, ``_`` and spaces) and value, or None for a line that has none. With
+    ``slips``, a line that is no rule as written is read with its slip put right: a missing colon (``Disallow /private``;
+    the value is then the first word, which covers every path the whole would) and a misspelt key (``_SLIPS``)."""
+    line = raw.split("#", 1)[0]
+    key, sep, value = line.partition(":")
+    key = key.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
+    if slips and not (sep and key in ("useragent", "allow", "disallow", "crawldelay")):
+        for pattern in _SLIP_KEYS:
+            m = pattern.match(line)
+            name = _SLIPS.get("".join(c for c in m[1].lower() if c.isalpha())) if m and len(m[1]) < 40 else None
+            if name:
+                rest = m[3].strip()
+                whole = name == "crawldelay" or not rest or any(c in m[2] for c in ":=：")
+                return name, rest if whole else rest.split()[0]
+    return (key, value.strip()) if sep else None
+
+
+def robots_groups(body: str, *, slips: bool = False) -> list[RobotsGroup]:
     """The groups of a robots.txt (RFC 9309 2.2.1). A group is one or more ``User-agent`` lines and the rules after them;
     blank lines and unknown lines do not end it, the next ``User-agent`` line after a rule does. Rules before any
     ``User-agent`` line belong to no group. Keys are read in any case and with or without ``-``, ``_`` or a space
     (``Useragent``, ``User agent``), as Google's parser reads them; a Crawl-delay that is not a finite number of seconds
-    of 0 or more is ignored. Parsed once per body: the same robots.txt is asked about every URL of its host."""
-    return list(_parsed_groups(body))
+    of 0 or more is ignored. ``slips``: with the slips of ``_robots_field`` put right. Parsed once per body: the same
+    robots.txt is asked about every URL of its host."""
+    return list(_parsed_groups(body, slips))
 
 
 @functools.lru_cache(maxsize=32)
-def _parsed_groups(body: str) -> tuple[RobotsGroup, ...]:
+def _parsed_groups(body: str, slips: bool) -> tuple[RobotsGroup, ...]:
     groups: list[RobotsGroup] = []
     cur: RobotsGroup | None = None
     in_names = False
     for raw in _robots_lines(body):
-        key, sep, value = raw.split("#", 1)[0].partition(":")
-        if not sep:
+        found = _robots_field(raw, slips)
+        if found is None:
             continue
-        key = key.strip().lower().replace("-", "").replace("_", "").replace(" ", "")
-        value = value.strip()
+        key, value = found
         if key == "useragent":
             if not in_names or cur is None:
                 cur = RobotsGroup()
@@ -646,9 +680,14 @@ def robots_allows(rules: list[tuple[bool, str]], url: str) -> bool:
 
 
 @functools.lru_cache(maxsize=32)
-def _named_rules_once(body: str, token: str) -> tuple[str, ...] | None:
-    named = RobotsCache.named_rules(body, token)
+def _named_rules_once(body: str, token: str, slips: bool) -> tuple[str, ...] | None:
+    named = RobotsCache.named_rules(body, token, slips=slips)
     return None if named is None else tuple(named)
+
+
+@functools.lru_cache(maxsize=32)
+def _has_slips(body: str) -> bool:
+    return _parsed_groups(body, True) != _parsed_groups(body, False)
 
 
 class RobotsCache:
@@ -665,6 +704,8 @@ class RobotsCache:
         r = self.memory.get(host) or self.conn.execute(
             "SELECT body, fetched_at, status, crawl_delay FROM robots WHERE host=?", (host,)).fetchone()
         if r is None:
+            return None
+        if r["status"] in OTHER_ANSWERS and not r["body"]:  # an older version kept no rules of such an answer: read it again
             return None
         ttl = min(self.ttl, ROBOTS_UNREACHABLE_TTL_S) if self.unreachable(r["status"]) else self.ttl
         return dict(r) if r["fetched_at"] > self.now() - ttl else None
@@ -686,7 +727,7 @@ class RobotsCache:
                           (host, body, self.now(), status, crawl_delay))
 
     @staticmethod
-    def named_rules(body: str, token: str) -> list[str] | None:
+    def named_rules(body: str, token: str, *, slips: bool = False) -> list[str] | None:
         """The rule lines of every group in ``body`` that names ``token``, or None when no group does. Read wider than the
         standard parser reads it, because a doubt is a refusal: a ``User-agent`` line names us when its name holds the
         token or is part of it, in any case, so ``Ninshubur/0.3.1``, ``NinshuburBot`` and ``ninshubur*`` all count; and
@@ -696,20 +737,21 @@ class RobotsCache:
         rules: list[str] = []
         found = named = in_names = False
         for raw in _robots_lines(body):
-            key, sep, value = raw.split("#", 1)[0].partition(":")
-            if not sep:
+            line = _robots_field(raw, slips)
+            if line is None:
                 continue
-            if key.strip().lower().replace("-", "").replace("_", "").replace(" ", "") == "useragent":
+            key, value = line
+            if key == "useragent":
                 if not in_names:
                     named = False  # a new group starts with its first User-agent line
                 in_names = True
-                ua = unquote(value.strip()).lower()
+                ua = unquote(value).lower()
                 if ua and ua != "*" and (me in ua or ua in me):
                     named = found = True
             else:
                 in_names = False
                 if named:
-                    rules.append(f"{key.strip()}:{value}")
+                    rules.append(f"{key}:{value}")
         return rules if found else None
 
     @staticmethod
@@ -717,20 +759,31 @@ class RobotsCache:
         """Whether any group in ``body`` names ``token`` (``named_rules`` says what counts as naming). A body that
         cannot be read answers True, so whoever asks refuses."""
         try:
-            return RobotsCache.named_rules(body, token) is not None
+            return any(RobotsCache.named_rules(body, token, slips=slips) is not None for slips in (False, True))
         except Exception:  # noqa: BLE001 - any doubt about the file is a refusal
             return True
 
     @staticmethod
     def evaluate(body: str, status: int | None, url: str) -> tuple[bool, float | None]:
         """robots.txt's answer for ``url``: (allowed, crawl delay). Rules are read for the product token ``Ninshubur``,
-        then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``)."""
+        then ``*``, and matched as RFC 9309 2.2.2 says (``robots_allows``). A file with slips (``_robots_field``) is read
+        as written and with them put right: both must allow, and the longer delay counts, so a guess never adds a request."""
         if RobotsCache.unreachable(status) or status in (401, 403):
             return False, None  # unreadable, or the whole host is off limits to robots
         if status >= 400 or not body.strip():
             return True, None
+        allowed, delay = RobotsCache._read(body, url, slips=False)
+        if _has_slips(body):
+            also, longer = RobotsCache._read(body, url, slips=True)
+            allowed = allowed and also
+            delay = delay if longer is None else max(longer, delay or 0.0)
+        return allowed, delay
+
+    @staticmethod
+    def _read(body: str, url: str, *, slips: bool) -> tuple[bool, float | None]:
+        """One reading of a robots.txt for ``evaluate``."""
         token = ROBOTS_TOKEN  # never read from the User-Agent: robots.txt rules for Ninshubur always apply
-        groups = robots_groups(body)
+        groups = robots_groups(body, slips=slips)
         me = token.lower()
         star = [g for g in groups if "*" in g.agents]
         mine = [g for g in groups if me in g.agents]  # the product token exactly (RFC 9309 2.2.1)
@@ -741,7 +794,7 @@ class RobotsCache:
         # Only a group named exactly ``Ninshubur`` replaces the ``*`` groups. ``named_rules`` reads every other way
         # of naming us (``Ninshubur/0.3.1``, ``NinshuburBot``, part of the name); those rules are read again here and
         # can only refuse or slow down.
-        named = _named_rules_once(body, token)
+        named = _named_rules_once(body, token, slips)
         if named is not None:
             own = robots_groups("\n".join([f"User-agent: {token}", *named]))
             allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
@@ -1387,6 +1440,8 @@ class Fetcher:
         - A cookie gate (redirects until a cookie comes back) is such a sixth hop: no cookie is kept, the rules are never
           seen, so the host is left alone.
         - Size: the first 500 KiB are parsed, cut at the last full line (2.5); more is never read.
+        - Another 2xx answer than 200 is a file too, and its rules are followed. A 202 without any (a waiting page) and a 206
+          (a part of the file, though all was asked for) are unreachable; 204 and 205 have no body, so no rules.
         - A bomb, a corrupt or unrequested encoding, or a deadline overrun: unreachable, never "no rules"."""
         url = f"https://{host}/robots.txt"
         cookie_asked = False
@@ -1411,7 +1466,9 @@ class Fetcher:
                 cookie_asked = cookie_asked or "set-cookie" in resp.headers
                 url = target
                 continue
-            if resp.status_code != 200:
+            if resp.status_code == 206:
+                return "", None
+            if resp.status_code != 200 and resp.status_code not in OTHER_ANSWERS:
                 return "", resp.status_code
             if finding is not None:
                 return "", None
@@ -1427,7 +1484,11 @@ class Fetcher:
                 if cut < 0:  # 500 KiB with no line break: no full rule to read, and "" would mean "no rules"
                     return "", None
                 text = text[:cut + 1]
-            return text, 200
+            if resp.status_code != 200:
+                if resp.status_code != 203 and not robots_groups(text, slips=True):  # 203: the file, passed on by a proxy
+                    return "", None
+                text = text or "\n"  # "" is what an older version stored for a file it did not read (``RobotsCache.cached``)
+            return text, resp.status_code
         self.policy_log.write({"event": "robots_redirect_refused", "host": host, "target_host": host_of(url),
                                "reason": f"more than {ROBOTS_MAX_HOPS} redirects"
                                          f"{' after setting a cookie, and none is sent back' if cookie_asked else ''}"
