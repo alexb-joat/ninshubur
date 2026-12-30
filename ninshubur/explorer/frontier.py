@@ -337,14 +337,14 @@ class Frontier:
         """Up to ``n`` pages to read again, for the orders in ``waits`` (order id -> seconds between two reads of a page): pages that
         gave the order records and were last read that long ago, on an open site with day budget left, one per site and none of
         ``skip_sites``, the longest unread first. Each row says ``again``. A page whose last ``MAX_MISSES`` second reads gave nothing
-        is not among them."""
+        is not among them, nor is one that owes its records (``next_batch`` has it when its time comes)."""
         now, lim = self.now(), self.limits
         today = time.strftime("%Y-%m-%d", time.gmtime(now))
         found: list[dict] = []
         for oid, wait in waits.items():
             found += rows(self.conn, f"""
                 SELECT f.*, s.stage, 1 AS again FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
-                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
+                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.owed IS NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
                   AND s.status='open' AND {NOT_WAITING}
                   AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END)""",  # noqa: S608 — a constant fragment
                           (oid, MAX_MISSES, now - wait, now - wait, now, today, lim.pages_per_site_day, lim.trial_pages_per_day))
@@ -458,28 +458,29 @@ class Frontier:
 
         ``again``: a second read of a page that gave records. It counts as a miss until ``gave`` says otherwise, and the row stays
         ``fetched``. It is no new page of the site, so one with nothing new counts neither toward ``no_yield_pages`` nor in the
-        near-duplicate window (a page is always much like itself).
+        near-duplicate window (a page is always much like itself). The same goes for a page read again because it owed its records.
 
         ``owes``: the page has records that are still to be handed off. Said in the same write as the read, so whatever happens before
         ``gave`` or ``owes_nothing``, the page is read again."""
-        f = one(self.conn, "SELECT site, outcome FROM explorer_frontier WHERE url=?", (url,))
+        f = one(self.conn, "SELECT site, outcome, owed FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
         site, now = f["site"], self.now()
         today = time.strftime("%Y-%m-%d", time.gmtime(now))
         s = self._site(site)
         recent = json.loads(s["recent"])
+        seen_before = again or f["owed"] is not None
         stop: str | None = None
         parked = None
         if status == 200 and body:
             fp = fingerprint if fingerprint is not None else traps.simhash(body)
             parked = traps.parked(body)
             dup = None
-            if not useful and not again:
+            if not useful and not seen_before:
                 recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
                 dup = self._dup_stop(recent)
             stop = dup or (f"parked: {parked}" if parked else None)
-        since = 0 if (useful if new is None else new) else s["since_useful"] + (0 if again else 1)
+        since = 0 if (useful if new is None else new) else s["since_useful"] + (0 if seen_before else 1)
         if not stop and since >= self.limits.no_yield_pages:
             stop = f"no_yield: nothing new in {since} pages"
         state, said = "fetched" if status == 200 else "failed", (outcome or str(status))[:120]

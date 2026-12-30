@@ -33,6 +33,7 @@ it takes nothing away.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import math
@@ -53,6 +54,7 @@ from ..adapters.base import AdapterSpec
 from ..config import Config, SourceConfig
 from ..db import one, rows, write_lock
 from ..erase import Forgotten, person_norm
+from ..forget_orders import Person
 from ..ingest import Ingestor
 from ..items import DateRef, Item, item_uid
 from ..logs import JsonlLog
@@ -294,6 +296,8 @@ class Writer:
             finally:
                 os.close(fd)
         except OSError as e:
+            if e.errno in _NO_SYNC:
+                return True
             self._fail(e)
             return False
         with contextlib.suppress(OSError):  # a new file's name is in its folder, which not every system can sync
@@ -313,6 +317,10 @@ class Writer:
         files = sorted(p for p in self.dir.iterdir() if FILE_NAME.match(p.name))
         for p in files[:-KEEP_DAYS]:
             p.unlink(missing_ok=True)
+
+
+# What a file system answers that has no sync at all: the lines are written, and nothing more can be had.
+_NO_SYNC = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -497,6 +505,34 @@ def _same_showing(new: dict, held: dict) -> bool:
     if zone is None or its is None:
         return moment + (zone or 0) == other + (its or 0)
     return moment == other
+
+
+# A word as ``forget_orders.Person`` ends one (a hyphen or an apostrophe joins two), and what may stand between two words of a name.
+_WORD = re.compile(r"[\w\u0300-\u036f]+(?:[-'’][\w\u0300-\u036f]+)*")
+_BETWEEN_NAMES = re.compile(r"\.?\s+")
+_NAME_WORDS = 8
+
+
+def without_forgotten(fg: Forgotten, value):
+    """``value`` of an order's field, with every forgotten person's name inside a longer text replaced as ``forget person`` replaced it
+    in the rows (``forget_orders.Person``), so a page read again brings no name back. The list holds hashes only, so each run of
+    2 to ``_NAME_WORDS`` words of the text is looked up, the longest first. One word alone is no name here, as in ``Inbox._forgotten``."""
+    if isinstance(value, list):
+        return [without_forgotten(fg, v) for v in value]
+    if not isinstance(value, str) or not fg.any():
+        return value
+    words = list(_WORD.finditer(value))
+    joined = [_BETWEEN_NAMES.fullmatch(value, a.end(), b.start()) is not None for a, b in zip(words, words[1:], strict=False)]
+    runs: dict[str, None] = {}
+    for i, first in enumerate(words):
+        for k in range(i + 1, min(i + _NAME_WORDS, len(words))):
+            if not joined[k - 1]:
+                break
+            runs[value[first.start():words[k].end()]] = None
+    for name in sorted(runs, key=len, reverse=True):
+        if fg.has_person(name):
+            value = Person(name, [name]).scrub(value)
+    return value
 
 
 def _order_item(r: dict, order: order_files.Order, row: dict, codes: tuple[str, ...]) -> Item:
@@ -771,6 +807,8 @@ class Inbox:
                 if order is not None and self._forgotten(r["fields"]):
                     rep.forgotten += 1
                     continue
+                if order is not None:
+                    row = {n: without_forgotten(forgotten, v) if n in order.fields else v for n, v in row.items()}
                 item = _order_item(r, order, row, codes) if order is not None else _item(r, codes, self.now())
                 if forgotten.blocks(item):
                     rep.forgotten += 1

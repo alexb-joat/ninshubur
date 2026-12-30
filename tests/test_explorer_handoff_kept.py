@@ -290,6 +290,52 @@ def test_a_retry_counts_for_the_site_and_the_order_and_waits_for_a_paused_order(
     s.main.close()
 
 
+@pytest.mark.parametrize("n", [29, 31])
+def test_pages_read_again_for_their_records_do_not_stop_the_site(home, monkeypatch, n):
+    """The records of a retry are known already. Thirty pages in a row with nothing new stop a site, but these are no new pages."""
+    pages = {f"/p{i}": shelf_page({f"thing-{i:02}": "A"}) for i in range(n)}
+    s = Shop(home, Policy.load(home), pages, once(100), pages_per_site_day=200, trial_pages_per_day=200, pages_per_shape=200)
+    s.e.clock.t = NOW - NOW % DAY
+    s.offer(*pages)
+    with monkeypatch.context() as m:
+        full_disk(m)
+        while s.e.fr.conn.execute("SELECT 1 FROM explorer_frontier WHERE status='queued'").fetchone():
+            assert s.run(1)
+    assert titles(s) == []
+    for _ in range(2 * n):
+        s.run(HOUR)
+    assert (s.e.fr.conn.execute("SELECT status FROM explorer_sites WHERE site='shelf.example'").fetchone()[0], titles(s)) == (
+        "open", [f"thing-{i:02}" for i in range(n)])
+    s.main.close()
+
+
+def test_a_page_that_owes_its_records_is_not_read_sooner_by_look_again(home, monkeypatch):
+    """After its second failure of the day a page waits for the next day, also when its order reads pages again every hour."""
+    s = open_shop(home, {"/list": shelf_page({"north": "A"})}, make("1h"), at=NOW - NOW % DAY)
+    s.offer("/list")
+    s.run(60)
+    s.pages["/list"] = shelf_page({"north": "B"})
+    with monkeypatch.context() as m:
+        full_disk(m)
+        assert [s.run(HOUR) for _ in range(12)].count(["/list"]) == 2
+    s.run(DAY)
+    assert [r["publisher"] for r in s.rows()] == ["B"]
+    s.main.close()
+
+
+@pytest.mark.parametrize("code", [errno.EINVAL, errno.ENOTSUP])
+def test_a_file_system_that_cannot_sync_is_no_failed_write(home, monkeypatch, code):
+    s = open_shop(home, {"/list": shelf_page({"north": "A"})}, once())
+    s.offer("/list")
+
+    def no_sync(fd):
+        raise OSError(code, os.strerror(code))
+    monkeypatch.setattr(handoff.os, "fsync", no_sync)
+    s.run()
+    assert titles(s) == ["north"] and s.row("/list")["owed"] is None and s.run() == []
+    s.main.close()
+
+
 # -- a store from before ----------------------------------------------------------------------------------------------
 def test_a_store_of_0_3_2_works_on(home, monkeypatch):
     """The tables as v0.3.2 made them, with one page read, one waiting, and the hand-off line main took."""
