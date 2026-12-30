@@ -1812,6 +1812,10 @@ answers, the job boards found for it (`ninshubur sources boards`) and its own ho
 company goes when its address is the name (`radium-labs`); one that shows another company stays, whatever its
 address. A board that shows a forgotten person's name in the company's place loses the name and stays.
 
+If another program is reading the database at that moment, the rows are deleted but the database's log file
+(`ninshubur.db-wal`) can still hold their text. `forget` and `sweep` then print `NOT FINISHED`, name the file and exit 1.
+`ninshubur run --daemon` empties it later; or close the other program and run `ninshubur sweep`.
+
 - **Matching.** A person is matched by name, whatever the case and spacing, so two people with one name are
   both removed and both kept out. A company is matched by any stored spelling, its domain or its key. Where a
   word before the legal form may be part of the name ("Nordic Spa Ltd" for "Nordic"), the company is only listed

@@ -942,7 +942,7 @@ def cmd_sweep(args, app: App) -> int:
 def _log_held(app: App) -> str:
     """What ``forget`` and ``sweep`` say when deleted rows are still in the write-ahead log."""
     return (f"NOT FINISHED: the rows are deleted, but another program is reading the database, so {db_path(app.home)}-wal may "
-            "still hold their text. `ninshubur run` tries again every few minutes; or close the other program (the page, the "
+            "still hold their text. `ninshubur run --daemon` tries again every few minutes; or close the other program (the page, the "
             "explorer) and run `ninshubur sweep`")
 
 
