@@ -458,28 +458,29 @@ class Frontier:
 
         ``again``: a second read of a page that gave records. It counts as a miss until ``gave`` says otherwise, and the row stays
         ``fetched``. It is no new page of the site, so one with nothing new counts neither toward ``no_yield_pages`` nor in the
-        near-duplicate window (a page is always much like itself).
+        near-duplicate window (a page is always much like itself). The same goes for a page read again because it owed its records.
 
         ``owes``: the page has records that are still to be handed off. Said in the same write as the read, so whatever happens before
         ``gave`` or ``owes_nothing``, the page is read again."""
-        f = one(self.conn, "SELECT site, outcome FROM explorer_frontier WHERE url=?", (url,))
+        f = one(self.conn, "SELECT site, outcome, owed FROM explorer_frontier WHERE url=?", (url,))
         if not f:
             raise KeyError(f"{url} is not in the frontier; offer() it first")
         site, now = f["site"], self.now()
         today = time.strftime("%Y-%m-%d", time.gmtime(now))
         s = self._site(site)
         recent = json.loads(s["recent"])
+        seen_before = again or f["owed"] is not None
         stop: str | None = None
         parked = None
         if status == 200 and body:
             fp = fingerprint if fingerprint is not None else traps.simhash(body)
             parked = traps.parked(body)
             dup = None
-            if not useful and not again:
+            if not useful and not seen_before:
                 recent = (recent + [format(fp, "016x")])[-RECENT_WINDOW:]
                 dup = self._dup_stop(recent)
             stop = dup or (f"parked: {parked}" if parked else None)
-        since = 0 if (useful if new is None else new) else s["since_useful"] + (0 if again else 1)
+        since = 0 if (useful if new is None else new) else s["since_useful"] + (0 if seen_before else 1)
         if not stop and since >= self.limits.no_yield_pages:
             stop = f"no_yield: nothing new in {since} pages"
         state, said = "fetched" if status == 200 else "failed", (outcome or str(status))[:120]

@@ -290,6 +290,25 @@ def test_a_retry_counts_for_the_site_and_the_order_and_waits_for_a_paused_order(
     s.main.close()
 
 
+@pytest.mark.parametrize("n", [29, 31])
+def test_pages_read_again_for_their_records_do_not_stop_the_site(home, monkeypatch, n):
+    """The records of a retry are known already. Thirty pages in a row with nothing new stop a site, but these are no new pages."""
+    pages = {f"/p{i}": shelf_page({f"thing-{i:02}": "A"}) for i in range(n)}
+    s = Shop(home, Policy.load(home), pages, once(100), pages_per_site_day=200, trial_pages_per_day=200, pages_per_shape=200)
+    s.e.clock.t = NOW - NOW % DAY
+    s.offer(*pages)
+    with monkeypatch.context() as m:
+        full_disk(m)
+        while s.e.fr.conn.execute("SELECT 1 FROM explorer_frontier WHERE status='queued'").fetchone():
+            assert s.run(1)
+    assert titles(s) == []
+    for _ in range(2 * n):
+        s.run(HOUR)
+    assert (s.e.fr.conn.execute("SELECT status FROM explorer_sites WHERE site='shelf.example'").fetchone()[0], titles(s)) == (
+        "open", [f"thing-{i:02}" for i in range(n)])
+    s.main.close()
+
+
 # -- a store from before ----------------------------------------------------------------------------------------------
 def test_a_store_of_0_3_2_works_on(home, monkeypatch):
     """The tables as v0.3.2 made them, with one page read, one waiting, and the hand-off line main took."""
