@@ -8,7 +8,12 @@ import time
 
 import pytest
 
+from ninshubur.adapters.base import get_adapter
+from ninshubur.config import SourceConfig
+from ninshubur.fetch import Fetched, FetchPlan
 from ninshubur.selfoffer import sort_comment
+from tests.conftest import NOW
+from tests.test_hn_self_offers import _comments
 
 ADS = [
     "Fernwick Labs | Backend Engineer | Remote (EU) | Full-time | We build timetables for ferries. Apply: jobs@fernwick.example",
@@ -68,3 +73,30 @@ def test_a_hostile_comment_is_sorted_quickly(words):
         sort_comment(text)
         took.append(time.process_time() - start)
     assert min(took) < 0.8
+
+
+def _labels(texts: list[str], **params) -> list[str]:
+    a = get_adapter("hn")
+    src = SourceConfig(name="hn", adapter="hn", params=params, trust={"legal_basis": "public_business_info"})
+    plan = FetchPlan(url="https://hn.algolia.com/api/v1/search_by_date?tags=comment,story_1", key="hn:comments:1", schema="hn_comment.v1")
+    body = _comments(*((f"user_{n}", t) for n, t in enumerate(texts)))
+    got = Fetched(plan=plan, status=200, body=body, headers={"content-type": "application/json"}, changed=True, fetched_at=NOW)
+    return [i.attrs["classification"] for i in a.parse(src, got, NOW).items]
+
+
+TALK = [NEITHER[1], NEITHER[2]]
+PEOPLE = ["Ping me on Telegram, @ada_invented", "Eight years of Go behind me and a free spring", "My brother is a welder in Exford",
+          "Ищу проекты, пишите в личку", NEITHER[7], NEITHER[8]]
+
+
+def test_keep_talk_keeps_small_talk_and_still_no_person():
+    assert _labels(TALK + PEOPLE, keep_talk=True) == ["OTHER"] * 2 + ["UNCLEAR"] * len(PEOPLE)
+
+
+@pytest.mark.parametrize("value", [None, False, "yes", 1, "true"])
+def test_small_talk_is_dropped_unless_keep_talk_is_true(value):
+    assert _labels(TALK, keep_talk=value) == ["UNCLEAR"] * 2
+
+
+def test_a_changed_keep_talk_reads_the_threads_again():
+    assert "keep_talk" in get_adapter("hn").read_params

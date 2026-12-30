@@ -366,3 +366,33 @@ def hide_phones(text: str) -> str:
         out += [_hide_in(text[at:m.start()]), "[phone]" if _DIALS.search(m.group(0)) and m.group(0)[-1].isdigit() else m.group(0)]
         at = m.end()
     return "".join((*out, _hide_in(text[at:])))
+
+
+# --- small talk, stored only with ``keep_talk`` ------------------------------------------------------------------------------
+# Any way to reach a person, and any word of offering oneself. Wide on purpose: one of them is enough to drop the comment.
+_REACH = re.compile("|".join((
+    r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|[\w.+-]{1,64}\s?[\[({]?\s?\bat\b\s?[\])}]?\s?[\w-]{1,64}\s?[\[({]?\s?\bdot\b", _PHONE,
+    r"(?<![\w@/.])@[A-Za-z]\w{2,}|\b(?:telegram|whats-?app|signal|discord|skype|wechat|viber|messenger|matrix|threema|insta(?:gram)?|ig"
+    r"|linkedin|mastodon|keybase)\b|\bt\.me\b|телеграм|тг\b|вотсап|вайбер|вибер|微信|电话|邮箱",
+    r"\b(?:dm|pm|ping|call|text|ring|phone|e-?mail|mail|message|contact|write(?: to)?|reach|find|tell) (?:me|us)\b|\breach (?:out|me)\b",
+    r"\bget in touch\b|\bdrop me\b|\bsay (?:hello|hi)\b|\b(?:in|on|see|via|check) (?:my |the )?(?:profile|bio|page|site|website)\b",
+    r"\bmy (?:number|e-?mail|mail|phone|mobile|site|website|page|calendar)\b|\bличк\w+|\bпишите\b|\bпишіть\b|\bзвоните\b|\bнапиш\w+",
+    r"\bjavite\b|\bpišite\b|\bјавите\b|\bschreib\w*|\bmeldet\b|\bescr[ií]b\w+|\bappelez\b|\bécri\w+|\bfalem comigo\b|\bkontakt\b|\bdzwoni\w+|\bpiszcie\b",
+)), re.IGNORECASE)
+_OFFERING = re.compile("|".join((
+    r"\b(?:open to (?:contracts?|roles?|new)|available (?:for|part|full|in|to)|between things|on the (?:job )?market|unemployed"
+    r"|commissions? open|freelancer?\b(?! thread))",
+    r"\bmy (?:contract ends|brother|sister|wife|husband|partner|son|daughter|cousin|friend)\b|\bfriend of mine\b|\b(?:technologies|r[ée]sum[ée](?:/cv)?):",
+    r"\bi(?:['’]d| would) (?:love|like|be|take|appreciate|consider)\b|\bi do (?:contract|freelance|technical|\w+ work)\b|\b(?:i am|i['’]m) an? \w+",
+    r"\bhappy to (?:help|chat|talk)\b|\b(?:ten|five|six|eight|twelve|fifteen|twenty|thirty) years\b|\b(?:looking|hoping|searching|hunting) (?:for|to)\b",
+    r"\bseek(?:s|ing)\b|\bwe (?:build|do|make|design|help|take|have (?:capacity|room|a gap|a free))\b|\bour (?:agency|studio|shop)\b|\bcapacity\b",
+    r"\bich (?:suche|bin|biete|habe wieder)\b|\bfreiberuf\w+|\bwir (?:sind|nehmen)\b|\bbin (?:gerade )?frei\b|\bje (?:cherche|recherche|suis|propose)\b",
+    r"\bdisponible\b|\bbusco\b|\bsoy\b|\bme ofrezco\b|\bme (?:acaban|han) de?\b|\bprocuro\b|\bsou\b|\bdisponível\b|\bcerco\b|\bsono una?\b|\bik (?:zoek|ben)\b",
+    r"\bищу\b|\bищет место\b|\bделаю\b|\bвозьму\b|\bсократили\b|\bмогу\b|\bопыт\b|\bна заказ\b|\bшукаю\b|\bмаю\b|\bвізьму\b|\bроблю\b|\bдосвід\b",
+    r"\btražim\b|\bradim\b|\bslobod(?:an|na) sam\b|\bтражим\b|\bрадим\b|\bслобод(?:ан|на)\b|\bszukam\b|\bjestem\b|\bprzyjmę\b|我(?:会|是|有)",
+)), re.IGNORECASE)
+
+
+def small_talk(text: str) -> bool:
+    """Whether a comment that is ``neither`` holds no way to reach a person and no word of offering oneself."""
+    return not (is_self_offer(text) or any(rx.search(text) for rx in (_REACH, _NEEDS_WORK, _BOAST, _OFFERING)))

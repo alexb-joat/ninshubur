@@ -19,7 +19,7 @@ from ..config import SourceConfig
 from ..items import DateRef, EntityRef, Item, apply_taint, item_uid
 from ..policy import host_of
 from ..schemas import sanitize_str
-from ..selfoffer import NOT_STORED, hide_phones, is_self_offer, sort_comment
+from ..selfoffer import NOT_STORED, hide_phones, is_self_offer, small_talk, sort_comment
 from .base import AdapterSpec, Fetched, FetchPlan, ParseResult, register, run_projection
 
 QUERY_RE = re.compile(r"^[\w .+#-]{1,60}$")
@@ -63,7 +63,7 @@ class HackerNews:
                    "Which new tools or launches match the problems our profiles care about?"),
     )
 
-    read_params = ("role_terms",)  # decides which posts are kept as hiring, so a changed list reads the threads again (schedule.py)
+    read_params = ("role_terms", "keep_talk")  # decide which posts are kept, and as what, so a change reads the threads again (schedule.py)
 
     def plan(self, src: SourceConfig, state: dict, now: float) -> list[FetchPlan]:
         plans: list[FetchPlan] = []
@@ -124,6 +124,7 @@ class HackerNews:
         proj = run_projection(fetched, "hn_comment.v1", now, spec=self.spec)
         res = ParseResult(projection=proj)
         role_res = role_patterns(src.params.get("role_terms"))
+        keep_talk = src.params.get("keep_talk") is True  # any other value is no: it lets more people's comments in
         for row in proj.rows:
             written = row.get("comment_text") or ""
             sort, text = sort_comment(written), hide_phones(written)
@@ -131,7 +132,7 @@ class HackerNews:
             common = dict(source=src.name, url=f"{HN_ITEM}{cid}", text=text, published_at=row["created_at"],
                           dates=[DateRef("posted", row["created_at"])], legal_basis=src.legal_basis, tier=3)
             attrs = {"hn_id": cid, "story_id": row.get("story_id"), "author": row.get("author")}
-            if sort == "neither":  # labelled here; the storage gate (``ingest``) drops it
+            if sort == "neither" and not (keep_talk and small_talk(written)):  # labelled here; the storage gate (``ingest``) drops it
                 item = Item(uid=item_uid(src.name, f"comment:{cid}"), kind="social", title=text[:80] or f"HN comment {cid}",
                             attrs={**attrs, "classification": "SEEKING_WORK" if is_self_offer(written) else "UNCLEAR"}, **common)
             elif SEEKING_FREELANCER.search(text):
