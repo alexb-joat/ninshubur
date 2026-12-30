@@ -11,7 +11,7 @@ import pytest
 from ninshubur.adapters.base import get_adapter
 from ninshubur.config import SourceConfig
 from ninshubur.fetch import Fetched, FetchPlan
-from ninshubur.selfoffer import sort_comment
+from ninshubur.selfoffer import hide_phones, is_self_offer, sort_comment
 from tests.conftest import NOW
 from tests.test_hn_self_offers import _comments
 
@@ -87,6 +87,55 @@ def test_a_request_to_hire_is_a_request(text):
 @pytest.mark.parametrize("text", NEITHER)
 def test_anything_else_or_a_doubt_is_neither(text):
     assert sort_comment(text) == "neither"
+
+
+@pytest.mark.parametrize("text", ADS + REQUESTS)
+def test_no_stored_comment_counts_as_a_self_offer(text):
+    """``sweep`` and ``forget person`` ask ``is_self_offer`` about what is stored: it must not name what the gate lets in."""
+    assert not is_self_offer(text) and not is_self_offer(hide_phones(text))
+
+
+CLEAR = "Varn Systems | Backend Engineer | Remote | Full-time | We build billing for dentists. {} Apply: jobs@varn.example"
+READER_PHRASES = ["Looking for a new challenge?", "Are you looking for your next role?", "If you want a role with no meetings, read on.",
+                  "Our users are nurses who need work.", "We help people who need work.", "We are not hiring juniors.",
+                  "We are not hiring through agencies.", "We help clinics find clients."]
+
+
+@pytest.mark.parametrize("phrase", READER_PHRASES)
+def test_a_phrase_about_the_reader_or_the_customers_does_not_drop_a_clear_ad(phrase):
+    assert sort_comment(CLEAR.format(phrase)) == "ad"
+    assert sort_comment(phrase) == "neither"  # and it makes no ad by itself
+    assert sort_comment(f"Ada Example | Designer | Exford | {phrase} ada@example.org") == "neither"
+
+
+@pytest.mark.parametrize("phrase", [
+    "We are two designers who need work.", "Our team are nurses who need work.", "We are looking for a new challenge.",
+    "Looking for a new challenge.", "My firm is not hiring.", "We are not hiring, we want work.", "Help us find clients.",
+    "We help clinics find clients and need work.", "If you want a designer, we are looking for a role.", "We help companies find customers. Freelance duo.",
+    "We are not hiring juniors, but we would like to be hired.", "We help founders find clients, $60/h.", "If you want to hire us we are open to work.",
+    "Looking for a new challenge? So are we, find us work."])
+def test_the_same_words_about_the_writer_still_drop_it(phrase):
+    assert sort_comment(CLEAR.format(phrase)) == "neither"
+
+
+LEAKS = ["We help clinics find new clients. Copywriting, SEO, ads.", "Looking for a new team? Ours is available from May.",
+         "Are you looking for a new job? Same here.", "If you want a role filled, we are three contractors, free in May.",
+         "We help people find work, and now we look for some.", "Our members are welders who need work: Jo, Al, Bo.",
+         "Our candidates are nurses who want jobs, starting now.", "We help agencies find projects; available from Monday.",
+         "If you are looking for a new role, so are we."]
+
+
+@pytest.mark.parametrize("text", LEAKS)
+def test_a_work_address_alone_is_no_clear_ad(text):
+    assert sort_comment(text + " hr@example.org") == "neither"
+    assert sort_comment(f"Mira Example | Tester | Exford | {text} How to apply: hr@example.org") == "neither"
+
+
+@pytest.mark.parametrize("rate", ["$60/hour", "$60/h", "$60 / h", "60 EUR/h", "\u20ac60 p/h", "$60 ph", "$60 p.h.", "$60 hourly", "$500/d", "$500 daily",
+                                  "$60-80/h", "60\u20ac/Std"])
+def test_a_rate_by_the_hour_or_day_marks_a_person(rate):
+    assert sort_comment(f"Sunil Example | Contractor | Flutter | Remote | {rate} | sunil@example.org") == "neither"
+    assert sort_comment(f"Sunil Example | Flutter Developer | Remote | {rate}") == "neither"
 
 
 @pytest.mark.parametrize("words", ["-", "a ", "1 ", "I ", "we need ", "our team ", "looking for a ", "Seeks ", "@a", "a@b.c ", "ищу ", "+1 (", "| "])

@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Alex Bubnov
 """Which Hacker News comments are stored: a company's job ad and a request to hire (``sort_comment``), nothing else.
 
-One of its checks, and the whole rule for comments already stored, is ``is_self_offer``: does the comment offer its
-writer's own work (a person, or their team or agency)? Ones stored before are removed only by a person: ``ninshubur sweep``
+``is_self_offer`` is the rule for comments already stored: does the comment offer its writer's own work (a person, or
+their team or agency)? It never names one that the gate would store. Ones stored before are removed only by a person: ``ninshubur sweep``
 or ``forget person``; the hourly sweep leaves them. Dropping is chosen over redacting because nothing here reads them, and
 no pattern finds a name or a home address in running text. The rest of this text is about ``is_self_offer``.
 
@@ -210,7 +210,8 @@ def offer_words(text: str | None) -> str | None:
 
 
 def is_self_offer(text: str | None) -> bool:
-    return offer_words(text) is not None
+    """The one decision for both: what the gate stores (``sort_comment``) is no self-offer, so ``sweep`` never deletes it."""
+    return offer_words(text) is not None and sort_comment(text) == "neither"
 
 
 # --- which comments are stored at all ----------------------------------------------------------------------------------------
@@ -254,6 +255,7 @@ _POST = re.compile(r"\b(?:roles|interns?(?:hip)?|visa(?! (?:needed|required))|sp
                    r"|multiple roles|we|our|on-?site|hybrid|YC [WSF]\d\d|series [a-e]|\d+ people|CDI|somos|мы|ми)\b"
                    r"|[$€£]\s?\d|\d\s?k\b|\b(?:EUR|USD|GBP|CHF|NOK)\b", re.IGNORECASE)
 _CVISH = re.compile(r"\b\d+\+? ?(?:years|yrs)\b(?! of exp\w* (?:needed|required))|\b(?:eur|usd|gbp|[$€£])\s?/\s?(?:h|d)"
+                    r"|(?:\d|[$€£]|\b(?:eur|usd|gbp)) ?(?:(?:p ?)?/ ?(?:h|d|std|ч)\b|p\.?h\b|hourly\b|daily\b)"
                     r"|(?:\bper|\ban?|/) ?(?:hour|hr|day)\b|github\.com/|^(?:freelance|contractor)|\bfrom [$€£]?\d+ ?(?:eur|usd|gbp|[$€£])"
                     r"|\b(?:r[ée]sum[ée]|portfolio|cv)\s*:", re.IGNORECASE)
 # One person may write this and still speak for a company.
@@ -279,6 +281,20 @@ _NEEDS_WORK = re.compile("|".join((
     r"|ищ(?:у|ем)|шука(?:ю|ємо)|нуж(?:ен|на|но|ны)|потріб(?:ен|на|но)|szuka(?:m|my)|potrzebuj\w{1,3}|traži(?:m|mo)|тражи(?:м|мо)|treba (?:mi|nam))"
     r"\s+(?:\w+\s+){0,2}?(?:" + _WORKWORD + r"|(?:kunden|clientes|clienti|clients|klient|klanten|клиент|клієнт|заказ|замовлен|проект)\w*)|找工作|求职|接外包",
 )), re.IGNORECASE)
+_WORK = r"(?:(?:new|more|better|good|steady) )?(?:work|jobs?|clients?|customers|projects?|roles?|gigs?)\b"
+# The same words about the reader or a company's customers. They are left out only where the rest of the text is a clear ad.
+_NOT_OURS = re.compile("|".join((
+    r"\b(?:are you )?(?:looking|searching|hunting) for (?:an?|your|the) (?:(?:new|next|fresh|better) )?(?:challenge|role|job|position|opportunity|team)\?",
+    r"\bif you(?:['’]re| are)? (?:want|need|seek|seeking|looking for|searching for) (?:an?|your) (?:[\w-]{1,30} ){0,3}?(?:role|job|position|challenge)\b",
+    r"\bour (?:users|customers|clients|members|candidates) are [^.!?|,;:]{0,30}?\b(?:who|that) (?:need|want|seek) " + _WORK,
+    r"\bwe help (?!us\b|me\b|ourselves\b)(?:[\w-]{1,30} ){1,3}?(?:(?:who|that) (?:need|want|seek)|(?:to )?find) " + _WORK,
+    r"\bnot hiring (?:juniors?|interns?|freelancers|contractors|agencies|(?:through|via) (?:agencies|recruiters))\b",
+)), re.IGNORECASE)
+# Clear is: a company's first line, a sign that only somebody who hires writes, and one of a post's terms.
+_TERMS = re.compile(r"\b(?:full|part)[- ]?time\b|\bon-?site\b|\bhybrid\b|\bequity\b|\bsalary\b|[$€£]\s?\d|\d\s?k\b", re.IGNORECASE)
+# Even then not where somebody may be selling their own hands.
+_SELLS = re.compile(r"\bfreelanc\w*|\b(?:duo|trio|pair|couple|founders)\b|\bbe hired\b|\bhire (?:us|me)\b|\b(?:two|three) of us\b"
+                    r"|\b(?:available|free) (?:from|in|now|immediately)\b|\bsame here\b|\bso (?:are|do) we\b", re.IGNORECASE)
 _NO_JOB = r"(?!.{0,30}\b(?:job|role|position|work|gig|internship|opportunity|mentor|seat|team|company|startup|boss|manager|employer)\b|.{0,30}['’]s\b)"
 _REQUEST = re.compile("|".join((
     r"\bseeking\s+freelancers?\b",
@@ -317,11 +333,14 @@ def sort_comment(text: str | None) -> str:
     offer = offer_words(text)
     if offer and not (ad and not one_person and _OWN.fullmatch(offer)):  # a bare address says nothing against a clear ad
         return "neither"
+    company = company_of(text)
     if _NEEDS_WORK.search(text):
-        return "neither"
+        rest = _NOT_OURS.sub(" ", text)
+        clear = company and not one_person and _AD.search(rest) and _TERMS.search(rest)
+        if not clear or _NEEDS_WORK.search(rest) or _SELLS.search(text) or _CVISH.search(text):
+            return "neither"
     if ad and not one_person:
         return "ad"
-    company = company_of(text)
     # A company's name comes again in its own post ("Quoin | Developer | Quoin makes ..."); a person's doesn't.
     again = company and re.search(r"\s" + re.escape(company) + r"\s[a-z]", text[text.index("|"):])
     if company and (ad or not one_person and (hints or again or _POST.search(text))) and not _CVISH.search(text):

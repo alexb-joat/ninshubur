@@ -230,7 +230,7 @@ Data lives in `~/.ninshubur` (`NINSHUBUR_HOME`): `ninshubur.db`, `logs/{fetch,po
 No login, CAPTCHA or paywall bypass, no proxies or fingerprint evasion, no disguised User-Agent
 (it always starts with `Ninshubur/`, so a site owner can block it in robots.txt by name), no LinkedIn / Facebook /
 X / Reddit HTML, person records hold only the B2B professional fields, no cloud model for anything marked as
-person data (a name inside running text is not detected, and posting and comment text is stored as written; see [PRIVACY.md](PRIVACY.md)). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
+person data (a name inside running text is not detected, and posting and comment text is stored as written, except phone numbers in Hacker News comments; see [PRIVACY.md](PRIVACY.md)). These are tested invariants, not configuration ([docs/guardrails.md](docs/guardrails.md) lists each
 with its code and test).
 
 The crawler doesn't fetch links it finds in a page, with one fenced exception: on an event site, up to 4

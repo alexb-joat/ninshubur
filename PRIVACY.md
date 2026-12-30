@@ -73,7 +73,8 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   (`policy.allow_store`). Each record also has its role at the event, its source, its legal basis and its dates.
   One source makes such records today: the public speaker and sponsor pages of
   event websites (below). City level only: no street, postcode or coordinates.
-- **Text is kept as it was written, and it can hold anything.** The field list above does not filter the text
+- **Text is kept as it was written, except phone numbers in Hacker News comments (below), and it can hold
+  anything.** The field list above does not filter the text
   of a posting or a comment. A Hacker News comment that is stored is stored up to its first 4,000 characters,
   with its author's username: a company's post with its application address, or a request for a freelancer
   with the address to reply to. If somebody wrote an e-mail address, a home address or a date of birth in it,
@@ -83,17 +84,25 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   before anything is written, small talk and questions too: no text, no username, no board link. Only counts go
   to `logs/policy.jsonl` (`self_offer_skipped` for a recognised personal offer, `unclear_comment_skipped` for
   the rest); one with a suspicious code snippet also leaves hashes of its address and text, so that it counts
-  against its source once. It goes by lists of words in about a dozen languages; a comment in another language is mostly
-  dropped, and so is one that leaves a doubt. **This also drops real ads and requests**, above all short ones
-  and those written by one person ("my shop needs ..."). On three sets of invented comments (December 2026) it
-  stored 0 of 150 personal offers, and dropped 9 of 35 job ads, 4 of 11 requests and 102 of 104 other comments.
+  against its source once. It goes by lists of words in about a dozen languages; a comment in another
+  language is mostly dropped, and so is one that leaves a doubt. **This also drops real ads and requests**,
+  above all short ones and those written by one person ("my shop needs ..."). An ad that says "looking for a new
+  challenge?" or "our users need work" is stored only when it also has a company's first line
+  ("Company | Role | ..."), a way to apply or a word of hiring, and terms such as "full-time" or a salary. On
+  three sets of invented comments (December 2026) it stored 0 of 150 personal offers, and dropped 9 of 35 job
+  ads, 4 of 11 requests and 102 of 104 other comments.
   The rule was shaped after an earlier version had been counted on the same sets, and comments written to
   get past it did: 13 of 36 in the last such try. A person who writes like a company ("Name | Role | City |
-  Hybrid") is stored as one. None of these is a rate for real threads. **Do not count on this to keep people's
-  contacts out.**
+  Hybrid") is stored as one, with name and address: an offer worded exactly like a company's ad cannot be told
+  from it. None of these is a rate for real threads. **Do not count on this to keep people's contacts
+  out.**
 - **Phone numbers in a stored Hacker News comment are replaced by `[phone]`.** A number of seven digits, one
   written in words and one inside most links are not seen, and now and then another number is taken for a
-  phone number. E-mail addresses stay, because applicants need them. Comments stored earlier keep theirs.
+  phone number. E-mail addresses stay, because applicants need them. A comment
+  stored by an earlier version keeps its number until it is read again as an ad or a request. Then its text and
+  title are rewritten, but an old title that held the number stays in the change history (`item_changes`).
+- **An upgrade removes no comment.** Offers that an earlier version missed, and the small talk it stored, stay
+  with no time limit. `ninshubur sweep` finds only the offers it recognises, and no command lists the rest.
 - **`keep_talk: true` in the source's `params` also stores small talk** in which no contact and no word of
   offering work is found. It is off by default. On the same sets it let 4 of 150 personal offers through.
 - **Recognised comments that are already stored are kept until you delete them.** The hourly sweep never
