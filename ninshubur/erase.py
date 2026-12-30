@@ -899,6 +899,16 @@ def finish_log(conn: sqlite3.Connection, at: float) -> None:
     empty_log(conn, at)
 
 
+def files_left(conn: sqlite3.Connection) -> list[tuple[str, float]]:
+    """(person or company, when) of each ``forget`` that deleted its rows and did not finish with the files. The note holds
+    the hash of the name, never the name, so only the person who ran it can run it again."""
+    out = []
+    for r in rows(conn, "SELECT value FROM meta WHERE key LIKE 'forget_files:%' ORDER BY key"):
+        etype, _, at = str(r["value"]).partition(" ")
+        out.append((etype, float(at)))
+    return out
+
+
 def _delete_in(conn: sqlite3.Connection, table: str, col: str, values: list) -> int:
     n = 0
     for i in range(0, len(values), 500):
@@ -996,7 +1006,8 @@ def _renew(conn: sqlite3.Connection, t: Target) -> None:
     t.names, t.domains, t.keys = (sorted({*a, *b}) for a, b in ((t.names, now.names), (t.domains, now.domains), (t.keys, now.keys)))
 
 
-def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None) -> dict:
+def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None = None, home: Path | None = None,
+           after: Callable[[], None] | None = None) -> dict:
     """Look again for what ``t`` names, delete it and put its names on the forgotten list, in one transaction. Logs a hash
     and counts. With ``home``, every saved evaluation page under ``<home>/gold`` that shows a name is deleted too and its pair line marked removed by forget
     (after the name is on the list, so a failure halfway leaves the name blocked and the rest to a second run)."""
@@ -1020,6 +1031,9 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         fg.renew(marks, now)
         resultfeed.drop_rows(conn, feed_ids | resultfeed.named_keys(conn, Forgotten(conn)))
         _note_log(conn, now)
+        note = "forget_files:" + (fg.marks(t.etype, [t.query]) or [""])[0]
+        if home is not None:     # written with the deletion, so a forget stopped before the files are done leaves it
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (note, f"{t.etype} {float(now)!r}"))
     if orders is not None:
         done.update(forget_orders.apply_files(conn, orders))
         done["order_files_unread"] = len(orders.unread)
@@ -1037,6 +1051,11 @@ def forget(conn: sqlite3.Connection, t: Target, now: float, log: JsonlLog | None
         done["log_busy"] = 1       # not finished: a reader held the write-ahead log (``forget`` exits 1)
     if log is not None:
         log.write({"event": "forget", "type": t.etype, "mark": (fg.marks(t.etype, [t.query]) or [None])[0], **done})
+    if after is not None:     # what else shows the name (the calendar file): a stop in it keeps the note too
+        after()
+    if home is not None and not (orders is not None and orders.unread) and not (not_read or pairs_not_read or any(
+            done.get(k) for k in ("gold_locked_out", "gold_unreadable", "gold_unreadable_folders", "gold_pairs_unreadable"))):
+        conn.execute("DELETE FROM meta WHERE key=?", (note,))
     if orders is not None and orders.unread:      # named to the person, never in the log
         done["order_files_not_read"] = orders.unread
     if not_read:    # named to the person (``forget`` prints them), never in the log: a folder's name could be anything
@@ -1106,6 +1125,9 @@ def lift(conn: sqlite3.Connection, etype: str, query: str, log: JsonlLog | None 
         n = fg.lift(sorted(set(marks) | set(link_other)))
         fg.lift(sorted({m for _, own in found.values() for m in own} | set(link_names) | set(fg.seq_marks(etype, [query]))
                        | set(links)))
+        # an unfinished forget of a lifted name is not to be run again: that would put the name back on the list
+        for mark in {*marks, *(m for name in took for m in fg.marks(etype, [name]))}:
+            conn.execute("DELETE FROM meta WHERE key=?", (f"forget_files:{mark}",))
     if lifted is not None:
         lifted.extend(took + ([f"{others} other form(s) with a legal form"] if others else []))
     if (n or took or others) and log is not None:

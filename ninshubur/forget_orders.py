@@ -19,6 +19,7 @@ import os
 import re
 import sqlite3
 import tempfile
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,8 +46,11 @@ class Person:
         self.full = {w for n in self.names if (w := person_norm(n))}
         self.bare = {w for n in self.names if (w := person_norm(without_address(n)))}
         # a mention needs two words: one word alone ("Paris") is in too many texts that are about somebody else
-        longer = sorted({n.strip() for n in self.names if " " in person_norm(n)}, key=len, reverse=True)
+        # each as one character per accented letter and as letter and accent: a row may store either, whichever was typed
+        longer = sorted({unicodedata.normalize(form, n.strip()) for n in self.names if " " in person_norm(n)
+                         for form in ("NFC", "NFD")} | {n.strip() for n in self.names if " " in person_norm(n)}, key=len, reverse=True)
         self.rx = re.compile(r"(?<!\w)(?<!\w[-'’])(?:" + "|".join(map(re.escape, longer)) + r")(?![-'’]?\w)"
+                             r"(?![\u0300-\u036f])"     # one more accent mark after the last letter: another name
                              r"(?!,?\s+(?:jr|snr|sr|ii|iii|iv)\b)", re.I) if longer else None
 
     def is_them(self, value: str) -> bool:

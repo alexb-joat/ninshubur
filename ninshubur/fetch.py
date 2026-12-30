@@ -834,6 +834,11 @@ class RobotsCache:
         if named is not None:
             own = robots_groups("\n".join([f"User-agent: {token}", *named]), slips=slips)
             allowed = allowed and robots_allows([r for g in own for r in g.rules], url)
+            # One crawler under all these names, or a different one under each? Both are read: the groups of each
+            # name alone (RFC 9309 2.2.1 combines the groups of one name) must allow too, so an Allow under one name
+            # does not open what another is refused. It can refuse a path the site meant to open under a second name.
+            for name in {a for g in groups for a in g.agents if a and a != "*" and (me in a or a in me)}:
+                allowed = allowed and robots_allows([r for g in groups if name in g.agents for r in g.rules], url)
             own_delay = max((g.delay for g in own if g.delay is not None), default=0.0)
             if own_delay > (delay or 0.0):
                 delay = own_delay
