@@ -172,7 +172,8 @@ Ninshubur's own web page (`ninshubur serve`) answers on `127.0.0.1` only.
   to the explorer's hand-off files (`explorer/out/`, otherwise kept for 14 days of writing) and to the order
   sheets and item lists under `feeds/` in the data folder. A later reading does not store a row again when a
   field of it is the forgotten person, and in a row that only mentions them inside a longer text it replaces the
-  name again (names of 2 to 20 words; "Anne-Marie" counts as two). The explorer does not know the list: a page it
+  name again (names of 2 to 20 words; "Anne-Marie" counts as two). It ignores
+  punctuation between the words, so "Jane, Roe" in a list of names is replaced too. The explorer does not know the list: a page it
   reads later, for the first time or again, puts its records, names included, into a hand-off file, so run `forget`
   again to clean that. **Not reached:** files you exported elsewhere (with `--out`, a download from the web page,
   a copy), other kinds of file, a name inside a web address or written with other spacing, and the explorer's
