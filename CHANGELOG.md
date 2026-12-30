@@ -96,6 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
+- `forget person` finds a name in the rows and hand-off files of your orders, and in the addresses of your own files that it lists, also when an accented letter is stored as one character and you type it as a letter and its accent, or the other way round. A name typed with a separate accent mark no longer matches, in an address, the word cut off at that mark.
 - A line such as `Sitemap:` or `Crawl-delay:` between two `User-agent` lines no longer hides the rules from the names above it. Only `Allow` and `Disallow` end a list of names (RFC 9309), so a page refused that way is no longer fetched. A `Crawl-delay` there still counts only for the names above it. This refuses more: after `User-agent: *` and `Crawl-delay: 10`, a `User-agent: GPTBot` with `Disallow: /` now refuses the whole site to Ninshubur too, as that RFC reads it.
 - `ninshubur explore stop` halts `explore reach` too, also in the middle of a run. Reach watched only the STOP file of all fetching.
 - `ninshubur explore check` says NOT fenced when the sandbox can reach a listener on this computer (its loopback address). That test stood inside a comment since 26 Nov, so only the printed row showed it, not the verdict.

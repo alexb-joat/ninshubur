@@ -29,6 +29,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -418,9 +419,11 @@ def slug_re(names: list[str]) -> re.Pattern[str] | None:
     list your own files that show a name (``erase.exported_mentions``); gold itself is searched by ``erase.Names``."""
     alts = set()
     for n in names:
-        words = re.findall(r"[^\W_]+", str(n).strip())
+        # words are cut with each accent on its letter; a separate accent mark would cut "Renée" in two and match "Rene e"
+        words = re.findall(r"[^\W_]+", unicodedata.normalize("NFC", str(n)).strip())
         if len(str(n).strip()) >= 3 and words:
-            alts.add(r"[\W_]*".join(re.escape(w) for w in words))
+            for form in ("NFC", "NFD"):
+                alts.add(r"[\W_]*".join(re.escape(unicodedata.normalize(form, w)) for w in words))
     if not alts:
         return None
     return re.compile(r"(?<![^\W_])(?:" + "|".join(sorted(alts, key=len, reverse=True)) + r")(?![^\W_])", re.I)
