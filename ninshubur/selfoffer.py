@@ -71,20 +71,29 @@ _EMPLOYER = re.compile(
 # Numbers that are no phone number. Each shape is kept narrow: a phone number taken for a date is stored with the comment.
 _MONTH, _DAY, _YEAR = r"(?:1[0-2]|0?[1-9])", r"(?:3[01]|[12]\d|0?[1-9])", r"(?:19|20)\d\d"
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_DASH = "[-\u2010-\u2015\u2212]"  # the hyphen, the longer dashes and the minus sign
+_SEP = "[-./\u2010-\u2015\u2212]"
+_TO = " ?" + _DASH + " ?"
 _NOT_PHONE = "|".join((
-    _YEAR + r" ?- ?" + _MONTH + r"(?: ?- ?" + _DAY + r")?(?!\d|-\d)",             # 2026-11-03, 2026-11
-    _DAY + r"[.-]" + _DAY + r"[.-]" + _YEAR + r"(?!\d|[.-]\d| \d{3})",            # 03.11.2026, 11-03-2026
-    _YEAR + r" ?- ?" + _YEAR + r"(?!\d|-\d)",                                    # 2009 - 2014
-    r"[1-9]\d\d0 ?- ?[1-9]\d{2,3}0(?!\d|-\d| \d{3})",                           # 1200 - 1500
-    r"[1-9]\d0 ?- ?[1-9]\d{1,3}0 ?(?:[€$£]|(?:a|per|eur|usd|euros?|dollars?)\b)",  # 800 - 1200 a month
-    r"(?:[1-9]\d{0,2} )?000 ?- ?[1-9]\d{0,2} 000(?!\d|[ .-]\d)",                # 90 000 - 120 000
+    _YEAR + _TO + _MONTH + "(?:" + _TO + _DAY + r")?(?!\d|" + _DASH + r"\d)",      # 2026-11-03, 2026-11
+    _DAY + _SEP + _DAY + _SEP + _YEAR + r"(?!\d|[.-]\d| \d{3})",                  # 03.11.2026, 11-03-2026, 03/11/2026
+    _DAY + "/" + _DAY + r"(?!\d|(?:[ .-]\d\d){3})",                               # 11/29; 06/12 34 56 78 is a phone number
+    r"(?:" + _MONTH + "/" + _YEAR + "|" + _YEAR + r"/(?:\d\d){1,2}|" + _YEAR + r"/\d)(?!\d)",  # 11/2026, 2026/11/03, 2025/26
+    _YEAR + _TO + _YEAR + r"(?!\d|" + _DASH + r"\d)",                             # 2009 - 2014
+    r"[1-9]\d\d0" + _TO + r"[1-9]\d{2,3}0(?!\d|" + _DASH + r"\d| \d{3})",          # 1200 - 1500
+    r"[1-9]\d0" + _TO + r"[1-9]\d{1,3}0 ?(?:[€$£]|(?:a|per|eur|usd|euros?|dollars?)\b)",  # 800 - 1200 a month
+    r"(?:[1-9]\d{0,2} )?000" + _TO + r"[1-9]\d{0,2} 000(?!\d|[ .-]\d)",           # 90 000 - 120 000
+    r"[1-9]\d{0,3}(?: \d{3})? ?[\u2013\u2014] ?[1-9]\d{0,3}(?: \d{3})?(?!\d|[ ()./\u2010-\u2015-]\d)",  # pages 1234-1257 with a long dash
     r"(?!\d\d(?:\.\d\d){3})" + _OCTET + r"(?:\." + _OCTET + r"){3}(?!\.?\d)",      # 192.168.100.200; 01.61.49.60.00 and 55.50.10.71 are phone numbers
     r"97[89]-?(?:\d-?){9}\d(?!\d|-\d)",                                        # an ISBN of 13 digits
 ))
 # A phone number: nine or more digits and separators, from the first digit of its group on ("Tel-555-010-0171" too).
-# A small number just before a date or a range ("COVID-19 2020 - 2021") doesn't make it one.
-_PHONE = (r"(?<!\w)(?<!\d[.-])(?!\(?(?:\d{1,2} )?(?:" + _NOT_PHONE + r"))"
-          r"(?:\+\d|\(?\d)[\d ().-]{7,18}\d")
+# A small number just before a date or a range ("COVID-19 2020 - 2021") doesn't make it one. One slash may follow the area
+# code ("0171/3920 417"): at least five digits come after it, seven when the code has neither a zero nor a plus in front.
+_PHONE = (r"(?<!\w)(?<!\d[-.\u2010-\u2015\u2212])(?<!\d/\d/)(?<!\d/\d\d/)(?!\(?(?:\d{1,2} )?(?:" + _NOT_PHONE + r"))"
+          r"(?:(?:\+\d|\(?\d)[\d ().\u2010-\u2015\u2212-]{7,18}\d"
+          r"|(?:(?:\+\d[\d ()-]{1,9}|\(?0[\d ()]{1,9}) ?/ ?\d\d(?:[ .\u2010-\u2015\u2212-]{0,3}\d){3,9}"
+          r"|\(?[1-9]\d{1,4}\)? ?/ ?\d\d(?:[ .\u2010-\u2015\u2212-]{0,3}\d){5,9}))")
 # A way to reach the writer: an address, a phone number, a page of their work, "email in profile".
 _CONTACT = re.compile(r"[\w.+-]{1,64}@[\w-]{1,64}\.\w|" + _PHONE + r"|\b(?:in|on)\s+(?:my\s+)?(?:profile|bio)\b"
                       r"|\b(?:dm|pm|e-?mail|message|contact|write(?:\s+to)?)\s+me\b"

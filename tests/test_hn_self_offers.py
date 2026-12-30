@@ -88,6 +88,15 @@ NOT_OFFERS = [
     "The old town had 90 000 - 120 000 visitors.",
     "The book is ISBN-13 978-0-00-000000-2 and still in print.",
     "The trams stopped for COVID-19 2020 - 2021 and came back.",
+    # a slash or a longer dash in a date, a season, a range
+    "The outage lasted 03/11/2026 - 05/11/2026 and nobody noticed.",
+    "The outage lasted 2026/11/03 - 2026/11/05 and nobody noticed.",
+    "The fair ran 11/29 - 12/03 and nobody noticed.",
+    "They played there in 2025/26 2026/27 as well.",
+    "The rule held 01/2026 - 03/2027 and then went.",
+    "I lived there 2009 \u2013 2014 and the trams ran all night.",
+    "The part on pages 1234\u20131257 is the best one.",
+    "Rent there is 1 200 \u2013 1 500 a month these days.",
     # a company that seeks somebody
     "Tamarisk Labs seeks a Go engineer in Berlin, mail sam@example.org",
     "Tamarisk Labs seeks experienced backend developers in Berlin, mail sam@example.org",
@@ -109,7 +118,10 @@ def test_a_post_or_reply_is_not_a_self_offer(text):
 
 @pytest.mark.parametrize("number", ["+1 555 010 0171", "(555) 010-0171", "555-010-0171", "555.010.0171", "+44 20 7946 0000", "5550100171",
                                     "01.61.49.60.00", "55.50.10.71", "0161-496-0000", "Tel-555-010-0171", "Tel.0161 496 0000", "-555 010 0171",
-                                    "978-555-0171", "5501-0171", "1800-120 300", "Tel-01 61 49 60 00"])
+                                    "978-555-0171", "5501-0171", "1800-120 300", "Tel-01 61 49 60 00",
+                                    "0171/3920 417", "0171/3920417", "0171 / 39 20 417", "064/555-017", "+381 64/555-0171", "+49 (0)171/3920417",
+                                    "(0171)/3920417", "06/12 34 56 78", "555/010-0171",
+                                    "0171\u20133920417", "555\u2011010\u20110171", "555\u2212010\u22120171"])
 def test_a_phone_number_still_marks_a_self_offer(number):
     assert is_self_offer(f"SRE, ten years, can start on Monday. {number}")
 
