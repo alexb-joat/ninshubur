@@ -337,14 +337,14 @@ class Frontier:
         """Up to ``n`` pages to read again, for the orders in ``waits`` (order id -> seconds between two reads of a page): pages that
         gave the order records and were last read that long ago, on an open site with day budget left, one per site and none of
         ``skip_sites``, the longest unread first. Each row says ``again``. A page whose last ``MAX_MISSES`` second reads gave nothing
-        is not among them."""
+        is not among them, nor is one that owes its records (``next_batch`` has it when its time comes)."""
         now, lim = self.now(), self.limits
         today = time.strftime("%Y-%m-%d", time.gmtime(now))
         found: list[dict] = []
         for oid, wait in waits.items():
             found += rows(self.conn, f"""
                 SELECT f.*, s.stage, 1 AS again FROM explorer_frontier f JOIN explorer_sites s ON s.site = f.site
-                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
+                WHERE f.order_id=? AND f.status='fetched' AND f.gave_at IS NOT NULL AND f.owed IS NULL AND f.misses<? AND f.fetched_at<=? AND f.gave_at<=?
                   AND s.status='open' AND {NOT_WAITING}
                   AND (s.day IS NOT ? OR s.pages_day < CASE s.stage WHEN 'admitted' THEN ? WHEN 'trial' THEN ? ELSE 1 END)""",  # noqa: S608 — a constant fragment
                           (oid, MAX_MISSES, now - wait, now - wait, now, today, lim.pages_per_site_day, lim.trial_pages_per_day))

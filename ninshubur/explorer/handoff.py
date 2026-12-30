@@ -33,6 +33,7 @@ it takes nothing away.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import math
@@ -295,6 +296,8 @@ class Writer:
             finally:
                 os.close(fd)
         except OSError as e:
+            if e.errno in _NO_SYNC:
+                return True
             self._fail(e)
             return False
         with contextlib.suppress(OSError):  # a new file's name is in its folder, which not every system can sync
@@ -314,6 +317,10 @@ class Writer:
         files = sorted(p for p in self.dir.iterdir() if FILE_NAME.match(p.name))
         for p in files[:-KEEP_DAYS]:
             p.unlink(missing_ok=True)
+
+
+# What a file system answers that has no sync at all: the lines are written, and nothing more can be had.
+_NO_SYNC = frozenset({errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP})
 
 
 def _write_all(fd: int, data: bytes) -> None:
