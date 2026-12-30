@@ -96,7 +96,7 @@ heading and its date, and states the grade on its first line ([RELEASING.md](REL
 
 ### Fixed
 
-- A line such as `Sitemap:` or `Crawl-delay:` between two `User-agent` lines no longer hides the rules from the names above it. Only `Allow` and `Disallow` end a list of names (RFC 9309 2.2.4), so a page refused that way is no longer fetched. A `Crawl-delay` there still counts only for the names above it. This refuses more: after `User-agent: *` and `Crawl-delay: 10`, a `User-agent: GPTBot` with `Disallow: /` now refuses the whole site to Ninshubur too, as that RFC reads it.
+- A line such as `Sitemap:` or `Crawl-delay:` between two `User-agent` lines no longer hides the rules from the names above it. Only `Allow` and `Disallow` end a list of names (RFC 9309), so a page refused that way is no longer fetched. A `Crawl-delay` there still counts only for the names above it. This refuses more: after `User-agent: *` and `Crawl-delay: 10`, a `User-agent: GPTBot` with `Disallow: /` now refuses the whole site to Ninshubur too, as that RFC reads it.
 - `ninshubur explore stop` halts `explore reach` too, also in the middle of a run. Reach watched only the STOP file of all fetching.
 - `ninshubur explore check` says NOT fenced when the sandbox can reach a listener on this computer (its loopback address). That test stood inside a comment since 26 Nov, so only the printed row showed it, not the verdict.
 - `robots.txt` rules read while the machine's clock was ahead are read again once it is right. They were kept until that later day had passed.
